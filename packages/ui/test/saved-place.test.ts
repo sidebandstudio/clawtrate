@@ -252,7 +252,7 @@ describe("#8996: a saved file offers to show where it is", () => {
     },
   );
 
-  it("#8996: under a page's source saved from an answer", async () => {
+  it("#8996: under a page's source saved from an answer, and again once that file is gone", async () => {
     const { bridge, there } = desktop();
     const page = { kind: "html", first: false, refusal: null } as never;
     await draw(
@@ -261,6 +261,10 @@ describe("#8996: a saved file offers to show where it is", () => {
     );
     await press("Save source");
     await shows(there, "Saved visual.html");
+    // The line stays while it saves again: the button is back for the new file.
+    there.mockClear().mockResolvedValue(true);
+    await press("Save source");
+    await shows(there, "Saved visual.html", "place-2");
   });
 
   it("#8996: after an app's export", async () => {
