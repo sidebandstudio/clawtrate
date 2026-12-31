@@ -36,6 +36,8 @@ export const PAIRED_WORDS = {
   which: (name: string, detail: string | null) =>
     detail === null ? name : `${name}, ${detail.charAt(0).toLowerCase()}${detail.slice(1)}`,
   thisDevice: "This device",
+  cantRename: "You don't have permission to rename this device.",
+  cantChange: "You don't have permission to rename or remove this device.",
   rename: "Rename",
   remove: "Remove",
   save: "Save",

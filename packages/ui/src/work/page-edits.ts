@@ -160,8 +160,8 @@ const isRun = (value: unknown): value is KeptRun => {
 let listed: readonly MarkedEdit[] = [];
 let drafts: readonly MarkedEdit[] = [];
 let runs: readonly EditRun[] = [];
-/** The places whose notes are kept. */
-const homes = new Set<string>();
+/** This window's last copy of each chat. Another window may have changed it since. */
+const homes = new Map<string, string>();
 let lastId = 0;
 let isRead = false;
 /**
@@ -171,8 +171,8 @@ let isRead = false;
 function readKept(): void {
   if (isRead) return;
   isRead = true;
-  for (const key of wordKeys()) if (key.endsWith(KEPT)) homes.add(key.slice(0, -KEPT.length));
-  for (const home of homes)
+  for (const key of wordKeys()) if (key.endsWith(KEPT)) homes.set(key.slice(0, -KEPT.length), "");
+  for (const home of homes.keys())
     try {
       const kept: unknown = JSON.parse(keptWords(home + KEPT));
       const [notes, written, sent] = [0, 1, 2].map((at): unknown[] =>
@@ -193,6 +193,7 @@ function readKept(): void {
     } catch {
       // Not notes this page wrote.
     }
+  for (const home of homes.keys()) homes.set(home, notesAt(home));
   // A request still on its way has the ids of notes taken off the list since too.
   lastId = Math.max(
     0,
@@ -208,18 +209,25 @@ const revised = new Map<string, string>();
 const firsts = new Map<string, string>();
 
 const listeners = new Set<() => void>();
+function notesAt(home: string): string {
+  const notes = listed.filter((note) => note.home === home);
+  const open = drafts.filter((note) => note.home === home && note.text.trim() !== "");
+  if (!notes.length && !open.length) return "";
+  const sent = runs
+    .filter(({ notes: carried }) => notes.some(({ id }) => carried.has(id)))
+    .map((run) => ({ ...run, notes: [...run.notes], before: [...run.before] }));
+  return JSON.stringify([notes, open, sent]);
+}
+
 const tell = () => {
   readKept();
-  const written = drafts.filter(({ text }) => text.trim() !== "");
-  for (const { home } of [...listed, ...written]) homes.add(home);
-  for (const home of homes) {
-    const [notes, open] = [listed, written].map((all) => all.filter((note) => note.home === home));
-    const sent = runs
-      .filter(({ notes: carried }) => notes!.some(({ id }) => carried.has(id)))
-      .map((run) => ({ ...run, notes: [...run.notes], before: [...run.before] }));
-    const any = notes!.length + open!.length > 0;
-    keepWords(home + KEPT, any ? JSON.stringify([notes, open, sent]) : "");
-    if (!any) homes.delete(home);
+  for (const { home } of [...listed, ...drafts]) if (!homes.has(home)) homes.set(home, "");
+  for (const [home, before] of homes) {
+    const now = notesAt(home);
+    // Opening a page also notifies readers. Only a change here should write to storage.
+    if (now !== before) keepWords(home + KEPT, now);
+    if (now) homes.set(home, now);
+    else homes.delete(home);
   }
   for (const listener of [...listeners]) listener();
 };
@@ -242,7 +250,7 @@ const subscribe = (listener: () => void) => {
  * the earliest version this window has met. An earlier one no longer loaded still counts, so its
  * notes are still found, and so does one never loaded here that the engine names.
  */
-function pageOf(version: string): string {
+export function pageOf(version: string): string {
   let at = version;
   const seen = new Set<string>();
   for (;;) {

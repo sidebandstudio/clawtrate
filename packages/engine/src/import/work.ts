@@ -471,6 +471,7 @@ export function importReaders(options: {
           name: bot.name,
           ...(namesakeLabel === undefined ? {} : { namesakeLabel }),
           ...(model === undefined ? {} : { model }),
+          ...(since === undefined && bot.limits && { limits: bot.limits }),
           picture,
           files,
           skills,
@@ -493,7 +494,13 @@ export function importReaders(options: {
         bot.botId && unfinished.has(bot.botId) ? { ...bot, unfinished: true } : bot,
       );
       return {
-        value: { product: found.product, name: basename(found.dir), bots: listedBots, next },
+        value: {
+          product: found.product,
+          name: basename(found.dir),
+          bots: listedBots,
+          next,
+          ...(home.routineWarning && { routineWarning: home.routineWarning }),
+        },
       };
     },
 
@@ -505,7 +512,22 @@ export function importReaders(options: {
           : undefined;
       if (row === undefined) return { refused: "No such import." };
       const { id, product, status, failure, startedAt, endedAt, progress, bots } = row;
-      return { value: { id, product, status, failure, startedAt, endedAt, progress, bots } };
+      // This engine never makes a bot of `existing` again: an app finishes one already here only then.
+      const leavesRemoved = true;
+      return {
+        value: {
+          id,
+          product,
+          status,
+          failure,
+          startedAt,
+          endedAt,
+          progress,
+          bots,
+          leavesRemoved,
+          ...(row.routineWarning && { routineWarning: row.routineWarning }),
+        },
+      };
     },
   };
 }
@@ -588,7 +610,12 @@ function entriesOf(
   if (message.text.trim() !== "") {
     const role = message.role === "user" ? "person" : "bot";
     const by = message.writer && writtenIn(message.writer, product);
-    entries.push({ type: "message", source, role, text: message.text, at, ...(by && { by }) });
+    const key =
+      product === "openclaw"
+        ? "event-" +
+          hash(JSON.stringify([message.source.session, message.eventId ?? message.source.seq]))
+        : source;
+    entries.push({ type: "message", source: key, role, text: message.text, at, ...(by && { by }) });
   }
   message.toolCalls.forEach((call, index) => {
     const title = cut(call.name || "Tool", TITLE_MAX_CHARS);
@@ -708,7 +735,13 @@ export function importEffectHandlers(options: {
           payload,
           at: now(),
         });
-      const counted = () => ({ importId, progress, bots: results });
+      let routineWarning: OpenClawHome["routineWarning"];
+      const counted = () => ({
+        importId,
+        progress,
+        bots: results,
+        ...(routineWarning && { routineWarning }),
+      });
       const report = (): void => {
         if (now() - reported < PROGRESS_EVERY_MS) return;
         reported = now();
@@ -1051,6 +1084,22 @@ export function importEffectHandlers(options: {
             };
         };
         wrote();
+        // An older file key identified the chat, not the history. After a move into the
+        // database even its line number can change. Match equal messages one for one,
+        // across page boundaries, keeping just the keys and fingerprints in memory.
+        const older = new Map<string, string[]>();
+        const fingerprint = (prefix: string, role: string, text: string, at: number) =>
+          hash(JSON.stringify([prefix, role, text, at]));
+        if (product === "openclaw") {
+          record.view((state) =>
+            state.oldChatMessages(taskId, (source, role, text, at) => {
+              const key = fingerprint(source.slice(0, source.lastIndexOf(":")), role, text, at);
+              const rows = older.get(key) ?? [];
+              rows.push(source);
+              older.set(key, rows);
+            }),
+          );
+        }
         // Entries before any message of the chat belong to the task's first turn.
         const firstTurn = record.view((state) => state.firstTurn(taskId));
         let carry: Carry = firstTurn === undefined ? {} : { known: firstTurn };
@@ -1100,11 +1149,29 @@ export function importEffectHandlers(options: {
             whole = false;
             break;
           }
-          if (next.done) break;
+          if (next.done) {
+            // A rewritten file can end the read early with the exact count already recorded.
+            whole = !chat.skipped.some((entry) => entry.interrupted);
+            break;
+          }
           const entries = entriesOf(next.value, product, (code, by) =>
             leave(result, code, named, by),
           );
           if (entries.length === 0) continue;
+          const entry = entries[0];
+          if (older.size && entry?.type === "message") {
+            const { role, text, at } = entry;
+            const session = next.value.source.session ?? "";
+            const match =
+              older.get(fingerprint(session, role, text, at)) ??
+              older.get(fingerprint(chat.key, role, text, at));
+            if (
+              match?.length &&
+              !record.view((state) => state.knownMessages(taskId, [entry.source]).has(entry.source))
+            ) {
+              entry.source = match.pop()!;
+            }
+          }
           if (page.length === 0) first = messageSource(next.value);
           page.push(...entries);
           bytes += entries.reduce(
@@ -1225,6 +1292,7 @@ export function importEffectHandlers(options: {
         return end("failed", "homeUnreadable");
       }
       homeDir = home.dir;
+      routineWarning = home.routineWarning;
       // Once for the run, so its own bots change none.
       const sources = sourcesIn(record, found, home, importFrom);
       const bots = home.bots.filter((bot) => chosen.has(sources.bots.get(bot.id) as string));

@@ -212,7 +212,7 @@ test("#3857: a trip file given to a bot answers the train time, opens as given, 
   await knowledge(page).getByRole("button", { name: "Save steps for Otto" }).click();
   await expect(knowledge(page).getByRole("status")).toHaveText("Saved as one of Otto's skills.");
   await expect(has(page).locator('[data-kind="steps"]')).toContainText(
-    "before-a-tripSteps · For Otto · From text you pasted",
+    "before-a-tripSteps · For Otto · From pasted text",
   );
   await picture(page, "5-steps", has(page));
 
@@ -352,7 +352,7 @@ test("#3857: the list, open beside the chat, is read again on the bot's next tur
   await picture(page, "11-read-again", row(page, "tickets.txt"));
 });
 
-test("#3857: a name the bot already has is refused in the engine's words, and the list keeps one file", async ({
+test("#3857: a name the bot already has is refused, and the list keeps one file", async ({
   page,
 }) => {
   await page.goto(own.url);
@@ -370,7 +370,7 @@ test("#3857: a name the bot already has is refused in the engine's words, and th
   await addFile(page, "hotel.txt", "Check out by 11 AM.\n");
   await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();
   await expect(knowledge(page).getByRole("alert")).toHaveText(
-    "This bot already has a file named hotel.txt. Remove it first, or give yours another name.",
+    "This bot already has a file named hotel.txt. Give yours another name.",
   );
   await expect(row(page, "hotel.txt")).toHaveCount(1);
   await picture(page, "12-name-taken", knowledge(page).getByRole("alert"));
@@ -394,9 +394,9 @@ async function holdReads(page: Page) {
   await page.evaluate(() => {
     const held: { name: string; release(): void; fail(): void }[] = [];
     (window as unknown as { heldReads: typeof held }).heldReads = held;
-    const read = Blob.prototype.text;
-    File.prototype.text = function (this: File) {
-      return new Promise<string>((resolve, reject) =>
+    const read = Blob.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function (this: File) {
+      return new Promise<ArrayBuffer>((resolve, reject) =>
         held.push({
           name: this.name,
           release: () => void read.call(this).then(resolve, reject),
@@ -437,6 +437,46 @@ const pickFile = (page: Page, name: string, text: string) =>
   knowledge(page)
     .locator('input[type="file"]')
     .setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from(text) });
+
+test("#8024: picking a file or clearing a correction in Knowledge keeps the draft until confirmed", async ({
+  page,
+}) => {
+  await openOtto(page);
+  const form = knowledge(page);
+  const text = form.getByRole("textbox", { name: "Or paste text" });
+  const name = form.getByRole("textbox", { name: "File name" });
+  const pick = () => pickFile(page, "trip.txt", TRIP);
+  const dialog = page.getByRole("alertdialog");
+  await text.fill("Take the early train.");
+  await name.fill("itinerary.txt");
+  await pick();
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(text).toHaveValue("Take the early train.");
+  await expect(name).toHaveValue("itinerary.txt");
+  await pick();
+  await dialog.getByRole("button", { name: "Replace" }).click();
+  await expect(text).toHaveValue(TRIP);
+  await expect(name).toHaveValue("trip.txt");
+
+  await text.fill("Departs at noon.");
+  const clear = form.getByRole("button", { name: "Clear trip.txt" });
+  await clear.click();
+  await expect(dialog.getByRole("button", { name: "Keep editing" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(text).toHaveValue("Departs at noon.");
+  await clear.click();
+  await dialog.getByRole("button", { name: "Clear file" }).click();
+  await expect(text).toHaveValue("");
+  await expect(clear).toHaveCount(0);
+  await expect(form.getByRole("button", { name: "Add a file" })).toBeFocused();
+  await form.getByRole("radio", { name: /^Follow these steps/ }).click();
+  const when = form.getByRole("textbox", { name: "When to use it" });
+  await when.fill("Before a trip");
+  await pick();
+  await dialog.getByRole("button", { name: "Keep editing" }).click();
+  await expect(when).toHaveValue("Before a trip");
+});
 
 test("#3857: a file still being read never replaces a later pick, an edit or what Give sent", async ({
   page,
@@ -499,6 +539,7 @@ test("#3857: a file still being read never replaces a later pick, an edit or wha
   await pickFile(page, "stale.txt", "Never read either.\n");
   await pickFile(page, "fresh.txt", "Read in time.\n");
   await endRead(page, "fresh.txt", "release");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Replace" }).click();
   await expect(chosen).toHaveText("fresh.txt");
   await endRead(page, "stale.txt", "fail");
   await expect(knowledge(page).getByRole("alert")).toHaveCount(0);
@@ -531,7 +572,7 @@ test("#3857: About you is written only while the bot uses the profile, from what
     await expect(knowledge(page).getByRole("status")).toHaveText("Saved to Otto's memory.");
     await expect(
       has(page).locator('[data-kind="memory"]').filter({ hasText: "Window seat on day trips." }),
-    ).toHaveText("Window seat on day trips.Remembered · For Otto · From text you pasted");
+    ).toHaveText("Window seat on day trips.Remembered · For Otto · From pasted text");
   } finally {
     await profile(true);
   }
@@ -658,6 +699,38 @@ const openBot = (page: Page, name: string) =>
     .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
     .click();
 const pasted = (page: Page) => knowledge(page).getByRole("textbox", { name: "Or paste text" });
+
+test("#8463: Remember this keeps the first line's indent and drops only blank lines around the note", async ({
+  page,
+}) => {
+  await openOtto(page);
+  await knowledge(page)
+    .getByRole("radio", { name: /^Remember this/ })
+    .click();
+  const code = "    first_call()\n    second_call()";
+  await pasted(page).fill(`\n${code}\n\n`);
+  await knowledge(page).getByRole("button", { name: "Remember for Otto" }).click();
+  await expect(knowledge(page).getByRole("status")).toHaveText("Saved to Otto's memory.");
+  const saved = readFileSync(join(own.home, "bots", botId, "MEMORY.md"), "utf8");
+  expect(saved.endsWith(`${code}\n`)).toBe(true);
+});
+
+test("#8463: Knowledge takes a literal replacement character and refuses broken UTF-8", async ({
+  page,
+}) => {
+  await openOtto(page);
+  const text = "Scanned text: caf\uFFFD";
+  await addFile(page, "scan.txt", text);
+  await knowledge(page)
+    .locator('input[type="file"]')
+    .setInputFiles({
+      name: "broken.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from([0xff]),
+    });
+  await expect(knowledge(page).getByRole("alert")).toContainText("Only a text file");
+  await expect(pasted(page)).toHaveValue(text);
+});
 
 test("#4228: text pasted for each way to give it is there again after leaving the page, closing the pane, opening another bot and a reload, and goes once it is given", async ({
   page,
@@ -993,7 +1066,7 @@ test("#4228: a picked file whose name is taken is given another name on the page
   await picture(page, "14-file-name", field);
   await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();
   await expect(knowledge(page).getByRole("alert")).toHaveText(
-    "This bot already has a file named menu.txt. Remove it first, or give yours another name.",
+    "This bot already has a file named menu.txt. Give yours another name.",
   );
   await field.fill("menu-2.txt");
   await knowledge(page).getByRole("button", { name: "Add to Otto" }).click();

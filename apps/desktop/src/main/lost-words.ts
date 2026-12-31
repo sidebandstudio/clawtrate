@@ -1,9 +1,16 @@
 // Where the words are that a quit would lose, as the page's storage didn't take them (#6988) or a
 // sheet that nothing keeps on the disk holds them.
 // The page says the keys it holds them under (`followUnsent` in packages/ui), never the words.
-import { mainTaskKey, noticeName, type BotHome, type ClawtrateState } from "@clawtrate/core";
+import {
+  mainTaskKey,
+  noticeName,
+  RECORDING_DRAFT,
+  waitingRecording,
+  type BotHome,
+  type ClawtrateState,
+} from "@clawtrate/core";
 
-/** By the key the page holds them under, where they are as a sentence says it. */
+/** Each draft's place, or the sentence for the one waiting recording. */
 export type LostWords = ReadonlyMap<string, string>;
 
 type Listed = Pick<ClawtrateState, "connection" | "bots" | "tasksByBot" | "botHomes">;
@@ -74,7 +81,14 @@ export function lostWords(keys: readonly string[], state: Listed | null): LostWo
     (state
       ? [{ gatewayId: state.connection.gatewayId, bots: state.bots, tasksByBot: state.tasksByBot }]
       : []);
-  return new Map(keys.map((key) => [key, placeOf(key, homes)]));
+  return new Map(
+    keys.map((key) => [
+      key,
+      key.startsWith(RECORDING_DRAFT)
+        ? waitingRecording(key.slice(RECORDING_DRAFT.length), state)
+        : placeOf(key, homes),
+    ]),
+  );
 }
 
 /** "They're in Otto's main task, New bot, Studio and 2 more." */

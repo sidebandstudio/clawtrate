@@ -474,7 +474,12 @@ describe("a bot that waits for a Mac that isn't ready", () => {
   const matches = (node: Instance, selector: string): boolean =>
     selector.split(", ").some((each) => {
       const [step, over] = each.split(" > ").reverse();
-      return is(node, step!) && (over === undefined || is(node.parent!, over));
+      if (!is(node, step!)) return false;
+      if (over === undefined) return true;
+      // A direct child selector sees only DOM parents, not the components rendering them.
+      let parent = node.parent;
+      while (parent && typeof parent.type !== "string") parent = parent.parent;
+      return parent !== null && is(parent, over);
     });
   /** Goes to the waiting request, as Review and ⌘J do, and says which control has the keyboard. */
   const review = () => {
