@@ -146,8 +146,13 @@ async function opened(turns: ScriptStep[][] = []) {
     settle: () =>
       mac.apply({ type: "archiveTask", key: chat.key, stop: true, stamp: stamp(mac.client) }),
     remove: () => mac.apply({ type: "deleteTask", key: chat.key, stamp: stamp(mac.client) }),
-    away: () =>
-      wait(() => !chat.me.client.state.tasksByBot[chat.botId]?.some(({ key }) => key === chat.key)),
+    away: async () => {
+      await wait(
+        () => !chat.me.client.state.tasksByBot[chat.botId]?.some(({ key }) => key === chat.key),
+      );
+      // The news may be here before the wait began: the screen draws it first.
+      await act(async () => {});
+    },
   };
 }
 
