@@ -503,6 +503,14 @@ export function runOf(
     ...(turn.status === "stopped" && turn.failureKind === "engine-restarted"
       ? { restarted: true as const }
       : {}),
+    // Not one a restart or the turn limit stopped: those say so themselves.
+    ...(turn.status === "stopped" &&
+    turn.handed === false &&
+    turn.stopReason === null &&
+    turn.failureKind !== "engine-restarted" &&
+    turn.recovery === undefined
+      ? { notGiven: true as const }
+      : {}),
     ...recoveryOfTurn(turn, items, requests),
     ...filesReadOf(items),
     finishedBeforeStop: false,

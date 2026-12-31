@@ -45,7 +45,7 @@ import { atStart } from "../../../../packages/ui/src/format.ts";
 import { waitingComputer } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { takesChats, writtenBy } from "../../../../packages/ui/src/whose.ts";
 import type { ChatRow } from "../transcript.ts";
-import { endPlaces, endingRows } from "./endings.ts";
+import { endPlaces, endingRows, withoutSendAgain } from "./endings.ts";
 import { createKept } from "./kept.ts";
 import type { ChatShownRow } from "./questions.ts";
 
@@ -525,7 +525,7 @@ const teamRows = createKept<ShownRow, ShownRow>();
  * With a team, as the desktop's chat: someone else's name over the first of their messages in a
  * row, in history and the outbox alike (`writtenBy`), where a message of a person nobody knows is
  * someone else's, never one's own; the account over each from Slack or Discord, with a team or
- * without; and no Try again to a bot that takes no message of this person's (`takesChats`). A stamp
+ * without; and no Try again or Send again to a bot that takes no message of this person's (`takesChats`). A stamp
  * between keeps a row of messages; anything else ends it.
  */
 export function withTeam(rows: readonly ShownRow[], bot: Pick<Bot, "cantChat">): ShownRow[] {
@@ -534,8 +534,11 @@ export function withTeam(rows: readonly ShownRow[], bot: Pick<Bot, "cantChat">):
   return rows.map((row) => {
     if (row.kind !== "user" && row.kind !== "outgoing") {
       if (row.kind !== "stamp") before = null;
-      return row.kind === "turn-error" && row.tryAgain !== null && !takes
-        ? teamRows(row, null, [], () => ({ ...row, tryAgain: null }))
+      if (takes) return row;
+      if (row.kind === "turn-error" && row.tryAgain !== null)
+        return teamRows(row, null, [], () => ({ ...row, tryAgain: null }));
+      return row.kind === "ending" && row.sendAgain
+        ? teamRows(row, null, [], () => withoutSendAgain(row))
         : row;
     }
     const by = writtenBy(row);
