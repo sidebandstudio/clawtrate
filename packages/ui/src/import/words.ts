@@ -91,6 +91,8 @@ export const BRING_WORDS = {
   /** While a bot can be put on them, and once one is: `name` is the agent whose models they are. */
   freeModelsRisk: (name: string) =>
     `The companies behind ${name}'s free models may use a bot's chats and memory to improve them. Don't choose them for a bot that knows anything private.`,
+  priceUnknown: (note: string) =>
+    note.replace(/^Free(?:\.|$)/u, "OpenCode didn't say what it costs."),
   /** The model OpenCode starts new bots on, by its name and with its own note where it has one. */
   startsOn: (model: string, note?: string) => (note === undefined ? model : `${model} · ${note}`),
   startsLine: (model: string, note: string) =>
