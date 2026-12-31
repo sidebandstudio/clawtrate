@@ -617,7 +617,8 @@ describe("a task's files", () => {
     const asked = check.mock.calls.length;
     await e.started.close();
     waits.resolve();
-    await looks.mock.results[0]!.value;
+    // The look finds the record closed, and nothing hears of it.
+    await expect(looks.mock.results[0]!.value).rejects.toThrow("database is not open");
     expect(check).toHaveBeenCalledTimes(asked);
   });
 
