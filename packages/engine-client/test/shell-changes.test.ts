@@ -73,7 +73,9 @@ describe("the list of chats put together from what changed", () => {
     const { address } = await engine(ONE);
     const older = await peer(address, {
       rewrite(frame) {
-        if (frame.t === "follow") delete frame.changes;
+        if (frame.t !== "follow") return;
+        delete frame.changes;
+        delete frame.holds;
       },
       reshape: (frame) => expect(frame).not.toHaveProperty("changed"),
     });
@@ -162,6 +164,65 @@ describe("the list of chats put together from what changed", () => {
     await chat(me, botId, "Three");
     await until(other.client, () => titles(other, botId)?.length === 3);
     expect(titles(other, botId)).toEqual(["Three", "Two", "One"]);
+  });
+
+  it("#8697: back after a break the app is sent only the chats that changed, and lists what the engine does", async () => {
+    const { address } = await engine(ONE);
+    const other = await peer(address);
+    const shells: Record<string, unknown>[] = [];
+    const me = await peer(address, {
+      reshape: (frame) => void (frame.t === "shell" && shells.push(frame)),
+    });
+    const botId = await bot(other);
+    for (const label of ["One", "Two", "Three"]) await chat(other, botId, label);
+    await until(me.client, () => titles(me, botId)?.length === 3);
+    const keyOf = (title: string) =>
+      other.client.state.tasksByBot[botId]!.find((task) => task.title === title)!.key;
+    const away = async (meanwhile: () => Promise<unknown>) => {
+      me.client.pause();
+      await me.sockets.at(-1)!.closed;
+      await meanwhile();
+      shells.length = 0;
+      me.client.retry();
+      await vi.waitFor(() => expect(shells).not.toHaveLength(0));
+      await until(me.client, () => titles(me, botId)?.join() === titles(other, botId)?.join());
+      expect(me.client.state.tasksByBot).toEqual(other.client.state.tasksByBot);
+      return shells[0]!.tasks;
+    };
+    expect(await away(async () => {})).toEqual([]);
+    const as = { stamp: stamp(other.client) };
+    expect(
+      await away(async () => {
+        await other.apply({ type: "renameTask", key: keyOf("Two"), label: "Second", ...as });
+        await other.apply({ type: "archiveTask", key: keyOf("Three"), stop: false, ...as });
+        await chat(other, botId, "Four");
+      }),
+    ).toMatchObject([{ title: "Four" }, { title: "Second" }]);
+    expect(titles(me, botId)).toEqual(["Four", "Second", "One"]);
+    // What comes next goes into the list put together so.
+    await chat(me, botId, "Five");
+    expect(titles(me, botId)).toEqual(["Five", "Four", "Second", "One"]);
+    expect(follows(me)).toHaveLength(3);
+  });
+
+  it("#8697: an app with an engine from before it asks for the whole list after a break", async () => {
+    const { address } = await engine(ONE);
+    const me = await peer(address, {
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.shellMarks;
+        expect(frame).not.toHaveProperty("marks");
+      },
+    });
+    const botId = await bot(me);
+    await chat(me, botId, "One");
+    me.client.pause();
+    await me.sockets[0]!.closed;
+    me.client.retry();
+    await until(me.client, (state) => state.connection.status === "connected");
+    await chat(me, botId, "Two");
+    expect(titles(me, botId)).toEqual(["Two", "One"]);
+    expect(follows(me)).toHaveLength(2);
+    for (const follow of follows(me)) expect(follow).not.toHaveProperty("holds");
   });
 
   it("#5332: a run that began and ended between two lists notifies, in a new chat and in one finished before", async () => {

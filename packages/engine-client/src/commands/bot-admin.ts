@@ -323,6 +323,7 @@ export const BOT_ADMIN_COMMANDS = {
       return refused(RESTORE_REFUSED.elsewhere);
     // Back already, from another window or device.
     if (client.bot(botId)?.status === "ready") return { kind: "restored" };
+    const called = client.bot(botId)?.name;
     let bot: ShellBot | undefined;
     // A drop ends every wait below, and is said at once instead of after a reconnect.
     const over = new AbortController();
@@ -350,7 +351,8 @@ export const BOT_ADMIN_COMMANDS = {
     } finally {
       unwatch();
     }
-    if (bot?.status === "ready") return { kind: "restored" };
+    if (bot?.status === "ready")
+      return { kind: "restored", ...(bot.name !== called && { name: bot.name }) };
     const { message, again } = whyNotBack(bot);
     return refused(message, again);
   },

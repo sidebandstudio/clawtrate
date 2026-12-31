@@ -37,7 +37,7 @@ async function aside(place: string, both = false) {
   const home = tempDir("library-junction-");
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot);
-  createBot(botsRoot, { id: botId, name: "Bot", agent: "codex" });
+  createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
   const folder = join(botsRoot, botId);
   const original = join(folder, place, "skills", "tide");
   const other = join(folder, place === ".claude" ? ".agents" : ".claude", "skills", "tide");
@@ -362,7 +362,7 @@ function shutOut(what: keyof typeof IN_THE_WAY, own?: string) {
   const home = tempDir("library-switch-");
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot);
-  createBot(botsRoot, { id: botId, name: "Bot", agent: "codex" });
+  createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
   const folder = join(botsRoot, botId);
   if (own !== undefined) {
     mkdirSync(join(folder, own), { recursive: true });

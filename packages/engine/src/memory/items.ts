@@ -2,11 +2,11 @@
 // range of it, and a change rewrites that range alone, so every other byte, the template's
 // included, stays as it was.
 //
-// A block is a heading, an HTML comment, a fenced block, or a run of lines up to a blank line;
-// each top-level list entry starts a block of its own. Headings and comments are structure, not
-// items. A block whose text is one of the template's own blocks is template, not an item: the
-// gateway writes USER.md from its template, front matter removed, and ships no template for
-// MEMORY.md, in each pinned version.
+// A block is a heading, an HTML comment, a fenced block, or a run of lines up to a blank line or one
+// with only `§`, which Hermes writes between two notes; each top-level list entry starts a block of
+// its own. Headings and comments are structure, not items. A block whose text is one of the
+// template's own blocks is template, not an item: the gateway writes USER.md from its template,
+// front matter removed, and ships no template for MEMORY.md, in each pinned version.
 
 /** USER.md as OpenClaw 2026.10.6 writes it (`docs/reference/templates/USER.md`, its body). */
 const USER_2026_10 = `# USER.md - User Model
@@ -99,7 +99,7 @@ function blocks(content: string): Block[] {
     } else if (block?.kind === "comment") {
       block.end = end;
       if (line.includes("-->")) close();
-    } else if (!trimmed) close();
+    } else if (!trimmed || trimmed === "§") close();
     else if (FENCE.test(line)) {
       close();
       open = { start: at, end, kind: "fence", fence: FENCE.exec(line)?.[1] ?? "```" };

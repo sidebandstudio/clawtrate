@@ -260,7 +260,10 @@ async function warm(): Promise<void> {
     const worker = (pipe = start());
     if (!worker) return;
     worker.ref();
-    const timer = setTimeout(() => unavailable(worker), START_MS);
+    // Its "ready" can have come while the engine was busy, as it is when it opens a large record: that
+    // is read first, and only one that hasn't come by then is too late.
+    const late = () => void (starting === ready && unavailable(worker));
+    const timer = setTimeout(() => setImmediate(late), START_MS);
     const ready = new Promise<void>((resolve) => {
       worker.once("message", () => resolve());
       worker.once("exit", () => resolve());
@@ -284,11 +287,16 @@ async function warmSoon(): Promise<void> {
   clearTimeout(timer);
 }
 
-/** A turn can report files at any time, including after a long wait for an answer. */
-export async function prepareReports(): Promise<() => void> {
+/**
+ * A turn can report files at any time, including after a long wait for an answer. `opening`: its own
+ * engine's `openingWait`.
+ */
+export async function prepareReports(opening?: Promise<void>): Promise<() => void> {
   clearTimeout(idle);
+  const first = reporting++ === 0;
+  if (opening) await opening;
   // A new turn gets a fresh attempt even if a previous batch failed. Never restart per row.
-  if (reporting++ === 0 && !pipe) retryAt = 0;
+  if (first && !pipe) retryAt = 0;
   await warmSoon();
   return () => {
     reporting--;
@@ -297,13 +305,25 @@ export async function prepareReports(): Promise<() => void> {
 }
 
 /**
- * Warm the shared helper on startup. The last engine waits for its child on shutdown: one that still
- * starts is stopped at once, so nothing waits for it, and any other once `rest` has ended.
+ * For an engine that has opened, while its helper still starts: a wait of `WAIT_MS` at most, which
+ * its own runs wait out before theirs (`prepareReports`). Without it a run that begins at once has
+ * less time for its check than before the engine opened without waiting, and a report without one
+ * can take another file for the run's.
  */
-export async function prepareFolderReads(): Promise<(rest?: Promise<unknown>) => Promise<void>> {
+export function openingWait(): Promise<void> | undefined {
+  return starting && warmSoon();
+}
+
+/**
+ * Warm the shared helper on startup, which doesn't wait for it: what reads a file or a folder waits
+ * itself (`warm`), as a run does for a while (`warmSoon`, `openingWait`). The last engine waits for
+ * its child on shutdown: one that still starts is stopped at once, so nothing waits for it, and any
+ * other once `rest` has ended.
+ */
+export function prepareFolderReads(): (rest?: Promise<unknown>) => Promise<void> {
   engines++;
   closed = false;
-  await warmSoon();
+  void warm();
   return async (rest) => {
     if (--engines !== 0) return;
     closed = true;

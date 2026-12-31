@@ -667,7 +667,7 @@ export type BridgeCommand =
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
   // Direct paired sessions are already bound to one computer. A window must supply its stamp.
-  | { type: "setTurnLimit"; minutes: number; stamp?: HelloStamp }
+  | { type: "setTurnLimit"; minutes: number; stamp?: HelloStamp; seen?: number }
   /** Whether the bots of an engine that was copied from another computer work there (`engineCopied`). */
   | { type: "answerCopied"; here: boolean; stamp: HelloStamp }
   /**
@@ -3144,6 +3144,8 @@ export type ClawtrateBridge = {
    * the web preview and the iPhone app.
    */
   notifications?: DesktopNotifications;
+  /** Opens Tailscale's HTTPS certificate controls in the browser. Only the host knows the URL. */
+  openTailscaleCertificates?(): Promise<boolean>;
   /**
    * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
    * only to the window in front and never in quick succession. Absent everywhere else.
@@ -6451,7 +6453,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setTurnLimit":
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
-      return { type: "setTurnLimit", minutes: command.minutes, stamp: phoneStampOf(command.stamp) };
+      if (
+        command.seen !== undefined &&
+        (typeof command.seen !== "number" || !Number.isSafeInteger(command.seen))
+      )
+        throw new Error("invalid previous turn limit");
+      return {
+        type: "setTurnLimit",
+        minutes: command.minutes,
+        stamp: phoneStampOf(command.stamp),
+        ...(command.seen !== undefined && { seen: command.seen }),
+      };
     case "answerCopied":
       only(command, ["type", "here", "stamp"]);
       if (typeof command.here !== "boolean") throw new Error("invalid answer");

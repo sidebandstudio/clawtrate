@@ -301,8 +301,11 @@ it("#7182: Return accepts a suggestion before New bot moves on from the name or 
   await form.close();
 });
 
-const fill = async (form: Awaited<ReturnType<Awaited<ReturnType<typeof world>>["open"]>>) => {
-  await form.type("b-name", "Moss");
+const fill = async (
+  form: Awaited<ReturnType<Awaited<ReturnType<typeof world>>["open"]>>,
+  name = "Moss",
+) => {
+  await form.type("b-name", name);
   await form.type("b-job", "Keeps the seed list.");
   await form.next();
 };
@@ -635,7 +638,7 @@ it.each([
     expect(await form.createAndAsk()).toMatchObject({ account: at.id(WORK), ranOn: WORK });
     // With a bot there, the next one starts on it too, and another can be chosen for it by hand.
     const next = await at.open();
-    await fill(next);
+    await fill(next, "Fir");
     expect(await next.checked()).toBe(WORK);
     await next.choose(SIDE);
     expect(next.shown()).toBe(SIDE);

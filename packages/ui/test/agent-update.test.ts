@@ -22,6 +22,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
+import { agentUpdate } from "../src/setup/agent-update.ts";
 import { AgentUpdate, FirstRun } from "../src/setup/FirstRun.tsx";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -30,9 +31,8 @@ setUpRailWorld();
 const COMMAND = "the person's own command";
 const UPDATING = "Updating OpenCode…";
 const FAILED = "OpenCode didn't update.";
-const BY_HAND = "Run this command in Terminal, then press Check again.";
-const HOMEBREW =
-  "Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.";
+const BY_HAND = "After the update, press Check again.";
+const HOMEBREW = "Homebrew offers OpenCode 2, but bots need OpenCode 1.";
 
 const old: EngineAgent = {
   ...{ agent: "opencode", state: "ready", programNeeds: "runs" },
@@ -45,8 +45,7 @@ const { canUpdate: _canUpdate, ...byHand } = old;
 const { updateCommand: _updateCommand, ...untold } = byHand;
 const ahead = { ...untold, homebrewAhead: true as const };
 const unknown = { ...untold, updateTo: "1.19.6" };
-const YOURSELF =
-  "Clawtrate can't update this copy of OpenCode. Update it to version 1.19.6 the way you installed it, then press Check again.";
+const YOURSELF = "Clawtrate can't update this copy of OpenCode to version 1.19.6.";
 
 const connection: ConnectionState = {
   ...initialState.connection,
@@ -153,7 +152,7 @@ const page = (row: EngineAgent) =>
     ...{ agents: [row], accounts: [], computer: "this Mac", first: true },
     ...{ onStart: () => {}, onClose: () => {} },
   });
-const FIRST = "Update OpenCode on this Mac to use it.";
+const FIRST = "OpenCode on this Mac needs an update.";
 /** Of a version whose own chats the new one doesn't show. */
 const losing = { ...old, updateLosesChats: true as const };
 const losesOn = (computer: string) =>
@@ -288,9 +287,9 @@ describe("Update under the line of an old OpenCode", () => {
     expect(shown.lines()).toEqual([UPDATING]);
   });
 
-  it("#5658: where the engine can't, there is no button: the person's own command, then Check again", async () => {
+  it("#5658: where the engine can't, Get OpenCode and Check again stand above Other ways", async () => {
     const shown = await drawn(byHand, update);
-    expect(shown.buttons()).not.toContain("Update");
+    expect(shown.buttons().slice(0, 2)).toEqual(["Get OpenCode", "Check again"]);
     expect(shown.lines()).toEqual([BY_HAND]);
     expect(shown.commands()).toEqual([COMMAND]);
     await shown.press("Check again");
@@ -301,21 +300,30 @@ describe("Update under the line of an old OpenCode", () => {
     const shown = await drawn(ahead, update);
     expect(shown.lines()).toEqual([HOMEBREW]);
     expect(shown.commands()).toEqual([]);
-    expect(shown.buttons()).toEqual([]);
+    expect(shown.buttons()).toEqual(["Get OpenCode", "Check again"]);
   });
 
-  it("#5658: a copy the engine can't tell the way of has a line with the version, and only Check again", async () => {
+  it("#8258: without Get, the update explains how to reach the required version before checking again", () => {
+    const row = { ...unknown, agent: "claude", updateTo: "3.1" } as const;
+    expect(agentUpdate(row, initialState, null).byHand).toEqual({
+      line: "Clawtrate can't update this copy of Claude Code. Update it to version 3.1 the way you installed it, then press Check again.",
+      check: true,
+    });
+  });
+
+  it("#5658: a copy the engine can't tell the way of has a line with the version, Get OpenCode and Check again", async () => {
     const shown = await drawn(unknown, update);
     expect(shown.lines()).toEqual([YOURSELF]);
     expect(shown.commands()).toEqual([]);
-    expect(shown.buttons()).toEqual(["Check again"]);
+    expect(shown.buttons()).toEqual(["Get OpenCode", "Check again"]);
     await shown.press("Check again");
     expect(shown.sent).toEqual([{ type: "refreshAccounts", fresh: true }]);
   });
 
-  it("#5658: an engine from before that says no more than it did", async () => {
+  it("#5658: an older engine with no update details still offers the maker’s page", async () => {
     const shown = await drawn(untold, update);
-    expect([shown.buttons(), shown.lines(), shown.commands()]).toEqual([[], [], []]);
+    expect(shown.buttons()).toEqual(["Get OpenCode", "Check again"]);
+    expect([shown.lines(), shown.commands()]).toEqual([[], []]);
     const first = await drawn(untold, page(untold));
     expect(first.lines()).toContain(FIRST);
     expect(first.lines()).not.toContain(YOURSELF);

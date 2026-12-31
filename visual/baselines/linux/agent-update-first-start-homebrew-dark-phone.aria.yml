@@ -12,9 +12,10 @@
   - list:
     - listitem:
       - paragraph: OpenCode
-      - paragraph: Update OpenCode on this Mac to use it.
+      - paragraph: OpenCode on this Mac needs an update.
+      - paragraph: Homebrew offers OpenCode 2, but bots need OpenCode 1.
+      - button "Get OpenCode"
       - button "Check again"
-      - paragraph: Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.
     - listitem:
       - paragraph: Claude Code
       - paragraph: Needs a paid Claude plan. Not on this Mac.

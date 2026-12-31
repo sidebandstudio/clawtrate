@@ -13,9 +13,9 @@ import {
   utf8Bytes,
   EDIT_PERSONALITY,
   jobDigest,
+  jobProblem,
   randomId,
   MADE_THEN_REMOVED,
-  NEEDS_A_JOB,
   renamedElsewhere,
   gatewayStamp,
   sameStamp,
@@ -928,8 +928,9 @@ export const BOT_COMMANDS = {
   },
   async setBotJob(command, { client }) {
     heldTo(client, command.stamp);
+    const problem = jobProblem(command.job);
+    if (problem !== null) throw new Error(problem);
     const job = cleanJob(command.job);
-    if (job === "") throw new Error(NEEDS_A_JOB);
     const file = await readFile(client, command.botId, JOB);
     const current = jobOf(file);
     // `expected` is the digest of what the job's field opened with.

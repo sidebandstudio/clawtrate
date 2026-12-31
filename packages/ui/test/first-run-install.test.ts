@@ -126,8 +126,8 @@ async function mount(first = row(), fromNewBot = false) {
   };
 }
 
-const MAKERS = "With OpenAI's own installer. It keeps going if you leave this page. Show command";
-const LONG = "This can take a few minutes. It keeps going if you leave this page. Show command";
+const MAKERS = "With OpenAI's own installer. It keeps going if you leave this page.";
+const LONG = "This can take a few minutes. It keeps going if you leave this page.";
 
 describe("an install on the first-run page", () => {
   it("#7948: Set up explains a refused press and retries on the computer now shown", async () => {

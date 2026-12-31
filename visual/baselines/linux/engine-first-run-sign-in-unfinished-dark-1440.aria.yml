@@ -36,7 +36,7 @@
           - paragraph: No paid Claude plan? Codex works with any ChatGPT plan, even the free one.
           - button "Sign in"
           - button "Check again"
-          - group: Other ways
+          - button "Get help"
     - listitem:
       - paragraph: Codex
       - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.

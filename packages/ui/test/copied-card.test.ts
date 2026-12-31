@@ -3,7 +3,7 @@ import { initialState, type ClawtrateState } from "@clawtrate/core";
 import { expect, it } from "vitest";
 import { copiedHold, copiedRoutines } from "../src/CopiedCard.tsx";
 
-it("#7319: Send waits while the bots of a copied engine don't work there, and says where to choose", () => {
+it("#7319: Send waits while the bots of a copied engine don't work there, and says why", () => {
   const hold = (engineCopied?: ClawtrateState["engineCopied"], canManage = true) =>
     copiedHold({
       connection: { ...initialState.connection, computer: "this Mac", canManage },
@@ -11,7 +11,7 @@ it("#7319: Send waits while the bots of a copied engine don't work there, and sa
     });
   expect(hold()).toBeNull();
   expect(hold({ state: "asking", from: "first" })).toBe("Choose above first.");
-  const off = "These bots don't work on this Mac. You can change that in Settings › Computers.";
+  const off = "These bots don't work on this Mac.";
   expect(hold({ state: "not-here", from: "first" })).toBe(off);
   // No card asks one who can't answer it, so nothing is above.
   expect(hold({ state: "asking" }, false)).toBe(off);

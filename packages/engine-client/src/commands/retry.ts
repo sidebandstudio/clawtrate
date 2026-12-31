@@ -3,7 +3,8 @@
 // keeps one row. Each is a new `message.send` with the same words, links and files, the files named
 // by the ids the engine holds them under: nothing is read back or put again. The copy's command id
 // is made from the message's own (`sendAgainId`): the record says which message it is again, also
-// after a restart and on every device, and one pressed twice, wherever, goes once.
+// after a restart and on every device, and one pressed twice, wherever, goes once. The engine takes
+// along what else the person said into that run, from its record (`sendsRunAgain`).
 import {
   SENT_AGAIN,
   sendAgainId,
@@ -13,7 +14,7 @@ import {
   type RetryTarget,
   type RunRawRead,
 } from "@clawtrate/core";
-import type { Message } from "@clawtrate/engine/wire";
+import { saidInto, type Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
 import { briefOf } from "../fold/transcript.ts";
@@ -51,7 +52,11 @@ class CopyGone extends Error {}
 const retries = new WeakMap<EngineClient, Map<string, Promise<Retried>>>();
 
 /** The copy of `message` in the chat, sent from any device: by the id it went under. */
-const copyOf = (client: EngineClient, key: string, message: Message): Message | undefined =>
+const copyOf = (
+  client: EngineClient,
+  key: string,
+  message: Pick<Message, "id">,
+): Message | undefined =>
   client
     .record(key)
     ?.messages.find(({ commandId }) => commandId?.startsWith(sendAgainPrefix(message.id)));
@@ -97,6 +102,15 @@ function personMessage(viewer: Viewer, key: string, id: string): Message {
   return message;
 }
 
+/** All that goes with `message`, as its row shows it: it alone on an engine that takes no more along. */
+function goingWith(client: EngineClient, key: string, message: Message): Message[] {
+  const record = client.record(key);
+  if (client.state.connection.sendsRunAgain !== true || record === undefined) return [message];
+  const runs = record.turns.filter((turn) => turn.messageId === message.id);
+  const went = (id: string) => copyOf(client, key, { id }) !== undefined;
+  return saidInto(message, new Set(runs.map(({ id }) => id)), record.messages, went);
+}
+
 /**
  * A new message of the same words, the tasks it linked and its files, by the ids the engine holds
  * them under. A file the engine no longer holds refuses the whole send, in its words.
@@ -108,18 +122,20 @@ function sendCopy(
   { pastWeekLimit, asRun, retryOn, withoutApp }: How,
   id: string,
 ): Promise<string> {
-  const attachments = message.files.map((file) => ({
+  const all = goingWith(client, key, message);
+  const given = all.flatMap((each) => each.files);
+  const attachments = given.map((file) => ({
     fileName: file.name,
     mimeType: file.type,
     sizeBytes: file.size,
   }));
-  const files = message.files.map((file) => ({ fileId: file.id }));
+  const files = given.map((file) => ({ fileId: file.id }));
   const answered = message.replyTo?.messageId;
   const app = message.app === withoutApp ? undefined : message.app;
   return client.sending(
     key,
     {
-      text: message.text,
+      text: all.flatMap(({ text }) => (text.trim() === "" ? [] : [text])).join("\n\n"),
       attachments,
       files,
       ...(app && { app }),

@@ -121,6 +121,34 @@ async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Fram
   }
 }
 
+/**
+ * From here on an engine imported anew runs, in place of its helper's `own` script, what `script`
+ * makes of it. Each start of one is added to what this returns.
+ */
+function replaceHelper(script: (own: string) => string): string[] {
+  const starts: string[] = [];
+  vi.resetModules();
+  vi.doMock("node:worker_threads", async (load) => {
+    const threads = await load<typeof Threads>();
+    return {
+      ...threads,
+      Worker: class extends threads.Worker {
+        constructor(code: string, options: Threads.WorkerOptions) {
+          const own = Buffer.from(String(options.workerData), "base64").toString("utf16le");
+          const workerData = Buffer.from(script(own), "utf16le").toString("base64");
+          super(code, { ...options, workerData });
+          starts.push("helper");
+        }
+      },
+    };
+  });
+  onTestFinished(() => {
+    vi.doUnmock("node:worker_threads");
+    vi.resetModules();
+  });
+  return starts;
+}
+
 let ids = 0;
 async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
   const id = `c-${++ids}`;
@@ -199,6 +227,38 @@ async function readAll(peer: Peer, taskId: string, path: string, length: number)
   }
 }
 
+/** How the folder `out` is swapped for a junction to `away` as files in it are looked at. */
+function swaps(out: string, aside: string, away: string) {
+  let linked = false;
+  const swap = () => {
+    renameSync(out, aside);
+    symlinkSync(away, out, "junction");
+    linked = true;
+  };
+  const restore = () => {
+    if (!linked) return;
+    rmdirSync(out);
+    renameSync(aside, out);
+    linked = false;
+  };
+  function reset() {
+    looking.before.clear();
+    looking.then.clear();
+    restore();
+  }
+  // The same folder is back at each check of it, and the junction at each lookup below it.
+  function repeat(name: string) {
+    looking.before.set(join(out, name), () => {
+      swap();
+      looking.before.set(out, () => {
+        restore();
+        looking.before.set(join(out, name), swap);
+      });
+    });
+  }
+  return { swap, restore, reset, repeat };
+}
+
 describe.runIf(process.platform === "win32")("a task's files and a bot's folder on Windows", () => {
   it("#2111 F-152: omits unchecked entries while reading and recording task files", async () => {
     const e = await engine();
@@ -217,34 +277,8 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
       [changed("second", [change])],
     ]);
     await turn(e.peer, taskId, 1);
-    let linked = false;
-    const swap = () => {
-      renameSync(out, aside);
-      symlinkSync(away, out, "junction");
-      linked = true;
-    };
-    const restore = () => {
-      if (!linked) return;
-      rmdirSync(out);
-      renameSync(aside, out);
-      linked = false;
-    };
-    function reset() {
-      looking.before.clear();
-      looking.then.clear();
-      restore();
-    }
+    const { swap, restore, reset, repeat } = swaps(out, aside, away);
     onTestFinished(reset);
-    // The same folder is back at each check of it, and the junction at each lookup below it.
-    function repeat(name: string) {
-      looking.before.set(join(out, name), () => {
-        swap();
-        looking.before.set(out, () => {
-          restore();
-          looking.before.set(join(out, name), swap);
-        });
-      });
-    }
     const path = "out/note.md";
     for (const [kind, payload] of [
       ["task.files.file", { taskId, path }],
@@ -309,26 +343,8 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
   });
 
   it("#6099: an engine closes within five seconds while a folder waits for a helper that hasn't started", async () => {
-    vi.resetModules();
-    const starts: string[] = [];
-    vi.doMock("node:worker_threads", async (load) => {
-      const threads = await load<typeof Threads>();
-      return {
-        ...threads,
-        Worker: class extends threads.Worker {
-          constructor(code: string, options: Threads.WorkerOptions) {
-            // A real PowerShell that never says it is ready.
-            const script = Buffer.from("[Threading.Thread]::Sleep(60000)", "utf16le");
-            super(code, { ...options, workerData: script.toString("base64") });
-            starts.push("helper");
-          }
-        },
-      };
-    });
-    onTestFinished(() => {
-      vi.doUnmock("node:worker_threads");
-      vi.resetModules();
-    });
+    // A real PowerShell that never says it is ready.
+    const starts = replaceHelper(() => "[Threading.Thread]::Sleep(60000)");
     const { startEngine: start } = await import("../src/index.ts");
     const e = await engine(undefined, start);
     const { botId } = await newBot(e);
@@ -340,6 +356,80 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
     expect(performance.now() - from).toBeLessThan(5_000);
     await new Promise((resolve) => setTimeout(resolve, 200));
     expect(starts).toEqual(["helper"]);
+  }, 40_000);
+
+  /** A task whose run is over and reported `plan.md`, in an engine with the helper `replaceHelper` set. */
+  async function reported() {
+    const { startEngine: start } = await import("../src/index.ts");
+    const e = await engine(undefined, start);
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    writeFileSync(join(folder, "plan.md"), NOTES);
+    e.plan(() => [[changed("first", [{ path: "plan.md", kind: "made" }])]]);
+    await turn(e.peer, taskId, 1);
+    return { ...e, taskId };
+  }
+
+  it("#6400: an engine opens and works while its helper still starts, and a file a run made opens once the helper has checked it", async () => {
+    const resume = join(tempDir("engine-late-helper-"), "resume");
+    const waits = `while (![IO.File]::Exists('${resume.replaceAll("'", "''")}')) { [Threading.Thread]::Sleep(20) }`;
+    const starts = replaceHelper((own) => `${waits}\n${own}`);
+    const { started, peer, taskId } = await reported();
+    let given = false;
+    const page = read(await owner(started.port), "task.files", { taskId });
+    const answered = () => (given = true);
+    void page.then(answered, answered);
+    await read(peer, "devices.list", {});
+    expect(given).toBe(false);
+    writeFileSync(resume, "");
+    const made = { path: "plan.md", outside: false, present: true, size: NOTES.length };
+    const { files: listed, unchecked } = await page;
+    expect(listed).toMatchObject([made]);
+    expect(unchecked).toBeUndefined();
+    expect((await readAll(peer, taskId, "plan.md", 3)).bytes).toBe(NOTES);
+    expect(starts).toEqual(["helper"]);
+    // The run waits up to ten seconds for the helper before it goes on.
+  }, 40_000);
+
+  it("#6400: a run that starts with the engine never takes a file put in place of its own for it, with a helper later than five seconds", async () => {
+    const resume = join(tempDir("engine-late-helper-"), "resume");
+    const waits = `while (![IO.File]::Exists('${resume.replaceAll("'", "''")}')) { [Threading.Thread]::Sleep(20) }`;
+    const starts = replaceHelper((own) => `${waits}\n${own}`);
+    const { startEngine: start } = await import("../src/index.ts");
+    const e = await engine(undefined, start);
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const out = join(folder, "out");
+    const away = tempDir("engine-task-files-away-");
+    mkdirSync(out);
+    writeFileSync(join(away, "sample.md"), "only outside the bot's folder");
+    const { repeat, reset } = swaps(out, join(folder, "aside"), away);
+    onTestFinished(reset);
+    e.plan(() => [[changed("first", [{ path: join(out, "sample.md"), kind: "changed" }])]]);
+    // Only the helper tells that the file looked at is another one.
+    repeat("sample.md");
+    // Past the five seconds a later run waits, and within the ten this one does.
+    const late = new Promise((resolve) => setTimeout(resolve, 5_500));
+    await Promise.all([turn(e.peer, taskId, 1), late.then(() => writeFileSync(resume, ""))]);
+    reset();
+    writeFileSync(join(out, "sample.md"), NOTES);
+    expect(await files(e.peer, taskId)).toMatchObject([
+      { path: "sample.md", outside: true, size: null, present: false },
+    ]);
+    expect(await read(e.peer, "task.files.file", { taskId, path: "out/sample.md" })).toEqual({
+      refused: "That file is not one the task changed.",
+    });
+    expect(starts).toEqual(["helper"]);
+  }, 40_000);
+
+  it("#6400: with a helper that ends and never answered, an engine opens and works, and gives no file a run made", async () => {
+    replaceHelper(() => "[Threading.Thread]::Sleep(6000)");
+    const { peer, taskId } = await reported();
+    expect(await read(peer, "task.files", { taskId })).toMatchObject({ files: [], unchecked: 1 });
+    expect(await read(peer, "task.files.file", { taskId, path: "plan.md" })).toEqual({
+      refused: FILE_UNREADABLE,
+    });
+    // The run waits up to ten seconds for the helper before it goes on.
   }, 40_000);
 
   it("#2111: a turn prepares file reports before opening the session and releases them at the end", async () => {

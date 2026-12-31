@@ -1174,8 +1174,7 @@ describe("#3483: Search under the system navigation bar", () => {
     });
     expect(options()).toMatchObject({
       placeholder: "Search",
-      placement: "integrated",
-      allowToolbarIntegration: false,
+      placement: "stacked",
       hideWhenScrolling: false,
       autoCapitalize: "none",
     });
@@ -1338,6 +1337,21 @@ describe("#3483: Search under the system navigation bar", () => {
     await act(async () => options().onCancelButtonPress!({} as never));
     await settle(() => cancelled.length > 0);
     expect(cancelled).toEqual([1]);
+  });
+
+  it("#8493: the bar's Close reaches Search on every iOS, and the bar is laid out again when the text size changes, so its field stays clear of the scopes", async () => {
+    const { cover, options, setOptions } = await barred();
+    // iOS tells the app of Close only for a field in a row of its own.
+    expect(options().placement).toBe("stacked");
+    const before = setOptions.mock.calls.length;
+    native.window.fontScale = 3.12;
+    await cover(false);
+    // Not at once: iOS hasn't resized the field yet.
+    expect(setOptions.mock.calls).toHaveLength(before);
+    await act(() => sleep(600));
+    expect(
+      setOptions.mock.calls.slice(before).map(([{ headerTransparent }]) => headerTransparent),
+    ).toEqual([true, false]);
   });
 
   it("#3220: the bar's Close hides the scopes at once and goes a frame later with what it found, so they never show through its field as the bar grows back", async () => {
