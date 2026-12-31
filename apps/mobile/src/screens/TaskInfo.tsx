@@ -265,20 +265,25 @@ function Trouble({
   retry,
   online,
   preview = false,
+  onPhotosOn,
 }: {
   text: string;
   /** Null where the refusal says asking again won't help. */
   retry: (() => void) | null;
   online: boolean;
   preview?: boolean;
+  onPhotosOn?: () => void;
 }) {
+  const { photosOff } = useRuntime();
   useEffect(() => {
     if (!preview) announce(text);
   }, [preview, text]);
   return (
     <View testID="task-files-error" style={{ gap: S["space-2"], alignItems: "flex-start" }}>
       <Txt>{text}</Txt>
-      {text === SHARE_WORDS.photosOff && <PhoneSettings />}
+      {text === SHARE_WORDS.photosOff && (
+        <PhoneSettings onReturn={() => photosOff() || onPhotosOn?.()} />
+      )}
       {retry && <Button label="Try again" onPress={retry} disabled={!online} style={target} />}
     </View>
   );
@@ -689,7 +694,14 @@ function Reader({
         </View>
       )}
       {previewError?.file === value && <Txt>{previewError.message}</Txt>}
-      {shareError !== null && <Trouble text={shareError} retry={share} online={canShare} />}
+      {shareError !== null && (
+        <Trouble
+          text={shareError}
+          retry={share}
+          online={canShare}
+          onPhotosOn={() => setShareError(null)}
+        />
+      )}
       {(failed !== null || imageFailed || value?.status === "missing") && (
         <Trouble
           text={redact(

@@ -10,7 +10,7 @@ import { clockTime } from "../checkins/commands.ts";
 import { readHelp, type HelpSources } from "../help.ts";
 import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
-import { needsSubscription, whyNotRunnable } from "../turns/commands.ts";
+import { needsSubscription, NOT_SAVED_LINE, whyNotRunnable } from "../turns/commands.ts";
 import { wordsMayManage } from "../turns/speaker.ts";
 import type { StateView, Turn } from "../types.ts";
 import {
@@ -53,6 +53,32 @@ export const CHECK_BOT_WORDS = {
     "This is still wrong after your repair. Don't try another one: tell the person what you found " +
     "and what you did, and stop.",
 } as const;
+
+/** Said with any of those when the card of the bot's newest failed run says it. */
+export const CHECK_FIRST =
+  "Tell the person to check what the bot did before they send it again. Don't send it yourself.";
+/** Said ahead of that when the bot may not have got the message at all. */
+export const MAYBE_GIVEN = "It isn't known whether the bot got that message.";
+
+/** What stands for the words above that end in Try again, beside `CHECK_FIRST`. */
+const UNTRIED: Readonly<Record<string, string>> = {
+  [CHECK_BOT_WORDS.unclear]:
+    "Tell the person what you found. check_for_update says whether a newer Clawtrate is out.",
+  [CHECK_BOT_WORDS.worked]: "The repair worked. Tell the person what you did.",
+};
+
+/**
+ * What is said where the card of the failed `turn` says to check what the bot did before it is sent
+ * again. The rest of the run couldn't be saved, or its program ended before it showed that it had the
+ * message, or it is the turn of a message or an answer that was given to a run and that nothing more
+ * was heard of, so it never began.
+ */
+function checkFirst(turn: Turn | undefined): string | undefined {
+  if (turn?.failureMessage === NOT_SAVED_LINE) return CHECK_FIRST;
+  if (turn?.failureDetail === undefined || !turn.handed) return undefined;
+  const maybe = turn.failureKind === "process-ended" || turn.startedAt === null;
+  return maybe ? `${MAYBE_GIVEN} ${CHECK_FIRST}` : undefined;
+}
 
 /** What a look found: what is wrong, each with what can be done, and what isn't known. */
 interface Found {
@@ -348,6 +374,7 @@ export const checkBot = defineTool({
         : well && turn === undefined
           ? CHECK_BOT_WORDS.well
           : CHECK_BOT_WORDS.unclear;
+    const first = checkFirst(turn);
     const subscription = record.view((state) => state.subscription(now.subscription));
     const section = (title: string, lines: readonly string[]) =>
       lines.length === 0 ? [] : [title, ...lines.map((line) => `- ${line}`)];
@@ -375,7 +402,9 @@ export const checkBot = defineTool({
       // A time limit is a stop. There is no failed message to try again.
       limit && (next === CHECK_BOT_WORDS.unclear || next === CHECK_BOT_WORDS.worked)
         ? "Tell the person what you found."
-        : next,
+        : first === undefined
+          ? next
+          : `${first} ${UNTRIED[next] ?? next}`,
     ].join("\n");
     return found.setting ? { text, setting: found.setting } : text;
   },

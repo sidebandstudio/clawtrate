@@ -83,6 +83,10 @@ export const updateDiskFull = (on: string): string =>
 export const updateDiskFullThen = (on: string): string =>
   `There wasn't enough free space ${on} for the update.`;
 
+/** The desktop app there runs the engine, and updates it with itself. */
+export const updateInApp = (on: string): string =>
+  `Open Clawtrate ${on}: it offers its own updates.`;
+
 export const updateUnfinished = (on: string): string =>
   `An earlier update ${on} isn't finished. Try again in a minute.`;
 

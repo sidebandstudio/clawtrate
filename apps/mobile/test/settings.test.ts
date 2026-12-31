@@ -4543,6 +4543,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     await act(async () => end.resolve({ result: "failed", reason: "installer-failed" }));
     expect(screen.text()).toContain("Claude Code didn't update.");
     expect(textOf(screen.byId("update-claude"))).toBe("Try again");
+    await screen.button("update-other-ways-claude");
     const copy = screen.byId("update-copy-claude");
     expect(copy.props.style({ pressed: false })).toContainEqual(
       expect.objectContaining({ alignSelf: "stretch" }),
@@ -4605,6 +4606,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(screen.text()).not.toContain(ENGINE_UNCONFIRMED);
     await screen.render({ engineAgents: [old] });
     expect(screen.text()).toContain(ENGINE_UNCONFIRMED);
+    await screen.button("update-other-ways-claude");
     expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
     await screen.button("update-claude");
     expect(screen.text()).toContain("Claude Code didn't update.");
@@ -4628,12 +4630,45 @@ describe("Providers in iPhone Settings on the engine", () => {
     const { canUpdate: _canUpdate, ...manual } = old;
     await screen.render({ engineAgents: [manual] });
     expect(() => screen.byId("update-claude")).toThrow();
+    await screen.button("update-other-ways-claude");
     expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
     await screen.render({ engineAgents: [{ ...manual, updateTo: "3.1" }] });
     expect(screen.text()).toContain("Update it to version 3.1");
     expect(() => screen.byId("update-copy-claude")).toThrow();
     await screen.render({ engineAgents: [{ ...old, updateBroke: true }] });
     expect(screen.text()).toContain("Claude Code didn't update, and now it doesn't start.");
+  });
+
+  it("#8714: an agent too old on iPhone leads with Update, then Try again, and its command stands only under Other ways, closed", async () => {
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "updateAgent"
+          ? { result: "failed", reason: "installer-failed" }
+          : undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => void screen.dispose());
+    await screen.render({ accounts, connection: updatingOn, engineAgents: [old] });
+    await screen.button("providers-open");
+    expect(textOf(screen.byId("update-claude"))).toBe("Update");
+    expect(() => screen.byId("update-other-ways-claude")).toThrow();
+    await screen.button("update-claude");
+    expect(textOf(screen.byId("update-claude"))).toBe("Try again");
+    const { canUpdate: _canUpdate, ...manual } = old;
+    for (const row of [old, manual]) {
+      await screen.render({ engineAgents: [row] });
+      expect(screen.byId("update-other-ways-claude").props.accessibilityState).toEqual({
+        expanded: false,
+      });
+      expect(textOf(screen.byId("update-check-claude"))).toBe("Check again");
+      expect(() => screen.byId("update-copy-claude")).toThrow();
+      expect(screen.text()).not.toContain(FIRST_RUN_WORDS.updateByHand);
+    }
+    await screen.button("update-other-ways-claude");
+    expect(screen.text()).toContain(FIRST_RUN_WORDS.updateByHand);
+    expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
   });
 
   it("F-476 F-477: lists each agent's subscriptions with their state and the bots on each, and a bot opens", () => {
@@ -4669,7 +4704,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
   });
 
-  it("#3064: a signed-out agent that signs in only in its own terminal shows the engine's command to copy", () => {
+  it("#8714: a signed-out agent that signs in only in its own terminal says so on iPhone, with the engine's command to copy under Other ways, closed", () => {
     const signedOut = {
       ...extra,
       accounts: {
@@ -4697,8 +4732,11 @@ describe("Providers in iPhone Settings on the engine", () => {
       signedOut,
     );
     press(renderer, "providers-open");
-    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-opencode" }))).toBe(
-      "To sign in to OpenCode, run this on Garden Mac.opencode auth loginCopy",
+    const block = () => textOf(renderer.root.findByProps({ testID: "providers-sign-in-opencode" }));
+    expect(block()).toBe("OpenCode isn't signed in on Garden Mac.Other ways");
+    press(renderer, "providers-other-ways-opencode");
+    expect(block()).toBe(
+      "OpenCode isn't signed in on Garden Mac.Other waysTo sign in to OpenCode, run this on Garden Mac.opencode auth loginCopy",
     );
     expect(byRole(renderer, "button", "Copy opencode auth login")).toHaveLength(1);
     expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in")).toEqual([]);
@@ -4872,7 +4910,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
     press(old.renderer, "providers-open");
     expect(textOf(old.renderer.root.findByProps({ testID: "providers-sign-in-kiro" }))).toBe(
-      "To sign in to Kiro, run this on Garden Mac.kiro-cli loginCopy",
+      "Kiro isn't signed in on Garden Mac.Other ways",
     );
     expect(
       old.renderer.root.findAll((node) => node.props.testID === "providers-sign-in-start-kiro"),
@@ -5042,6 +5080,7 @@ describe("Providers in iPhone Settings on the engine", () => {
         signedOut,
       );
       press(renderer, "providers-open");
+      press(renderer, "providers-other-ways-opencode");
       const command = renderer.root.find(
         (node) => (node.type as unknown) === "Text" && textOf(node) === "opencode auth login",
       );
@@ -6153,6 +6192,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
     state?: Partial<ClawtrateState>;
     title: string;
     line?: string;
+    otherWays?: true;
     buttons: [string, BridgeCommand][];
   };
   const again: [string, BridgeCommand] = ["Try again", { type: "updateEngine" }];
@@ -6283,14 +6323,23 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "failed: an engine from before updates from the app",
       update: { phase: "failed", reason: "not-available", asked: true },
       title: "Couldn't update Clawtrate on Garden Mac.",
-      line: "Clawtrate on Garden Mac is too old to update from the app, so run clawtrate-engine update there once.",
+      line: "Clawtrate on Garden Mac is too old to update from the app.",
+      otherWays: true,
       buttons: [],
     },
     {
       name: "failed: a computer that can't run the update outside the engine",
       update: { phase: "failed", reason: "not-supported", asked: true },
       title: "Couldn't update Clawtrate on Garden Mac.",
-      line: "Garden Mac can't update Clawtrate from the app, so run clawtrate-engine update there.",
+      line: "Garden Mac can't update Clawtrate from the app.",
+      otherWays: true,
+      buttons: [],
+    },
+    {
+      name: "failed: the Clawtrate app there runs it",
+      update: { phase: "failed", reason: "not-packaged", detail: "in-app", asked: true },
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Open Clawtrate on Garden Mac: it offers its own updates.",
       buttons: [],
     },
     {
@@ -6327,10 +6376,11 @@ describe("F-791: Update engine in iPhone Settings", () => {
       if (each.update !== available) press(view.renderer, "engine-update-start");
       view.set({ ...each.state, engineUpdate: each.update });
       expect(said(view.renderer, "engine-update-title")).toEqual([each.title]);
-      expect(
-        visible(view.renderer, "engine-update-line").map((node) => node.props.accessibilityLabel),
-      ).toEqual(each.line ? [each.line] : []);
-      expect(buttons(view.renderer)).toEqual(each.buttons.map(([label]) => label));
+      expect(said(view.renderer, "engine-update-line")).toEqual(each.line ? [each.line] : []);
+      expect(buttons(view.renderer)).toEqual([
+        ...(each.otherWays ? ["Other ways"] : []),
+        ...each.buttons.map(([label]) => label),
+      ]);
       expect(visible(view.renderer, "engine-update-title")[0]!.props.accessibilityState).toEqual({
         busy: each.update.phase === "updating" || each.update.phase === "restarting",
       });
@@ -6372,18 +6422,42 @@ describe("F-791: Update engine in iPhone Settings", () => {
     act(() => view.renderer.unmount());
   });
 
-  it("a command in the sentence keeps its hyphen whole on screen, and is read as typed", () => {
+  it("#8715: where only the command updates Clawtrate on a computer, it stands under Other ways, closed, and Copy takes it as typed", async () => {
+    const command = "~/.local/bin/clawtrate-engine update";
+    for (const asked of [true, undefined])
+      for (const reason of ["not-supported", "not-available"] as const) {
+        const view = open(available);
+        press(view.renderer, "engine-update-open");
+        view.set({ engineUpdate: { phase: "failed", reason, ...(asked && { asked }) } });
+        expect(shownText(view.renderer.root)).not.toContain("clawtrate");
+        press(view.renderer, "engine-update-other-ways");
+        expect(shownText(view.renderer.root)).toContain("Run this in Terminal on Garden Mac.");
+        const shown = visible(view.renderer, "engine-update-copy")[0]!;
+        expect(shown.props.accessibilityLabel).toBe(`Copy ${command}`);
+        native.copy.mockClear();
+        press(view.renderer, "engine-update-copy");
+        expect(native.copy).toHaveBeenCalledWith(command, "Copied command");
+        act(() => view.renderer.unmount());
+      }
+  });
+
+  it("#8715: where the Clawtrate app on a computer runs its bots, iPhone says to open it there, and offers no command", () => {
     const view = open(available);
     press(view.renderer, "engine-update-open");
-    press(view.renderer, "engine-update-start");
-    view.set({ engineUpdate: { phase: "failed", reason: "not-supported", asked: true } });
-    const line = visible(view.renderer, "engine-update-line")[0]!;
-    expect(textOf(line)).toBe(
-      "Garden Mac can't update Clawtrate from the app, so run clawtrate\u2011engine update there.",
-    );
-    expect(line.props.accessibilityLabel).toBe(
-      "Garden Mac can't update Clawtrate from the app, so run clawtrate-engine update there.",
-    );
+    for (const asked of [true, undefined]) {
+      view.set({
+        engineUpdate: {
+          phase: "failed",
+          reason: "not-packaged",
+          detail: "in-app",
+          ...(asked && { asked }),
+        },
+      });
+      expect(said(view.renderer, "engine-update-line")).toEqual([
+        "Open Clawtrate on Garden Mac: it offers its own updates.",
+      ]);
+      expect(buttons(view.renderer)).toEqual([]);
+    }
     act(() => view.renderer.unmount());
   });
 

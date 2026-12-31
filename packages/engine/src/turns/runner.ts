@@ -95,9 +95,10 @@ import {
   engineGave,
   givenAfter,
   givenSaved,
+  memoryFull,
+  untoldAfter,
   givenText,
   madeOn,
-  memoryPart,
   type GivenText,
 } from "./made-on.ts";
 import { refusedAccess } from "../tools/google.ts";
@@ -134,7 +135,6 @@ import {
   type ChatService,
   type ContextPart,
   type FilesRefused,
-  type MemoryScope,
 } from "../wire/frames.ts";
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
@@ -150,6 +150,7 @@ import { notYetLine, notYetThere } from "../bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import {
   NOT_AS_IT_RAN,
+  NOT_SAVED_LINE,
   personCanSendAgain,
   runsWithoutModel,
   saysNo,
@@ -160,7 +161,7 @@ import {
   subscriptionLeft,
   whyNotRunnable,
 } from "./commands.ts";
-import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
+import { accountsLeftOut, missesAccounts, repliesGiven, willAskForWords } from "./speaker.ts";
 import { prepareReports } from "../bots/hold-windows.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import {
@@ -186,6 +187,7 @@ import {
   CANT_WORK,
   noteBlockedFile,
   ONLY_ANSWERS_HERE,
+  notOpenedLine,
   WORK_OFF,
 } from "../chat/work.ts";
 import type { Live } from "./live.ts";
@@ -223,10 +225,6 @@ export const WRITE_AGAIN_MS = 1000;
 export const SAVED_AT_ONCE = 50;
 /** What waits for the record to take it, of all runs together, is at most this long, in bytes. */
 export const UNSAVED_MAX_BYTES = 16 * 1024 * 1024;
-/** Said of a run that had more to save than that: it is ended, or its last words are lost. */
-export const NOT_SAVED_LINE =
-  "The rest of this run couldn't be saved, so it's missing here. " +
-  "Check what the bot did before you send it again.";
 /** A handoff is already committed. Give the program this long to identify its completed call. */
 const HANDOFF_RECEIPT_MS = 2000;
 /** How a program names a tool of the engine's own server, before the tool's own name. */
@@ -478,6 +476,8 @@ export interface BotSetup {
   readonly unread?: readonly string[];
   /** The engine's rules, which follow it. */
   readonly rules?: string;
+  /** Its settings file can't be opened now, so this run gets no accounts (`bots/folder-held.ts`). */
+  readonly withoutAccounts?: true;
   /** Values no event may show. */
   readonly secrets?: readonly string[];
 }
@@ -674,8 +674,8 @@ export interface GrantCalls {
   asksChanges?: boolean | "never";
   /** Real work from a person's private chat: its own few tools, for such turns alone. */
   work?: boolean;
-  /** Runs `save`, a call's write of the bot's memory `file` in `scope` (`MemoryPlace.saving`). */
-  saving?: (file: string, scope: MemoryScope, save: () => void) => void;
+  /** Runs `save`, a call's write of the notes `saved` to the bot's memory (`MemoryPlace.saving`). */
+  saving?: (saved: readonly string[], save: () => void) => void;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -1238,8 +1238,8 @@ interface Held {
   readonly ownFolder: string | undefined;
   /** For a named subscription, the folder it was confirmed on when this session was opened. */
   readonly home: string | null;
-  /** The bot's setup it was opened with; a change opens a new one. */
-  readonly key: string;
+  /** The bot's setup it was opened with, or has by its own save; a change opens a new one. */
+  key: string;
   /**
    * The bot's skills as they were just before it was opened; a change opens a new one. None on a
    * machine, which gets no skills from the engine, or when they could not be read.
@@ -1268,7 +1268,7 @@ interface Held {
    */
   readonly machine: string | undefined;
   /** The bot's own text as a conversation on Codex has it (`givenText`). */
-  readonly text: GivenText | undefined;
+  text: GivenText | undefined;
   /** The hashes of that its conversation has: older ones until a turn that told of new ones answers. */
   given?: string | undefined;
   /**
@@ -2538,29 +2538,28 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /**
-   * Runs `save`, a write of the bot's memory by a call of the task's session granted `calls`. A
-   * conversation on Codex that had the part as it was then has it as saved (`givenSaved`), so the
-   * bot isn't told its own save back (#4728).
+   * Runs `save`, a write of the notes `saved` to the bot's memory by a call of the task's session
+   * granted `calls`. A conversation on Codex that had its memory as it was then has it as saved
+   * (`givenSaved`), so the bot isn't told its own save back (#4728). When the memory is full, it goes
+   * on in its session too, on any program: each save there also moves an older note out.
    */
-  const ownSave = (
-    taskId: string,
-    calls: object,
-    file: string,
-    scope: MemoryScope,
-    save: () => void,
-  ) => {
+  const ownSave = (taskId: string, calls: object, saved: readonly string[], save: () => void) => {
     const held = sessions.get(taskId);
     const turn = active.get(taskId);
     const { preview } = resolveBot;
-    if (held?.calls !== calls || held.text === undefined || turn === undefined || !preview)
-      return save();
-    const textNow = () => {
-      const bot = preview(held.botId, taskId);
-      return bot && givenText(bot, held.machine);
-    };
-    const before = textNow();
+    if (held?.calls !== calls || turn === undefined || !preview) return save();
+    const before = preview(held.botId, taskId);
     save();
-    const given = givenSaved(held.given, memoryPart(file, scope), before, textNow());
+    const after = preview(held.botId, taskId);
+    if (before === undefined || after === undefined) return;
+    const untold = untoldAfter(before, after, saved);
+    const [was, now] = [before, after].map((bot) => givenText(bot, held.machine));
+    const same = held.key === keyOf(before, held.machine);
+    if (same && untold.size === 0 && memoryFull(before)) {
+      held.key = keyOf(after, held.machine);
+      held.text = now;
+    }
+    const given = givenSaved(held.given, untold, was, now);
     if (given !== held.given) keepGiven(turn, held, `saved:${++turn.count}`, given);
   };
 
@@ -3667,7 +3666,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const proves = (machine === undefined ? adapter : agents.get(bot.agent))?.capabilities();
     const granted = (onlyAnswers ? undefined : tools)?.grant(task.botId, task.id, {
       engineCall: (call) => engineCall(task.id, calls, call),
-      saving: (file, scope, save) => ownSave(task.id, calls, file, scope, save),
+      saving: (saved, save) => ownSave(task.id, calls, saved, save),
       // Whether its calls come with no ticket, or each with its own.
       ...(proves?.engineReceipts === true && { receipts: true }),
       ...(proves?.engineTickets === true && { tickets: true }),
@@ -4073,8 +4072,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const before = record.view((state) => settingsOf(state, task.id, botId, turn.id));
       bot = await resolveBot(botId, task.id, sent);
       if (bot === undefined) {
-        const missing = record.view((state) => missingFolderLine(state.bot(botId)));
-        const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
+        const row = record.view((state) => state.bot(botId));
+        const line =
+          missingFolderLine(row) ??
+          resolveBot.missing?.(botId) ??
+          (row?.status === "ready" ? notOpenedLine(row.name) : "This bot no longer exists.");
         return finish(turn, "failed", { kind: "other" }, line);
       }
       const resolved = bot;
@@ -4117,6 +4119,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return finish(turn, "failed", { kind: "other" }, settingsChangedLine(canSendAgain(turn)));
       }
     }
+    // Nobody can tell now whether its folder is still its own (`bots/folder-held.ts`): a message from
+    // Slack or Discord isn't run, and any other gets no accounts.
+    const { withoutAccounts } = bot;
+    if (withoutAccounts && message.via !== undefined)
+      return finish(turn, "failed", { kind: "other" }, notOpenedLine(botName(task.botId)));
     // Sent again as a run that ended signed out: on that run's subscription and computer, or not at
     // all. Another computer's default goes by the same name as the one here.
     const now = record.view((state) => state.bot(task.botId));
@@ -4245,6 +4252,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       subscriptionId: subscription,
       ...(choice.model === undefined ? {} : { model: choice.model }),
       folder: createHash("sha256").update(bot.folder).digest("hex").slice(0, 32),
+      ...(withoutAccounts && { folderHeld: true }),
     };
     // Hold the turn to these settings again after waiting for skills or resuming on a restart.
     const resumedOn = record.view((state) => settingsOf(state, task.id, task.botId, turn.id));
@@ -4268,6 +4276,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       (each) => record.view((state) => state.task(each.taskId)?.botId) === task.botId,
     );
     active.set(turn.taskId, turn);
+    // Once a chat while it lasts, and only when these words could have used an account.
+    const heldSince = record.view((state) =>
+      withoutAccounts && missesAccounts(state, task.botId, turn.id)
+        ? state.folderHeld(task.botId)
+        : undefined,
+    );
+    if (heldSince !== undefined)
+      commitAs(task.id, `folder-held:${task.id}:${heldSince}`, "turn.notice", {
+        taskId: task.id,
+        accountsOff: true,
+      });
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
     turn.age = turnAge(clock, turn.startedAt);
@@ -4799,16 +4818,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const reached = record.view((state) => {
       if (turn.stopRequested) return [];
       if (command.kind === "turn.limit")
-        return limitReaches(state, turn, command).map(({ handoff }) => handoff);
-      return stopReaches(state, turnId).filter((asked) => {
-        const status = asked.turnId === null ? undefined : state.turn(asked.turnId)?.status;
-        return status === "queued" || status === "running";
-      });
+        return limitReaches(state, turn, command).map((each) => each.turn);
+      return stopReaches(state, turnId)
+        .flatMap(({ turn: each }) =>
+          each?.status === "queued" || each?.status === "running" ? [each] : [],
+        )
+        .filter((each) => each.taskId !== taskId);
     });
     for (const asked of reached) keepUnsaved(asked.taskId, command, key, taskId);
     stopNow(running);
     for (const asked of reached) {
-      const other = runningFor({ taskId: asked.taskId, turnId: asked.turnId });
+      const other = runningFor({ taskId: asked.taskId, turnId: asked.id });
       if (other !== undefined && !other.stopRequested) stopNow(other);
     }
     return true;

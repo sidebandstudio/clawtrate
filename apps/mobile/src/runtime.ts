@@ -107,6 +107,8 @@ export type Runtime = {
   readOn: (items: readonly TranscriptItem[]) => ShownStamp;
   /** Offer a file in the system's share sheet (`host/share.ts`). */
   shareFile: ShareFile;
+  /** iOS has adding to Photos off for the app. Asks nothing. */
+  photosOff: () => boolean;
   previews: DocumentPreviews;
   inlinePictures: ReturnType<typeof createInlinePictures>;
   /** The device switches' saves, kept while the app runs (`switch-saves.ts`). */
@@ -636,6 +638,7 @@ function createRuntime(
     redactExcerpt: secrets.excerpt,
     readOn: reads.of,
     shareFile,
+    photosOff: ios.photosOff,
     previews,
     saves: createSwitchSaves(send, secrets.redact),
     drafts,

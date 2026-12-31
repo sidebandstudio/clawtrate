@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { taskNotesFile, TURN_MEMORY_MAX_BYTES, TURN_PROFILE_MAX_BYTES } from "../src/bots/index.ts";
+import { taskNotesFile, TURN_MEMORY_MAX_BYTES } from "../src/bots/index.ts";
 import {
   botEffectHandlers,
   CONTEXT_PART_MAX_CHARS,
@@ -217,11 +217,10 @@ describe("previewing a task's next turn", () => {
 
   it("#3561: of the main task when none is named, says what the size limit left out", async () => {
     const { home, agent, peer, botId, taskId } = await setUp();
-    // The profile takes at most its share, whatever is left of the limit.
     mkdirSync(join(home, "profile"), { recursive: true });
     writeFileSync(
       join(home, "profile", "USER.md"),
-      `- Lives in Lisbon.\n- ${"p".repeat(TURN_PROFILE_MAX_BYTES)}\n`,
+      `- ${"p".repeat(TURN_MEMORY_MAX_BYTES)}\n- Lives in Lisbon.\n`,
     );
     writeFileSync(
       join(home, "bots", botId, "MEMORY.md"),
@@ -627,7 +626,7 @@ describe("previewing a task's next turn", () => {
 
     it.each([
       ["", "- Lives in Lisbon.\n"],
-      [", past what fits of it", "- Lives in Lisbon.\n".repeat(TURN_PROFILE_MAX_BYTES / 16)],
+      [", past what fits of it", "- Lives in Lisbon.\n".repeat(TURN_MEMORY_MAX_BYTES / 16)],
     ])(
       "#4728: shows one who may not see the person's profile no change of memory when only the profile changed%s",
       async (_past, profile) => {
@@ -644,7 +643,7 @@ describe("previewing a task's next turn", () => {
       const { contexts } = await seenAfter((home) => {
         writeFileSync(
           join(home, "profile", "USER.md"),
-          "- Lives in Lisbon.\n".repeat(TURN_PROFILE_MAX_BYTES / 16),
+          "- Lives in Lisbon.\n".repeat(TURN_MEMORY_MAX_BYTES / 16),
         );
       });
       const LEFT_OUT = "[Left out to fit: the rest of the person's profile.]\n\n";
@@ -688,8 +687,9 @@ describe("previewing a task's next turn", () => {
       const { botId, taskId } = await botAndTask(first.peer, "Ada");
       const file = join(home, "bots", botId, "MEMORY.md");
       const train = "Take the train on weekdays.";
-      const prefix = `- ${old}\n- `.padEnd(TURN_MEMORY_MAX_BYTES - 1, "x") + "\n";
-      writeFileSync(file, `${prefix}- ${train}\n- ${"z".repeat(2000)}\n`);
+      // The itinerary, last, and the filler leave no room for the train.
+      const filler = "x".repeat(TURN_MEMORY_MAX_BYTES - old.length - 20);
+      writeFileSync(file, `- ${"z".repeat(2000)}\n- ${train}\n- ${filler}\n- ${old}\n`);
       await turn(first.peer, taskId, "Hello");
       expect(first.agent.opened[0]!.instructions).not.toContain(train);
       await turn(first.peer, taskId, "Forget the old itinerary.");
@@ -721,6 +721,29 @@ describe("previewing a task's next turn", () => {
         ...say("Noted."),
       ],
     ];
+
+    it.each(["codex", "claude"])(
+      "#8802: with a full memory, a chat on %s that saves ten notes keeps its session and is told none of it, and a new chat has them all",
+      async (agent) => {
+        const notes = Array.from({ length: 10 }, (_, n) => `Seat ${n} is by the window.`);
+        const saving = notes.map((text, n): ScriptStep[] => [
+          { type: "tool", id: `saved-${n}`, tool: "remember", input: { scope: "bot", text } },
+          ...say("Noted."),
+        ]);
+        const bot = await begun(agent, [say("Noted."), ...saving, say("Noted.")]);
+        const old = Array.from({ length: 300 }, (_, n) => `- Bed ${n}: ${"dry soil ".repeat(10)}`);
+        bot.write("MEMORY.md", `${old.join("\n")}\n`);
+        // Opened again with the memory it has now.
+        await bot.next();
+        expect(bot.sessions()).toBe(2);
+        for (const _ of notes) expect(await bot.next()).not.toMatch(TOLD);
+        expect(await bot.next()).not.toMatch(TOLD);
+        expect(bot.sessions()).toBe(2);
+        await bot.restart();
+        expect(await bot.next()).not.toMatch(TOLD);
+        for (const text of notes) expect(bot.opened().instructions).toContain(`- ${text}`);
+      },
+    );
 
     it("#4728: a conversation on Codex isn't told back what its bot saved in its memory", async () => {
       const bot = await begun("codex", saves);

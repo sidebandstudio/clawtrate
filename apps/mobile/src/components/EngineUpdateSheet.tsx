@@ -21,38 +21,13 @@ import {
 } from "../presentation/engine-update.ts";
 import { phoneMachine } from "../presentation/gateway-state.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
-import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { AgentCommand, OtherWays } from "./AgentUpdate.tsx";
 import { CloseIcon } from "./icons.tsx";
 import { EngineScene } from "./EngineScene.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
 import { Button, RoundButton, SHEET_TURNS, Txt } from "./ui.tsx";
-
-// The command wraps only between its words (design rule 25): a hyphen iOS doesn't break at.
-const SHOWN_COMMAND = UPDATE_COMMAND.replace("-", "\u2011");
-
-/** The grey sentence, the command it names, if any, in the code face and read as typed. */
-function Line({ text, centered }: { text: string; centered: boolean }) {
-  const [before, after] = text.split(UPDATE_COMMAND);
-  return (
-    <Txt
-      testID="engine-update-line"
-      color="text-muted"
-      accessibilityLabel={text}
-      style={centered && { textAlign: "center" }}
-    >
-      {before}
-      {after !== undefined && (
-        <>
-          <Txt color="text-muted" style={{ fontFamily: FONTS.mono }}>
-            {SHOWN_COMMAND}
-          </Txt>
-          {after}
-        </>
-      )}
-    </Txt>
-  );
-}
 
 export function EngineUpdateSheet({
   view,
@@ -160,8 +135,24 @@ export function EngineUpdateSheet({
                       {`Installed version ${update.current}`}
                     </Txt>
                   )}
-                  {view.line && <Line text={view.line} centered={!!scene} />}
+                  {view.line && (
+                    <Txt
+                      testID="engine-update-line"
+                      color="text-muted"
+                      style={scene && { textAlign: "center" }}
+                    >
+                      {view.line}
+                    </Txt>
+                  )}
                 </View>
+                {view.otherWays && (
+                  <OtherWays
+                    testID="engine-update-other-ways"
+                    line={`Run this in Terminal on ${computer}.`}
+                  >
+                    <AgentCommand command={UPDATE_COMMAND} testID="engine-update-copy" />
+                  </OtherWays>
+                )}
                 {buttons.length > 0 && (
                   <View
                     style={{

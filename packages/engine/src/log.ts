@@ -4,6 +4,7 @@ import { pageCalls } from "./calls/record.ts";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stmt } from "./statements.ts";
 import { fittingMessages, SIZED } from "./tasks/page-size.ts";
+import { ANYONES } from "./tasks/shown.ts";
 import { ownWords, stateView, toMessages } from "./state.ts";
 import {
   ITEMS,
@@ -125,9 +126,9 @@ export function eventsAfter(
 
 type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier" | "calls">;
 
-/** What a bot may read, the same for a page and a single message: never a line only the owner is sent. */
+/** What a bot may read, the same for a page and a single message: never a line only some are sent. */
 const GIVEN = `AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)
-  AND COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'`;
+  AND ${ANYONES}`;
 
 /**
  * The parts of a task that holds a chat brought over (`StateView.broughtFrom`): what was said in it

@@ -70,6 +70,7 @@ const MENU = [
   { what: "camera", title: W.camera, symbol: "camera" },
   { what: "files", title: W.files, symbol: "folder" },
 ] as const;
+const CAMERA = MENU[1];
 const PREVIEW = 32;
 
 /** A draft's chosen files against the gateway's limits, "+" for more, and images pasted. */
@@ -129,6 +130,9 @@ export function useAttach(
     }
   };
 
+  // Chosen files go to the draft shown now, even if another is shown by the time they come.
+  const open = (item: (typeof MENU)[number]) =>
+    void choose(item, draft, view.room, { generation: attached.generation(), most: view.most });
   return {
     view: {
       ...view,
@@ -153,11 +157,12 @@ export function useAttach(
         const item = MENU.find((each) => id === `attach:${each.what}`);
         if (!item) return;
         chosen();
-        // Chosen files go to the draft shown now, even if another is shown by the time they come.
-        void choose(item, draft, view.room, { generation: attached.generation(), most: view.most });
+        open(item);
       },
     }),
     remove: (key: string) => attached.remove(draft, key),
+    /** Camera once more, back from iPhone Settings: it opens, or the line says it is still off. */
+    cameraAgain: () => open(CAMERA),
   };
 }
 
@@ -242,6 +247,7 @@ export function AttachedFiles({
   view,
   line,
   onRemove,
+  onCameraAgain,
   onHeight,
   reply,
   tasks = [],
@@ -249,6 +255,7 @@ export function AttachedFiles({
   view: AttachedView;
   line: string | null;
   onRemove: (key: string) => void;
+  onCameraAgain: () => void;
   /** How tall they are drawn. */
   onHeight?: (height: number) => void;
   reply?: ReactNode;
@@ -269,7 +276,7 @@ export function AttachedFiles({
           {line}
         </Txt>
       )}
-      {line === W.cameraOff && <PhoneSettings />}
+      {line === W.cameraOff && <PhoneSettings onReturn={onCameraAgain} />}
       {(view.rows.length > 0 || tasks.length > 0) && (
         <ScrollView
           testID="attached-list"
