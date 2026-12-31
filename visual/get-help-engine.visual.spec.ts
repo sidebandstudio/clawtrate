@@ -460,7 +460,6 @@ const WHY: {
     title: "a run at the limit for free models says so, and what to do next",
     error: { kind: "usage-limit", free: true },
     line: "This run reached the limit for free models.",
-    instead: "Try again later or choose a model from another provider.",
     opens: `${OPENS} The message includes “That run reached the limit for free models.”`,
   },
   {
@@ -512,6 +511,8 @@ for (const size of SHOWN) {
         await recorded(page, error);
         await panel.getByTestId("help-check").click();
         await expect(panel.getByTestId("help-attempt")).toContainText(line);
+        if (error.free)
+          await expect(panel.getByTestId("help-attempt-fix")).toHaveText("Change model");
         const next = panel.getByTestId("help-attempt-instead");
         if (instead) await expect(next).toHaveText(instead);
         else await expect(next).toHaveCount(0);
