@@ -560,16 +560,20 @@ public static class Wizard {
   [DllImport("user32", CharSet=CharSet.Unicode)]
   static extern IntPtr SendMessageW(IntPtr window, uint message, IntPtr first, string second);
   [DllImport("user32")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
+  [DllImport("user32")] static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint how);
   public static IntPtr Control(int process, int control) {
     IntPtr found = IntPtr.Zero;
     EnumWindows((window, data) => {
       int id;
       GetWindowThreadProcessId(window, out id);
-      if (id == process && IsWindowVisible(window))
+      if (id == process && IsWindowVisible(window)) {
+        // Off the screen and behind the rest: the mouse tests press on what is in front.
+        SetWindowPos(window, new IntPtr(1), -20000, -20000, 0, 0, 0x0011);
         EnumChildWindows(window, (child, more) => {
           if (GetDlgCtrlID(child) == control && IsWindowVisible(child) && IsWindowEnabled(child)) found = child;
           return found == IntPtr.Zero;
         }, IntPtr.Zero);
+      }
       return found == IntPtr.Zero;
     }, IntPtr.Zero);
     return found;
