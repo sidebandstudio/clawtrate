@@ -73,13 +73,26 @@ export type SkillSettings = { disabled: Set<string>; externalDirs: number };
 
 /** A profile's `config.yaml`, as far as the reader uses it. */
 export type ProfileSettings = SkillSettings & {
+  /** `timezone`: the clock Hermes runs the profile's jobs by, in place of the computer's. */
+  timeZone?: string;
   /** `model`: the id itself, or its `default` (Hermes's current form); no other value of it. */
   model?: string;
 };
 
+/** A time zone's name, or undefined for one there is none of: Hermes then runs by the computer's. */
+function zoneIn(value: unknown): string | undefined {
+  const timeZone = text(value);
+  try {
+    new Intl.DateTimeFormat("en", { timeZone });
+    return timeZone;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * `config.yaml`'s `skills.disabled`, how many folders `skills.external_dirs` names, and the
- * profile's model.
+ * profile's model and time zone.
  */
 export function readProfileSettings(profile: string, skipped: Skipped[]): ProfileSettings {
   const data = readYaml(profile, "config.yaml", skipped);
@@ -89,9 +102,11 @@ export function readProfileSettings(profile: string, skipped: Skipped[]): Profil
   const external = names(skills.external_dirs, "skills.external_dirs", where, skipped);
   const model =
     typeof data.model === "string" ? text(data.model) : text(record(data.model).default);
+  const timeZone = zoneIn(data.timezone);
   return {
     disabled: new Set(disabled.filter((name) => !ESSENTIAL_SKILLS.has(name))),
     externalDirs: external.length,
     ...(model === undefined ? {} : { model }),
+    ...(timeZone === undefined ? {} : { timeZone }),
   };
 }

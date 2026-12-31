@@ -182,7 +182,7 @@ describe("Move bots on this computer", () => {
       move: move({ bots: [closed, bots[1]!], moved: 1 }),
     });
     expect(sheet).toMatch(
-      /Wren<\/p><p class="fr-line">Wren takes messages from no other bot on office\. You can change that in its settings\.<\/p><\/div><span class="fr-state"><i class="fr-dot" data-tone="ok"><\/i>Moved/,
+      /Wren<\/p><p class="fr-line">Wren takes messages from no other bot on office\.<\/p><\/div><span class="fr-state"><i class="fr-dot" data-tone="ok"><\/i>Moved/,
     );
     expect(sheet.match(/takes messages/g)).toHaveLength(1);
   });
@@ -194,12 +194,10 @@ describe("Move bots on this computer", () => {
     expect(moving).toMatch(/Pip<\/p><\/div><span class="fr-state">Moving…/);
     expect(moving).toContain("You can close this. The move goes on.");
     expect(moving).not.toContain("Move again");
-    expect(moving).not.toContain("Allow it on office");
+    expect(moving).not.toContain("The move continues once");
     // Until the engine it joined allows it, no bot is moving.
     const waiting = sheet({ waitsForAllow: true });
-    expect(waiting).toContain(
-      "Allow it on office, in its Settings › Computers. The move goes on once it does.",
-    );
+    expect(waiting).toContain("The move continues once someone approves it on office.");
     expect(waiting).not.toContain("Moving…");
     // The bots that went are gone from here: the next move is chosen afresh.
     const went = sheet({ moved: 2, state: "moved" });
@@ -254,6 +252,18 @@ describe("Move bots on this computer", () => {
     expect(says()).toBe(false);
   });
 
+  it("#8562: the sending computer names where approval is needed without offering to approve", () => {
+    const waiting = drawn(createElement(MoveSheet, { here, onClose() {} }), {
+      joined: true,
+      move: move({ waitsForAllow: true }),
+    });
+    expect(waiting).toContain(
+      "The move continues once someone approves it on the computer this Mac joined.",
+    );
+    expect(waiting).not.toContain("Settings");
+    expect(waiting).not.toContain(">Allow</button>");
+  });
+
   it("F-713 #4489: Move bots names this computer and the one it joined, as their engines named them, from any device", () => {
     const sheet = (at: string, work: EngineWork) =>
       drawn(createElement(MoveSheet, { here: at, onClose() {} }), work);
@@ -261,13 +271,11 @@ describe("Move bots on this computer", () => {
     const choose = sheet("studio", joined);
     expect(choose).toContain("Bots go to office, with their chats and memory.");
     expect(choose).toContain(
-      "Each bot keeps its folder on studio, and runs there whenever studio is connected to office. Paused routines stay paused. Then allow it on office, in its Settings › Computers.",
+      "Each bot keeps its folder on studio, and runs there whenever studio is connected to office. Paused routines stay paused. The move needs approval on office.",
     );
     expect(choose).toContain("studio has no bots to move.");
     const waiting = sheet("studio", { ...joined, move: move({ waitsForAllow: true }) });
-    expect(waiting).toContain(
-      "Allow it on office, in its Settings › Computers. The move goes on once it does.",
-    );
+    expect(waiting).toContain("The move continues once someone approves it on office.");
     // A join kept with no name of the computer joined names it by this one.
     expect(drawn(createElement(MoveBotsRow, { here: "studio" }), { joined: true })).toContain(
       "They go to the computer studio joined, and keep working on studio.",

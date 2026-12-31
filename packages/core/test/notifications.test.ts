@@ -12,6 +12,8 @@ import {
   noticesBetween,
   noticeStillOpens,
   notTriedNotice,
+  noticeRequestOpen,
+  requestSettled,
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
   taskNotifies,
@@ -320,6 +322,39 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
     }
     const [named] = noticesBetween(before, state(one(A, task(A, { status: "done" }))), VIEW);
     expect(named?.title).toBe("Marlow");
+  });
+
+  it("#7279: a missing list leaves a request unconfirmed unless the current question names it", () => {
+    const request = {
+      gatewayId: GATEWAY,
+      botId: "marlow",
+      taskKey: A,
+      sessionId: `s-${A}`,
+      requestId: "first",
+    };
+    const asking = (requestId: string) =>
+      task(A, {
+        status: "waiting",
+        asking: { requestId, kind: "question", prompt: "Which notes?", createdAt: 1 },
+      });
+    for (const row of [running(), asking("second")]) {
+      const now = state(one(A, row));
+      expect(noticeRequestOpen(request, now)).toBeUndefined();
+      expect(requestSettled(request, now)).toBe(false);
+    }
+    expect(noticeRequestOpen(request, state(one(A, asking("first"))))).toBe(true);
+    expect(
+      noticeRequestOpen(request, state(one(A, asking("first")), { read: null })),
+    ).toBeUndefined();
+    expect(
+      noticeRequestOpen(
+        request,
+        state(one(A, { ...asking("second"), openRequests: ["first", "second"] })),
+      ),
+    ).toBe(true);
+    expect(
+      noticeRequestOpen(request, state(one(A, { ...asking("first"), openRequests: [] }))),
+    ).toBe(false);
   });
 
   it("F-207 a chosen notice still opens only while its gateway's rows are this connection's and its key holds that session", () => {

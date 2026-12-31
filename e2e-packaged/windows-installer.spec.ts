@@ -19,6 +19,7 @@ import {
 import { createRequire } from "node:module";
 import { join, normalize } from "node:path";
 import { builderConfig } from "../apps/desktop/packaging/config.ts";
+import { writeInstalledFiles } from "../apps/desktop/packaging/installed-files.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { debuggingPort } from "./desktop-driver.ts";
 import {
@@ -67,9 +68,12 @@ async function makeInstaller(root: string, guid: string) {
     script.replaceAll("Software\\Classes\\clawtrate", `Software\\Classes\\${name}`) +
       "\n!macro customFinishPage\n  AutoCloseWindow true\n!macroend\n",
   );
+  const app = join(desktop, "dist/win-unpacked");
+  // What the uninstaller may remove, as afterPack writes it for the packaged app.
+  writeInstalledFiles(app);
   await builder.build({
     projectDir: project,
-    prepackaged: join(desktop, "dist/win-unpacked"),
+    prepackaged: app,
     targets: builder.Platform.WINDOWS.createTarget("nsis", builder.Arch.x64),
     config: {
       appId: `${full.appId}.${guid}`,

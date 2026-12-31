@@ -23,7 +23,9 @@ import { readWhatsNew } from "./whats-new-read.ts";
 import { fileKeyFor, parseReleaseDate } from "./feed.ts";
 import { formatVersion, parseVersion, versionTrack } from "./version.ts";
 
-type RestartQuestion = () => "keep" | "stop" | "cancel" | "again" | undefined;
+type RestartAnswer = "keep" | "stop" | "cancel" | "again" | undefined;
+/** Answered later where the question doesn't hold this process, as on Windows. */
+type RestartQuestion = () => RestartAnswer | Promise<RestartAnswer>;
 
 export interface UpdateServiceOptions {
   version: string;
@@ -410,6 +412,13 @@ export class DesktopUpdateService {
       this.snapshot.state.kind === "handed-to-system" ||
       this.snapshot.state.kind === "handoff-unconfirmed"
     );
+  }
+
+  /** Another try begins, so the screen stops reporting the last one. */
+  private triedAgain() {
+    const { lastAttempt } = this.snapshot;
+    if (lastAttempt)
+      this.snapshot = { ...this.snapshot, lastAttempt: { ...lastAttempt, triedAgain: true } };
   }
 
   private reply(outcome: DesktopUpdateOutcome): DesktopUpdateReply {
@@ -999,6 +1008,7 @@ export class DesktopUpdateService {
       lastOffer: { version: state.version, releaseDate: state.releaseDate },
     });
     this.downloadingInBackground = background;
+    if (!background) this.triedAgain();
     await this.runWork(
       engine,
       {
@@ -1103,9 +1113,12 @@ export class DesktopUpdateService {
       .then(() =>
         this.restart(id, () => {
           this.republish();
+          const answered = (choice: RestartAnswer) => {
+            if (choice === "cancel") this.republish();
+            return choice;
+          };
           const choice = confirmQuit();
-          if (choice === "cancel") this.republish();
-          return choice;
+          return choice instanceof Promise ? choice.then(answered) : answered(choice);
         }),
       )
       .finally(() => {
@@ -1171,7 +1184,18 @@ export class DesktopUpdateService {
       if (this.closed || this.snapshot.state !== state) return this.reply("superseded");
     }
     // Once macOS has the archive, Cancel can no longer prevent an install on quit.
-    const choice = confirmQuit?.();
+    const asked = confirmQuit?.();
+    let choice: RestartAnswer;
+    if (asked instanceof Promise) {
+      // Everything here goes on behind this question, so nothing else may begin.
+      this.pausing = true;
+      try {
+        choice = await asked.catch(() => "cancel" as const);
+      } finally {
+        this.pausing = false;
+      }
+      if (this.closed || this.snapshot.state !== state) return this.reply("superseded");
+    } else choice = asked;
     if (choice === "cancel") return this.reply("accepted");
     const letGo = () => {
       if (!runs.paused) return;
@@ -1191,6 +1215,7 @@ export class DesktopUpdateService {
       this.publish({ kind: "handoff-failed", version, reason, ...this.failureFor(reason) });
       return this.reply("accepted");
     };
+    this.triedAgain();
     this.publish({ kind: "preparing", version, offerId: id });
     const file = await engine.verifiedArtifact(id, selectedTrack, version);
     if (this.closed) return this.reply("superseded");
@@ -1199,7 +1224,11 @@ export class DesktopUpdateService {
     if (this.closed) return this.reply("superseded");
     if (refused) return fail(refused);
     if (!this.fileWatch?.current()) return fail("artifact-changed");
-    if (this.options.pauseRuns && choice !== "keep") {
+    // The Windows installer waits for a quit that nothing can take back once it has started, so
+    // that one looks again right before it (below).
+    const looksAgain =
+      confirmQuit && !ready && this.options.quitAfterLaunch && !installer.completesOnQuit;
+    if (this.options.pauseRuns && choice !== "keep" && !looksAgain) {
       if (!(await pause(!!installer.completesOnQuit)) && installer.completesOnQuit) {
         this.pendingInstall = install;
         this.publish(state);
@@ -1235,6 +1264,31 @@ export class DesktopUpdateService {
       await this.write("attempt", JSON.stringify({ ...attempt, phase: "handoff" })).catch(() => {});
       return fail(reason);
     };
+    if (looksAgain) {
+      // What came since the answer is asked about with no run starting meanwhile, and each yes can
+      // outlast the pause. Nothing is waited for between the last look and the installer.
+      const ask = async () => {
+        try {
+          return this.closed ? "cancel" : await confirmQuit();
+        } catch {
+          return "cancel";
+        }
+      };
+      let answer: RestartAnswer;
+      do {
+        answer = (await pause(true)) ? await ask() : "cancel";
+        if (answer === undefined) answer = (await pause(false)) ? await ask() : "cancel";
+      } while (answer === "again");
+      if (this.closed) return this.reply("superseded");
+      if (answer === "cancel") {
+        this.writes = this.writes.then(() => this.options.store.forgetAttempt?.()).catch(() => {});
+        await this.writes;
+        if (this.closed) return this.reply("superseded");
+        this.pendingInstall = install;
+        this.publish(state);
+        return this.reply("accepted");
+      }
+    }
     if (this.closed) return this.reply("superseded");
     this.publish({ kind: "handing-off", version, offerId: id });
     if (this.closed) return this.reply("superseded");
@@ -1249,10 +1303,10 @@ export class DesktopUpdateService {
           if (installer.completesOnQuit) {
             // Native preparation and each question can both outlast the pause. Refresh even
             // when the first look saw no work. Program exits still count during every question.
-            let answer: ReturnType<RestartQuestion> = choice;
+            let answer: RestartAnswer = choice;
             if (answer !== "keep") {
               do {
-                answer = (await pause(true)) && !this.closed ? confirmQuit?.() : "cancel";
+                answer = (await pause(true)) && !this.closed ? await confirmQuit?.() : "cancel";
               } while (answer === "again");
             }
             if (this.closed) return "defer";
