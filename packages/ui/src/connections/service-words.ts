@@ -53,8 +53,9 @@ export const SERVICE_WORDS = {
   askName: "Ask my bot",
   askLine: {
     slack:
-      "On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer.",
-    discord: "On a message in Discord, open its menu, then Apps. You alone see the answer.",
+      "On a Slack message, open “…”, then Connect to apps. Link the channel or your direct messages in that workspace first. Only you see the answer.",
+    discord:
+      "On a Discord message, open its menu, then Apps. Link the channel or your direct messages first. Only you see the answer.",
   },
   channelName: { slack: "Post a reply", discord: "Answer in a channel" },
   channelLine: {
