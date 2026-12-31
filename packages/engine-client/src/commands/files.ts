@@ -13,6 +13,7 @@ import {
   MAX_PICTURE_BYTES,
   ownPictureRead,
   type PicturePiece,
+  randomId,
   toBase64,
   type OutgoingAttachment,
   type OutgoingAttachmentInfo,
@@ -30,7 +31,7 @@ import {
 import type { EngineClient, Outgoing } from "../client.ts";
 import { monotonic } from "../clock.ts";
 import { OutcomeUnknownError } from "../errors.ts";
-import { EngineRefusal } from "../requests.ts";
+import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
 import { botOf, checkedLinks } from "./links.ts";
@@ -94,34 +95,83 @@ function refusalOf(error: unknown, name: string, routine: boolean): unknown {
 const sizeOf = (base64: string) =>
   (base64.length / 4) * 3 - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0);
 
+/** What each client still has to free on its engine: it takes room there until then. */
+const toFree = new WeakMap<EngineClient, Set<Promise<void>>>();
+
+/** Resolves once a request goes out now. */
+const canSend = (client: EngineClient) =>
+  new Promise<void>((resolve) => {
+    let stop = () => {};
+    const check = () => {
+      if (!client.sendsNow()) return;
+      stop();
+      resolve();
+    };
+    stop = client.store.subscribe(check);
+    check();
+  });
+
 /**
- * Files put and not sent, removed; one already gone or sent stays as it is. Never waited on: after
- * a drop they go once the connection is back, and the engine removes any left after an hour.
+ * Runs `free` on the engine `engineId`, and never on another: now, or on the next connection, and
+ * again when that ends before its answer. A refusal leaves nothing to free.
+ */
+function freeOn(client: EngineClient, engineId: string | null, free: () => Promise<unknown>) {
+  const left = toFree.get(client) ?? new Set();
+  toFree.set(client, left);
+  const freeing = async () => {
+    for (;;) {
+      if (!client.sendsNow()) await canSend(client);
+      if (client.state.connection.gatewayId !== engineId) return;
+      try {
+        await free();
+        return;
+      } catch (error) {
+        if (!(error instanceof OutcomeUnknownError)) return;
+      }
+    }
+  };
+  const freed: Promise<void> = freeing().finally(() => left.delete(freed));
+  left.add(freed);
+}
+
+/**
+ * Resolves once nothing is left to free, so that no file is refused for the room its own first try
+ * takes (#8761). It fails when the connection ends meanwhile, as the upload after it would.
+ */
+async function allFreed(client: EngineClient): Promise<void> {
+  const left = toFree.get(client);
+  if (left === undefined || left.size === 0) return;
+  let stop = () => {};
+  const cutOff = new Promise<never>((_resolve, reject) => {
+    const check = () => {
+      if (client.state.connection.status !== "connected") reject(new Error(NOT_CONNECTED));
+    };
+    stop = client.store.subscribe(check);
+    check();
+  });
+  await Promise.race([Promise.all(left), cutOff]).finally(() => stop());
+}
+
+/**
+ * Files put and not sent, removed; one already gone or sent stays as it is. After a drop they go
+ * once the connection is back, and the engine removes any left after an hour.
  */
 const drop = (client: EngineClient, fileIds: readonly string[]) => {
-  for (const fileId of fileIds) client.call("file.drop", { fileId }).catch(() => {});
+  const engineId = client.state.connection.gatewayId;
+  for (const fileId of fileIds)
+    freeOn(client, engineId, () => client.call("file.drop", { fileId }));
 };
 
 /**
- * An upload whose end was answered on a connection that dropped first: the engine may hold its
- * file. Once connected again, and only to the engine the upload went to, the same end names it,
- * and it is dropped; one the engine refuses (sent, dropped, expired, or an engine that started
- * again) leaves nothing to drop.
+ * An upload whose connection dropped before its last answer: the engine may still be taking it in,
+ * or hold its file. The same end, said as `lost`, removes the one and names the other, which is
+ * dropped. An engine from before `lost` keeps what hasn't all come until it sees the drop itself.
  */
-function dropLost(client: EngineClient, uploadId: string, engineId: string | null) {
-  const check = () => {
-    const { status, gatewayId } = client.state.connection;
-    if (status !== "connected") return;
-    stop();
-    if (gatewayId !== engineId) return;
-    client.call("file.put.end", { uploadId }).then(
-      (ended) => drop(client, [(ended as { fileId: string }).fileId]),
-      () => {},
-    );
-  };
-  const stop = client.store.subscribe(check);
-  check();
-}
+const dropLost = (client: EngineClient, uploadId: string, engineId: string | null) =>
+  freeOn(client, engineId, async () => {
+    const ended = await client.call("file.put.end", { uploadId, lost: true });
+    await client.call("file.drop", { fileId: (ended as { fileId: string }).fileId });
+  });
 
 /** One file put in the task, in order from its first byte: the engine's id for it. `routine`: for a routine's save. */
 async function put(
@@ -133,15 +183,18 @@ async function put(
 ) {
   const { fileName: name, mimeType: type, content } = file;
   const engineId = client.state.connection.gatewayId;
+  let uploadId = randomId();
   try {
     const begun = await client.call("file.put.begin", {
       taskId,
+      uploadId,
       name,
       size: sizeOf(content),
       type,
       ...(routine && { routine }),
     });
-    const { uploadId } = begun as { uploadId: string };
+    // An engine from before `uploadId` gives its own.
+    ({ uploadId } = begun as { uploadId: string });
     for (let at = 0; at < content.length;) {
       // Whole groups of base64.
       const chars = Math.floor(pace.bytes / 3) * 4;
@@ -152,12 +205,10 @@ async function put(
       if (bytes.length === chars) pace.bytes = paced(pace.bytes, monotonic() - asked);
       at += bytes.length;
     }
-    const ended = client.call("file.put.end", { uploadId }) as Promise<{ fileId: string }>;
-    ended.catch((error: unknown) => {
-      if (error instanceof OutcomeUnknownError) dropLost(client, uploadId, engineId);
-    });
-    return (await ended).fileId;
+    const ended = await client.call("file.put.end", { uploadId });
+    return (ended as { fileId: string }).fileId;
   } catch (error) {
+    if (error instanceof OutcomeUnknownError) dropLost(client, uploadId, engineId);
     throw refusalOf(error, name, routine);
   }
 }
@@ -176,6 +227,7 @@ export async function putForRoutine(
   if (store.missing([attachmentId]).length > 0) throw new Error(FILE_NOT_KEPT);
   const file = store.get([attachmentId])[0]!;
   try {
+    await allFreed(client);
     const id = await put(client, taskId, file, true);
     return { id, name: file.fileName, type: file.mimeType, size: sizeOf(file.content) };
   } finally {
@@ -309,6 +361,9 @@ export async function sendWithFiles(
     const putThrough = async (file: OutgoingAttachment): Promise<string> => {
       for (;;) {
         try {
+          await allFreed(client);
+          // Taken back while it waited: nothing more of it goes up.
+          if (client.going(taskId, outgoing.id) === undefined) throw new Error(NOT_CONNECTED);
           return await put(client, taskId, file, false, pace);
         } catch (error) {
           const again = client.goesAgain(outgoing.id);

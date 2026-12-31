@@ -2,6 +2,9 @@
 // its own id once its task was read on the next connection, or comes back to the composer with why.
 import { randomUUID } from "node:crypto";
 import { on, once } from "node:events";
+import { open } from "node:fs/promises";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
@@ -11,8 +14,13 @@ import {
   unsureSend,
   validateAttachmentMeta,
 } from "@clawtrate/core";
-import { ENGINE_PROTOCOL, messageSettleIdOf } from "@clawtrate/engine/wire";
-import { describe, expect, it, onTestFinished } from "vitest";
+import {
+  ENGINE_PROTOCOL,
+  MAX_TASK_FILE_BYTES,
+  messageSettleIdOf,
+  TOO_MUCH_WAITING,
+} from "@clawtrate/engine/wire";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { BACK, SENDS_ITSELF_MS } from "../src/client.ts";
 import { fileStopped, readWhole } from "../src/commands/files.ts";
@@ -954,6 +962,216 @@ describe("a message whose files the app's own pause cut off", () => {
     await expect.poll(out, { interval: 5 }).toBe(true);
     await drop(me);
     expect((await ended)?.message).toBe(fileStopped("a.txt"));
+  });
+});
+
+describe("a file that goes again in a chat that is almost full", () => {
+  const NO_ROOM = "This chat can't take more files. Send it in a new task.";
+  const MAX_WAITING = 512 * 1024 * 1024;
+  type Step = "begin" | "piece" | "end";
+  type Limit = "chat" | "waiting";
+
+  /**
+   * A chat with room for one more file of two bytes, or two such files, and no more: in the chat
+   * itself, or among all the files that wait to be sent.
+   */
+  async function almostFull(limit: Limit, options: Parameters<typeof idle>[0] = {}, room = 2) {
+    const made = await idle(options);
+    const { me, key, server } = made;
+    const { uploadId } = (await me.client.call("file.put.begin", {
+      ...{ taskId: key, name: "full.zip", size: 1 },
+    })) as { uploadId: string };
+    await me.client.call("file.put.piece", { uploadId, offset: 0, bytes: "YQ==" });
+    const put = (await me.client.call("file.put.end", { uploadId })) as { fileId: string };
+    // A draft's file is its chat's, and doesn't wait to be sent.
+    if (limit === "chat") await me.client.call("file.keep", { taskId: key, fileIds: [put.fileId] });
+    await server.close();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    const record = () => new DatabaseSync(join(server.home, "record.sqlite"));
+    const db = record();
+    const size = (limit === "chat" ? MAX_TASK_FILE_BYTES : MAX_WAITING) - room;
+    db.prepare("UPDATE files SET size = ? WHERE id = ?").run(size, put.fileId);
+    db.close();
+    const running = await engine([[], [], []], { home: server.home });
+    me.routeTo(running);
+    await back(me);
+    await until(me.client, (state) => state.transcripts[key]?.status === "ready");
+    /** Once the engine has closed: its files but the big one, each with whether a message has it. */
+    const kept = async () => {
+      await running.close();
+      const db = record();
+      const rows = db
+        .prepare("SELECT name, message_id IS NOT NULL AS sent FROM files WHERE id <> ?")
+        .all(put.fileId);
+      db.close();
+      return rows.map((row) => [row.name, row.sent === 1]);
+    };
+    const held = await withFile(me, key);
+    const pressed = (attachmentIds = [held.id]) =>
+      endOf(
+        held.session.apply({ type: "sendMessage", key, text: "Next", mode: "auto", attachmentIds }),
+      );
+    return { ...made, ...held, kept, pressed };
+  }
+
+  /** The kinds of calls for files on the connection in use, each lost one marked. */
+  const calls = (me: Peer, at = -1) =>
+    me.sockets
+      .at(at)!
+      .sent.filter(({ kind }) => String(kind).startsWith("file."))
+      .map(({ kind, payload }) => `${String(kind)}${(payload as Frame).lost ? " lost" : ""}`);
+
+  /** The engine doesn't hear that this connection has ended; `end` ends it for the app. */
+  const unheard = (me: Peer) => {
+    const { socket } = me.sockets.at(-1)!;
+    const closed = socket.onclose!;
+    socket.close = () => {};
+    return { end: () => closed({} as never) };
+  };
+
+  /** Nothing is written through to the disk until `go`. */
+  async function slowDisk() {
+    const file = await open(process.execPath);
+    const handle = Object.getPrototypeOf(file) as { sync(): Promise<void> };
+    await file.close();
+    let go = () => {};
+    const slow = new Promise<void>((resolve) => (go = resolve));
+    const { sync } = handle;
+    const waits = vi.spyOn(handle, "sync").mockImplementation(async function (this: unknown) {
+      await slow;
+      return sync.call(this);
+    });
+    onTestFinished(() => {
+      go();
+      waits.mockRestore();
+    });
+    return { go, begun: () => waits.mock.calls.length > 0 };
+  }
+
+  /** Presses Send, and stops with the file's `step` on its way and no answer to it. */
+  async function lostAt(step: Step, limit: Limit) {
+    const lost = { on: false };
+    const made = await almostFull(limit, {
+      withhold: (frame) => lost.on && step === "piece" && frame.kind === "file.put.piece",
+    });
+    const { me } = made;
+    const disk = step === "end" ? await slowDisk() : undefined;
+    lost.on = true;
+    if (step === "begin") me.hold.when = (frame) => frame.t === "answer";
+    const ended = made.pressed();
+    if (step === "begin") await expect.poll(() => me.hold.frames.length).toBe(1);
+    else if (step === "end") await expect.poll(disk!.begun).toBe(true);
+    else await expect.poll(() => calls(me)).toContain("file.put.piece");
+    me.hold.when = null;
+    me.hold.frames = [];
+    lost.on = false;
+    return { ...made, disk, ended, connection: unheard(me) };
+  }
+
+  const cases = (["begin", "piece", "end"] as const).flatMap((step) =>
+    (["chat", "waiting"] as const).map((limit) => ({ step, limit })),
+  );
+
+  it.each(cases)(
+    "#8761: goes by itself when the app is opened again, before the engine heard of the lost file.put.$step (room in: $limit)",
+    async ({ step, limit }) => {
+      const { me, key, disk, ended, kept } = await lostAt(step, limit);
+      me.client.pause();
+      me.client.retry();
+      await until(me.client, (state) => state.connection.status === "connected");
+      if (disk !== undefined) {
+        await expect.poll(() => calls(me)).toEqual(["file.put.end lost"]);
+        await until(me.client, () => rows(me, key)[0]?.carried === "again");
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        // It still counts, so the file waits for it.
+        expect(calls(me)).toEqual(["file.put.end lost"]);
+        disk.go();
+      }
+      expect(await ended).toBeNull();
+      await until(me.client, () => rows(me, key).length === 0);
+      expect(said(me, key)).toEqual(["Hi", "Next"]);
+      expect(await kept()).toEqual([["a.txt", true]]);
+    },
+  );
+
+  it.each(cases)(
+    "#8761: goes when Send is pressed right after a drop the engine hasn't heard of, at file.put.$step (room in: $limit)",
+    async ({ step, limit }) => {
+      const { me, key, disk, ended, pressed, connection, kept } = await lostAt(step, limit);
+      connection.end();
+      expect((await ended)?.message).toBe(fileStopped("a.txt"));
+      await back(me);
+      const again = pressed();
+      if (disk !== undefined) {
+        await expect.poll(() => calls(me)).toEqual(["file.put.end lost"]);
+        disk.go();
+      }
+      expect(await again).toBeNull();
+      await until(me.client, () => rows(me, key).length === 0);
+      expect(said(me, key)).toEqual(["Hi", "Next"]);
+      expect(await kept()).toEqual([["a.txt", true]]);
+    },
+  );
+
+  it("#8761: the files of a message that were up before the drop don't count beside themselves either", async () => {
+    let pieces = 0;
+    const { me, key, store, id, pressed, kept } = await almostFull(
+      "chat",
+      { withhold: (frame) => frame.kind === "file.put.piece" && ++pieces === 3 },
+      4,
+    );
+    const second = store.add({ fileName: "b.txt", mimeType: "text/plain" }, 2, () => "aGk=");
+    const ended = pressed([id, second.id]);
+    // The first piece was the big file's own.
+    await expect.poll(() => pieces).toBe(3);
+    unheard(me).end();
+    expect((await ended)?.message).toBe(fileStopped("b.txt"));
+    await back(me);
+    expect(await pressed([id, second.id])).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    expect((await kept()).toSorted()).toEqual([
+      ["a.txt", true],
+      ["b.txt", true],
+    ]);
+  });
+
+  it("#8761: a file that really doesn't fit is still refused in the same words", async () => {
+    for (const limit of ["chat", "waiting"] as const) {
+      const { me, key, pressed } = await almostFull(limit, {}, 1);
+      expect((await pressed())?.message).toBe(limit === "chat" ? NO_ROOM : TOO_MUCH_WAITING);
+      expect(said(me, key)).toEqual(["Hi"]);
+    }
+  });
+
+  it("#8761: taken back while it waits for its first try to go, it comes back at once and nothing more goes up", async () => {
+    const { me, key, disk, ended, session, kept } = await lostAt("end", "chat");
+    me.client.pause();
+    me.client.retry();
+    await until(me.client, () => rows(me, key)[0]?.carried === "again");
+    await expect.poll(() => calls(me)).toEqual(["file.put.end lost"]);
+    await session.apply({ type: "cancelQueued", key, messageId: rows(me, key)[0]!.id });
+    expect(takenBackSend(await ended)).toBe(true);
+    disk!.go();
+    await expect.poll(() => calls(me)).toEqual(["file.put.end lost", "file.drop"]);
+    await me.client.idle();
+    expect(calls(me)).toEqual(["file.put.end lost", "file.drop"]);
+    expect(await kept()).toEqual([]);
+  });
+
+  it("#8761: when the connection ends while it waits, it comes back at once, and its first try goes on the next", async () => {
+    const { me, key, disk, ended, pressed, connection, kept } = await lostAt("end", "chat");
+    connection.end();
+    await ended;
+    await back(me);
+    const again = pressed();
+    await expect.poll(() => calls(me)).toEqual(["file.put.end lost"]);
+    await drop(me);
+    expect((await again)?.message).toBe(NOT_CONNECTED);
+    disk!.go();
+    await back(me);
+    await expect.poll(() => calls(me)).toEqual(["file.put.end lost", "file.drop"]);
+    expect(said(me, key)).toEqual(["Hi"]);
+    expect(await kept()).toEqual([]);
   });
 });
 
