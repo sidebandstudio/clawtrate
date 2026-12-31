@@ -515,47 +515,6 @@ export function moveKept(
   return true;
 }
 
-/**
- * Has the browser keep all of `values`, each under its name, null for none. Null where it doesn't take
- * them all, with each as it was. Else what puts them back so.
- */
-export function keepAll(
-  values: readonly (readonly [string, string | null])[],
-): (() => void) | null {
-  const were: [string, string | null][] = [];
-  const set = (name: string, value: string | null) =>
-    value === null ? storage().removeItem(name) : storage().setItem(name, value);
-  const back = () => {
-    for (const [name, value] of were.splice(0).reverse())
-      try {
-        set(name, value);
-      } catch {
-        // It stays there beside the draft it was copied from: words in both are joined once.
-      }
-  };
-  try {
-    // None at all, as in the iPhone app: then nothing of it can be lost there.
-    if (!storage()) return back;
-    for (const [name, value] of values) {
-      const was = storage().getItem(name);
-      if (was === value) continue;
-      were.push([name, was]);
-      set(name, value);
-      if (storage().getItem(name) !== value) throw new Error("Draft copy was not saved");
-    }
-    return back;
-  } catch {
-    back();
-    return null;
-  }
-}
-/** The words of a message box's draft as they are kept, and none beside them from an older build. */
-export const entryParts = (key: string, words: string, answers: string | null) =>
-  [
-    [ENTRY + key, words ? entryValue(words, answers) : null],
-    [WORDS_ALONE + key, null],
-  ] as const;
-
 /** Told which drafts were dropped, and what the browser kept of them, by its name there. */
 type Dropped = (which: (key: string) => boolean, kept: ReadonlyMap<string, string>) => void;
 /** Who is told: those that hold a copy of them. */

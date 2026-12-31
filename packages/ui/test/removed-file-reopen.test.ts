@@ -184,6 +184,8 @@ async function start(dir: string | null, task = "t1") {
     sent,
     chips,
     type,
+    /** The host takes a file, as from the view that has it open. */
+    hold,
     /** What one message may carry changes, as after a reconnect. */
     async limit(limits: SendLimits | null) {
       shown = { ...shown, limits };
@@ -1422,136 +1424,187 @@ it("#8608: the question names one file as one, and ends once only files added si
   await app.exit();
 });
 
+type App = Awaited<ReturnType<typeof start>>;
 /** The view of plan.txt over the chat, as the reader sets it, at page 3. */
-async function openPlan(open = true) {
+async function openPlan(app: App, open = true) {
   const { setReadingAsk } = await import("../src/work/reading-ask.ts");
-  await act(() =>
-    setReadingAsk(
-      open
-        ? {
-            ...{ gatewayId: "garden", taskKey: "t1", page: 3, chip: true, slot: null },
-            file: { key: "plan", name: "plan.txt", type: "text/plain", bytes: 13 },
-            attach: async () =>
-              ({ id: "p2", fileName: "plan.txt", mimeType: "text/plain", sizeBytes: 13 }) as const,
-            onSent: none,
-          }
-        : null,
-    ),
-  );
+  const file = { key: "plan", name: "plan.txt", type: "text/plain", bytes: 13 };
+  const at = { gatewayId: "garden", taskKey: "t1", page: 3, chip: true, slot: null };
+  const attach = async () => app.hold("plan.txt", "The old plan.");
+  await act(() => setReadingAsk(open ? { ...at, file, attach, onSent: none } : null));
   await settled();
 }
-
-it("#8608: a message that goes without a question's file doesn't take it from the view that still has it open", async () => {
+/** A question about plan.txt that came back without it, and beds.txt saved beside it. */
+async function questionBack(dir: string) {
+  const app = await start(dir);
+  await app.type("Water these");
+  await app.add("beds.txt", "Beds first.");
+  await waitUntil(() => named().length === 1 && app.has(named()[0]!.id), "beds.txt saved");
+  await settled();
+  await app.exit();
   const info = { id: "p1", fileName: "plan.txt", mimeType: "text/plain", sizeBytes: 13 };
   const reading = { key: "plan", page: 3 };
   kept.set(LIST.replace("held", "unread"), JSON.stringify([{ ...info, reading, missing: "gone" }]));
-  const app = await start(join(tempDir("removed-file-"), "waiting-files"));
-  await openPlan();
-  await app.type("Water these");
-  refuses = locks = EVERY;
-  await app.takeOff("plan.txt");
-  expect(app.lost()).toContain(LEFT_OUT);
-  expect(app.words()).not.toContain("Page 3");
-  // Off after all, the view is still the one it was: the box doesn't take the file from it either.
-  working();
-  await app.choose("Try again");
-  expect(app.chips()).toEqual([]);
-  expect(app.words()).not.toContain("Page 3");
-  await app.press();
-  expect(app.sent).toEqual([{ text: "Water these", files: [] }]);
+  kept.set(ORDER, JSON.stringify([info.id, named()[0]!.id]));
+  const later = await start(dir);
+  expect(later.chips()).toHaveLength(2);
+  expect(later.lost()).toEqual([]);
+  await openPlan(later);
+  expect(later.words()).toContain("Page 3");
+  return later;
+}
 
-  // Opened again, it is chosen again.
-  await openPlan(false);
-  await openPlan();
-  expect(app.words()).toContain("Page 3");
-  await app.exit();
-});
-
-const THERE = (name: string) => name.replace("|t1", "|t2");
 it.each([
-  ["the question", ORDER, 1],
-  ["the list of files", LIST, 2],
-  ["the words", `clawtrate.draft-entry.${DRAFT}`, 2],
+  ["the removal is saved", "saved"],
+  ["it can't be saved", "refused"],
+  ["it is saved only by Try again", "again"],
 ])(
-  "#8608: a stand-in's draft stays whole where it is while its chat, which has words, can't take %s",
-  async (_, part, count) => {
-    const dir = join(tempDir("removed-file-"), "waiting-files");
-    const there = await start(dir, "t2");
-    await there.type("And the hedge");
-    await there.exit();
-    const asks = part === ORDER;
-    if (asks) {
-      await asksNext(dir);
-      const app = await start(dir);
-      for (const name of ["pond.txt", "beds.txt"]) await app.takeOff(name);
-      await app.exit();
-    } else {
-      const { first, second } = await twoWindows(dir);
-      await second.exit();
-      await first.exit();
+  "#8608: a question's file the person removes isn't taken from the view that still has it open (%s)",
+  async (_, how) => {
+    const app = await questionBack(join(tempDir("removed-file-"), "waiting-files"));
+    if (how !== "saved") refuses = locks = EVERY;
+    await app.takeOff("plan.txt");
+    expect(app.lost()).toEqual(how === "saved" ? [] : [LEFT_OUT]);
+    if (how === "again") {
+      working();
+      await app.choose("Try again");
+      expect(app.lost()).toEqual([]);
     }
-    const was = [...kept].toSorted();
+    expect(app.words()).not.toContain("Page 3");
+    await app.press();
+    expect(app.sent).toEqual([{ text: "Water these", files: ["Beds first."] }]);
 
-    const app = await start(dir);
-    refuses = (name) => name === THERE(part);
-    await app.follow("t2");
-    expect(app.chips()).toHaveLength(count);
-    expect(app.lost()).toEqual(asks ? [CHECK_ONE] : []);
-    // Both drafts, each as it was.
-    expect([...kept].toSorted()).toEqual(was);
-    await app.exit();
+    // Opened again, it is chosen again.
     working();
-
-    // With room again it goes on there, whole.
-    const later = await start(dir);
-    await later.follow("t2");
-    expect(later.chips()).toHaveLength(count);
-    expect(named()).toEqual([]);
-    expect(later.lost()).toEqual(asks ? [CHECK_ONE] : []);
-    if (asks) await later.choose("Keep this file");
-    await later.press();
-    expect(later.sent[0]!.text).toBe("And the hedge\n\nWater these");
-    expect(later.sent[0]!.files).toHaveLength(count);
-    await later.exit();
+    await openPlan(app, false);
+    await openPlan(app);
+    expect(app.words()).toContain("Page 3");
+    await app.type("And the hedge");
+    await app.press();
+    expect(app.sent[1]).toEqual({ text: "Page 3\n\nAnd the hedge", files: ["The old plan."] });
+    await app.exit();
   },
 );
 
-it("#8608: a stand-in's words, files and question are whole wherever the app ends as they join a chat's own", async () => {
+it("#8608: keeping another file doesn't take the removed one from the view that still has it open", async () => {
+  const app = await questionBack(join(tempDir("removed-file-"), "waiting-files"));
+  refuses = locks = EVERY;
+  await app.takeOff("plan.txt");
+  await app.takeOff("beds.txt");
+  await app.choose("Keep it");
+  expect(app.lost()).toEqual([LEFT_OUT]);
+  expect(app.words()).not.toContain("Page 3");
+  await app.press();
+  expect(app.sent).toEqual([{ text: "Water these", files: ["Beds first."] }]);
+  await app.exit();
+});
+
+/** Reads under the names `which` picks fail, `times` of them, or until the call this gives. */
+function unreadable(which: (name: string) => boolean, times = Infinity) {
+  const { getItem } = localStorage;
+  let left = times;
+  localStorage.getItem = (name) => {
+    if (left > 0 && which(name)) {
+      left -= 1;
+      throw new Error("SecurityError");
+    }
+    return getItem(name);
+  };
+  return () => void (localStorage.getItem = getItem);
+}
+
+it("#8608: a saved question that can't be read as the app opens is asked before the file goes", async () => {
   const dir = join(tempDir("removed-file-"), "waiting-files");
-  const there = await start(dir, "t2");
-  await there.type("And the hedge");
-  await there.exit();
   await asksNext(dir);
   const app = await start(dir);
-  const ends = [new Map(kept)];
-  const { setItem, removeItem } = localStorage;
-  localStorage.setItem = (name, value) => {
-    setItem(name, value);
-    ends.push(new Map(kept));
-  };
-  localStorage.removeItem = (name) => {
-    removeItem(name);
-    ends.push(new Map(kept));
-  };
-  const { followDraft } = await import("../src/Composer.tsx");
-  followDraft("engine:garden", "garden", "t1", "t2");
-  Object.assign(localStorage, { setItem, removeItem });
+  for (const name of ["pond.txt", "beds.txt"]) await app.takeOff(name);
   await app.exit();
-  expect(ends.length).toBeGreaterThan(5);
-  for (const [at, end] of ends.entries()) {
-    kept.clear();
-    for (const [name, value] of end) kept.set(name, value);
-    vi.resetModules();
-    const again = await import("../src/Composer.tsx");
-    const { isUnsure, keptFilesOf } = await import("../src/kept-files.ts");
-    again.followDraft("engine:garden", "garden", "t1", "t2");
-    const { readDraft } = await import("../src/kept-drafts.ts");
-    const files = keptFilesOf("engine:garden", "t2").map(({ name }) => name);
-    expect([at, readDraft(THERE(DRAFT)), files.toSorted(), isUnsure(THERE(DRAFT))]).toEqual([
-      at,
-      "And the hedge\n\nWater these",
-      ["beds.txt", "plan.txt", "pond.txt"],
-      true,
-    ]);
-  }
+  expect([named().length, kept.get(ORDER)]).toEqual([1, "[]"]);
+
+  const readable = unreadable((name) => name === ORDER);
+  const later = await start(dir);
+  expect(later.chips()).toHaveLength(1);
+  readable();
+  await later.press();
+  expect(later.sent).toEqual([]);
+  expect(later.lost()).toEqual([CHECK_ONE]);
+  await later.keepThese();
+  await later.press();
+  expect(later.sent).toEqual([{ text: "Water these", files: ["The old plan."] }]);
+  await later.exit();
 });
+
+it("#8608: a file another window took off doesn't go where the storage can't be read just as it is sent", async () => {
+  const dir = join(tempDir("removed-file-"), "waiting-files");
+  const { first, second } = await twoWindows(dir);
+  await second.takeOff("plan.txt");
+  await second.exit();
+  expect(named()).toHaveLength(1);
+
+  const readable = unreadable((name) => name === LIST, 1);
+  await first.press();
+  readable();
+  await first.press();
+  expect(first.sent).toEqual([]);
+  expect(first.lost()).toEqual([CHECK]);
+  await first.takeOff("plan.txt");
+  await first.keepThese();
+  await first.press();
+  expect(first.sent).toEqual([{ text: "Water these", files: ["Beds first."] }]);
+  await first.exit();
+});
+
+it("#8608: files the person keeps go also while the storage can't be read", async () => {
+  const dir = join(tempDir("removed-file-"), "waiting-files");
+  const { first, second } = await twoWindows(dir);
+  await second.exit();
+  const readable = unreadable(EVERY);
+  await first.press();
+  expect(first.sent).toEqual([]);
+  expect(first.lost()).toEqual([CHECK]);
+  await first.keepThese();
+  await first.press();
+  expect(first.sent[0]!.files.toSorted()).toEqual(["Beds first.", "The old plan."]);
+  readable();
+  await first.exit();
+});
+
+it.each([
+  ["with nothing to ask, in the same window", false, false],
+  ["with nothing to ask, after a restart", false, true],
+  ["with a question saved, in the same window", true, false],
+  ["with a question saved, after a restart", true, true],
+])(
+  "#8608: a file another window added stays for the next message as this one sends without it (%s)",
+  async (_, asks, restarts) => {
+    const dir = join(tempDir("removed-file-"), "waiting-files");
+    const { first, second } = await twoWindows(dir);
+    await second.exit();
+    let app = first;
+    await app.addElsewhere("moss.txt", "The moss.");
+    if (asks) {
+      kept.set(ORDER, "[]");
+      await app.press();
+      expect(app.sent).toEqual([]);
+      await app.keepThese();
+    }
+    await app.press();
+    expect(app.sent).toEqual([
+      { text: "Water these", files: expect.arrayContaining(["The old plan.", "Beds first."]) },
+    ]);
+    expect(app.sent[0]!.files).toHaveLength(2);
+    expect(named().map(({ fileName }) => fileName)).toEqual(["moss.txt"]);
+    expect(app.chips()).toEqual(["moss.txt9 B"]);
+    await app.type("And this");
+    if (restarts) {
+      await app.exit();
+      app = await start(dir);
+      expect(app.chips()).toEqual(["moss.txt9 B"]);
+    }
+    expect(app.lost()).toEqual(asks ? [CHECK_ONE] : []);
+    if (asks) await app.keepThese();
+    await app.press();
+    expect(app.sent.at(-1)).toEqual({ text: "And this", files: ["The moss."] });
+    await app.exit();
+  },
+);

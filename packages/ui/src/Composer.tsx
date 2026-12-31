@@ -71,7 +71,7 @@ import {
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { requireKeptEdit } from "./edit-waiting.ts";
 import { Avatar } from "./Avatar.tsx";
-import { chipsPart, readDraftChips, writeDraftChips } from "./draft-chips.ts";
+import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import { useAnswerMask } from "./answer-mask.tsx";
 import { DraftReturn } from "./draft-return.ts";
 import { useDraftsFull } from "./draft-copy.ts";
@@ -120,9 +120,7 @@ import {
   draftArrived,
   draftChoices,
   drawnNoMore,
-  entryParts,
   isSecretDraft,
-  keepAll,
   keepHere,
   keptAfterAll,
   keptDraft,
@@ -149,12 +147,10 @@ import { pastedFrom } from "./pasted.ts";
 import { LINK_OFFER, onlyLink, usePastedLinks } from "./pasted-links.ts";
 import {
   attachedAs,
-  catchUp,
   heldOf,
   holdFilesOf,
   isHere,
   isOnlyHere,
-  joinFiles,
   keepFiles,
   keepRefused,
   keepsFilesAway,
@@ -162,6 +158,7 @@ import {
   letGoFiles,
   letGoIds,
   limitPreviews,
+  mayHaveLeft,
   moveStuck,
   onFilesChanged,
   onStuckFiles,
@@ -322,6 +319,7 @@ import {
   pageChip,
   pagedText,
   readingSent,
+  setReadingOff,
   useReadingAsk,
 } from "./work/reading-ask.ts";
 import { ARTIFACT_WORDS } from "./work/artifact.ts";
@@ -581,39 +579,9 @@ export function followDraft(
   }
   if (holds(there)) theirs.push(draftAnswers(now));
   const meant = together(own, ...theirs);
-  const alone = there.text.trim() === "" && (mine.text.trim() !== "" || !there.handTo);
-  const both = givenBack(there, mine);
-  const beside = secretAnswerTo(now) !== null;
-  const added = box.chips.filter(
-    (chip) => !there.chips.some((each) => each.insert === chip.insert),
-  );
-  const chips = [...there.chips, ...added];
-  const tasks = [...new Set([...there.tasks, ...box.tasks])];
-  const names = [...new Set([...there.names, ...box.names])];
-  const files = [
-    ...there.files,
-    ...box.files.filter((file) => !there.files.some((each) => each.key === file.key)),
-  ];
-  /** All of it is kept there before any of it goes here. False leaves both as they were (#8608). */
-  const joins = () => {
-    const list = (part: string, all: readonly unknown[]) =>
-      [`clawtrate.draft-${part}.${now}`, all.length > 0 ? JSON.stringify(all) : null] as const;
-    const words = alone ? mine.text : joined(both.refused, both.typed);
-    // A secret answer is never kept. Where the words there weren't either, the box says so.
-    const undo = unkeptDrafts().has(now)
-      ? () => {}
-      : keepAll([
-          ...(answers === null && !beside ? entryParts(now, words, meant) : []),
-          ...[chipsPart(now, chips), list("tasks", tasks), list("files", names)],
-        ]);
-    if (undo && joinFiles(was, now, files)) return true;
-    undo?.();
-    return false;
-  };
-  const goes = moved === "join" ? joins() : moved;
-  if (goes && moved === "join") {
+  if (moved === "join") {
     markArrived(was);
-  } else if (!goes) {
+  } else if (!moved) {
     arrivedAt.delete(was);
     arrivedAt.set(now, was);
     takeOver(was);
@@ -644,6 +612,9 @@ export function followDraft(
   writeDraftList(`clawtrate.draft-files.${was}`, []);
   moveStuck(was, now);
   keepFiles(scope, from, []);
+  const alone = there.text.trim() === "" && (mine.text.trim() !== "" || !there.handTo);
+  const both = givenBack(there, mine);
+  const beside = secretAnswerTo(now) !== null;
   if (beside) both.refused = there.text;
   if (answers !== null) both.typed = mine.text;
   let text = alone ? mine.text : joined(both.refused, both.typed);
@@ -660,10 +631,14 @@ export function followDraft(
   writeWords(now, text, { answers, ...mixed, at, meant });
   setDraftAnswers(was, null);
   writeDraftHandTo(now, alone ? mine.handTo : both.handTo);
-  writeDraftChips(now, chips);
-  writeDraftTasks(now, tasks);
-  writeDraftList(`clawtrate.draft-files.${now}`, names);
-  keepFiles(scope, to, files);
+  const added = box.chips.filter(
+    (chip) => !there.chips.some((each) => each.insert === chip.insert),
+  );
+  writeDraftChips(now, [...there.chips, ...added]);
+  writeDraftTasks(now, [...new Set([...there.tasks, ...box.tasks])]);
+  writeDraftList(`clawtrate.draft-files.${now}`, [...new Set([...there.names, ...box.names])]);
+  const files = box.files.filter((file) => !there.files.some((each) => each.key === file.key));
+  keepFiles(scope, to, [...there.files, ...files]);
   moveWhy(was, now);
   moveQuotes(gatewayId, from, to);
   return text === drawn;
@@ -1600,12 +1575,9 @@ export function Composer({
       ? "More than one message came back with a file. Keep one file and check the words before sending."
       : null;
   const returned = chooseFile ? undefined : readers[0];
-  // The box said that the message goes without it: it doesn't come back by itself from the view that
-  // still has it open, until the person opens it again.
-  const [closedTo, setClosedTo] = useState<string | null>(null);
-  const openKey = openFile?.file.key ?? null;
-  useEffect(() => setClosedTo((key) => (key === openKey ? key : null)), [openKey]);
-  const reading = readers.length > 0 || openKey === closedTo ? null : openFile;
+  const isOpen = ({ reading }: Attached) => !!reading && reading.key === openFile?.file.key;
+  // One the person took off doesn't come back by itself from the view that still has it open.
+  const reading = readers.length > 0 || openFile?.isOff ? null : openFile;
   const page = returned?.reading ? returned.reading.page : reading?.chip ? reading.page : null;
   // Focus a visible field at once. Only a drawer has to give the window back
   // first, and its delayed focus must not steal a selection after a quick send.
@@ -2871,6 +2843,7 @@ export function Composer({
     quotesRefused !== null;
   /** Takes these off the message; false when one has to stay (`takesOff`), which the box then says. */
   const removeFiles = (gone: readonly Attached[]): boolean => {
+    if (gone.some(isOpen)) setReadingOff(true);
     const off = gone.filter((file) => takesOff(draftKey, file));
     // What the host holds for them is free again at once.
     const attachmentIds = off.flatMap(({ info, missing }) => (info && !missing ? [info.id] : []));
@@ -2881,7 +2854,6 @@ export function Composer({
       return true;
     }
     const on = gone.filter((file) => !off.includes(file));
-    if (openKey !== null && on.some((file) => file.reading?.key === openKey)) setClosedTo(openKey);
     const could = on.filter(canGo);
     onAnnounce(could.length > 0 ? refusedNote(namesOf(could)) : leftOutNote(namesOf(on)));
     return false;
@@ -3166,7 +3138,7 @@ export function Composer({
       }
       if (goes()) return;
       // Another window may have taken one of these files off since: the box asks, and nothing goes.
-      if (catchUp(draftKey)) return;
+      if (mayHaveLeft(draftKey)) return;
       // Words alone, while a question that takes typed text is open, answer it as its own
       // "Type your own answer" does: no message waits behind the question to run after it. A quote
       // sent from its own box is a message, whatever `view` said before it was added.
@@ -5296,7 +5268,7 @@ export function Composer({
                         staysHolding.some(({ key, info }) => id === (info?.id ?? key)),
                       );
                       keepRefused(draftKey, all);
-                      setClosedTo(null);
+                      if (staysHolding.some(isOpen)) setReadingOff(false);
                       focusRef.current?.focus();
                     }}
                   >
