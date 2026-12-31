@@ -141,7 +141,7 @@ import {
   systemNotifierFor,
 } from "./notifications.ts";
 import { openSystemNotifications } from "./open-system-notifications.ts";
-import { removeWindowsToasts } from "./windows-toast-history.ts";
+import { removeWindowsToasts, windowsNotificationSetting } from "./windows-toast-history.ts";
 import { notificationSettings } from "./notification-settings.ts";
 import { OpenedPictures } from "./open-picture.ts";
 import {
@@ -174,7 +174,11 @@ import {
   givenSetupLink,
 } from "./other-computer-commands.ts";
 import { answerMachineCommand, isMachineCommand } from "./machine-commands.ts";
-import { answerPhoneWifiCommand, isPhoneWifiCommand } from "./phone-wifi-commands.ts";
+import {
+  answerPhoneWifiCommand,
+  isPhoneWifiCommand,
+  openTailscaleCertificates,
+} from "./phone-wifi-commands.ts";
 import { googleCommands, isGoogleCommand } from "./google-commands.ts";
 import type { googleHost } from "../host/google.ts";
 import {
@@ -2315,6 +2319,9 @@ async function startInterface(): Promise<void> {
     },
     { notifications: systemPreferences },
   );
+  ipcMain.handle("clawtrate:tailscale:certificates", (event) =>
+    openTailscaleCertificates(fromAppPage(event), (url) => shell.openExternal(url)),
+  );
   ipcMain.handle("clawtrate:low-power:get", (event) => fromAppPage(event) && lowPower);
   // The two Mac permissions, for Settings (#4657). Reading them never asks macOS for one; a press
   // on one not given does, and opens its page. Only the person gives it there. Nothing to tell
@@ -2404,6 +2411,7 @@ async function startInterface(): Promise<void> {
         Notification,
         addedOnceFile(join(userDir, "request-notified")),
         appUserModelId ? removeWindowsToasts : undefined,
+        appUserModelId ? windowsNotificationSetting : undefined,
       ),
     ),
     file:

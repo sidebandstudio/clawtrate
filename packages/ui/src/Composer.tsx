@@ -661,7 +661,7 @@ export function keepEdit(
   message: Pick<OutgoingMessage, "id" | "quotes">,
   back: TakenBack,
   queueFor: string | null = null,
-  how: { id?: string; at?: number; left?: number } = {},
+  how: { id?: string; at?: number; left?: number; paragraph?: true } = {},
 ): KeptEdit | null {
   if (!keepsFilesAway(scope)) return null;
   const { words, quotes } = recalled(back.text);
@@ -679,6 +679,7 @@ export function keepEdit(
     ...(back.app && { app: back.app }),
     ...(queueFor !== null && { queueFor }),
     ...(left !== undefined && { left }),
+    ...(how.paragraph && { paragraph: true as const }),
     chips: [],
     tasks: back.links ?? [],
     files,
@@ -2029,14 +2030,14 @@ export function Composer({
   const storeDraft = useCallback(() => storeAgain(draftHome(draftNow.current), place), [place]);
   /** The words of a message that didn't go, back among those that did so before, as pressed. */
   const restoreSent = useCallback(
-    (at: number, words: string, mark?: (draft: string) => void) => {
+    (at: number, words: string, mark?: (draft: string) => void, paragraph = false) => {
       const home = draftHome(draftNow.current);
       // boxTaken has checked who these words are for. Keep another window's message too,
       // before setText replaces the shared draft.
       const others = othersWords(home);
       const box = joined(readDraft(home), others);
       if (others) takeOver(home);
-      const back = cameBack(home, { at, text: words }, box);
+      const back = cameBack(home, { at, text: words, paragraph }, box);
       // Words being dictated go on where they were.
       const moved = (place: number) =>
         place < back.from ? place : Math.min(place, box.length) + back.text.length - box.length;
@@ -2089,7 +2090,8 @@ export function Composer({
       if (!there) {
         returnDraftApp(home, send.app);
         setHandTo(send.handTo);
-        if (send.text !== "") restoreSent(send.at, send.text, (draft) => mark(draft, why));
+        if (send.text !== "")
+          restoreSent(send.at, send.text, (draft) => mark(draft, why), send.paragraph);
       }
       if (queuedOn !== null) queueAgain(queuedOn);
       const files = send.files.map(
@@ -2263,12 +2265,12 @@ export function Composer({
   }, [dictation, speech]);
   const listening = dictating.phase !== "off";
   const dictationLine = dictating.phase === "off" ? dictating.line : null;
-  // What Done says of words never settled holds for the draft as it left it: a change of the words,
-  // a send or the switch turned off ends it.
-  const unsettled = dictationLine?.kind === "unconfirmed" || dictationLine?.kind === "unheard";
+  // What is said of a dictation that ended holds for the draft as it left it: a change of the words,
+  // a send or the switch turned off ends it. Access that was refused still is.
+  const passingLine = dictationLine !== null && dictationLine.kind !== "refused";
   useLayoutEffect(() => {
-    if (unsettled) return () => dictation?.clearLine();
-  }, [unsettled, text, dictation]);
+    if (passingLine) return () => dictation?.clearLine();
+  }, [passingLine, text, dictation]);
   // A recording that waits: with Dictate off it does so out of sight, and is back with it.
   const kept = (dictation && dictating.phase === "off" && dictating.kept) || null;
   const listensWith = useSpeechServices(bridge.speech?.services)?.dictation;
@@ -2813,8 +2815,8 @@ export function Composer({
     for (const notice of notices)
       if (notice.title === STILL_IN_COMPOSER || (notice.week && "how" in notice.week))
         onDismissNotice(notice.id);
-    if (unsettled) dictation?.clearLine();
-  }, [notices, onDismissNotice, unsettled, dictation]);
+    if (passingLine) dictation?.clearLine();
+  }, [notices, onDismissNotice, passingLine, dictation]);
 
   // A page's edits, applied (#3866): one message of this task, sent as Send sends one, with its
   // notices, as a reply to the message of the version on screen. Whatever is in the field stays
