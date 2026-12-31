@@ -3291,6 +3291,22 @@ describe("a search of a bot's folder by file name", () => {
     });
   });
 
+  it("#8857: for a mention, finds only names, and goes into no hidden folder", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    for (const path of ["ledger/day.md", "src/ledger.md", ".cache/ledger-1.md"]) {
+      mkdirSync(join(folder, path, ".."), { recursive: true });
+      writeFileSync(join(folder, path), "");
+    }
+    const search = (more: object) =>
+      read(e.peer, "bot.workspace.search", { botId, query: "ledger", limit: 1, ...more });
+    expect(await search({ mention: true })).toEqual({
+      hits: [{ path: "src/ledger.md", name: "ledger.md" }],
+      complete: true,
+    });
+    expect(await search({})).toMatchObject({ complete: false });
+  });
+
   it("#6745: finds a file by its folder and by the folder and name shown, and nothing it left out", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);

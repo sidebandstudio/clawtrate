@@ -4,7 +4,7 @@
 // one folder at a time, and opens each in the viewer for its kind. A picture a person sends goes up
 // to the engine's store, and is read back from there on another viewer and after a reload.
 
-import { chmodSync, readFileSync, unlinkSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { bigPicture } from "../packages/core/test/big-picture-fixture.ts";
@@ -571,4 +571,38 @@ test("#8857: typing a file's name after @ finds it in a folder with many others 
   await field.pressSequentially("quarterly");
   await menuRow("quarterly.md").click();
   await expect(field).toHaveValue(/reports\/2026\/quarterly\.md/);
+});
+
+test("#8857: a file's name typed after @ is searched for when the first folders read hold no file, and the menu says when not every file was searched", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Navelwort");
+  // The one row of a bare "@".
+  await seedBot(URL, "Spleenwort");
+  writeBotFiles(botId, {
+    ...Object.fromEntries(Array.from({ length: 12 }, (_, n) => [`part-${n}/in/main.ts`, "\n"])),
+    [`${"deep/".repeat(33)}buried.md`]: "\n",
+  });
+  for (const name of readdirSync(join(botsRoot(), botId)))
+    if (/\.md$/.test(name) && name !== "CLAUDE.md") unlinkSync(join(botsRoot(), botId, name));
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Navelwort(,|$)/ })
+    .click();
+  const field = page.getByTestId("composer-input");
+  const menu = page.getByTestId("composer-menu");
+  await field.fill("Read @");
+  await expect(menu.getByRole("option").first()).toBeVisible();
+  await expect(menu.locator('[data-kind="file"]')).toHaveCount(0);
+  await field.pressSequentially("main");
+  await expect(menu.locator('[data-kind="file"]')).toHaveCount(12);
+  const unsearched = "Some of the bot's files weren't searched, so one may be missing.";
+  await expect(menu).toContainText(unsearched);
+  await field.fill("Read @");
+  await field.pressSequentially("buried");
+  await expect(menu).toHaveText(unsearched);
+  // The words go on: the menu closes at the space.
+  await field.pressSequentially(" it is");
+  await expect(menu).toHaveCount(0);
 });

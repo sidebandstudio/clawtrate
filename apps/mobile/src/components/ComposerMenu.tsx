@@ -10,7 +10,7 @@
 // row chosen is the scrubbed one. The chip is one element, read with its tag, with Remove as its
 // action.
 
-import { MAX_MENU_QUERY_CHARS, type MenuRow } from "@clawtrate/core";
+import { MAX_MENU_QUERY_CHARS, menuRowsOf, type MenuRow } from "@clawtrate/core";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
@@ -20,6 +20,7 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { AT_MENU_WORDS } from "../../../../packages/ui/src/at-menu.ts";
 import { chipTag, MENU_WORDS, shown } from "../../../../packages/ui/src/menu-rows.ts";
 import type { SkillSelection } from "./useComposerSkill.ts";
 import { scrubText } from "../presentation/action-details.ts";
@@ -90,13 +91,25 @@ export function useOutside(): Outside {
 /** How long typing rests before what was typed after "@" is searched for. */
 const SEARCH_AFTER_MS = 200;
 
-type Read = { draft: string; trigger: "/" | "@"; rows: MenuRow[] | null; error: string | null };
+type Read = {
+  draft: string;
+  trigger: "/" | "@";
+  rows: MenuRow[] | null;
+  partial: boolean;
+  error: string | null;
+};
+
+/**
+ * What the search of the bot's files for the words typed after "@" has said: nothing yet, that it
+ * didn't get to them all, or why it failed. Null once the rows are all there are.
+ */
+export type FileSearch = "looking" | "partial" | { failed: string } | null;
 
 /**
  * The open menu's rows, read from core each time it opens or its trigger changes, for the task
  * (`taskKey`, null for a new task) and the draft's gateway (`draft`): an answer for an earlier
- * read, a menu since closed, another task or another gateway is dropped. An "@" list holds only the
- * start of a big bot's folder, so its files are searched for what is typed (`query`) too.
+ * read, a menu since closed, another task or another gateway is dropped. Where an "@" list holds only
+ * the start of a big bot's folder, its files are searched for what is typed (`query`) too.
  */
 export function useMenuRead(
   taskKey: string | null,
@@ -108,7 +121,7 @@ export function useMenuRead(
 ) {
   const { send, redact } = useRuntime();
   const [read, setRead] = useState<Read | null>(null);
-  const [found, setFound] = useState<MenuRow[]>([]);
+  const [found, setFound] = useState<{ query: string; rows: MenuRow[]; said: FileSearch }>();
   // Each opening, trigger and draft reads anew, shown loading until it answers; so does Try again.
   const changing = trigger === "/" ? skillWrites : null;
   const [asked, setAsked] = useState({ trigger, draft, hello, changing });
@@ -120,61 +133,74 @@ export function useMenuRead(
   ) {
     setAsked({ trigger, draft, hello, changing });
     setRead(null);
-    setFound([]);
+    setFound(undefined);
   }
+  const current = read && read.draft === draft && read.trigger === trigger ? read : null;
+  const searches =
+    trigger === "@" &&
+    current?.partial === true &&
+    query !== "" &&
+    query.length <= MAX_MENU_QUERY_CHARS;
   useEffect(() => {
-    if (trigger !== "@" || taskKey === null || !query || query.length > MAX_MENU_QUERY_CHARS)
-      return;
+    if (!searches) return;
     let waited = true;
     const timer = setTimeout(() => {
-      send({ type: "readComposerMenu", key: taskKey, trigger, query }).then(
-        (rows) => {
-          if (waited) setFound(rows.filter((row) => row.kind === "file"));
+      send({ type: "readComposerMenu", key: taskKey, trigger: "@", query }).then(
+        (answer) => {
+          if (!waited) return;
+          const rows = menuRowsOf(answer);
+          const files = rows.filter((row) => row.kind === "file");
+          setFound({ query, rows: files, said: rows === answer ? null : "partial" });
         },
-        // The rows the menu opened with stay.
-        () => {},
+        (error: unknown) => {
+          if (waited) setFound({ query, rows: [], said: { failed: refusalWords(error, redact) } });
+        },
       );
     }, SEARCH_AFTER_MS);
     return () => {
       waited = false;
       clearTimeout(timer);
     };
-  }, [send, taskKey, draft, trigger, query, hello]);
+  }, [searches, send, redact, taskKey, draft, query, hello]);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (trigger === null) return;
     // A read this menu no longer waits for lands nowhere.
     let waited = true;
     send({ type: "readComposerMenu", key: taskKey, trigger }).then(
-      (rows) => {
+      (answer) => {
+        if (!waited) return;
+        const rows = menuRowsOf(answer);
+        setRead({ draft, trigger, rows, partial: rows !== answer, error: null });
+      },
+      (error: unknown) => {
         if (waited)
           setRead({
             draft,
             trigger,
-            rows,
-            error: null,
+            rows: null,
+            partial: false,
+            error: refusalWords(error, redact),
           });
-      },
-      (error: unknown) => {
-        if (waited) setRead({ draft, trigger, rows: null, error: refusalWords(error, redact) });
       },
     );
     return () => {
       waited = false;
     };
   }, [send, redact, taskKey, draft, trigger, attempt, hello, changing]);
-  const current = read && read.draft === draft && read.trigger === trigger ? read : null;
   const opened = current?.rows ?? null;
   const rows = useMemo(() => {
-    if (opened === null || found.length === 0) return opened;
+    if (opened === null || found === undefined) return opened;
     const listed = new Set(opened.map((row) => row.insert));
-    return [...opened, ...found.filter((row) => !listed.has(row.insert))];
+    return [...opened, ...found.rows.filter((row) => !listed.has(row.insert))];
   }, [opened, found]);
   return {
     rows,
     error: current?.error ?? null,
+    search: !searches ? null : found?.query === query ? found.said : ("looking" as const),
     retry: () => {
       setRead(null);
+      setFound(undefined);
       setAttempt((count) => count + 1);
     },
   };
@@ -217,7 +243,8 @@ export function ComposerMenu({
   trigger,
   query,
   rows,
-  error,
+  error: unread,
+  search,
   onChoose,
   onRetry,
   taken,
@@ -228,6 +255,7 @@ export function ComposerMenu({
   query: string;
   rows: MenuRow[] | null;
   error: string | null;
+  search: FileSearch;
   onChoose: (row: MenuRow) => void;
   onRetry: () => void;
   /** The height the reply bar and the attached files take beside the keyboard's. */
@@ -248,12 +276,20 @@ export function ComposerMenu({
   useLayoutEffect(() => {
     if (largeMention) list.current?.scrollTo({ y: scrollStart, animated: false });
   }, [largeMention, query, scrollStart]);
-  const count = error === null && listed !== null ? listed.length : null;
+  const none = listed?.length === 0;
+  const failed = typeof search === "object" ? search?.failed : undefined;
+  const error = unread ?? (none ? failed : null) ?? null;
+  const loading = listed === null || (none && search === "looking");
+  const partial = search === "partial" || failed !== undefined;
+  const count = error === null && !loading ? listed.length : null;
   // VoiceOver hears how many match each time that changes, the field keeping the focus.
   useEffect(() => {
     if (count !== null)
-      AccessibilityInfo.announceForAccessibilityWithOptions(countWords(count), { queue: false });
-  }, [count]);
+      AccessibilityInfo.announceForAccessibilityWithOptions(
+        partial ? `${countWords(count)}. ${AT_MENU_WORDS.partial}` : countWords(count),
+        { queue: false },
+      );
+  }, [count, partial]);
   const note = { padding: S["space-3"], gap: S["space-2"] };
   return (
     <View
@@ -273,7 +309,7 @@ export function ComposerMenu({
           </Txt>
           <Button testID="composer-menu-retry" label={W.tryAgain} onPress={onRetry} />
         </View>
-      ) : listed === null ? (
+      ) : loading ? (
         <View style={note}>
           <Txt testID="composer-menu-loading" size={S["text-sm"]} color="text-muted">
             {MENU_WORDS.loading[trigger]}
@@ -342,6 +378,16 @@ export function ComposerMenu({
             </Pressable>
           ))}
         </ScrollView>
+      )}
+      {partial && count !== null && (
+        <Txt
+          testID="composer-menu-partial"
+          size={S["text-sm"]}
+          color="text-muted"
+          style={{ padding: S["space-3"] }}
+        >
+          {AT_MENU_WORDS.partial}
+        </Txt>
       )}
     </View>
   );

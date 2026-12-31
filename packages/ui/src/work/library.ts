@@ -2,6 +2,8 @@
 // anywhere: the choices live while the task's Library is open. "Pinned" keeps the pinned files
 // (`library-pins.ts`), whatever their kind.
 
+import { folded } from "../menu-rows.ts";
+
 export type LibraryKind = "all" | "pdf" | "word" | "markdown" | "pinned";
 export type LibrarySort = "newest" | "name";
 
@@ -40,9 +42,6 @@ export const NO_FILTER: LibraryFilter = { query: "", kind: "all", sort: "newest"
 /** Whether anything narrows the list: a query or a kind. The order alone narrows nothing. */
 export const narrowing = (filter: LibraryFilter) =>
   filter.query.trim() !== "" || filter.kind !== "all";
-
-/** A name as it is searched: case aside, and an accent one with its letter, as a Mac may not save it. */
-export const folded = (name: string) => name.normalize("NFC").toLowerCase();
 
 /**
  * The files that hold the query (in `searched`, case aside) and are of the kind, in the order

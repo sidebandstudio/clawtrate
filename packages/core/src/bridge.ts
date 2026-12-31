@@ -293,7 +293,7 @@ import {
   type SearchedTo,
   type RoutineSearch,
 } from "./search.ts";
-import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
+import { MAX_MENU_QUERY_CHARS, type MenuAnswer } from "./composer-menus.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
   MAX_ROUTINE_NAME_CHARS,
@@ -2607,7 +2607,7 @@ export type BridgeResultByType = {
   undoSkillChange: { undone: boolean };
   setShowChannelChats: void;
   setShowGatewayBot: void;
-  readComposerMenu: MenuRow[];
+  readComposerMenu: MenuAnswer;
   linkTasks: LinkedThread[];
   attachLibrarySkill: { command: string | null };
   detachLibrarySkill: { detached: boolean };

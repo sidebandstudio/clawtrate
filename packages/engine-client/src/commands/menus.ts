@@ -20,7 +20,6 @@ import type { EngineClient } from "../client.ts";
 import { NotAvailable } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { heldTo } from "./bots.ts";
 import { fileMentionRows } from "./work-files.ts";
 
 /** Each bot's rows as last read, and the `commandsRev` they were read at, for one connection. */
@@ -87,15 +86,9 @@ export const MENU_COMMANDS = {
       if (key === null || botId === undefined) return bots;
       if (!client.state.connection.scopes?.includes("operate")) return bots;
       const room = MAX_MENU_ROWS - bots.length;
-      const stamp = gatewayStamp(client.state.connection);
-      try {
-        return [...bots, ...(await fileMentionRows(client, key, botId, command.query ?? "", room))];
-      } catch {
-        // A file read that failed, however it failed, leaves the bots listed with no files. Only a
-        // connection that changed under the reads refuses the whole answer.
-        heldTo(client, stamp);
-        return bots;
-      }
+      const files = await fileMentionRows(client, key, botId, command.query ?? "", room);
+      const rows = [...bots, ...files.rows];
+      return files.partial ? { rows, partial: true } : rows;
     }
     // A task not made yet has no bot's list to read.
     if (key === null) throw new NotAvailable();

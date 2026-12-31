@@ -58,6 +58,7 @@ import {
   steppedRequest,
   type ReaderPlace,
 } from "./reader-steps.ts";
+import { folded } from "../menu-rows.ts";
 import { comparisonKind, kindOf } from "./artifact.ts";
 import { isGone, useGoneChanges } from "./cited-place.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
@@ -84,7 +85,7 @@ import {
 import { entryKey, sameDay, SentEntryRow, SentInChat } from "./SentInChat.tsx";
 import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
-import { folded, narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
+import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
 import { LIBRARY_SEARCH_SCOPE, LibrarySearch } from "./LibrarySearch.tsx";
 import { mayMoveFocus, openedByKey, openedFocus } from "./open-focus.ts";
 import { sentFilePin, taskFilePin, useLibraryPins, type LibraryPins } from "./library-pins.ts";

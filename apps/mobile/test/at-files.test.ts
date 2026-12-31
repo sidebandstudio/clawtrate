@@ -29,7 +29,7 @@ it("#8857: what is typed after @ is searched for in the bot's folder, once typin
   const send = vi.fn(async (command: BridgeCommand) =>
     command.type === "readComposerMenu" && command.query
       ? [file("app/main.ts"), file("reports/2026/main-report.md")]
-      : [file("app/main.ts")],
+      : { rows: [file("app/main.ts")], partial: true },
   );
   const runtime = { send, redact: (text: string) => text } as unknown as Runtime;
   let rows: MenuRow[] | null = null;

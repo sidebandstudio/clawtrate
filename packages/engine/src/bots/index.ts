@@ -1859,6 +1859,7 @@ const fold = (text: string): string => {
  * at `limit` with more to find, or past `WORKSPACE_SEARCH_MAX_ENTRIES` entries (`maxEntries` in a
  * test) or `WORKSPACE_SEARCH_MAX_MS` by `now`, with a folder left out past the depth limit, when a
  * matching file cannot be checked or when Windows cannot hold a folder.
+ * For a `mention`, only a file whose name holds it, in no folder whose name starts with ".".
  * The walk's clock starts once the root is held. A folder that cannot be read, or
  * changes as it is read, is passed over, as is every one once the bot's folder is not the very one
  * its `bot.json` was read from.
@@ -1868,9 +1869,14 @@ export async function searchBotFolder(
   id: string,
   query: string,
   limit: number,
-  bounds: { maxEntries?: number; now?: () => number; signal?: AbortSignal } = {},
+  bounds: {
+    maxEntries?: number;
+    now?: () => number;
+    signal?: AbortSignal;
+    mention?: boolean;
+  } = {},
 ): Promise<{ hits: { path: string; name: string }[]; complete: boolean }> {
-  const { maxEntries = WORKSPACE_SEARCH_MAX_ENTRIES, now = Date.now, signal } = bounds;
+  const { maxEntries = WORKSPACE_SEARCH_MAX_ENTRIES, now = Date.now, signal, mention } = bounds;
   const top = guard(label(id), () => openBot(root, id, "read").folders[0] as Folder);
   const folded = fold(query);
   type Hit = { path: string; name: string };
@@ -1944,7 +1950,7 @@ export async function searchBotFolder(
           if (expired()) return answer(false);
           const path = [...parts, entry.name];
           if (entry.isDirectory()) {
-            if (SKIPPED.has(entry.name)) continue;
+            if (SKIPPED.has(entry.name) || (mention && entry.name.startsWith("."))) continue;
             if (path.length > WORKSPACE_SEARCH_MAX_DEPTH) complete = false;
             else waiting.push(path);
             continue;
@@ -1952,7 +1958,7 @@ export async function searchBotFolder(
           const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
           if (!entry.isFile() || engine) continue;
           const byName = fold(entry.name).includes(folded);
-          if (!byName && !fold(path.join("/")).includes(folded)) continue;
+          if (!byName && (mention || !fold(path.join("/")).includes(folded))) continue;
           // Past the most it can give, a file found by its folder isn't looked at.
           if (!byName && located.length + foundIn.length === limit) {
             complete = false;
