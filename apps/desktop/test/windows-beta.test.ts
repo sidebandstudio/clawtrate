@@ -527,7 +527,8 @@ describe("whether the Windows build has apps", () => {
 
 describe("where the Windows app's engine sends its notifications", () => {
   const index = "out/main/index.js";
-  const engine = "out/main/chunks/engine.js";
+  const engine = "out/main/engine.js";
+  const chunk = "out/main/chunks/src-CcgxIEME.js";
   /** An app.asar as the packager writes it, with `files`. */
   async function packed(files: Record<string, string>): Promise<string> {
     const dir = tempDir("clawtrate-windows-sender-");
@@ -540,52 +541,123 @@ describe("where the Windows app's engine sends its notifications", () => {
   }
   const sender = (archive: string) => () => main(["sender", VERSION, archive], {});
 
-  it("#8605: a packaged app passes when its engine is built with the release's address", async () => {
-    // As the minified bundle has it, after text that takes more bytes than characters.
-    const files = { [index]: "/* “é” */ export {};", [engine]: `let a=\`${PUSH_SENDER_URL}\`;` };
-    const archive = await packed({ "out/renderer/index.html": "<p>“page”</p>", ...files });
-    expect(sender(archive)()).toBe(0);
-    // Its scripts are read as @electron/asar reads them.
-    expect(mainScripts(readFileSync(archive)).sort()).toEqual(Object.values(files).sort());
-    expect(appScripts(archive).sort()).toEqual(Object.values(files).sort());
+  // Cut from real bundles: the engine's setting, and the channel service's beside it.
+  const setting = (fallback: string) =>
+    "GQe=`Notifications are off: CLAWTRATE_ENGINE_PUSH_URL is not an https address that can be used.`;" +
+    `function KQe(e){let t=e.CLAWTRATE_ENGINE_PUSH_URL?.trim()||void 0,n=t??${fallback};` +
+    "return n===void 0?{}:VQe(n)===void 0?{url:n}:t===void 0?{}:{unusable:!0}}";
+  const quoted = `\`${PUSH_SENDER_URL}\``;
+  const app = (text: string, more: Record<string, string> = {}) => ({
+    [index]: 'import{t as e}from"./chunks/main.js";e();',
+    [engine]:
+      'import{join as e}from"node:path";import{a,c as o}from"./chunks/src-CcgxIEME.js";a(o);',
+    [chunk]: `var UQe=1e3,${text}export{KQe as a};`,
+    ...more,
   });
 
   it.each([
-    ["no address", { [engine]: 'let a="";' }],
-    ["another address", { [engine]: 'let a="https://push.example/notify";' }],
-    ["a longer address", { [engine]: `let a="${PUSH_SENDER_URL}.example";` }],
-    ["the address in a page alone", { "out/renderer/page.js": `let a="${PUSH_SENDER_URL}";` }],
-  ])("#8605: a packaged app is refused with %s", async (_name, files) => {
-    const archive = await packed({ [index]: "export {};", ...files });
-    expect(sender(archive)).toThrow(
-      `The engine in ${VERSION}'s Windows app is not built with ${PUSH_SENDER_URL}`,
-    );
-    expect(sender(archive)).toThrow("A beta before 0.2.254 can't be");
+    ["today's bundle", setting(quoted)],
+    [
+      // The same shape with other names: these tags must still build.
+      "0.2.254's bundle",
+      `uze=1;function dze(e){let t=e.CLAWTRATE_ENGINE_PUSH_URL?.trim()||void 0,n=t??${quoted};return n===void 0?{}:oze(n)===void 0?{url:n}:t===void 0?{}:{unusable:!0}}`,
+    ],
+  ])("#8605: %s passes, whose engine falls back to the release's address", async (_name, text) => {
+    // Text that takes more bytes than characters, before and in the scripts.
+    const files = app(`/* “é” */${text}`);
+    const archive = await packed({ "out/a.html": "<p>“page”</p>", ...files });
+    expect(sender(archive)()).toBe(0);
+    // Its scripts are read as @electron/asar reads them.
+    const scripts = mainScripts(readFileSync(archive));
+    expect(Object.fromEntries(scripts)).toEqual(files);
+    expect(appScripts(archive).sort()).toEqual([...scripts.values()].sort());
   });
 
-  it("#8605: only the two betas' builds are given the address, and it is written once", () => {
+  const unknown = "has an engine whose notification setting this check doesn't recognise";
+  const none = "has an engine built to notify through no address";
+  const link = `var help=${quoted};`;
+  it.each([
+    ["no address", app(setting("void 0")), none],
+    [
+      "another address",
+      app(setting("`https://push.example`")),
+      "through https://push.example, not",
+    ],
+    ["a longer address", app(setting(`\`${PUSH_SENDER_URL}/x\``)), `${PUSH_SENDER_URL}/x, not`],
+    [
+      "the address as the channel service's alone",
+      app(`${setting("void 0")}var Q=(e=>e||void 0)(${quoted}),Z=Q===void 0?void 0:{origin:Q};`),
+      none,
+    ],
+    [
+      "the address as a link in the main script alone",
+      app(setting("void 0"), { [index]: link }),
+      none,
+    ],
+    ["the address in a comment alone", app(`/*! ${quoted} */${setting("void 0")}`), none],
+    // 0.2.253's: a name for what its build never gives.
+    ["a fallback it can't read", app(`var LRe=void 0;${setting("LRe")}`), unknown],
+    ["no such setting", app(link), unknown],
+    [
+      "the setting read twice",
+      app(`${setting(quoted)}var u=z.CLAWTRATE_ENGINE_PUSH_URL;`),
+      unknown,
+    ],
+    [
+      "the setting in a script the engine doesn't import",
+      app("", { "out/main/chunks/main.js": setting(quoted) }),
+      unknown,
+    ],
+    ["no engine", { [index]: setting(quoted) }, `has no ${engine}`],
+  ])("#8605: a packaged app is refused with %s", async (_name, files, why) => {
+    const archive = await packed(files);
+    expect(sender(archive)).toThrow(`The Windows app of ${VERSION} `);
+    expect(sender(archive)).toThrow(why);
+  });
+
+  it("#8605: the engine's own source, bundled now, is in the form the check recognises", async () => {
+    const { build } = await import("vite");
+    const bundled = async (env: Record<string, string>) => {
+      const { output } = (await build({
+        configFile: false,
+        logLevel: "silent",
+        define: engineDefines(env),
+        build: {
+          ssr: join(import.meta.dirname, "../../../packages/engine/src/devices/push.ts"),
+          minify: true,
+          write: false,
+        },
+      })) as { output: { code: string }[] };
+      return packed({ [engine]: output[0]!.code });
+    };
+    expect(sender(await bundled({ CLAWTRATE_ENGINE_PUSH_URL: PUSH_SENDER_URL }))()).toBe(0);
+    expect(sender(await bundled({}))).toThrow(none);
+  });
+
+  it("#8605: only the two betas' builds are given the address, and there is one copy of it", () => {
     const root = join(import.meta.dirname, "../../..");
-    /** The tracked files in `paths` that name `text`, without the documents and the tests. */
-    const naming = (text: string, ...paths: string[]) =>
+    /** `git grep` over the tracked files in `paths`, without the documents and the tests. */
+    const grep = (how: string, text: string, ...paths: string[]) =>
       execFileSync(
         "git",
-        ["grep", "-lF", text, "--", ...paths, ":!*.md", ":!*.test.ts", ":!*.spec.ts"],
+        ["grep", how, text, "--", ...paths, ":!*.md", ":!*.test.ts", ":!*.spec.ts"],
         { cwd: root, encoding: "utf8" },
       )
         .trim()
         .split("\n");
-    // The iPhone app registers with the same service, by a setting of its own.
-    expect(naming(new URL(PUSH_SENDER_URL).host)).toEqual([
-      ".github/workflows/testflight.yml",
-      "apps/desktop/packaging/beta-files.ts",
+    // Each copy, by its file. The iPhone app registers with the same service, by its own setting.
+    const { host } = new URL(PUSH_SENDER_URL);
+    expect(grep("-oF", host)).toEqual([
+      `.github/workflows/testflight.yml:${host}`,
+      `apps/desktop/packaging/beta-files.ts:${host}`,
     ]);
-    expect(naming("PUSH_SENDER_URL")).toEqual([
+    expect(grep("-lF", "PUSH_SENDER_URL")).toEqual([
       "apps/desktop/packaging/beta-files.ts",
       "apps/desktop/packaging/release-beta.ts",
       "apps/desktop/packaging/windows-beta.ts",
     ]);
     // No pull request, development or preview build sets it, and a build given none has none.
-    expect(naming("CLAWTRATE_ENGINE_PUSH_URL", ".github", "*package.json")).toEqual([
+    expect(grep("-lF", "CLAWTRATE_ENGINE_PUSH_URL", ".github", "*package.json")).toEqual([
       ".github/workflows/windows-beta.yml",
     ]);
     expect(engineDefines({}).__CLAWTRATE_ENGINE_PUSH__).toBe('""');
@@ -651,8 +723,11 @@ describe("the workflow", () => {
     expect(order("Build the installer")).toBeLessThan(build.steps.indexOf(checkouts[1]!));
   });
 
-  it("#8605: gives the build the address and checks the packaged engine before anything is uploaded", () => {
+  it("#8605: gives the build the address and checks the packaged engine before the installer is uploaded", () => {
     const { select, build } = flow.jobs as Record<string, Job & { outputs: object }>;
+    // The address is the workflow's own commit's: `select` never checks out the beta's.
+    const checkouts = select!.steps.filter((step) => step.uses?.startsWith("actions/checkout@"));
+    expect(checkouts.map((step) => step.with)).toEqual([{ "persist-credentials": false }]);
     expect(select!.outputs).toMatchObject({ push: "${{ steps.select.outputs.push }}" });
     expect(build!.env.CLAWTRATE_ENGINE_PUSH_URL).toBe("${{ needs.select.outputs.push }}");
     const at = (what: string) => build!.steps.findIndex((step) => step.run?.includes(what));

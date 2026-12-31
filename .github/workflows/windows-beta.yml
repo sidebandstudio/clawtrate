@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The published beta to build, such as v0.2.160
+        description: The published beta to build, such as v0.2.257
         type: string
         required: true
 
@@ -164,7 +164,8 @@ jobs:
         with:
           path: .workflow
           persist-credentials: false
-      # A beta whose code doesn't take the address (before 0.2.254) stops here, with nothing uploaded.
+      # A beta whose code doesn't take the address (before 0.2.254) stops here, before its installer
+      # is uploaded.
       - name: Check the packaged engine can send notifications
         shell: bash
         run: node .workflow/apps/desktop/packaging/windows-beta.ts sender "$VERSION" apps/desktop/dist/win-unpacked/resources/app.asar

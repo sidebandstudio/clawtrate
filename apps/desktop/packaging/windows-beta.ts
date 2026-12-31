@@ -19,8 +19,8 @@
 // is the one GitHub's digest names. It prints the build's inputs as `name=value` lines.
 // `apps` takes the beta's Linux engine package, which must be the one the engine feed names, and
 // prints whether that engine has apps, as text it reads from it: nothing in the package is run.
-// `sender` refuses a packaged app whose engine isn't built with the address its notifications go
-// through, as text it reads from the app's own archive. It runs in a checkout with nothing installed.
+// `sender` refuses a packaged app whose engine doesn't fall back to `PUSH_SENDER_URL` for its
+// notifications, as text it reads from the app's own archive. It needs nothing installed.
 // `installer` checks the candidate build's installer and its receipt against the version, the
 // commit and the one Beta feed the build may read, and prints the installer's name, size and
 // digests. `record` writes the result record from the run's environment, naming each result by the
@@ -28,7 +28,7 @@
 
 import { createHash, createPublicKey, verify } from "node:crypto";
 import { appendFileSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { APPS_OFF_TEXT } from "../../../packages/engine/src/apps/on.ts";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
 import { parseReleaseDate } from "../src/main/update/feed.ts";
@@ -37,7 +37,6 @@ import { BETA_FEED_URL, checkBetaFiles, PUSH_SENDER_URL, REPOSITORY } from "./be
 import { feedFingerprint } from "./candidate-addresses.ts";
 import { readTarGz } from "./engine-tar.ts";
 import { artifactName, sha512Base64 } from "./feed.ts";
-import { holdsLiteral } from "./literal.ts";
 import { WINDOWS_BETA_FEED_URL } from "./windows-feed.ts";
 
 export const WORKFLOW = ".github/workflows/windows-beta.yml";
@@ -204,30 +203,76 @@ interface AsarEntry {
 }
 
 /**
- * The scripts of the app's main process and of its engine, from the bytes of its app.asar, as
- * `appScripts` (app-scripts.ts) gives them. That one needs a package the workflow's own checkout,
- * where nothing is installed, doesn't have. The archive is a header, JSON after four lengths, and
- * then each file's bytes at its offset.
+ * The scripts of the app's main process and of its engine by their paths, from the bytes of its
+ * app.asar: what `appScripts` (app-scripts.ts) reads with a package that the workflow's own
+ * checkout, where nothing is installed, doesn't have. The archive is a header, JSON after four
+ * lengths, and then each file's bytes at its offset.
  */
-export function mainScripts(archive: Buffer): string[] {
+export function mainScripts(archive: Buffer): Map<string, string> {
   const start = 8 + archive.readUInt32LE(4);
   const header = archive.toString("utf8", 16, 16 + archive.readUInt32LE(12));
-  const scripts = (folder: AsarEntry | undefined): string[] =>
-    Object.entries(folder?.files ?? {}).flatMap(([name, entry]) => {
-      if (entry.files) return scripts(entry);
-      if (!name.endsWith(".js") || entry.offset === undefined) return [];
-      const at = start + Number(entry.offset);
-      return [archive.toString("utf8", at, at + entry.size!)];
-    });
-  return scripts((JSON.parse(header) as AsarEntry).files?.out?.files?.main);
+  const scripts = new Map<string, string>();
+  const walk = (folder: AsarEntry | undefined, path: string) => {
+    for (const [name, entry] of Object.entries(folder?.files ?? {})) {
+      if (entry.files) walk(entry, `${path}/${name}`);
+      else if (name.endsWith(".js") && entry.offset !== undefined) {
+        const at = start + Number(entry.offset);
+        scripts.set(`${path}/${name}`, archive.toString("utf8", at, at + entry.size!));
+      }
+    }
+  };
+  walk((JSON.parse(header) as AsarEntry).files?.out?.files?.main, "out/main");
+  return scripts;
 }
 
-/** The app's own engine must send its notifications to the same sender as the Mac beta's. */
+const ENGINE_ENTRY = "out/main/engine.js";
+
+/** The text of the engine's entry and of each script it imports, directly or through another. */
+function engineScripts(scripts: ReadonlyMap<string, string>): string[] {
+  const found = new Set([ENGINE_ENTRY]);
+  for (const path of found)
+    for (const [, , name] of scripts
+      .get(path)!
+      .matchAll(/\b(?:from|import) ?\(?(["'`])(\.[^"'`]+)\1/g)) {
+      const imported = posix.join(posix.dirname(path), name!);
+      if (scripts.has(imported)) found.add(imported);
+    }
+  return [...found].map((path) => scripts.get(path)!);
+}
+
+/** Where the engine's code reads the setting that names its notifications' address. */
+const PUSH_READ = /\.CLAWTRATE_ENGINE_PUSH_URL\b/g;
+/**
+ * `pushUrlFrom` (packages/engine/src/devices/push.ts) as the bundler writes it: the setting's
+ * value, else what the build was given, a quoted address or `void 0` for none, and that as the
+ * address it answers with.
+ */
+const PUSH_SETTING =
+  /\bfunction [\w$]+\(([\w$]+)\)\{let ([\w$]+)=\1\.CLAWTRATE_ENGINE_PUSH_URL\?\.trim\(\)\|\|void 0,([\w$]+)=\2\?\?(?:void 0|(["'`])([^"'`\\$]+)\4);return \3===void 0\?\{\}:[\w$]+\(\3\)===void 0\?\{url:\3\}:/;
+
+/**
+ * The app's own engine must send its notifications to `PUSH_SENDER_URL` when nothing else is set.
+ * The address anywhere else, such as in a link or another setting, isn't enough, and code this
+ * doesn't recognise is refused. It is read as text: nothing in the app is run.
+ */
 export function requireSender(version: string, archive: Buffer): void {
-  if (!mainScripts(archive).some((text) => holdsLiteral(text, PUSH_SENDER_URL)))
+  const refuse = (why: string): never => {
     throw new Error(
-      `The engine in ${version}'s Windows app is not built with ${PUSH_SENDER_URL}, so it can't notify an iPhone. ` +
-        "A beta before 0.2.254 can't be: its build doesn't take the address. Build a newer one.",
+      `The Windows app of ${version} ${why}, so it may not notify an iPhone. ` +
+        "A beta before 0.2.254 can't be built any more: its code doesn't take the address.",
+    );
+  };
+  const scripts = mainScripts(archive);
+  if (!scripts.has(ENGINE_ENTRY)) refuse(`has no ${ENGINE_ENTRY}`);
+  const engine = engineScripts(scripts);
+  const reads = engine.flatMap((text) => text.match(PUSH_READ) ?? []);
+  const setting = engine.map((text) => PUSH_SETTING.exec(text)).find((match) => match !== null);
+  if (reads.length !== 1 || !setting)
+    return refuse("has an engine whose notification setting this check doesn't recognise");
+  const built = setting[5];
+  if (built !== PUSH_SENDER_URL)
+    refuse(
+      `has an engine built to notify through ${built ?? "no address"}, not ${PUSH_SENDER_URL}`,
     );
 }
 

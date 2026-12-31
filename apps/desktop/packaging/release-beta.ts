@@ -36,7 +36,7 @@
 // leaves behind and how to remove it.
 
 import { extractFile, uncache } from "@electron/asar";
-import { appScripts, appsProblem } from "./app-scripts.ts";
+import { appScripts, appsProblem, holdsLiteral } from "./app-scripts.ts";
 import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
@@ -104,7 +104,6 @@ import { Stopping } from "./engine-stop.ts";
 import { ENGINE_TARGETS, isLinuxTarget } from "./engine-pins.ts";
 import { readTar, type ReadEntry } from "./engine-tar.ts";
 import { artifactName, makeFeed } from "./feed.ts";
-import { holdsLiteral } from "./literal.ts";
 import { newestBeta, pinnedBeta, type ReleaseRow } from "./site-feed.ts";
 import { enginePackage } from "./update-defines.ts";
 import type { EnginePackage } from "../src/main/engine-package.ts";
