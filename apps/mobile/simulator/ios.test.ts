@@ -5187,6 +5187,7 @@ describe("the iOS app", () => {
       const line = { id: "engine-update-row-line", text: lit(said) };
       const computers = { id: "gateway-details-open" };
       const limit = { id: "turn-limit-open" };
+      const then = { id: "engine-update-line", text: lit(UPDATE_THE_APP) };
       const largest = "accessibility-extra-extra-extra-large";
       /** A computer's row by its whole name, so that one engine is never taken for the other. */
       const row = (label: string) => ({
@@ -5228,7 +5229,6 @@ describe("the iOS app", () => {
           still,
           tap({ id: "engine-update-here" }),
           waitFor({ id: "engine-update-title", text: lit(said) }, 20_000),
-          see({ id: "engine-update-line", text: lit(UPDATE_THE_APP) }),
           see({ id: "engine-update-close" }),
           notSee({ id: "engine-update-check" }),
           still,
@@ -5242,14 +5242,8 @@ describe("the iOS app", () => {
         await join("app", { ...at.app, through: old.host });
         await steps(step("alone"), [...openPage(name), ...saysSo]);
         await everywhere("alone", computers);
-        await steps(step("sheet"), openSheet());
+        await steps(step("sheet"), [...openSheet(), see(then)]);
         await everywhere("sheet", new RegExp(`^${lit(said)}$`));
-        textSize(largest);
-        await steps(step("alone-largest"), [...openPage(name), ...saysSo]);
-        await shoot(step("alone-largest"), "dark");
-        await steps(step("sheet-largest"), openSheet());
-        await shoot(step("sheet-largest"), "dark");
-        textSize("large");
 
         // Beside the Mac's other engine, which is still asked and keeps its button.
         launch({ engine: "joined" });
@@ -5277,6 +5271,20 @@ describe("the iOS app", () => {
         await old.close();
         await steps(step("away"), [...openPage(open), ...saysSo]);
         await everywhere("away", computers);
+
+        // Last, the app's own engine alone again, at the largest text size.
+        const again = await engineWithout(at.app.url, "turnLimitMinutes");
+        onTestFinished(() => again.close());
+        launch({ fresh: true, engine: "joined" });
+        await join("again", { ...at.app, through: again.host });
+        textSize(largest);
+        await steps(step("alone-largest"), [...openPage(name), ...saysSo]);
+        await shoot(step("alone-largest"), "dark");
+        await steps(step("sheet-largest"), openSheet());
+        await shoot(step("sheet-largest"), "dark");
+        // The sheet's second sentence is under its lower edge there.
+        await steps(step("sheet-largest-end"), [scrollTo(then, "DOWN", SETTINGS_SCROLL_MS), still]);
+        await shoot(step("sheet-largest-end"), "dark");
       } finally {
         await reset(
           () => textSize("large"),
