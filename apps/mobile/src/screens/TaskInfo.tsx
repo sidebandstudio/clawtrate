@@ -1345,9 +1345,6 @@ export function TaskInfo({
             >
               <View style={[styles.content, { paddingBottom: S["space-3"] }]}>
                 {!navBar && <LevelTitle text={modelTitle} active />}
-                {pickingModel === "task" && !canChooseModel && (
-                  <Txt color="text-muted">Waiting for the chat to reconnect.</Txt>
-                )}
               </View>
               {pickingModel === "bot" ? (
                 <BotModel

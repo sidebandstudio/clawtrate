@@ -358,6 +358,19 @@ it.each(["before", "after"])(
   },
 );
 
+it("#1383: while the chat waits to reconnect, everything the Model page says scrolls, why a change failed first", async () => {
+  const { send, now } = await modelPage(own);
+  send.mockImplementationOnce(() => Promise.reject(new Error("Not this one.")));
+  await act(async () => byId("task-model-choice")[2]!.props.onPress({ nativeEvent: {} }));
+  await now("reconnecting", 12);
+  const page = byId("task-model-page")[0]!;
+  const list = page.findByType("List" as never);
+  const said = "Couldn't change the model: Not this one.";
+  expect(textOf(list)).toBe(`${said}Waiting for the chat to reconnect.`);
+  // Only its title stands above the list: what else did left the list no room at the largest text.
+  expect(textOf(page)).toBe(`Model${textOf(list)}`);
+});
+
 it("#1383: a change still on its way when the connection is replaced holds none of the new one's choices", async () => {
   const { send, now } = await modelPage(own);
   send.mockImplementationOnce(() => new Promise(() => {}));

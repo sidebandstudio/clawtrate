@@ -114,7 +114,8 @@ interface TaskModelProps {
 
 /**
  * The task's Model page. Its choices are one connection's; while `open` is false there are none, and
- * a change that didn't go through is said in their place.
+ * a change that didn't go through is said in their place, before the wait: at the largest text size
+ * little of the screen is left, so all of it scrolls.
  */
 export function TaskModel({ open, ...props }: TaskModelProps & { open: boolean }) {
   const [failure, setFailure] = useState<Failure | null>(null);
@@ -133,13 +134,16 @@ export function TaskModel({ open, ...props }: TaskModelProps & { open: boolean }
     return <TaskChoices key={connection} {...props} {...{ failure, setFailure, page }} />;
   }
   return (
-    failure && (
-      <Page>
+    <Page>
+      {failure && (
         <Section>
           <Words>{failure.words}</Words>
         </Section>
-      </Page>
-    )
+      )}
+      <Section>
+        <Words color="text-muted">Waiting for the chat to reconnect.</Words>
+      </Section>
+    </Page>
   );
 }
 
