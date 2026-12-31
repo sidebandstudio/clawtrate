@@ -20,7 +20,7 @@ import {
   type AgentWork,
 } from "./agents/setup.ts";
 import { diskNames, linkBotSkills, removeHalfMade, skillLinksEnded } from "./bots/index.ts";
-import { prepareFolderReads, runsBegin } from "./bots/hold-windows.ts";
+import { openingWait, prepareFolderReads } from "./bots/hold-windows.ts";
 import { keepBefore, keepCutOff, keepRun, lookBefore, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
@@ -1357,6 +1357,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         { clock, platform, ...(terminal && { terminal }) },
       );
     }
+    // Before an update or a person decides on this start: that wait can outlast it.
+    const folderWait = openingWait();
     // Last, once nothing else can fail, and only on the engine an update ends on: what changes the
     // record and starts agents, a restart's turns put back first (`activation.ts`).
     const made = { record, namer, tools, shared: library.copies };
@@ -1429,6 +1431,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           lookAtUnpaid: async (id) => programs?.lookAtUnpaid(id),
         },
         resolveBot,
+        folderWait,
         live,
         loading,
         clock,
@@ -1471,7 +1474,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }
       if (!options.chat?.work) endWork(opened.db, clock.now());
       programs?.subscribe(runner.lookAtHeld);
-      runsBegin();
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {

@@ -527,6 +527,8 @@ export interface TurnRunnerOptions {
     /** As a turn resolves it, with nothing recorded; without it the resolver itself. */
     preview?(botId: string, taskId: string): BotSetup | undefined;
   };
+  /** On Windows, what a turn waits out first: this engine's `openingWait`. */
+  folderWait?: Promise<void> | undefined;
   live: Live;
   /** Told which tasks' turns wait for their program to load the person's tools. */
   loading?: LoadingTasks;
@@ -4680,7 +4682,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const startTurn: EffectHandler = async (effect, rest, deferIfPaused) => {
     const turn = newRunning(String(effect.payload.turnId), effect.taskId ?? "");
     turn.rest = rest;
-    const release = process.platform === "win32" ? await prepareReports() : undefined;
+    const release =
+      process.platform === "win32" ? await prepareReports(options.folderWait) : undefined;
     try {
       for (;;) {
         try {

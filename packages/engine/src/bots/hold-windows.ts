@@ -190,8 +190,6 @@ const WAIT_MS = 5_000;
  */
 const START_MS = 30_000;
 let starting: Promise<void> | undefined;
-/** What a run waits out before its own wait, while the helper an engine opened with still starts. */
-let opening: Promise<void> | undefined;
 
 // The pipe answers in order. Wait for its last outstanding reply without blocking the engine.
 // A held directory alone doesn't occupy the pipe, and a file read needn't wait for its release.
@@ -289,8 +287,11 @@ async function warmSoon(): Promise<void> {
   clearTimeout(timer);
 }
 
-/** A turn can report files at any time, including after a long wait for an answer. */
-export async function prepareReports(): Promise<() => void> {
+/**
+ * A turn can report files at any time, including after a long wait for an answer. `opening`: its own
+ * engine's `openingWait`.
+ */
+export async function prepareReports(opening?: Promise<void>): Promise<() => void> {
   clearTimeout(idle);
   const first = reporting++ === 0;
   if (opening) await opening;
@@ -304,21 +305,18 @@ export async function prepareReports(): Promise<() => void> {
 }
 
 /**
- * An engine calls this as its runs may begin. One that begins in the next `WAIT_MS`, while the helper
- * still starts, waits out the rest of them before its own wait: a report without a check can take
- * another file for the run's.
+ * For an engine that has opened, while its helper still starts: a wait of `WAIT_MS` at most, which
+ * its own runs wait out before theirs (`prepareReports`). Without it a run that begins at once has
+ * less time for its check than before the engine opened without waiting, and a report without one
+ * can take another file for the run's.
  */
-export function runsBegin(): void {
-  if (!starting) return;
-  const wait = warmSoon().then(() => {
-    if (opening === wait) opening = undefined;
-  });
-  opening = wait;
+export function openingWait(): Promise<void> | undefined {
+  return starting && warmSoon();
 }
 
 /**
  * Warm the shared helper on startup, which doesn't wait for it: what reads a file or a folder waits
- * itself (`warm`), as a run does for a while (`warmSoon`, `runsBegin`). The last engine waits for
+ * itself (`warm`), as a run does for a while (`warmSoon`, `openingWait`). The last engine waits for
  * its child on shutdown: one that still starts is stopped at once, so nothing waits for it, and any
  * other once `rest` has ended.
  */

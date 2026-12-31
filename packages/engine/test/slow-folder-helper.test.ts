@@ -145,8 +145,7 @@ describe("the Windows folder helper, when PowerShell starts slowly", () => {
     const close = helper.prepareFolderReads();
     // Opening the record takes nothing off what the run waits.
     await vi.advanceTimersByTimeAsync(2_000);
-    helper.runsBegin();
-    const run = helper.prepareReports();
+    const run = helper.prepareReports(helper.openingWait());
     await vi.advanceTimersByTimeAsync(6_999);
     expect(await settled(run)).toBe(false);
     Helper.answer = 1;
@@ -158,14 +157,14 @@ describe("the Windows folder helper, when PowerShell starts slowly", () => {
     await close();
   });
 
-  it("#6400: only a run that begins in an engine's first five seconds waits longer than five, and at most ten", async () => {
+  it("#6400: only a run that begins within five seconds of its engine's opening waits longer than five, and at most ten", async () => {
     const close = helper.prepareFolderReads();
-    helper.runsBegin();
-    const first = helper.prepareReports();
+    const opening = helper.openingWait();
+    const first = helper.prepareReports(opening);
     await vi.advanceTimersByTimeAsync(3_000);
-    const second = helper.prepareReports();
+    const second = helper.prepareReports(opening);
     await vi.advanceTimersByTimeAsync(3_000);
-    const later = helper.prepareReports();
+    const later = helper.prepareReports(opening);
     await vi.advanceTimersByTimeAsync(3_999);
     expect(await settled(Promise.race([first, second, later]))).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
@@ -180,10 +179,37 @@ describe("the Windows folder helper, when PowerShell starts slowly", () => {
     await close();
   });
 
+  it("#6400: a run waits five seconds as another engine opens in the same process, and that engine's own run waits ten", async () => {
+    const close = helper.prepareFolderReads();
+    Helper.all[0]!.ready();
+    await vi.advanceTimersByTimeAsync(0);
+    // Its helper is ready, so there is nothing to wait out.
+    const none = helper.openingWait();
+    expect(none).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(Helper.all[0]!.stopped).toBe(true);
+    const closeOther = helper.prepareFolderReads();
+    const opening = helper.openingWait();
+    const run = helper.prepareReports(none);
+    const otherRun = helper.prepareReports(opening);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(await settled(run)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settled(run)).toBe(true);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(await settled(otherRun)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await settled(otherRun)).toBe(true);
+    expect(Helper.all).toHaveLength(2);
+    (await run)();
+    (await otherRun)();
+    await closeOther();
+    await close();
+  });
+
   it("#6400: a run that begins as the engine opens tries another helper when that one fails", async () => {
     const close = helper.prepareFolderReads();
-    helper.runsBegin();
-    const run = helper.prepareReports();
+    const run = helper.prepareReports(helper.openingWait());
     await vi.advanceTimersByTimeAsync(1_000);
     Helper.all[0]!.emit("message", "failed");
     await vi.advanceTimersByTimeAsync(0);
