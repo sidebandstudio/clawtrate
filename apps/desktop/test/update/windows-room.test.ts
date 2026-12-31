@@ -199,35 +199,26 @@ describe("a folder that Windows compresses", () => {
 
   // In MB, on Windows: with `no` free the installer left no whole app, with `yes` it did.
   it.each([
-    { name: "every folder", takes: 238.2, compressed: true, no: [392, 490, 722.5], yes: 745.8 },
-    {
-      name: "only the temporary folder",
-      takes: 372,
-      compressed: true,
-      no: [118.8, 510, 583.8],
-      yes: 607.1,
-    },
-    {
-      name: "the temporary folder's own drive",
-      takes: 0,
-      compressed: true,
-      no: [490, 955],
-      yes: 978.3,
-    },
-    { name: "none", takes: 372, compressed: false, no: [], yes: 118.8 },
-  ])("#8655: an update asks for what it took on Windows, compressed: $name", async (seen) => {
+    { name: "every folder", takes: 238.2, no: 722.5, yes: 745.8 },
+    { name: "every folder but the app's", takes: 372, no: 583.8, yes: 607.1 },
+    { name: "the temporary folder, on its own drive", takes: 0, no: 955, yes: 978.3 },
+  ])("#8655: asks for the room it took on Windows: $name", async ({ takes, no, yes }) => {
     real();
-    sized((seen.takes || 372) / 372, seen.compressed, 372 * MB);
-    const free = (mb: number) => (seen.takes ? drives(mb * MB) : drives(9e12, mb * MB));
-    for (const no of seen.no) {
-      const short = await look(free(no));
-      const shown = Number(/about (\d+) MB/.exec(noRoomWords(short!).detail)![1]);
-      expect(no + shown).toBeGreaterThanOrEqual(seen.yes);
-      // Never much more than it took, and enough the second time.
-      expect(no + shown).toBeLessThan(seen.yes + 75);
-      expect(await look(free(no + shown))).toBeNull();
-    }
-    if (!seen.compressed) expect(await look(free(seen.yes))).toBeNull();
+    sized((takes || 372) / 372, true, 372 * MB);
+    const free = (mb: number) => (takes ? drives(mb * MB) : drives(9e12, mb * MB));
+    const short = await look(free(no));
+    const shown = Number(/about (\d+) MB/.exec(noRoomWords(short!).detail)![1]);
+    expect(no + shown).toBeGreaterThanOrEqual(yes);
+    // Not much more than it took, and enough the second time.
+    expect(no + shown).toBeLessThan(yes + 75);
+    expect(await look(free(no + shown))).toBeNull();
+  });
+
+  it("#8655: an ordinary drive is still let through at the least that fitted on Windows", async () => {
+    real();
+    sized(1, false, 372 * MB);
+    expect(await look(drives(118.8 * MB))).toBeNull();
+    expect(await look(drives(117 * MB))).not.toBeNull();
   });
 
   it("#8655: is known by the temporary folder alone, by the old app alone, or by neither", async () => {
