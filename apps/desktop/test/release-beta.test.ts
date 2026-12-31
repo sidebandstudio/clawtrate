@@ -141,6 +141,7 @@ import {
   releaseFolder,
 } from "../packaging/beta-files.ts";
 import { makeFeed } from "../packaging/feed.ts";
+import { SCHEMA_VERSION } from "../../../packages/engine/src/schema.ts";
 import type { ReleaseRow } from "../packaging/site-feed.ts";
 
 // A made-up key; its label is joined here so no line reads like a real one.
@@ -1155,6 +1156,22 @@ describe("preparing a beta from start to finish, with stand-ins for every tool",
     for (const secret of SECRET_TEXTS) expect(everything).not.toContain(secret);
   });
 
+  it("#8386: the feed ends with the record schema this version keeps, and nothing else in it changes", async () => {
+    await prepare(tools(builds(place.appDir)).runner, NOW, place);
+    const text = readFileSync(join(place.staging, VERSION, "feed.json"), "utf8");
+    const added = `,\n  "record": ${SCHEMA_VERSION}\n}\n`;
+    expect(text.endsWith(added)).toBe(true);
+    const before = JSON.parse(`${text.slice(0, -added.length)}\n}\n`);
+    expect(Object.keys(before)).toEqual([
+      "format",
+      "track",
+      "version",
+      "releaseDate",
+      "files",
+      "buildFeed",
+    ]);
+  });
+
   it("packages the engine once, with the run's own lock and keychain, and builds the app to carry it", async () => {
     const { runner, calls, seen } = tools(builds(place.appDir));
     await prepare(runner, NOW, place);
@@ -1939,6 +1956,16 @@ describe("what publishing accepts as the prepared release", () => {
     },
   );
 
+  it("#8386: refuses a feed that doesn't say its record schema, even given the edited record's own digest", async () => {
+    for (const said of [undefined, 0, "134", 1.5]) {
+      edit(dir, "feed.json", (text) => JSON.stringify({ ...JSON.parse(text), record: said }));
+      const record = sha256(readFileSync(join(dir, "release.json")));
+      expect(await stopped(() => stagedRelease(place.staging, VERSION, record))).toBe(
+        "The feed does not say which record schema this build keeps. Prepare it again.",
+      );
+    }
+  });
+
   it("refuses a folder staged as another version", async () => {
     const record = sha256(readFileSync(join(dir, "release.json")));
     renameSync(dir, join(place.staging, "0.1.1-beta.20261120.3"));
@@ -1961,6 +1988,7 @@ describe("what publishing accepts as the prepared release", () => {
         dir,
       }),
       buildFeed: BETA_FEED_URL,
+      record: SCHEMA_VERSION,
     };
     const feedText = `${JSON.stringify(feed, null, 2)}\n`;
     const zips = ZIPS.map((name) => {

@@ -105,6 +105,7 @@ import { readTar, type ReadEntry } from "./engine-tar.ts";
 import { artifactName, makeFeed } from "./feed.ts";
 import { newestBeta, pinnedBeta, type ReleaseRow } from "./site-feed.ts";
 import { enginePackage } from "./update-defines.ts";
+import { SCHEMA_VERSION } from "../../../packages/engine/src/schema.ts";
 import type { EnginePackage } from "../src/main/engine-package.ts";
 
 const ROOT = join(import.meta.dirname, "../../..");
@@ -1507,7 +1508,8 @@ async function prepareLocked(
 
     // Everything below is made from the verified copies, then staged.
     // The feed records the address both apps were just checked to read; installed
-    // builds ignore the field, and the site requires it of a pinned beta.
+    // builds ignore the field, and the site requires it of a pinned beta. `record` is the schema
+    // this version keeps its record in, which the packaged engine was just checked to say.
     const feed = {
       ...makeFeed({
         version,
@@ -1517,6 +1519,7 @@ async function prepareLocked(
         dir: temp,
       }),
       buildFeed: BETA_FEED_URL,
+      record: SCHEMA_VERSION,
     };
     const feedText = `${JSON.stringify(feed, null, 2)}\n`;
     const zips = Object.values(MAC_ARCHITECTURES).map((key) => {
@@ -1652,11 +1655,14 @@ export function stagedRelease(
     releaseDate: string;
     files: Record<string, { size: number; sha512: string }>;
     buildFeed?: unknown;
+    record?: unknown;
   };
   const latest = JSON.parse(latestText) as LatestMac;
   if (feed.releaseDate !== plan.releaseDate) stop("The feed's date is not release.json's.");
   if (feed.buildFeed !== BETA_FEED_URL)
     stop(`The feed does not record that this build reads ${BETA_FEED_URL}. Prepare it again.`);
+  if (!Number.isSafeInteger(feed.record) || (feed.record as number) <= 0)
+    stop("The feed does not say which record schema this build keeps. Prepare it again.");
   if (latest.teamIdentifier !== plan.teamId)
     stop(`latest-mac.json names team ${latest.teamIdentifier}, release.json ${plan.teamId}.`);
   const zips = plan.files.slice(0, 2);

@@ -50,6 +50,7 @@ import {
   type ComputerProof,
 } from "./computer-proof.ts";
 import { appsAskedOff } from "../../../packages/engine/src/apps/on.ts";
+import { SCHEMA_VERSION } from "../../../packages/engine/src/schema.ts";
 import { MAX_FEED_BYTES, MAX_SIGNATURE_BYTES } from "../../../packages/engine/src/update.ts";
 import { enginePackage } from "./update-defines.ts";
 import { EM_AARCH64, EM_X86_64, machOMinos, readElf, type ElfDynamic } from "./engine-binary.ts";
@@ -687,6 +688,7 @@ async function buildEngine(
   const said = deps.runner(process.execPath, [copy, "--version", "--json"], { cwd: deps.root });
   let reported: {
     version?: unknown;
+    schema?: unknown;
     team?: unknown;
     feed?: unknown;
     computerLink?: unknown;
@@ -699,6 +701,9 @@ async function buildEngine(
   }
   if (said.status !== 0 || reported.version !== version)
     stop(`The built engine does not say it is ${version}.`);
+  // A release's feed tells installed Macs this number (release-beta.ts).
+  if (reported.schema !== SCHEMA_VERSION)
+    stop(`The built engine does not say its record schema is ${SCHEMA_VERSION}.`);
   if (reported.team !== team) stop(`The built engine does not say its team is ${team ?? "null"}.`);
   if ((reported.apps === "off") !== appsAskedOff(deps.env.CLAWTRATE_APPS))
     stop("The built engine does not have apps on or off as CLAWTRATE_APPS asks.");
