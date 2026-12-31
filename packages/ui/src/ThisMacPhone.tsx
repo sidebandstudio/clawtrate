@@ -101,8 +101,7 @@ export const TAILSCALE_WORDS = {
       `Tailscale on ${here} isn't signed in. Sign in, then press Try again.`,
     "not-running": (here: string) =>
       `Tailscale isn't running on ${here}. Open it, then press Try again.`,
-    "no-https": () =>
-      "HTTPS certificates are off for your Tailscale network. Turn them on in Tailscale's admin console, then press Try again.",
+    "no-https": () => "HTTPS certificates are off for your Tailscale network.",
     version: (here: string) => `Tailscale on ${here} is too old. Update it, then press Try again.`,
     "not-supported": (here: string) => `Clawtrate can't use Tailscale on ${here}.`,
     "no-port": (here: string) =>
@@ -825,6 +824,27 @@ export function ThisMacPhoneSheet({
   );
   // One ask at a time on the sheet: each way's button waits while another is under way.
   const busy = screen.kind === "turning" || tailscale.kind === "busy" || address === "busy";
+  const certificatesOff = tailscale.kind === "problem" && tailscale.reason === "no-https";
+  const showingCode = code !== null;
+  useEffect(() => {
+    if (!certificatesOff || busy || showingCode || typeof engineId !== "string") return;
+    // Returning from the browser only looks. Turning sharing on still takes a press.
+    let live = true;
+    const look = () => {
+      const mine = asked.current;
+      void bridge.invoke({ type: "phoneTailscaleLook", engineId }).then(
+        (answer) => {
+          if (live && answer.kind === "looked" && mine === asked.current) setTailscale(null);
+        },
+        () => {},
+      );
+    };
+    window.addEventListener("focus", look);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", look);
+    };
+  }, [bridge, busy, certificatesOff, showingCode, engineId]);
   return (
     <Dialog
       kind="confirm"
@@ -879,6 +899,7 @@ export function ThisMacPhoneSheet({
                   tunnel: connection.tunnel,
                   looking,
                   onPress: askTailscale,
+                  openCertificates: bridge.openTailscaleCertificates,
                 }
           }
           onTurnOn={() => ask({ kind: "turning" })}
@@ -965,7 +986,13 @@ export function WifiOffer({
    * look at it says, and the press.
    */
   tailscale?:
-    | { step: TailscaleStep; tunnel: TunnelState; looking?: TailscaleLooking; onPress: () => void }
+    | {
+        step: TailscaleStep;
+        tunnel: TunnelState;
+        looking?: TailscaleLooking;
+        onPress: () => void;
+        openCertificates?: (() => Promise<boolean>) | undefined;
+      }
     | undefined;
   onTurnOn: () => void;
   onAddress?: (text: string) => void;
@@ -988,6 +1015,9 @@ export function WifiOffer({
       wifiMain.current?.focus({ preventScroll: true });
     hadChoice.current = unreadable;
   }, [unreadable]);
+  const certificatesOff =
+    tailscale?.step.kind === "problem" && tailscale.step.reason === "no-https";
+  const wifiInstead = certificatesOff && screen.kind === "offer";
   const wifiWords = turning
     ? wifiOn
       ? WIFI_WORDS.making
@@ -996,9 +1026,11 @@ export function WifiOffer({
       ? KEY_WORDS.make
       : screen.kind === "problem"
         ? WIFI_WORDS.tryAgain
-        : wifiOn
-          ? WIFI_WORDS.makeCode
-          : WIFI_WORDS.turnOn;
+        : wifiInstead
+          ? "Use Wi-Fi instead"
+          : wifiOn
+            ? WIFI_WORDS.makeCode
+            : WIFI_WORDS.turnOn;
   return (
     <div className="b-confirm other-sheet phone-sheet" data-screen={screen.kind}>
       <PhoneSheetHead
@@ -1023,7 +1055,7 @@ export function WifiOffer({
               data-b-focus
               ref={wifiMain}
               aria-disabled={busy || turning || undefined}
-              aria-label={tailscale ? `${wifiWords}, Wi-Fi` : undefined}
+              aria-label={tailscale && !wifiInstead ? `${wifiWords}, Wi-Fi` : undefined}
               onClick={() => {
                 if (busy || turning) return;
                 if (noKey) onNewKey(onTurnOn, wifiMain);
@@ -1084,6 +1116,9 @@ export function WifiOffer({
             : tailscaleLine(tailscale.step.reason, here)}
         </p>
       )}
+      {certificatesOff && tailscale.openCertificates && (
+        <OpenTailscale open={tailscale.openCertificates} busy={busy} />
+      )}
       {tailscale?.step.kind === "no-key" && keyUnreadable(tailscale.step.answer) && (
         <NewKeyChoice
           way={wifi ? "Tailscale" : undefined}
@@ -1112,6 +1147,34 @@ export function WifiOffer({
         />
       )}
     </div>
+  );
+}
+
+function OpenTailscale({ open, busy }: { open: () => Promise<boolean>; busy: boolean }) {
+  const [opening, setOpening] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className="button"
+        aria-disabled={busy || opening || undefined}
+        onClick={async () => {
+          if (busy || opening) return;
+          setOpening(true);
+          setFailed(false);
+          setFailed(!(await open().catch(() => false)));
+          setOpening(false);
+        }}
+      >
+        Open Tailscale
+      </button>
+      {failed && (
+        <p className="phone-stop" role="alert">
+          Clawtrate couldn't open Tailscale.
+        </p>
+      )}
+    </>
   );
 }
 

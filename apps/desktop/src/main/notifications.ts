@@ -62,6 +62,8 @@ export type SystemNotifier = {
     text: { title: string; body: string; id?: string },
     events: { chosen(): void; shown(): void; failed(): void; closed(): void },
   ): { close(): void; tag?: string } | null;
+  /** Where the system can tell us without sending a notification. */
+  setting?(): Promise<"on" | "off" | undefined>;
   /** On Windows, remove these toast tags from this app's Action Center history. */
   removeToasts?(tags: string[]): void;
   /** On macOS, this app's notifications still in Notification Center. */
@@ -202,10 +204,12 @@ export function electronNotifier(
   Notification: typeof ElectronNotification,
   asked: { added(): boolean; mark(): boolean },
   removeToasts?: SystemNotifier["removeToasts"],
+  setting?: SystemNotifier["setting"],
 ): SystemNotifier {
   let marked = false;
   return {
     ...(removeToasts && { removeToasts }),
+    ...(setting && { setting }),
     show(text, events) {
       // No notifications on this system: `show` would do nothing and say nothing.
       if (!Notification.isSupported()) return null;
@@ -769,10 +773,30 @@ export function startNotifications(options: {
       ...(options.clock && { clock: options.clock() }),
     };
   };
+  let readingSetting = 0;
   const setSystem = (next: SystemNotifications) => {
+    readingSetting++;
     if (system === next) return;
     system = next;
     options.changed(snapshot());
+  };
+  // A delivery, a newer failure or a newer look wins over a slow system answer.
+  const checkSetting = () => {
+    if (!options.system.setting || stopped) return;
+    const mine = ++readingSetting;
+    void options.system.setting().then(
+      (answer) => {
+        if (stopped || mine !== readingSetting || !answer) return;
+        // An enabled switch doesn't explain away a delivery failure.
+        if (answer === "on" && system === "failed") return;
+        setSystem(answer);
+      },
+      () => {},
+    );
+  };
+  const deliveryFailed = () => {
+    setSystem(failureStatus);
+    checkSetting();
   };
   const forget = (kept: Kept) => {
     const at = shown.indexOf(kept);
@@ -1054,7 +1078,7 @@ export function startNotifications(options: {
         failed: () => {
           done(kept);
           if (stopped) return;
-          setSystem(failureStatus);
+          deliveryFailed();
           next();
         },
         closed: () => {
@@ -1106,7 +1130,7 @@ export function startNotifications(options: {
         },
         failed: () => {
           done();
-          if (!stopped) setSystem(failureStatus);
+          if (!stopped) deliveryFailed();
         },
         // On Windows a banner that goes leaves its toast in Action Center.
         closed: () => {
@@ -1903,6 +1927,7 @@ export function startNotifications(options: {
     /** Whether the window has the keyboard: they went to another app, or are back. */
     inFront(on: boolean): void {
       if (waitingChoice) waitingChoice.away = !on;
+      if (on && system !== "on") checkSetting();
     },
     /** The task the window has a call on, from the window; anything else is none. */
     calling(raw: unknown): void {

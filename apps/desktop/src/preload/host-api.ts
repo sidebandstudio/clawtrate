@@ -133,6 +133,8 @@ export type DesktopHostApi = {
    * answer, and the one chosen.
    */
   notifications: DesktopNotifications;
+  /** Opens Tailscale's HTTPS certificate controls in the browser. Only the host knows the URL. */
+  openTailscaleCertificates?(): Promise<boolean>;
   /** Trackpad feedback for a moment, by its kind alone. A Mac's only: absent on other systems. */
   haptic?(kind: HapticKind): void;
   /** Which task's chat is on screen, for whether somebody is at it. On a Mac and on Windows. */

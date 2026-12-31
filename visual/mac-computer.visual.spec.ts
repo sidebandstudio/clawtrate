@@ -624,7 +624,11 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
         ).toBeVisible();
         // Seeing the screen and using it are two permissions, and this is only the first.
         await expect(panel.getByText("Clicking and typing need Accessibility too")).toBeVisible();
-        const settings = panel.getByRole("button", { name: "Open System Settings" });
+        const settings = panel.getByRole("button", { name: "Turn on", exact: true });
+        if (paired)
+          await expect(
+            panel.getByText(`Turn on Screen Recording for Clawtrate on ${mac}.`, { exact: false }),
+          ).toBeVisible();
         const opened = () =>
           page.evaluate(
             () => (window as unknown as { clawtratePanesOpened: string[] }).clawtratePanesOpened,
