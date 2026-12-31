@@ -622,7 +622,7 @@ describe("what a retried run does about an email the run before it asked to send
     await e.limit();
     await e.retry();
     expect(await e.call()).toEqual({
-      text: "No Google account lets you send Gmail. Only the owner can set it to ask first, in Settings › Connections.",
+      text: "No Google account lets you send Gmail. Only the owner can let this bot ask to send. Each email needs approval.",
       error: true,
     });
     expect(await e.states()).toEqual(["refused"]);
@@ -640,7 +640,7 @@ describe("what a retried run does about an email the run before it asked to send
     await e.limit();
     await e.retry();
     expect(await e.call()).toEqual({
-      text: "No Google account lets you send Gmail. Only the owner can set it to ask first, in Settings › Connections.",
+      text: "No Google account lets you send Gmail. Only the owner can let this bot ask to send. Each email needs approval.",
       error: true,
     });
     expect(await e.states()).toEqual(["refused"]);

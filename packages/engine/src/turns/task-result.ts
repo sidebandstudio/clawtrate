@@ -20,11 +20,12 @@ export const GAVE_UP = 5;
 export const unknownSince = (person: string, at: string): string =>
   `(${person} IS NULL AND ${at} >= (SELECT MIN(added_at) FROM people))`;
 
-/** In SQL, whether a message is an answer that only chose one of the question's options. */
+/** In SQL, whether a message is an answer that only chose from the question's options. */
 export const PRESSED = `(answers_json IS NOT NULL AND EXISTS (SELECT 1 FROM requests
              WHERE requests.turn_id = json_extract(answers_json, '$.turnId')
                AND requests.id = json_extract(answers_json, '$.requestId')
-               AND json_extract(requests.answer_json, '$.optionId') IS NOT NULL))`;
+               AND COALESCE(json_extract(requests.answer_json, '$.optionId'),
+                 json_extract(requests.answer_json, '$.optionIds')) IS NOT NULL))`;
 
 /**
  * In SQL, whether the task `task` names holds words that count as less than `manage` now: with a

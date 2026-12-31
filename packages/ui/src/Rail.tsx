@@ -1956,6 +1956,8 @@ export const Rail = memo(function Rail({
         notSettling(task.key);
         throw failure;
       }
+      // Another computer is in front by now: its rail says nothing of a task it doesn't have.
+      if (bridge.getState().botHomeId !== botHomeId) return;
       haptic("confirm");
       // Settled, said with Undo, which puts the task back where it was. The archive ends anything
       // running in the task: a run that had just started, seen to end as stopped, is said instead.

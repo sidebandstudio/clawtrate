@@ -9,7 +9,7 @@ import type { AppCollection, AppValues } from "../wire/frames.ts";
 import { inTab, pageBrowser, previewsRunning, type Tab } from "./page-preview.ts";
 import { runtime } from "./page.ts";
 import { refuseApp } from "./app-not-made.ts";
-import { refuse } from "./tool.ts";
+import { refuse, type ToolContext } from "./tool.ts";
 
 export type AppSample = Record<string, AppValues[]>;
 
@@ -140,6 +140,7 @@ export async function checkApp(
   }: { page: string; collections: AppCollection[]; sample: AppSample; check?: string },
   signal: AbortSignal,
   log?: (line: string) => void,
+  checking?: ToolContext["checkingApp"],
 ): Promise<AppCheck> {
   const records = sampleRecords(collections, sample);
   const browser = pageBrowser();
@@ -151,9 +152,6 @@ export async function checkApp(
     probe: check ? `${with_.page}\n${check}` : "",
   };
   const look = { width: SHOWN.width, height: 2 * HEIGHT + GAP, dark: false };
-  // Turned away, its bot would write the whole app again.
-  while (previewsRunning() >= 2 && !signal.aborted) await sleep(100);
-  if (signal.aborted) return refuse("Cancelled.");
   const work = async ({ call, run }: Tab): Promise<AppCheck> => {
     const { errors, logs, found, writes } = await run<Said>(with_.host, input, "errors");
     if (errors.length > 0)
@@ -166,5 +164,17 @@ export async function checkApp(
       png: data,
     };
   };
-  return inTab(browser.path, look, signal, work, log);
+  let done = checking?.();
+  while (done === null && !signal.aborted) {
+    await sleep(100);
+    if (!signal.aborted) done = checking?.();
+  }
+  try {
+    // Turned away, its bot would write the whole app again.
+    while (previewsRunning() >= 2 && !signal.aborted) await sleep(100);
+    if (signal.aborted) return refuse("Canceled.");
+    return await inTab(browser.path, look, signal, work, log, "app");
+  } finally {
+    done?.();
+  }
 }

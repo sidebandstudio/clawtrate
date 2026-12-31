@@ -176,6 +176,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
     row.refused_kind === "new-messages" ||
     row.refused_kind === "bot-kept" ||
     row.refused_kind === "undo-blocked" ||
+    row.refused_kind === "undo-rules-full" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
     row.refused_kind === "week-limit" ||

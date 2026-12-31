@@ -345,7 +345,7 @@ it("#5850: where asking can't be, the page says why, waits only while it is chos
 
   // An engine from before makes every bot one that never asks: nothing here says otherwise.
   const old = await sheet([bot("Fern")], [CLAUDE], { old: true });
-  expect(old.says()).toContain("Update Clawtrate on Studio to use Ask before changes.");
+  expect(old.says()).toContain("The engine on Studio needs an update to ask before changes.");
   expect(old.choice()).toEqual(["Ask me first (off)", "Let it work without asking ✓"]);
   await old.click(/^Bring 1/);
   expect(old.starts[0]!.agent).toBe("claude");
@@ -380,6 +380,14 @@ it("#5850: a new bot that brings routines says a routine waits for an answer, wh
   const none = await sheet([bot("Fern"), { ...HERE, schedules: 3 }]);
   await none.click(/^Ask me first/);
   expect(none.says()).not.toContain(WAITS);
+});
+
+it("#8666: a limited bot stays put when the engine cannot ask before changes", async () => {
+  const old = await sheet([bot("Fern", { limits: ["folderOnly"] })], [CLAUDE], { old: true });
+  expect(old.says()).toContain("The engine on Studio needs an update to ask before changes.");
+  expect(old.waits()).toBe(true);
+  expect(old.choice()).toEqual(["Ask me first (off)", "Let it work without asking"]);
+  expect(old.starts).toHaveLength(0);
 });
 
 it("#7882: each new bot's limits stay beside its name and explain why the selection starts on Ask me first", async () => {

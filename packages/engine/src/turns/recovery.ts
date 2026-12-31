@@ -25,16 +25,37 @@ export const waitsUntil = (turn: Turn | undefined): number | undefined =>
     : undefined;
 
 /**
- * Whether `turn`, whose program couldn't be started at `at`, waits to go again rather than fails:
- * its task's run before it ended with its program a short while ago, so what ended that one may
- * still keep any from starting. Only for a turn whose input was never given. A run stopped before
- * it was given anything says nothing of that, so the one before it counts.
+ * The time `turn` has to start: `from` when the program of its task's run before it ended by itself,
+ * and `sent` when `turn` was queued. Undefined when it has none. A run stopped before it was given
+ * anything says nothing of that, so the one before it counts. A run that failed before it was given
+ * anything leaves that time only to what waited behind it then: a message sent since fails at once.
  */
-export function startsLater(state: StateView, turn: Pick<Turn, "id">, at: number): boolean {
+function timeToStart(state: StateView, turn: Pick<Turn, "id">) {
   let before = state.turnBefore(turn.id);
   while (before?.status === "stopped" && !before.handed) before = state.turnBefore(before.id);
-  if (before?.failureKind !== "process-ended" || before.endedAt === null) return false;
-  return at - before.endedAt < PROGRAM_STARTS_WITHIN_MS;
+  const sent = state.turn(turn.id)?.createdAt;
+  if (before?.failureKind !== "process-ended" || before.endedAt === null || sent === undefined)
+    return undefined;
+  return before.handed || sent <= before.endedAt ? { from: before.endedAt, sent } : undefined;
+}
+
+/**
+ * Whether `turn`, whose program couldn't be started at `at`, waits to go again rather than fails:
+ * its task's run before it ended with its program a short while ago, so what ended that one may
+ * still keep any from starting. Only for a turn whose input was never given.
+ */
+export function startsLater(state: StateView, turn: Pick<Turn, "id">, at: number): boolean {
+  const time = timeToStart(state, turn);
+  return time !== undefined && at - time.from < PROGRAM_STARTS_WITHIN_MS;
+}
+
+/**
+ * Whether `turn`, which `startsLater` lets wait no more, was there in its time to start. It then ends
+ * as one whose program ended, so that the next one waiting has a time of its own.
+ */
+export function waitedToStart(state: StateView, turn: Pick<Turn, "id">): boolean {
+  const time = timeToStart(state, turn);
+  return time !== undefined && time.sent - time.from < PROGRAM_STARTS_WITHIN_MS;
 }
 
 /** Restarts that put the same turn back with nothing to show between them, at most, in... */

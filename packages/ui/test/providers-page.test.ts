@@ -187,7 +187,7 @@ describe("Settings › Providers' subscriptions", () => {
     expect(html).toContain("New bots on this Mac can use these models.");
     expect(html).toContain("Existing bots keep their settings.");
     expect(providers({ ...state, freeModelChoice: "legacy" })).toContain(
-      "Update Clawtrate on this Mac",
+      "The engine on this Mac needs an update to change this choice.",
     );
     expect(providers(folded())).not.toContain("Ask again for new bots");
   });

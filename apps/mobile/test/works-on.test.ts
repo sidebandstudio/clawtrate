@@ -786,7 +786,8 @@ describe("F-046: on iPhone, a chat", () => {
       endedAt: SEEN,
       error: {
         kind: "machine-away",
-        message: "Studio disconnected. We couldn't confirm how this run ended.",
+        message:
+          "Studio disconnected. We couldn't confirm how this run ended. Check what Pip did before you send it again.",
       },
     } as Partial<Run>);
     const transcript: Transcript = transcriptOf("task-1", [], { runs: [cut] });
@@ -794,7 +795,7 @@ describe("F-046: on iPhone, a chat", () => {
     expect(ended.map((row) => row.kind)).not.toContain("turn-error");
     expect(ended[0]).toMatchObject({
       kind: "ending",
-      text: "Studio disconnected. We couldn't confirm how this run ended.",
+      text: "Studio disconnected. We couldn't confirm how this run ended. Check what Pip did before you send it again.",
     });
   });
 

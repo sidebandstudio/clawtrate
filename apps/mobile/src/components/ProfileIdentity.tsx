@@ -24,7 +24,7 @@ import { useRuntime, type ProfilePictureSave } from "../runtime.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { Avatar } from "./Avatar.tsx";
 import { capturePicture, CreaturePicker, PictureForCapture } from "./CreaturePicker.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, SHEET_TURNS, Txt, useSpoken } from "./ui.tsx";
 
 type Field = "name" | "picture";
 type Opened = {
@@ -119,6 +119,7 @@ function Editor({
   const [picked, setPicked] = useState(false);
   const [draft, setDraft] = useState(name === bot.name ? name : "");
   const [problem, setProblem] = useState<string | null>(null);
+  useSpoken(problem);
   const [busy, setBusy] = useState(false);
   const pictureForBot = (save: ProfilePictureSave) =>
     save.gatewayId === shown.gatewayId && save.botId === bot.id;

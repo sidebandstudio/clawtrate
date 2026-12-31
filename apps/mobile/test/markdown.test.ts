@@ -8,13 +8,16 @@ import {
   carriesCredential,
   columnWidths,
   createStreamingMarkdown,
+  inlineText,
   COLUMN_WIDTH,
   LINK_JOINER,
   linkPlace,
   openableUrl,
   parseMarkdown,
   sentThreadLinks,
+  shownSource,
   spokenText,
+  type Block,
   type Inline,
 } from "../src/markdown.ts";
 
@@ -211,6 +214,7 @@ describe("the bot's markdown on iOS", () => {
         children: [
           { t: "text", text: "Write " },
           { t: "text", text: "me" },
+          { t: "beside", text: " (someone@example.com)" },
           { t: "text", text: "." },
         ],
       },
@@ -513,10 +517,9 @@ describe("the bot's markdown on iOS", () => {
   });
 
   it("shows raw HTML as text", () => {
-    const html = parseMarkdown("<b>bold</b>")[0]!;
-    expect(
-      html.t === "p" && html.children.map((c) => (c.t === "text" ? c.text : c.t)).join(""),
-    ).toBe("<b>bold</b>");
+    expect(read(parseMarkdown('<a href="x">bold</a> <!-- note -->'))).toEqual([
+      '<a href="x">bold</a> <!-- note -->',
+    ]);
     // Autolinks from GitHub's extension.
     expect(parseMarkdown("see https://b.example")[0]).toMatchObject({
       children: [
@@ -524,6 +527,228 @@ describe("the bot's markdown on iOS", () => {
         { t: "link", url: "https://b.example/", plain: true },
       ],
     });
+  });
+
+  it("#8941: a link to a file or an email address says where it goes, once", () => {
+    const shown = (markdown: string) => {
+      const [block] = parseMarkdown(markdown);
+      return block?.t === "p" ? inlineText(block.children) : null;
+    };
+    for (const [markdown, words] of [
+      ["[auth.ts](/srv/ada/app/auth.ts:42)", "auth.ts (/srv/ada/app/auth.ts:42)"],
+      ["[the check](src/auth.ts#L42)", "the check (src/auth.ts:42)"],
+      ["[notes](<./my notes.md>)", "notes (./my notes.md)"],
+      ["[auth.ts](C:/work/auth.ts:42)", "auth.ts (C:/work/auth.ts:42)"],
+      ["[Ada](mailto:ada@example.com)", "Ada (ada@example.com)"],
+      ["[Call the clinic](tel:+15550100)", "Call the clinic (+15550100)"],
+      ["[555-0100](tel:+15550100)", "555-0100"],
+      ["[the check][1]\n\n[1]: src/auth.ts:42", "the check (src/auth.ts:42)"],
+      // Already said by the words.
+      ["[`src/auth.ts:42`](src/auth.ts#L42)", "src/auth.ts:42"],
+      ["ada@example.com", "ada@example.com"],
+      // Nothing a person can use.
+      ["[plan](clawtrate://file/e/t/f)", "plan"],
+      ["[run](javascript:alert(1))", "run"],
+      ["[who](https://ada:pw@example.com/)", "who"],
+    ])
+      expect(shown(markdown!), markdown).toBe(words);
+    // A path can hide a key in its escapes: it is scrubbed as it is drawn.
+    expect(
+      spokenText(
+        [{ t: "beside", text: " (/srv/ada/key-1234.txt)" }, ...links("[a](https://a.example)")],
+        (text) => text.replace("key-1234", "…"),
+      ),
+    ).toBe(" (/srv/ada/….txt)a (a.example)");
+  });
+
+  it("#8942: sources listed below a reply keep their numbers and open", () => {
+    const reply = [
+      "Sales grew 4% [1], mostly in [the north][north].[^a]",
+      "",
+      "[1]: https://example.com/report",
+      "[north]: https://example.org/north",
+      "[^a]: From [the survey](https://example.net/survey).",
+    ].join("\n");
+    for (const blocks of [
+      parseMarkdown(reply),
+      createStreamingMarkdown()("```\nx\n```\n\n" + reply).slice(1),
+    ]) {
+      expect(blocks).toMatchObject([
+        {
+          t: "p",
+          children: [
+            { t: "text", text: "Sales grew 4% " },
+            { t: "link", url: "https://example.com/report", children: [{ t: "text", text: "1" }] },
+            { t: "text", text: ", mostly in " },
+            { t: "link", url: "https://example.org/north" },
+            { t: "text", text: "." },
+            { t: "beside", text: "[a]" },
+          ],
+        },
+        {
+          t: "p",
+          children: [
+            { t: "beside", text: "[a] " },
+            { t: "text", text: "From " },
+            { t: "link", url: "https://example.net/survey" },
+            { t: "text", text: "." },
+          ],
+        },
+      ]);
+    }
+  });
+
+  /** A reply's lines as they are read, one a block, a table's cells apart. */
+  const read = (blocks: Block[]) =>
+    blocks.map((block) => {
+      if (block.t === "table")
+        return [block.header, ...block.rows].map((row) => row.map((cell) => said(cell)));
+      if (block.t === "code") return { code: block.text };
+      return block.t === "p" || block.t === "h" ? said(block.children) : block.t;
+    });
+  const said = (nodes: Inline[]): string =>
+    nodes
+      .map((node) =>
+        node.t === "break" ? "\n" : "children" in node ? said(node.children) : inlineText([node]),
+      )
+      .join("");
+
+  it("#8947: a line break tag breaks the line, and a key, an exponent or a comment reads as on the Mac", () => {
+    expect(
+      read(
+        parseMarkdown(
+          "| Step | Do |\n| --- | --- |\n| 1 | Stop it.<br>Start it.<br/>Look. |\n\nPress <kbd>Cmd</kbd>+<kbd>K</kbd>, 10<sup>3</sup> and H<sub>2</sub>O.<br>\nThen a List<T> or </b>.",
+        ),
+      ),
+    ).toEqual([
+      [
+        ["Step", "Do"],
+        ["1", "Stop it.\nStart it.\nLook."],
+      ],
+      "Press Cmd+K, 10^3 and H2O.\nThen a List<T> or </b>.",
+    ]);
+    expect(parseMarkdown("<b>bold</b> <i>slant</i> <s>gone</s>")).toEqual([
+      {
+        t: "p",
+        children: [
+          { t: "strong", children: [{ t: "text", text: "bold" }] },
+          { t: "text", text: " " },
+          { t: "em", children: [{ t: "text", text: "slant" }] },
+          { t: "text", text: " " },
+          { t: "del", children: [{ t: "text", text: "gone" }] },
+        ],
+      },
+    ]);
+    // Tags on lines of their own are code, as on the Mac, and nothing is ever HTML.
+    expect(parseMarkdown("<details>\n<summary>More</summary>\n\nInside")).toEqual([
+      { t: "code", text: "<details>\n<summary>More</summary>", uncounted: true },
+      { t: "p", children: [{ t: "text", text: "Inside" }] },
+    ]);
+  });
+
+  it("#8948: sentences wrapped at a width run on, and one field a line keeps its lines", () => {
+    const wrapped =
+      "The backup ran last night and copied every folder to the new disk, which\nnow has 1.2 TB free. Two **old\nphotos** could not be read.";
+    const flowed = wrapped.replaceAll("\n", " ").replaceAll("*", "");
+    const fields = "Name: Ada\nRole: Admin\nCity: Paris";
+    for (const parse of [parseMarkdown, createStreamingMarkdown()]) {
+      expect(read(parse(wrapped))).toEqual([flowed]);
+      expect(read(parse(fields))).toEqual([fields]);
+      expect(read(parse(`${fields}\n\n\`\`\`\na\nb\n\`\`\`\n\n${wrapped}`))).toEqual([
+        fields,
+        { code: "a\nb" },
+        flowed,
+      ]);
+    }
+    const [list, quote] = parseMarkdown("- Name: Ada\n  Role: Admin\n\n> one\n> two");
+    expect(list?.t === "list" && read(list.items[0]!)).toEqual(["Name: Ada Role: Admin"]);
+    expect(quote?.t === "quote" && read(quote.children)).toEqual(["one two"]);
+  });
+
+  it("#8949: an address ends at Chinese or Japanese punctuation, and the next one opens too", () => {
+    expect(
+      links(
+        "见 https://a.example/x。然后（https://b.example/y）、https://c.example/z、www.d.example，好",
+      ).map((link) => [link.url, inlineText(link.children), link.plain]),
+    ).toEqual([
+      ["https://a.example/x", "https://a.example/x", true],
+      ["https://b.example/y", "https://b.example/y", true],
+      ["https://c.example/z", "https://c.example/z", true],
+      ["http://www.d.example/", "www.d.example", true],
+    ]);
+  });
+
+  it("#8951: words above a list's first mark are no heading while it is being written", () => {
+    for (const reply of ["Changed files:\n- a.ts\n- b.ts", "1. Backend\n   - API\n2. Frontend"]) {
+      const parse = createStreamingMarkdown();
+      for (let i = 0; i <= reply.length; i++)
+        expect(JSON.stringify(parse(reply.slice(0, i))), reply.slice(0, i)).not.toContain(
+          '"t":"h"',
+        );
+    }
+    const heading = createStreamingMarkdown()("Plan\n---\n\nFirst");
+    expect(heading.map((block) => block.t)).toEqual(["h", "p"]);
+    expect(parseMarkdown("Plan\n---")[0]!.t).toBe("h");
+  });
+
+  it("#8941: a key in a file link's or an address's escapes is hidden wherever its words go", () => {
+    const redact = (text: string) => text.replaceAll("key-1234", "[hidden]");
+    for (const [markdown, words] of [
+      ["[file](/srv/ada/key%2D1234.txt)", "file (/srv/ada/[hidden].txt)"],
+      // Shown with its escapes, which anyone can read.
+      ["[Ada](mailto:key%2D1234@example.com)", "Ada ([hidden]@example.com)"],
+      ["![key&#45;1234](https://a.example/x.png)", "[hidden]"],
+    ]) {
+      const [block] = parseMarkdown(markdown!);
+      if (block?.t !== "p") throw new Error("not a paragraph");
+      expect(inlineText(block.children, redact)).toBe(words);
+      expect(spokenText([...block.children, ...links("[a](https://a.example)")], redact)).toBe(
+        `${words}a (a.example)`,
+      );
+    }
+    expect(shownSource("[file](/srv/ada/key%2D1234.txt)", redact)).toBe("file");
+  });
+
+  it("#8942: a footnote that begins with a list has its number on a line of its own", () => {
+    expect(parseMarkdown("See [^1].\n\n[^1]: - First source\n    - Second source")).toMatchObject([
+      { t: "p" },
+      { t: "p", children: [{ t: "beside", text: "[1]" }] },
+      { t: "list", items: [[{ t: "p" }], [{ t: "p" }]] },
+    ]);
+  });
+
+  it("#8947: an exponent keeps its value in one line, and what ends a word stays part of it", () => {
+    const line = (markdown: string) => read(parseMarkdown(markdown))[0];
+    for (const [markdown, words] of [
+      ["10<sup>3</sup> m<sup>2</sup>", "10^3 m^2"],
+      ["10<sup>-3</sup>, x<sup>n+1</sup>", "10^-3, x^(n+1)"],
+      ["the 4<sup>th</sup>, Acme<sup>®</sup>", "the 4th, Acme®"],
+      ["H<sub>2</sub>O", "H2O"],
+    ])
+      expect(line(markdown!), markdown).toBe(words);
+    expect(spoken("10<sup>3</sup> [a](https://a.example)")).toBe("10^3 a (a.example)");
+  });
+
+  it("#8947: a page written as the whole reply keeps every line of the code in it as it comes in", () => {
+    const parse = createStreamingMarkdown();
+    const page = "<html>\n\n```\na\nb\nc\n```\n\n";
+    parse(page);
+    expect(read(parse(`${page}</html>`))).toEqual([{ code: `${page}</html>` }]);
+  });
+
+  it("#8948: a long run of spaces or of question marks is read quickly", () => {
+    // Seconds each where the time grows with the square of the run.
+    for (const reply of [
+      `**a${" ".repeat(100_000)}b**`,
+      `[f${"?".repeat(100_000)} x](/srv/ada/a.txt)`,
+      `a\n${"-".repeat(100_000)} x`,
+      `a${":".repeat(100_000)}b\nc: d`,
+    ]) {
+      const parse = createStreamingMarkdown();
+      const from = performance.now();
+      parse(reply);
+      expect(performance.now() - from, reply.slice(0, 5)).toBeLessThan(1_000);
+    }
   });
 
   it("gives each table column one width in every row, from its longest cell, within the bounds", () => {
