@@ -65,6 +65,14 @@ export const ENGINE_MODELS: readonly AgentModel[] = [
     fast: true,
   },
   { id: "garden-small", name: "Garden Small", isDefault: false, efforts: [], fast: false },
+  {
+    id: "garden-nursery",
+    name: "Garden Nursery Extended Context Preview for Long Plans",
+    isDefault: false,
+    efforts: ["low", "medium", "high"],
+    defaultEffort: "medium",
+    fast: false,
+  },
 ];
 
 /** The job of a bot whose sessions say `ENGINE_LONG_REPLY` and report `ENGINE_SKILLS`. */

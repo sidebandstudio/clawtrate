@@ -11280,6 +11280,112 @@ describe("the iOS app", () => {
     },
   );
 
+  // Pictures only, on a throwaway branch: the Model page as it was, at the moments of the pictures of
+  // the change. It never says why a change failed, so its wait and its choices are what is waited for.
+  it(
+    "on the engine: #1383 pictures before: on iPhone, the Model page says nothing of a change that failed as the connection went",
+    { tags: ["engine"], timeout: 45 * 60_000 },
+    async () => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const { url, credential } = engine;
+      const name = "Wilhelmina of the Long North Garden Beds";
+      const nursery = "Garden Nursery Extended Context Preview for Long Plans";
+      const waits = "Waiting for the chat to reconnect.";
+      onTestFinished(() => engineRemoveBots(url, credential, [name]));
+      onTestFinished(() => link.release());
+      const bot = (await engineBots(url, credential, [name]))[0]!;
+      const title = "Sort the seed packets for every bed along the north wall";
+      const toPicker = (key: string): Step[] => [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${bot}` }),
+        ...openBotTasks(bot),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info" }, 20_000),
+        scrollTo({ id: "task-model-row" }, "DOWN", SETTINGS_SCROLL_MS),
+        tap({ id: "task-model-row" }),
+        waitFor({ id: "task-model-page" }, 20_000),
+      ];
+      /** The press that waits here is lost with its connection, and `change` comes first. */
+      const refused = async (step: string, key: string, change: Record<string, unknown>) => {
+        await until("the change held", async () => link.holding, 60_000);
+        await link.cut();
+        link.release();
+        await engineCommand(url, credential, "task.model.set", { taskId: key, ...change });
+        await steps(`${step}-gone`, [waitFor(waits, 60_000)]);
+        await link.restore();
+        await steps(`${step}-back`, [
+          waitGone({ text: lit(waits) }, 120_000),
+          waitFor({ id: "task-model-choice", text: "Garden Small" }, 120_000),
+          waitGone({ id: "status-strip" }, 120_000),
+          still,
+        ]);
+      };
+      const waiting = async (step: string, picture: string) => {
+        await link.cut();
+        await steps(step, [waitFor(waits, 60_000), still]);
+        await shoot(picture);
+        await link.restore();
+      };
+      const model = async () => {
+        const key = await engineTask(url, credential, bot, "Sort the seed packets", title);
+        launchThrough();
+        const choice = { id: "task-model-choice", text: lit(nursery) };
+        await steps("model-before-open", [
+          ...toPicker(key),
+          scrollTo(choice, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+        ]);
+        await shoot("model-before-1-choices-default");
+        link.holdFrom("task.model.set");
+        await steps("model-before-press", [tap(choice)]);
+        await refused("model-before", key, { model: "garden-small" });
+        await shoot("model-before-2-back-default");
+        await waiting("model-before-waiting", "model-before-3-waiting-default");
+      };
+      const fast = async () => {
+        const key = await engineTask(url, credential, bot, "Label the pots", null);
+        const toggle = { id: "task-fast-mode" };
+        launchThrough();
+        await steps("model-before-fast-open", [
+          ...toPicker(key),
+          scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+        ]);
+        link.holdFrom("task.model.set");
+        await steps(
+          "model-before-fast-press",
+          tapUntilShown(
+            await switchPoint(toggle.id),
+            { ...toggle, checked: true },
+            "Turn on fast mode",
+          ),
+        );
+        await refused("model-before-fast", key, { fast: false });
+        await steps("model-before-fast-line", [
+          scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+        ]);
+        await shoot("model-before-4-fast-back-default");
+        await waiting("model-before-fast-waiting", "model-before-5-fast-waiting-default");
+      };
+      // Each part on its own, so one that fails takes no picture from the other.
+      const failed: unknown[] = [];
+      for (const each of [model, fast])
+        try {
+          await each();
+        } catch (error) {
+          failed.push(error);
+          link.release();
+          await link.cut();
+          await link.restore();
+        }
+      if (failed.length > 0) throw new AggregateError(failed, failed.map(String).join("\n"));
+    },
+  );
+
   it(
     "on the engine: F-045: on iPhone, a task's fast mode and model change in Task details, the engine keeps each on the task alone, and the chat shows one line for each",
     { tags: ["engine"] },
