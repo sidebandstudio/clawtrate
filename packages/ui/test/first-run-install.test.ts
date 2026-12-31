@@ -193,7 +193,7 @@ describe("an install on the first-run page", () => {
     expect(mac.says().join(" ")).not.toContain("downloads and runs");
   });
 
-  it("#5731: on Windows, an install that goes on says that quitting stops it", async () => {
+  it("#5731: on Windows, an install that goes on says that quitting stops it, and one that stopped part-way what may be left", async () => {
     const page = await mount(row({ installCommand: ON_WINDOWS }));
     await page.press(W.setUp);
     const give = (change: Partial<EngineAgent>) =>
@@ -203,6 +203,19 @@ describe("an install on the first-run page", () => {
     expect(page.says()[1]).toContain(stops);
     await give({ installing: true, installSlow: true });
     expect(page.says()[1]).toContain(`This can take a few minutes. It keeps going ${stops}`);
+    await give({});
+    const left = " Files it had downloaded may still be on Fixture.";
+    for (const [index, [reason, says]] of (
+      [
+        ["installer-failed", `Its installer stopped with an error.${left}`],
+        ["too-long", `It took too long, so Clawtrate stopped it.${left}`],
+        ["cannot-start", "The installer couldn't be started."],
+      ] as const
+    ).entries()) {
+      await page.answer(index, { result: "failed", reason });
+      expect(page.says()[1]).toBe(says);
+      await page.press(W.tryAgain);
+    }
   });
 
   it("#6602: a failed install says where it stopped, and Try again asks once", async () => {

@@ -174,7 +174,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await setUp(page, "claude", { result: "failed", reason: "installer-failed" });
       const claude = agentRow(page, "claude");
       await expect(claude).toContainText("Claude Code didn't finish installing.");
-      await expect(claude).toContainText("Its installer stopped with an error.");
+      await expect(claude).toContainText(
+        "Its installer stopped with an error. Files it had downloaded may still be on this PC.",
+      );
       await expect(claude.getByRole("button", { name: "Try again" })).toBeVisible();
       await claude.getByText("Other ways").click();
       await expect(claude).toContainText("Run Anthropic's command in PowerShell");
@@ -189,7 +191,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await setUp(page, "codex", { result: "failed", reason: "too-long" });
       const codex = agentRow(page, "codex");
       await expect(codex).toContainText("Codex didn't finish installing.");
-      await expect(codex).toContainText("It took too long, so Clawtrate stopped it.");
+      await expect(codex).toContainText(
+        "It took too long, so Clawtrate stopped it. Files it had downloaded may still be on this PC.",
+      );
       await expect(codex).not.toContainText("may still finish");
       await expect(codex.getByRole("button", { name: "Try again" })).toBeVisible();
     });

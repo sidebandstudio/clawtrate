@@ -52,6 +52,7 @@ import {
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
   installerNote,
+  leftBehind,
   scriptAddress,
   NO_PAID_PLAN,
   openCodePrice,
@@ -1941,7 +1942,10 @@ export function FirstRun({
             n={1}
             at="now"
             title={how === "busy" ? W.beingInstalled(facts.name) : W.didntInstall(facts.name)}
-            line={INSTALL_ENDS[how as Failure]?.(facts.name, computer, mine.during)}
+            line={
+              (INSTALL_ENDS[how as Failure]?.(facts.name, computer, mine.during) ?? "") +
+              leftBehind(how, row, computer)
+            }
           >
             <div className="fr-acts">
               <Button primary={primary} onClick={() => install(agent)}>

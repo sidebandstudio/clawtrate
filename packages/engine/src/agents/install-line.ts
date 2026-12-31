@@ -68,7 +68,8 @@ export const INSTALL_WORDS = {
     "timed-out": (program) =>
       `Installing ${program} is taking longer than usual. It may still finish by itself.`,
     "too-long": (program) =>
-      `${program} didn't finish installing. It took too long, so Clawtrate stopped it.`,
+      `${program} didn't finish installing. It took too long, so Clawtrate stopped it. ` +
+      `Files it had downloaded may still be on the bot's computer.`,
     "blocked-by-policy": (program) =>
       `A security setting on the bot's computer didn't let ${program}'s installer run. ` +
       `${COMPUTERS} shows ${program}'s own command, ${ROW}.`,

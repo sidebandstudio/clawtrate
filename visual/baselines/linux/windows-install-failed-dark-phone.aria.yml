@@ -15,7 +15,7 @@
       - list:
         - listitem:
           - paragraph: Claude Code didn't finish installing.
-          - paragraph: Its installer stopped with an error.
+          - paragraph: Its installer stopped with an error. Files it had downloaded may still be on this PC.
           - button "Try again"
           - group:
             - text: Other ways

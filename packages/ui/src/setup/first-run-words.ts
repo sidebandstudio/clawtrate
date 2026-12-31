@@ -129,6 +129,20 @@ export const installerNote = (
     : runs;
 };
 
+/**
+ * On a Windows engine, what an install that failed so may leave: the installer ended with an error,
+ * or Clawtrate ended it. None elsewhere, and none where the installer never ran.
+ */
+export const leftBehind = (
+  reason: Failure | undefined,
+  row: Pick<EngineAgent, "installCommand"> | undefined,
+  where: string,
+): string =>
+  (reason === "installer-failed" || reason === "too-long") &&
+  scriptAddress(row?.installCommand) !== undefined
+    ? ` Files it had downloaded may still be on ${where}.`
+    : "";
+
 /** An older engine sends only the line shown under the model. A new look with no prices
  * overrides that line, which can still describe the last price the agent gave. */
 export const modelPrice = (model: CatalogModel) =>

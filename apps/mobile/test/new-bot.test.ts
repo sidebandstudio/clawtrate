@@ -2201,7 +2201,7 @@ describe("Setting up an agent in New bot", () => {
     }
   });
 
-  it("#5731: setup on a Windows computer says before Install whose installer it downloads and runs, and after it what became of the PATH", async () => {
+  it("#5731: setup on a Windows computer says before Install whose installer it downloads and runs, and after it what became of the PATH and what may be left", async () => {
     const windows = {
       ...missing,
       installCommand: "irm https://chatgpt.com/codex/install.ps1 | iex",
@@ -2219,10 +2219,12 @@ describe("Setting up an agent in New bot", () => {
       pathChanged: true,
     });
     await ui.press("setup-install-codex");
+    expect(ui.text()).toContain("Files it had downloaded may still be on");
     expect(ui.text()).toContain(path);
     // It was about that install: the next press takes it away.
     ui.send.mockResolvedValueOnce({ result: "failed", reason: "cannot-start" });
     await ui.press("setup-install-codex");
+    expect(ui.text()).not.toContain("Files it had downloaded");
     expect(ui.text()).not.toContain(path);
     // A Mac's Install says nothing of it.
     expect((await open([missing])).text()).not.toContain("downloads and runs");
