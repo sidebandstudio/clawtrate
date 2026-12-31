@@ -45,6 +45,16 @@ function answerOf(request: AgentRequest, given: QuestionAnswer | { text: string 
   return { optionId: option.id };
 }
 
+/** Several options chosen together, for a question that takes them. */
+function answersOf(request: AgentRequest, given: readonly QuestionAnswer[]) {
+  const optionIds = given.map((each) => {
+    const answer = answerOf(request, each);
+    if (!("optionId" in answer)) throw new Error(ONE_ANSWER);
+    return answer.optionId;
+  });
+  return { optionIds };
+}
+
 /**
  * A message to a task, shown in it at once while it goes; with `replyTo`, a reply to that one; with
  * `queue`, it waits for the running turn even where that turn would take it; with `past`, it goes
@@ -452,8 +462,9 @@ export const TASK_COMMANDS = {
     }
     const keys = Object.keys(command.answers);
     const given = command.answers[ANSWER];
-    if (keys.length !== 1 || given?.length !== 1) throw new Error(ONE_ANSWER);
-    const answer = answerOf(request, given[0]);
+    if (keys.length !== 1 || !given?.length || (given.length > 1 && !request.several))
+      throw new Error(ONE_ANSWER);
+    const answer = given.length === 1 ? answerOf(request, given[0]) : answersOf(request, given);
     // Codex appends Skip to its choices. A normal answer would become a new message
     // if the run ends before it arrives. An option or typed answer named Skip still counts.
     const choice = given[0];

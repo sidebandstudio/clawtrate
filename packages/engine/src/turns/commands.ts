@@ -296,7 +296,8 @@ const fileUnsaidText = (bot: string, agent: string): string =>
 // Defined there, so a module that needs it while this one still loads has it.
 export { DECLINE };
 
-type Answer = { optionId: string } | { text: string };
+/** With `optionIds`, several options chosen together: the text is their labels. */
+type Answer = { optionId: string } | { text: string; optionIds?: string[] };
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
 
 const NOTHING: Decided = { events: [], effects: [] };
@@ -671,10 +672,24 @@ const keepsItsOwn = (request: AgentRequest, optionId: unknown): boolean =>
   request.action?.computer === undefined &&
   ALLOW_LASTING.has(optionId as string);
 
+/**
+ * Several of a question's options, chosen together and kept in its order. Their labels go as one text
+ * with commas between them, the form Claude Code reads several answers in.
+ */
+function severalOf(request: AgentRequest, ids: unknown): Answer | undefined {
+  if (request.several !== true || !Array.isArray(ids)) return undefined;
+  const chosen = request.options.filter(({ id }) => id !== DECLINE && ids.includes(id));
+  if (chosen.length === 0 || chosen.length !== ids.length) return undefined;
+  return {
+    text: chosen.map(({ label }) => label).join(", "),
+    optionIds: chosen.map(({ id }) => id),
+  };
+}
+
 function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
   const given = payload.answer;
   if (typeof given !== "object" || given === null) return undefined;
-  const { optionId, text: said } = given as Record<string, unknown>;
+  const { optionId, optionIds, text: said } = given as Record<string, unknown>;
   // An email goes only as approved: Send names the exact email by its digest. Never in words.
   const mail = request.action?.mail;
   if (mail !== undefined) {
@@ -704,6 +719,9 @@ function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
     const once = request.options.find((option) => ALLOW_ONCE.has(option.id));
     return once && { optionId: once.id };
   }
+  // Never beside an option: who may answer is judged by that one (`request.answer` in `server.ts`).
+  if (optionIds !== undefined)
+    return optionId === undefined ? severalOf(request, optionIds) : undefined;
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
 }
 
@@ -3018,6 +3036,7 @@ const RUNNER: Record<string, Decider> = {
       ...(command.payload.ruleAsked === true && { ruleAsked: true }),
       ...(kind === "question" && command.payload.secret === true && { secret: true }),
       ...(kind === "question" && command.payload.optionsOnly === true && { optionsOnly: true }),
+      ...(kind === "question" && command.payload.several === true && { several: true }),
       ...(status === "dismissed" && command.payload.unanswered === true && { unanswered: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),

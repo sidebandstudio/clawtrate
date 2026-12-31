@@ -2405,6 +2405,33 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
   });
 
+  it("#6256: a question on another computer that takes several answers says so here, and its program gets each one chosen", async () => {
+    const told: unknown[] = [];
+    const options = ["North", "South", "East"].map((label, at) => ({ id: `${at + 1}`, label }));
+    const at = await machineAndHome(
+      scripted([
+        {
+          ...{ type: "ask", id: "q1", kind: "question", prompt: "Which beds?", options },
+          several: true,
+          reply: (answer) => {
+            told.push(answer);
+            return "Planted.";
+          },
+        },
+      ]),
+    );
+    await at.send("Plan the beds.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([
+        { status: "open", several: true },
+      ]),
+    );
+    const [turn] = await at.turns();
+    const payload = { turnId: turn!.id, requestId: "q1", answer: { optionIds: ["1", "3"] } };
+    expect(await command(at.me, "request.answer", payload)).toMatchObject({ ok: true });
+    await settle(async () => expect(told).toEqual([{ text: "North, East" }]));
+  });
+
   it("#2531: a start the machine never confirms frees the task's lane once its Stop ends the turn", async () => {
     let starts = 0;
     const program = scripted(
