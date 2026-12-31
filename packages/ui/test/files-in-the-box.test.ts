@@ -15,11 +15,12 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ENGINE_ATTACHMENTS } from "../../engine-client/src/index.ts";
 import { forgetBot, forgetComputer } from "../src/bots/forget-typed.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { setReadingAsk } from "../src/work/reading-ask.ts";
 import { Composer, type AttachFiles } from "../src/Composer.tsx";
 import { forgetWords, writeDraft } from "../src/kept-drafts.ts";
 import { followHeldFiles } from "../src/kept-files.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
-import { botRestored, taskDeleted } from "../src/unsent-here.ts";
+import { botRestored, followUnsent, taskDeleted } from "../src/unsent-here.ts";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -259,6 +260,43 @@ async function box(
     close: () => act(() => tree.unmount()),
   };
 }
+
+it.each([3, null])(
+  "#8066: adding a missing PDF again keeps its page choice (%s) and sends no other open file",
+  async (page) => {
+    const [engine, host] = [engineId(), hostOf()];
+    const key = `engine:${engine}|t1`;
+    writeDraft(key, "Explain this.");
+    const file = { id: "lost", fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 2 };
+    kept.set(
+      `clawtrate.draft-unread-files.${key}`,
+      JSON.stringify([{ ...file, reading: { key: "plan", page } }]),
+    );
+    const attach = vi.fn(async () => ({ ...file, fileName: "other.pdf", id: "other" }));
+    setReadingAsk({
+      gatewayId: engine,
+      taskKey: "t1",
+      page: 8,
+      chip: true,
+      slot: null,
+      file: { key: "other", name: "other.pdf", type: file.mimeType, bytes: 2 },
+      attach,
+      onSent: none,
+    });
+    const at = await box(engine, host);
+    try {
+      await at.add(file.fileName, "ok", file.mimeType);
+      await at.press();
+      expect(host.messages()).toMatchObject([
+        { text: page ? "Page 3\n\nExplain this." : "Explain this.", attachmentIds: host.holds() },
+      ]);
+      expect(attach).not.toHaveBeenCalled();
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+  },
+);
 
 it("#7449: Up names every sent file and Return waits until each is added again or removed", async () => {
   const host = hostOf();
@@ -538,6 +576,59 @@ it.each([
     const [file] = host.store.get(message!.attachmentIds);
     expect(Buffer.from(file!.content, "base64").toString()).toBe(left);
     await back.close();
+  },
+);
+
+it.each([
+  ["unavailable", "accepted"],
+  ["unavailable", "refused"],
+  ["pending", "accepted"],
+  ["pending", "refused"],
+  ["confirmed during upload", "accepted"],
+])(
+  "#8098: Quit counts the upload separately with a local copy %s until the message is %s",
+  async (disk, outcome) => {
+    const write = Promise.withResolvers<void>();
+    const host = hostOf(disk === "unavailable" ? undefined : write.promise);
+    const answer = Promise.withResolvers<unknown>();
+    host.answer = () => answer.promise;
+    const at = await box(engineId(), host);
+    onTestFinished(followHeldFiles(at.bridge));
+    let lost = 0;
+    onTestFinished(
+      followUnsent((_, _keys, _entries, edits) => {
+        lost = edits.files;
+      }),
+    );
+    const before = lost;
+    await at.add("note.txt");
+    expect(lost).toBe(before + 1);
+    expect(host.sent.some((command) => command.type === "storeAttachments")).toBe(true);
+    if (disk !== "unavailable") expect(at.chips()[0]).toContain("Saving");
+    await at.press();
+    expect(host.messages()).toHaveLength(1);
+    expect(at.chips()).toHaveLength(0);
+    expect(lost).toBe(before + 1);
+    const saved = disk === "confirmed during upload";
+    if (saved) {
+      await act(async () => write.resolve());
+      await settled();
+      expect(lost).toBe(before);
+    }
+    await at.add("next.txt");
+    expect(lost).toBe(before + (saved ? 0 : 2));
+    if (outcome === "accepted") await act(async () => answer.resolve({ messageId: "accepted" }));
+    else await act(async () => answer.reject(new Error("Upload interrupted.")));
+    await settled();
+    if (outcome === "refused") {
+      expect(lost).toBe(before + 2);
+      await at.takeOff("note.txt");
+    }
+    expect(lost).toBe(before + (saved ? 0 : 1));
+    await at.takeOff("next.txt");
+    expect(lost).toBe(before);
+    await act(async () => write.resolve());
+    await at.close();
   },
 );
 

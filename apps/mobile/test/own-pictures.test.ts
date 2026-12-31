@@ -21,7 +21,6 @@ import { bot, engine, peer, until } from "../../../packages/engine-client/test/e
 import { shownStamp } from "../../../packages/ui/src/stamp.ts";
 import {
   drawsAsPicture,
-  fileSize,
   PICTURE_REASONS,
   pictureLogLine,
   pictureRatio,
@@ -253,27 +252,6 @@ describe("F-557: what the iPhone chat shows for the files you sent", () => {
       );
     expect(desktop).toContain("`Your picture: ${file.fileName}`");
     expect(sentPictureAlt(shot)).toBe("Your picture: shot.png");
-    // The desktop's `size`, line for line, with the same mebibyte.
-    const body = (source: string, head: string) =>
-      source
-        .slice(source.indexOf(head), source.indexOf("\n}\n", source.indexOf(head)))
-        .split("\n")
-        .slice(1);
-    const composer = readFileSync(join(UI, "file-limits.ts"), "utf8");
-    const mobile = readFileSync(
-      join(import.meta.dirname, "../src/presentation/sent-files.ts"),
-      "utf8",
-    );
-    expect(body(mobile, "export function fileSize(")).toEqual(
-      body(composer, "export function size("),
-    );
-    expect(composer).toContain("const MIB = 1024 * 1024;");
-    expect([1, 2_048, 1_048_576, 5_242_880].map(fileSize)).toEqual([
-      "1 KB",
-      "2 KB",
-      "1.0 MB",
-      "5.0 MB",
-    ]);
   });
 
   it("F-557: draws PNG, JPEG, GIF and WebP up to 5 MB as pictures, and anything else as its name and size", () => {

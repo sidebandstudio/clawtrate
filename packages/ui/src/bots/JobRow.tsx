@@ -8,7 +8,7 @@ import {
   gatewayStamp,
   JOB_CHANGED,
   jobDigest,
-  MAX_BOT_JOB_CHARS,
+  jobProblem,
   isJobDocument,
   NEEDS_A_JOB,
   type Bot,
@@ -128,7 +128,7 @@ export function JobRow({
             <InPlaceField
               value={open.job ?? ""}
               label={`What ${bot.name} is for`}
-              maxLength={MAX_BOT_JOB_CHARS}
+              tooLong={jobProblem}
               emptyWords={NEEDS_A_JOB}
               placeholder={JOB_EXAMPLE}
               multiline

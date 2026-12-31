@@ -153,7 +153,7 @@ export function useThemeCommand() {
       if ("kept" in end) {
         const { name } = end.kept;
         finish?.({
-          reply: replyFor(false, name, end.kept.session) + " Find it in Settings → Appearance.",
+          reply: replyFor(false, name, end.kept.session),
           saved: true,
           undo: savedUndo(appearanceStore(), session, end.turn),
         });

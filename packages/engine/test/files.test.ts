@@ -38,7 +38,8 @@ import {
   startEngine,
   type TaskFile,
   UPLOAD_IDLE_SECONDS,
-  UPLOAD_OPEN_MINUTES,
+  UPLOAD_LEAST_BYTES,
+  UPLOAD_LEAST_MINUTES,
 } from "../src/index.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
@@ -391,6 +392,35 @@ describe("putting a file", () => {
     expect(listed(join(home, "uploads"))).toEqual([]);
   });
 
+  it("#8486: an upload that keeps moving arrives however long it takes; one that brings next to nothing is removed", async () => {
+    const { home, port, clock } = await started();
+    const peer = await owner(port);
+    const { taskId } = await botAndTask(peer);
+    const uploads = join(home, "uploads");
+    /** Pieces of `bytes`, 50 seconds apart, for as long as they are taken: the minutes that took. */
+    const slowly = async (size: number, bytes: number) => {
+      const begun = await call(peer, "file.put.begin", { taskId, name: "film.mov", size });
+      const { uploadId } = begun.value as { uploadId: string };
+      const piece = Buffer.alloc(bytes, "x");
+      let taken = 0;
+      for (; taken < size; taken += bytes) {
+        clock.advance(50_000);
+        await new Promise((resolve) => setImmediate(resolve));
+        const payload = { uploadId, offset: taken, bytes: piece.toString("base64") };
+        if (!(await call(peer, "file.put.piece", payload)).ok) break;
+      }
+      return { uploadId, taken, minutes: ((taken / bytes) * 50) / 60 };
+    };
+    const steady = await slowly(40 * 30_000, 30_000);
+    expect(steady.minutes).toBeGreaterThan(3 * UPLOAD_LEAST_MINUTES);
+    expect(await call(peer, "file.put.end", { uploadId: steady.uploadId })).toMatchObject({
+      ok: true,
+    });
+    const trickle = await slowly(UPLOAD_LEAST_BYTES, 4);
+    expect(trickle.minutes).toBeLessThanOrEqual(UPLOAD_LEAST_MINUTES);
+    expect(listed(uploads)).toEqual([]);
+  });
+
   it("keeps a place for the owner when devices hold the others", async () => {
     const { port } = await started();
     const peer = await owner(port);
@@ -495,7 +525,7 @@ describe("putting a file", () => {
     await vi.waitFor(() => expect(listed(uploads)).toEqual([]));
 
     const uploadId = await half(peer);
-    clock.advance(UPLOAD_OPEN_MINUTES * MINUTE);
+    clock.advance(UPLOAD_LEAST_MINUTES * MINUTE);
     expect(listed(uploads)).toEqual([]);
     expect(await call(peer, "file.put.end", { uploadId })).toMatchObject({ ok: false });
 

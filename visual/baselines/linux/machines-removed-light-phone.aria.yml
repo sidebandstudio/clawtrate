@@ -3,13 +3,7 @@
   - button "Back to settings": Settings
   - heading "Computers" [level=3]
   - button "Add computer"
-  - status:
-    - text: Removed Clawtrate from homelab. Your bots and their files stay there.
-    - button "About Removed Clawtrate from homelab. Your bots and their files stay there." [expanded]
-    - note:
-      - text: "Lingering stays on. Other programs may use it. To turn it off:"
-      - code: loginctl disable-linger sam
-      - button "Copy"
+  - status: Clawtrate was removed from homelab, but your bots and their files stay there.
   - group "Where your bots live":
     - heading "Where your bots live" [level=4]
     - button "This MacYour bots This device · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"

@@ -1176,7 +1176,7 @@ it("#4108: only the person who connected the account sends: a paired device, ope
   expect(connectedAccounts(["read", "operate", "manage", "owner"], undefined)).toBe(true);
   // Where it can be sent from, by its computer's name, or by what it is when that isn't known.
   expect(mailNotYours(DESK, undefined)).toBe(
-    `Only Clawtrate on this bot's computer, where ${DESK} was connected, can send this email.`,
+    `Clawtrate on this bot's computer, where ${DESK} was connected, can send this email.`,
   );
 
   // Not even the person may allow it for good.

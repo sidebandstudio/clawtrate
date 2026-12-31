@@ -2,8 +2,9 @@ import {
   cleanJob,
   isJobDocument,
   jobDigest,
+  jobProblem,
   JOB_CHANGED,
-  NEEDS_A_JOB,
+  JOB_TOO_LONG,
   sameStamp,
   type Bot,
   type ConnectionState,
@@ -120,8 +121,10 @@ export function BotJob({
   };
   const save = async () => {
     if (pending.current || !draft || draft.text === initial || !loaded || !current()) return;
+    const wrong = jobProblem(draft.text);
+    // The field says itself that it is too long.
+    if (wrong !== null) return wrong === JOB_TOO_LONG ? say(wrong) : showProblem(wrong);
     const next = cleanJob(draft.text);
-    if (!next) return showProblem(NEEDS_A_JOB);
     pending.current = true;
     setBusy(true);
     setProblem(null);

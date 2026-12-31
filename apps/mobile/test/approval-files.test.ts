@@ -115,7 +115,7 @@ describe("#4325: a card that asks to send files, on iPhone", () => {
       drawn
         .filter((node) => node.props.testID === "file-name")
         .map((node) => node.props.accessibilityLabel as string),
-    ).toEqual(["report.pdf, 2.3 MB", "budget.xlsx, 48 KB", "notes.txt, 1 KB"]);
+    ).toEqual(["report.pdf, 2.3 MB", "budget.xlsx, 48 KB", "notes.txt, 12 B"]);
     expect(at("file-names")).toBeLessThan(at("approval-approve"));
     await act(async () => drawn[at("approval-approve")]!.props.onPress({ nativeEvent: {} }));
     expect(sent).toMatchObject([{ type: "resolveApproval", decision: "allow-once" }]);
