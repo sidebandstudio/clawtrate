@@ -556,19 +556,20 @@ export const onBackground = ({ backgroundEngine: engine, otherComputer }: Connec
   engine?.app === "on" && !otherComputer?.current;
 /** Whether this computer's own bots run inside the app, so that they stop with it. */
 export const botsInApp = ({ backgroundEngine }: ConnectionState) => backgroundEngine?.app !== "on";
+/** The same of the bots shown now: those of another computer don't stop with this app. */
+const stopsWithApp = (connection: ConnectionState) =>
+  connection.scopes.includes("owner") && botsInApp(connection);
 /**
  * Why nothing ran at a routine's time, after the computer's name. An engine inside this app can't
  * tell the computer's sleep from the app being closed.
  */
 export const awayWords = (connection: ConnectionState): string =>
-  connection.scopes.includes("owner") && botsInApp(connection)
-    ? "was asleep or Clawtrate was closed"
-    : "was away";
+  stopsWithApp(connection) ? "was asleep or Clawtrate was closed" : "was away";
 /** Why nothing ran at a routine's time, as a sentence says it after a colon: `why` where it is known. */
 export function awayLine(connection: ConnectionState, why?: MissedWhy): string {
   const computer = connection.computer ?? "this computer";
   if (why === "closed")
-    return botsInApp(connection)
+    return stopsWithApp(connection)
       ? "Clawtrate was closed"
       : `Clawtrate wasn't running on ${computer}`;
   return `${computer} ${why === undefined ? awayWords(connection) : `was ${why}`}`;

@@ -499,7 +499,9 @@ describe("#6385: Calendar's past runs", () => {
       });
       expect(visits).toBeGreaterThanOrEqual(runs.length);
       visits = 0;
-      state = { ...state, transcripts: { ...state.transcripts } };
+      // The app gives the connection anew with it while bots run in the background or elsewhere.
+      const connection = { ...state.connection };
+      state = { ...state, connection, transcripts: { ...state.transcripts } };
       await update();
       expect(visits).toBe(0);
 
@@ -693,6 +695,38 @@ it("#6386: Calendar drops the previous computer's rows even with the same bot, r
   await calendar.show({ ...state, connection: { ...state.connection, gatewayId: "other" } });
   expect(calendar.rows()).not.toContain(SKIPPED_NAME);
   expect(calendarReads()).toHaveLength(4);
+});
+
+it("#6703: after a switch to another computer, Calendar says of that one why nothing ran", async () => {
+  const calendar = openCalendar();
+  const why = [{ missed: "asleep" }, { missed: "closed" }, {}] as const;
+  const runs = why.map((each, index) =>
+    run({
+      ...{ ...each, runId: `missed-${index}`, status: "skipped", skip: "missed" },
+      ...{ runAt: at(16, 18), dueAt: at(14 + index, 8, 15) },
+    }),
+  );
+  const said = () => calendar.rows().flatMap((row) => row.split(", Didn't run: ")[1] ?? []);
+  const state = stateOf([figs]);
+  reads.calendar = recorded(...runs);
+  await calendar.show(state);
+  expect(said()).toEqual([
+    "this Mac was asleep",
+    "Clawtrate was closed",
+    "this Mac was asleep or Clawtrate was closed",
+  ]);
+  const next = Promise.withResolvers<unknown>();
+  reads.calendar = next.promise;
+  const there = { gatewayId: "other", computer: "Studio", scopes: [], canManage: false };
+  await calendar.show({ ...state, connection: { ...state.connection, ...there } });
+  // Nothing of the first computer is said of the second.
+  expect(said()).toEqual([]);
+  await act(async () => next.resolve(recorded(...runs)));
+  expect(said()).toEqual([
+    "Studio was asleep",
+    "Clawtrate wasn't running on Studio",
+    "Studio was away",
+  ]);
 });
 
 it.each(["hidden", "disconnected"])(
