@@ -15,6 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { flushFolder } from "../bots/files.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
 import { FILE_GONE } from "../wire/frames.ts";
@@ -33,7 +34,8 @@ export interface FileStore {
   hold(bytes: Uint8Array): string;
   /**
    * Stores the file at `from`, whose bytes hash to `hash`, by moving it in (`from` must be on the
-   * store's disk); kept from `sweep` until `release`. `from` is gone afterwards either way.
+   * store's disk, and written through to it); kept from `sweep` until `release`. `from` is gone
+   * afterwards either way.
    */
   holdFile(from: string, hash: string): void;
   /** Where a stored file is on disk. */
@@ -104,6 +106,11 @@ export function createFileStore(
         release(hash);
         rmSync(from, { force: true });
         throw error;
+      }
+      try {
+        flushFolder(folder);
+      } catch {
+        // The file is in place: only its surviving a power cut is unsure, as for a bot's own files.
       }
     },
     hold(bytes) {

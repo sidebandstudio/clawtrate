@@ -7,6 +7,7 @@
 // and not sent: an answer lost on the way leaves no file the client cannot name.
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { open as openFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
@@ -94,6 +95,8 @@ interface Upload {
   readonly stop: () => void;
   /** Cancels the removal of an upload that has had no piece for a while. */
   idle: () => void;
+  /** Its end's answer, from when its end is said. */
+  ending?: Promise<Answered>;
 }
 
 type Answered = { value: unknown } | { refused: string };
@@ -126,6 +129,17 @@ function whenFull(error: unknown, name: string): { refused: string } {
   return {
     refused: `${shownName(name, 80)} couldn't be saved. ${where} Make some room there, then send it again.`,
   };
+}
+
+/** Writes the file at `path` through to the disk, off the engine's own thread. */
+async function flushFile(path: string): Promise<void> {
+  // Windows flushes only a file opened to be written.
+  const file = await openFile(path, "r+");
+  try {
+    await file.sync();
+  } finally {
+    await file.close();
+  }
 }
 
 export function createUploads(options: UploadsOptions): Uploads {
@@ -280,7 +294,7 @@ export function createUploads(options: UploadsOptions): Uploads {
   const unsent = (fileId: string): boolean =>
     record.view((state) => state.storedFile(fileId)?.messageId === null);
 
-  const end = (payload: Payload, owner: AbortSignal, caller?: Caller): Answered => {
+  const end = async (payload: Payload, owner: AbortSignal, caller?: Caller): Promise<Answered> => {
     const again = ended.get(String(payload.uploadId));
     if (again !== undefined) {
       if (unsent(again.fileId)) return { value: again.answer };
@@ -290,6 +304,26 @@ export function createUploads(options: UploadsOptions): Uploads {
     const upload = uploadOf(payload, owner);
     if (upload === undefined) return { refused: NOT_OPEN };
     if (upload.received !== upload.size) return refuse(upload, "Not all of the file has come.");
+    // Said again before the first has its answer, it gets that same answer.
+    return (upload.ending ??= finish(upload, caller));
+  };
+
+  /**
+   * Stores the file and puts it in its task. Its bytes are on the disk before the record names it,
+   * so a power cut never leaves a message with an empty file (#8659). The upload stays open until
+   * then: it still goes with its connection, its task or the engine.
+   */
+  const finish = async (upload: Upload, caller?: Caller): Promise<Answered> => {
+    // Every piece has come: a slow disk is not an idle upload.
+    upload.idle();
+    try {
+      await flushFile(upload.path);
+    } catch (error) {
+      if (open.get(upload.id) !== upload) return { refused: NOT_OPEN };
+      remove(upload);
+      return whenFull(error, upload.name);
+    }
+    if (open.get(upload.id) !== upload) return { refused: NOT_OPEN };
     open.delete(upload.id);
     upload.stop();
     const { taskId, name, size, forRoutine } = upload;
@@ -381,7 +415,13 @@ export function createUploads(options: UploadsOptions): Uploads {
 
   /** Each call answers when it ends; an error it throws is the server's to report. */
   const call =
-    (answer: (payload: Payload, owner: AbortSignal, caller?: Caller) => Answered): DirectCall =>
+    (
+      answer: (
+        payload: Payload,
+        owner: AbortSignal,
+        caller?: Caller,
+      ) => Answered | Promise<Answered>,
+    ): DirectCall =>
     async (payload, owner, caller) =>
       answer(payload, owner, caller);
   return {
