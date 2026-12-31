@@ -7,6 +7,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type OutgoingMessage,
+  type Task,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -14,7 +15,7 @@ import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.t
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import * as theme from "../src/appearance/designer/theme-command.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { CAME_BACK, Composer, type Notice } from "../src/Composer.tsx";
+import { CAME_BACK, Composer, type AddDraft, type Notice } from "../src/Composer.tsx";
 import { whyBack } from "../src/draft-why.ts";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
 import {
@@ -100,8 +101,11 @@ async function box(
   connected = true,
   appId?: string,
   subscriptions?: Promise<unknown>,
+  page = { Composer, BridgeProvider, OpenSettings, ThreadLinksContext },
 ) {
   const sent: BridgeCommand[] = [];
+  const lookedUp: string[] = [];
+  const addDraft = { current: null as AddDraft | null };
   const said: Omit<Notice, "id">[] = [];
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
@@ -115,6 +119,7 @@ async function box(
       return [];
     }
     if (command.type === "linkTasks") {
+      lookedUp.push(...command.keys);
       await linking;
       return command.keys.map((key) => ({ link: { gateway: engine, key }, title: "Beds" }));
     }
@@ -130,13 +135,14 @@ async function box(
   let tree!: ReturnType<typeof create>;
   const opened = vi.fn();
   const drawn = (online: boolean, notices: Notice[] = []) =>
-    createElement(OpenSettings.Provider, { value: opened }, chat(online, notices));
+    createElement(page.OpenSettings.Provider, { value: opened }, chat(online, notices));
   const chat = (online: boolean, notices: Notice[]) =>
-    createElement(BridgeProvider, {
+    createElement(page.BridgeProvider, {
       bridge,
-      children: createElement(ThreadLinksContext, {
+      children: createElement(page.ThreadLinksContext, {
         value: { ...value, bot: none } as never,
-        children: createElement(Composer, {
+        children: createElement(page.Composer, {
+          addDraft,
           ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
           ...{ gatewayId: engine, taskKey: "t1", transcript, canAnswer: true },
           recordedQuestions: online && "questions" in transcript ? transcript.questions : undefined,
@@ -165,6 +171,7 @@ async function box(
   };
   return {
     sent,
+    lookedUp,
     said,
     opened,
     change,
@@ -177,6 +184,15 @@ async function box(
     },
     async type(text: string) {
       await act(() => change(text));
+      await looked();
+    },
+    async link(words: string) {
+      await act(() => addDraft.current!(words, ["t9"]));
+      await looked();
+    },
+    async removeLink() {
+      const [button] = tree.root.findAllByProps({ "aria-label": "Remove Beds" });
+      await act(() => (button!.props.onClick as () => void)());
       await looked();
     },
     /** Presses Edit on the message that waits. */
@@ -223,6 +239,96 @@ async function box(
 const JUNIPER = { botId: "juniper", name: "Juniper", insert: "@Juniper" };
 const sends = (sent: BridgeCommand[]) =>
   sent.flatMap((command) => (command.type === "sendMessage" ? [command] : []));
+
+/** A fresh renderer, with its own draft memory over the same storage. */
+async function secondWindow(engine: string) {
+  vi.resetModules();
+  const composer = await import("../src/Composer.tsx");
+  const { BridgeProvider } = await import("../src/bridge.tsx");
+  const { OpenSettings } = await import("../src/settings-close.ts");
+  const { ThreadLinksContext } = await import("../src/ThreadLink.tsx");
+  const page = { Composer: composer.Composer, BridgeProvider, OpenSettings, ThreadLinksContext };
+  return {
+    ...composer,
+    ...(await import("../src/kept-drafts.ts")),
+    ...(await import("../src/unsent-message.ts")),
+    box: () => box(engine, () => ({ messageId: "m2" }), QUIET, true, undefined, undefined, page),
+  };
+}
+
+it.each(["Look", ""])(
+  "#7821: with words %j, Enter leaves out a link just removed in the other window",
+  async (words) => {
+    const engine = engineId();
+    const key = `clawtrate.draft-tasks.engine:${engine}|t1`;
+    kept.set(key, '["t9"]');
+    const a = await box(engine, () => ({ messageId: "m2" }));
+    const there = await secondWindow(engine);
+    const b = await there.box();
+    if (words) await a.type(words);
+    await b.removeLink();
+    expect(kept.has(key)).toBe(false);
+    await a.press();
+    expect(a.lookedUp).toEqual([]);
+    expect(sends(a.sent).map(({ text, linkKeys }) => [text, linkKeys])).toEqual(
+      words ? [[words, undefined]] : [],
+    );
+    expect(kept.has(key)).toBe(false);
+    await a.close();
+    await b.close();
+  },
+);
+
+it.each(["Look", ""])(
+  "#7821: when the draft has no room to save a link, Return still sends it with %j",
+  async (words) => {
+    const engine = (words ? "2" : "3").repeat(64);
+    const key = `clawtrate.draft-tasks.engine:${engine}|t1`;
+    room = (name) => name !== key;
+    const at = await box(engine, () => ({ messageId: "m2" }));
+    await at.link(words);
+    expect(kept.has(key)).toBe(false);
+    await at.press();
+    const link = `[Beds](clawtrate://thread/${engine}/t9)`;
+    expect(sends(at.sent)).toMatchObject([
+      { text: words ? `${words}\n\n${link}` : link, linkKeys: ["t9"] },
+    ]);
+    await at.close();
+  },
+);
+
+it("#7821: Copy keeps a chat linked only in the window that deleted the draft's chat", async () => {
+  const gatewayId = "1".repeat(64);
+  const home = `engine:${gatewayId}|t1`;
+  const chat = { gatewayId, task: { key: "t1" } as Task };
+  const listed = [{ key: "t9", title: "Beds" }];
+  const channels: BroadcastChannel[] = [];
+  class Channel extends BroadcastChannel {
+    constructor(name: string) {
+      super(name);
+      channels.push(this);
+    }
+  }
+  vi.stubGlobal("window", { ...window, BroadcastChannel: Channel });
+  try {
+    const here = await secondWindow(gatewayId);
+    const there = await secondWindow(gatewayId);
+    const a = await here.box();
+    await a.type("Look");
+    there.changeDraftTasks(home, () => ["t9"]);
+    there.forgetWords(gatewayId, "t1");
+    expect(kept.has(`clawtrate.draft-tasks.${home}`)).toBe(false);
+    await a.close();
+    const copy = () => here.unsentOf(chat, listed);
+    await vi.waitFor(() =>
+      expect(copy().text).toBe(`Look\n\n[Beds](clawtrate://thread/${gatewayId}/t9)`),
+    );
+    here.discard(chat, copy());
+    expect(copy().text).toBe("");
+  } finally {
+    for (const channel of channels) channel.close();
+  }
+});
 
 it("#5864: a message is kept with all it holds before its box is empty, and until its engine has it", async () => {
   const engine = engineId();

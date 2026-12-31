@@ -138,6 +138,7 @@ import {
   returnDraftApp,
   takeOver,
   writeDraftApp,
+  onDropped,
   onUnkept,
   unkeptDrafts,
   writeEntry,
@@ -351,7 +352,35 @@ const LONG_PRESS_MS = 500;
 
 // Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
 // kept the same way and as long as the words.
-const draftTasks = new Map<string, string[]>();
+const draftTasks = new Map<string, { shown: string[]; kept: string[]; forCopy?: string[] }>();
+const tasksAt = (key: string) => `clawtrate.draft-tasks.${key}`;
+// Only a deletion passes the last shared links to Copy. Taking off the last chip also
+// clears storage, but must never bring it back. Nothing is written back to the draft.
+const droppedLinks = (() => {
+  try {
+    return globalThis.window?.BroadcastChannel
+      ? new window.BroadcastChannel("clawtrate.draft-tasks")
+      : null;
+  } catch {
+    // This page cannot share drafts with another window.
+    return null;
+  }
+})();
+if (droppedLinks)
+  droppedLinks.onmessage = ({ data }: MessageEvent<unknown>) => {
+    if (!(data instanceof Map)) return;
+    for (const [key, here] of draftTasks) {
+      const tasks: unknown = data.get(tasksAt(key));
+      if (typeof tasks !== "string") continue;
+      here.forCopy = draftList(tasks);
+      draftWritten(`deleted-links:${key}`);
+    }
+  };
+onDropped((which, dropped) => {
+  for (const key of draftTasks.keys()) if (which(key)) draftTasks.delete(key);
+  const links = new Map([...dropped].filter(([name]) => name.startsWith(tasksAt(""))));
+  if (links.size) droppedLinks?.postMessage(links);
+});
 /** A chip's refusal: the engine's sentence, and what became of its thread when it is that. */
 const linkRefusalOf = (error: unknown) => ({
   reason: error instanceof Error ? error.message : String(error),
@@ -359,16 +388,54 @@ const linkRefusalOf = (error: unknown) => ({
 });
 
 function readDraftTasks(key: string): string[] {
-  return draftTasks.get(key) ?? readDraftList(`clawtrate.draft-tasks.${key}`);
+  return draftTasks.get(key)?.shown ?? readDraftList(tasksAt(key));
 }
-export function writeDraftTasks(key: string, keys: string[]): void {
-  draftTasks.set(key, keys);
-  writeDraftList(`clawtrate.draft-tasks.${key}`, keys);
+
+/** A link removed elsewhere goes on the next edit. One storage never took stays in this box. */
+function tasksForEdit(key: string) {
+  const here = draftTasks.get(key);
+  const stored = readDraftList(tasksAt(key), here?.kept);
+  const { shown, kept } = here ?? { shown: stored, kept: stored };
+  const own = shown.filter((task) => !kept.includes(task) || stored.includes(task));
+  const others = stored.filter((task) => !kept.includes(task) && !shown.includes(task));
+  return { own, others, shown, stored };
 }
-/** The tasks added to the draft of `key`, here or in another window. */
-export const allDraftTasks = (key: string): string[] => [
-  ...new Set([...readDraftTasks(key), ...readDraftList(`clawtrate.draft-tasks.${key}`)]),
-];
+
+/** Move the whole draft, or keep another window's additions out of this window's send. */
+function writeDraftTasks(key: string, shown: string[], others: string[] = []): void {
+  const apart = others.filter((task) => !shown.includes(task));
+  writeDraftList(tasksAt(key), [...shown, ...apart]);
+  const kept = readDraftList(tasksAt(key), draftTasks.get(key)?.kept).filter(
+    (task) => !apart.includes(task),
+  );
+  draftTasks.set(key, { shown, kept });
+}
+
+export function changeDraftTasks(key: string, next: (current: string[]) => string[]): void {
+  const { own, others } = tasksForEdit(key);
+  writeDraftTasks(key, next(own), others);
+}
+
+/** Move or reopen the whole draft, including the links the other window added. */
+function allDraftTasks(key: string, opening = false): string[] {
+  const { own, others, stored } = tasksForEdit(key);
+  const shown = [...own, ...others];
+  if (opening) draftTasks.set(key, { shown, kept: stored });
+  return shown;
+}
+
+/** After deletion, keep even the links cleared with the chat for Copy. */
+export function unsentTasks(key: string): string[] {
+  const { shown, others } = tasksForEdit(key);
+  return [...new Set([...shown, ...others, ...(draftTasks.get(key)?.forCopy ?? [])])];
+}
+
+export function discardTasks(key: string, tasks: string[]): void {
+  const left = (list: string[]) => list.filter((task) => !tasks.includes(task));
+  const here = draftTasks.get(key);
+  writeDraftList(tasksAt(key), left(readDraftList(tasksAt(key))));
+  if (here) draftTasks.set(key, { shown: left(here.shown), kept: left(here.kept) });
+}
 
 /**
  * The drafts whose press waits for what it reads before its message can go. A second press is the
@@ -520,7 +587,7 @@ export function followDraft(
     app: readDraftApp(key),
     handTo: readDraftHandTo(key),
     chips: readDraftChips(key),
-    tasks: readDraftTasks(key),
+    tasks: allDraftTasks(key),
     names: readDraftList(`clawtrate.draft-files.${key}`),
     files: keptFilesOf(scope, task),
   });
@@ -734,7 +801,7 @@ export function keepTakenBack(
     at: { from: 0, to: front.length },
   });
   writeDraftHandTo(home, kept.handTo);
-  writeDraftTasks(home, [...new Set([...(back.links ?? []), ...readDraftTasks(home)])]);
+  changeDraftTasks(home, (current) => [...new Set([...(back.links ?? []), ...current])]);
   const task = home.slice(home.indexOf("|") + 1);
   const ids = back.attachments.map(({ id }) => id);
   keepFiles(scope, task, [
@@ -763,18 +830,25 @@ export function storeAgain(home: string, place: QuotePlace): void {
   }
   writeDraftHandTo(home, readDraftHandTo(home));
   writeDraftChips(home, readDraftChips(home));
-  writeDraftTasks(home, readDraftTasks(home));
+  changeDraftTasks(home, (current) => current);
   storeFilesAgain(home);
   storeDraftAnswers(home);
   storeQuotes(place);
 }
 
-function readDraftList(key: string): string[] {
+function draftList(value: string, unavailable: string[] = []): string[] {
   try {
-    const kept: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    const kept: unknown = JSON.parse(value);
     return Array.isArray(kept) ? kept.filter((each) => typeof each === "string") : [];
   } catch {
-    return [];
+    return unavailable;
+  }
+}
+function readDraftList(key: string, unavailable: string[] = []): string[] {
+  try {
+    return draftList(localStorage.getItem(key) ?? "[]", unavailable);
+  } catch {
+    return unavailable;
   }
 }
 /** Whether the storage took it. */
@@ -1737,13 +1811,13 @@ export function Composer({
   // The tasks the message links, each dragged onto the field or chosen from "@": their keys only,
   // kept with the draft. Each is drawn from the list as it is now, and sent as its link only while
   // the list holds it.
-  const [taskKeys, setTaskKeysState] = useState(() => readDraftTasks(draftKey));
+  const [taskKeys, setTaskKeysState] = useState(() => allDraftTasks(draftKey, true));
   // Written where the draft is now, read back by the composers drawn for it (this one among them),
   // also after this one has gone: a link answered once the stand-in's composer was drawn again.
   const setTaskKeys = useCallback(
     (next: (current: string[]) => string[]) => {
       const home = homeToWrite();
-      writeDraftTasks(home, next(readDraftTasks(home)));
+      changeDraftTasks(home, next);
       draftWritten(home);
     },
     [homeToWrite],
@@ -3070,6 +3144,8 @@ export function Composer({
       if (how === "new-task" && (handTo !== null || !newTasks)) return;
       // This box's own, once it hands its message off, says so (`goes`).
       if (isLooking(draftKey) && !submitting.current) return;
+      const own = taskKeys.length ? tasksForEdit(home).own : [];
+      const atPress = taskKeys.filter((key) => own.includes(key));
       const version = commandVersion.current;
       // A write can already have reached the draft before React draws it.
       const sameCommand = () =>
@@ -3260,6 +3336,13 @@ export function Composer({
           return;
         }
       }
+      // Links in this box when pressed, less any taken off during a lookup.
+      const remaining = atPress.length ? tasksForEdit(home).own : [];
+      const keysNow = atPress.filter((key) => remaining.includes(key));
+      if (taskKeys.length && !holdsContent({ text, files, tokens, quotes, linked: keysNow })) {
+        setTaskKeys((current) => current);
+        return;
+      }
       // One send of this task's quotes at a time, even across leaving the task and coming back. On
       // the engine the next goes behind it (`sending`), and comes back with it.
       const pressed = Date.now();
@@ -3281,9 +3364,6 @@ export function Composer({
       const withIt = how === "new-task" ? null : (reading?.file ?? null);
       // Meant as a message, it doesn't come back as an answer.
       const queuedOn = how === "hold" ? null : view.queueQuestion;
-      // The chats linked as Send was pressed, less any taken off since. One added since stays.
-      const keysLeft = readDraftTasks(draftKey);
-      const keysNow = taskKeys.filter((key) => keysLeft.includes(key));
       const asKept = (file: Attached): KeptSendFile => ({
         ...{ name: file.name, mimeType: file.mimeType, bytes: file.bytes },
         info: file.onEngine && !file.missing ? file.info : null,

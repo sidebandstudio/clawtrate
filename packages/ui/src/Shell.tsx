@@ -472,7 +472,15 @@ export function Shell({
   const gone = useGoneChat(held, state, bridge);
   /** What stands in place of a chat that is no more. */
   const deletedChat = gone?.how === "deleted" ? gone : null;
-  const unsentThere = useUnsent(deletedChat, bridge);
+  const linkGateway = (state.discovery.tasksRead ?? shownStamp(state.connection)).gatewayId;
+  const linkTasks = useMemo(
+    () => listedThreads(selection.listed, state.tasksByBot),
+    [selection.listed, state.tasksByBot],
+  );
+  const unsentThere = useUnsent(
+    deletedChat,
+    linkGateway === deletedChat?.gatewayId ? linkTasks : undefined,
+  );
   const [panelOpen, setPanelOpen] = useState(() => readPreference("panel") === "open");
   // Whether the pane has the whole window (a handed-over file's view asks for it).
   const [workWide, setWorkWide] = useState(false);
@@ -1199,7 +1207,10 @@ export function Shell({
   // Another device that joined as this person: its notice, and what Remove on it asks.
   const joined = useJoinedDevice(themeNotice.tell, setChatNote);
   const unsent = useLeftWords(read, bridge, deletedChat?.task.key);
-  const unsentAway = useUnsent(unsent.open, bridge);
+  const unsentAway = useUnsent(
+    unsent.open,
+    linkGateway === unsent.open?.gatewayId ? linkTasks : undefined,
+  );
   const otherDialog =
     unsent.open !== null ||
     joined.asking ||
@@ -2945,12 +2956,10 @@ export function Shell({
   }, [backShown, goBackToFile]);
   // A thread's link opens it as its row does, from the list as the rail shows it: only the
   // tasks of the bots the sidebar lists, each with its bot's face.
-  const tasksRead = state.discovery.tasksRead;
-  const { listed } = selection;
   const threadLinks = useMemo<ThreadLinks>(
     () => ({
-      gatewayId: (tasksRead ?? shownStamp(state.connection)).gatewayId,
-      tasks: listedThreads(listed, state.tasksByBot),
+      gatewayId: linkGateway,
+      tasks: linkTasks,
       open: (botId, key, from) => {
         const look = from !== undefined;
         if (taskKey !== null && key !== taskKey) {
@@ -2979,10 +2988,9 @@ export function Shell({
       engine: state.connection.engine === true,
     }),
     [
-      tasksRead,
+      linkGateway,
+      linkTasks,
       state.connection,
-      listed,
-      state.tasksByBot,
       state.bots,
       openLinked,
       openDetail,
