@@ -1,6 +1,7 @@
 // What every install on Windows keeps to, whichever agent's (`agents/install-windows.ts`), with a
 // made-up installer on a made-up computer. What Windows itself does is in
 // install-windows.windows.test.ts.
+import type * as fsModule from "node:fs";
 import {
   existsSync,
   mkdirSync,
@@ -34,7 +35,7 @@ const SETUP = "setup.exe";
 /** A file that Windows holds, and how often its removal was tried. */
 const held = vi.hoisted(() => ({ path: "", tries: 0 }));
 vi.mock("node:fs", async (original) => {
-  const fs = await original<typeof import("node:fs")>();
+  const fs = await original<typeof fsModule>();
   return {
     ...fs,
     unlinkSync(path: string) {
