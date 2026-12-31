@@ -11,6 +11,7 @@ import {
   joinParts,
   readBotFile,
 } from "./bots/index.ts";
+import { asksEveryCommand } from "./bots/ask-words.ts";
 import { workRules } from "./chat/work.ts";
 import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
@@ -114,14 +115,15 @@ export interface SituationFacts extends Told {
   readonly saying?: string;
 }
 
-/**
- * What a bot in `ask` is told of its mode: each program's sandbox in it lets the bot read, only a
- * change or a command is put to the person, and a change to its own settings files is refused.
- */
+/** The bot already has its start text. A shell command can need approval even for a look. */
+const READ_GUIDANCE =
+  "Use the instructions and notes supplied here. Skip shell commands to reread them. " +
+  "For other files, use your read tool if available. ";
 export const ASKS_FIRST_TEXT =
-  "In asks-first mode you don't need to ask before reading anything, outside your folder too. " +
-  "Before you change anything or run a command that changes something, the person is asked " +
-  `first. ${OWN_SETTINGS_RULE}`;
+  READ_GUIDANCE + `Commands and changes may require approval. ${OWN_SETTINGS_RULE}`;
+/** The same on an agent that asks before every command (`asksEveryCommand`). */
+export const ASKS_EVERY_COMMAND_TEXT =
+  READ_GUIDANCE + `Treat every command and change as requiring approval. ${OWN_SETTINGS_RULE}`;
 
 /** And, on Codex, of a call of the engine's tools it says was declined: its reply has no reason. */
 export const CODEX_DECLINED_TEXT =
@@ -212,6 +214,13 @@ export const LEARN_TEXT =
 /** And of writing a skill, when it may write its `skills/`. */
 export const SKILL_TEXT =
   "Write a multi-step job you repeat, or one the person asks for, as a skill in skills/<name>/SKILL.md.";
+
+/**
+ * And of a tool server it adds: its program looks for them as it starts, and one that runs goes on
+ * with the chat until that was quiet for `SESSION_IDLE_MS` (`turns/runner.ts`).
+ */
+export const TOOL_SERVER_TEXT =
+  "Tell the person new tool servers work in new chats at once and here after ten quiet minutes.";
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
 export const SITUATION_MAX_BYTES = 6000;
@@ -401,7 +410,7 @@ export function buildSituation(facts: SituationFacts): string {
       "person: it gives the date and time and what has changed. Use it silently.",
   );
   if (facts.permissions === "ask") {
-    lines.push(ASKS_FIRST_TEXT);
+    lines.push(asksEveryCommand(facts.agent) ? ASKS_EVERY_COMMAND_TEXT : ASKS_FIRST_TEXT);
     if (facts.agent === "codex") lines.push(CODEX_DECLINED_TEXT);
   }
   if (facts.askFirst !== undefined) lines.push(askFirstText(facts.askFirst));
@@ -409,6 +418,7 @@ export function buildSituation(facts: SituationFacts): string {
   if (!facts.resumed) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts));
   lines.push(LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
+  if (facts.runsCommands !== false) lines.push(TOOL_SERVER_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
   if (facts.tools !== undefined && facts.tools !== "") lines.push(facts.tools);
   return lines.join("\n");

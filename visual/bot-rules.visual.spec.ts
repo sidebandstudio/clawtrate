@@ -3,6 +3,7 @@
 // held, a bot with none yet, and the chat's one row for a call a rule blocked. The rules, statuses
 // and tools are made up, as the engine's shell gives them (packages/engine/src/bots/record.ts).
 import { test, type Page } from "@playwright/test";
+import { ENGINE_AWAY } from "../packages/core/src/failure-words.ts";
 import type { Bot, ClawtrateState, EngineLine } from "../packages/core/src/index.ts";
 import {
   contextFor,
@@ -19,6 +20,7 @@ import { ASKS_HELD, askStatuses, RULES_ENFORCED } from "../packages/agents/src/r
 import { applyEvents, type TaskRecord } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
 import { approvalCard } from "../packages/engine-client/src/fold/cards.ts";
+import { NOT_CONNECTED } from "../packages/engine-client/src/requests.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
@@ -456,6 +458,40 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`A bot's rules at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
+    test("#5080: what a bot works without while it asks first stands under Ask before changes, until that is off", async ({
+      page,
+    }) => {
+      const asksWithout =
+        "While this is on, helper agents and your own agents, tools and plugins stay off.";
+      await withRules(page, "dark", "opencode", undefined, undefined, [], { asksWithout });
+      const show = (asks: boolean) =>
+        page.evaluate((asks) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state: ClawtrateState) => ({
+            ...state,
+            bots: state.bots.map((each) => {
+              if (each.id !== "otto") return each;
+              const { asksWithout: _, ...rest } = each;
+              return asks
+                ? { ...each, permissions: "ask" as const }
+                : { ...rest, permissions: "full" as const };
+            }),
+          }));
+        }, asks);
+      const line = page.getByTestId("bot-ask-first-line");
+      const does =
+        "Otto asks before it changes anything or runs a command. A change here applies from the next run.";
+      await show(true);
+      const stop = "To end a run, open its chat and press Stop.";
+      await expect(line).toHaveText(`${does} ${asksWithout} ${stop}`);
+      await line.scrollIntoViewIfNeeded();
+      await picture(page, `bot-asking-next-run-dark-${size.name}.png`);
+      await show(false);
+      await expect(line).toHaveText(
+        `Otto can change or delete files and run commands without checking with you. A change here applies from the next run. ${stop}`,
+      );
+    });
+
     test("#3548: on Codex a rule it can't hold says so, and a bypassable one's \"i\" says how to make it hold", async ({
       page,
     }) => {
@@ -511,7 +547,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const tab = await openRules(page);
       const allowed = tab.getByTestId("bot-allowed");
       await expect(
-        tab.getByText("You answered Always allow for these. Remove one and Otto asks again."),
+        tab.getByText("Answered with Always allow. Each permission can be removed separately."),
       ).toBeVisible();
       await expect(allowed.locator("li > .b-row-main > span")).toHaveText([
         "Run a command",
@@ -524,8 +560,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Every search.",
       ]);
       await expect(allowed.locator(".b-allowed-at")).toHaveText([
-        "Nov 8",
-        "Oct 12, 2025",
+        "Blocked by a rule",
+        "Blocked by a rule",
         "Earlier",
       ]);
       await picture(page, `bot-rules-allowed-dark-${size.name}.png`);
@@ -562,6 +598,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }
       await page.keyboard.press("Escape");
       await picture(page, `bot-rules-none-dark-${size.name}.png`);
+    });
+
+    test("#7070: a folder that can't be read says why, and Only these files waits for something to choose", async ({
+      page,
+    }) => {
+      await withRules(page, "dark", "claude", undefined, undefined);
+      await page.evaluate((reason) => {
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        let away = true;
+        fixture.invoke = async (command) => {
+          if (command.type !== "listWorkspace" || !away) return invoke(command);
+          away = false;
+          throw new Error(reason);
+        };
+      }, NOT_CONNECTED);
+      const tab = await openRules(page);
+      const use = tab.getByRole("button", { name: "Use Only these files" });
+      await expect(
+        tab.getByText(
+          `Couldn't read Otto's folder, so there is nothing to choose from. ${ENGINE_AWAY}`,
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(use).toBeDisabled();
+      await picture(page, `bot-rules-unread-dark-${size.name}.png`);
+      await tab.getByRole("button", { name: "Try again" }).click();
+      await expect(tab.getByRole("checkbox", { name: "habits.md" })).toBeVisible();
+      await expect(tab.getByText(/^Couldn't read Otto's folder/)).toHaveCount(0);
+      await expect(use).toBeEnabled();
     });
   });
 }
@@ -633,37 +701,6 @@ test.describe("Changing a bot's rules", () => {
       await tab.getByRole("button", { name: "Allow any file" }).click();
       await expect(files).toHaveCount(0);
     });
-
-  test("#5080: what a bot works without while it asks first stands under Ask before changes, until that is off", async ({
-    page,
-  }) => {
-    const asksWithout =
-      "While Otto asks before changes, it can't hand parts of its work to helper agents on OpenCode. " +
-      "It also works without the agent, the tools and the plugins you added to OpenCode.";
-    await withRules(page, "dark", "opencode", undefined, undefined, [], { asksWithout });
-    const show = (asks: boolean) =>
-      page.evaluate((asks) => {
-        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-        clawtrateFixture.setState((state: ClawtrateState) => ({
-          ...state,
-          bots: state.bots.map((each) => {
-            if (each.id !== "otto") return each;
-            const { asksWithout: _, ...rest } = each;
-            return asks
-              ? { ...each, permissions: "ask" as const }
-              : { ...rest, permissions: "full" as const };
-          }),
-        }));
-      }, asks);
-    const line = page.getByTestId("bot-ask-first-line");
-    const does = "Otto asks you before it changes anything or runs a command.";
-    await show(true);
-    await expect(line).toHaveText(`${does} ${asksWithout}`);
-    await show(false);
-    await expect(line).toHaveText(
-      "Otto can change or delete files and run commands without checking with you.",
-    );
-  });
 
   test("#3548: adding, removing and choosing files sends the bot's rules whole", async ({
     page,

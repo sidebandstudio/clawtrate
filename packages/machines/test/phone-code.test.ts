@@ -1,10 +1,18 @@
 // phoneCode against a made-up transport: each state by its own cause, the one command it runs, and
 // that the code is in the one field of `made` and nowhere else.
 import { describe, expect, it } from "vitest";
-import { phoneCode } from "../src/connect.ts";
+import { makeEngineKey, phoneCode } from "../src/connect.ts";
 import type { Answer, PhoneCodeResult } from "../src/transport.ts";
 import { fakeTransport, stopped } from "./fake.ts";
-import { CODE, EXPIRES, PHONE_HOST, PHONE_PAIR, tailnetName } from "./fixtures.ts";
+import {
+  CODE,
+  ENGINE_ID,
+  ENGINE_KEY,
+  EXPIRES,
+  PHONE_HOST,
+  PHONE_PAIR,
+  tailnetName,
+} from "./fixtures.ts";
 
 const json = (value: unknown, more: Partial<Answer> = {}): Partial<Answer> => ({
   stdout: `${JSON.stringify(value)}\n`,
@@ -279,5 +287,27 @@ describe("phoneCode", () => {
       "phone-code-failed",
     ]);
     for (const text of seen) expect(text).not.toContain(CODE);
+  });
+});
+
+describe("makeEngineKey", () => {
+  it("#7445: asks the engine for a new key with its one command, and says yes only to a whole answer that ended well", async () => {
+    const asks = async (answer: Partial<Answer>) => {
+      const transport = fakeTransport({ run: { [ENGINE_KEY]: answer } });
+      const made = await makeEngineKey(transport, "studio", ENGINE_ID);
+      expect(transport.calls.map((call) => [call.method, ...call.args.slice(0, 2)])).toEqual([
+        ["run", "studio", ENGINE_KEY],
+      ]);
+      return made;
+    };
+    expect(await asks({})).toBe(true);
+    expect(await asks({ code: 1, stderr: "The engine can't move the old key." })).toBe(false);
+    expect(await asks({ code: 255 })).toBe(false);
+    expect(await asks({ code: 127 })).toBe(false);
+    expect(await asks({ code: null, timedOut: true })).toBe(false);
+    const none = fakeTransport({});
+    expect(await makeEngineKey(none, "-oProxyCommand=x", ENGINE_ID)).toBe(false);
+    expect(await makeEngineKey(none, "studio", "unknown")).toBe(false);
+    expect(none.calls).toEqual([]);
   });
 });

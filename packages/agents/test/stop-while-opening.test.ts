@@ -7,7 +7,7 @@ import type { RunQuery } from "../src/claude/launch.ts";
 import { ASKS_FIRST_FROM } from "../src/claude/version.ts";
 import { SYSTEM_CLOCK } from "../src/codex/rpc.ts";
 import { ClaudeAdapter, CodexAdapter } from "../src/index.ts";
-import { claude } from "./claude/harness.ts";
+import { claude, OWN } from "./claude/harness.ts";
 
 afterEach(() => vi.restoreAllMocks());
 afterAll(() => claude.remove());
@@ -53,7 +53,7 @@ it("#6096: a Stop while Claude Code says its version starts no Claude Code", asy
       return { ended: Promise.resolve({ code: 0, stdout }), stop: () => {} };
     },
   });
-  const env = { PATH: claude.dir };
+  const { env } = OWN;
   const opened = adapter.openSession({ ...asks, cwd: tempDir("stop-"), env, signal: stop.signal });
   await expect(opened).rejects.toBe(stopped);
   expect(run).not.toHaveBeenCalled();
@@ -74,7 +74,7 @@ it("#6112: a Stop ends Claude Code's version check at once", async () => {
       return { ended: new Promise(() => {}), stop: ended };
     },
   });
-  const env = { PATH: claude.dir };
+  const { env } = OWN;
   const opened = adapter.openSession({ ...asks, cwd: tempDir("stop-"), env, signal: stop.signal });
   await expect(opened).rejects.toBe(stopped);
   expect(ended).toHaveBeenCalled();

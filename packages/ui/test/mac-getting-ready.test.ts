@@ -134,7 +134,12 @@ const waits = (macBlocked: string) => ({
 });
 
 /** Otto's turn asking to use this Mac, and what the engine recorded after. */
-function transcript(after: After, reinstall = false, waiting?: ReturnType<typeof waits>) {
+function transcript(
+  after: After,
+  reinstall = false,
+  waiting?: ReturnType<typeof waits>,
+  macLevel?: "view",
+) {
   const event = (sequence: number, kind: string, payload: Record<string, unknown>) => ({
     taskId: task.key,
     sequence,
@@ -152,7 +157,11 @@ function transcript(after: After, reinstall = false, waiting?: ReturnType<typeof
     items: [],
     earlier: false,
   } as never);
-  const asked = reinstall ? { ...action, reinstallFor: "Otto" } : action;
+  const asked = {
+    ...action,
+    ...(reinstall && { reinstallFor: "Otto" }),
+    ...(macLevel && { macLevel }),
+  };
   const events = [
     event(1, "message.sent", {
       messageId: "m",
@@ -229,14 +238,16 @@ function view(
     status = "connected",
     paired = false,
     waiting,
+    macLevel,
   }: {
     reinstall?: boolean;
     status?: ConnectionStatus;
     paired?: boolean;
     waiting?: ReturnType<typeof waits>;
+    macLevel?: "view" | undefined;
   } = {},
 ) {
-  const tr = transcript(after, reinstall, waiting);
+  const tr = transcript(after, reinstall, waiting, macLevel);
   state = {
     ...initialState,
     connection: {
@@ -423,16 +434,27 @@ describe("a bot allowed to use this Mac, while the engine checks it", () => {
     expect(shown()).toEqual([READY]);
   });
 
-  it("#4292: a card that installs Clawtrate again says the Mac is getting ready, then that it is installed", async () => {
+  it("#4292: a card that installs Clawtrate again says the Mac is getting ready, then that it was installed", async () => {
     await show(view("checking", { reinstall: true }));
     expect(shown()).toEqual([READY]);
     const [line] = lines();
     await show(view("granted", { reinstall: true }));
     expect(shown()).toEqual([
-      "Clawtrate is installed on this Mac. Otto can still use it in every task.",
+      "Clawtrate was installed on this Mac again. Otto could already use it in every task.",
     ]);
     expect(same(lines()[0]!, line!)).toBe(true);
   });
+
+  it.each([
+    ["View and control", undefined, "Otto could already use it in every task."],
+    ["View only", "view", "Otto could already see it in every task."],
+  ] as const)(
+    "#6487: on %s, the installed-again line says what the bot could do then, not that it still can",
+    async (_, macLevel, could) => {
+      await show(view("granted", { reinstall: true, macLevel }));
+      expect(shown()).toEqual([`Clawtrate was installed on this Mac again. ${could}`]);
+    },
+  );
 });
 
 describe("a bot that waits for a Mac that isn't ready", () => {
@@ -452,7 +474,12 @@ describe("a bot that waits for a Mac that isn't ready", () => {
   const matches = (node: Instance, selector: string): boolean =>
     selector.split(", ").some((each) => {
       const [step, over] = each.split(" > ").reverse();
-      return is(node, step!) && (over === undefined || is(node.parent!, over));
+      if (!is(node, step!)) return false;
+      if (over === undefined) return true;
+      // A direct child selector sees only DOM parents, not the components rendering them.
+      let parent = node.parent;
+      while (parent && typeof parent.type !== "string") parent = parent.parent;
+      return parent !== null && is(parent, over);
     });
   /** Goes to the waiting request, as Review and ⌘J do, and says which control has the keyboard. */
   const review = () => {

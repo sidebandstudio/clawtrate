@@ -23,6 +23,8 @@ import { readWhatsNew } from "./whats-new-read.ts";
 import { fileKeyFor, parseReleaseDate } from "./feed.ts";
 import { formatVersion, parseVersion, versionTrack } from "./version.ts";
 
+type RestartQuestion = () => "keep" | "stop" | "cancel" | "again" | undefined;
+
 export interface UpdateServiceOptions {
   version: string;
   packaged: boolean;
@@ -53,7 +55,7 @@ export interface UpdateServiceOptions {
    * With `true`, resolves once no bot on this computer starts a run, from the last look before the
    * installer until the app quits for it. With `false`, what waited starts.
    */
-  pauseRuns?: (on: boolean) => Promise<void>;
+  pauseRuns?: (on: boolean, startsOnly?: boolean) => Promise<void | boolean>;
   /** Whether installing asks for an administrator's password: then nothing installs by itself. */
   asksPassword?: () => boolean;
   loopbackHttpForTests?: LoopbackHttpForTests;
@@ -63,6 +65,20 @@ export interface UpdateServiceOptions {
 export const QUIET_CHECK_EVERY_MS = 60 * 60 * 1000;
 /** How often, while a downloaded update waits, a Mac looks whether it is idle enough to install it. */
 export const IDLE_CHECK_EVERY_MS = 60 * 1000;
+
+/** A paired device can start an upload while macOS prepares the update. Never hold
+ * runs waiting for a device list that may not come back. */
+async function stillIdle(ready: () => Promise<boolean>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), 1000)));
+  try {
+    return await Promise.race([ready(), late]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function idleCapability(installer?: UpdateInstaller): DesktopUpdateSnapshot["install"] {
   const reason = installer ? (installer.unavailable ?? "no-verified-download") : "build-not-signed";
@@ -105,6 +121,7 @@ export class DesktopUpdateService {
   private pendingInstall: DesktopUpdateSnapshot["install"] | null = null;
   private fileWatch: ReturnType<typeof watchUpdateFile> | null = null;
   private switching = false;
+  private pausing = false;
   private closed = false;
   private nativeSubmitted = false;
   /** The download under way was started by the app itself (background downloads). */
@@ -318,6 +335,9 @@ export class DesktopUpdateService {
   private complete(snapshot: DesktopUpdateSnapshot): DesktopUpdateSnapshot {
     const rest = this.withNotes(snapshot);
     delete rest.installsByItself;
+    delete rest.asksPassword;
+    if (rest.idleInstall !== undefined && this.options.asksPassword?.() === true)
+      rest.asksPassword = true;
     return this.installsByItself(rest) ? { ...rest, installsByItself: true } : rest;
   }
 
@@ -384,6 +404,7 @@ export class DesktopUpdateService {
 
   private get restarting() {
     return (
+      this.pausing ||
       this.snapshot.state.kind === "preparing" ||
       this.snapshot.state.kind === "handing-off" ||
       this.snapshot.state.kind === "handed-to-system" ||
@@ -826,7 +847,7 @@ export class DesktopUpdateService {
 
   /**
    * Restart to Update with no press and no dialog, while a downloaded update waits that
-   * `installsByItself`, and `idle` holds: `idle` is read again just before the update goes to macOS.
+   * `installsByItself`, and `idle` holds: `idle` is read again before the update goes to macOS and before quitting.
    */
   async installIfIdle(
     idle: () => Promise<boolean>,
@@ -1069,7 +1090,7 @@ export class DesktopUpdateService {
   askRestart(
     id: unknown,
     seen: unknown,
-    confirmQuit: () => "keep" | "stop" | "cancel" | undefined,
+    confirmQuit: RestartQuestion,
   ): Promise<DesktopUpdateReply> {
     const last = this.asked;
     if (
@@ -1095,10 +1116,10 @@ export class DesktopUpdateService {
     return answer;
   }
 
-  /** `ready`: read again just before the update goes to macOS; false leaves it as it was. */
+  /** `ready`: a failed check before staging leaves the offer intact, one after defers the quit. */
   async restart(
     id: unknown,
-    confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
+    confirmQuit?: RestartQuestion,
     ready?: () => Promise<boolean>,
   ): Promise<DesktopUpdateReply> {
     const runs = { paused: false };
@@ -1115,7 +1136,7 @@ export class DesktopUpdateService {
   private async handOver(
     runs: { paused: boolean },
     id: unknown,
-    confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
+    confirmQuit?: RestartQuestion,
     ready?: () => Promise<boolean>,
   ): Promise<DesktopUpdateReply> {
     const { state, selectedTrack, install, runningVersion } = this.get();
@@ -1133,9 +1154,31 @@ export class DesktopUpdateService {
       install.offerId !== id
     )
       return this.reply("invalid");
+    const pause = async (startsOnly: boolean) => {
+      if (!this.options.pauseRuns) return true;
+      runs.paused = true;
+      return (await this.options.pauseRuns(true, startsOnly).catch(() => false)) !== false;
+    };
+    // For a manual restart, stop new runs before asking which ones may end. Keep the
+    // verified offer intact for Cancel, and renew the pause after a long question.
+    if (confirmQuit && !ready && installer.completesOnQuit && this.options.pauseRuns) {
+      this.pausing = true;
+      try {
+        if (!(await pause(true))) return this.reply("accepted");
+      } finally {
+        this.pausing = false;
+      }
+      if (this.closed || this.snapshot.state !== state) return this.reply("superseded");
+    }
     // Once macOS has the archive, Cancel can no longer prevent an install on quit.
     const choice = confirmQuit?.();
     if (choice === "cancel") return this.reply("accepted");
+    const letGo = () => {
+      if (!runs.paused) return;
+      runs.paused = false;
+      void this.options.pauseRuns!(false);
+    };
+    if (choice === "keep") letGo();
     const version = state.version;
     const fail = (
       reason:
@@ -1156,9 +1199,12 @@ export class DesktopUpdateService {
     if (this.closed) return this.reply("superseded");
     if (refused) return fail(refused);
     if (!this.fileWatch?.current()) return fail("artifact-changed");
-    if (this.options.pauseRuns) {
-      runs.paused = true;
-      await this.options.pauseRuns(true);
+    if (this.options.pauseRuns && choice !== "keep") {
+      if (!(await pause(!!installer.completesOnQuit)) && installer.completesOnQuit) {
+        this.pendingInstall = install;
+        this.publish(state);
+        return this.reply("accepted");
+      }
       if (this.closed) return this.reply("superseded");
       if (!this.fileWatch?.current()) return fail("artifact-changed");
     }
@@ -1198,15 +1244,32 @@ export class DesktopUpdateService {
       .launch(
         file,
         this.shutdownSignal.signal,
-        () => {
-          if (!this.closed && !handed && installer.completesOnQuit) {
+        async (): Promise<"defer" | void> => {
+          if (this.closed || handed) return "defer";
+          if (installer.completesOnQuit) {
+            // Native preparation and each question can both outlast the pause. Refresh even
+            // when the first look saw no work. Program exits still count during every question.
+            let answer: ReturnType<RestartQuestion> = choice;
+            if (answer !== "keep") {
+              do {
+                answer = (await pause(true)) && !this.closed ? confirmQuit?.() : "cancel";
+              } while (answer === "again");
+            }
+            if (this.closed) return "defer";
+            const defer =
+              answer === "keep" ||
+              answer === "cancel" ||
+              !(await pause(false)) ||
+              this.closed ||
+              (ready !== undefined && !(await stillIdle(ready)));
+            if (this.closed) return "defer";
             handed = true;
-            // A run may have started while an idle Mac was preparing the update.
-            const answer = choice ?? confirmQuit?.();
-            const defer = answer === "keep" || answer === "cancel";
             this.handoff = { time, quitAskedAt: defer ? null : Date.now() };
             this.publish({ kind: "handed-to-system", version, offerId: id });
-            if (defer) return "defer";
+            if (defer) {
+              letGo();
+              return "defer";
+            }
           }
         },
         () => {

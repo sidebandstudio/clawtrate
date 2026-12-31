@@ -68,6 +68,8 @@ export interface EngineProcessOptions<Port> {
 export interface ListeningEngine {
   port: number;
   engineId: string;
+  /** The engine it was copied from, for one that came from another Mac (`Engine.copiedFrom`). */
+  copiedFrom?: string;
   /** Made for this start alone, and dropped once its process ends. */
   ownerSecret: string;
 }
@@ -79,9 +81,9 @@ export interface EngineProcess {
   running(): ListeningEngine | null;
   /**
    * For an update about to end the engine: with `true`, resolves once it starts no run, or without
-   * that when none listens or it doesn't say so in `PAUSE_WAIT_MS`. With `false`, what waited starts.
+   * that when none listens. A live process that fails to confirm returns false. Turning it off releases waiting runs.
    */
-  pauseRuns(on: boolean): Promise<void>;
+  pauseRuns(on: boolean, startsOnly?: boolean): Promise<boolean | void>;
   /** Asks the engine to stop, and ends its process only when it hasn't by `STOP_WAIT_MS`. */
   stop(): Promise<void>;
   /** A start waiting for its timer begins now (the person's Try again); any other is left as it is. */
@@ -130,7 +132,7 @@ export class EngineHeldError extends Error {
   constructor(why: EngineHeld["why"], held: Omit<EngineHeld, "type" | "code" | "why"> = {}) {
     super(
       why === "failing"
-        ? `The engine failed to start after changing its record, and ${held.copyGone ? "could not put it back" : "put it back as it was"}.`
+        ? `The engine failed to start after changing its record, and ${held.copyGone ? "could not put it back" : "put it back"}.`
         : why === "no-space"
           ? "The engine had no room to change its record or to put it back."
           : "The engine could not keep a copy of its record before changing it.",
@@ -287,7 +289,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       // A sweep left a stored file it can't remove: said in the app's log in these words alone,
       // whenever it comes, before the engine listens too.
       if (isFileNotRemoved(data)) return sayFileNotRemoved();
-      if ((data as Partial<RunsPaused> | null)?.type === "runs-paused") return paused();
+      if ((data as Partial<RunsPaused> | null)?.type === "runs-paused" && child?.process === forked)
+        return paused();
       if (isHeld(data) && child?.process === forked) {
         heldWhy = data;
         if (!listened) first.reject(new EngineHeldError(data.why, heldFields(data)));
@@ -304,7 +307,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       listened = true;
       upAt = clock.now();
       port = data.port;
-      up = { port: data.port, engineId: data.engineId, ownerSecret: secret };
+      const { copiedFrom } = data;
+      up = {
+        ...{ port: data.port, engineId: data.engineId, ownerSecret: secret },
+        ...(typeof copiedFrom === "string" && { copiedFrom }),
+      };
       first.resolve(up);
       options.listening(up);
     });
@@ -334,12 +341,19 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       cancelRestart = null;
       start();
     },
-    async pauseRuns(on) {
+    async pauseRuns(on, startsOnly) {
       if (up === null || child === null) return;
       const { port: there, exited } = child;
       const said = new Promise<void>((resolve) => (paused = resolve));
-      there.postMessage({ type: "pause-runs", on });
-      if (on) await Promise.race([said, exited, wait(PAUSE_WAIT_MS)]);
+      there.postMessage({ type: "pause-runs", on, ...(startsOnly && { startsOnly: true }) });
+      if (on) {
+        const confirmed = await Promise.race([
+          said.then(() => true),
+          exited.then(() => false),
+          wait(PAUSE_WAIT_MS).then(() => false),
+        ]);
+        return confirmed && child?.port === there;
+      }
     },
     stop: () =>
       (stopping ??= (async () => {
@@ -366,7 +380,7 @@ export interface DesktopEngine {
   /** The runtime, once its client is on the engine; rejects when that never comes or a stop did. */
   started: Promise<EngineHostRuntime>;
   /** As the process's (`EngineProcess.pauseRuns`). */
-  pauseRuns(on: boolean): Promise<void>;
+  pauseRuns(on: boolean, startsOnly?: boolean): Promise<boolean | void>;
   /** Closes the client once there is one, then stops the engine's process, from its very start. */
   stop(): Promise<void>;
 }
@@ -500,10 +514,10 @@ export function heldDetail(
   if (held.why === "no-copy") {
     if (held.needed !== undefined && held.free !== undefined) {
       const here = platform === "darwin" ? "this Mac" : "this computer";
-      return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and ${here} has ${megabytes(held.free)} MB. Nothing was changed. Free some space, then try again.`;
+      return `Clawtrate needs ${megabytes(held.needed)} MB free to keep a copy of its records before this update changes them, and ${here} has ${megabytes(held.free)} MB, so the update wasn't installed. Free some space, then try again.`;
     }
     const detail = held.reason === undefined ? "" : ` (${clause(held.reason)})`;
-    return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.`;
+    return `Clawtrate couldn't keep a copy of its records before this update changes them${detail}, so the update wasn't installed. Try again, or reinstall the version of Clawtrate you had before.`;
   }
   if (held.copyGone) {
     // The version before can't open these records, so going back to it is no way out.
@@ -513,7 +527,7 @@ export function heldDetail(
         : `The last failure: ${clause(held.reason)}. Fix that and try again.`;
     return `Clawtrate's engine failed to start ${held.failures ?? 3} times after this update and stopped trying. It couldn't put its records back as they were, because the copy it made first is gone or can't be used. The records are still here, changed for this version, so the version you had before can't open them. ${last} If that doesn't help, install a newer version of Clawtrate once there is one.`;
   }
-  const failed = `Clawtrate's engine failed to start ${held.failures ?? 3} times after this update, so it put its records back as they were and stopped trying.`;
+  const failed = `Clawtrate's engine failed to start ${held.failures ?? 3} times after this update, so it put its records back and stopped trying.`;
   return held.reason === undefined
     ? `${failed} Try again, or reinstall the version of Clawtrate you had before.`
     : `${failed} The last failure: ${clause(held.reason)}. Fix that and try again, or reinstall the version of Clawtrate you had before.`;

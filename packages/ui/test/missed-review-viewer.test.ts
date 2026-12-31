@@ -244,7 +244,8 @@ it.each(switches)(
 
 it("#6501: a replacement viewer with no run rights ignores a pending review even after rights return", async () => {
   const view = await pending();
-  const on = { clientId: "client-b", deviceId: "device-b" };
+  // This computer supports reviews, so a missing run guard can be checked again.
+  const on = { clientId: "client-b", deviceId: "device-b", routineFiles: true };
   await view.change({ on: { ...on, canManage: false }, replaceBridge: true });
   await view.change({ on });
   await view.settle(0, old);

@@ -7,18 +7,37 @@ const START = "  // BEGIN Clawtrate opened files";
 const END = "  // END Clawtrate opened files";
 const CLASS = "class SceneDelegate: ExpoAppSceneDelegate {\n";
 
-/** Where the scene keeps a file opened in the app, for `src/host/index.ts` to take. */
+/** Where the scene keeps files opened in the app until each is settled. */
 export const OPENED_FILE = "clawtrate.openedFile";
 
-// iOS connects the scene of a file that launches the app with no URL, and hands the file over just
-// after, before JavaScript listens: React Native's `url` event drops it, and
-// `Linking.getInitialURL()` never sees it (#6036).
+// On a cold launch Photos handed over the picture at connection, Files just after it.
+// Both can precede JavaScript's URL listener (#6036, #8187).
 const KEEP = `${START}
+  override func scene(
+    _ scene: UIScene,
+    willConnectTo session: UISceneSession,
+    options connectionOptions: UIScene.ConnectionOptions
+  ) {
+    keep(connectionOptions.urlContexts)
+    super.scene(scene, willConnectTo: session, options: connectionOptions)
+  }
+
   override func scene(_ scene: UIScene, openURLContexts URLContexts: Set<UIOpenURLContext>) {
-    if let file = URLContexts.first(where: { $0.url.isFileURL })?.url {
-      UserDefaults.standard.set(file.absoluteString, forKey: "${OPENED_FILE}")
-    }
+    keep(URLContexts)
     super.scene(scene, openURLContexts: URLContexts)
+  }
+
+  private func keep(_ URLContexts: Set<UIOpenURLContext>) {
+    let files = URLContexts.compactMap { context -> [String: String]? in
+      guard context.url.isFileURL else { return nil }
+      let url = context.url.absoluteString
+      let inbox = url.range(of: "/(Documents/Inbox|tmp/[^/]+-Inbox)/[^/]+$", options: .regularExpression)
+      return ["id": UUID().uuidString, "uri": inbox.map { String(url[$0].dropFirst()) } ?? url]
+    }
+    if !files.isEmpty {
+      let waiting = UserDefaults.standard.array(forKey: "${OPENED_FILE}") ?? []
+      UserDefaults.standard.set(waiting + files, forKey: "${OPENED_FILE}")
+    }
   }
 ${END}
 `;

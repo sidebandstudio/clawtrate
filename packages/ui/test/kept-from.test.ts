@@ -410,6 +410,18 @@ it("#3617: Providers says what the bots run on to everyone, and adds, signs in, 
   });
 });
 
+it("#7456: where new bots start, a switch that can't be turned off says where to start them elsewhere", async () => {
+  const says = async (account: string) => {
+    const state = stateFor("one");
+    await mount(state, createElement(Providers, { state, account }));
+    const [toggle] = shown!.root.findAll((node) => node.props["data-bs"] === "starts-here");
+    const line = text().includes("To start them on another subscription, turn this on there.");
+    return { on: toggle?.props["aria-checked"], disabled: toggle?.props.disabled, line };
+  };
+  expect(await says("codex:codex")).toEqual({ on: true, disabled: true, line: true });
+  expect(await says("codex:side")).toEqual({ on: false, disabled: false, line: false });
+});
+
 it("#3617: with no subscription Providers offers to set an agent up to who may, and says there is none to the rest", async () => {
   const seen = await byPerson(async (who) => {
     const state = stateFor(who, { subscriptions: [] });

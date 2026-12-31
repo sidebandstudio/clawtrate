@@ -123,7 +123,7 @@ for (const size of sizes) {
         const title = card(page).locator(".request-title");
         await expect(title).toContainText(LAST);
         expect(await lastWordsSeen(title)).toBe(true);
-        const first = card(page).getByRole("radio").first();
+        const first = card(page).getByRole("group").getByRole("button").first();
         await first.scrollIntoViewIfNeeded();
         await expect(first).toBeInViewport({ ratio: 1 });
       });
@@ -135,7 +135,7 @@ for (const size of sizes) {
       await ask(page, `Which one ${LAST}`, 0, LONG);
       await settle(page);
       expect(await outside(card(page))).toEqual([]);
-      await card(page).getByRole("radio").first().click();
+      await card(page).getByRole("group").getByRole("button").first().click();
       await expect(card(page)).toHaveAttribute("data-state", "answered");
       expect(await outside(card(page))).toEqual([]);
     });
@@ -193,14 +193,14 @@ test.describe("a link in a question", () => {
     expect(await opened(page, () => guide(page).click())).toBe(ADDRESS);
     expect(await opened(page, () => guide(page).press("Enter"))).toBe(ADDRESS);
     await expect(card(page)).toHaveAttribute("data-state", "pending");
-    await expect(card(page).locator('[aria-checked="true"]')).toHaveCount(0);
+    await expect(card(page).locator('[aria-pressed="true"]')).toHaveCount(0);
     expect(await answersSent(page)).toEqual([]);
     // The reading order: the link, the card's ×, then the choices' one stop.
     await guide(page).focus();
     await page.keyboard.press("Tab");
     await expect(card(page).getByRole("button", { name: "Dismiss Otto's question" })).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(card(page).getByRole("radio").first()).toBeFocused();
+    await expect(card(page).getByRole("group").getByRole("button").first()).toBeFocused();
     await page.keyboard.press("b");
     await expect(card(page)).toHaveAttribute("data-state", "answered");
     expect(await answersSent(page)).toMatchObject([{ answers: { keep_cache: [{ option: 1 }] } }]);

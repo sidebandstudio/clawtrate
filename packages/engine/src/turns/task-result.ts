@@ -46,6 +46,11 @@ export function answerOf<T extends { progress?: true; text: string }>(messages: 
   return answer.some((message) => message.text.trim() !== "") ? answer : [...messages];
 }
 
+/** Where a run's answer begins: the first message of it (`answerOf`) that says something. */
+export const answerStart = <T extends { progress?: true; text: string }>(
+  messages: readonly T[],
+): T | undefined => answerOf(messages).find((message) => message.text.trim() !== "");
+
 /**
  * Select whole blocks of the last answer without guessing from the words of a message, and tell
  * the turn's progress notes from it: words the program calls commentary, and words another action
@@ -250,6 +255,7 @@ export function taskResult(
           ...(updates && { updates }),
           ...(page && { page }),
           ...(document && { document }),
+          ...(file.app && { app: file.app }),
         },
         fromTask: turn.taskId,
         copiedFromTask: turn.taskId,

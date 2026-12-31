@@ -54,6 +54,7 @@ import {
   idAt,
   inTurns,
   isDeviceName,
+  isUnavailable,
   isSampleEnv,
   isOwnName,
   confirmFolders,
@@ -94,16 +95,20 @@ import {
   FILE_GONE,
   FILE_NOT_ALLOWED,
   FILE_UNREADABLE,
+  fullDiskLine,
   hasForbiddenControlCharacter,
   INSTRUCTIONS_CONTROL_REFUSED,
   INSTRUCTIONS_MAX_BYTES,
   KNOWN_AGENTS,
+  ROOM_THEN_AGAIN,
   SOUL_CONTROL_REFUSED,
   SOUL_MAX_BYTES,
   type ContextPart,
   type FolderEntry,
   type MemoryScope,
 } from "../wire/frames.ts";
+import { memoryPrefix } from "../memory/items.ts";
+import { isFull } from "../record-copy.ts";
 import { readSkills, skillMarks, skillsChanged, type SkillMarks } from "./learned.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
 import {
@@ -209,6 +214,10 @@ export interface NewBot {
    * place of `job`, `instructions`, `instructionsFrom`, `soul` and `picture`.
    */
   copyOf?: string;
+  /** Confirm the original bot again after the last yield and before publishing a copy. */
+  checkSource?: () => void;
+  /** Absent on copies queued before the engine kept the source's creation time. */
+  sourceCreatedAt?: number;
   /** Who may not message it, as the record has it; everyone may by default. */
   closedTo?: BotClosedTo | null;
   /**
@@ -253,6 +262,8 @@ function guard<T>(what: string, run: () => T): T {
     return run();
   } catch (error) {
     if (error instanceof BotError) throw error;
+    if (isFull(error))
+      throw new BotError("disk-full", asMessage(`${fullDiskLine(false)} ${ROOM_THEN_AGAIN}`));
     const code = codeOf(error);
     throw new BotError("unavailable", `${what}: ${typeof code === "string" ? code : "failed"}`);
   }
@@ -592,8 +603,11 @@ interface Copy {
  * (`SKILL_MAX_BYTES` a skill, `BOT_COPY_FILES_MAX` files and folders, `BOT_COPY_MAX_BYTES` in all,
  * `BOT_COPY_DEPTH_MAX` folders below a skill's own) it fails as too large.
  */
-function readCopy(root: string, id: string): Copy {
+function readCopy(root: string, id: string, sourceCreatedAt?: number): Copy {
   const { folder, folders, bot } = openBot(root, id, "read");
+  if (sourceCreatedAt !== undefined && bot.createdAt !== sourceCreatedAt) {
+    throw new BotError("changed", "the bot was replaced before it was copied");
+  }
   let total = 0;
   let count = 0;
   const counted = (bytes: Uint8Array): Uint8Array => {
@@ -738,7 +752,8 @@ function* creating(
     createdAt,
   };
   // Read whole before anything is made, so a copy that cannot be read leaves nothing.
-  const copy = input.copyOf === undefined ? undefined : readCopy(root, input.copyOf);
+  const copy =
+    input.copyOf === undefined ? undefined : readCopy(root, input.copyOf, input.sourceCreatedAt);
   const references =
     copy === undefined ? [] : yield* readGivenFiles(copy.folders, input.references ?? (() => []));
   if (copy !== undefined) fields.picture = copy.picture.picture;
@@ -777,6 +792,7 @@ function* creating(
       flushFolder(folder);
     }
     writeNewFile(temp, "CLAUDE.md", CLAUDE_MD);
+    input.checkSource?.();
     // From here to the end in one step: nothing comes between taking the name and the rename.
     claim =
       input.id === undefined
@@ -981,7 +997,7 @@ export function folderIdentity(
     const { folders } = botFolder(root, folder, whole);
     return guard(label(bot.id), () => ownBotJson(folders, bot)) ? "own" : "unverified";
   } catch (error) {
-    return error instanceof BotError && error.code === "unavailable" ? "unverified" : "missing";
+    return isUnavailable(error) ? "unverified" : "missing";
   }
 }
 
@@ -1167,6 +1183,35 @@ export function isBotFileWrite(root: string, id: string, name: string, write: st
   });
 }
 
+function checkSkillFile(parts: string[]) {
+  const plain = parts.every(
+    (part, index) =>
+      (SEGMENT.test(part) || (index === parts.length - 1 && isSampleEnv(part))) &&
+      !isDeviceName(part),
+  );
+  if (parts.length < 3 || parts[0] !== "skills" || !plain) {
+    throw new BotError("invalid", "not a file of a skill");
+  }
+}
+
+/** A retry can fill gaps in a skill, but must not combine two different skills. */
+export function skillFileFits(
+  root: string,
+  id: string,
+  parts: string[],
+  bytes: Uint8Array,
+  own: OwnFolder,
+): boolean {
+  return guard(label(id), () => {
+    checkSkillFile(parts);
+    const { folder } = openOwn(root, id, "read", own);
+    const folders = walk(folder, parts.slice(0, -1), false, own.seen);
+    if (!folders) return true;
+    const existing = readSteadyBytes(folders, parts.at(-1) as string, SKILL_MAX_BYTES);
+    return existing === undefined || Buffer.compare(existing, bytes) === 0;
+  });
+}
+
 /**
  * Adds a file under the bot's `skills/` folder, making the folders on the way. Every part is a
  * plain name, the last one an `.env` file's sample too. A file already there is left as it is: returns false then.
@@ -1180,14 +1225,7 @@ export function addSkillFile(
 ): boolean {
   return guard(label(id), () => {
     const { folder } = openOwn(root, id, "write", own);
-    const plain = parts.every(
-      (part, index) =>
-        (SEGMENT.test(part) || (index === parts.length - 1 && isSampleEnv(part))) &&
-        !isDeviceName(part),
-    );
-    if (parts.length < 3 || parts[0] !== "skills" || !plain) {
-      throw new BotError("invalid", "not a file of a skill");
-    }
+    checkSkillFile(parts);
     const folders = walk(folder, parts.slice(0, -1), true, own?.seen) as Folder[];
     if (entryAt(join(folders.at(-1)?.path ?? folder, parts.at(-1) as string)) !== undefined) {
       return false;
@@ -1302,9 +1340,10 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
     names.push(...agentSkillFiles(folder));
     const files: BotFileEntry[] = [];
     const add = (name: string, hash: string | null) => {
-      const entry = entryAt(join(folder, name));
+      // Match readPiece. A floating-point mtime can round up before truncation.
+      const entry = idAt(join(folder, name));
       if (entry !== undefined)
-        files.push({ name, size: entry.size, hash, changedAt: Math.trunc(entry.mtimeMs) });
+        files.push({ name, size: Number(entry.size), hash, changedAt: Number(entry.mtimeMs) });
     };
     for (const name of names) {
       try {
@@ -2042,15 +2081,21 @@ export function turnParts(
     const cut: string[] = [];
     for (const { heading, name, scope, file: path, read: readPart, share = left } of memory) {
       const max = Math.min(left, share);
-      const file = readPart(max);
+      // Look just past the limit to tell a continuation from the start of the next note,
+      // even when the last word fits exactly. Never hand on those extra bytes.
+      const file = readPart(max + 64);
       if (file === undefined) continue;
-      // Bytes that are not UTF-8 decode to more bytes than were read: cut back to `max`.
+      // Decoding invalid UTF-8 can also put the text over the limit.
       const over = Buffer.byteLength(file.text) > max;
       const whole = over
         ? new TextDecoder().decode(Buffer.from(file.text).subarray(0, max), { stream: true })
         : file.text;
-      left -= Buffer.byteLength(whole);
-      const text = whole.trim();
+      // Keep the space of an unfinished note reserved. Nothing later should jump the
+      // stopping line in Memory, including notes in a different file.
+      left -= over || file.cut ? max : Buffer.byteLength(whole);
+      const text = (
+        over || file.cut ? memoryPrefix(file.text, whole.length, file.cut) : whole
+      ).trim();
       if (text !== "") {
         shown.push({
           kind: "memory",
