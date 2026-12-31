@@ -17,6 +17,7 @@ import {
 } from "@clawtrate/core";
 import {
   ENGINE_PROTOCOL,
+  FAULT_UNKNOWN,
   MAX_TASK_FILE_BYTES,
   messageSettleIdOf,
   TOO_MUCH_WAITING,
@@ -1014,7 +1015,7 @@ describe("a file that goes again in a chat that is almost full", () => {
       endOf(
         held.session.apply({ type: "sendMessage", key, text: "Next", mode: "auto", attachmentIds }),
       );
-    return { ...made, ...held, kept, pressed };
+    return { ...made, ...held, running, kept, pressed };
   }
 
   /** The kinds of calls for files on the connection in use, each lost one marked. */
@@ -1479,6 +1480,210 @@ describe("a file that goes again in a chat that is almost full", () => {
     free();
     await back(me);
     expect(await pressed()).toBeNull();
+  });
+
+  /**
+   * A message with a file that waits behind the bot's work in a chat open on two devices, its answer
+   * still on the way to the first. `takeBack` takes it back to a draft on the second.
+   */
+  async function waitsUnanswered(
+    holds = (frame: Frame, sendId: string) => frame.t === "task.events" || frame.id === sendId,
+  ) {
+    const asks: ScriptStep = { type: "ask", id: "q", kind: "question", prompt: "Which bed?" };
+    const server = await engine([HELLO, [asks], [], []]);
+    const me = await peer(server.address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+    await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+    await send(me, key, "Work");
+    await until(me.client, (state) => state.transcripts[key]?.runs.length === 2);
+    const { session, id } = await withFile(me, key);
+    const phone = await peer(server.address);
+    await until(phone.client, (state) => state.connection.status === "connected");
+    await phone.apply({ type: "openSession", key });
+    await until(phone.client, (state) => state.transcripts[key]?.status === "ready");
+    const sendId = newSendId();
+    const went = () => me.sockets.at(-1)!.sent.some((frame) => frame.id === sendId);
+    me.hold.when = (frame) => went() && holds(frame, sendId);
+    const command = { type: "sendMessage", key, text: "Later", mode: "queue", sendId } as const;
+    const ended = endOf(session.apply({ ...command, attachmentIds: [id] }));
+    const there = () => phone.client.record(key)?.messages.find(({ text }) => text === "Later");
+    await expect.poll(() => there()?.files.length).toBe(1);
+    await expect.poll(() => me.hold.frames.length).toBeGreaterThan(0);
+    const { id: messageId, files } = there()!;
+    return {
+      ...{ server, me, phone, key, session, id, ended },
+      takeBack: () => phone.apply({ type: "takeBackMessage", key, messageId }),
+      /** Whether the draft on the second device still has its file. */
+      draftHasIt: async () => {
+        await answered(me);
+        const read = { taskId: key, fileId: files[0]!.id, offset: 0 };
+        return phone.client.read("task.file", read).then(
+          () => true,
+          () => false,
+        );
+      },
+    };
+  }
+  type Waits = Awaited<ReturnType<typeof waitsUnanswered>>;
+  const opened = async ({ me }: Waits) => {
+    me.hold.when = null;
+    me.client.retry();
+    await until(me.client, (state) => state.connection.status === "connected");
+  };
+  const answersNow = ({ me }: Waits) => {
+    me.hold.when = null;
+    for (const { deliver } of me.hold.frames.splice(0)) deliver();
+  };
+  const rowOf = ({ me, key }: Waits) => rows(me, key).find(({ text }) => text === "Later")!.id;
+
+  /** How the first device loses the message, and its file is taken back on the second meanwhile. */
+  const forms: Record<string, (waits: Waits) => Promise<void>> = {
+    "another computer is chosen": async (waits) => {
+      const { back: again } = await elsewhere(waits.me);
+      await waits.ended;
+      await waits.takeBack();
+      waits.me.hold.when = null;
+      await again();
+    },
+    "the engine is left": async ({ me, ended, takeBack }) => {
+      const { requested: url } = me.sockets.at(-1)!;
+      me.client.disconnect();
+      await ended;
+      await takeBack();
+      me.hold.when = null;
+      await me.client.connect({ url });
+      await until(me.client, (state) => state.connection.status === "connected");
+    },
+    "its ten minutes end in the background": async (waits) => {
+      waits.me.client.pause();
+      waits.me.clock.advance(SENDS_ITSELF_MS);
+      await waits.ended;
+      await waits.takeBack();
+      await opened(waits);
+    },
+    "the app is opened after ten minutes in which its timers stood still": async (waits) => {
+      waits.me.client.pause();
+      waits.me.clock.step(SENDS_ITSELF_MS);
+      await waits.takeBack();
+      await opened(waits);
+    },
+    "it is taken back here too, with no connection": async (waits) => {
+      const { me, key, session, ended, takeBack } = waits;
+      await drop(me);
+      await session.apply({ type: "cancelQueued", key, messageId: rowOf(waits) });
+      await ended;
+      await takeBack();
+      me.hold.when = null;
+      await back(me);
+    },
+    "it is taken back here too, and the engine says that it had come": async (waits) => {
+      const { me, key, session, takeBack } = waits;
+      await takeBack();
+      await session.apply({ type: "cancelQueued", key, messageId: rowOf(waits) });
+      await expect.poll(() => me.sockets.at(-1)!.sent.at(-1)?.kind).toBe("message.settle");
+    },
+    "the connection is lost": async ({ me, takeBack }) => {
+      await drop(me);
+      await takeBack();
+      me.hold.when = null;
+      await back(me);
+    },
+    "the engine starts again": async ({ me, phone, server, takeBack }) => {
+      await takeBack();
+      await server.close();
+      await until(me.client, (state) => state.connection.status === "reconnecting");
+      await until(phone.client, (state) => state.connection.status === "reconnecting");
+      const again = await engine([[]], { home: server.home });
+      for (const each of [me, phone]) {
+        each.routeTo(again);
+        each.hold.when = null;
+        await back(each);
+      }
+    },
+  };
+  it.each(Object.keys(forms))(
+    "#8761: a message that may have arrived, taken back on another device, keeps its file there when %s",
+    async (how) => {
+      const waits = await waitsUnanswered();
+      await forms[how]!(waits);
+      await waits.ended;
+      expect(await waits.draftHasIt()).toBe(true);
+    },
+  );
+
+  it("#8761: so it does when the answer came, and the engine is left before the chat shows it", async () => {
+    const waits = await waitsUnanswered(({ t }) => t !== "result" && t !== "answer");
+    await answered(waits.me);
+    await forms["the engine is left"]!(waits);
+    expect(unsureSend(await waits.ended)).toBe(true);
+    expect(await waits.draftHasIt()).toBe(true);
+  });
+
+  it("#8761: so it does when the engine fails after it took the message, and can't say so", async () => {
+    const { commit } = EngineRecord.prototype;
+    const spy = vi.spyOn(EngineRecord.prototype, "commit").mockImplementation(function (
+      this: EngineRecord,
+      command,
+    ) {
+      const done = commit.call(this, command);
+      if (command.kind === "message.send" && command.payload.text === "Later")
+        throw new Error("disk I/O error");
+      return done;
+    });
+    onTestFinished(() => spy.mockRestore());
+    const waits = await waitsUnanswered();
+    await waits.takeBack();
+    answersNow(waits);
+    expect((await waits.ended)?.message).toBe(FAULT_UNKNOWN);
+    expect(await waits.draftHasIt()).toBe(true);
+  });
+
+  it("#8761: so it does when the first device lets its copy go while the answer is on its way", async () => {
+    const waits = await waitsUnanswered();
+    const { me, session, id, takeBack } = waits;
+    await drop(me);
+    await session.apply({ type: "releaseAttachments", attachmentIds: [id] });
+    await takeBack();
+    me.hold.when = null;
+    await back(me);
+    await waits.ended;
+    expect(await waits.draftHasIt()).toBe(true);
+  });
+
+  it("#8761: if it didn't arrive after all, its file takes room for an hour", async () => {
+    let lost = true;
+    const { me, running, pressed } = await almostFull("chat", {
+      withhold: (frame) => lost && isSend(frame) && (frame.payload as Frame).text === "Next",
+    });
+    const ended = pressed();
+    await expect.poll(() => sends(me).at(-1)!.length).toBe(1);
+    me.client.pause();
+    me.clock.advance(SENDS_ITSELF_MS);
+    expect(unsureSend(await ended)).toBe(true);
+    lost = false;
+    me.client.retry();
+    await until(me.client, (state) => state.connection.status === "connected");
+    expect((await pressed())?.message).toBe(NO_ROOM);
+    running.clock.advance(61 * 60_000);
+    expect(await pressed()).toBeNull();
+  });
+
+  it("#8761: a draft's file that was sent before the engine was known is removed once it is", async () => {
+    const { me, key } = await idle();
+    const id = await putIn(me, key);
+    await me.client.call("file.keep", { taskId: key, fileIds: [id] });
+    const { session } = await withFile(me, key);
+    const { requested: url } = me.sockets.at(-1)!;
+    me.client.disconnect();
+    const file = { id, fileName: "x.txt", mimeType: "text/plain", sizeBytes: 2 };
+    const command = { type: "sendMessage", key, text: "Next", mode: "auto" } as const;
+    const ended = endOf(session.apply({ ...command, attachmentIds: [id], engineFiles: [file] }));
+    expect((await ended)?.message).toBe(NOT_CONNECTED);
+    await me.client.connect({ url });
+    await until(me.client, (state) => state.connection.status === "connected");
+    await session.apply({ type: "releaseAttachments", attachmentIds: [id] });
+    await expect.poll(() => calls(me)).toEqual(["file.drop"]);
   });
 
   it("#8761: when the connection ends while it waits, it comes back at once, and its first try goes on the next", async () => {

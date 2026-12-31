@@ -21,6 +21,7 @@ import {
   type RoutineFile,
   type SentPictureRead,
   unansweredSend,
+  unsureSend,
 } from "@clawtrate/core";
 import {
   ENGINE_CLOSING,
@@ -147,13 +148,23 @@ function watch(client: EngineClient, freeing: Freeing) {
   }
 }
 
+/** Whether the engine failed at a request, and can't tell whether it was done. */
+const isUnknown = (error: unknown) =>
+  error instanceof EngineRefusal && error.reason.endsWith(FAULT_UNKNOWN);
+
 /**
  * Whether the engine failed at a request, or was closing, rather than refused it: what was to go may
  * still be there. Asked again, any other refusal would be the same.
  */
 const isFault = (error: unknown) =>
-  error instanceof EngineRefusal &&
-  (error.reason === ENGINE_CLOSING || error.reason.endsWith(FAULT_UNKNOWN));
+  isUnknown(error) || (error instanceof EngineRefusal && error.reason === ENGINE_CLOSING);
+
+/**
+ * Whether the engine may have taken the message that ended with `error`. Its files may be that
+ * message's then, or a draft's on another device since: nothing here removes them.
+ */
+const mayHaveArrived = (error: unknown) =>
+  unsureSend(error) || error instanceof OutcomeUnknownError || isUnknown(error);
 
 /**
  * Frees it now, never on another engine, where it stays left. It fails when no answer comes. One
@@ -446,9 +457,13 @@ export async function sendWithFiles(
         ...(queue && !outgoing.now && { queue: true as const }),
         ...(past && { pastWeekLimit: true as const }),
       };
+      // The message may have them from here on: a file let go here meanwhile is no longer removed.
+      for (const id of own) held.delete(id);
       const { made } = await client.command("message.send", payload, outgoing);
       return made[0]!;
     } catch (error) {
+      // The engine removes them after an hour if nothing has taken them.
+      if (mayHaveArrived(error)) throw error;
       // Refused with every file there: they stay with the draft, for as long as its words do.
       if (engineFiles && error instanceof EngineRefusal && putAs.size === own.length) {
         const infoOf = new Map(ids.map((id, at) => [id, attachments[at]!]));
@@ -556,7 +571,7 @@ export const FILE_COMMANDS = {
       const kept = taken.get(id);
       if (put !== undefined) drop(client, gatewayId, [put]);
       // One taken back or refused stays with the engine it was on then.
-      else if (kept !== undefined) drop(client, kept.engineId, [id]);
+      else if (kept !== undefined) drop(client, kept.engineId ?? gatewayId, [id]);
       else if (engines.has(id)) drop(client, gatewayId, [id]);
       held.delete(id);
       taken.delete(id);
