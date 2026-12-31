@@ -1,25 +1,42 @@
 // Mount the same attachment group as the transcript. Its image source must be the
 // bounded transfer, and a late transfer must be released when its row has left.
-import { fromBase64, type BridgeCommand, type ChatPicture } from "@clawtrate/core";
+import {
+  fromBase64,
+  MAX_CHAT_FILE_BYTES,
+  type BridgeCommand,
+  type ChatPicture,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
-import { BotFiles } from "../src/components/BotFiles.tsx";
+import { SentFiles } from "../src/components/SentFiles.tsx";
+import { BotFile, BotFiles } from "../src/components/BotFiles.tsx";
 import { SHARE_WORDS, type ShareFile } from "../src/host/share.ts";
 import { createInlinePictures, DISPLAY_PIXELS } from "../src/inline-pictures.ts";
 import { DARK } from "../src/theme/tokens.ts";
-import { handedOverFiles } from "../src/transcript.ts";
+import { chatRows, handedOverFiles } from "../src/transcript.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
-import { said } from "./fixtures/run-model.ts";
+import { said, task, transcript } from "./fixtures/run-model.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
+const openURL = vi.hoisted(() => vi.fn(async (_url: string) => {}));
+const announced = vi.hoisted(() => [] as string[]);
+const screen = vi.hoisted(() => ({ fontScale: 1 }));
+const appChanges = vi.hoisted(() => new Set<(state: string) => void>());
 vi.mock("react-native", () => ({
   AccessibilityInfo: {
-    announceForAccessibility: () => {},
+    announceForAccessibility: (words: string) => announced.push(words),
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => false,
   },
+  AppState: {
+    addEventListener: (_event: string, changed: (state: string) => void) => {
+      appChanges.add(changed);
+      return { remove: () => appChanges.delete(changed) };
+    },
+  },
+  Linking: { openURL },
   Image: "Image",
   Text: "Text",
   View: "View",
@@ -27,7 +44,7 @@ vi.mock("react-native", () => ({
   Pressable: "Pressable",
   ScrollView: "ScrollView",
   StyleSheet: { absoluteFill: {} },
-  useWindowDimensions: () => ({ fontScale: 1 }),
+  useWindowDimensions: () => screen,
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaView: "SafeAreaView",
@@ -84,8 +101,10 @@ function phone(
   const listeners = new Set<() => void>();
   const picturePixels = vi.fn(async () => 16);
   const shareFile = vi.fn<ShareFile>(async () => "shared");
+  const photosOff = vi.fn(() => true);
   runtime.mockReturnValue({
     shareFile,
+    photosOff,
     previews: { picturePixels },
     inlinePictures: createInlinePictures(),
     client: {
@@ -104,6 +123,7 @@ function phone(
     connection,
     picturePixels,
     shareFile,
+    photosOff,
     identify: (id: string) =>
       act(async () => {
         connection.gatewayId = id;
@@ -154,11 +174,6 @@ it("F-535: the visible image-only message reads its id once, shows the failure, 
   expect(host("picture-viewer")).toBeDefined();
   expect(images().map((n) => n.props.source.uri)).toEqual([uri]);
   await act(async () => host("picture-viewer-close").props.onPress({ nativeEvent: {} }));
-  await act(async () => images()[0]!.props.onError());
-  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain("couldn't draw");
-  await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
-  expect(images()).toHaveLength(1);
-  expect(() => host("bot-picture")).toThrow();
 });
 
 it("#1936: Share in the picture viewer hands the share sheet the bytes drawn, named by their type, and says why it couldn't", async () => {
@@ -179,6 +194,61 @@ it("#1936: Share in the picture viewer hands the share sheet the bytes drawn, na
   app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.noSheet));
   await act(async () => share().props.onPress({ nativeEvent: {} }));
   expect(host("picture-viewer-share-error").props.children).toBe(SHARE_WORDS.noSheet);
+});
+
+it("#8489: with Photos refused, the picture viewer and a file's row open iPhone Settings", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  await app.show(true);
+  await act(async () =>
+    images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+  );
+  await act(async () => host("bot-picture").props.onPress({ nativeEvent: {} }));
+  app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.notSavedToPhotos));
+  await act(async () => host("picture-viewer-share").props.onPress({ nativeEvent: {} }));
+  expect(() => host("open-iphone-settings")).toThrow();
+  app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.photosOff));
+  await act(async () => host("picture-viewer-share").props.onPress({ nativeEvent: {} }));
+  await act(async () => host("open-iphone-settings").props.onPress({ nativeEvent: {} }));
+  await act(async () => host("picture-viewer-close").props.onPress({ nativeEvent: {} }));
+  await app.show(true, true, true, [
+    { artifactId, name: "leaf.png", mimeType: "image/png", sizeBytes: 4 } as never,
+  ]);
+  app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.photosOff));
+  await act(async () => host("bot-file-save").props.onPress({ nativeEvent: {} }));
+  await act(async () => host("open-iphone-settings").props.onPress({ nativeEvent: {} }));
+  expect(openURL.mock.calls).toEqual([["app-settings:"], ["app-settings:"]]);
+});
+
+it("#8716: back from iPhone Settings with Photos on, a picture and a file's row no longer say it is off", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  const settings = async (off: boolean) => {
+    app.photosOff.mockReturnValue(off);
+    await act(async () => host("open-iphone-settings").props.onPress({ nativeEvent: {} }));
+    await act(async () => {
+      for (const change of [...appChanges]) change("active");
+    });
+  };
+  const refused = async (button: string) => {
+    app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.photosOff));
+    await act(async () => host(button).props.onPress({ nativeEvent: {} }));
+    await settings(true);
+    expect(host("open-iphone-settings")).toBeDefined();
+    await settings(false);
+    expect(() => host("open-iphone-settings")).toThrow();
+  };
+  await app.show(true);
+  await act(async () =>
+    images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+  );
+  await act(async () => host("bot-picture").props.onPress({ nativeEvent: {} }));
+  await refused("picture-viewer-share");
+  expect(() => host("picture-viewer-share-error")).toThrow();
+  await act(async () => host("picture-viewer-close").props.onPress({ nativeEvent: {} }));
+  await app.show(true, true, true, [
+    { artifactId, name: "leaf.png", mimeType: "image/png", sizeBytes: 4 } as never,
+  ]);
+  await refused("bot-file-save");
+  expect(app.shareFile).toHaveBeenCalledTimes(2);
 });
 
 it("#5878: the picture viewer opens fitted in a view that zooms, under Share and Close; a double tap zooms in around the tap and back to fit, and it opens fitted again", async () => {
@@ -249,7 +319,7 @@ it("F-535: the inline image receives bytes only after the device checks their di
   expect(images()).toHaveLength(0);
   await act(async () => finish(0));
   expect(images()).toHaveLength(0);
-  expect(host("bot-picture-retry")).toBeDefined();
+  expect(host("bot-file-info")).toBeDefined();
 });
 
 it("F-535: a picture from an old connection or an unprotected route asks for no bytes", async () => {
@@ -318,6 +388,87 @@ it.each(["row leaves", "gateway changes"] as const)(
     expect(images()).toHaveLength(0);
   },
 );
+
+async function sentPdfs(ids: string[]) {
+  const attachments = ids.map((fileId) => ({
+    fileId,
+    fileName: "Map.pdf",
+    mimeType: "application/pdf",
+    sizeBytes: 4,
+  }));
+  const history = transcript(key, [said("user", "sent", "", { attachments, timestamp: 42 })]);
+  const rows = chatRows(task({ key, botId: "pip" }), history, "Pip", 100, {
+    connected: true,
+    closed: false,
+  });
+  const row = rows.find((each) => each.kind === "user")!;
+  const onOpen = vi.fn();
+  phone(vi.fn());
+  await act(async () => {
+    tree = create(
+      createElement(SentFiles, {
+        taskKey: key,
+        messageKey: row.messageKey,
+        files: row.files,
+        sentAt: row.sentAt,
+        onScreen: false,
+        renderDocument: (file, place) =>
+          createElement(BotFile, {
+            key: file.artifactId,
+            file,
+            place,
+            taskKey: key,
+            drawnOn: stamp,
+            canLoad: true,
+            onScreen: false,
+            fill: false,
+            onOpen,
+          }),
+      }),
+    );
+  });
+  return onOpen;
+}
+
+it("#8423: two sent documents of one name and size show and announce their places", async () => {
+  await sentPdfs([artifactId, "second"]);
+  const labels = (id: string) =>
+    tree!.root
+      .findAll((n) => typeof n.type === "string" && n.props.testID === id)
+      .map((node) => node.props.accessibilityLabel);
+  expect(labels("bot-file-info")).toEqual(["Map.pdf, 1 of 2, 4 B", "Map.pdf, 2 of 2, 4 B"]);
+  expect(labels("bot-file-save")).toEqual(["Save Map.pdf, 1 of 2", "Save Map.pdf, 2 of 2"]);
+  for (const place of ["1 of 2", "2 of 2"]) {
+    expect(
+      tree!.root.findAll(
+        (n) => (n.type as unknown) === "Text" && n.children.join("").includes(place),
+      ),
+    ).toHaveLength(1);
+  }
+});
+
+it.each([
+  [1.35, "row"],
+  [1.65, "column"],
+])("#8423: at %s times the text size a file's name and Save stand in a %s", async (scale, way) => {
+  screen.fontScale = scale;
+  onTestFinished(() => void (screen.fontScale = 1));
+  await sentPdfs([artifactId]);
+  expect(host("bot-file-row").props.style.flexDirection).toBe(way);
+});
+
+it("#8423: the reader gets the time of the message you sent the document with", async () => {
+  const onOpen = await sentPdfs([artifactId]);
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, sentAt: 42 }));
+});
+
+it("#8423: a document you sent opens beside chat by its stored id and offers Save", async () => {
+  const onOpen = await sentPdfs([artifactId]);
+  await act(async () => host("bot-file-info").props.onPress({ nativeEvent: {} }));
+  expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ artifactId, name: "Map.pdf" }));
+  expect(host("bot-file-save").props.accessibilityLabel).toBe("Save Map.pdf");
+});
 
 it("F-115: opening a file beside chat carries its send time to the reader", async () => {
   const onOpen = vi.fn();
@@ -474,12 +625,6 @@ it("#1667: a picture that failed stays failed when its row scrolls away and back
   expect(send).toHaveBeenCalledTimes(1);
   await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
   expect(send).toHaveBeenCalledTimes(2);
-  await act(async () => images()[0]!.props.onError());
-  await away();
-  expect(JSON.stringify(host("bot-picture-error").props.children)).toContain("couldn't draw");
-  expect(send).toHaveBeenCalledTimes(2);
-  await act(async () => host("bot-picture-retry").props.onPress({ nativeEvent: {} }));
-  expect(send).toHaveBeenCalledTimes(3);
   expect(images()).toHaveLength(1);
 });
 
@@ -490,7 +635,7 @@ it("#1667: a picture that fails to draw gives its share of the on-screen budget 
   expect(images()).toHaveLength(1);
   expect(host("bot-picture-show").props.accessibilityLabel).toBe("Show picture: Picture 2");
   await act(async () => images()[0]!.props.onError());
-  expect(host("bot-picture-error")).toBeDefined();
+  expect(host("bot-file-info")).toBeDefined();
   expect(() => host("bot-picture-show")).toThrow();
   expect(images()).toHaveLength(1);
 });
@@ -503,4 +648,173 @@ it("#1667: VoiceOver reads a picture by the description it was made from", async
   expect(host("bot-picture").props.accessibilityLabel).toBe(
     "Picture made from the description: Picture 1",
   );
+});
+
+it.each([
+  ["over the pixels it draws", content, DISPLAY_PIXELS + 1],
+  ["it can't measure", content, 0],
+  ["over 5 MB whose size came with its bytes", { status: "piece" }, 16],
+])(
+  "#8925: on iPhone, a bot's picture %s is a file that opens and saves, also after it scrolled away",
+  async (_, read, pixels) => {
+    const send = vi.fn(async (command: BridgeCommand) =>
+      command.type === "readChatPicture" ? read : { status: "failed", message: "Gone." },
+    );
+    const app = phone(send);
+    app.picturePixels.mockResolvedValue(pixels);
+    await app.show(true);
+    expect(() => host("bot-picture-error")).toThrow();
+    expect(host("bot-file-info").props).toMatchObject({
+      accessibilityRole: "button",
+      accessibilityLabel: "trail.png",
+    });
+    expect(host("bot-file-save")).toBeDefined();
+    await app.show(false);
+    expect(host("bot-file-info")).toBeDefined();
+    await act(async () => tree!.unmount());
+    tree = undefined;
+    await app.show(true);
+    expect(host("bot-file-info")).toBeDefined();
+    expect(send.mock.calls.filter(([each]) => each.type === "readChatPicture")).toHaveLength(1);
+    await act(async () => host("bot-file-save").props.onPress({ nativeEvent: {} }));
+    expect(send).toHaveBeenLastCalledWith({
+      type: "readChatFile",
+      key,
+      artifactId,
+      stamp: expectedStamp,
+    });
+  },
+);
+
+it("#8924: on iPhone, Save hands on a bot's file over 5 MB whole, and never one cut short", async () => {
+  const size = MAX_CHAT_FILE_BYTES + 3;
+  const whole = new Uint8Array(size).fill(7);
+  const send = vi.fn();
+  const app = phone(send);
+  let given = [whole.subarray(0, 1_000), whole.subarray(1_000)];
+  const handedFile = vi.fn(() => ({
+    name: "Tour.mp4",
+    size,
+    async *pieces() {
+      yield* given;
+    },
+  }));
+  runtime.mockReturnValue({ ...runtime(), engine: true, handedFile });
+  await app.show(true, true, false, [
+    { artifactId: "tour", name: "Tour.mp4", mimeType: "video/mp4", sizeBytes: size },
+  ]);
+  expect(host("bot-file-note").props.children).toBe(
+    "Too large to open here. Save it to open it in another app.",
+  );
+  expect(host("bot-file-info").props.disabled).toBe(true);
+  await act(async () => host("bot-file-save").props.onPress({ nativeEvent: {} }));
+  expect(handedFile).toHaveBeenCalledWith(expectedStamp, key, "tour");
+  expect(send).not.toHaveBeenCalled();
+  const [name, bytes] = app.shareFile.mock.calls[0]!;
+  expect(name).toBe("Tour.mp4");
+  expect(Buffer.compare(bytes, whole)).toBe(0);
+  given = [whole.subarray(0, 1_000)];
+  await act(async () => host("bot-file-save").props.onPress({ nativeEvent: {} }));
+  expect(app.shareFile).toHaveBeenCalledOnce();
+  expect(host("bot-file-note").props.children).toBe(
+    "Couldn't save it. The file's content could not be read.",
+  );
+  expect(host("bot-file-retry")).toBeDefined();
+});
+
+it("#8925: a picture that passes the pixel check and iOS then can't draw is its file row, also after it scrolled away", async () => {
+  const send = vi.fn().mockResolvedValue(content);
+  const app = phone(send);
+  await app.show(true);
+  await act(async () => images()[0]!.props.onError());
+  expect(() => host("bot-picture-error")).toThrow();
+  expect(host("bot-file-save")).toBeDefined();
+  await act(async () => tree!.unmount());
+  tree = undefined;
+  await app.show(true);
+  expect(host("bot-file-save")).toBeDefined();
+  expect(send.mock.calls.filter(([each]) => each.type === "readChatPicture")).toHaveLength(1);
+});
+
+/** Files over 5 MB on an engine: each read waits for `go`, then gives its bytes in one piece. */
+function large(size = MAX_CHAT_FILE_BYTES + 3) {
+  const send = vi.fn(async () => ({ status: "too-large", limit: MAX_CHAT_FILE_BYTES }));
+  const app = phone(send);
+  const go = Promise.withResolvers<void>();
+  const handedFile = vi.fn((_stamp: unknown, _task: string, name: string) => ({
+    name,
+    size,
+    async *pieces() {
+      await go.promise;
+      yield new Uint8Array(size);
+    },
+  }));
+  runtime.mockReturnValue({ ...runtime(), engine: true, handedFile });
+  const files = (sizeBytes: number | null, ...names: string[]) =>
+    names.map((name) => ({ artifactId: name, name, mimeType: "video/mp4", sizeBytes }));
+  const press = (id: string, at = 0) =>
+    act(async () =>
+      tree!.root
+        .findAll((n) => typeof n.type === "string" && n.props.testID === id)
+        [at]!.props.onPress({ nativeEvent: {} }),
+    );
+  // Only the names: printing a failed check of 32 MB runs out of memory.
+  const shared = () => app.shareFile.mock.calls.map(([name]) => name);
+  return { ...app, send, go, handedFile, files, press, shared };
+}
+
+it("#8924: one large Save runs at a time, and another says so before it reads anything", async () => {
+  const app = large();
+  await app.show(true, true, false, app.files(MAX_CHAT_FILE_BYTES + 3, "One.mp4", "Two.mp4"));
+  await app.press("bot-file-save");
+  await app.press("bot-file-save", 1);
+  expect(app.handedFile).toHaveBeenCalledOnce();
+  const notes = () =>
+    tree!.root
+      .findAll((n) => typeof n.type === "string" && n.props.testID === "bot-file-note")
+      .map((n) => n.props.children);
+  expect(notes()).toEqual([
+    "Reading…",
+    "Couldn't save it. Another large file is being saved. Try again once it is done.",
+  ]);
+  await act(async () => app.go.resolve());
+  await app.press("bot-file-retry");
+  expect(app.shared()).toEqual(["One.mp4", "Two.mp4"]);
+});
+
+it("#8924: a file the engine says is over the most it sends is never read", async () => {
+  const size = 32 * 1024 * 1024 + 1;
+  const app = large(size);
+  app.go.resolve();
+  await app.show(true, true, false, app.files(size, "Tour.mp4"));
+  await app.press("bot-file-save");
+  expect(app.shared()).toEqual([]);
+  expect(host("bot-file-note").props.children).toBe(
+    "Couldn't save it. Tour.mp4 is too large. Files can be up to 32 MB.",
+  );
+  expect(() => host("bot-file-retry")).toThrow();
+});
+
+it("#8924: a file of unknown size that is over 5 MB keeps Save when it can't be opened, and saves", async () => {
+  const app = large();
+  app.go.resolve();
+  await app.show(true, true, false, app.files(null, "Tour.mp4"));
+  await app.press("bot-file-info");
+  expect(host("bot-file-note").props.children).toBe(
+    "Too large to open here. Save it to open it in another app.",
+  );
+  await app.press("bot-file-save");
+  expect(app.shared()).toEqual(["Tour.mp4"]);
+});
+
+it("#8924: VoiceOver hears that a large file is read and shared, and never the limit it isn't held to", async () => {
+  const app = large();
+  app.go.resolve();
+  await app.show(true, true, false, app.files(MAX_CHAT_FILE_BYTES + 3, "Tour.mp4"));
+  announced.length = 0;
+  await app.press("bot-file-save");
+  expect(announced).toEqual(["Reading…", "Shared."]);
+  app.shareFile.mockResolvedValueOnce("dismissed");
+  await app.press("bot-file-save");
+  expect(announced).toEqual(["Reading…", "Shared.", "Reading…"]);
 });

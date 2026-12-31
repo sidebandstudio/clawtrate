@@ -32,6 +32,11 @@ export interface PathFacts {
   unsure?: true;
   /** Nothing the walk saw is wrong, but the native check gave no answer, so `unsure` for now. */
   unchecked?: true;
+  /**
+   * Which entry the walk reached, by its device and inode, exactly; with `unchecked`, the one still
+   * to be checked. Not there when none was reached, or for any other path that is `unsure`.
+   */
+  id?: string;
 }
 
 /**
@@ -47,6 +52,11 @@ type Verify = (
 ) => boolean | undefined;
 
 const NONE: PathFacts = { size: null, linked: false };
+
+/** What a walk reached that `verify` gave no answer for. */
+interface Unchecked {
+  readonly unchecked: BigIntStats | undefined;
+}
 
 /**
  * The entry at `path` itself, never what a link points at, its numbers exact; undefined when there
@@ -110,14 +120,24 @@ function walkPast(
  * unless a folder on the way changed. With `seen`, `folder` is looked at before the walk and
  * again first once it ends: when it is not that real folder, a link in its place included, or
  * cannot be looked at, the walk is `unsure` and nothing past it is looked at. A walk that `verify`
- * alone could not answer for is `unchecked`.
+ * alone could not answer for is `Unchecked`.
  */
+function walkTo(
+  folder: string,
+  parts: readonly string[],
+): BigIntStats | "linked" | "unsure" | undefined;
+function walkTo(
+  folder: string,
+  parts: readonly string[],
+  seen: SeenFolder | undefined,
+  verify: Verify | undefined,
+): BigIntStats | "linked" | "unsure" | Unchecked | undefined;
 function walkTo(
   folder: string,
   parts: readonly string[],
   seen?: SeenFolder,
   verify?: Verify,
-): BigIntStats | "linked" | "unsure" | "unchecked" | undefined {
+): BigIntStats | "linked" | "unsure" | Unchecked | undefined {
   if (seen !== undefined && !isSeen(folder, seen)) return "unsure";
   const folders: { path: string; entry: BigIntStats }[] = [];
   let reached: BigIntStats | "linked" | "unsure" | undefined;
@@ -146,8 +166,8 @@ function walkTo(
     if (now === undefined || now.dev !== entry.dev || now.ino !== entry.ino) return "unsure";
   }
   if (failed !== undefined) throw failed.error;
-  if (verified === undefined) return "unchecked";
-  return verified ? reached : "unsure";
+  if (reached === "unsure" || verified) return reached;
+  return verified === undefined ? { unchecked: reached } : "unsure";
 }
 
 /**
@@ -165,13 +185,19 @@ export function pathFacts(
   return factsOf(walkTo(folder, parts, seen, verify));
 }
 
-function factsOf(entry: ReturnType<typeof walkTo>): PathFacts {
+const idOf = (entry: SeenFolder): string => `${entry.dev}:${entry.ino}`;
+
+function factsOf(entry: BigIntStats | "linked" | "unsure" | Unchecked | undefined): PathFacts {
   if (entry === "linked") return { size: null, linked: true };
   if (entry === "unsure") return { size: null, linked: false, unsure: true };
-  if (entry === "unchecked") return { size: null, linked: false, unsure: true, unchecked: true };
   if (entry === undefined) return NONE;
+  if ("unchecked" in entry) {
+    const id = entry.unchecked && { id: idOf(entry.unchecked) };
+    return { size: null, linked: false, unsure: true, unchecked: true, ...id };
+  }
   // A hard link's size is the other file's, which a read refuses as it refuses the file.
-  return { size: entry.isFile() && entry.nlink === 1n ? Number(entry.size) : null, linked: false };
+  const size = entry.isFile() && entry.nlink === 1n ? Number(entry.size) : null;
+  return { size, linked: false, id: idOf(entry) };
 }
 
 /**
@@ -186,7 +212,7 @@ export function steadyPathFacts(
 ): PathFacts {
   const entry = walkTo(folder, parts, seen, verify);
   const facts = factsOf(entry);
-  if (facts.size === null || typeof entry !== "object") return facts;
+  if (facts.size === null || typeof entry !== "object" || "unchecked" in entry) return facts;
   let again: BigIntStats | undefined;
   try {
     again = entryAt(join(folder, ...parts));

@@ -6,14 +6,17 @@
 // The two panes share the system's one sheet (`system-sheet.ts`): a newer sheet takes the older's
 // place, and putting one away never closes the other's.
 
-import "./row-gestures.ts";
+import { swipeRow } from "./row-gestures.ts";
 import {
   AttachmentStore,
+  ENGINE_UNCONFIRMED,
   gatewayStamp,
   threadLinkMarkdown,
   type BridgeCommand,
+  type ConnectionState,
   type QuestionCard,
   type TaskContext,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import {
   createElement,
@@ -40,7 +43,7 @@ import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import { TaskTitleRow } from "../src/components/PriorityRow.tsx";
+import * as priority from "../src/components/PriorityRow.tsx";
 import { Name, Txt } from "../src/components/ui.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
@@ -49,6 +52,7 @@ import { createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Chat, NoChat } from "../src/screens/Chat.tsx";
+import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
 import { homeThreadList, openHomeThread } from "../src/lists.ts";
 import { loadReads, readsOn, readTask } from "../src/reads.ts";
@@ -81,6 +85,7 @@ vi.mock("react-native", async () => {
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
+    FlatList: (await import("./flat-list-native.ts")).FlatList,
     Pressable: "Pressable",
     Modal: "Modal",
     PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
@@ -224,6 +229,7 @@ async function phone(
     question?: boolean;
     empty?: boolean;
     opened?: Promise<void>;
+    undoSetting?: () => Promise<void>;
     readDelete?: () => { seen: number } | Promise<{ seen: number }>;
     /** Lets the archive that Delete makes first go, or refuses it. */
     archived?: () => Promise<void>;
@@ -306,6 +312,8 @@ async function phone(
     switch (command.type) {
       case "openSession":
         return options.opened;
+      case "undoSetting":
+        return options.undoSetting?.();
       case "readTaskDelete":
         return options.readDelete?.();
       case "deleteTask":
@@ -468,6 +476,33 @@ async function draw(
 const all = (drawn: Drawn, id: string) =>
   drawn.renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
 
+it("#8289: a list of 500 tasks draws a window and no rows again when another bot changes", async () => {
+  const { client } = await phone();
+  const tasks = Array.from({ length: 500 }, (_, i) =>
+    task({ botId: "otto", key: `errand-${i}`, title: `Errand ${i}` }),
+  );
+  client.store.update((state) => ({
+    ...state,
+    tasksByBot: { otto: tasks, main: [task({ botId: "main", key: HIDDEN })] },
+  }));
+  const titles = vi.spyOn(priority, "TaskTitleRow");
+  try {
+    const drawn = await draw(client);
+    expect(one(drawn, "bot-tasks-otto").props.data).toHaveLength(500);
+    expect(titles).toHaveBeenCalledTimes(12);
+    await swipeRow(drawn.renderer, "task-errand-0", 120);
+    titles.mockClear();
+    await act(async () => client.task("main", HIDDEN, (row) => ({ ...row, title: "Changed" })));
+    expect(titles).not.toHaveBeenCalled();
+    expect(all(drawn, "swipe-settle-errand-0")).toHaveLength(1);
+    await act(async () => client.task("otto", "errand-1", (row) => ({ ...row, title: "Changed" })));
+    expect(titles).toHaveBeenCalledTimes(1);
+    expect(one(drawn, "task-errand-1").props.accessibilityLabel).toBe("Changed");
+  } finally {
+    titles.mockRestore();
+  }
+});
+
 it("#6366: even with current history the chat waits for its open to succeed before reading", async () => {
   const opened = deferred<void>();
   const { client, sent } = await phone({ opened: opened.promise });
@@ -599,7 +634,7 @@ it("F-553: names and centers the empty chat pane in both appearances", async () 
 
 it("F-667: a task row gives its timestamp room and truncates the title at the end", async () => {
   const renderer = await mount(
-    createElement(TaskTitleRow, {
+    createElement(priority.TaskTitleRow, {
       name: createElement(Txt, { testID: "name" }, "A long task title"),
       time: createElement(Txt, { testID: "time" }, "2:13 PM"),
       gap: 8,
@@ -615,7 +650,7 @@ it("F-667: a task row gives its timestamp room and truncates the title at the en
 it("#5635: at the largest text size a task row keeps its whole title and puts the time under it", async () => {
   native.fontScale = 3.1;
   const renderer = await mount(
-    createElement(TaskTitleRow, {
+    createElement(priority.TaskTitleRow, {
       name: createElement(Name, { testID: "name", children: "Old check 5" }),
       time: createElement(Txt, { testID: "time" }, "8:57 AM"),
       gap: 8,
@@ -637,6 +672,196 @@ const one = (drawn: Drawn, id: string) => {
   return found[0]!;
 };
 const settle = (check: () => boolean) => act(() => until(check));
+
+describe("a setting the bot changed", () => {
+  type Change = NonNullable<TranscriptItem["settingChange"]>;
+  const change = { changeId: "c1", setting: "uses-mac", undone: false, replaced: false };
+  const words = "Otto may use Studio without asking.";
+  const more = "Open Clawtrate on Studio to finish.";
+  const undo = "setting-change-undo";
+  const setting = (
+    over: Partial<Change> = {},
+    text = `Otto may use this Mac without asking.\n${more}`,
+  ) => said("system", "setting", text, { settingChange: { ...change, ...over } });
+
+  async function chat() {
+    const answer = deferred<void>();
+    const { client, sent } = await phone({ undoSetting: () => answer.promise });
+    const connect = (fields: Partial<ConnectionState>) =>
+      client.store.update((now) => ({ ...now, connection: { ...now.connection, ...fields } }));
+    connect({ engine: true, canManage: true, computer: "Studio" });
+    const show = (...items: TranscriptItem[]) =>
+      client.transcript(KEY, (now) => ({ ...now, items: [HISTORY[0]!, ...items, HISTORY[1]!] }));
+    show(setting(), said("system", "old", "An older line."));
+    const drawn = await draw(client);
+    return {
+      drawn,
+      connect,
+      sent,
+      answer,
+      update: (...items: TranscriptItem[]) => act(async () => show(...items)),
+      press: () => one(drawn, undo).props.onPress({ nativeEvent: {} }),
+      line: () => one(drawn, "bot-line-words").props.children,
+    };
+  }
+
+  it("#8251: Undo names the setting and leaves both lines in place at large text, with older events plain", async () => {
+    native.fontScale = 3;
+    const { drawn, line, press, sent, answer, update } = await chat();
+    const { data, keyExtractor } = one(drawn, "transcript").props;
+    expect(data.map(keyExtractor)).toEqual([
+      "user:u1:0",
+      "event:setting",
+      "event:old",
+      "bot:b1:1:t0",
+    ]);
+    expect(one(drawn, "event-line").props.children).toBe("An older line.");
+    expect(line()).toBe(`${words}\n${more}`);
+    expect(one(drawn, "bot-line-words").props.numberOfLines).toBeUndefined();
+    expect(one(drawn, undo).props.accessibilityLabel).toBe(`Undo: ${words}`);
+    await act(async () => {
+      press();
+      press();
+    });
+    expect(sent("undoSetting")).toEqual([
+      { type: "undoSetting", changeId: "c1", stamp: { gatewayId: "gateway-a", target: 1 } },
+    ]);
+    expect(all(drawn, undo)).toHaveLength(0);
+    expect(line()).toBe(`${words}\n${more}`);
+    await update(setting({ undone: true }, "Otto asks again."));
+    await act(async () => answer.resolve());
+    expect(line()).toBe("Otto asks again.");
+    // #8954: VoiceOver hears it once the line says so.
+    expect(native.announced.filter((said) => said === "Undone")).toHaveLength(1);
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8954: VoiceOver hears Undone only once the line itself says so, not as the command ends", async () => {
+    const { press, answer, update } = await chat();
+    await act(async () => press());
+    await act(async () => answer.resolve());
+    expect(native.announced).not.toContain("Undone");
+    await update(setting({ undone: true }, "Otto asks again."));
+    expect(native.announced.filter((said) => said === "Undone")).toHaveLength(1);
+  });
+
+  it("#8251: the connection may undo a shared setting, but only the device's person may undo its own", async () => {
+    const { drawn, connect, update } = await chat();
+    expect(all(drawn, undo)).toHaveLength(1);
+    await update(setting({ yours: false }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ canManage: false }));
+    await update(setting());
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ ownersAlone: true, canManage: true }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ canManage: false }));
+    await update(setting({ yours: true }));
+    expect(all(drawn, undo)).toHaveLength(1);
+    await act(async () => connect({ status: "reconnecting" }));
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8251: a stale press cannot undo on a different computer even before the chat redraws", async () => {
+    const { drawn, connect, sent } = await chat();
+    const button = one(drawn, undo);
+    await act(async () => {
+      connect({ gatewayId: "another", target: 2 });
+      button.props.onPress({ nativeEvent: {} });
+    });
+    expect(sent("undoSetting")).toEqual([]);
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8251: a team manager can undo the bot's own skill removal but no other shared setting", async () => {
+    const { drawn, connect, update, press, sent } = await chat();
+    await act(async () => connect({ ownersAlone: true }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await update(setting({ setting: "own-skill" }, "Otto removed its skill Tide."));
+    await act(async () => press());
+    expect(sent("undoSetting")).toHaveLength(1);
+    await act(async () => connect({ canManage: false }));
+    await update(setting({ setting: "own-skill", changeId: "c2" }, "Otto removed its skill Wind."));
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8251: an unanswered Undo stays unconfirmed and can be tried again after reconnecting", async () => {
+    const { drawn, connect, press, answer, line, sent } = await chat();
+    await act(async () => press());
+    await act(async () => connect({ status: "reconnecting" }));
+    await act(async () =>
+      answer.reject(Object.assign(new Error("No answer."), { name: "OutcomeUnknownError" })),
+    );
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ status: "connected" }));
+    expect(line()).toBe(`${words}\n${more} ${ENGINE_UNCONFIRMED}`);
+    await act(async () => press());
+    expect(sent("undoSetting")).toHaveLength(2);
+  });
+
+  it("#8251: reopening the chat takes over a pending Undo and redacts its refusal", async () => {
+    const { drawn, press, answer, line } = await chat();
+    await act(async () => press());
+    await drawn.closeChat();
+    await act(async () => one(drawn, `task-${KEY}`).props.onPress({ nativeEvent: {} }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => answer.reject(new Error(SECRET)));
+    expect(line()).toBe(`${words}\n${more} Undo didn't go through: ${REDACTED}`);
+  });
+
+  it.each([
+    ["undo-unfinished", "Undo didn't go through: Open Studio.", 1],
+    ["undo-unknown", "Open Studio.", 1],
+    ["refused", "Undo didn't go through: Open Studio.", 0],
+  ])(
+    "#8251: a remounted setting line shows the answer and offers another press only when useful (%s)",
+    async (kind, reason, buttons) => {
+      const { drawn, press, answer, line, update, sent } = await chat();
+      await act(async () => press());
+      await update();
+      await update(setting());
+      expect(all(drawn, undo)).toHaveLength(0);
+      await act(async () => answer.reject(Object.assign(new Error("Open Studio."), { kind })));
+      expect(line()).toBe(`${words}\n${more} ${reason}`);
+      expect(all(drawn, undo)).toHaveLength(buttons);
+      if (buttons) {
+        await act(async () => press());
+        expect(sent("undoSetting")).toHaveLength(2);
+      }
+    },
+  );
+
+  it("#8251: a late refusal stays off a replaced change and another change in its place", async () => {
+    const { drawn, press, answer, update, line } = await chat();
+    await act(async () => press());
+    await update(setting({ replaced: true }));
+    await act(async () => answer.reject(new Error("No longer current.")));
+    expect(line()).toBe(`${words}\n${more}`);
+    expect(all(drawn, undo)).toHaveLength(0);
+    await update(setting());
+    expect(all(drawn, undo)).toHaveLength(1);
+    await update(setting({ changeId: "c2" }, "Otto may use this Mac."));
+    expect(line()).toBe("Otto may use Studio.");
+    expect(all(drawn, undo)).toHaveLength(1);
+  });
+
+  it.each([false, true])(
+    "#8251: undoing a newer change restores Undo despite a late refusal (chat closed: %s)",
+    async (closed) => {
+      const { drawn, press, answer, update, line } = await chat();
+      await act(async () => press());
+      if (closed) await drawn.closeChat();
+      await update(setting({ replaced: true }));
+      await update(setting());
+      if (closed)
+        await act(async () => one(drawn, `task-${KEY}`).props.onPress({ nativeEvent: {} }));
+      await act(async () => answer.reject(new Error("No longer current.")));
+      expect(line()).toBe(`${words}\n${more}`);
+      expect(all(drawn, undo)).toHaveLength(1);
+    },
+  );
+});
+
 /** Touch and hold: the system's context menu it opens. */
 const hold = async (node: ReactTestInstance) => {
   const menu = heldMenu(node);
@@ -1274,6 +1499,38 @@ describe("#2284: a task with history before its latest page", () => {
     },
   );
 
+  it("#5913: a second short page measured before the read ends asks once more, stopping without progress", async () => {
+    const page = Promise.withResolvers<void>();
+    const { client } = await phone({ earlier: page.promise });
+    const send = client.send;
+    let reads = 0;
+    client.send = async (command) => {
+      if (command.type !== "loadEarlier") return send(command);
+      reads++;
+      if (reads === 1) await page.promise;
+    };
+    try {
+      const drawn = await draw(client);
+      const view = () => one(drawn, "transcript");
+      await act(async () => {
+        view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 800 } } });
+        view().props.onContentSizeChange(390, 250);
+      });
+      await act(async () =>
+        client.transcript(KEY, (now) => ({ ...now, items: [...EARLIER, ...now.items] })),
+      );
+      await act(async () => view().props.onContentSizeChange(390, 500));
+      expect(reads).toBe(1);
+      await act(async () => page.resolve());
+      expect(reads).toBe(2);
+      await act(async () => view().props.onContentSizeChange(390, 510));
+      expect(reads).toBe(2);
+      expect(view().props.maintainScrollAtEnd).toBe(true);
+    } finally {
+      client.stop();
+    }
+  });
+
   it.each([
     "as the loading line goes",
     "a render before the loading line goes",
@@ -1535,6 +1792,36 @@ it("#4899: a refused setup ask says why above its button, in the engine's words"
     const drawn = await draw(client, { state: "unasked", ask: vi.fn(), refused });
     expect(one(drawn, "setup-ask-refused").children).toEqual([refused]);
     expect(one(drawn, "ask-to-set-up")).toBeDefined();
+  } finally {
+    client.stop();
+  }
+});
+
+it("#8954: a setup refused under Task info is said once the chat is in view again, and only once", async () => {
+  const { client } = await phone();
+  try {
+    const refused = "Otto has used its 1,000 tokens this week.";
+    const setup: ComponentProps<typeof Chat>["setupAsk"] = { state: "unasked", ask: vi.fn() };
+    const drawn = await draw(client, setup);
+    const details = async () => {
+      const more = one(drawn, "chat-more");
+      await act(async () =>
+        more.props.onChoose({ nativeEvent: { id: "details", offer: more.props.menu.offer } }),
+      );
+    };
+    const back = () => act(async () => drawn.renderer.root.findByType(TaskInfo).props.onClose());
+    const said = () => native.announced.filter((words) => words === refused).length;
+    await details();
+    await act(async () => {
+      setup.refused = refused;
+      client.store.update((now) => ({ ...now }));
+    });
+    expect(said()).toBe(0);
+    await back();
+    expect(said()).toBe(1);
+    await details();
+    await back();
+    expect(said()).toBe(1);
   } finally {
     client.stop();
   }
@@ -1829,6 +2116,39 @@ it.each(["drag", "Back"])(
       else await press(one(drawn, "quote-back"));
       await press(one(drawn, "quoted-passage"));
       expect(scroll.scrollToKey).toHaveBeenCalledTimes(2);
+    } finally {
+      client.stop();
+    }
+  },
+);
+
+it.each([false, true])(
+  "#5913: a quote above a short page waits for its passage (drag away: %s)",
+  async (drag) => {
+    const page = Promise.withResolvers<void>();
+    const { client, sent } = await phone({ earlier: page.promise });
+    try {
+      client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+      client.transcript(KEY, (now) => ({
+        ...now,
+        items: [
+          ...HISTORY,
+          said("user", "u2:2", "Which tent?", {
+            messageId: "u2",
+            quotes: [
+              { messageId: "b0", at: 0, text: "Tent", comment: "", cut: false, from: "Otto" },
+            ],
+          }),
+        ],
+      }));
+      const drawn = await draw(client);
+      await act(async () => one(drawn, "quoted-passage").props.onPress({ nativeEvent: {} }));
+      expect(sent("loadEarlier")).toHaveLength(1);
+      if (drag) await act(async () => one(drawn, "transcript").props.onScrollBeginDrag());
+      await act(async () => page.resolve());
+      expect(all(drawn, "turn-bot-quoted")).toHaveLength(drag ? 0 : 1);
+      expect(all(drawn, "quote-back")).toHaveLength(drag ? 0 : 1);
+      expect(sent("loadEarlier")).toHaveLength(1);
     } finally {
       client.stop();
     }

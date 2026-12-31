@@ -32,6 +32,18 @@ export const STEPS_NAME = "Name";
 export const STEPS_WHEN = "When to use it";
 export const STEPS_WHEN_PLACEHOLDER = "What these steps are for";
 export const KEEP_IN = "Keep it in";
+export const CLEAR_CHANGES = {
+  title: "Clear this file?",
+  text: "You’ll lose your changes to this file.",
+  action: "Clear file",
+  cancel: "Keep editing",
+};
+export const REPLACE_DRAFT = {
+  title: "Replace this draft?",
+  text: "The new file will replace your unsaved changes.",
+  action: "Replace",
+  cancel: "Keep editing",
+};
 export const clearFile = (name: string) => `Clear ${name}`;
 /** The two scopes a person keeps a reference in, by their Memory page's names. */
 export const scopeChoices = (bot: string) =>
@@ -47,13 +59,17 @@ export const giveButton = (use: ReferenceUse, bot: string) =>
     : use === "memory"
       ? `Remember for ${bot}`
       : `Save steps for ${bot}`;
-/** What is said once it is given; a file goes with the next message. */
-export const givenLine = (use: ReferenceUse, bot: string) =>
-  use === "file"
-    ? `Added to ${bot}'s files. ${bot} gets it with your next message.`
-    : use === "memory"
-      ? `Saved to ${bot}'s memory.`
-      : `Saved as one of ${bot}'s skills.`;
+/**
+ * What is said once it is given; a file goes with the next message. `personal`: a memory kept in
+ * About you.
+ */
+export function givenLine(use: ReferenceUse, bot: string, personal = false): string {
+  if (use === "file") return `Added to ${bot}'s files. ${bot} gets it with your next message.`;
+  if (use === "steps") return `Saved as one of ${bot}'s skills.`;
+  return personal
+    ? "Saved to About you for every bot that uses your profile."
+    : `Saved to ${bot}'s memory.`;
+}
 
 /** What each way can and can't do, said under it. */
 export const useLimit = (use: ReferenceUse, bot: string) =>
@@ -75,9 +91,9 @@ export const FILE_KIND = "File";
 export const MEMORY_KIND = "Remembered";
 export const STEPS_KIND = "Steps";
 
-/** Where a reference came from, in a row: "From trip.txt", "From text you pasted". */
+/** The origin says how the text was given, not who gave it. */
 export const originWords = (from: ReferenceOrigin) =>
-  from.kind === "file" ? `From ${from.name}` : "From text you pasted";
+  from.kind === "file" ? `From ${from.name}` : "From pasted text";
 /** On a file that came with an imported bot: it may not be the person's own. */
 export const CAME_WITH_IMPORT = "Came with an imported bot";
 /** Who has it: the bot, or every bot that uses the profile. */
@@ -102,11 +118,14 @@ export const CANCEL = "Cancel";
 export const removeTitle = (name: string) => `Remove ${name}?`;
 export const REMOVE_FILE = "Remove file";
 export const REMOVE_MEMORY = "Remove memory";
+export const STEPS_EDITED = "Save or cancel your change in Skills before removing these steps.";
 export const STEPS_NOT_REMOVED = "Those steps changed, so they weren't removed.";
-export const STEPS_UNCHECKED =
-  "Update Clawtrate on your bots' machine to check these steps before removing them.";
+export const stepsUnchecked = (computer = "your bots' machine") =>
+  `Update Clawtrate on ${computer} to check these steps before removing them.`;
 export const REMOVE_STEPS = "Remove steps";
 export const REMOVE_THIS_MEMORY = "Remove this memory?";
+export const REMOVE_FROM_PROFILE =
+  "Remove this from About you for every bot that uses your profile?";
 
 /** What removing a file does, and what it leaves: what was remembered from it is its own. */
 export function removeFileLine(bot: string, remembered: number): string {
@@ -119,8 +138,12 @@ export function removeFileLine(bot: string, remembered: number): string {
   return `${bot} stops getting this file. ${kept}`;
 }
 /** What removing a memory does, and that the file it came from stays. */
-export const removeMemoryLine = (bot: string, file: string | null) =>
-  `${bot} stops getting this.${file === null ? "" : ` ${file} stays in ${bot}'s files.`}`;
+export function removeMemoryLine(bot: string, file: string | null, personal: boolean) {
+  const line = personal
+    ? "This removes the memory for every bot that uses your profile."
+    : `${bot} stops getting this.`;
+  return file === null ? line : `${line} ${file} stays in ${bot}'s files.`;
+}
 /** What removing a file the bot no longer has does: it only leaves the list. */
 export const removeMissingLine = (bot: string) =>
   `This takes it off the list. Nothing in ${bot}'s files changes.`;
@@ -132,9 +155,14 @@ export const notRemovedLine = (name: string, bot: string, missing: boolean) =>
   `${name} changed, so it wasn't removed.${missing ? "" : ` It's still in ${bot}'s files.`}`;
 /** The same for a memory: something in its file changed, a link's address for one. */
 export const MEMORY_NOT_REMOVED = "Memory changed, so nothing was removed. Check it and try again.";
-/** A memory whose file was removed: said under it, so it isn't taken for the file. */
-export const fileGoneLine = (file: string) =>
-  `${file} was removed. This stays until you remove it.`;
+/**
+ * Picking a file for a memory needn't have added the file itself, so with `bot` it says only where
+ * the file isn't.
+ */
+export const fileGoneLine = (file: string, bot?: string) =>
+  bot === undefined
+    ? `${file} was removed. This stays until you remove it.`
+    : `${file} isn't in ${bot}'s files. The memory is still here.`;
 
 /** A read of a file that failed, and what the person can do. */
 export const fileGoneTitle = (file: string, bot: string) => `${file} isn't in ${bot}'s files now.`;

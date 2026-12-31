@@ -7,7 +7,13 @@ import { SESSION_LINE, type AppearanceStore } from "../store.ts";
 import { undoable, type DesignerSession } from "./session.ts";
 
 type ReplyUndo = { label: string; available: () => boolean; run: () => string | undefined };
-type Answer = { reply: string; failed?: boolean; undo?: ReplyUndo; saved?: boolean };
+type Answer = {
+  reply: string;
+  signIn?: string;
+  failed?: boolean;
+  undo?: ReplyUndo;
+  saved?: boolean;
+};
 
 function reversal(
   store: AppearanceStore,

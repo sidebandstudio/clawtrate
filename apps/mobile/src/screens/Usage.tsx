@@ -1,13 +1,17 @@
 import {
   dateIn,
   gatewayStamp,
+  listedBots,
   sameStamp,
+  type Bot,
   type ClawtrateState,
   type EngineAgent,
   type GatewayAccount,
   type ProviderLimit,
   type ProviderLimits,
+  type UsageGrouping,
   type UsagePeriod,
+  type UsageRange,
   type UsageReport,
   type WorkCounts,
 } from "@clawtrate/core";
@@ -18,7 +22,15 @@ import {
   progressViewStyle,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type Ref } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+  type Ref,
+} from "react";
 import { NameValueRow } from "../components/NameValueRow.tsx";
 import {
   AccessibilityInfo,
@@ -75,17 +87,39 @@ import {
 } from "../../../../packages/ui/src/usage/words.ts";
 import { engineMachine, machineName } from "../../../../packages/ui/src/format.ts";
 import { useInFront } from "../components/motion.ts";
-import { SettingsDivider, SettingsGroup, settingsRowStyle } from "../components/SettingsRows.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { WeeklyLimit } from "./Limits.tsx";
+import { limitNow, limitRow } from "../../../../packages/ui/src/usage/week-limit-words.ts";
+import {
+  SettingsDivider,
+  SettingsGroup,
+  SettingsRow,
+  settingsRowStyle,
+} from "../components/SettingsRows.tsx";
+import { Button, Txt, foldState } from "../components/ui.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { NOT_YET } from "../not-available.ts";
 import { noLimitsFor, toldPlans } from "../presentation/usage.ts";
-import { useRuntime } from "../runtime.ts";
+import { useRuntime, type Runtime } from "../runtime.ts";
+import { useUsageRefresh } from "../../../../packages/ui/src/usage/history-refresh.ts";
+import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import { isMembers } from "../../../../packages/ui/src/access.ts";
+import {
+  botNamer,
+  FIGURE_NAMES,
+  idleBotMissing,
+  MISSING_WORDS,
+  usageReport,
+  valueText,
+  type UsageFigureKind,
+} from "../../../../packages/ui/src/settings/usage-chart.ts";
+import { UsageTrend } from "./UsageTrend.tsx";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import {
   createUsageReader,
+  readHistory,
   safeUsageError,
+  usageBotKey,
   type UsageRead,
   type UsageResult,
 } from "../usage-read.ts";
@@ -305,7 +339,7 @@ function RecordedRuns({
       <Pressable
         testID="usage-runs-toggle"
         accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
+        {...foldState(open)}
         accessibilityLabel={
           open && online && total > 0 ? `${RUNS_HEADING}, ${runsTotal(total)}` : RUNS_HEADING
         }
@@ -503,7 +537,6 @@ function ReportNotice({
 }) {
   if (!result) return <Note>{name === null ? USAGE_LOADING : botUsageLoading(name)}</Note>;
   if (result.status === "unavailable") return <Note>{TOO_OLD}</Note>;
-  // The engine keeps no counts: its report is never read.
   if (result.status === "ready" || result.status === "not-yet") return null;
   const message =
     result.status === "busy"
@@ -628,9 +661,138 @@ function BotList({
   );
 }
 
+// The engine answers for every bot at once. Settings and its bot page share that one reading.
+export function useUsageHistory(
+  runtime: Runtime,
+  state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot">,
+  active: boolean,
+) {
+  const { connection, bots, tasksByBot } = state;
+  const { send, generation } = runtime;
+  const online = useInFront(
+    active &&
+      !!connection.engine &&
+      !runtime.sample &&
+      !isMembers(connection) &&
+      connection.status === "connected",
+  );
+  const [range, setRange] = useState<UsageRange>("30d");
+  const [figure, setFigure] = useState<UsageFigureKind>("total");
+  const [grouping, setGrouping] = useState<UsageGrouping>("account");
+  const zone = online ? deviceTimeZone() : "";
+  const stamp = gatewayStamp(connection);
+  const scope = online
+    ? JSON.stringify([
+        generation,
+        stamp,
+        connection.connectedAt,
+        zone,
+        bots.map(usageBotKey).sort(),
+      ])
+    : null;
+  const [answer, retry] = useKeyedRead(
+    scope && JSON.stringify([scope, range]),
+    async () => {
+      const history = await readHistory(send, stamp, range, zone);
+      return history && { history, at: Date.now(), scope };
+    },
+    send,
+  );
+  type Reading = Extract<typeof answer, { status: "ready" }>["value"];
+  const [last, setLast] = useState<Reading>(null);
+  const reading =
+    answer.status === "ready"
+      ? answer.value
+      : last?.scope === scope && (answer.status === "loading" || last.history.range === range)
+        ? last
+        : null;
+  useUsageRefresh(
+    online ? tasksByBot : null,
+    answer.status === "loading" ? null : (reading?.at ?? null),
+    retry,
+  );
+  if (reading !== last) setLast(reading);
+  if (!online || (answer.status === "ready" && !reading)) return null;
+  return {
+    range,
+    setRange,
+    figure,
+    setFigure,
+    grouping,
+    setGrouping,
+    zone,
+    reading,
+    status: answer.status,
+    retry,
+  };
+}
+
+function ByBot({
+  bots,
+  report,
+  history,
+  now,
+  open,
+}: {
+  bots: Bot[];
+  report: ReturnType<typeof usageReport> | null;
+  history: ReturnType<typeof useUsageHistory>;
+  now: number;
+  open: (id: string, name: string) => void;
+}) {
+  const { redact } = useRuntime();
+  const nameOf = botNamer(bots);
+  const rows = new Map<string, string | undefined>();
+  if (report && history?.reading) {
+    const { figure, reading } = history;
+    for (const line of report.bots) {
+      rows.set(line.key, line.none ? MISSING_WORDS[line.none] : valueText(figure, line.total));
+    }
+    const known = report.view.known.every(Boolean);
+    for (const bot of bots) {
+      if (bot.weekLimit === undefined || rows.has(bot.id)) continue;
+      const missing = idleBotMissing(bot, reading.history, known);
+      rows.set(bot.id, missing ? MISSING_WORDS[missing] : valueText(figure, 0));
+    }
+  } else {
+    for (const bot of bots) rows.set(bot.id, undefined);
+  }
+  if (!rows.size) return null;
+  return (
+    <SettingsGroup
+      title={report && history ? `By bot · ${FIGURE_NAMES[history.figure]}` : "By bot"}
+    >
+      {[...rows].map(([id, value], index) => {
+        const bot = bots.find((each) => each.id === id);
+        const name = redact(nameOf(id));
+        let detail;
+        if (bot?.weekLimit !== undefined) {
+          const limit = limitNow(bot, null, now);
+          const row = limitRow(name, limit, null);
+          detail = limit ? row.line : row.title;
+        } else if (bot && !report) detail = "Weekly limit unavailable";
+        return (
+          <View key={id}>
+            {index > 0 && <SettingsDivider />}
+            <SettingsRow
+              testID={`usage-bot-${id}`}
+              label={name}
+              {...(value && { value })}
+              {...(detail && { line: detail })}
+              wrapValue
+              onPress={() => open(id, name)}
+            />
+          </View>
+        );
+      })}
+    </SettingsGroup>
+  );
+}
+
 export type UsageSnapshot = { key: string; read: UsageRead | null };
 
 export function Usage({
+  history,
   state,
   now,
   botId,
@@ -640,9 +802,17 @@ export function Usage({
   onBot,
   preview,
 }: {
+  history: ReturnType<typeof useUsageHistory>;
   state: Pick<
     ClawtrateState,
-    "connection" | "discovery" | "bots" | "engineAgents" | "accounts" | "routines" | "usage"
+    | "connection"
+    | "discovery"
+    | "bots"
+    | "tasksByBot"
+    | "engineAgents"
+    | "accounts"
+    | "routines"
+    | "usage"
   >;
   now: number;
   botId: string | null;
@@ -772,18 +942,43 @@ export function Usage({
       pull,
     }));
   const nameOf = (id: string) => redact(state.bots.find((bot) => bot.id === id)?.name ?? id);
-  const name = botId === null ? null : (botName ?? botId);
+  const open = (id: string, name: string) => onBot(id, name, { key: reportKey, read: fresh });
+  const reading = mayRead ? history?.reading : null;
+  const [sawTrend, setSawTrend] = useState(false);
+  if (reading && !sawTrend) setSawTrend(true);
+  const figure = history?.figure;
+  const grouping = botId === null ? history?.grouping : "account";
+  const trend = useMemo(
+    () =>
+      reading && figure && grouping
+        ? usageReport(reading.history, {
+            figure,
+            grouping,
+            accounts: null,
+            bot: botId ?? undefined,
+          })
+        : null,
+    [reading, figure, grouping, botId],
+  );
+  const bots = engine && !differentGateway ? listedBots(state) : [];
+  const own = bots.find((bot) => bot.id === botId);
+  const name = botId === null ? null : own ? redact(own.name) : (botName ?? botId);
   return (
     <ScrollView
       key={botId === null ? "overview" : `bot:${botId}`}
       testID="usage-screen"
+      automaticallyAdjustKeyboardInsets
+      keyboardShouldPersistTaps="handled"
       style={{ flex: 1 }}
       alwaysBounceVertical
       contentContainerStyle={{ padding: S["space-4"], gap: S["space-3"] }}
       refreshControl={
         <RefreshControl
-          refreshing={attempt.pull && mayRead && !answered}
-          onRefresh={() => retry(true)}
+          refreshing={attempt.pull && mayRead && (!answered || history?.status === "loading")}
+          onRefresh={() => {
+            retry(true);
+            history?.retry();
+          }}
           tintColor={c["text-muted"]}
         />
       }
@@ -829,13 +1024,41 @@ export function Usage({
           ) : (
             !problem && <Note>{LIMITS_LOADING}</Note>
           )}
-          {connection.engine && !preview && (
-            <RecordedRuns state={state} machine={machineName(connection)} />
-          )}
         </>
       ) : (
         name !== null && <Heading>{name}</Heading>
       )}
+      {history && mayRead && (
+        <UsageTrend state={state} read={history} now={now} botId={botId} report={trend} />
+      )}
+      {engine && botId === null && (
+        <ByBot bots={bots} report={trend} history={history} now={now} open={open} />
+      )}
+      {connection.engine && !preview && botId === null && (
+        <RecordedRuns state={state} machine={machineName(connection)} />
+      )}
+      {mayRead && connection.engine && botId !== null && own && sawTrend && !history && (
+        <Note>Usage is no longer available.</Note>
+      )}
+      {engine &&
+        botId !== null &&
+        !differentGateway &&
+        !preview &&
+        (own ? (
+          <WeeklyLimit
+            key={JSON.stringify([target, gatewayId, own.id, own.createdAt, own.botSequence])}
+            bot={own}
+            connection={connection}
+            now={now}
+            online={mayRead}
+            refresh={attempt.id}
+            agent={
+              state.accounts.bindings.find((binding) => binding.botId === botId)?.provider ?? ""
+            }
+          />
+        ) : (
+          !history && <Note>This bot is no longer available.</Note>
+        ))}
       {!engine && (
         <View
           accessibilityRole="radiogroup"
@@ -875,11 +1098,7 @@ export function Usage({
               testID="usage-all-total"
               weight="medium"
             >{`Every bot: ${figureLine(report.figure)}.`}</Txt>
-            <BotList
-              report={report}
-              nameOf={nameOf}
-              open={(id) => onBot(id, nameOf(id), { key: reportKey, read: fresh })}
-            />
+            <BotList report={report} nameOf={nameOf} open={(id) => open(id, nameOf(id))} />
           </>
         ) : (
           <BotFigures report={report} />

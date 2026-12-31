@@ -56,7 +56,7 @@ import { FONTS, S, TOUCH } from "../theme/index.ts";
 import { FileNames } from "./FileNames.tsx";
 import { MailCard, MailLetter } from "./MailCard.tsx";
 import { RequestFrame } from "./QuestionCard.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Txt, useSpoken } from "./ui.tsx";
 
 const MONO = { size: S["text-sm"], style: { fontFamily: FONTS.mono } };
 
@@ -109,6 +109,7 @@ export function ApprovalCard({
 }) {
   const { client, send, redact, redactExcerpt } = useRuntime();
   const [error, setError] = useState<string | null>(null);
+  useSpoken(error);
   const [details, setDetails] = useState(false);
   const pending = useRef(false);
   const [busy, setBusy] = useState<ApprovalDecision | null>(null);

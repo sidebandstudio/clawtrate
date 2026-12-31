@@ -33,7 +33,7 @@ const leftBySend = ({ capability, mode }: ShellConnection["grants"][number]) =>
  * one. Sending is apart from these: Ask or a stale Ask, as recorded, on a connected, confirmed
  * account whose sign-in may send, and anything else is off. An account that isn't connected offers
  * nothing and says what its kept sign-in had (`held`). An account says when its removal waits
- * (`revokePending`) and, for each ability its sign-in doesn't hold, whether its permission was
+ * (`revokePending`), a bot's entry when its access is paused (`paused`) and, for each ability its sign-in doesn't hold, whether its permission was
  * removed or not granted. The same accounts keep their object.
  */
 export function connectionsOf(
@@ -70,6 +70,7 @@ export function connectionsOf(
           renew: allowedAs(true),
           ...(send && { send: send.stale === true ? ("stale" as const) : ("ask" as const) }),
           stored: grants.some((grant) => !leftBySend(grant)),
+          ...(row.heldBots?.includes(bot.id) && { paused: true as const }),
         },
       ];
     });
@@ -99,11 +100,14 @@ export function connectionsOf(
       ...(scopeLoss.length > 0 && { scopeLoss }),
     };
   });
+  // An older engine with a team can't say whether the owner is alone again.
+  const readsAsk = accounts.length === 0 && (shell.connectionReadsAsk ?? shell.you !== undefined);
   const held = state.connections;
   if (
     held?.reviewed === shell.sequence &&
+    (held.readsAsk === true) === readsAsk &&
     JSON.stringify(held.accounts) === JSON.stringify(accounts)
   )
     return held;
-  return { reviewed: shell.sequence, accounts };
+  return { reviewed: shell.sequence, accounts, ...(readsAsk && { readsAsk: true as const }) };
 }

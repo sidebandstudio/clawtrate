@@ -35,6 +35,6 @@
     - switch "Quartermaster of the Family Calendar and Errands" [checked] [disabled]
   - group "Your iPhone":
     - heading "Your iPhone" [level=4]
-    - text: Phone notifications Set on the iPhone, in Clawtrate's Settings.
+    - text: Phone notifications You control these notifications on your iPhone.
   - status: Notifications off on this Mac
 - status

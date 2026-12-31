@@ -8,6 +8,7 @@ import {
 } from "@clawtrate/core";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { taskRows, tasksForBotList, unreadSeenOnPhone } from "../lists.ts";
+import { tasksCurrent, tasksToCome } from "./access.ts";
 import type { RunState } from "./summary.ts";
 
 export type ConversationRow = {
@@ -30,7 +31,14 @@ export type ConversationRow = {
 export const TASKS_SHOWN = 3;
 
 /** Under a bot with more than `TASKS_SHOWN` tasks: "Show all N", or "Show fewer" once shown. */
-export type MoreRow = { key: string; bot: Bot; count: number; all: boolean };
+export type MoreRow = {
+  key: string;
+  bot: Bot;
+  count: number;
+  all: boolean;
+  /** There are more than `count`, still to come. */
+  loading: boolean;
+};
 
 export type ListRow = ConversationRow | MoreRow;
 
@@ -48,7 +56,7 @@ export function conversationRows(
   showAll: ReadonlySet<string> = new Set(),
   folded: ReadonlySet<string> = new Set(),
 ): ListRow[] {
-  const current = state.connection.status === "connected" && state.discovery.status === "ready";
+  const current = tasksCurrent(state);
   const unreadSeen = unreadSeenOnPhone(state, seen);
   const scope = updateNoticeScope(state);
   return bots.flatMap((bot) => {
@@ -85,7 +93,12 @@ export function conversationRows(
       { ...main!, fold: "open" },
       ...visibleTasks(tasks, selectedKey, all, TASKS_SHOWN),
       ...(tasks.length > TASKS_SHOWN
-        ? [{ key: `more:${bot.id}`, bot, count: tasks.length, all }]
+        ? [
+            {
+              ...{ key: `more:${bot.id}`, bot, count: tasks.length, all },
+              loading: tasksToCome(state),
+            },
+          ]
         : []),
     ];
   });

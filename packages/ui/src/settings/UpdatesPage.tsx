@@ -175,7 +175,9 @@ export function UpdatesPage({
   const state = useClawtrateState();
   const { connection } = state;
   const engineResult = useEngineResult(true);
-  const appFilled = filledUpdate(shownUpdateAction(reading.snapshot, reading.pending)) === "app";
+  const device = platform && DEVICES[platform];
+  const appAction = shownUpdateAction(reading.snapshot, reading.pending, device === "Windows");
+  const appFilled = filledUpdate(appAction) === "app";
   const { stage } = useWait(connection);
   // The version of the engine this window is connected to now, never one of an earlier session.
   const version =
@@ -195,7 +197,7 @@ export function UpdatesPage({
               waitingMessages={waitingMessages}
               onOpenSending={onOpenSending}
               version={info.version}
-              device={platform && DEVICES[platform]}
+              device={device}
               {...reading}
             />
           }

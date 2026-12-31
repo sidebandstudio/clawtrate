@@ -66,14 +66,6 @@ export const sentPictureLine = (status: keyof typeof SENT_PICTURE_LINES, on?: st
 /** The name a picture you sent is read out by. */
 export const sentPictureAlt = (file: SentAttachment) => `Your picture: ${file.fileName}`;
 
-const MIB = 1024 * 1024;
-
-/** A file's size as the desktop writes it: "2 KB", "1.5 MB". */
-export function fileSize(bytes: number): string {
-  if (bytes >= MIB) return `${(bytes / MIB).toFixed(1)} MB`;
-  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
-}
-
 /** Whether a file is drawn as a picture: one of the types drawn, not over 5 MB as recorded. */
 export const drawsAsPicture = (file: SentAttachment) =>
   isShownPictureType(file.mimeType) &&

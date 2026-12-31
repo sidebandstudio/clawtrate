@@ -27,7 +27,7 @@
             - listitem:
               - button "Disk space watch, routine run": Disk space watch
             - listitem:
-              - button "Show 13 more"
+              - button "Show 13 more, unread": Show 13 more
             - listitem:
               - button "Settled"
         - listitem:
@@ -160,6 +160,7 @@
   - status
 - dialog "Search":
   - combobox "Search"
+  - button "Unread"
   - paragraph: ↑↓ Move · ↵ Open · Esc Close
   - status
 - status

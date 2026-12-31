@@ -9,7 +9,7 @@ export const stopAskingWords = (bot: string) => ({
   title: stopAskingTitle(bot),
   line:
     `From its next run, ${bot} changes things and runs commands without asking you. ` +
-    `This run still asks. You can turn Ask before changes back on in ${bot}'s settings.`,
+    "This run still asks. Ask before changes can be turned back on.",
   /** On a device that may not change bots. */
   notHere: `Only someone who can change ${bot}'s settings can allow this.`,
   /** The settled card's line, beside its tag. */

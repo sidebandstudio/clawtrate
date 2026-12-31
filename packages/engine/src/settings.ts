@@ -79,6 +79,16 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
     if (t3Code !== undefined && command.from !== undefined && !command.from.owner)
       return { refused: T3_CODE_OWNER_ONLY };
     const now = state.settings();
+    const seen = command.payload.seenTurnLimitMinutes;
+    if (turnLimitMinutes !== undefined && seen !== undefined) {
+      if (!isTurnLimit(seen)) return { refused: TURN_LIMIT_REFUSED };
+      if (seen !== now.turnLimitMinutes && turnLimitMinutes !== now.turnLimitMinutes) {
+        const minutes = now.turnLimitMinutes;
+        return {
+          refused: `The reply limit changed to ${minutes} ${minutes === 1 ? "minute" : "minutes"}. Check the current limit and try again.`,
+        };
+      }
+    }
     const changed = {
       ...(turnLimitMinutes !== undefined &&
         now.turnLimitMinutes !== turnLimitMinutes && { turnLimitMinutes }),

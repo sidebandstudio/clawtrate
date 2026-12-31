@@ -5,8 +5,7 @@
 import type { Bot, MacLevel } from "@clawtrate/core";
 import { useState } from "react";
 import { Segments } from "../appearance/Segments.tsx";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { screenStamp, shownStamp } from "../stamp.ts";
+import { MAC_CHANGE_WORDS, useMacChange } from "./mac-change.ts";
 
 export const MAC_LEVEL_WORDS = {
   control: "View and control",
@@ -20,7 +19,7 @@ export const MAC_LEVEL_WORDS = {
     `Clawtrate needs this from macOS before ${bot} can see ${mac}’s screen. ${bot} stays on View only and can’t click or type.`,
   /** Once the choice of more took away the yes the bot had. */
   asksAgain: (mac: string) => `Asks again before it controls ${mac}.`,
-  failed: "Couldn’t change Mac access.",
+  failed: MAC_CHANGE_WORDS.failed,
 };
 const W = MAC_LEVEL_WORDS;
 
@@ -31,39 +30,31 @@ const LEVELS = [
 
 /**
  * A press on the choice: one write of the level pressed. `line` is what the row then says in place
- * of its own words: that it couldn't be changed, or that the bot asks again, until `clear`.
+ * of its own words: that it couldn't be changed or isn't certain (`useMacChange`), or that the bot
+ * asks again, until `clear`.
  */
 export function useMacLevel(bot: Bot, mac: string, announce: (text: string) => void) {
-  const bridge = useBridge();
-  const { connection } = useClawtrateState();
-  const [busy, setBusy] = useState(false);
-  const [said, setSaid] = useState<"failed" | "asks" | null>(null);
+  const { change, clear, line } = useMacChange([bot], mac, announce);
+  const [again, setAgain] = useState(false);
   const choose = (level: MacLevel) => {
     // Never `disabled` while it saves: that would drop the keyboard from the row.
-    if (busy || level === bot.macLevel) return;
+    if (level === bot.macLevel) return;
     const loses = level === "control" && bot.canUseMac === true;
-    setSaid(null);
-    setBusy(true);
-    screenStamp(bridge, shownStamp(connection))
-      .then((stamp) => bridge.invoke({ type: "setBotMacLevel", botId: bot.id, level, stamp }))
-      .then(
-        () => {
-          if (loses) setSaid("asks");
-          announce(loses ? `${W[level]}. ${W.asksAgain(mac)}` : W[level]);
-        },
-        () => {
-          setSaid("failed");
-          announce(W.failed);
-        },
-      )
-      .finally(() => setBusy(false));
+    setAgain(false);
+    change(bot, { macLevel: level }, { type: "setBotMacLevel", level }, () => {
+      setAgain(loses);
+      announce(loses ? `${W[level]}. ${W.asksAgain(mac)}` : W[level]);
+    });
   };
   // The yes given since makes the sentence untrue, wherever it was given.
-  const asks = said === "asks" && bot.canUseMac !== true && bot.macLevel === "control";
+  const asks = again && bot.canUseMac !== true && bot.macLevel === "control";
   return {
     choose,
-    clear: () => setSaid(null),
-    line: said === "failed" ? W.failed : asks ? W.asksAgain(mac) : null,
+    clear: () => {
+      clear();
+      setAgain(false);
+    },
+    line: line(bot.id) ?? (asks ? W.asksAgain(mac) : null),
   };
 }
 

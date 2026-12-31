@@ -28,6 +28,12 @@ describe("findIn", () => {
   it("ignores case and accents", () => {
     expect(findIn("Café notes", "CAFE")).toEqual([0, 4]);
   });
+
+  it("#8909: takes either kind of apostrophe, quote and hyphen", () => {
+    expect(findIn("Plan Ada’s day", "ada's")).toEqual([5, 10]);
+    expect(findIn("Ada's check-up", "check\u2011up")).toEqual([6, 14]);
+    expect(hasWords("Read “the plan” first", '"the plan"')).toBe(true);
+  });
 });
 
 describe("indexLinks", () => {

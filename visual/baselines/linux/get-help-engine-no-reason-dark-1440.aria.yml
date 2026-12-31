@@ -27,3 +27,4 @@
   - contentinfo:
     - button "Ask Otto to fix this"
     - button "Check again"
+    - button "Report a problem"

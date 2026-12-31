@@ -76,7 +76,8 @@ export function manualClock(): EngineClock & { advance(ms: number): void; step(m
  * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
  * scripted `codex`, the agents' environment and the engine's installs and sign-ins. A bot deleted
  * for good goes to `trash`, a test's own; without it, its folder is deleted. `update` stands in for
- * the engine's own update program. Calls are on, whatever `CALLS` says.
+ * the engine's own update program. Calls are on, whatever `CALLS` says. Its clock moves only by hand,
+ * so each piece of a growing reply goes as its agent gives it; with `paced`, as an app gets them.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
@@ -104,8 +105,11 @@ export async function engine(
     remoteTurns?: boolean;
     log?: (line: string) => void;
     workHome?: string;
+    /** The Mac it runs on: another one for a copy of its home is another Mac (packages/engine/src/copied.ts). */
+    serial?: string;
     /** The people of a shared engine are managed, whatever `PEOPLE` says. */
     people?: boolean;
+    paced?: true;
   } = {},
 ) {
   // A control socket's path has to be short: macOS's own temporary folder is long.
@@ -121,6 +125,7 @@ export async function engine(
     agents: options.agents ?? new Map([["codex", agent]]),
     env: options.env ?? OWN_HOME,
     calls: true,
+    ...(options.paced ? {} : { liveEveryMs: 0 }),
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
     clock,
@@ -136,6 +141,7 @@ export async function engine(
     ...(options.remoteTurns && { remoteTurns: true }),
     ...(options.log && { log: options.log }),
     ...(options.workHome === undefined ? {} : { workHome: options.workHome }),
+    ...(options.serial !== undefined && { serial: async () => options.serial }),
     ...(options.people === undefined ? {} : { people: options.people }),
   });
   onTestFinished(() => started.close());
@@ -162,6 +168,8 @@ export interface Peer {
    * the client, until its `deliver` is called.
    */
   hold: Hold;
+  /** The bytes each socket says came in (`EngineSocket.received`): what a test sets it to. */
+  arrived: { bytes: number };
   apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
 }
 
@@ -185,6 +193,7 @@ function apart(
   drop?: (frame: Record<string, unknown>) => boolean,
   hold?: Hold,
   reshape?: (frame: Record<string, unknown>) => void,
+  arrived = { bytes: 0 },
 ): EngineSocket {
   const handlers: Record<"onopen" | "onmessage" | "onclose" | "onerror", Handler> = {
     onopen: null,
@@ -216,6 +225,7 @@ function apart(
     },
     send: (data: string) => socket.send(data),
     close: (code?: number) => socket.close(code),
+    received: () => arrived.bytes,
   };
   for (const name of Object.keys(handlers) as (keyof typeof handlers)[]) {
     Object.defineProperty(shown, name, {
@@ -239,6 +249,7 @@ export async function peer(
     rewrite?: (frame: Record<string, unknown>) => void;
     drop?: (frame: Record<string, unknown>) => boolean;
     reconnect?: boolean;
+    cacheClosedTasks?: number;
     fileLimits?: SendLimits;
     showsFiles?: boolean;
     showsNeedsPlan?: boolean;
@@ -246,8 +257,11 @@ export async function peer(
     showsT3Code?: boolean;
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
     readsProgress?: boolean;
+    showsLimit?: boolean;
     showsServiceWaits?: boolean;
+    showsWidgets?: boolean;
     showsWorkspaces?: boolean;
+    showsPartList?: boolean;
     /** Its app has the people of a shared engine, whatever `PEOPLE` says. */
     people?: boolean;
     holdsQueued?: boolean;
@@ -267,19 +281,24 @@ export async function peer(
   let destination = address;
   const cut: Peer["cut"] = { after: null };
   const hold: Hold = { when: null, frames: [] };
+  const arrived = { bytes: 0 };
   const client = createEngineClient({
     ...(options.pair
       ? { pair: options.pair, onPaired() {} }
       : { credential: options.credential ?? SECRET }),
     clock,
     ...(options.reconnect === undefined ? {} : { reconnect: options.reconnect }),
+    ...(options.cacheClosedTasks && { cacheClosedTasks: options.cacheClosedTasks }),
     ...(options.fileLimits === undefined ? {} : { fileLimits: options.fileLimits }),
     ...(options.showsFiles === undefined ? {} : { showsFiles: options.showsFiles }),
     showsNeedsPlan: options.showsNeedsPlan ?? false,
     showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
+    ...(options.showsLimit && { showsLimit: true }),
+    showsWidgets: options.showsWidgets ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),
     ...(options.showsWorkspaces && { showsWorkspaces: true }),
+    ...(options.showsPartList && { showsPartList: true }),
     ...(options.people === undefined ? {} : { people: options.people }),
     ...(options.holdsQueued && { holdsQueued: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
@@ -300,7 +319,7 @@ export async function peer(
           socket.terminate();
         }
       }) as typeof socket.send;
-      return apart(socket, options.drop, hold, options.reshape);
+      return apart(socket, options.drop, hold, options.reshape, arrived);
     },
   });
   onTestFinished(() => client.stop());
@@ -316,6 +335,7 @@ export async function peer(
     },
     cut,
     hold,
+    arrived,
     apply: (command) => session.apply(command),
   };
 }

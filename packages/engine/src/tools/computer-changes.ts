@@ -1,15 +1,27 @@
 // What an add and a removal of a computer share (#3873): the owner's own card, and the app's work,
 // which goes on once it has begun, with a line in the task for how it ended.
 import { randomUUID } from "node:crypto";
-import { ENGINE_CARD } from "../chat/tables.ts";
+import { DECLINE, ENGINE_CARD } from "../chat/tables.ts";
 import { COMPUTER_ADD_WORDS } from "../computer-adds.ts";
 import { COMPUTER_REMOVE_WORDS } from "../computer-removals.ts";
-import { COMPUTER_NAME_WORDS } from "../computer-renames.ts";
 import type { ComputerOutcome } from "../computer-requests.ts";
-import { DECLINE } from "../turns/commands.ts";
-import { DECLINED, NOT_ANSWERED, STOPPED } from "./asking.ts";
-import { answerOf, COMPUTERS_WORDS, computersRefusal, whileAsked } from "./computers.ts";
-import { goesOn, refuse, runningTurn, type ToolContext } from "./tool.ts";
+import type { AskedFile } from "../wire/frames.ts";
+import {
+  unavailableComputerApp,
+  answerOf,
+  COMPUTERS_WORDS,
+  computersRefusal,
+  whileAsked,
+} from "./computers.ts";
+import {
+  DECLINED,
+  NOT_ANSWERED,
+  STOPPED,
+  goesOn,
+  refuse,
+  runningTurn,
+  type ToolContext,
+} from "./tool.ts";
 
 const ALLOW = "allow_once";
 /** Never Always allow: a yes is for this one computer. */
@@ -25,12 +37,13 @@ export function mayAskApp(context: ToolContext): readonly string[] {
 }
 
 /**
- * Puts the card up and returns once the owner allowed it; else refuses, with nothing done.
- * `address` stands beside its words, never in them (`AgentRequest.address`).
+ * Puts the card up and returns once the owner allowed it, before `until`; else refuses, with nothing
+ * done. `address` stands beside its words, never in them (`AgentRequest.address`).
  */
-export async function askOwner(
+export async function ownersYes(
   context: ToolContext,
-  card: { prompt: string; address?: string },
+  card: { prompt: string; address?: string; files?: readonly AskedFile[]; unanswered?: true },
+  until?: AbortSignal,
 ): Promise<void> {
   const { record } = context;
   const turnId = runningTurn(context);
@@ -48,6 +61,7 @@ export async function askOwner(
     turnId,
     request.requestId,
     () => context.commit("turn.request", request).events.length > 0,
+    until,
   );
   if (answer === undefined) {
     if (record.view((state) => state.request(turnId, request.requestId))?.status === "open")
@@ -56,6 +70,14 @@ export async function askOwner(
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return refuse(DECLINED);
   if (context.signal.aborted || !goesOn(context)) return refuse(STOPPED);
+}
+
+/** The same for a change the owner's app carries out. */
+export async function askOwner(
+  context: ToolContext,
+  card: { prompt: string; address?: string },
+): Promise<void> {
+  await ownersYes(context, card);
   // Someone else's words can have joined the turn while the card was up.
   mayAskApp(context);
 }
@@ -107,12 +129,7 @@ export async function askThere(
     return refuse(COMPUTERS_WORDS.ended);
   }
   line(ended(outcome));
-  if (outcome.kind === "no-app")
-    return refuse(
-      outcome.older
-        ? COMPUTER_NAME_WORDS.olderApp(outcome.mac)
-        : COMPUTER_NAME_WORDS.noApp(outcome.mac),
-    );
+  if (outcome.kind === "no-app") return refuse(unavailableComputerApp(outcome));
   if (outcome.kind === "answered" && "refused" in outcome.answer) {
     const { refused } = outcome.answer;
     if (refused === "not-found")

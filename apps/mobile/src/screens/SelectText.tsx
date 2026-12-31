@@ -8,11 +8,13 @@
 // else (#3224). The sheet keeps the selection and the comment while the chat stays (a Duo fold).
 
 import { taskLinkMarkdown, type Task } from "@clawtrate/core";
+import { wordsToCopy } from "../../../../packages/ui/src/words-to-copy.ts";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useRef, useState } from "react";
 import { MAX_QUOTE_CHARS } from "@clawtrate/core";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { passageAt, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
@@ -128,9 +130,8 @@ export function SelectText({
               <CloseIcon color={c.text} />
             </RoundButton>
           </ClockRow>
-          {/* The comment and buttons sit under the passage, at the sheet's top, where the
-              keyboard never covers them. */}
-          <ScrollView
+          <KeyboardAwareScrollView
+            bottomOffset={S["space-3"]}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
               paddingHorizontal: S["space-4"],
@@ -228,7 +229,7 @@ export function SelectText({
                 )}
               </View>
             </ClockRow>
-          </ScrollView>
+          </KeyboardAwareScrollView>
         </ScreenFrame>
       </Modal>
     );
@@ -376,7 +377,7 @@ export function SelectText({
               onPress={() => {
                 if (canUse?.() === false) return;
                 void copyAndSay(
-                  selectedText(result.text, selection),
+                  selectedText(result.text, selection, wordsToCopy),
                   result.failure === undefined ? W.copied : W.copiedShown,
                 );
               }}

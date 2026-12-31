@@ -772,6 +772,11 @@ describe("#4654: what has moved is found by its old words", () => {
     expect(found(true, "sound")).toEqual([["notifications", null]]);
   });
 
+  it("#7234: mute, snooze, do not disturb and off for a while find Notifications", () => {
+    for (const words of ["mute", "snooze", "do not disturb", "off for a while"])
+      expect(found(true, words)).toEqual([["notifications", null]]);
+  });
+
   it("#4658: spoken replies, their speed and their sample are found at their rows, only where Voice has them", () => {
     const at = (query: string, replies: boolean) =>
       settingEntries(true, { ...ALL_SHOWN, replies })
@@ -1019,6 +1024,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
       "accounts",
       "appearance",
       "gateway",
+      "general",
       "teams",
       "updates",
       "voice",

@@ -23,6 +23,7 @@ import {
   lateQuestionAsked,
   lateQuestionLine,
   questionKind,
+  trimTyped,
   type BridgeCommand,
   type ConnectionState,
   type GatewayStamp,
@@ -78,7 +79,7 @@ import { accessibilitySize, FONTS, S, TOUCH, useTheme } from "../theme/index.ts"
 import { Access } from "./Access.tsx";
 import { ArrowUpIcon, CheckIcon, CloseIcon } from "./icons.tsx";
 import { QuestionText } from "./Markdown.tsx";
-import { Button, RoundButton, Txt } from "./ui.tsx";
+import { Button, RoundButton, Txt, useSpoken } from "./ui.tsx";
 
 /** Option rows and the own-answer field at touch size (section 13, Phone). */
 const OPTION_ROW = 52;
@@ -118,7 +119,8 @@ export function QuestionCard({
 }) {
   const { redact, drafts, questions } = useRuntime();
   // Its answer so far is kept where the composer keeps the chat's draft: for the gateway shown.
-  const key = questionKey(drafts.place(props.connection, props.taskKey).key, card.id);
+  const place = drafts.place(props.connection, props.taskKey).key;
+  const key = questionKey(place, card.id);
   const settled = card.status !== "pending";
   const over = !settled && secretOver(card, run);
   // An expired or unconfirmed question may still become a late card with this draft.
@@ -141,7 +143,7 @@ export function QuestionCard({
       name={name}
       entryKey={key}
       stamp={opened}
-      source={{ kind: "live", card: shown, over }}
+      source={{ kind: "live", card: shown, over, place }}
     />
   );
 }
@@ -177,6 +179,7 @@ export function LateQuestionCard({
   ...props
 }: CardProps & { card: LateQuestion; sessionId: string | null }) {
   const { redact, drafts, questions } = useRuntime();
+  const large = accessibilitySize(useWindowDimensions().fontScale);
   const place = drafts.place(props.connection, props.taskKey).key;
   const key = questionKey(place, JSON.stringify([sessionId, card.id]));
   const name = redact(botName);
@@ -191,7 +194,7 @@ export function LateQuestionCard({
     const words = wordsShown(redact(question));
     return (
       <RequestFrame testID="late-question-folded" folded label={`${who} · ${words}`}>
-        <Txt numberOfLines={1} size={S["text-md"]} color="text-muted">
+        <Txt numberOfLines={large ? undefined : 1} size={S["text-md"]} color="text-muted">
           <Txt size={S["text-md"]} weight="medium">
             {who}
           </Txt>
@@ -412,7 +415,7 @@ function Pending({
   othersChat = false,
 }: {
   source:
-    | { kind: "live"; card: Question; over: boolean }
+    | { kind: "live"; card: Question; over: boolean; place: string }
     | { kind: "late"; card: LateQuestion; sessionId: string | null };
   items: QuestionItem[];
   name: string;
@@ -427,7 +430,7 @@ function Pending({
   onFieldFocus?: ((row: FieldRow | null) => void) | undefined;
   othersChat?: boolean;
 }) {
-  const { send, redact, questions } = useRuntime();
+  const { send, redact, questions, drafts: box, attached } = useRuntime();
   const { c } = useTheme();
   const stack = accessibilitySize(useWindowDimensions().fontScale);
   const live = source.kind === "live" ? source.card : null;
@@ -439,7 +442,28 @@ function Pending({
   const several = items.length > 1;
   const instant = answersAtOnce(items);
   const entry = useSyncExternalStore(questions.subscribe, () => questions.get(key));
-  const drafts = entry.choices;
+  // The helper's own chat types its answer in the composer. Both fields edit that one draft.
+  const place = source.kind === "live" && connection.engine ? source.place : null;
+  const typedHere = () => {
+    if (!place) return "";
+    const id = box.questionId(place);
+    if ((id && id !== live?.id) || box.chip(place) || box.taskKeys(place).length) return null;
+    return id ? box.get(place) : "";
+  };
+  const ownText = useSyncExternalStore(box.subscribe, typedHere);
+  const changed = (attempt: QuestionAttempt) => {
+    if (!place || attempt.kind !== "answer") return false;
+    const words = attempt.answers[items[0]!.id]?.[0];
+    return typeof words === "string" && words !== trimTyped(typedHere() ?? "");
+  };
+  const files = useSyncExternalStore(
+    place ? attached.subscribe : box.subscribe,
+    () => !!place && attached.get(place).length > 0,
+  );
+  const typeInChat = ownText === null || files;
+  const choicesFor = (text: string | null) =>
+    !onOwn && text ? { [items[0]!.id]: typedDraft(text) } : questions.get(key).choices;
+  const drafts = choicesFor(ownText);
   const defaulted = late?.state === "went-default";
   const readOnly =
     defaulted ||
@@ -501,6 +525,15 @@ function Pending({
     questions.update(key, (now) => ({ ...now, waiting: false, sending: true, refused: null }));
     void send(command).then(
       () => {
+        if (
+          place &&
+          live &&
+          box.questionId(place) === live.id &&
+          (attempt.kind === "answer"
+            ? attempt.answers[items[0]!.id]?.[0] === trimTyped(box.get(place))
+            : !onOwn)
+        )
+          box.set(place, "");
         questions.update(key, (now) => ({ ...now, sending: false, sent: live !== null }));
         if (attempt.kind === "answer" || (attempt.kind === "late" && attempt.choice !== "skip"))
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -520,7 +553,7 @@ function Pending({
    */
   const go = (attempt: QuestionAttempt) => {
     const now = questions.get(key);
-    if (!mounted.current || readOnly || submitting || now.sending) return;
+    if (!mounted.current || readOnly || submitting || now.sending || now.sent) return;
     questions.update(key, (was) => ({ ...was, attempt, refused: null, waiting: wait !== null }));
     pressed.current.add(key);
     if (wait === null) dispatch(attempt);
@@ -529,13 +562,18 @@ function Pending({
   // entry is that gateway's, and has no press of this one. A card that only reads sends nothing,
   // and the press no longer waits.
   useEffect(() => {
-    if (entry.waiting && readOnly) questions.update(key, (was) => ({ ...was, waiting: false }));
-    else if (entry.waiting && entry.attempt && wait === null && !submitting)
-      dispatch(entry.attempt);
+    const now = questions.get(key);
+    if (now.attempt && !now.sending && changed(now.attempt)) {
+      questions.update(key, (was) => ({ ...was, attempt: null, refused: null, waiting: false }));
+      return;
+    }
+    if (!now.waiting) return;
+    if (readOnly) questions.update(key, (was) => ({ ...was, waiting: false }));
+    else if (now.attempt && wait === null && !submitting) dispatch(now.attempt);
   });
 
-  const answer = () => {
-    const choices = questions.get(key).choices;
+  const answer = (picked?: typeof drafts) => {
+    const choices = picked ?? choicesFor(typedHere());
     if (!readyToSend(items, choices)) return;
     const answers = answersOf(items, choices);
     if (late) {
@@ -553,7 +591,7 @@ function Pending({
   const dismiss = () => go(late ? { kind: "late", choice: "skip" } : { kind: "dismiss" });
   const choose = (item: QuestionItem, index: number) => {
     const now = questions.get(key);
-    if (!mounted.current || readOnly || submitting || now.sending) return;
+    if (!mounted.current || readOnly || submitting || now.sending || now.sent) return;
     const choices = {
       ...now.choices,
       [item.id]: chooseOption(item, draftOf(now.choices, item.id), index),
@@ -567,14 +605,25 @@ function Pending({
       refused: null,
       waiting: false,
     }));
-    if (instant) answer();
+    if (instant) answer(choices);
   };
   const type = (item: QuestionItem, own: string) => {
     const now = questions.get(key);
-    if (submitting || now.sending) return;
+    if (!mounted.current || readOnly || submitting || now.sending || typeInChat) return;
+    if (place && live) {
+      const id = box.questionId(place);
+      if (id && id !== live.id) return;
+      const aside = [box.aside(place), id ? "" : box.get(place)].filter(Boolean).join("\n");
+      box.set(place, own, undefined, undefined, {
+        answer: live.id,
+        aside,
+        ...(item.secret && { secret: true }),
+      });
+    }
     questions.update(key, (was) => ({
       ...was,
-      choices: { ...was.choices, [item.id]: typedDraft(own) },
+      choices: place ? {} : { ...was.choices, [item.id]: typedDraft(own) },
+      keepOwn: !place && !!connection.engine && !!live && !items.some((each) => each.secret),
       attempt: null,
       refused: null,
       waiting: false,
@@ -584,6 +633,7 @@ function Pending({
   // the card's by `redactCard`, a refusal by `refusalWords`.
   const failure =
     entry.attempt && !busy && !entry.waiting ? (entry.refused ?? live?.error ?? null) : null;
+  useSpoken(failure !== null && (late ? failure : `${W.couldNotSend} ${failure}`));
 
   return (
     <RequestFrame testID={late ? "late-question-card" : "question-card"}>
@@ -659,7 +709,8 @@ function Pending({
                 const chosen = draft.picked.includes(index);
                 return (
                   <Pressable
-                    key={option.index}
+                    // Drawn anew: iOS keeps the width of the words from the large sizes.
+                    key={`${option.index} ${stack}`}
                     testID={`question-option-${letter}`}
                     accessibilityRole="button"
                     accessibilityLabel={optionSpoken(letter, option)}
@@ -710,7 +761,12 @@ function Pending({
                 onPress={onOwn}
               />
             )}
-            {item.allowsOther && !readOnly && !onOwn && (
+            {item.allowsOther && !readOnly && !onOwn && typeInChat && (
+              <Txt color="text-muted" size={S["text-sm"]}>
+                Open {name}'s chat to type your own answer.
+              </Txt>
+            )}
+            {item.allowsOther && !readOnly && !onOwn && !typeInChat && (
               <View
                 testID="question-own-row"
                 ref={(row) => {
@@ -828,7 +884,7 @@ function Pending({
               label={CONVERSATION_WORDS.tryAgain}
               onPress={() => {
                 const attempt = questions.get(key).attempt;
-                if (attempt) go(attempt);
+                if (attempt && !changed(attempt)) go(attempt);
               }}
               testID="question-try-again"
             />
@@ -843,7 +899,7 @@ function Pending({
             large
             disabled={!readyToSend(items, drafts)}
             busy={busy}
-            onPress={answer}
+            onPress={() => answer()}
             testID="question-send"
           />
           {!late && (

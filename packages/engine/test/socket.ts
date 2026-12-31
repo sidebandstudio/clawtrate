@@ -10,6 +10,7 @@ import {
   type EngineServerOptions,
   type ServerClock,
 } from "../src/index.ts";
+import { TURN_LIMIT_CHECK_MS } from "../src/turns/runner.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { listenOn } from "./ports.ts";
 
@@ -28,9 +29,11 @@ export function keepFolderHelper(): void {
   if (process.platform !== "win32") return;
   let close: (() => Promise<void>) | undefined;
   beforeAll(async () => {
-    const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
-    close = await prepareFolderReads();
-  });
+    const { afterFolderRequests, prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+    close = prepareFolderReads();
+    await afterFolderRequests(() => undefined);
+    // PowerShell may take 30 seconds to start, and a hook has 10 of its own.
+  }, 40_000);
   afterAll(() => close?.());
 }
 
@@ -207,7 +210,12 @@ export async function heldAfter<T extends { port: number }>(closed: () => Promis
 }
 
 /** A clock that moves only when the test says; `jump` moves it without running its timers. */
-export function manualClock(): ServerClock & { advance(ms: number): void; jump(ms: number): void } {
+export function manualClock(): ServerClock & {
+  advance(ms: number): void;
+  /** As a computer awake moves on: its checks run on the way, where `advance` leaps as after a sleep. */
+  work(ms: number): void;
+  jump(ms: number): void;
+} {
   let time = 0;
   const timers = new Set<{ at: number; fn: () => void }>();
   return {
@@ -227,6 +235,10 @@ export function manualClock(): ServerClock & { advance(ms: number): void; jump(m
         timers.delete(timer);
         timer.fn();
       }
+    },
+    work(ms) {
+      for (let left = ms; left > 0; left -= TURN_LIMIT_CHECK_MS)
+        this.advance(Math.min(left, TURN_LIMIT_CHECK_MS));
     },
   };
 }

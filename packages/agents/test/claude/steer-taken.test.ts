@@ -122,6 +122,29 @@ it("#6228: a message sent into a turn is open until Claude Code starts it", asyn
   expect(e.ended()).toEqual(["finished"]);
 });
 
+it("#7816: says a message was taken as Claude Code starts it, before what it says next", async () => {
+  const e = await running();
+  const order: string[] = [];
+  e.session.subscribe((event) => {
+    if (event.type === "message" && !event.streaming) order.push(event.text);
+  });
+  const says = (text: string) =>
+    e.says({
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: { id: `msg_${text}`, role: "assistant", content: [{ type: "text", text }] },
+    });
+  void e.session.steerTurn({ text: "Second", taken: () => order.push("taken") });
+  await settled();
+  says("Before");
+  e.lifecycle("started", e.got.at(-1)!);
+  says("After");
+  await settled();
+  expect(order).toEqual(["Before", "taken", "After"]);
+  e.result(e.got);
+  await settled();
+});
+
 it("#6228: a message that comes as the turn ends is taken in one more round of it", async () => {
   const e = await running();
   const { at, uuid } = await e.steer("Second");

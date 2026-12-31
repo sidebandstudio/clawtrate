@@ -38,10 +38,14 @@ const { capture, runtime, dimensions } = vi.hoisted(() => ({
   dimensions: { width: 402, height: 874, scale: 3, fontScale: 1 },
 }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native", () => ({
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => false,
+    announceForAccessibilityWithOptions: () => {},
   },
   View: "View",
   Text: "Text",
@@ -52,6 +56,8 @@ vi.mock("react-native", () => ({
   ScrollView: "ScrollView",
   useWindowDimensions: () => dimensions,
 }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("react-native-svg", () => ({ default: "Svg", SvgAst: "SvgAst", parse: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
 vi.mock("../src/components/SwipeBack.tsx", () => ({

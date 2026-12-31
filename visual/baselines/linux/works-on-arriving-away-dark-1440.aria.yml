@@ -152,7 +152,7 @@
       - button "Knowledge"
     - region "Permissions":
       - heading "Permissions" [level=3]
-      - text: Ask before changes Otto can change or delete files and run commands without checking with you.
+      - text: Ask before changes Otto can change or delete files and run commands without checking with you. A change here applies from the next run. To end a run, open its chat and press Stop.
       - switch "Ask before changes"
       - button "Rules None"
     - region "Where it works":
@@ -169,7 +169,7 @@
           - list:
             - listitem:
               - radio "Codex"
-        - alert: Spare laptop can't be reached. Finish moving Otto when it's back. If it's gone for good, remove it in Settings › Computers, then choose a subscription for Otto.
+        - alert: Spare laptop can't be reached. Finish moving Otto when it's back. If it's gone for good, remove it, then choose a subscription for Otto.
       - 'button "Model: Codex picks"': Codex picks
     - region "Routines":
       - button "Routines"

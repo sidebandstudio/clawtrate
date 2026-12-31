@@ -3,6 +3,12 @@
 // owner's secret with it, once over its parent port, with a port of the main process's for the rest:
 // it says there where it listens, and closes when told to stop there or when that port closes.
 import { join } from "node:path";
+import {
+  readWorkInvitation,
+  type LocalWorkRequest,
+  type LocalWorkResult,
+  type WorkJoinResult,
+} from "@clawtrate/core";
 import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
@@ -48,6 +54,8 @@ export interface EngineReady {
   type: "ready";
   port: number;
   engineId: string;
+  /** For an engine that was copied from another Mac: the id of the first one. */
+  copiedFrom?: string;
 }
 
 /**
@@ -63,23 +71,25 @@ export interface EnginePortTaken {
 /**
  * Sent back when the engine holds its record closed and does not start: it changed the record for
  * this version and failed to start after it three times in a row (`failing`), or could not keep a
- * copy of it first (`no-copy`), or the disk was full while it changed the record or put it back
+ * copy of it first (`no-copy`), or can't read or change a file it needs to go on (`blocked`), or the disk was full while it changed the record or put it back
  * (`no-space`). Its code alone, never the engine's words. The process then waits
  * for the main process's stop, as for a taken port; the next start tries again.
  */
 export interface EngineHeld {
   type: "failed";
   code: "HELD";
-  why: "failing" | "no-copy" | "no-space";
+  why: "failing" | "no-copy" | "blocked" | "no-space";
   /** Its starts that failed in a row (`failing`). */
   failures?: number;
-  /** The last failure's reason (`failing`), or why the copy could not be made (`no-copy`). */
+  /** The last failure's reason (`failing`), why the copy could not be made (`no-copy`), or what blocks it. */
   reason?: string;
   /** For a copy the disk had no room for: the bytes it needed, and the bytes free. */
   needed?: number;
   free?: number;
   /** The record couldn't be put back, as its copy is gone (`failing`): it is as this version changed it. */
   copyGone?: true;
+  /** What blocks it is that another program has the record itself: no update need be under way. */
+  record?: true;
 }
 
 /**
@@ -96,9 +106,10 @@ export interface KeepAwake {
   on: boolean;
 }
 
-/** Sent back once no run starts any more, after a `PauseRuns` that is on. */
+/** Sent back once no run starts any more, after a `PauseRuns` that is on, with that one's id. */
 export interface RunsPaused {
   type: "runs-paused";
+  id: number;
 }
 
 /** The main process's port, given with the start. */
@@ -113,6 +124,8 @@ export interface MainPort {
       | EngineFileNotRemoved
       | ComputerRequest
       | KeepAwake
+      | WorkJoined
+      | LocalWorkReply
       | RunsPaused,
   ): void;
   start(): void;
@@ -126,6 +139,26 @@ export interface ParentPort {
   ): unknown;
 }
 
+export interface LocalWork {
+  type: "local-work";
+  id: number;
+  request: LocalWorkRequest;
+}
+export interface LocalWorkReply {
+  type: "local-work-result";
+  id: number;
+  result: LocalWorkResult;
+}
+
+export interface JoinWork {
+  type: "join-work";
+  text: string;
+}
+export interface WorkJoined {
+  type: "work-joined";
+  result: WorkJoinResult;
+}
+
 /** Sent on the main process's port to close the engine. */
 export interface EngineStop {
   type: "stop";
@@ -134,7 +167,10 @@ export interface EngineStop {
 /** Sent there for the update about to end the engine: it starts no run while `on` (`pauseRuns`). */
 export interface PauseRuns {
   type: "pause-runs";
+  id: number;
   on: boolean;
+  startsOnly?: true;
+  holdsAnswers?: true;
 }
 
 /** The agents a start names; a start that names none, or something else, gets the scripted one. */
@@ -176,6 +212,7 @@ export type FromThisComputer = Pick<
   | "trash"
   | "pushUrl"
   | "workHome"
+  | "serial"
   | "clock"
 >;
 
@@ -198,13 +235,14 @@ export function fromThisComputer(
   platform: NodeJS.Platform = process.platform,
 ): FromThisComputer {
   if (!reachesHome) return { computer: real.thisComputer() };
-  const { importFrom, computer, trash, chat, pushUrl } = real.realEngineOptions(env);
+  const { importFrom, computer, trash, chat, pushUrl, serial } = real.realEngineOptions(env);
   return {
     computer,
     importFrom,
     trash,
     ...(chat && { chat }),
     ...(pushUrl !== undefined && { pushUrl }),
+    ...(serial && { serial }),
     setUp: { home: importFrom.home, start: real.setUpStarter() },
     tunnel: real.tailscaleStarter(programs),
     // `work` runs on macOS and Linux.
@@ -220,13 +258,14 @@ export function fromThisComputer(
  * (`NoSpaceError`), as the main process is sent it: never its message. Undefined for any other failure.
  */
 function heldOf(error: unknown): EngineHeld | undefined {
-  const { code, why, failures, detail, room, copyGone } = (error ?? {}) as {
+  const { code, why, failures, detail, room, copyGone, record } = (error ?? {}) as {
     code?: unknown;
     why?: unknown;
     failures?: unknown;
     detail?: unknown;
     room?: { needed?: unknown; free?: unknown };
     copyGone?: unknown;
+    record?: unknown;
   };
   // A start held after failing for want of room says so too: more room is what it needs. Not once
   // its copy is gone: that has to be said as well.
@@ -234,7 +273,8 @@ function heldOf(error: unknown): EngineHeld | undefined {
   if (code === "NO_SPACE" || (code === "ENGINE_HELD" && full && copyGone !== true)) {
     return { type: "failed", code: "HELD", why: "no-space" };
   }
-  if (code !== "ENGINE_HELD" || (why !== "failing" && why !== "no-copy")) return undefined;
+  if (code !== "ENGINE_HELD") return undefined;
+  if (why !== "failing" && why !== "no-copy" && why !== "blocked") return undefined;
   const whole = (value: unknown): value is number => Number.isSafeInteger(value);
   return {
     type: "failed",
@@ -246,6 +286,7 @@ function heldOf(error: unknown): EngineHeld | undefined {
       detail !== "" && { reason: full ? detail.split(". ")[0] : detail.slice(0, 500) }),
     ...(whole(room?.needed) && whole(room?.free) && { needed: room.needed, free: room.free }),
     ...(copyGone === true && { copyGone }),
+    ...(record === true && { record }),
   };
 }
 
@@ -288,7 +329,16 @@ function listen(
   machine: FromThisComputer,
   log: (line: string) => void,
 ): Promise<Engine> {
-  const options = { home: start.home, ownerSecret: start.secret, agents, env, log, ...machine };
+  const options = {
+    home: start.home,
+    ownerSecret: start.secret,
+    agents,
+    env,
+    log,
+    ...machine,
+    desktopWork:
+      process.platform === "darwin" && start.reachesHome && machine.workHome !== undefined,
+  };
   if (start.port === undefined) return startEngine(options);
   // Back where it was; elsewhere when another program has taken that port since.
   return startEngine({ ...options, port: start.port }).catch((error: unknown) =>
@@ -345,15 +395,45 @@ export function serveEngine(
         void engine.then((started) => started.close()).then(resolve, reject);
       };
       main.on("message", ({ data: message }) => {
-        const asked = message as Partial<EngineStop | PauseRuns> | null;
+        const asked = message as Partial<EngineStop | PauseRuns | JoinWork | LocalWork> | null;
+        if (asked?.type === "local-work" && !stopped && typeof asked.id === "number") {
+          const id = asked.id;
+          const request = asked.request;
+          const answer = (result: LocalWorkResult) => {
+            if (!stopped) main.postMessage({ type: "local-work-result", id, result });
+          };
+          void engine
+            .then((local): LocalWorkResult => {
+              if (!request || stopped || !start.reachesHome || !local.localWork)
+                return "unavailable";
+              return local.localWork(request);
+            })
+            .then(answer, () => answer("unavailable"));
+          return;
+        }
+        if (asked?.type === "join-work" && !stopped) {
+          const invitation = readWorkInvitation(asked.text);
+          const answer = (result: WorkJoinResult) => {
+            if (!stopped) main.postMessage({ type: "work-joined", result });
+          };
+          void engine
+            .then(async (local): Promise<WorkJoinResult> => {
+              if (!invitation || stopped || !start.reachesHome || !local.joinWork)
+                return "unavailable";
+              return local.joinWork(invitation);
+            })
+            .then(answer, () => answer("unconfirmed"));
+          return;
+        }
         if (asked?.type === "stop") stop();
-        if (asked?.type !== "pause-runs") return;
+        if (asked?.type !== "pause-runs" || typeof asked.id !== "number") return;
+        const { id } = asked;
         const on = asked.on === true;
         // An engine that didn't start is said below.
         void engine.then(
           (started) => {
-            started.pauseRuns?.(on);
-            if (on) main.postMessage({ type: "runs-paused" });
+            started.pauseRuns?.(on, asked.startsOnly === true, asked.holdsAnswers === true);
+            if (on) main.postMessage({ type: "runs-paused", id });
           },
           () => {},
         );
@@ -361,8 +441,12 @@ export function serveEngine(
       main.on("close", stop);
       main.start();
       engine.then(
-        ({ port, engineId }) => {
-          if (!stopped) main.postMessage({ type: "ready", port, engineId });
+        ({ port, engineId, copiedFrom }) => {
+          if (!stopped)
+            main.postMessage({
+              ...{ type: "ready", port, engineId },
+              ...(copiedFrom !== undefined && { copiedFrom }),
+            });
         },
         (error: unknown) => {
           const port = takenPort(error);
