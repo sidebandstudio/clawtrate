@@ -2201,6 +2201,8 @@ export type EngineLine =
   | { kind: "folder-tools-off" }
   /** `folder-asks-each`: it asks about every command, for its folder's own settings. */
   | { kind: "folder-asks-each" }
+  /** The bot that couldn't use Google. No account, address or grant travels with this line. */
+  | { kind: "google-access"; botId: string; botSequence: number }
   /** `folder-settings-off`: it works without those, and `missing` and `skills` of its folder. */
   | {
       kind: "folder-settings-off";

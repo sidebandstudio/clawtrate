@@ -1654,6 +1654,8 @@ export type TaskLine =
    * settings of Claude Code's. Once a task. The sentence is `folderAsksEachText`.
    */
   | { kind: "folder-asks-each" }
+  /** The bot that couldn't use Google. No account, address or grant travels with this line. */
+  | { kind: "google-access"; botId: string; botSequence: number }
   /**
    * `folder-settings-off`: the bot asks before changes and works without settings in its folder that
    * don't go with it, and without what `missing` names of the folder, and some or all of its

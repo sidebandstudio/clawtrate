@@ -82,3 +82,7 @@ export function returnFocus(to: HTMLElement): void {
   if (to.matches(".task, .bot, .pin") && to.closest(".rail-roster"))
     to.scrollIntoView({ block: "nearest" });
 }
+
+/** A link to one generation of a bot, even if a later bot gets its name or id. */
+export const googleBotRow = (id: string, sequence: number) =>
+  `google-bot-${sequence}-${encodeURIComponent(id)}`;

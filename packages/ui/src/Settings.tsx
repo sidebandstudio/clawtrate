@@ -53,7 +53,7 @@ import "./bots/bots.css";
 import { FromSettings } from "./bots/Dialog.tsx";
 import { OPENCLAW_UPDATES_HEADING, OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { AppearanceModes, AppearanceSection } from "./appearance/AppearanceSection.tsx";
-import { CloseSettings } from "./settings-close.ts";
+import { CloseSettings, googleBotRow } from "./settings-close.ts";
 import { PanelBoundary } from "./PanelBoundary.tsx";
 import { CreditsPane } from "./CreditsPane.tsx";
 import { ABOUT_YOU } from "./memory/memory-groups.ts";
@@ -623,6 +623,15 @@ export function Settings({
     onOpenAccount: (account) => setSection("accounts", false, account),
   });
   const connections = useConnectionsSection({
+    initialBot:
+      initialSection === "access" &&
+      initialRow &&
+      connection.scopes.includes("owner") &&
+      !connection.onlyReads
+        ? (bots.find(
+            (b) => b.botSequence !== undefined && googleBotRow(b.id, b.botSequence) === initialRow,
+          ) ?? null)
+        : null,
     bots,
     back: toNav,
     announce,

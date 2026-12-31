@@ -27,7 +27,9 @@ import { BotProposal } from "./bots/BotProposal.tsx";
 import { TeamProposal } from "./bots/TeamProposal.tsx";
 import { useNowUntil } from "./bots/UsedUp.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
-import { useClawtrateSelector } from "./bridge.tsx";
+import { useContext } from "react";
+import { googleBotRow, OpenSettings } from "./settings-close.ts";
+import { useBridge, useClawtrateSelector } from "./bridge.tsx";
 import { useCardEnv, useMinuteClock } from "./cards/context.tsx";
 import { machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
@@ -186,6 +188,65 @@ function BranchLine({ line }: { line: Extract<Line, { kind: "branched-from" }> }
   );
 }
 
+function GoogleAccess({
+  line,
+  bot,
+}: {
+  line: Extract<Line, { kind: "google-access" }>;
+  bot: string;
+}) {
+  const { connection, bot: who } = useCardEnv();
+  const bridge = useBridge();
+  const open = useContext(OpenSettings);
+  const owner = connection.scopes.includes("owner") && !connection.onlyReads;
+  const available = (state: ReturnType<typeof bridge.getState>) => {
+    const now = state.connection;
+    return (
+      owner &&
+      open &&
+      now.engine &&
+      now.googleAccounts !== false &&
+      now.status === "connected" &&
+      !now.onlyReads &&
+      now.scopes.includes("owner") &&
+      now.gatewayId === connection.gatewayId &&
+      now.target === connection.target &&
+      now.hello === connection.hello &&
+      who?.id === line.botId &&
+      who.botSequence === line.botSequence &&
+      state.bots.some((b) => b.id === line.botId && b.botSequence === line.botSequence) &&
+      ((now.google?.groups.length ?? 0) > 0 || (state.connections?.accounts.length ?? 0) > 0)
+    );
+  };
+  const choose = useClawtrateSelector(available);
+  return (
+    <section className="card request" data-testid="google-access" aria-label="Google access">
+      <p className="request-summary">{bot} can't use a Google account yet.</p>
+      {choose ? (
+        <div className="request-actions">
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            onClick={() => {
+              if (available(bridge.getState()))
+                open?.("access", false, googleBotRow(line.botId, line.botSequence));
+            }}
+          >
+            Choose account
+          </button>
+        </div>
+      ) : (
+        <p className="request-summary">
+          {owner
+            ? "Google access is unavailable here."
+            : "Only the owner can change Google access for this bot."}
+        </p>
+      )}
+    </section>
+  );
+}
+
 /**
  * `bot` is the task's bot's name, and `botId` its id, which a bot's move needs to say whom it
  * moved: without it, that line draws nothing. `messageId`: the message the line is in, which a
@@ -202,6 +263,7 @@ export function EngineLine({
   botId?: string;
   messageId?: string | undefined;
 }) {
+  if (line.kind === "google-access") return <GoogleAccess bot={bot} line={line} />;
   if (line.kind === "branched-from") return <BranchLine line={line} />;
   if (line.kind === "bot-made") return <MadeLine line={line} maker={bot} />;
   if (line.kind === "bot-renamed") return <OwnRenameLine line={line} />;

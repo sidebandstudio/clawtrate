@@ -227,6 +227,8 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
       return { kind: line.kind, count: line.count };
+    case "google-access":
+      return { kind: line.kind, botId: line.botId, botSequence: line.botSequence };
     case "tools-shadowed":
       return { kind: line.kind, agent: line.agent };
     case "folder-tools-off":

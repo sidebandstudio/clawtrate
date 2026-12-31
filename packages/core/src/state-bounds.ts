@@ -1193,6 +1193,11 @@ const engineLine = union<EngineLine, "kind">("kind")({
     agent: ENUM,
   }),
   "folder-tools-off": object<Extract<EngineLine, { kind: "folder-tools-off" }>>()({ kind: ENUM }),
+  "google-access": object<Extract<EngineLine, { kind: "google-access" }>>()({
+    kind: ENUM,
+    botId: ID,
+    botSequence: NUMBER,
+  }),
   "folder-asks-each": object<Extract<EngineLine, { kind: "folder-asks-each" }>>()({ kind: ENUM }),
   "folder-settings-off": object<Extract<EngineLine, { kind: "folder-settings-off" }>>()({
     kind: ENUM,

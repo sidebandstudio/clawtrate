@@ -1050,6 +1050,8 @@ The engine writes `connection_log` directly so entries leave no copy in the even
 
 ### Google sign-in
 
+A refused Google call can leave one `google-access` line per run in a person's chat. It identifies the bot and its generation, never an account. The owner's app can open that bot's Connections page. Opening it grants nothing. Signing in again uses the saved account ID. For an unconfirmed email, Open Sent uses the recorded sender only to select a Gmail inbox in the browser. It never repeats a send.
+
 The Mac app and the signed Mac engine use [ConnectionKeychain](../packages/engine/src/connections/keychain.ts). Each connection id names a generic password in the engine machine’s login keychain. The [native module](../apps/desktop/packaging/mac/connections.m) calls Security directly in the engine process. If the keychain is locked, the operation fails. There is no file fallback. [Mac packaging](development/packaging.md) embeds the public desktop client id, its client secret and the enabled groups. Only `calendar` and `mail` count. Calendar requests `calendar.events.readonly`. Mail requests `gmail.readonly` and `gmail.compose`. With no id, no enabled groups or no storage module the engine still starts and refuses new sign-ins.
 
 Google gives a desktop client id a value it calls a client secret. It is in every copy of the app, as [Google describes](https://developers.google.com/identity/protocols/oauth2#installed), and protects nothing by itself. The proof key (PKCE) and the keychain do. The engine sends it only to Google's token address, with a code or a refresh.
