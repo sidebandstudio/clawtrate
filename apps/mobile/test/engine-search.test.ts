@@ -8,7 +8,14 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_SEARCH_QUERY_CHARS, type BridgeCommand } from "@clawtrate/core";
+import {
+  createStore,
+  initialState,
+  MAX_SEARCH_QUERY_CHARS,
+  type BridgeCommand,
+  type ClawtrateState,
+  type Task,
+} from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle, stubAnimationFrames } from "./fixtures/render.ts";
@@ -21,6 +28,7 @@ import { createArrangements } from "../src/arrangements.ts";
 import { countedHolds } from "../src/holds.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
+import type { Runtime } from "../src/runtime.ts";
 import { Search, type SearchTarget } from "../src/screens/Search.tsx";
 import { FONTS } from "../src/theme/index.ts";
 import { drawOver, engineChat } from "./fixtures/engine-chat.ts";
@@ -94,6 +102,7 @@ vi.mock("../src/gateway-read.ts", async (load) => ({
   ...(await load<typeof GatewayReadModule>()),
   useGatewayRead: () => {},
 }));
+vi.mock("../src/reads-store.ts", () => ({ READS_STORE: { get: () => null, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -118,7 +127,12 @@ beforeEach(() => {
  * the week"; `more` is a message of yours sent there too. Search drawn over it, with the app's
  * counted holds and its scrubbing with SECRET known.
  */
-async function searchOn(more?: string, names?: { name: string; label: string }) {
+async function searchOn(
+  more?: string,
+  names?: { name: string; label: string },
+  others: readonly Runtime[] = [],
+  named: Partial<Runtime> = {},
+) {
   const chat = await engineChat([[{ type: "say", pieces: [REPLY] }], []], {
     label: "Disk almost full",
     ...names,
@@ -145,6 +159,7 @@ async function searchOn(more?: string, names?: { name: string; label: string }) 
   secrets.learn("deviceToken:wss://test", JSON.stringify({ token: SECRET }));
   const arrangements = createArrangements({ get: () => null, set: () => {} });
   const runtime = chat.runtime({
+    ...named,
     arrangements,
     send: ((command: BridgeCommand) => {
       chat.commands.push(command);
@@ -165,6 +180,7 @@ async function searchOn(more?: string, names?: { name: string; label: string }) 
         kept: null,
         now: Date.now(),
         covered: false,
+        others,
         onCancel: () => void cancelled.push(1),
         onOpen: (target) => void opened.push(target),
       }),
@@ -286,6 +302,47 @@ describe("the search screen on the engine", () => {
       { kind: "routine", botId, id },
     ]);
     expect(chat.sent("bot.workspace.file")).toEqual([]);
+  });
+
+  it("#8921: Unread opens another computer's task there, and says when that one goes away", async () => {
+    const forge = { computer: "Forge", gatewayId: "forge", canOperate: true };
+    const connection = { ...initialState.connection, ...forge, status: "connected" as const };
+    const plan = { key: "plan", botId: "moss", title: "Garden plan", updatedAt: 1, unread: true };
+    const moss = { id: "moss", name: "Moss", emoji: null, avatarUrl: null, theme: null };
+    const store = createStore<ClawtrateState>({
+      ...initialState,
+      connection,
+      discovery: { ...initialState.discovery, status: "ready" },
+      bots: [{ ...moss, model: null, isDefault: false }],
+      tasksByBot: { moss: [{ ...plan, sessionId: null, preview: null, status: "idle" } as Task] },
+    });
+    const machines = createStore<readonly Runtime[]>([]);
+    const other = {
+      ...{ generation: -1, client: { store, state: store.get() }, machines },
+      ...{ engineSession: { named: true, host: "forge.example", computer: "Forge" } },
+      ...{ redact: (text: string) => text, redactExcerpt: (text: string) => text },
+      arrangements: { get: () => null },
+    } as unknown as Runtime;
+    machines.set([other]);
+    const here = { engineSession: { named: true, host: "studio.example" }, machines };
+    const { renderer, opened } = await searchOn(undefined, undefined, [other], here as never);
+    await act(async () =>
+      renderer.root.findByType("Picker" as never).props.onSelectionChange("unread"),
+    );
+    const row = one(renderer, "search-option-task:-1:plan");
+    expect(textOf(row)).toContain("Moss · Forge");
+    expect(row.findByType("Avatar" as never).props.bot.name).toBe("Moss");
+    expect(all(renderer, "search-empty")).toEqual([]);
+    await press(row);
+    expect(opened).toEqual([{ kind: "away", machine: other, botId: "moss", key: "plan" }]);
+    await act(async () => {
+      store.set({ ...store.get(), connection: { ...connection, status: "disconnected" } });
+      row.props.onPress({ nativeEvent: {} });
+    });
+    expect(opened).toHaveLength(1);
+    expect(textOf(one(renderer, "search-empty"))).toBe(
+      "No unread tasks.\nUnread tasks on Forge aren't shown. Clawtrate isn't connected to it.",
+    );
   });
 
   it("#6366: lifting off an unread result without opening it leaves its mark alone", async () => {

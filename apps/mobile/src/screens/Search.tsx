@@ -19,6 +19,7 @@ import { Host, Picker, Text as UIText } from "@expo/ui/swift-ui";
 import { ignoreSafeArea, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import {
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -67,12 +68,17 @@ import {
   unreadTasks,
   type SearchInput,
   type SearchPlace,
+  type AwayPlace,
+  type Elsewhere,
   type Opening,
   type SearchRow,
 } from "../presentation/search.ts";
 import { createKept } from "../presentation/kept.ts";
 import { prepareChat } from "../prepare-chat.ts";
-import { useRuntime } from "../runtime.ts";
+import { machineInside, machineLabel } from "../machine-name.ts";
+import { loadReads, readsOn } from "../reads.ts";
+import { READS_STORE } from "../reads-store.ts";
+import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
 import { asksMessages, createSearch, sameConnection, switchedGateway } from "../search.ts";
 import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -83,8 +89,47 @@ export type SearchTarget =
   | SearchPlace
   | { kind: "app"; id: string }
   | { kind: "bot"; botId: string }
+  | (Omit<AwayPlace, "machine"> & { kind: "away"; machine: Runtime })
   | { kind: "task"; botId: string; key: string }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string; query: string };
+
+/** The other computers while they are connected, each anew only when what is found there changed. */
+function useElsewhere(others: readonly Runtime[]): readonly Elsewhere[] {
+  const last = useRef<readonly Elsewhere[]>([]);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const stops = others.map(({ client }) => client.store.subscribe(listener));
+      return () => stops.forEach((stop) => stop());
+    },
+    [others],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    const now = others.flatMap((machine): Elsewhere[] => {
+      const { generation, redact, redactExcerpt, client, arrangements } = machine;
+      const state = client.store.get();
+      const { connection } = state;
+      if (connection.status !== "connected") return [];
+      const was = last.current.find((each) => each.generation === generation);
+      if (
+        was &&
+        was.state.bots === state.bots &&
+        was.state.tasksByBot === state.tasksByBot &&
+        was.state.discovery === state.discovery &&
+        was.state.sidebar === state.sidebar &&
+        was.state.connection === connection
+      )
+        return [was];
+      const seen = readsOn(loadReads(READS_STORE), connection.gatewayId);
+      const local = arrangements.get(connection.gatewayId);
+      return [{ generation, on: machineLabel(machine), state, seen, local, redact, redactExcerpt }];
+    });
+    if (now.length !== last.current.length || now.some((each, i) => each !== last.current[i]))
+      last.current = now;
+    return last.current;
+  });
+}
+
+const NO_OTHERS: readonly Runtime[] = [];
 
 export function Search({
   state,
@@ -93,6 +138,7 @@ export function Search({
   now,
   covered,
   besideChat = false,
+  others = NO_OTHERS,
   onCancel,
   onOpen,
 }: {
@@ -104,11 +150,14 @@ export function Search({
   /** A place opened from it is over it: it keeps its state and hears nothing. */
   covered: boolean;
   besideChat?: boolean;
+  /** The phone's other computers. */
+  others?: readonly Runtime[];
   onCancel: () => void;
   onOpen: (target: SearchTarget) => void;
 }) {
   const indicators = useSidePaneIndicators(besideChat, true);
-  const { send, redact, redactExcerpt, handOver, client, drafts, arrangements } = useRuntime();
+  const runtime = useRuntime();
+  const { send, redact, redactExcerpt, handOver, client, drafts, arrangements } = runtime;
   const local = useSyncExternalStore(arrangements.subscribe, () =>
     arrangements.get(state.connection.gatewayId),
   );
@@ -125,6 +174,7 @@ export function Search({
   const now_ = useSyncExternalStore(search.subscribe, search.get);
   const query = now_.text.trim();
   const { connection, routines } = state;
+  const elsewhere = useElsewhere(others);
   useNewMessages(state.transcripts, query, now_.generation, search.refreshMessages);
   const stamp = connection.engine && stampOf(connection);
   const [routineRead, retryRoutines] = useKeyedRead(
@@ -315,6 +365,13 @@ export function Search({
       seen,
       state,
       kept,
+      ...(others.length > 0 && {
+        here: machineLabel(runtime),
+        elsewhere,
+        unreached: [runtime, ...others]
+          .filter((each) => each.client.store.get().connection.status !== "connected")
+          .map(machineInside),
+      }),
       messages: now_.messages,
       files: now_.files,
       ...(stamp && { routineRead }),
@@ -478,6 +535,17 @@ export function Search({
         if (!current.bots.some((bot) => bot.id === open.botId)) return;
         cancelOpening();
         return onOpen(open);
+      case "away": {
+        const { botId, key } = open;
+        const machine = others.find(({ generation }) => generation === open.machine);
+        const there = machine?.client.store.get();
+        const { seen, local } = row.away!;
+        const task =
+          there && unreadTasks(there, null, seen, local)?.find((task) => task.key === key);
+        if (!machine || !task || row.unreadKey !== unreadKey(task, `${open.machine}`)) return;
+        cancelOpening();
+        return onOpen({ kind: "away", machine, botId, key });
+      }
       case "task": {
         const tasks = row.unreadKey
           ? unreadTasks(current, kept, seen, arrangements.get(current.connection.gatewayId))
@@ -564,7 +632,7 @@ export function Search({
   const scopeLabel = label(SCOPES.find((scope) => scope.id === now_.scope)!);
   const empty =
     now_.scope === "unread"
-      ? view.status[0]
+      ? view.found === 0 && view.status.join("\n")
       : !query
         ? state.apps?.some((app) => app.saved)
           ? "Search bots, apps, tasks, messages, files, links and routines."
@@ -739,13 +807,19 @@ export function Search({
                     </Txt>
                   )}
                   {section.rows.map((row) => (
-                    <Row
+                    <RuntimeContext.Provider
                       key={row.unreadKey ?? row.key}
-                      row={row}
-                      state={state}
-                      stack={stack}
-                      onPress={() => press(row)}
-                    />
+                      value={
+                        others.find((each) => each.generation === row.away?.generation) ?? runtime
+                      }
+                    >
+                      <Row
+                        row={row}
+                        state={row.away?.state ?? state}
+                        stack={stack}
+                        onPress={() => press(row)}
+                      />
+                    </RuntimeContext.Provider>
                   ))}
                 </View>
               ))}

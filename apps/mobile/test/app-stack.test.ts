@@ -539,7 +539,7 @@ vi.mock("../src/screens/NewTask.tsx", () => ({
   },
 }));
 vi.mock("../src/screens/Search.tsx", () => ({
-  Search: ({ covered, onOpen, onCancel }: ComponentProps<typeof Search>) => {
+  Search: ({ covered, others, onOpen, onCancel }: ComponentProps<typeof Search>) => {
     const [results] = useState(() => ({}));
     return createElement("Search", {
       results,
@@ -547,6 +547,8 @@ vi.mock("../src/screens/Search.tsx", () => ({
       onBack: onCancel,
       onPress: () => onOpen({ kind: "task", key: first.key, botId: first.botId }),
       onBot: () => onOpen({ kind: "bot", botId: first.botId }),
+      onAway: () =>
+        onOpen({ kind: "away", machine: others![0]!, botId: first.botId, key: second.key }),
       onFile: () => onOpen({ kind: "file", botId: first.botId, path: "maps/plan.txt" }),
       onRoutine: () => onOpen({ kind: "routine", botId: first.botId, id: "tidy" }),
       onApp: () => onOpen({ kind: "app", id: workouts.id }),
@@ -1098,6 +1100,19 @@ it("#6036: with several computers paired, a file opened in Clawtrate asks which 
   const props = shown(root, "ImportSheet").props;
   expect(props.opened).toEqual(file);
   expect(props.state.connection.gatewayId).toBe("engine-2");
+});
+
+it("#8921: an unread task of another computer opens there, and Back leads to that computer's Home", async () => {
+  const machines = createStore<readonly Runtime[]>([]);
+  const one = pair(machines, 1);
+  native.base = one;
+  machines.set([one, pair(machines, 2)]);
+  const { root } = await draw();
+  await press(host(root, "Home")[0]!, "onSearch");
+  await press(shown(root, "Search"), "onAway");
+  expect(shown(root, "Chat").props).toMatchObject({ engineId: "engine-2", name: second.key });
+  await press(shown(root, "Chat"), "onBack");
+  expect(host(front(root), "Home")[0]!.props.engineId).toBe("engine-2");
 });
 
 describe("Files opened from another app", () => {
@@ -2714,6 +2729,52 @@ describe("F-207: a tapped notification", () => {
     expect(sheet.options).toEqual(["Forge 1", "Forge 2", "Cancel"]);
     await act(async () => choose(0));
     expect(shown(root, "NewBotSheet").props.state.connection.gatewayId).toBe("engine-1");
+  });
+
+  /** A notification of the second computer is tapped while that one can't be reached. */
+  async function tappedAway() {
+    const machines = createStore<readonly Runtime[]>([]);
+    const one = pair(machines, 1),
+      two = pair(machines, 2);
+    native.base = one;
+    machines.set([one, two]);
+    const online = two.client.store.get();
+    const error = { code: "UNREACHABLE", message: "", hint: null };
+    two.client.store.set({
+      ...online,
+      connection: { ...online.connection, status: "error", error },
+    });
+    const renderer = await draw();
+    vi.mocked(Alert.alert).mockClear();
+    await act(async () => native.tapped!({ ...tap, engineId: "engine-2" }));
+    return {
+      root: renderer.root,
+      // This mock's state is read as the app draws: drawn again, as the store's change would.
+      reconnect: async () => {
+        two.client.store.set(online);
+        await act(async () => renderer.update(createElement(App, {})));
+      },
+    };
+  }
+
+  it("#8923: for a computer that can't be reached says so, then opens its chat once it is back", async () => {
+    const { root, reconnect } = await tappedAway();
+    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
+      "Can’t reach Forge 2.",
+      "The chat will open when it reconnects.",
+    );
+    expect(host(root, "Chat")).toHaveLength(0);
+    await reconnect();
+    expect(shown(root, "Chat").props).toMatchObject({ name: first.key, engineId: "engine-2" });
+    expect(Alert.alert).toHaveBeenCalledOnce();
+  });
+
+  it("#8923: that waits for its computer leaves a person who opened another chat there", async () => {
+    const { root, reconnect } = await tappedAway();
+    await press(host(front(root), "Home")[0]!);
+    expect(shown(root, "Chat").props).toMatchObject({ name: mainKey, engineId: "engine-2" });
+    await reconnect();
+    expect(shown(root, "Chat").props.name).toBe(mainKey);
   });
 
   it("#4280: a Mac's two engines are told apart by which runs only while Clawtrate is open, in lists, beside a bot and in a sentence", async () => {

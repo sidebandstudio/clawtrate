@@ -12,7 +12,7 @@
 // Its composer has "@" as a task's does; "/" lists a task's own skills and commands, so it waits
 // for the task.
 
-import type { Bot, ClawtrateState } from "@clawtrate/core";
+import { WHILE_OPEN, type Bot, type ClawtrateState } from "@clawtrate/core";
 import { useContext, useEffect, useLayoutEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
@@ -43,6 +43,7 @@ import {
 } from "../presentation/composer.ts";
 import { APPS_WORDS } from "../presentation/apps.ts";
 import { creationRow } from "../presentation/outbox.ts";
+import { sharedMachineLabel } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { S, useTheme } from "../theme/index.ts";
@@ -90,7 +91,9 @@ export function NewTask({
   // either way, and the page keeps clear of it.
   const rail = useVerticalBar();
   const vertical = rail && !navBar;
-  const { send, redact, drafts } = useRuntime();
+  const runtime = useRuntime();
+  const { send, redact, drafts } = runtime;
+  const machine = sharedMachineLabel(runtime);
   const [choosing, setChoosing] = useState(false);
   const draftOf = (botId: string) => `${starts === undefined ? "new" : "app"}:${botId}`;
   const [draft, setDraft] = useState(() => (edit ? `edit:${edit.id}` : draftOf(bot.id)));
@@ -162,7 +165,9 @@ export function NewTask({
               )}
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={redact(`Choose bot, ${bot.name}`)}
+                accessibilityLabel={[redact(`Choose bot, ${bot.name}`), machine]
+                  .filter(Boolean)
+                  .join(", ")}
                 accessibilityState={{ expanded: choosing }}
                 testID="new-task-bot"
                 onPress={() => setChoosing(!choosing)}
@@ -179,8 +184,15 @@ export function NewTask({
                 }}
               >
                 <Avatar bot={bot} size={S["avatar-pill"]} />
-                <Txt weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
+                <Txt
+                  weight="medium"
+                  // As in a chat's header, until when its engine runs is never cut.
+                  numberOfLines={machine?.endsWith(WHILE_OPEN) ? 2 : 1}
+                  ellipsizeMode={machine ? "middle" : "tail"}
+                  style={{ flexShrink: 1 }}
+                >
                   {redact(bot.name)}
+                  {machine && <Txt size={S["text-xs"]} color="text-muted">{` · ${machine}`}</Txt>}
                 </Txt>
                 <View style={{ transform: [{ rotate: choosing ? "-90deg" : "90deg" }] }}>
                   <ChevronIcon color={c["text-muted"]} />

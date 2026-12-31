@@ -162,6 +162,71 @@ describe("the groups", () => {
     expect(tasks[1]?.first).toBe("Main");
   });
 
+  describe("with several computers", () => {
+    const moss = (updatedAt: number) => ({
+      ...task("agent:otto:disk", "otto", "Garden plan", updatedAt),
+      unread: true,
+    });
+    const there = (over: Partial<ClawtrateState> = {}) => ({
+      ...{ generation: 2, on: "Forge", seen: {}, local: null, redact, redactExcerpt },
+      state: state({ tasksByBot: { otto: [moss(10)] }, ...over }),
+    });
+    const unread = (over: Partial<SearchInput> = {}) =>
+      view({
+        ...{ query: "", scope: "unread", here: "Studio", elsewhere: [there()] },
+        state: state({ tasksByBot: { otto: [{ ...DISK, unread: true }] } }),
+        ...over,
+      });
+
+    it("#8921: Unread lists every connected computer's, oldest first, each by its bot and computer", () => {
+      const shown = unread();
+      expect(shown).toMatchObject({ found: 2, status: [], said: "2 results: 2 tasks." });
+      const [garden, disk] = rows(shown.groups[0]!);
+      expect(garden).toMatchObject({
+        first: "Garden plan",
+        second: "Otto · Forge",
+        open: { kind: "away", machine: 2, botId: "otto", key: DISK.key },
+      });
+      expect(garden?.spoken).toContain("Garden plan, Otto on Forge");
+      expect(disk).toMatchObject({ first: DISK.title, second: "Otto · Studio" });
+      expect(disk?.open).toEqual({ kind: "task", botId: "otto", key: DISK.key });
+      expect(garden?.key).not.toBe(disk?.key);
+      expect(garden?.unreadKey).not.toBe(disk?.unreadKey);
+      expect(unread({ query: "garden" }).found).toBe(1);
+      const seen = { ...there(), seen: { [DISK.key]: 10 } };
+      expect(unread({ elsewhere: [seen] }).found).toBe(1);
+    });
+
+    it("#8921: Unread says there are none only of the computers it could look at", () => {
+      const read = state({ tasksByBot: { otto: [DISK] } });
+      const none = { state: read, elsewhere: [there({ tasksByBot: {} })] };
+      expect(unread(none).status).toEqual(["No unread tasks."]);
+      const away = "Unread tasks on Forge aren't shown. Clawtrate isn't connected to it.";
+      const asleep = { elsewhere: [], unreached: ["Forge"] };
+      expect(unread({ ...none, ...asleep }).status).toEqual(["No unread tasks.", away]);
+      expect(unread(asleep)).toMatchObject({ found: 1, status: [away] });
+      const loading = there({ discovery: { ...state().discovery, status: "loading" } });
+      expect(unread({ state: read, elsewhere: [loading] }).status).toEqual(["Loading tasks"]);
+      const failed = there({ discovery: { ...state().discovery, status: "error" } });
+      expect(unread({ state: read, elsewhere: [failed] }).status).toEqual([
+        "No unread tasks.",
+        "Couldn't load tasks on Forge",
+      ]);
+    });
+
+    it("#8921: Unread lists the other computer's while the one in front is asleep", () => {
+      const asleep = state({ connection: { ...initialState.connection, status: "disconnected" } });
+      const shown = unread({ state: asleep, unreached: ["Studio"] });
+      expect(rows(shown.groups[0]!).map((row) => row.first)).toEqual(["Garden plan"]);
+      expect(shown.status).toEqual([
+        "Unread tasks on Studio aren't shown. Clawtrate isn't connected to it.",
+      ]);
+      expect(unread({ state: asleep, elsewhere: [], unreached: ["Studio", "Forge"] }).said).toBe(
+        "Unread tasks on Studio aren't shown. Clawtrate isn't connected to it. Unread tasks on Forge aren't shown. Clawtrate isn't connected to it.",
+      );
+    });
+  });
+
   it("#6366: Unread distinguishes two runs of the same routine yesterday", () => {
     const times = [NOW - 86_400_000, NOW - 82_800_000];
     const runs = times.map((at) => ({

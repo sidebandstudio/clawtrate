@@ -363,6 +363,7 @@ function Screens({
 }) {
   const runtime = useRuntime();
   const multiple = machines.length > 1;
+  const others = useMemo(() => machines.filter((each) => each !== runtime), [machines, runtime]);
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
   const {
@@ -690,25 +691,26 @@ function Screens({
     }
   }, [receiveTap, tap, target, missing, runtime, visitMachine]);
   // With several computers, Home stays up instead of the connection screen.
-  const warned = useRef<Shortcut | null>(null);
+  const warned = useRef<Tap | Shortcut | null>(null);
   useEffect(() => {
     if (
-      !shortcut ||
+      !receiveTap ||
       missing ||
       !multiple ||
       target !== runtime ||
       engineView !== "cant-reach" ||
-      warned.current === shortcut
+      warned.current === tap
     )
       return;
-    warned.current = shortcut;
+    warned.current = tap;
     Alert.alert(`Can’t reach ${machineInside(target)}.`, "The chat will open when it reconnects.");
-  }, [shortcut, missing, multiple, target, runtime, engineView]);
+  }, [receiveTap, tap, missing, multiple, target, runtime, engineView]);
   const tappedTo = missing
     ? HOME
     : receiveTap && tap && (!target || target === runtime) && ready && nav.isReady()
       ? tappedRoute(tap, state)
       : null;
+  const tapWaits = receiveTap && target === runtime && !tappedTo;
   useEffect(() => {
     if (!tappedTo) return;
     if (tappedTo.name === "home" && shortcut)
@@ -1028,6 +1030,11 @@ function Screens({
         fromSearch: true,
         ...here,
       });
+    // As its row on Home opens it, Back leads to that computer's Home.
+    if (target.kind === "away") {
+      const { machine } = target;
+      return visitMachine(machine, conversationRoute(machine.client.store.get(), target, "home"));
+    }
     if (duo || target.kind === "app") return selectTask(target);
     if (target.kind === "bot") {
       setKeptBot(keptAfterOpening(state, keptBot, target.botId));
@@ -1267,19 +1274,17 @@ function Screens({
       firstBot={all || multiple ? undefined : firstBot}
       {...(multiple &&
         !all && {
-          otherMachines: machines
-            .filter((each) => each !== runtime)
-            .map((other) => (
-              <RuntimeContext.Provider value={other} key={other.generation}>
-                <OtherHome
-                  active={active && !settingsOpen}
-                  now={now}
-                  recent={appearance.recent}
-                  onNewBot={newBot}
-                  visitMachine={visitMachine}
-                />
-              </RuntimeContext.Provider>
-            )),
+          otherMachines: others.map((other) => (
+            <RuntimeContext.Provider value={other} key={other.generation}>
+              <OtherHome
+                active={active && !settingsOpen}
+                now={now}
+                recent={appearance.recent}
+                onNewBot={newBot}
+                visitMachine={visitMachine}
+              />
+            </RuntimeContext.Provider>
+          )),
         })}
       seen={seen}
       now={now}
@@ -1680,6 +1685,7 @@ function Screens({
           kept={keptBot}
           now={now}
           covered={false}
+          others={others}
           onCancel={() => setPaneSearching(false)}
           onOpen={openResult}
         />
@@ -1859,6 +1865,8 @@ function Screens({
           }}
           onStateChange={(next) => {
             kept.current = next;
+            // A tap still waiting for its computer never moves a person who has gone on.
+            if (tapWaits) setTap(null);
             followShown();
           }}
         >
@@ -1892,6 +1900,7 @@ function Screens({
                       now={now}
                       besideChat={split}
                       covered={!focused}
+                      others={others}
                       onCancel={() => navigation.goBack()}
                       onOpen={openResult}
                     />
