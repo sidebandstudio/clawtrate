@@ -576,15 +576,35 @@ describe("#8676: a draft that moves to a chat with a draft of its own", () => {
       expect(shown(each)).toBe("Trim the hedge now\n\nWater the beds");
   });
 
+  it("#8676: two drafts that the storage has nothing of are one in the window, and another window's words stay kept", async () => {
+    const window = await openWindow();
+    window.drawnWith(TO, "");
+    (await openWindow()).writeDraft(TO, "Mulch the path");
+    room = used();
+    window.writeDraft(FROM, "Water the beds");
+    window.writeDraft(TO, "Trim the hedge");
+    expect(arrive(window)).toBe(false);
+    expect(shown(window)).toBe("Trim the hedge\n\nWater the beds");
+    expect((await openWindow()).keptDraft(TO)).toBe("Mulch the path");
+    room = Infinity;
+    window.writeDraft(TO, "Trim the hedge\n\nWater the beds now");
+    expect((await openWindow()).keptDraft(TO)).toBe(
+      "Mulch the path\nTrim the hedge\n\nWater the beds now",
+    );
+  });
+
   it("#8676: a window whose draft another one moved draws its box anew where the chat has a file too", async () => {
     const window = await openWindow();
-    const { attachedAs, keepFiles } = await import("../src/kept-files.ts");
+    const { attachedAs, keepFiles, keptFilesOf } = await import("../src/kept-files.ts");
     const info = { id: "host-1", fileName: "hedge.txt", mimeType: "text/plain", sizeBytes: 1 };
-    keepFiles(SCOPE, LISTED, [attachedAs(info)]);
+    // One the engine keeps: with no desktop host here, any other is this window's alone.
+    keepFiles(SCOPE, LISTED, [{ ...attachedAs(info), onEngine: true }]);
+    expect(kept.has(`clawtrate.draft-engine-files.${TO}`)).toBe(true);
     const [a, b] = [await openWindow(), await openWindow()];
     a.writeDraft(FROM, "Water the beds");
     b.writeDraft(FROM, "Water the beds");
     for (const each of [a, b]) expect(arrive(each)).toBe(false);
     expect(shown(window)).toBe("Water the beds");
+    expect(keptFilesOf(SCOPE, LISTED).map(({ name }) => name)).toEqual(["hedge.txt"]);
   });
 });

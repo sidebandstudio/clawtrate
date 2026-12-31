@@ -124,6 +124,7 @@ import {
   draftChoices,
   drawnNoMore,
   entryParts,
+  holdsKept,
   isSecretDraft,
   keepAll,
   keepHere,
@@ -506,6 +507,16 @@ function joined(shown: string, other: string): string {
   }
 }
 
+/** Whether the storage has anything of the draft `key`, or doesn't say any more. */
+function mayKeep(key: string): boolean {
+  try {
+    return holdsKept(key);
+  } catch {
+    // One that never could be read has nothing of it.
+    return !canReadFiles(key);
+  }
+}
+
 /**
  * A bot's main conversation, drawn as a stand-in at the bot's own key until the engine lists it under
  * its own id (#3784): what the stand-in's draft holds follows it there, its words, the bot they go
@@ -592,9 +603,10 @@ export function followDraft(
     if (drawn === "") return empty;
     return drawn === there.text && showsAll(withThose(there, box), box);
   }
-  // Words of its own that only this window has: the box shows those. The stand-in's, which the storage
-  // may have, wait there until these are kept.
-  if (secretAnswerTo(now) === null && unkeptDrafts().has(now)) {
+  // Words of its own that only this window has: the box shows those. What the storage has of the
+  // stand-in's waits there until these are kept. With nothing there, both are one here, as they are.
+  const isHereAlone = secretAnswerTo(now) === null && unkeptDrafts().has(now);
+  if (isHereAlone && mayKeep(was)) {
     arrivedAt.delete(was);
     return false;
   }
@@ -656,7 +668,7 @@ export function followDraft(
     undo?.();
     return false;
   };
-  if (!(moved === "join" ? joins() : moved)) {
+  if (!(moved === "join" ? isHereAlone || joins() : moved)) {
     arrivedAt.delete(was);
     arrivedAt.set(now, was);
     takeOver(was);
@@ -670,7 +682,7 @@ export function followDraft(
   }
   movePrivate(was, now);
   arrivedAt.set(was, now);
-  takeOver(now);
+  if (!isHereAlone) takeOver(now);
   changeChoices(now, goesTo);
   // What went there of a draft that holds a secret answer is what is set aside from it.
   if (answers !== null && !isJoined) writeEntry(now, "", false, earlierWords(was), own);
