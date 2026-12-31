@@ -543,6 +543,11 @@ function MacViewer({
           </span>
         ) : (
           <>
+            {paired && (
+              <span className="screen-name" title={name}>
+                {name}
+              </span>
+            )}
             <div role="group" aria-label="Control">
               <button
                 type="button"
