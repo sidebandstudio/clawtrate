@@ -1,7 +1,13 @@
 import { EventEmitter } from "node:events";
 import type { ChatLinkDelivery } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
-import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "../src/main/links.ts";
+import {
+  argumentsToOpenAgain,
+  givesSwitch,
+  LinkInbox,
+  linkArgument,
+  receiveLink,
+} from "../src/main/links.ts";
 import { givenSetupLink } from "../src/main/other-computer-commands.ts";
 import { ServicePages } from "../src/main/service-pages.ts";
 import type { DesktopHostApi } from "../src/preload/index.ts";
@@ -65,6 +71,17 @@ describe("links from the operating system", () => {
     expect(givesSwitch(["/app/Clawtrate", "--inspect"], "inspect")).toBe(true);
     // Another switch that starts the same is not it.
     expect(givesSwitch(["/app/Clawtrate", "--inspect-brk"], "inspect")).toBe(false);
+  });
+
+  it("#6419: opening again keeps the app's own switches, and a split link stays one link that passes none", () => {
+    const argv = ["/app/Clawtrate", "--user-data-dir=/tmp/x", "--", LINK];
+    expect(argumentsToOpenAgain(argv, null)).toEqual(["--user-data-dir=/tmp/x"]);
+    expect(argumentsToOpenAgain(["/app/Clawtrate"], null)).toEqual([]);
+    const split = linkArgument(["/app/Clawtrate", "--", LINK, "--inspect"])!;
+    const again = ["/app/Clawtrate", ...argumentsToOpenAgain(argv, split)];
+    expect(again).toEqual(["/app/Clawtrate", "--user-data-dir=/tmp/x", "--", split]);
+    expect(linkArgument(again)).toBe(split);
+    expect(givesSwitch(again, "inspect")).toBe(false);
   });
 
   it("#4187: an address for Slack's or Discord's page reaches the window as that page, and a way back nobody waits for as late", () => {
