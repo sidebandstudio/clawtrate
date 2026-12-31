@@ -93,6 +93,21 @@ describe("#3537: why a run was skipped", () => {
     }
   });
 
+  it("#6703: a missed run says the computer was asleep or without Clawtrate only where the engine does", () => {
+    const status = "skipped-missed";
+    for (const [reason, missed] of [
+      ["The computer was asleep when it was due.", "asleep"],
+      ["Clawtrate was closed when it was due.", "closed"],
+    ])
+      expect(runOf({ ...run, status, reason } as never)).toMatchObject({ skip: "missed", missed });
+    const reason = "Its time was missed.";
+    expect(runOf({ ...run, status, reason } as never)).not.toHaveProperty("missed");
+    // Another skip's words never tell of it.
+    const asleep = "The computer was asleep when it was due.";
+    const busy = runOf({ ...run, status: "skipped-busy", reason: asleep } as never);
+    expect(busy).not.toHaveProperty("missed");
+  });
+
   it("#4319: a routine and its run skipped for the bot's daily run limit say so", () => {
     const status = "skipped-run-limit";
     const reason = "Its bot had used its 20 runs for the day.";
@@ -119,6 +134,25 @@ describe("#3537: why a run was skipped", () => {
       error: reason,
     });
     expect(routineOf({ ...checkIn, notRun: "week-limit" } as never).notRun).toBe("week-limit");
+  });
+
+  it("#8503: a failed routine keeps the subscription that needs sign-in, never a model or plugin refusal", () => {
+    const turn = {
+      state: "failed" as const,
+      failureKind: "auth-required",
+      signIn: "opencode",
+      failureMessage: "OpenCode isn't signed in.",
+    };
+    expect(runOf({ ...run, turn }).signIn).toBe("opencode");
+    expect(
+      runOf({ ...run, turn: { ...turn, failureKind: "not-signed-in", signIn: "work" } }).signIn,
+    ).toBe("work");
+    expect(
+      runOf({ ...run, turn: { ...turn, failureMessage: "A plugin is unavailable." } }).signIn,
+    ).toBeUndefined();
+    expect(runOf({ ...run, turn: { ...turn, state: "done" } }).signIn).toBeUndefined();
+    const { signIn: _absent, ...old } = turn;
+    expect(runOf({ ...run, turn: old }).signIn).toBeUndefined();
   });
 
   it("#2532: a routine's run whose computer disconnected is told from one that failed", () => {

@@ -125,6 +125,10 @@ export const broughtMarks = (
   ...((kept === undefined || kept.by?.in !== undefined) && { broughtOver: true as const }),
 });
 
+/** A person's message row that `broughtMarks` marks `broughtOver`, as SQL. */
+export const BROUGHT_OVER = `(role = 'person' AND source IS NOT NULL
+  AND (line_json IS NULL OR json_extract(line_json, '$.by.in') IS NOT NULL))`;
+
 /** Who wrote it, for whoever is told `owner` for the owner's; undefined for the owner's own. */
 export function writerLabel(kept: KeptWriter, owner: string): string | undefined {
   const { by, on } = kept;

@@ -48,6 +48,7 @@ import type {
 } from "@clawtrate/agents";
 import { shellModels, shownModels, withKnownPrices, type KeptModel } from "./agents/models.ts";
 import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "./agents/setup.ts";
+import type { GivenReference } from "./bots/references.ts";
 import {
   type FileToCarry,
   MAX_CARRY_BYTES,
@@ -62,6 +63,7 @@ import {
   MOVE_NOT_TAKEN,
   MOVE_TOO_LARGE,
   MoveRefused,
+  type ArrivingChats,
 } from "./move.ts";
 import {
   dailyCount,
@@ -101,6 +103,7 @@ export interface RemoteFor {
   readonly botId: string;
   readonly agent: string;
   readonly subscription: string;
+  readonly references?: readonly GivenReference[];
 }
 
 export interface MachineHub {
@@ -127,6 +130,8 @@ export interface MachineHub {
    * there is given `send_file` only then. Undefined for one that hasn't said since this engine started.
    */
   sendsFiles(machineId: string): boolean | undefined;
+  /** Whether it last said it knows files another bot sent from ones the person sent. */
+  takesBotFiles(machineId: string): boolean;
   /** The tool endpoint's: the file a call from a machine names, by the word it came with. */
   offered(word: string): OfferedFile | undefined;
   /**
@@ -186,6 +191,8 @@ export interface MachineHub {
    * stops, and with this engine.
    */
   bringing(machineId: string): boolean;
+  /** Whether a machine's open link still brings messages of the task, while it is allowed to. */
+  chatArriving(taskId: string): boolean;
   /** `listener` is called when an allowance or `bringing` may have changed. */
   subscribe(listener: () => void): () => void;
   /**
@@ -209,6 +216,7 @@ export interface MachineHub {
     session: AgentSession,
     files: readonly FileToCarry[],
     signal: AbortSignal,
+    fromBot?: boolean,
   ): Promise<TurnFile[]>;
 }
 
@@ -287,9 +295,13 @@ export class RulesNotHeldThereError extends Error {
 }
 /** A machine bots work on whose name isn't known any more. */
 export const ITS_MACHINE = "The machine this bot works on";
-/** Why a turn there ended whose machine's socket closed before its end was known (#2532). */
-export const cutOffLine = (machine = ITS_MACHINE): string =>
-  `${machine} disconnected. We couldn't confirm how this run ended.`;
+/**
+ * Why a turn of `bot` there ended whose machine's socket closed before its end was known (#2532). It
+ * may have done some or all of the work, so sent again it could do that twice.
+ */
+export const cutOffLine = (bot: string, machine = ITS_MACHINE): string =>
+  `${machine} disconnected. We couldn't confirm how this run ended. ` +
+  `Check what ${bot} did before you send it again.`;
 /** Why a call there ended when the machine never answered it, such as one too old to run turns. */
 export const NO_ANSWER_THERE = "The machine this bot works on didn't answer.";
 /** Why a turn there failed that its machine said finished, never having said it took it. */
@@ -452,7 +464,11 @@ function fitsEvent(event: Members): boolean {
         isText(id) &&
         (event.kind === "question" || event.kind === "approval") &&
         isText(event.prompt) &&
-        listOf(event.options, (option) => isName(option.id) && isLine(option.label)) &&
+        listOf(
+          event.options,
+          (option) =>
+            isName(option.id) && isLine(option.label) && maybe(option.description, isText),
+        ) &&
         (event.options as unknown[]).length <= MOST_OPTIONS &&
         ["open", "answered", "dismissed"].includes(event.status as string) &&
         maybe(event.itemId, isName) &&
@@ -461,7 +477,8 @@ function fitsEvent(event: Members): boolean {
         maybe(event.textCut, (cut) => cut === true) &&
         maybe(event.ruleAsked, (asked) => asked === true) &&
         maybe(event.secret, (secret) => secret === true) &&
-        maybe(event.optionsOnly, (only) => only === true)
+        maybe(event.optionsOnly, (only) => only === true) &&
+        maybe(event.several, (several) => several === true)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;
@@ -641,8 +658,8 @@ const FIELDS: Record<string, readonly string[]> = {
   loading: ["loading"],
 };
 const FLAGS: Record<string, readonly string[]> = {
-  session: ["conversationGone", "retired"],
-  request: ["textCut", "ownerOnly", "ruleAsked", "secret", "optionsOnly", "unanswered"],
+  session: ["conversationGone", "retired", "compacted"],
+  request: ["textCut", "ownerOnly", "ruleAsked", "secret", "optionsOnly", "several", "unanswered"],
   failure: [
     "requestLimit",
     "tooLong",
@@ -689,7 +706,14 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       };
     }
     case "request":
-      return { ...named, options: each(event.options, "id", "label") };
+      return {
+        ...named,
+        options: each(event.options, "id", "label", "description").map((option) =>
+          isText(option.description)
+            ? { ...option, description: shortened(option.description) }
+            : option,
+        ),
+      };
     case "turn_ended":
       if (event.outcome !== "failed") return named;
       return { ...named, failure: only(event.failure, FIELDS.failure, FLAGS.failure) };
@@ -848,6 +872,9 @@ interface Link {
   ready: boolean;
   /** It said there that it takes the files of a message; one from before doesn't. */
   takesFiles: boolean;
+  takesBotFiles: boolean;
+  /** It checks given files in its own folder before naming them to the bot. */
+  checksReferences: boolean;
   /** And that it closes one link before it dials the next. */
   oneLink: boolean;
   /** Settles once no files wait to go or come on it: one message's, or one file from there, at a time. */
@@ -873,6 +900,8 @@ interface Link {
     /** Says the allowance ended, even when no part has landed. */
     lapse?: ReturnType<typeof setTimeout>;
   };
+  /** The chats of the bots it brings whose messages aren't all here yet. */
+  readonly arriving: ArrivingChats;
 }
 
 export interface MachineHubOptions {
@@ -892,6 +921,7 @@ export interface MachineHubOptions {
     agents: readonly string[],
     mayBring: (source: string) => boolean,
     once: (part: string) => boolean,
+    arriving: ArrivingChats,
   ): Promise<Payload>;
   /** A link is ready, its machine having said what its agents can do: once a link. */
   back?(machineId: string): void;
@@ -921,6 +951,7 @@ const unanswered = (error: unknown): boolean =>
 type Carry = (
   files: Parameters<MachineHub["carry"]>[1],
   signal: AbortSignal,
+  fromBot?: boolean,
 ) => ReturnType<MachineHub["carry"]>;
 
 /** Waits for `before`, or rejects as soon as `ended` aborts. */
@@ -1037,8 +1068,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
   };
   /** Counts what each machine sends here in a day, whatever its socket. */
   const mayCome = dailyCount();
-  /** What each machine last said of `MachineHub.sendsFiles`. */
-  const sending = new Map<string, boolean>();
+  /** What each machine last said of the files it sends and takes, also while it is away. */
+  const fileSupport = new Map<string, { sendsFiles: boolean; takesBotFiles: boolean }>();
   /** What each machine last said of `MachineHub.models`, by agent. */
   const listed = new Map<string, Map<string, readonly KeptModel[]>>();
   /** The same, as `MachineHub.allModels` gives it: made once for each time a machine says it. */
@@ -1052,6 +1083,9 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     const { id } = body;
     if (!isText(id)) return;
     const answer = (reply: { value: Payload } | { reason: string }): void => {
+      // A refused part ends its move, also while the link stays up. Once the time ran out nothing
+      // is held, and the list stays: if a person allows more, the rest comes only held again.
+      if ("reason" in reply && reply.reason !== MOVE_NOT_ALLOWED) link.arriving.clear();
       if (!link.closed) link.send({ kind: "move.answer", id, ok: "value" in reply, ...reply });
     };
     const { land } = options;
@@ -1075,7 +1109,14 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       return true;
     };
     try {
-      const value = await land(machineId, body, Object.keys(link.agents), mayBring, once);
+      const value = await land(
+        machineId,
+        body,
+        Object.keys(link.agents),
+        mayBring,
+        once,
+        link.arriving,
+      );
       // Only a part that lands keeps it open: a machine can't hold it open with refused ones.
       const was = bringing(link);
       allowed.until = Math.min(Date.now() + MOVE_ALLOW_MS, allowed.ends);
@@ -1362,14 +1403,19 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     const { instructions, resumeSessionId, model, effort, mode, fast, permissionMode, rules } =
       input;
     const { askFirst } = input;
+    const { references, ...bot } = asked;
     try {
       await call(
         link,
         {
           kind: "open",
           sid,
-          ...asked,
-          instructions,
+          ...bot,
+          instructions:
+            references?.length && !link.checksReferences
+              ? `${instructions}\n\nYou were given files, but it's not known whether they're on this computer. Don't say you checked a file you haven't opened.`
+              : instructions,
+          ...(link.checksReferences && references !== undefined && { references }),
           ...(resumeSessionId !== undefined && { resumeSessionId }),
           ...(model !== undefined && { model }),
           ...(effort !== undefined && { effort }),
@@ -1429,14 +1475,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       );
     /** The files put there for the next turn, by the home's ids. */
     let carried: ReadonlySet<string> = new Set();
-    const carry: Carry = (files, signal) => {
+    const carry: Carry = (files, signal, fromBot) => {
       const ended = AbortSignal.any([signal, remote.calls.signal]);
       const tell = (name: string, more: object) =>
         call(link, { kind: "call", sid, call: name, input: more }, CALL_WAIT_MS, undefined, ended);
       const nameOf = (id: string) => (files.find((file) => file.id === id) ?? files[0]!).name;
       const before = link.carrying;
       const sending = (async () => {
-        if (!link.takesFiles) throw new FilesNotSentError("too-old");
+        if (!link.takesFiles || (fromBot && !link.takesBotFiles))
+          throw new FilesNotSentError("too-old");
         if (files.reduce((sum, { size }) => sum + size, 0) > MAX_CARRY_BYTES) {
           throw new FilesNotSentError("too-large");
         }
@@ -1445,7 +1492,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
           const named = files.map(({ id, name, type, size, hash }) => ({
             ...{ id, name, type, size, hash },
           }));
-          await tell("files", { files: named });
+          await tell("files", { files: named, ...(fromBot && { fromBot }) });
           for (const file of files) {
             const part = (offset: number, bytes: string) =>
               tell("files.part", { id: file.id, offset, bytes });
@@ -1562,12 +1609,15 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
         lookedAt: Number.NEGATIVE_INFINITY,
         ready: false,
         takesFiles: false,
+        takesBotFiles: false,
+        checksReferences: false,
         oneLink: false,
         replaced: new AbortController(),
         carrying: Promise.resolve(),
         sessions: new Map(),
         calls: new Map(),
         closed: false,
+        arriving: new Map(),
       };
       const heard = heardOutside.get(machineId) ?? [];
       heardOutside.set(machineId, heard);
@@ -1617,9 +1667,14 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                 return;
               }
               link.takesFiles = body.takesFiles === true;
+              link.takesBotFiles = link.takesFiles && body.takesBotFiles === true;
+              link.checksReferences = body.checksReferences === true;
               link.oneLink = body.oneLink === true;
               if (links.get(machineId) === link) {
-                sending.set(machineId, body.sendsFiles === true);
+                fileSupport.set(machineId, {
+                  sendsFiles: body.sendsFiles === true,
+                  takesBotFiles: link.takesBotFiles,
+                });
               }
               const said = isObject(body.agents) ? body.agents : {};
               link.agents = Object.fromEntries(
@@ -1774,7 +1829,8 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
     },
     linked: (machineId) => links.get(machineId)?.ready === true && !twoConnected(machineId),
     connected: (machineId) => links.has(machineId) && !twoConnected(machineId),
-    sendsFiles: (machineId) => sending.get(machineId),
+    sendsFiles: (machineId) => fileSupport.get(machineId)?.sendsFiles,
+    takesBotFiles: (machineId) => fileSupport.get(machineId)?.takesBotFiles === true,
     offered: (word) => offers.get(word),
     signIns(machineId) {
       const link = links.get(machineId);
@@ -1793,7 +1849,7 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       return looked(link, wait === "fresh");
     },
     forget(machineId) {
-      for (const said of [sending, listed, shownLists]) said.delete(machineId);
+      for (const said of [fileSupport, listed, shownLists]) said.delete(machineId);
     },
     canAskEveryTime,
     async canAskEveryTimeNow(machineId, agent) {
@@ -1826,14 +1882,20 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
       return true;
     },
     bringing: (machineId) => bringing(links.get(machineId)),
+    chatArriving: (taskId) =>
+      [...sockets.values()]
+        .flatMap((open) => [...open])
+        .filter(({ moves }) => moves !== undefined && moves.until >= Date.now())
+        .flatMap(({ arriving }) => [...arriving.values()])
+        .some((chats) => [...chats.values()].includes(taskId)),
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
     dropped: (session) => opened.get(session)?.link.closed === true,
     cut: (session) => opened.get(session)?.cut() === true,
-    carry: (session, files, signal) =>
-      opened.get(session)?.carry(files, signal) ?? Promise.reject(new MachineGoneError()),
+    carry: (session, files, signal, fromBot) =>
+      opened.get(session)?.carry(files, signal, fromBot) ?? Promise.reject(new MachineGoneError()),
     adapter(machineId, asked) {
       const link = links.get(machineId);
       if (link?.ready !== true || twoConnected(machineId)) return undefined;

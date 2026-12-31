@@ -15,6 +15,7 @@ import {
   cleanLine,
   cutText,
   emptyActivity,
+  guessKind,
   type EngineLine,
   type InterSessionMessage,
   isDrawnPictureSize,
@@ -25,6 +26,7 @@ import {
   type LimitLowered,
   type MissedRun,
   type RoutineMade,
+  MISSED_WHYS,
   MAX_HISTORY_ITEMS,
   MAX_REACTION_NAMES,
   MAX_REACTIONS_PER_MESSAGE,
@@ -58,7 +60,7 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS } from "@clawtrate/engine/wire";
+import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS, saidInto } from "@clawtrate/engine/wire";
 import { scheduleOf } from "../schedule.ts";
 import {
   answeredByStanding,
@@ -87,19 +89,31 @@ const ROLES: Record<string, TranscriptItem["role"]> = {
   system: "system",
 };
 
+export const ownDocument = (message: Message, file: TaskFile) =>
+  message.role === "person" &&
+  senderOf(message) === null &&
+  (!message.from || message.from.you) &&
+  !message.writerUnknown &&
+  !message.cantChange &&
+  message.handed !== false &&
+  !isShownPictureType(file.type) &&
+  file.type !== "application/vnd.clawtrate.page" &&
+  (file.type === "application/pdf" ||
+    !["audio", "video", "picture"].includes(guessKind(file.name)));
+
 /** The files a person sent with a message, as a screen draws them. */
-const attachmentsOf = (message: Message) =>
+const attachmentsOf = (message: Message, delivered: boolean) =>
   message.files.map((file) => ({
     fileName: file.name,
     mimeType: file.type,
     sizeBytes: file.size,
-    // Only for a picture drawn from a smaller copy: any other is held whole as it is drawn.
-    ...(isShownPictureType(file.type) && isReducedPictureSize(file.size) && { fileId: file.id }),
+    ...(((delivered && ownDocument(message, file)) ||
+      (isShownPictureType(file.type) && isReducedPictureSize(file.size))) && { fileId: file.id }),
   }));
 
 /**
- * The threads a person linked in a message, each as the engine served it: a message folded from
- * a live event keeps the state it was sent with until the task is opened again.
+ * The threads a person linked in a message, each as the engine served it: one said to be archived
+ * or gone opens again once its task is listed (`staticFoldOf`).
  */
 const linksOf = (message: Message): SentThreadLink[] =>
   message.links.map(({ taskId, name, state }) => ({
@@ -214,6 +228,8 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
       return { kind: line.kind, count: line.count };
+    case "google-access":
+      return { kind: line.kind, botId: line.botId, botSequence: line.botSequence };
     case "tools-shadowed":
       return { kind: line.kind, agent: line.agent };
     case "folder-tools-off":
@@ -712,6 +728,7 @@ const toldWords = ({ text, change, line }: Message): string =>
 
 /** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
 const settingChangeOf = ({
+  botId,
   changeId,
   setting,
   undone,
@@ -721,6 +738,13 @@ const settingChangeOf = ({
   settingChange: {
     changeId,
     setting: settingId(setting),
+    // ask_again changes only the calling bot. Discard an inconsistent or incomplete key.
+    ...(isId(botId) &&
+      setting.slice(0, setting.lastIndexOf(":")) === `asks-again:${botId}` &&
+      setting.length > setting.lastIndexOf(":") + 1 && { rulesBotId: botId }),
+    ...(setting.startsWith("agent-install:") && {
+      installAgent: setting.slice("agent-install:".length),
+    }),
     undone,
     replaced: replacedBy !== undefined,
     ...(yours !== undefined && { yours }),
@@ -730,7 +754,7 @@ const settingChangeOf = ({
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
   if (role !== "system" || !isId(checkInId) || missedRun === undefined) return null;
-  const { kind, name, dueAt, timeZone, wallAt, plan } = missedRun;
+  const { kind, name, dueAt, timeZone, wallAt, plan, sinceWallAt, days, why } = missedRun;
   const out =
     kind === "routine-plan-out" && plan !== undefined && isId(plan.id) && isId(plan.name)
       ? { id: plan.id, name: plan.name, until: plan.until }
@@ -745,6 +769,10 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
     dueAt: dueAt >= 0 ? date(dueAt) : null,
     timeZone: words(timeZone),
     wallAt: date(wallAt),
+    ...(isCount(sinceWallAt) &&
+      date(sinceWallAt) !== null &&
+      isCount(days) && { sinceWallAt, days }),
+    ...(why !== undefined && MISSED_WHYS.includes(why) && { why }),
     ...(out && { plan: out }),
   };
 }
@@ -854,7 +882,7 @@ function itemOf(
     ...(message.directInstruction === true && { directInstruction: true as const }),
     ...(branchable && { branchable: true }),
     ...(brief ? { brief: true as const } : {}),
-    ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
+    ...(message.files.length > 0 ? { attachments: attachmentsOf(message, sender === null) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
     ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
@@ -1182,7 +1210,7 @@ function outgoing(
     leftAt: message.createdAt,
     createdAt: message.createdAt,
     error: null,
-    attachments: attachmentsOf(message),
+    attachments: attachmentsOf(message, false),
     ...(message.app && { app: message.app }),
     ...(message.quotes && { quotes: message.quotes }),
     ...(message.replyTo && {
@@ -1499,8 +1527,12 @@ function foldTurn(
   started: (item: WorkItem) => string | null,
   sentAgain = false,
   onNo?: Run["endedOnNo"],
+  sendsAgain?: number,
 ): Run {
-  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo];
+  const from = [
+    ...[work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo],
+    sendsAgain,
+  ];
   const prev = folded.get(turn);
   if (prev !== undefined && alike(prev.from, from)) return prev.run;
   const made = runOf(turn, work, requests, reply, messaged, started);
@@ -1509,6 +1541,7 @@ function foldTurn(
     ...(limit === undefined ? {} : { turnLimit: limit }),
     ...(gave ? { gaveBack: true as const } : {}),
     ...(sentAgain ? { sentAgain: true as const } : {}),
+    ...(sendsAgain === undefined ? {} : { sendsAgain }),
     ...(onNo === undefined ? {} : { endedOnNo: onNo }),
   };
   folded.set(turn, { from, run });
@@ -1596,6 +1629,8 @@ function staticFoldOf(
   // What the ids the messages here were sent under begin with: of one that is another sent again,
   // what that one's are known by (`sendAgainPrefix`).
   const sentUnder = new Set<string>();
+  // The runs the person said more into, or answered a question of.
+  const saidMore = new Set<string>();
 
   const brief = briefOf(record);
   const running = record.turns.find((turn) => turn.status === "running");
@@ -1624,6 +1659,7 @@ function staticFoldOf(
         if (message.status === "streaming") storedStreamingByTurn.set(message.turnId, message);
       }
       if (message.status === "steered") lastSteerByTurn.set(message.turnId, message);
+      if (message.role === "person") saidMore.add(message.turnId);
     }
 
     // An answer to a question goes on in the thread of the run that asked.
@@ -1683,6 +1719,14 @@ function staticFoldOf(
         const source = tasks[record.task.botId]?.find((each) => each.key === line.taskId);
         const state = source ? "open" : line.state === "open" ? "unlisted" : line.state;
         shown.push({ ...item, engineLine: { ...line, state, title: source?.title ?? line.title } });
+      } else if (item.links?.some((link) => link.state === "archived" || link.state === "gone")) {
+        const links = item.links.map((link) =>
+          (link.state === "archived" || link.state === "gone") &&
+          listedIndex.ownerByTask.has(link.key)
+            ? { ...link, state: "open" as const }
+            : link,
+        );
+        shown.push({ ...item, links });
       } else shown.push(item);
       drawn.add(item.id);
     }
@@ -1691,6 +1735,16 @@ function staticFoldOf(
   const messaged = (item: WorkItem) =>
     messagedOf(item, record.task, botNames, listedIndex, repliedFrom);
   const started = (item: WorkItem) => startedOf(item, record.task, listedIndex);
+
+  /** How many messages go with `messageId` when it is sent again; undefined for it alone. */
+  const sendsWith = (messageId: string): number | undefined => {
+    const attempts = startedBy.get(messageId) ?? [];
+    const first = record.messages[messageFirstIndex.get(messageId) ?? -1];
+    if (first === undefined || !attempts.some((id) => saidMore.has(id))) return undefined;
+    const went = (id: string) => sentUnder.has(sendAgainPrefix(id));
+    const { length } = saidInto(first, new Set(attempts), record.messages, went);
+    return length > 1 ? length : undefined;
+  };
 
   const staticRuns: Run[] = [];
   const gaveBackByTurn: boolean[] = [];
@@ -1719,6 +1773,10 @@ function staticFoldOf(
     const sentAgain =
       (turn.status === "failed" || turn.status === "stopped") &&
       sentUnder.has(sendAgainPrefix(turn.messageId));
+    const sendsAgain =
+      (turn.status === "failed" || turn.status === "stopped") && !sentAgain
+        ? sendsWith(turn.messageId)
+        : undefined;
     gaveBackByTurn.push(gave);
     messagedByTurn.push(messagedList);
     startedByTurn.push(startedList);
@@ -1737,6 +1795,7 @@ function staticFoldOf(
           started,
           sentAgain,
           endedOnNo(turn, work, reqs, record.messages),
+          sendsAgain,
         ),
         turn,
         repliesByTurn.get(turn.id) ?? [],

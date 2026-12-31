@@ -5,8 +5,10 @@ import {
   type Bot,
   type ClawtrateState,
   type Task,
+  WHILE_OPEN,
 } from "@clawtrate/core";
-import { LIST_WORDS, listNote } from "../presentation/summary.ts";
+import { LIST_WORDS, listNote, TASK_WORDS } from "../presentation/summary.ts";
+import { tasksToCome } from "../presentation/access.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import {
   memo,
@@ -28,6 +30,9 @@ import {
   type FlatList,
   type FlatListProps,
 } from "react-native";
+import { macSession } from "../../../../packages/ui/src/settings/mac-session.ts";
+import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { macRun, MacSessionRow } from "../components/MacSessionRow.tsx";
 import { useHomeRefresh } from "../components/HomeRefresh.tsx";
 import { ScreenFrame, useSidePaneIndicators } from "../components/ScreenFrame.tsx";
 import type { FirstBotFlow } from "../presentation/first-bot.ts";
@@ -77,12 +82,21 @@ import {
   settingsDotTone,
   Top,
 } from "../components/Top.tsx";
-import { Button, Dot, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import {
+  Button,
+  Dot,
+  dotColor,
+  Name,
+  RoundButton,
+  Txt,
+  UnreadDot,
+  foldState,
+} from "../components/ui.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
-import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
+import { GATEWAY_APPEARANCE, gatewayState, phoneMachine } from "../presentation/gateway-state.ts";
 import { StateMark } from "../components/StateMark.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
-import { BotTaskHost, HostedList, type TaskActions } from "./ConversationList.tsx";
+import { BotTaskHosts, HostedList, type TaskActions } from "./ConversationList.tsx";
 import {
   homeModel,
   unreadSeenOnPhone,
@@ -104,7 +118,7 @@ import { homeTeams } from "../presentation/bot-teams.ts";
 import { settled } from "../engine.ts";
 import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
-import { sharedMachineLabel } from "../machine.ts";
+import { sharedMachineInside, sharedMachineLabel } from "../machine.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine, rowTime } from "../../../../packages/ui/src/format.ts";
 
@@ -170,7 +184,8 @@ function Row({
       testID={`bot-preview-${redact(row.bot.id)}`}
       size={S["text-md"]}
       color="text-muted"
-      numberOfLines={stack ? 2 : 1}
+      // Until when its engine runs is never cut, and what was said last still shows after it.
+      numberOfLines={(stack ? 2 : 1) * (machine?.endsWith(WHILE_OPEN) ? 2 : 1)}
       style={{ flex: 1 }}
     >
       {[machine, redact(row.preview)].filter(Boolean).join(" · ")}
@@ -377,7 +392,7 @@ function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggl
       accessibilityLabel={redact(
         [`${bot.name}'s chats`, sharedMachineLabel(runtime)].filter(Boolean).join(", "),
       )}
-      accessibilityState={{ expanded: open }}
+      {...foldState(open)}
       onPress={() => onToggle()}
       style={({ pressed }) => ({
         width: TOUCH.taskRow,
@@ -527,7 +542,11 @@ function MoreChats({
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
-  const words = more.all ? "Show less" : `Show ${more.count - TASKS_SHOWN} more`;
+  const words = more.all
+    ? "Show less"
+    : more.loading
+      ? "Show more"
+      : `Show ${more.count - TASKS_SHOWN} more`;
   return (
     <View style={{ flexDirection: "row" }}>
       <GuideLine inset={inset} />
@@ -818,6 +837,12 @@ function useSettledNeeds(state: ClawtrateState) {
 }
 
 type Entry =
+  | {
+      kind: "mac";
+      id: string;
+      runId: string | null;
+      session: NonNullable<ReturnType<typeof macSession>>;
+    }
   | { kind: "team"; id: string; row: ReturnType<typeof homeTeams>[number] }
   | { kind: "work"; id: string; group: string; row: WorkRow; divided: boolean }
   | {
@@ -1125,11 +1150,11 @@ function HomeInner({
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
   const makes = makesBots(state);
-  // Named as the computer's heading names it: "Garden Mac 2" beside another Garden Mac.
+  // Named apart from the other computers: "Garden Mac 2" beside another Garden Mac.
   const note = listNote(
     state.bots.length,
     state.discovery,
-    machine ?? engineMachine(state.connection),
+    sharedMachineInside(runtime) ?? engineMachine(state.connection),
     makes,
   );
   const newBot =
@@ -1141,6 +1166,24 @@ function HomeInner({
   const pinnedApps = apps ? keptApps(state).filter((app) => app.pinnedAt !== null) : [];
   const entries: Entry[] = [];
   const all = work?.allTasks;
+  const session = !all && macSession(state);
+  if (session) {
+    const { connection } = state;
+    const runId = macRun(state, session.task.key, session.bot.name);
+    entries.push({
+      kind: "mac",
+      runId,
+      id: JSON.stringify([
+        runtime.generation,
+        shownStamp(connection),
+        connection.hello,
+        session.bot.id,
+        session.task.key,
+        runId,
+      ]),
+      session,
+    });
+  }
   const preset =
     work && canOperate(state.connection)
       ? newTaskBots(
@@ -1260,13 +1303,14 @@ function HomeInner({
       }
   }
   if (swipedTask !== null && !entries.some((entry) => entry.id === swipedTask)) setSwipedTask(null);
+  const hiddenUnread = !hiddenOpen && model.hidden.some((row) => row.unread);
   const hiddenToggle = (
     <View testID="hidden-section" style={{ marginTop: S["space-2"] }}>
       <Pressable
         testID="hidden-toggle"
         accessibilityRole="button"
-        accessibilityLabel={`${hiddenToggleWords(everyBotHidden, hiddenOpen)}, ${model.hidden.length}`}
-        accessibilityState={{ expanded: hiddenOpen }}
+        accessibilityLabel={`${hiddenToggleWords(everyBotHidden, hiddenOpen)}, ${model.hidden.length}${hiddenUnread ? ", unread" : ""}`}
+        {...foldState(hiddenOpen)}
         onPress={() => setHiddenOpen((was) => !was)}
         style={({ pressed }) => ({
           minHeight: TOUCH.taskRow,
@@ -1287,6 +1331,7 @@ function HomeInner({
         <Txt size={S["text-sm"]} color="text-faint">
           {String(model.hidden.length)}
         </Txt>
+        {hiddenUnread && <UnreadDot />}
       </Pressable>
     </View>
   );
@@ -1339,7 +1384,7 @@ function HomeInner({
         <Button
           small
           label="Options"
-          spoken={`Session options for ${machine}`}
+          spoken={`Session options for ${sharedMachineInside(runtime)}`}
           onPress={onSessionEnded}
         />
       ) : (
@@ -1347,25 +1392,24 @@ function HomeInner({
           <Button
             small
             label="Reconnect"
-            spoken={`Reconnect to ${machine}`}
+            spoken={`Reconnect to ${sharedMachineInside(runtime)}`}
             onPress={() => void send({ type: "retry" }).catch(() => {})}
           />
         )
       )}
     </View>
   );
-  const taskHosts = state.bots.map((bot) => (
-    <BotTaskHost
-      key={bot.id}
+  const taskHosts = (
+    <BotTaskHosts
+      bots={state.bots}
       hosts={hosts}
       state={state}
-      bot={bot}
       now={now}
       openKey={selectedKey}
       onTaskGone={onTaskGone}
       onOpenBeside={onOpenBeside}
     />
-  ));
+  );
   if (actions.orderEditor) return actions.orderEditor;
   if (embedded)
     return (
@@ -1615,9 +1659,30 @@ function HomeInner({
           </>
         }
         ref={listRef}
-        renderRow={({ item, index }, taskActions) => {
+        botId={(item) =>
+          item.kind === "work"
+            ? item.row.bot.id
+            : item.kind === "chat"
+              ? item.chat.bot.id
+              : undefined
+        }
+        renderRow={({ item, index }, host) => {
           const animate = active && visible.has(item.id);
           switch (item.kind) {
+            case "mac":
+              return (
+                <MacSessionRow
+                  {...item.session}
+                  runId={item.runId}
+                  connection={state.connection}
+                  mac={
+                    sharedMachineInside(runtime) ??
+                    phoneMachine(state.connection, runtime.engineSession)
+                  }
+                  onOpen={onOpenChat}
+                  onLost={actions.tell}
+                />
+              );
             case "heading":
               return (
                 <View
@@ -1743,7 +1808,6 @@ function HomeInner({
               );
             case "work": {
               const row = item.row;
-              const host = taskActions.get(row.bot.id);
               const task = host && row.task;
               const swipe = task ? host.swipe(task, () => setSwipedTask(null)) : [];
               const drawn = (
@@ -1825,9 +1889,14 @@ function HomeInner({
                     ))}
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Name weight="strong" size={S["text-base"]} numberOfLines={1}>
+                    {/* Not `Name`, which cuts a word longer than its line. */}
+                    <Txt
+                      weight="strong"
+                      size={S["text-base"]}
+                      numberOfLines={stack ? undefined : 1}
+                    >
                       {redact(team.name)}
-                    </Name>
+                    </Txt>
                     <Txt size={S["text-md"]} color="text-muted" numberOfLines={stack ? 2 : 1}>
                       {detail}
                     </Txt>
@@ -1898,7 +1967,6 @@ function HomeInner({
               );
             }
             case "chat": {
-              const host = taskActions.get(item.chat.bot.id);
               const task = state.tasksByBot[item.chat.bot.id]?.find(
                 (each) => each.key === item.chat.key,
               );
@@ -1950,7 +2018,9 @@ function HomeInner({
             )}
             {state.discovery.partial && (
               <Txt size={S["text-sm"]} color="text-faint" style={{ padding: 10 }}>
-                {LIST_WORDS.partial}
+                {tasksToCome(state) && state.connection.status === "connected"
+                  ? TASK_WORDS.loading
+                  : LIST_WORDS.partial}
               </Txt>
             )}
             {otherMachines}

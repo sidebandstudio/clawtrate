@@ -110,11 +110,17 @@ export function toSidebar(prefs: RosterPrefs): SidebarPrefs {
   };
 }
 
-/** Keep the other computer's visible order when a drag first switches the list to manual. */
-export function startOrder(scope: string, shown: string[]): void {
+/**
+ * Keep the other computer's visible order when a drag first switches the list to manual. Answers what
+ * takes it back, as Undo of the drag does (#7424): kept, the next drag would bring this one's order.
+ */
+export function startOrder(scope: string, shown: string[]): () => void {
   const prefs = readRoster(scope);
-  if (prefs.manual.length > 0 || shown.length === 0) return;
-  writePreference(rosterKey(scope), JSON.stringify({ ...prefs, manual: shown }));
+  if (prefs.manual.length > 0 || shown.length === 0) return () => {};
+  const keep = (manual: string[]) =>
+    writePreference(rosterKey(scope), JSON.stringify({ ...readRoster(scope), manual }));
+  keep(shown);
+  return () => keep([]);
 }
 
 /** One change applied to this device's own arrangement. */
@@ -194,7 +200,9 @@ export function useRoster(
   const gateway = sync?.sidebar?.status === "ok" ? sync.sidebar : null;
   /** Where the arrangement lives: the gateway once it holds one, or once a writing connection would start it. */
   const synced = gateway !== null && (gateway.prefs !== null || sync!.interactive);
-  const prefs = gateway?.prefs ? fromSidebar(gateway.prefs, current.prefs.sort) : current.prefs;
+  const prefs = gateway?.prefs
+    ? fromSidebar(gateway.prefs, current.prefs.sort, current.prefs.manual)
+    : current.prefs;
   const latest = useRef({ sync, synced, local: current.prefs });
   useLayoutEffect(() => {
     latest.current = { sync, synced, local: current.prefs };
@@ -221,6 +229,14 @@ export function useRoster(
       (sort: SortOrder) => {
         writePreference(SORT_KEY, sort);
         update((p) => ({ ...p, sort }));
+      },
+      [update],
+    ),
+    /** Puts the sort and this device's own order back as they were. */
+    putBack: useCallback(
+      ({ sort, manual }: Pick<RosterPrefs, "sort" | "manual">) => {
+        writePreference(SORT_KEY, sort);
+        update((p) => ({ ...p, sort, manual }));
       },
       [update],
     ),

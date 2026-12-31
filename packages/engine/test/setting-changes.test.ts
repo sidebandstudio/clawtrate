@@ -3,6 +3,7 @@
 // the same setting stands, and the card a run no person's own words began gets. Each command is
 // committed as the tool endpoint and the runner commit it, against the engine's record alone.
 import {
+  ALLOWED_MAX,
   ASK_FIRST_TOOLS,
   ScriptedAgent,
   type AgentAdapter,
@@ -1115,6 +1116,26 @@ describe("#3873: a bot changes its own access", () => {
       expect(asks(s, turnId, PUSH).open).toBe(false);
     });
 
+    it("#8625: Undo of Ask again identifies a full list without restoring the action", async () => {
+      const s = setting({ permissions: "ask" });
+      const turnId = s.asked();
+      always(s, turnId, PUSH);
+      await again(s, "git push");
+      for (let i = 0; i < ALLOWED_MAX; i++)
+        always(s, turnId, { kind: "command", command: `echo ${i}` });
+      const changeId = s.changeOf(0);
+      expect(s.undo(changeId).receipt).toMatchObject({
+        status: "refused",
+        refusedKind: "undo-rules-full",
+        error: "The Always allow list is full.",
+      });
+      expect(ada(s).allowed).not.toContainEqual(PUSH);
+      expect(s.lines()[0]!.change).toMatchObject({ botId: "ada", undone: false });
+      await again(s, "echo 0");
+      expect(ada(s).allowed).not.toContainEqual(PUSH);
+      expect(s.undo(changeId).receipt.status).toBe("accepted");
+    });
+
     it("#3873: a person's newer Always allow of the same action takes the Undo, and another action's leaves it", async () => {
       const s = setting();
       const turnId = s.asked();
@@ -1387,7 +1408,7 @@ describe("#3873: a bot changes its own access", () => {
       }
     });
 
-    it("#5129: asked to take one off, or for another bot's list, it says where the person does that", async () => {
+    it("#5129: only the person can remove a rule or change another bot's list", async () => {
       const s = setting();
       const askFirst = [own("message_bot")];
       for (const botId of ["ada", "kit"]) s.ok("bot.update", { botId, askFirst });
@@ -1395,14 +1416,13 @@ describe("#3873: a bot changes its own access", () => {
       const asks = (more: Record<string, unknown>, name = "message_bot") =>
         s.call(askBeforeEachUse, { name, ...more });
       const off = {
-        refused: `You can only add to this list. The person can take one off in Bot settings, then Rules.${NOTHING}`,
+        refused: `You can only add to this list. Only the person can take one off.${NOTHING}`,
       };
       expect(await asks({ on: false })).toEqual(off);
       expect(await asks({ on: false, bot: "Ada" }, "send_file")).toEqual(off);
       for (const on of [true, false, undefined])
         expect(await asks({ on, bot: "Kit" }, "send_file")).toEqual({
-          refused:
-            "You can only add to your own list. For Kit, the person opens Kit's Bot settings, then Rules.",
+          refused: "You can only add to your own list. Only the person can change Kit's list.",
         });
       expect(await asks({ bot: "Nobody" })).toEqual({
         refused: `No bot of the person's has that name.${NOTHING}`,
@@ -1954,7 +1974,7 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
     });
   }
 
-  it("#3617: a Manager's words rename or remove no subscription, install no agent, update no engine, set no time limit and change no bot's access, and each refusal names where Settings has it", async () => {
+  it("#3617: a Manager's words rename or remove no subscription, install no agent, update no engine, set no time limit and change no bot's access, and each refusal says who can ask", async () => {
     const rename = (work: string) => ({ subscription: work, name: "Client" });
     for (const [tool, input, place] of [
       ["rename_subscription", rename, "Settings › Providers"],
@@ -1978,6 +1998,20 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
       expect(shown.requests, tool).toEqual([]);
       expect(changes(shown), tool).toEqual([]);
       expect(JSON.stringify(shown), tool).toContain(settingNotTheOwner(place));
+      expect(settingNotTheOwner(place)).not.toContain(place);
+      const link =
+        tool === "install_agent"
+          ? "place/agent"
+          : place === "Settings › Providers"
+            ? "place/subscriptions"
+            : place === "Settings › Updates"
+              ? "place/updates"
+              : tool === "set_messages_from"
+                ? "messages"
+                : tool === "ask_before_each_use"
+                  ? "rules"
+                  : null;
+      if (link) expect(JSON.stringify(shown), tool).toContain("clawtrate-setting:" + link + "/");
     }
   });
 

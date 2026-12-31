@@ -31,11 +31,11 @@
           - text: Marlow
           - 'region "Marlow asks: Should I count the archive disk too, or only the data disk?"':
             - heading "Should I count the archive disk too, or only the data disk?" [level=2]
-            - radiogroup "Should I count the archive disk too, or only the data disk?":
+            - group "Should I count the archive disk too, or only the data disk?":
               - listitem:
-                - radio "Only the data disk"
+                - button "Only the data disk"
               - listitem:
-                - radio "Both disks"
+                - button "Both disks"
             - textbox "Type your own answer"
             - button "Send this answer" [disabled]
     - status

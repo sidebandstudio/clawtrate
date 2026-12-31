@@ -3,45 +3,15 @@
 // a door the check holds. While the door says office is older, office's welcome leaves out that it
 // keeps a routine's files, as an engine from before those does.
 
-import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { connect as dial, createServer, type AddressInfo, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "@playwright/test";
-import { scriptedAgents } from "../apps/desktop/src/engine/scripted-agents.ts";
-import { startHostRuntime, type EngineHostRuntime } from "../apps/desktop/src/host/runtime.ts";
-import { createAccessToken, startWebHost } from "../apps/desktop/src/web-host/server.ts";
-import {
-  createEngineClient,
-  type EngineClient,
-  type EngineSocket,
-} from "../packages/engine-client/src/index.ts";
-import { startEngine, type Engine } from "../packages/engine/src/index.ts";
+import type { EngineClient } from "../packages/engine-client/src/index.ts";
 import { joinHome, readWork, setWork } from "../packages/engine/src/work.ts";
+import { startComputer } from "./joined-engines.ts";
 import { settingsPage } from "./settings-page.ts";
-
-/** The scripted agents, each found on its computer and signed in. */
-const agents = new Map(
-  [...scriptedAgents()].map(([kind, adapter]) => [
-    kind,
-    { ...adapter, look: async () => ({ found: true as const, signedIn: true }) },
-  ]),
-);
-
-/** Both engines' owner, made up for this run. */
-const SECRET = randomBytes(32).toString("base64url");
-
-/** The engine's owner, once it is let in. */
-async function ownerOf(engine: Engine): Promise<EngineClient> {
-  const owner = createEngineClient({
-    credential: SECRET,
-    open: (url) => new WebSocket(url) as unknown as EngineSocket,
-  });
-  await owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
-  await expect.poll(() => owner.state.connection.status).toBe("connected");
-  return owner;
-}
 
 /**
  * A port in front of the engine at `port`, for the computer that joins it. `older` hides that the
@@ -104,22 +74,7 @@ test("#7347: a bot whose routine needs a file stays here, routine and file with 
   const dir = mkdtempSync(join(tmpdir(), "move-bots-"));
   const stops: (() => Promise<unknown>)[] = [];
   try {
-    const start = async (name: string, more: { workHome?: string } = {}) => {
-      const engine = await startEngine({
-        home: join(dir, name),
-        ownerSecret: SECRET,
-        agents,
-        env: {},
-        remoteTurns: true,
-        computer: { host: name, os: "test", arch: "arm64" },
-        ...more,
-      });
-      stops.unshift(() => engine.close());
-      const owner = await ownerOf(engine);
-      stops.unshift(async () => owner.stop());
-      return { engine, owner };
-    };
-    const office = await start("office");
+    const office = await startComputer(dir, "office", stops);
     const door = await doorTo(office.engine.port);
     stops.unshift(() => door.close());
     // This computer joins office with a code made there, as `clawtrate-engine work join` does.
@@ -131,7 +86,7 @@ test("#7347: a bot whose routine needs a file stays here, routine and file with 
     const machineId = readWork(work).home!.id;
 
     // Here: Wren, with a routine that reads a file the person gave it.
-    const here = await start("studio", { workHome: work });
+    const here = await startComputer(dir, "studio", stops, work);
     const made = await here.owner.command("bot.create", {
       name: "Wren",
       job: "Plans the day.",
@@ -166,30 +121,7 @@ test("#7347: a bot whose routine needs a file stays here, routine and file with 
       ]);
     await kept();
 
-    const runtime = (await startHostRuntime({
-      kind: "web",
-      displayName: "Clawtrate Web",
-      version: "0.2.0",
-      engine: {
-        port: here.engine.port,
-        ownerSecret: SECRET,
-        engineId: here.engine.engineId,
-        dropped() {},
-      },
-    })) as EngineHostRuntime;
-    stops.unshift(() => runtime.stop());
-    const accessToken = createAccessToken();
-    const host = startWebHost({
-      runtime,
-      staticDir: process.env.CLAWTRATE_E2E_STATIC!,
-      host: "127.0.0.1",
-      port: 0,
-      accessToken,
-    });
-    stops.unshift(() => host.close());
-    await new Promise((listening) => host.server.once("listening", listening));
-    const { port } = host.server.address() as AddressInfo;
-    await page.goto(`http://127.0.0.1:${port}/?token=${accessToken}`);
+    await page.goto(await here.serve());
     await expect(
       page.getByTestId("bot-list").getByRole("button", { name: /^Wren(,|$)/ }),
     ).toBeVisible();
@@ -207,9 +139,9 @@ test("#7347: a bot whose routine needs a file stays here, routine and file with 
     await expect(sheet.getByTestId("move-choose")).toHaveText(["Wren"]);
     await sheet.getByRole("button", { name: "Move 1 bot" }).click();
 
-    // Refused before anything goes, with what to do about it.
+    // The refusal names the destination. The bot, routine and file stay here.
     await expect(sheet.getByRole("alert")).toHaveText(
-      "A routine needs a file. Update Clawtrate on office before moving this bot.",
+      "The Clawtrate engine on office can't take a file this bot's routine needs.",
       { timeout: 30_000 },
     );
     await expect(sheet.getByTestId("move-bot")).toContainText("Didn't move");
@@ -220,7 +152,7 @@ test("#7347: a bot whose routine needs a file stays here, routine and file with 
     // Office is updated: the same bot goes, once a person there allows it.
     door.older = false;
     await sheet.getByRole("button", { name: "Move again" }).click();
-    await expect(sheet).toContainText("Allow it on office, in its Settings › Computers.", {
+    await expect(sheet).toContainText("The move continues once someone approves it on office.", {
       timeout: 30_000,
     });
     await office.owner.call("machine.move.allow", { machineId, bots: 1 });

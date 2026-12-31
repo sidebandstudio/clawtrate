@@ -1,5 +1,5 @@
 // OpenCode on the engine's first-run page: listed once it is on the computer, and until then folded
-// under More agents, which starts closed; with only its free models, ready once the person has
+// under More agents, which starts closed; with only its own models, ready once the person has
 // chosen them; signed out, its row offers Check again, never Sign in, with its own command under
 // Other ways; there, ready. Which agents fold, and when one moves up, is `foldedAgents`.
 import {
@@ -24,7 +24,8 @@ const row = (agent: EngineAgent["agent"], state: EngineAgent["state"]): EngineAg
   state,
   canInstall: agent !== "opencode",
   canSignIn: agent !== "opencode",
-  installCommand: agent === "opencode" ? "npm install -g opencode-ai@1" : null,
+  installCommand:
+    agent === "opencode" ? "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1" : null,
   ...(agent === "opencode" ? { signInCommand: "opencode auth login" } : {}),
   installing: false,
   installUnfinished: false,
@@ -165,11 +166,9 @@ describe("OpenCode on the first-run page", () => {
 
   it("#5467: signed out, with no free models listed: it says so with Check again, no Sign in, and its own command under Other ways, closed", () => {
     const shown = openCodeRow(page("not-signed-in", true))!.replaceAll("&#x27;", "'");
-    expect(shown).toContain("Couldn't load the free models.");
+    expect(shown).toContain("Couldn't load OpenCode's models.");
     expect(shown).not.toMatch(/<details[^>]* open/);
-    expect(shown).toContain(
-      "To use another provider, run this command in Terminal, then press Check again.",
-    );
+    expect(shown).toContain("After signing in to another provider, press Check again.");
     const other = shown.indexOf(W.otherWays);
     expect(other).toBeGreaterThan(-1);
     expect(shown.indexOf("<code>")).toBeGreaterThan(other);
@@ -197,13 +196,18 @@ describe("OpenCode on the first-run page", () => {
   });
 });
 
-describe("OpenCode with only its free models", () => {
-  const shown = (freeModels: "offered" | "chosen", opened: "opencode" | null = null) =>
+describe("OpenCode with only its own models", () => {
+  const shown = (
+    freeModels: "offered" | "chosen",
+    opened: "opencode" | null = null,
+    models: AccountsState["models"] = [],
+  ) =>
     renderToStaticMarkup(
       createElement(BridgeProvider, {
         bridge,
         children: createElement(FirstRun, {
           agents: [{ ...row("opencode", "unknown"), canInstall: true, freeModels }],
+          setupAccounts: { ...initialAccountsState, models },
           accounts: [],
           computer: "this Mac",
           first: true,
@@ -216,20 +220,65 @@ describe("OpenCode with only its free models", () => {
   const start = (html: string) =>
     html.slice(html.lastIndexOf("<button", html.indexOf(`>${W.start}<`)));
 
+  const known = {
+    provider: "opencode",
+    id: "opencode/demo",
+    name: "Demo",
+    available: true,
+    levels: [],
+    defaultLevel: null,
+    price: "free" as const,
+  };
+
+  it("#7125: every model must be free, and current prices take precedence over older notes", () => {
+    const legacy = { ...known, id: "opencode/older", note: "Free. Its maker may use your chats." };
+    const { price: _price, ...older } = legacy;
+    const pageOf = (models: AccountsState["models"]) =>
+      shown("offered", null, models).replaceAll("&#x27;", "'");
+    expect(pageOf([known, older, { ...known, id: "default", price: "unknown" }])).toContain(
+      W.freeNoAccount,
+    );
+    expect(pageOf([known, { ...older, price: "unknown" }])).toContain(W.priceUnknown);
+    expect(pageOf([known, { ...older, price: "paid" }])).toContain(W.priced);
+    expect(pageOf([{ ...older, note: "OpenCode didn't say what it costs." }])).toContain(
+      W.priceUnknown,
+    );
+    expect(shown("chosen", null, [{ ...known, price: "unknown" }])).not.toContain("free models");
+  });
+
+  it("#7125: an account-free list with no prices keeps consent and makes no promise that it is free", () => {
+    const open = shown("offered", "opencode").replaceAll("&#x27;", "'");
+    expect(open).toContain("Step 2 of 2");
+    expect(open).toContain("OpenCode doesn't say what these models cost.");
+    expect(open).toContain(">Use OpenCode's models</button>");
+    const paid = shown("offered", "opencode", [{ ...known, price: "paid" }]).replaceAll(
+      "&#x27;",
+      "'",
+    );
+    expect(paid).toContain("Some models cost money.");
+    expect(paid).toContain(W.freeModelsLine);
+    expect(paid).not.toMatch(/free models/i);
+    expect(open).toContain(W.freeModelsLine);
+    expect(open).not.toMatch(/free models/i);
+    expect(openCodeRow(shown("chosen").replaceAll("&#x27;", "'"))).toContain(
+      "Uses OpenCode's own models",
+    );
+  });
+
   it("#5467: not chosen, it is never ready: Set up opens what choosing them means, and no bot can start", () => {
-    const closed = shown("offered");
+    const closed = shown("offered", null, [known]);
     expect(openCodeRow(closed)).toContain(`>${W.setUp}<`);
     expect(openCodeRow(closed)).toContain('aria-label="Set up OpenCode"');
     expect(openCodeRow(closed)).not.toContain(`>${W.ready}<`);
     expect(start(closed)).toMatch(/^<button[^>]* disabled/);
-    const open = shown("offered", "opencode");
+    const open = shown("offered", "opencode", [known]);
     expect(open).toContain(W.freeModelsLine.replaceAll("'", "&#x27;"));
     expect(open).toContain(`>${W.useFreeModels}</button>`);
     expect(open.indexOf("<code>")).toBeGreaterThan(open.indexOf(W.otherWays));
   });
 
   it("#5467: chosen, it is ready, and says that it uses them", () => {
-    const html = shown("chosen", "opencode");
+    const html = shown("chosen", "opencode", [known]);
     expect(openCodeRow(html)).toContain(`>${W.ready}<`);
     expect(openCodeRow(html)).toContain(W.usesFreeModels.replaceAll("'", "&#x27;"));
     expect(html).not.toContain(W.freeModelsLine.replaceAll("'", "&#x27;"));
@@ -272,7 +321,7 @@ describe("OpenCode too old for any bot", () => {
         }),
       );
       const shown = openCodeRow(html)!;
-      expect(shown).toContain("Update OpenCode on this Mac to use it.");
+      expect(shown).toContain("OpenCode on this Mac needs an update.");
       expect(shown).toContain(`>${W.checkAgain}<`);
       for (const no of [W.ready, W.installed, W.setUp, W.useFreeModels, "<code>"])
         expect(shown, `${state} ${no}`).not.toContain(no);
@@ -281,9 +330,114 @@ describe("OpenCode too old for any bot", () => {
     }
   });
 
+  it("#8410: Claude Code and Codex too old for any bot say to update them, never that the check failed", () => {
+    for (const [agent, name] of [
+      ["claude", "Claude Code"],
+      ["codex", "Codex"],
+    ] as const)
+      for (const state of ["ready", "unknown", "not-signed-in", "unchecked"] as const) {
+        const html = renderToStaticMarkup(
+          createElement(BridgeProvider, {
+            bridge,
+            children: createElement(FirstRun, {
+              agents: [{ ...row(agent, state), programNeeds: "runs" }],
+              ...{ accounts: [], computer: "this Mac", first: true },
+              ...{ onStart: () => {}, onClose: () => {} },
+            }),
+          }),
+        );
+        expect(html).toContain(`${name} on this Mac needs an update.`);
+        expect(html).toContain(`>${W.checkAgain}<`);
+        for (const no of [W.unchecked(name), `>${W.ready}<`, `>${W.signIn}<`])
+          expect(html, `${agent} ${state} ${no}`).not.toContain(no);
+      }
+  });
+
   it("#5467: too old only for one that asks, it is ready", () => {
     const html = page("ready", false, {}, { programNeeds: "asks" });
     expect(openCodeRow(html)).toContain(`>${W.ready}<`);
+  });
+});
+
+describe("#8657: an install by npm's command, on a Windows computer", () => {
+  const shown = (
+    agent: "opencode" | "copilot" | "kiro",
+    installCommand: string,
+    computer: string,
+  ) => {
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(FirstRun, {
+          agents: [{ ...row(agent, "not-found"), canInstall: false, installCommand }],
+          accounts: [],
+          computer,
+          machine: null,
+          first: false,
+          opened: agent,
+          onStart: () => {},
+          onClose: () => {},
+        }),
+      }),
+    ).replaceAll("&#x27;", "'");
+    const own = html.slice(html.indexOf(`data-agent="${agent}"`));
+    const at = own.indexOf("<details");
+    const plain = (part: string) => part.replace(/<[^>]+>/gu, "");
+    // The row as it opens, and what is folded under Other ways.
+    return at < 0
+      ? { row: own, says: plain(own), folded: "" }
+      : { row: own, says: plain(own.slice(0, at)), folded: plain(own.slice(at)) };
+  };
+  const COPILOT = "npm.cmd install -g @github/copilot@1";
+  const NODE = "If you don't have Node.js, install it from nodejs.org first.";
+
+  it("#8657: OpenCode's row leads with the command under Install OpenCode, with no Get, also from another computer", () => {
+    const command = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
+    for (const computer of ["this PC", "studio"]) {
+      const { row: own, says, folded } = shown("opencode", command, computer);
+      expect(own).toContain('<p class="fr-name">Install OpenCode</p>');
+      expect(says).toContain(
+        `Clawtrate can't install it on ${computer}.${NODE} Then run OpenCode's command in PowerShell and press Check again.${command}CopyCheck again`,
+      );
+      expect(own).toContain('href="https://nodejs.org"');
+      expect(says).not.toContain("Get OpenCode");
+      expect(folded).toBe("");
+    }
+  });
+
+  it("#8657: npm's line from an older engine, which gave it on a Mac too, leaves OpenCode's row as it was, and names Terminal there", () => {
+    const command = "npm install -g opencode-ai@1";
+    for (const [computer, shell] of [
+      ["studio", "Terminal"],
+      ["this PC", "PowerShell"],
+    ] as const) {
+      const { row: own, says, folded } = shown("opencode", command, computer);
+      expect(says).toContain("Get OpenCode");
+      expect(own).not.toMatch(/nodejs|Install OpenCode/u);
+      expect(folded).toContain(
+        `Run OpenCode's command in ${shell}, then press Check again.${command}`,
+      );
+    }
+  });
+
+  it("#8657: GitHub Copilot's says to install Node.js first too, under Other ways, and keeps Get", () => {
+    const { says, folded } = shown("copilot", COPILOT, "this PC");
+    expect(says).toContain("Get GitHub Copilot");
+    expect(folded).toContain(
+      `${NODE} Then run GitHub's command in PowerShell and press Check again.${COPILOT}`,
+    );
+  });
+
+  it("#8657: a command that isn't npm's says nothing of Node.js, and OpenCode's row on a Mac is as it was", () => {
+    for (const computer of ["this PC", "studio"]) {
+      const kiro = shown("kiro", "irm 'https://cli.kiro.dev/install.ps1' | iex", computer);
+      expect(kiro.folded).toContain("Run Kiro's command in PowerShell, then press Check again.");
+      expect(kiro.row).not.toContain("nodejs");
+    }
+    const mac = shown("opencode", "curl -fsSL https://opencode.ai/install | bash", "this Mac");
+    expect(mac.says).toContain("Get OpenCode");
+    expect(mac.row).not.toMatch(/nodejs|Install OpenCode/u);
+    expect(mac.folded).toContain("Run OpenCode's command in Terminal, then press Check again.");
   });
 });
 
@@ -318,7 +472,9 @@ describe("Kiro and GitHub Copilot, signed out", () => {
       expect(shown(agent, by), agent).toContain(`>${W.signIn}<`);
       expect(shown(agent, by), agent).not.toContain("<code>");
       // An engine from before it says nothing of a way.
-      expect(shown(agent), agent).toContain(W.signInByHand);
+      expect(shown(agent), agent).toContain(W.otherWays);
+      expect(shown(agent), agent).not.toMatch(/<details[^>]* open/);
+      expect(shown(agent).indexOf("<code>")).toBeGreaterThan(shown(agent).indexOf(W.otherWays));
       expect(shown(agent), agent).not.toContain(`>${W.signIn}<`);
     }
   });
@@ -371,31 +527,29 @@ describe("More agents", () => {
   });
 });
 
-it("#5255: with no program installed, the welcome offers a free model only when the engine lists OpenCode", () => {
+it("#5255: with no program installed, the welcome offers OpenCode only when the engine lists it", () => {
   const none = { claude: "not-found", codex: "not-found" } as const;
   expect(page(null, true, none)).toContain(
     "Your bots run on your own Claude or ChatGPT plan. Set up the one you have.",
   );
   expect(page("not-found", true, none)).toContain(
-    "Use your Claude or ChatGPT plan, or choose a free model under More agents.",
+    "Use your Claude or ChatGPT plan, or choose OpenCode under More agents.",
   );
   expect(page("not-found", true, none)).not.toContain(W.lead);
 });
 
 it("#5255: after OpenCode moves up, the welcome no longer points to More agents", () => {
   for (const folded of [[], ["kiro"]] as const)
-    expect(W.leadNone(true, folded)).toBe(
-      "Use your Claude or ChatGPT plan, or choose a free model.",
-    );
+    expect(W.leadNone(true, folded)).toBe("Use your Claude or ChatGPT plan, or choose OpenCode.");
 });
 
 it("#5255: with a program already there or a look still going, the welcome skips setup instructions", () => {
   const none = { claude: "not-found", codex: "not-found" } as const;
   for (const [html, lead] of [
-    [page("not-found", true, { ...none, codex: "not-signed-in" }), W.leadFree],
+    [page("not-found", true, { ...none, codex: "not-signed-in" }), W.leadOpenCode],
     [page("ready", true, none), "Your first bot runs on OpenCode."],
     [page("looking", true, none), W.lead],
-    [page("not-found", true, { ...none, claude: "unchecked" }), W.leadFree],
+    [page("not-found", true, { ...none, claude: "unchecked" }), W.leadOpenCode],
   ] as const) {
     expect(html).toContain(lead);
     expect(html).not.toContain("Use your Claude or ChatGPT plan");
@@ -404,7 +558,7 @@ it("#5255: with a program already there or a look still going, the welcome skips
 });
 
 describe("#6640: what each choice costs and needs, before one is chosen", () => {
-  const FREE = "Free models, no account needed.";
+  const UNKNOWN = W.priceUnknown;
   const NEEDS = {
     claude: "Needs a paid Claude plan.",
     codex: "Works with any ChatGPT plan, even the free one.",
@@ -431,7 +585,7 @@ describe("#6640: what each choice costs and needs, before one is chosen", () => 
     ...row(agent, "not-signed-in"),
     signsInBy: "page",
   });
-  const free = (more: Partial<EngineAgent> = {}): EngineAgent => ({
+  const offered = (more: Partial<EngineAgent> = {}): EngineAgent => ({
     ...row("opencode", "unknown"),
     freeModels: "offered",
     ...more,
@@ -439,7 +593,7 @@ describe("#6640: what each choice costs and needs, before one is chosen", () => 
 
   it("says it of an agent that isn't on the computer, also once another is ready", () => {
     expect(toSetUp("opencode", "this Mac")).toBe(
-      "Free models, no account needed, or your own provider. Not on this Mac.",
+      "Use OpenCode without an account or with your own provider. Not on this Mac.",
     );
     for (const [agent, needs] of Object.entries(NEEDS))
       expect(toSetUp(agent as keyof typeof NEEDS, "this Mac")).toBe(`${needs} Not on this Mac.`);
@@ -451,30 +605,30 @@ describe("#6640: what each choice costs and needs, before one is chosen", () => 
         `${needs} Not signed in.`,
       );
     const byHand = { ...row("kiro", "not-signed-in"), canSignIn: false };
-    expect(line(shown([byHand]), "kiro")).toBe(`${NEEDS.kiro} ${W.signInByHand}`);
+    expect(line(shown([byHand]), "kiro")).toBe(W.signInThere("Kiro"));
   });
 
-  it("lists free models that need no account first, where the engine found them and nothing else can run a bot", () => {
-    const html = shown([signedOut("claude"), signedOut("codex"), free()]);
+  it("lists models that need no account first, where the engine found them and nothing else can run a bot", () => {
+    const html = shown([signedOut("claude"), signedOut("codex"), offered()]);
     expect(order(html)).toEqual(["opencode", "claude", "codex"]);
-    expect(line(html, "opencode")).toBe(FREE);
+    expect(line(html, "opencode")).toBe(UNKNOWN);
     // Never chosen by itself: its Set up is a press, and Start waits.
     expect(html).toContain(`>${W.setUp}<`);
     expect(html).not.toContain(W.usesFreeModels);
     expect(html).toMatch(new RegExp(`disabled[^>]*>${W.start}<`));
   });
 
-  it("shows the free choice first even with a ready account and keeps Start available", () => {
-    const html = shown([row("claude", "ready"), signedOut("codex"), free()]);
+  it("shows the choice that needs no account first even with a ready account and keeps Start available", () => {
+    const html = shown([row("claude", "ready"), signedOut("codex"), offered()]);
     expect(order(html)).toEqual(["opencode", "claude", "codex"]);
-    expect(line(html, "opencode")).toBe(FREE);
+    expect(line(html, "opencode")).toBe(UNKNOWN);
     expect(html).toContain(">Ready<");
     expect(html).not.toMatch(new RegExp(`disabled[^>]*>${W.start}<`));
   });
 
   it("names the two agents installed together when there is a third choice", () => {
     const missing = [row("claude", "not-found"), row("codex", "not-found")];
-    for (const other of [free(), row("opencode", "not-found")]) {
+    for (const other of [offered(), row("opencode", "not-found")]) {
       const html = shown([...missing, other]);
       expect(html).toContain(">Set up Claude Code and Codex<");
       expect(html).not.toContain(">Set up both<");
@@ -482,7 +636,7 @@ describe("#6640: what each choice costs and needs, before one is chosen", () => 
     expect(shown(missing)).toContain(">Set up both<");
   });
 
-  it("does not offer a free install without an installer or a command", () => {
+  it("does not offer OpenCode without an installer or a command", () => {
     const html = page(
       "not-found",
       true,
@@ -491,21 +645,21 @@ describe("#6640: what each choice costs and needs, before one is chosen", () => 
         installCommand: null,
       },
     );
-    expect(html).not.toContain("choose a free model");
+    expect(html).not.toContain("choose OpenCode");
   });
 
-  it("offers nothing free where OpenCode has none here, or can't run a bot", () => {
+  it("does not offer OpenCode without an account when it has no models or cannot run a bot", () => {
     for (const each of [
       row("opencode", "not-signed-in"),
       row("opencode", "unchecked"),
-      free({ programNeeds: "runs" }),
-      free({ programUntried: 2 }),
+      offered({ programNeeds: "runs" }),
+      offered({ programUntried: 2 }),
     ]) {
       const html = shown([signedOut("claude"), signedOut("codex"), each]);
       expect(order(html)).toEqual(["claude", "codex", "opencode"]);
-      expect(html).not.toContain("no account needed");
-      expect(html).not.toContain(W.leadFree);
-      expect(shown([row("claude", "ready"), each])).not.toContain(W.leadFree);
+      expect(html).not.toMatch(/no account needed/i);
+      expect(html).not.toContain(W.leadOpenCode);
+      expect(shown([row("claude", "ready"), each])).not.toContain(W.leadOpenCode);
     }
   });
 });
@@ -589,29 +743,35 @@ describe("Before setup", () => {
 
   it("#6452: only a chosen OpenCode model with a known free price gets its short name", () => {
     const id = "opencode/demo";
-    const show = (note: string, chosen = true, named = true) => {
+    const show = (
+      note: string,
+      chosen = true,
+      named = true,
+      price?: "free" | "unknown" | "paid",
+    ) => {
       const freeModels = chosen ? "chosen" : "offered";
       const accounts: AccountsState = {
         ...initialAccountsState,
         accounts: [account("opencode", { status: "unknown", freeModels })],
         models: [
           { ...model("opencode"), startingModelId: id, ...(named && { today: "Demo" }), note },
-          { ...model("opencode", id), note },
+          { ...model("opencode", id), note, ...(price && { price }) },
         ],
       };
       return firstAnswer([{ ...row("opencode", "unknown"), freeModels }], "this Mac", accounts, 0);
     };
-    expect(show("Free. Its maker may use your chats.")).toContain(
-      "Your first bot runs on OpenCode (demo, free).",
-    );
+    const free =
+      "Your first bot runs on OpenCode (demo, free). Clawtrate keeps its chats on this Mac.";
+    expect(show("Free. Its maker may use your chats.")).toBe(free);
+    expect(show("", true, true, "free")).toBe(free);
     expect(show("Free", false)).toBeNull();
     for (const line of [
       show("OpenCode didn't say what it costs."),
-
+      show("Free", true, true, "unknown"),
+      show("Free", true, true, "paid"),
       show("Free", true, false),
     ]) {
-      expect(line).not.toContain("demo");
-      expect(line).not.toContain("free");
+      expect(line).toBe("Your first bot runs on OpenCode. Clawtrate keeps its chats on this Mac.");
     }
   });
 

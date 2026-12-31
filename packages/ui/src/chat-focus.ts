@@ -12,16 +12,21 @@ export function canFocus(element: HTMLElement | null): element is HTMLElement {
   );
 }
 
-export function keepTabInside(event: React.KeyboardEvent<HTMLElement>): void {
-  if (event.key !== "Tab" || event.defaultPrevented) return;
-  // Tab stays inside: from the last control to the first, and back.
-  const items = [
-    ...event.currentTarget.querySelectorAll<HTMLElement>(
+/** The controls Tab can reach in a dialog or the Work drawer, in page order. */
+export function tabStops(root: HTMLElement): HTMLElement[] {
+  return [
+    ...root.querySelectorAll<HTMLElement>(
       "button, a[href], input, select, textarea, summary, [tabindex]",
     ),
   ].filter(
     (element) => element.tabIndex >= 0 && !element.matches(":disabled") && canFocus(element),
   );
+}
+
+export function keepTabInside(event: React.KeyboardEvent<HTMLElement>): void {
+  if (event.key !== "Tab" || event.defaultPrevented) return;
+  // Tab stays inside: from the last control to the first, and back.
+  const items = tabStops(event.currentTarget);
   const first = items[0];
   const last = items.at(-1);
   if (event.shiftKey && document.activeElement === first) {

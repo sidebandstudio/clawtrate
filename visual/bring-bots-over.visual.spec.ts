@@ -369,6 +369,7 @@ async function firstRun(
   theme: Theme,
   options: {
     bots?: ImportBotPreview[];
+    routineWarning?: ImportResult["routineWarning"];
     hermes?: boolean;
     readable?: boolean;
     two?: boolean;
@@ -388,7 +389,11 @@ async function firstRun(
       options.homes ??
       homes(options.hermes ?? true, options.readable ?? true, options.two ?? false, options.why),
     importPreview: {
-      [OC]: { product: "openclaw", bots: options.bots ?? FOUR },
+      [OC]: {
+        product: "openclaw",
+        bots: options.bots ?? FOUR,
+        routineWarning: options.routineWarning,
+      },
       [OC_CLAWTRATE]: { product: "openclaw", bots: HERMES_BOTS },
       [HERMES]: { product: "hermes", bots: HERMES_BOTS },
     },
@@ -666,6 +671,56 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("choose"));
       });
 
+      if (theme === "dark")
+        test("#8666: losing support for Ask before changes leaves the import blocked", async ({
+          page,
+        }) => {
+          const opened = await choose(page, theme);
+          const ask = opened.getByRole("radio", { name: "Ask me first" });
+          await ask.click();
+          await expect(ask).toBeChecked();
+          await page.evaluate(() => {
+            (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState(
+              (state) => {
+                const { reviewsStarts: _previous, ...rest } = state;
+                // The engine inside the app updates with the app. This one has its own update.
+                const { bundledEngine: _inApp, ...connection } = state.connection;
+                return {
+                  ...rest,
+                  connection: { ...connection, serverVersion: "9.0.0" },
+                  engineUpdate: { phase: "available", current: "9.0.0", newest: "9.1.0" },
+                };
+              },
+            );
+          });
+          // This engine can't review what each bot starts on, so every agent is chosen again.
+          const bring = opened.getByRole("button", { name: "Bring 4 bots over" });
+          await expect(bring).toBeDisabled();
+          for (const { name } of FOUR) {
+            await opened.getByRole("button", { name: `Runs on, ${name}: Choose` }).click();
+            await page.getByRole("menuitemradio", { name: "Claude Code" }).click();
+          }
+          await expect(ask).toBeDisabled();
+          await expect(
+            opened.getByRole("radio", { name: "Let it work without asking" }),
+          ).not.toBeChecked();
+          await expect(bring).toBeDisabled();
+          const view = opened.getByRole("button", { name: "View engine updates" });
+          await expect(view).toBeVisible();
+          await page.mouse.move(0, 0);
+          await picture(page, name("engine-needed"));
+          await view.click();
+          await expect(opened).toHaveCount(0);
+          await expect(settingsPage(page).getByTestId("updates-computers")).toContainText("9.1.0");
+          expect(
+            await page.evaluate(() =>
+              (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.some(
+                ({ type }) => type === "importStart",
+              ),
+            ),
+          ).toBe(false);
+        });
+
       test("#5850: the new bots start on working without asking, and with Ask me first a routine waits", async ({
         page,
       }) => {
@@ -772,14 +827,24 @@ for (const theme of ["dark", "light"] as const) {
       });
 
       test("9: again later, only what is new", async ({ page }) => {
-        const opened = await choose(page, theme, AGAIN);
+        const opened = await sheet(page, theme, {
+          bots: AGAIN,
+          hermes: false,
+          routineWarning: "unchecked",
+        });
+        await opened.getByRole("button", { name: "Bring over" }).click();
+        await expect(
+          opened.getByText("Clawtrate couldn't check for routines, so none will come over."),
+        ).toBeVisible();
         await expect(opened.getByTestId("bring-bot")).toHaveText([
           /Already here · 6 new chats/,
           /Already here · nothing new/,
           /New · 3 chats · 1 skill/,
         ]);
         await expect(opened.getByRole("checkbox").nth(1)).not.toBeChecked();
-        await expect(opened.getByRole("button", { name: "Bring over what's new" })).toBeVisible();
+        await expect(
+          opened.getByRole("button", { name: "Bring over what's new and add 1 bot", exact: true }),
+        ).toBeVisible();
         await picture(page, name("again"));
       });
 
@@ -797,7 +862,10 @@ for (const theme of ["dark", "light"] as const) {
       });
 
       test("5: what came, Open each, Undo, and what stayed behind", async ({ page }) => {
-        const opened = await landed(page, theme);
+        const opened = await landed(page, theme, { ...DONE, routineWarning: { withoutBot: 2 } });
+        await expect(
+          opened.getByText("2 routines stay in OpenClaw because their bots aren't there any more."),
+        ).toBeVisible();
         await expect(opened.getByTestId("bring-here").first()).toContainText(
           "112 chats · 3 routines, paused · 5 skills",
         );
@@ -955,6 +1023,9 @@ for (const theme of ["dark", "light"] as const) {
         await expect(opened.getByRole("checkbox").nth(0)).not.toBeChecked();
         for (const at of [1, 2, 3])
           await expect(opened.getByRole("checkbox").nth(at)).toBeChecked();
+        await expect(
+          opened.getByRole("button", { name: "Bring over what's new and add 2 bots", exact: true }),
+        ).toBeVisible();
         await picture(page, name("stopped-partway-checked"));
       });
 
@@ -1474,7 +1545,9 @@ for (const theme of ["dark", "light"] as const) {
         page,
       }) => {
         const opened = await choose(page, theme, AGAIN);
-        await opened.getByRole("button", { name: "Bring over what's new" }).click();
+        await opened
+          .getByRole("button", { name: "Bring over what's new and add 1 bot", exact: true })
+          .click();
         await running(page, { ...RUNNING, bots: { done: 0, total: 2 } });
         await answers(page, {
           importResult: {

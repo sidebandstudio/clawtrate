@@ -95,7 +95,12 @@ const removalOnly = "This account can only be disconnected.";
 const inFlight = "This account is being disconnected. Try again once that ends.";
 
 /** The socket's signal is also its identity. Only one live browser return can be spent. */
-export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
+export function googleAccounts(
+  record: EngineRecord,
+  options?: GoogleOptions,
+  /** Does what clears up after the last start, now unless the engine waits with it (`copied.ts`). */
+  later: (work: () => void) => void = (work) => work(),
+) {
   const clientId = options?.clientId.trim() ?? "";
   const allowed = options?.groups.filter(isGoogleGroup) ?? [];
   const store = options?.keychain;
@@ -790,8 +795,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
           },
         }
       : undefined;
-  if (store) void clearUnfinished().catch(() => {});
-  if (use) void endUnusable().catch(() => {});
+  if (store) later(() => void clearUnfinished().catch(() => {}));
+  if (use) later(() => void endUnusable().catch(() => {}));
   return {
     callers,
     ...(use && { use }),

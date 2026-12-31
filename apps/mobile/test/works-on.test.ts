@@ -8,6 +8,7 @@ import {
   type Bot,
   type BotBinding,
   type BridgeCommand,
+  type CatalogModel,
   type ClawtrateState,
   type EngineAgent,
   type GatewayAccount,
@@ -310,6 +311,26 @@ describe("F-046: on iPhone, a bot's profile", () => {
     }
   });
 
+  it("#8362: on iPhone, Move names only skills in the bot's folder and given files it still has", async () => {
+    const state = stateWith();
+    const bot = state.bots[0]!;
+    const base = W.moveLead("Pip", "Spare laptop", "Garden Mac");
+    for (const [skills, files, sentence] of [
+      [true, true, " Its skills and the files you gave it stay where they are."],
+      [true, false, " Its skills stay where they are."],
+      [false, true, " The files you gave it stay where they are."],
+      [false, false, ""],
+    ] as const) {
+      send.mockResolvedValueOnce({
+        own: skills ? [{ name: "tides" }] : [],
+        agent: [{ name: "plan" }],
+      });
+      send.mockResolvedValueOnce({ files: [{ name: "trip.txt", missing: !files }] });
+      await draw(createElement(MoveSheet, { bot, to: "m-air", state, onClose: vi.fn() }));
+      expect(textOf(byId("move-bot-lead"))).toBe(base + sentence);
+    }
+  });
+
   it("#7845: changing agents warns which chats go back to the bot's model before Move", async () => {
     const bot = { ...stateWith().bots[0]!, ownModels: { chats: 1 } };
     const state = stateWith({ bots: [bot] });
@@ -551,6 +572,64 @@ describe("F-046: on iPhone, a bot's profile", () => {
   });
 });
 
+describe("#8891: on iPhone, a move to a plan that doesn't list the bot's model", () => {
+  const model = (id: string, name: string, more: Partial<CatalogModel> = {}): CatalogModel => ({
+    ...{ provider: "claude", id, name, available: true },
+    ...{ levels: ["low", "medium"], defaultLevel: "medium", ...more },
+  });
+  const own = model("default", "Claude Code picks", { today: "Sonnet" });
+  const sonnet = model("sonnet", "Sonnet");
+  const opus = model("opus", "Opus", { levels: ["low", "high"] });
+  const withPlans = (models: CatalogModel[], bot: Partial<BotBinding> = {}) =>
+    stateWith({
+      accounts: {
+        ...stateWith().accounts,
+        models: [own, opus, sonnet],
+        accounts: [account("claude:claude"), { ...account("claude:work", "Work"), models }],
+        bindings: [{ ...bound("claude", "claude:claude"), model: "opus", effort: "high", ...bot }],
+      },
+    });
+  const pick = async (state: ClawtrateState) => {
+    await draw(
+      createElement(MoveSheet, { bot: state.bots[0]!, to: null, state, onClose: vi.fn() }),
+    );
+    const choice = view!.root.findAll(
+      (node) =>
+        typeof node.type === "string" &&
+        node.props.testID === "move-bot-choice-claude" &&
+        String(labelOf(node)).includes("Work"),
+    )[0]!;
+    await act(async () => choice.props.onPress({ nativeEvent: {} }));
+  };
+  const move = () => act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
+
+  it("#8891: on iPhone, Runs on says which model the bot uses on a plan without its own, and moves it onto that one", async () => {
+    await pick(withPlans([own, sonnet]));
+    expect(textOf(byId("move-bot-model"))).toBe(
+      "Your Claude plan\u00a0·\u00a0Work doesn't list Opus, so Pip will use Sonnet there.",
+    );
+    await move();
+    expect(changes()).toEqual([
+      [expect.objectContaining({ account: "claude:work", model: "default", effort: "medium" })],
+    ]);
+  });
+
+  it("#8891: on iPhone, a model the plan lists, one typed by hand and a plan with no list yet keep the bot's own", async () => {
+    for (const state of [
+      withPlans([own, sonnet, opus]),
+      withPlans([own, sonnet], { model: "typed-model" }),
+      withPlans([own]),
+    ]) {
+      send.mockClear();
+      await pick(state);
+      expect(found("move-bot-model")).toEqual([]);
+      await move();
+      const { model: kept } = state.accounts.bindings[0]!;
+      expect(changes()).toEqual([[expect.objectContaining({ model: kept, effort: "high" })]]);
+    }
+  });
+});
+
 describe("#5616: on iPhone, a move to an agent that decides by itself when it asks", () => {
   /** Pip here on Codex, set to ask before changes or not, with Kiro signed in beside it. */
   const withKiro = (permissions: "ask" | "full") =>
@@ -707,7 +786,8 @@ describe("F-046: on iPhone, a chat", () => {
       endedAt: SEEN,
       error: {
         kind: "machine-away",
-        message: "Studio disconnected. We couldn't confirm how this run ended.",
+        message:
+          "Studio disconnected. We couldn't confirm how this run ended. Check what Pip did before you send it again.",
       },
     } as Partial<Run>);
     const transcript: Transcript = transcriptOf("task-1", [], { runs: [cut] });
@@ -715,7 +795,7 @@ describe("F-046: on iPhone, a chat", () => {
     expect(ended.map((row) => row.kind)).not.toContain("turn-error");
     expect(ended[0]).toMatchObject({
       kind: "ending",
-      text: "Studio disconnected. We couldn't confirm how this run ended.",
+      text: "Studio disconnected. We couldn't confirm how this run ended. Check what Pip did before you send it again.",
     });
   });
 

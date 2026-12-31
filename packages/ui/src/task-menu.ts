@@ -7,6 +7,7 @@ import {
   type ArchivedTask,
   type Task,
 } from "@clawtrate/core";
+import { unsure } from "./task-model.ts";
 
 /** A task's run is active: archiving or deleting it stops the run first. */
 export function isActive(task: Pick<Task, "status">): boolean {
@@ -120,6 +121,17 @@ export const settleWords = (task: Pick<Task, "status">) =>
 export const settleNote = (task: Pick<Task, "status">) =>
   isActive(task) ? TASK_MENU_WORDS.stopAndArchiveNote : TASK_MENU_WORDS.archiveNote;
 
+/**
+ * A chat, told from another under its key: one it was reset to. On the engine its session is its key,
+ * which one kept from the last connection may not have.
+ */
+export const chatIs = ({ key, sessionId }: Pick<Task, "key" | "sessionId">) =>
+  sessionId === null || sessionId === key ? key : `${key} ${sessionId}`;
+
+/** What settling it now does, and to which run. */
+export const settleIs = (task: Pick<Task, "status" | "running">) =>
+  `${settleNote(task)} ${task.running?.turnId ?? ""}`;
+
 export type TaskQuestion = { title: string; body: string[]; confirm: string };
 
 export function stopAndSettleQuestion(
@@ -223,7 +235,8 @@ export const RAIL_NOTICE_MS = { action: 6800, alone: 2800 } as const;
 /** A refusal in the notice's words. */
 export function couldnt(what: string, failure: unknown): string {
   const message = failure instanceof Error ? failure.message : String(failure);
-  return `Couldn't ${what}. ${message}`;
+  // It may have worked: only the engine's own words are true then.
+  return unsure(failure) ? message : `Couldn't ${what}. ${message}`;
 }
 
 /**

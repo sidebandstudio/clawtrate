@@ -128,6 +128,20 @@ async function closeDevice(me: Peer, device: { peer: Peer; id: string }) {
   }
 }
 
+/** Ends the interval the devices went quiet in, then the one they don't answer: they are cut. */
+async function cutOff(me: Peer, clock: ReturnType<typeof manualClock>, ...cut: string[]) {
+  for (let pings = 0; pings < 2; pings += 1) {
+    const pinged = new Promise((resolve) => me.socket.once("ping", resolve));
+    clock.advance(PING_INTERVAL_MS);
+    await pinged;
+    await ask(me, "read", "devices.list");
+  }
+  const { value } = (await ask(me, "read", "devices.list")) as {
+    value: { id: string; connected: boolean }[];
+  };
+  for (const id of cut) expect(value.find((each) => each.id === id)?.connected).toBe(false);
+}
+
 /** A device that keeps `address`, with `choices`, and has no socket open. */
 async function closedDevice(port: number, me: Peer, address = ADDRESS, choices: Frame = {}) {
   const device = await pairDevice(port, me);
@@ -579,7 +593,7 @@ describe("briefOf", () => {
     const state = {
       turn: () => turn,
       message: () => start,
-      messages: () => [start, { ...reply, turnId: "earlier", text: "An earlier reply." }, reply],
+      saidIn: () => [reply],
       checkIn: () => (routine ? { name: routine } : undefined),
     } as unknown as StateView;
     const event = { kind: "turn.ended", payload: { turnId: "turn", status: "finished" } };
@@ -2256,6 +2270,7 @@ describe("notifications to a closed device", () => {
       const record = testRecord(path);
       const db = new DatabaseSync(path);
       onTestFinished(() => db.close());
+      const tokens = new Map<string, string>();
       for (const [person, role] of [
         ["noor", "owner"],
         ["kit", "manager"],
@@ -2263,13 +2278,14 @@ describe("notifications to a closed device", () => {
       ] as const) {
         if (!team) break;
         addPerson(db, person, role);
-        addDevice(record, db, person, ["read", "operate", "manage"]);
+        tokens.set(person, addDevice(record, db, person, ["read", "operate", "manage"]));
       }
       addDevice(record, db, null, ["read", "operate", "manage"], true);
       addDevice(record, db, null, ["read", "operate", "manage"]);
       db.exec(`UPDATE devices SET push_address =
         CASE WHEN owner_device = 1 THEN 'marked' ELSE ifnull(person_id, 'nobody') END`);
-      await serve(record, { clock: manualClock(), push: { url: sender.url } });
+      const clock = manualClock();
+      const { port } = await serve(record, { clock, push: { url: sender.url } });
       const commit = (kind: string, payload: Frame, from: From = FROM.me) => {
         const done = record.commit({ id: `w-${++ids}`, kind, payload, at: ids, from });
         expect(done.receipt.status, `${kind}: ${done.receipt.error}`).toBe("accepted");
@@ -2302,8 +2318,21 @@ describe("notifications to a closed device", () => {
         const card = { kind, prompt: "Which?", options, status: "open", ...more };
         commit("turn.request", { turnId, requestId: `r-${++ids}`, ...card });
       };
-      return { record, db, commit, chat, runs, told, end, ask };
+      return { record, db, commit, chat, runs, told, end, ask, clock, port, tokens };
     }
+
+    it("#8894: a phone whose network went is told of a reply unread for its own person", async () => {
+      const { db, chat, runs, told, end, clock, port, tokens } = await people();
+      const me = await owner(port);
+      const phone = await connect(port);
+      phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: tokens.get("sam") });
+      expect(await phone.next()).toMatchObject({ t: "welcome" });
+      phone.socket.pause();
+      const turnId = runs(chat(FROM.sam), FROM.sam);
+      expect(await told(0, () => end(turnId))).toEqual([]);
+      const { id } = db.prepare("SELECT id FROM devices WHERE person_id = 'sam'").get()!;
+      expect(await told(1, () => cutOff(me, clock, String(id)))).toEqual(["finished sam"]);
+    });
 
     it("#3617: how a run ended is told only to the person whose chat it is, and a removed person's chat is the original owner's", async () => {
       const { db, chat, runs, told, end } = await people();
@@ -2429,6 +2458,203 @@ describe("notifications to a closed device", () => {
     await message(unset.me, task.taskId);
     await settle();
     expect(sender.bodies).toHaveLength(1);
+  });
+
+  describe("a phone whose network went while its socket still looked open", () => {
+    const setUp = async (steps: ScriptStep[][]) => {
+      const sender = await standInSender();
+      const { engine, me, clock } = await engineWith([steps], { pushUrl: sender.url });
+      const { taskId } = await botAndTask(me);
+      const device = await pairDevice(engine.port, me);
+      await ask(device.peer, "call", "device.push.set", { address: ADDRESS });
+      const kinds = () => parsed(sender).map((body) => body.kind);
+      const open = async (peer: Peer) => {
+        peer.send({ t: "follow", stream: "task", taskId });
+        return (await until(peer, (frame) => frame.t === "task.snapshot")).task;
+      };
+      /** A message sent and answered with the chat out of the sending app's sight. */
+      const answered = async () => {
+        me.send({ t: "unfollow", stream: "task", taskId });
+        await command(me, "message.send", { taskId, text: "Hi" });
+        await settle();
+      };
+      return { sender, engine, me, clock, taskId, device, kinds, open, answered };
+    };
+
+    it("#8894: is told of a question asked meanwhile once its socket is cut, and once only", async () => {
+      const { sender, me, clock, taskId, device, kinds } = await setUp([QUESTION]);
+      device.peer.socket.pause();
+      await message(me, taskId, "request.changed");
+      await settle();
+      expect(kinds()).toEqual([]);
+      await cutOff(me, clock, device.id);
+      await sender.received(1);
+      await settle();
+      expect(kinds()).toEqual(["question"]);
+    });
+
+    it("#8894: isn't told of a question answered before its socket is cut", async () => {
+      const { me, clock, taskId, device, kinds } = await setUp([QUESTION]);
+      device.peer.socket.pause();
+      const { turnId, requestId } = (await message(me, taskId, "request.changed")).payload;
+      const answer = { text: "Blue" };
+      await command(me, "request.answer", { turnId, requestId, answer });
+      await eventOf(me, taskId, "turn.ended");
+      await cutOff(me, clock, device.id);
+      await settle();
+      expect(kinds()).toEqual([]);
+    });
+
+    it("#8894: isn't told once its quiet hours end of what came during them", async () => {
+      const { me, clock, taskId, device, kinds } = await setUp([QUESTION]);
+      const quiet = {
+        from: { hour: 23, minute: 0 },
+        to: { hour: 0, minute: 1 },
+        timeZone: "UTC",
+      };
+      await ask(device.peer, "call", "device.push.set", { address: ADDRESS, quiet });
+      device.peer.socket.pause();
+      await message(me, taskId, "request.changed");
+      await cutOff(me, clock, device.id);
+      expect(clock.now()).toBe(60_000);
+      await settle();
+      expect(kinds()).toEqual([]);
+    });
+
+    it("#8894: isn't told of a question it was still there for", async () => {
+      const { me, clock, taskId, device, kinds } = await setUp([QUESTION]);
+      await message(me, taskId, "request.changed");
+      await ask(device.peer, "read", "devices.list");
+      device.peer.socket.pause();
+      await cutOff(me, clock, device.id);
+      await settle();
+      expect(kinds()).toEqual([]);
+    });
+
+    it("#8894: is told of a reply in the chat it had open, which is unread then", async () => {
+      const { sender, me, clock, device, kinds, open, answered } = await setUp([say("One")]);
+      await open(device.peer);
+      device.peer.socket.pause();
+      await answered();
+      expect(kinds()).toEqual([]);
+      await cutOff(me, clock, device.id);
+      await sender.received(1);
+      expect(kinds()).toEqual(["finished"]);
+      expect(await open(me)).toMatchObject({ unread: true });
+    });
+
+    it("#8894: isn't told of a reply in the chat it had open that was seen on another device since, which stays read", async () => {
+      const { me, clock, taskId, device, kinds, open, answered } = await setUp([say("One")]);
+      await open(device.peer);
+      device.peer.socket.pause();
+      await answered();
+      await open(me);
+      me.send({ t: "unfollow", stream: "task", taskId });
+      await cutOff(me, clock, device.id);
+      await settle();
+      expect(kinds()).toEqual([]);
+      expect(await open(me)).toMatchObject({ unread: false });
+    });
+
+    it("#8894: is told of a reply in a chat another device only holds out of sight", async () => {
+      const { sender, me, clock, taskId, device, kinds, open, answered } = await setUp([
+        say("One"),
+      ]);
+      await open(device.peer);
+      device.peer.socket.pause();
+      await answered();
+      const unseen = { taskId, unseen: true };
+      me.send({ t: "follow", stream: "task", taskId });
+      expect(await ask(me, "call", "task.unseen", unseen)).toEqual({ value: null });
+      await cutOff(me, clock, device.id);
+      await sender.received(1);
+      expect(kinds()).toEqual(["finished"]);
+      expect(await open(me)).toMatchObject({ unread: true });
+    });
+
+    it("#8894: isn't told of a reply once a chat held out of sight on another device comes into sight", async () => {
+      const { me, clock, taskId, device, kinds, open, answered } = await setUp([say("One")]);
+      await open(device.peer);
+      device.peer.socket.pause();
+      await answered();
+      me.send({ t: "follow", stream: "task", taskId });
+      for (const unseen of [true, false, true])
+        await ask(me, "call", "task.unseen", { taskId, unseen });
+      await cutOff(me, clock, device.id);
+      await settle();
+      expect(kinds()).toEqual([]);
+    });
+
+    it("#8894: is told of a question that was seen on another device and not answered", async () => {
+      const { sender, me, clock, taskId, device, kinds, open, answered } = await setUp([QUESTION]);
+      device.peer.socket.pause();
+      await answered();
+      await open(me);
+      me.send({ t: "unfollow", stream: "task", taskId });
+      await cutOff(me, clock, device.id);
+      await sender.received(1);
+      expect(kinds()).toEqual(["question"]);
+    });
+
+    it("#8894: two devices that had the chat open and lost their network are both told, and it is unread", async () => {
+      const { sender, engine, me, clock, device, open, answered } = await setUp([say("One")]);
+      const other = await pairDevice(engine.port, me, "Tablet");
+      await ask(other.peer, "call", "device.push.set", { address: "tablet" });
+      for (const { peer } of [device, other]) {
+        await open(peer);
+        peer.socket.pause();
+      }
+      await answered();
+      await cutOff(me, clock, device.id, other.id);
+      await sender.received(2);
+      const told = parsed(sender).map((body) => `${body.kind} ${body.address}`);
+      expect(told.sort()).toEqual([`finished ${ADDRESS}`, "finished tablet"]);
+      expect(await open(me)).toMatchObject({ unread: true });
+    });
+
+    it("#8894: a closed phone is told of a reply in the chat somebody was at on a device that lost its network", async () => {
+      const { sender, engine, me, clock, taskId, device, open, answered } = await setUp([
+        say("One"),
+      ]);
+      await closedDevice(engine.port, me, "closed-phone");
+      await open(device.peer);
+      await ask(device.peer, "call", "task.present", { taskId });
+      device.peer.socket.pause();
+      await answered();
+      expect(sender.bodies).toEqual([]);
+      await cutOff(me, clock, device.id);
+      await sender.received(2);
+      await settle();
+      const told = parsed(sender).map((body) => body.address);
+      expect(told.sort()).toEqual([ADDRESS, "closed-phone"].sort());
+    });
+
+    it("#8894: isn't told of a reply that a device still there had open as it came", async () => {
+      const { engine, me, clock, device, kinds, open, answered } = await setUp([say("One")]);
+      const other = await pairDevice(engine.port, me, "Tablet");
+      for (const { peer } of [device, other]) await open(peer);
+      device.peer.socket.pause();
+      await answered();
+      await cutOff(me, clock, device.id);
+      await settle();
+      expect(kinds()).toEqual([]);
+      expect(await open(me)).toMatchObject({ unread: false });
+    });
+
+    it("#8894: is told only of the reply not read on another device before its socket is cut", async () => {
+      const { sender, me, clock, taskId, device, kinds, answered } = await setUp([
+        say("One"),
+        say("Two"),
+      ]);
+      device.peer.socket.pause();
+      await answered();
+      await command(me, "task.mark", { taskId, unread: false });
+      await answered();
+      await cutOff(me, clock, device.id);
+      await sender.received(1);
+      await settle();
+      expect(kinds()).toEqual(["finished"]);
+    });
   });
 
   it("#5276: an answer in the chat somebody is at isn't sent to their phone, until they leave or the app says nothing more; a failure, a question and another chat's answer are", async () => {
@@ -2622,6 +2848,32 @@ describe("notifications to a closed device", () => {
     ]);
     // The run that found the plan used up, and the first after its reset.
     expect(parsed(sender).map(({ kind }) => kind)).toEqual(["failed", "routine"]);
+  });
+
+  it("#8850: says that a reminder due while its bot's plan is used up failed", async () => {
+    const sender = await standInSender();
+    const HALF = 1_800_000;
+    const failure = {
+      kind: "usage_limit" as const,
+      message: "Used up.",
+      resetsAt: new Date(4 * HALF).toISOString(),
+    };
+    const out: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+    const { engine, me, clock } = await engineWith([[out], [out]], { pushUrl: sender.url });
+    const { botId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    for (const at of [HALF, 2 * HALF])
+      await command(me, "checkin.create", {
+        botId,
+        name: "Pills",
+        text: "Remind me to take my pills.",
+        schedule: { kind: "once", at },
+      });
+    clock.advance(HALF);
+    await sender.received(1);
+    clock.advance(HALF);
+    await sender.received(2);
+    expect(parsed(sender).map(({ kind }) => kind)).toEqual(["failed", "failed"]);
   });
 
   it("sends a routine's reply once, and its question, approval and failure; a routine with no reply and a stopped turn send nothing", async () => {

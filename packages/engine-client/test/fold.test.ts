@@ -850,6 +850,27 @@ describe("streamed text after a drop", () => {
     expect(transcriptOf("t1", ended, 1).live).toBeNull();
   });
 
+  it("#6447: a snapshot that doesn't go on top of the messages loaded here replaces them, the older ones too", () => {
+    const message = (id: string, ordinal: number, text: string) =>
+      event("message.sent", { messageId: id, role: "person", text, ordinal, startsTurn: `u${id}` });
+    const held = applyEvents(empty, [
+      message("m1", 1, "stand-in-alpha-lantern-901"),
+      message("m2", 2, "Later."),
+    ]);
+    const page = {
+      ...({ t: "task.snapshot", taskId: "t1", sequence: held.sequence, task } as const),
+      ...{ messages: held.messages.slice(1), turns: held.turns.slice(1), items: [], requests: [] },
+      earlier: true,
+    };
+    // What the engine sends then never says that it goes on top of all before it (`upToDate`).
+    const now = fromSnapshot(page, held);
+    expect(now.messages.map(({ id }) => id)).toEqual(["m2"]);
+    expect(now.earlier).toBe(true);
+    expect(JSON.stringify(now)).not.toContain("lantern");
+    const kept = fromSnapshot({ ...page, upToDate: true }, held);
+    expect(kept.messages.map(({ id }) => id)).toEqual(["m1", "m2"]);
+  });
+
   it("#157: goes with a task a snapshot says is gone, as with task.deleted, and a later piece is not kept", () => {
     const queued = event("message.sent", {
       messageId: "m4",
@@ -1413,6 +1434,34 @@ describe("steps", () => {
     const line = lineOf(callFromStep(stepOf(recorded(done)), ended));
     expect([line.verb, line.object]).toEqual(["Read", "a.ts"]);
   });
+
+  it("#8972: reads an ACP agent's search of files as that, not as a search of the web", () => {
+    const updates = new TurnUpdates("u");
+    const call = { toolCallId: "c1", title: "grep", kind: "search" };
+    updates.apply({ sessionUpdate: "tool_call", ...call, status: "pending", rawInput: {} });
+    const searching = updates.apply({
+      ...{ sessionUpdate: "tool_call_update", ...call, status: "in_progress" },
+      rawInput: { pattern: "TODO", path: "src" },
+    });
+    const running = callFromStep(stepOf(recorded(searching)), working);
+    expect(lineOf(running).running).toBe("Using grep");
+    const done = updates.apply({
+      ...{ sessionUpdate: "tool_call_update", toolCallId: "c1", title: "TODO" },
+      status: "completed",
+    });
+    const line = lineOf(callFromStep(stepOf(recorded(done)), ended));
+    expect([line.kind, line.object, line.detail]).toEqual(["tool", "grep", "TODO"]);
+  });
+
+  it("#8973: says why an ACP agent's step failed", () => {
+    const failed = new TurnUpdates("u").apply({
+      ...{ sessionUpdate: "tool_call", toolCallId: "c1", title: "a.ts", kind: "edit" },
+      status: "failed",
+      content: [{ type: "content", content: { type: "text", text: "oldString not found" } }],
+    });
+    const line = lineOf(callFromStep(stepOf(recorded(failed)), ended));
+    expect([line.outcome, line.detail]).toEqual(["failed", "oldString not found"]);
+  });
 });
 
 describe("approvals", () => {
@@ -1742,6 +1791,74 @@ describe("the shell and the connection", () => {
     expect(renamed.tasksByBot.ada?.[0]?.title).toBe("Beds");
   });
 
+  it("#8323: changing one task keeps the other bot and its list without reading its previews again", () => {
+    const frame = shell("Garden");
+    let previews = 0;
+    frame.bots.push({ ...frame.bots[0]!, id: "pip", name: "Pip" });
+    frame.tasks.push({
+      ...frame.tasks[0]!,
+      id: "p1",
+      botId: "pip",
+      get preview() {
+        previews++;
+        return "Hi";
+      },
+    });
+    const first = foldShell(initialState, frame, read);
+    previews = 0;
+    const changed = { nth: 1, at: [0], gone: [], of: 2 };
+    const tasks = [{ ...frame.tasks[0]!, title: "Beds" }, frame.tasks[1]!];
+    const next = foldShell(first, { ...frame, tasks, changed }, read);
+    expect(next.tasksByBot.ada?.[0]?.title).toBe("Beds");
+    expect(next.bots[1]).toBe(first.bots[1]);
+    expect(next.tasksByBot.pip).toBe(first.tasksByBot.pip);
+    expect(previews).toBe(0);
+  });
+
+  it("#8323: incremental task lists match a full fold through random edits, moves, removals and defaults", () => {
+    let seed = 8323;
+    const pick = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const frame = shell("Garden");
+    const base = frame.tasks[0]!;
+    const { bots, tasks } = frame;
+    bots.push({ ...bots[0]!, id: "pip", name: "Pip" });
+    let state = foldShell(initialState, frame, read);
+    for (let nth = 1; nth <= 200; nth++) {
+      const bot = bots[pick(bots.length)]!;
+      const at: number[] = [];
+      const gone: string[] = [];
+      const action = tasks.length ? pick(5) : 0;
+      if (action === 0) {
+        at.push(pick(tasks.length + 1));
+        tasks.splice(at[0]!, 0, { ...base, id: `new-${nth}`, botId: bot.id });
+      } else if (action === 1) {
+        gone.push(tasks.splice(pick(tasks.length), 1)[0]!.id);
+      } else if (action === 2) {
+        bot.model = pick(2) ? "m" : null;
+        bot.fast = !bot.fast;
+        bot.agent = pick(2) ? "codex" : "claude";
+      } else {
+        const old = tasks.splice(pick(tasks.length), 1)[0]!;
+        at.push(pick(tasks.length + 1));
+        tasks.splice(at[0]!, 0, {
+          ...old,
+          title: String(nth),
+          preview: `**${nth}**`,
+          pinned: !old.pinned,
+          fast: pick(2) ? true : null,
+          model: pick(2) ? "own" : null,
+          runsOn: { id: String(pick(3)) },
+        });
+      }
+      const changed = { nth, at, gone, of: tasks.length };
+      state = foldShell(state, { ...frame, changed }, read);
+      expect(state).toEqual(foldShell(initialState, frame, read));
+    }
+  });
+
   it("#3612: the shell leaves a missed routine's literal preview out of Markdown cleanup", () => {
     const preview = 'The routine "A_B" was missed at 2026-12-07 07:30 (America/New_York).';
     const frame = shell("Garden");
@@ -1947,6 +2064,23 @@ describe("the shell and the connection", () => {
     expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
     // An engine that moves no bots of this computer, as another computer's, gives no `work`.
     expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineWork");
+  });
+
+  it("#7319: carries that the engine was copied from another computer, while it says so", () => {
+    const from = "the-first-engine";
+    const asks = {
+      ...shell("Garden"),
+      ...{ copied: "asking" as const, copiedFrom: from, copiedPhones: true as const },
+    };
+    const on = foldShell(initialState, asks, read);
+    expect(on.engineCopied).toEqual({ state: "asking", from, phones: true });
+    expect(foldShell(on, asks, read)).toBe(on);
+    const elsewhere = { ...shell("Garden"), copied: "not-here" as const };
+    expect(foldShell(on, elsewhere, read).engineCopied).toEqual({ state: "not-here" });
+    // Its bots work there since: this computer's own app still knows where it was copied from.
+    const works = { ...shell("Garden"), copiedFrom: from };
+    expect(foldShell(on, works, read).engineCopied).toEqual({ from });
+    expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineCopied");
   });
 
   it("#1649: says whether a bot can check another, as each welcome does", () => {
@@ -3665,6 +3799,23 @@ describe("a routine's message", () => {
       undefined,
     ]);
     expect(items[1]?.blocks).toEqual([{ kind: "text", text }]);
+  });
+
+  it("#6703: a line for several missed days carries how many, the first and why, and leaves out what it can't read", () => {
+    const row = { role: "system", checkInId: "c1", status: "whole", text: "Missed" };
+    const fields = { kind: "routine-missed", name: "A_B", dueAt: 9, timeZone: "UTC", wallAt: 9 };
+    const gap = { sinceWallAt: 5, days: 3, why: "closed" };
+    const events = [gap, { sinceWallAt: "5", days: -1, why: "off" }].map((more, i) =>
+      event("message.sent", {
+        ...{ ...row, messageId: `s${i}`, ordinal: i + 1 },
+        missedRun: { ...fields, ...more },
+      }),
+    );
+    const items = transcriptOf("t1", applyEvents(empty, events), 5).items;
+    expect(items.map((item) => item.missedRun)).toEqual([
+      { ...fields, routineId: "c1", ...gap },
+      { ...fields, routineId: "c1" },
+    ]);
   });
 
   it("#3612: a missed run uses its recorded fields alone and an older row keeps its words", () => {

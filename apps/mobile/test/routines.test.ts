@@ -69,6 +69,7 @@ vi.mock("react-native", async () => ({
   Text: "Text",
   TextInput: "TextInput",
   ScrollView: "ScrollView",
+  FlatList: (await import("./flat-list-native.ts")).FlatList,
   Pressable: "Pressable",
   useWindowDimensions: () => ({ fontScale: 3.2 }),
 }));
@@ -90,6 +91,7 @@ vi.mock("../src/runtime.ts", () => ({
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
     ...(onEngine && { engine: true }),
+    ...paired,
   }),
 }));
 
@@ -142,6 +144,7 @@ function fixture(admin = false): ClawtrateState {
 
 let latest: ClawtrateState;
 let onEngine = false;
+let paired: object = {};
 let view: ReactTestRenderer | undefined;
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>();
 const onTask = vi.fn();
@@ -1168,6 +1171,50 @@ const runIn = (turn: "running" | "done") => ({
   runs: [{ ...run(NOW), sessionKey: KEY, turn }],
   nextOffset: null,
 });
+
+it("#8448: open run history shows when the run starts and stops waiting for you", async () => {
+  onEngine = true;
+  const state = fixture();
+  const running = { ...active, lastRunAt: NOW, lastTurn: "running" as const };
+  for (const waiting of [false, true, false]) {
+    const routine = waiting ? { ...running, waitingSessionKey: KEY } : running;
+    send.mockResolvedValueOnce({
+      runs: [{ ...runIn("running").runs[0], waiting }],
+      nextOffset: null,
+    });
+    await render({ ...state, routines: { ...state.routines, routines: [routine] } });
+    expect(spoken(routineRows()[0]!)).toContain(waiting ? "Waiting for you" : "Running");
+  }
+});
+
+it("#8448: a wait and its answer refresh only the first page and keep older runs visible", async () => {
+  onEngine = true;
+  const state = fixture();
+  const running = { ...active, lastRunAt: NOW, lastTurn: "running" as const };
+  const show = (routine: Routine) =>
+    render({ ...state, routines: { ...state.routines, routines: [routine] } });
+  const first = { ...runIn("running"), nextOffset: 1 };
+  send
+    .mockResolvedValueOnce(first)
+    .mockResolvedValueOnce({ runs: [run(NOW - 60_000)], nextOffset: null });
+  await show(running);
+  await press(labels("Load older runs")[0]!);
+  const older = spoken(routineRows()[1]!);
+  for (const waiting of [true, false]) {
+    const again = deferred<unknown>();
+    send.mockReturnValueOnce(again.promise);
+    await show(waiting ? { ...running, waitingSessionKey: KEY } : running);
+    expect(routineRows()).toHaveLength(2);
+    await act(async () => again.resolve({ ...first, runs: [{ ...first.runs[0], waiting }] }));
+    expect(spoken(routineRows()[0]!)).toContain(waiting ? "Waiting for you" : "Running");
+    expect(spoken(routineRows()[1]!)).toBe(older);
+    expect(labels("Load older runs")).toHaveLength(0);
+  }
+  expect(
+    send.mock.calls.map(([command]) => command.type === "readRoutineRuns" && command.offset),
+  ).toEqual([0, 1, 0, 0]);
+});
+
 /** The runs as `runIn("running")`, until a loop's sixth read, which never answers: counted, not timed out. */
 const stillRunning = () =>
   runReads() > 5 ? new Promise<never>(() => {}) : Promise.resolve(runIn("running"));
@@ -1276,6 +1323,25 @@ it("#3369: All bots names each owner, sorts by next run and lets a row pause its
   expect(send).toHaveBeenCalledWith(
     expect.objectContaining({ type: "setRoutineEnabled", id: "water", enabled: false }),
   );
+});
+
+it("#8929: with several computers, All bots says whose routines it lists", async () => {
+  const shows = (text: string) =>
+    view!.root.findAll(({ props }) => props.children === text).length > 0;
+  await render(fixture(true), null, undefined, null);
+  expect(shows("All bots")).toBe(true);
+  const machine = (computer: string) => ({
+    ...{ engineSession: { named: true, computer }, redact: (text: string) => text },
+    client: { state: { connection: {} }, store: { get: () => latest } },
+  });
+  const here = machine("Garden Mac");
+  onTestFinished(() => void (paired = {}));
+  paired = { ...here, machines: { get: () => [here, machine("Forge")] } };
+  await render(fixture(true), null, undefined, null);
+  expect(shows("All bots · Garden Mac")).toBe(true);
+  // One bot is on one computer, which its own page names.
+  await render(fixture(true), null);
+  expect(shows("Notes")).toBe(true);
 });
 
 it("#3369: a scoped All bots list keeps the engine rows and explains omissions without reading one bot", async () => {

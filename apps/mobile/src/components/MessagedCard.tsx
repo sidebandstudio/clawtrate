@@ -48,10 +48,11 @@ import {
   type RawPanel as Panel,
 } from "./ActionCard.tsx";
 import { Avatar } from "./Avatar.tsx";
+import { useEngineUpdate } from "./EngineUpdateSheet.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
 import { MessageFiles, type FileOpening } from "./MessageFiles.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Txt, foldState } from "./ui.tsx";
 
 /** Where "Open in <bot>" goes: the task, and the run the message started there, if named. */
 export type OpenTarget = {
@@ -187,22 +188,36 @@ function ExchangeAction({
   drawnOn: GatewayStamp;
 }) {
   const open = useContext(OpenExchange);
-  const { redact } = useRuntime();
+  const { client, redact } = useRuntime();
   const machine = useMachine();
   const { online, failed, retry, more } = useExchange(taskKey, other.id, drawnOn, startedKey);
-  if (!online) return <Txt color="text-muted">{scrubText(notConnected(machine), redact)}</Txt>;
-  if (failed === "unsupported")
-    return <Txt color="text-muted">{scrubText(updateExchange(machine), redact)}</Txt>;
-  if (failed && !more)
-    return (
-      <View>
-        <Txt accessibilityRole="alert">Couldn't load this exchange.</Txt>
-        <Button small label="Try again" onPress={retry} />
-      </View>
-    );
-  return open && more ? (
-    <Button testID="open-exchange" small label="Open full exchange" onPress={() => open(other)} />
-  ) : null;
+  const update = useEngineUpdate(client.store.get().connection);
+  const line = () => {
+    if (!online) return <Txt color="text-muted">{scrubText(notConnected(machine), redact)}</Txt>;
+    if (failed === "unsupported")
+      return (
+        <View style={{ gap: S["space-2"] }}>
+          <Txt color="text-muted">{scrubText(updateExchange(machine), redact)}</Txt>
+          {update.button}
+        </View>
+      );
+    if (failed && !more)
+      return (
+        <View>
+          <Txt accessibilityRole="alert">Couldn't load this exchange.</Txt>
+          <Button small label="Try again" onPress={retry} />
+        </View>
+      );
+    return open && more ? (
+      <Button testID="open-exchange" small label="Open full exchange" onPress={() => open(other)} />
+    ) : null;
+  };
+  return (
+    <>
+      {line()}
+      {update.sheet}
+    </>
+  );
 }
 
 export type FoundCard = { query: string; dismiss: () => void };
@@ -217,6 +232,7 @@ export function MessagedCard({
   column,
   files,
   onDisclosureChange,
+  requests,
   onOpen,
 }: {
   view: MessagedView;
@@ -233,6 +249,7 @@ export function MessagedCard({
   files?: FileOpening | undefined;
   /** The card or its Raw opened or closed. */
   onDisclosureChange: (open: boolean) => void;
+  requests?: ReactNode;
   /** Open another task, from "Open in <bot>". */
   onOpen: ((target: OpenTarget) => void) | null;
 }) {
@@ -241,7 +258,7 @@ export function MessagedCard({
   const { redact, engine } = runtime;
   const on = useMachine();
   const { fontScale } = useWindowDimensions();
-  const [keptOpen, setOpen] = useView<boolean>(taskKey, viewKey, false);
+  const [keptOpen, setOpen] = useView<boolean>(taskKey, viewKey, view.back?.kind === "requests");
   const [clipped, setClipped] = useState<FoundCard | null>(null);
   const matches = (text: string) =>
     found?.query && text.toLowerCase().includes(found.query.toLowerCase());
@@ -343,8 +360,7 @@ export function MessagedCard({
         testID="messaged-toggle"
         accessibilityRole="button"
         accessibilityLabel={view.spoken}
-        accessibilityState={{ expanded: open }}
-        accessibilityValue={open ? undefined : { text: "collapsed" }}
+        {...foldState(open)}
         accessibilityActions={choices.map((choice, i) => ({
           name: `copy-${i}`,
           label: choice.label,
@@ -490,6 +506,7 @@ export function MessagedCard({
               )}
             </Item>
           )}
+          {requests}
           {view.open && "line" in view.open && (
             <Txt testID="messaged-not-listed" size={S["text-base"]} color="text-muted">
               {view.open.line}
@@ -522,7 +539,7 @@ export function MessagedCard({
               testID="messaged-raw-toggle"
               accessibilityRole="button"
               accessibilityLabel={RAW_WORDS.raw}
-              accessibilityState={{ expanded: rawOpen }}
+              {...foldState(rawOpen)}
               onPress={() => {
                 onDisclosureChange(!rawOpen);
                 setRawOpen(!rawOpen);

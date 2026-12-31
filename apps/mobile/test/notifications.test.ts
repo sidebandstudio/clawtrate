@@ -30,7 +30,9 @@ import type { Runtime } from "../src/runtime.ts";
 /** What the app did through its host, and what iOS answers about notifications. */
 const host = vi.hoisted(() => ({
   opened: [] as string[],
-  pending: [] as string[],
+  pending: [] as { id: string; uri: string }[],
+  /** While set, the folder opened files wait in cannot be readied. */
+  fullPhone: false,
   canPresentFile: vi.fn(async () => true),
   /** Each frame the app sent the engine, as it went. */
   sent: [] as string[],
@@ -42,6 +44,8 @@ const host = vi.hoisted(() => ({
   asks: 0,
   /** While set, registering with the sender waits for it. */
   registering: null as Promise<void> | null,
+  /** While set, reading a file a message carries waits for it. */
+  reading: null as Promise<void> | null,
   /** While set, the engine can't be reached. */
   unreachable: false,
   /** While set, what the engine sends waits here, in order, until `release`. */
@@ -65,7 +69,14 @@ vi.mock("expo", () => ({
   requireNativeModule: () => ({
     isSimulator: () => false,
     sweep: async () => {},
-    takeOpenedFiles: async () => host.pending.splice(0),
+    openedFiles: async (keep: boolean) => {
+      if (keep && host.fullPhone) throw new Error("No room.");
+      return [...host.pending];
+    },
+    finishOpenedFile: async (id: string) => {
+      const index = host.pending.findIndex((item) => item.id === id);
+      if (index >= 0) host.pending.splice(index, 1);
+    },
     canPresentFile: host.canPresentFile,
   }),
 }));
@@ -88,7 +99,17 @@ vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {}
 vi.mock("../src/host/index.ts", () => {
   const iosHost: Partial<IosHost> = {
     // A joined session's drafts keep their files' copies in a folder: none here.
-    pickers: { kept: () => [], keptFolders: () => {} } as Partial<Pickers> as Pickers,
+    pickers: {
+      kept: () => [],
+      keptFolders: () => {},
+      keep: (uri) => uri,
+      remove: () => {},
+      read: async () => {
+        await host.reading;
+        return Buffer.from("hi").toString("base64");
+      },
+    } as Partial<Pickers> as Pickers,
+    forgetOpened: async () => {},
     createWebSocket: (url) => {
       host.opened.push(url);
       // Nothing listens on port 9 (discard).
@@ -324,6 +345,7 @@ afterEach(async () => {
     answer: "granted",
     asks: 0,
     registering: null,
+    reading: null,
     unreachable: false,
     held: null,
     holdFrom: null,
@@ -926,6 +948,49 @@ describe("a message sent just before the app goes to the background", () => {
     await settle();
     expect(sentAs(runtime, key, "And the roses?")).toBe(1);
   }, 20_000);
+
+  /** Sends a message with a file, as the chat does. */
+  const sendFile = (runtime: Runtime, key: string) => {
+    const draft = runtime.drafts.place(runtime.client.state.connection, key).key;
+    const file = { uri: "file:///leak.txt", name: "leak.txt", mimeType: "text/plain", bytes: 2 };
+    runtime.attached.add(draft, [file]);
+    const sending = runtime.attached.send(draft, (attachmentIds) =>
+      runtime.send({ type: "sendMessage", key, text: "The leak", mode: "auto", attachmentIds }),
+    );
+    sending.catch(() => {});
+    return sending;
+  };
+
+  it("#8487: with its file still going up when iOS stops the app, is sent once when it comes back", async () => {
+    const { AWAY_MS } = await import("../src/runtime.ts");
+    const { runtime, key } = await ready();
+    host.holdFrom = "file.put.piece";
+    const sending = sendFile(runtime, key);
+    await vi.waitFor(() => expect(host.held).not.toBeNull());
+    runtime.away!(true);
+    // iOS stops the app's timers with it: the time passes, and nothing here runs.
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + AWAY_MS);
+    runtime.away!(false);
+    clock.mockRestore();
+    host.held = null;
+    await expect(sending).resolves.toMatchObject({ messageId: expect.any(String) });
+    await settle();
+    expect(sentAs(runtime, key, "The leak")).toBe(1);
+  });
+
+  it("#8487: with its file still being read, goes before the app closes its connection", async () => {
+    const { runtime, key } = await ready();
+    let read!: () => void;
+    host.reading = new Promise((resolve) => (read = resolve));
+    const sending = sendFile(runtime, key);
+    runtime.away!(true);
+    await settle();
+    expect(runtime.client.state.connection.status).toBe("connected");
+    read();
+    await expect(sending).resolves.toMatchObject({ messageId: expect.any(String) });
+    await vi.waitFor(() => expect(runtime.client.state.connection.status).toBe("disconnected"));
+  });
 });
 
 describe("the sender a build names", () => {
@@ -980,11 +1045,35 @@ async function openedFiles() {
       },
     },
   }));
+  const copies = new Set<string>();
   vi.doMock("expo-file-system", () => ({
-    Directory: class {},
-    Paths: {},
+    Directory: class {
+      uri: string;
+      constructor(parent: { uri: string }, ...names: string[]) {
+        this.uri = [parent.uri, ...names].join("/");
+      }
+      create() {}
+    },
+    Paths: {
+      document: { parentDirectory: { uri: "file:///app/" } },
+      cache: { uri: "file:///cache", parentDirectory: { uri: "file:///library" } },
+    },
     File: class {
       size = 120;
+      uri: string;
+      constructor(at: string | { uri: string }, name?: string) {
+        this.uri = typeof at === "string" ? at : `${at.uri}/${name}`;
+      }
+      get exists() {
+        return copies.has(this.uri);
+      }
+      moveSync(to: { uri: string }) {
+        copies.delete(this.uri);
+        copies.add(to.uri);
+      }
+      delete() {
+        copies.delete(this.uri);
+      }
     },
   }));
   onTestFinished(() => {
@@ -996,49 +1085,126 @@ async function openedFiles() {
     createIosHost(): IosHost;
     whenFileCanOpen(open: () => void): () => void;
   }>("../src/host/index.ts");
-  const file = (name: string) => ({
-    uri: `${inbox}/${name}`,
-    name,
-    mimeType: "application/octet-stream",
-    bytes: 120,
-  });
-  return { createIosHost, whenFileCanOpen, file, pending: host.pending, deliver: () => deliver() };
+  const enqueue = (name: string) => {
+    const file = { id: randomUUID(), uri: `${inbox}/${name}` };
+    copies.add(file.uri);
+    host.pending.push(file);
+    return file;
+  };
+  return {
+    createIosHost,
+    whenFileCanOpen,
+    enqueue,
+    pending: host.pending,
+    copies,
+    deliver: () => deliver(),
+  };
 }
 
-it("#6036: a file that launched the app, kept by the scene, goes to the first listener alone; then each file opened while it runs; each is taken from the scene's keeping", async () => {
-  const { createIosHost, file, pending, deliver } = await openedFiles();
+it("#6036: a file that launched the app goes to the first listener alone, then each file opened while it runs", async () => {
+  const { createIosHost, enqueue, pending, deliver } = await openedFiles();
+  const ios = createIosHost();
   const first = vi.fn();
-  pending.push(file("wren.clawtrate-bot.json").uri);
-  createIosHost().opened(first);
+  const wren = enqueue("wren.clawtrate-bot.json");
+  const stop = ios.opened(first);
   await Promise.resolve();
-  expect(first).toHaveBeenCalledExactlyOnceWith(file("wren.clawtrate-bot.json"));
-  expect(pending).toEqual([]);
+  expect(first).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ name: "wren.clawtrate-bot.json" }),
+  );
+  stop();
   const again = vi.fn();
-  createIosHost().opened(again);
-  pending.push("https://example.invalid/otto");
+  ios.opened(again);
+  pending.push({ id: "link", uri: "https://example.invalid/otto" });
   deliver();
-  pending.push(file("otto.clawtrate-bot.json").uri);
+  const otto = enqueue("otto.clawtrate-bot.json");
   deliver();
   await Promise.resolve();
-  expect(again).toHaveBeenCalledExactlyOnceWith(file("otto.clawtrate-bot.json"));
-  expect(pending).toEqual([]);
+  expect(again).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ name: "otto.clawtrate-bot.json" }),
+  );
+  expect(pending).toEqual([wren, otto]);
   expect(first).toHaveBeenCalledTimes(1);
 });
 
 it("#8187: all files from successive deliveries before launch and repeated URL signals arrive once", async () => {
-  const { createIosHost, file, pending, deliver } = await openedFiles();
+  const { createIosHost, enqueue, pending, deliver } = await openedFiles();
   const received = vi.fn();
-  const files = ["first.pdf", "second.jpg", "third.txt", "fourth.png"].map(file);
-  pending.push(files[0]!.uri, files[1]!.uri);
-  pending.push(files[2]!.uri);
+  const files = ["first.pdf", "second.jpg", "third.txt", "fourth.png"];
+  const waiting = files.slice(0, 3).map(enqueue);
   createIosHost().opened(received);
   deliver();
-  pending.push(files[3]!.uri);
+  waiting.push(enqueue(files[3]!));
   deliver();
   deliver();
   await Promise.resolve();
-  expect(received.mock.calls).toEqual(files.map((each) => [each]));
+  expect(received.mock.calls.map(([file]) => file.name)).toEqual(files);
+  expect(pending).toEqual(waiting);
+});
+
+it("#8325: a restart offers waiting files in order, skipping a missing copy and never repeating a cancelled one", async () => {
+  const { createIosHost, enqueue, pending, copies, deliver } = await openedFiles();
+  const waiting = ["one.pdf", "missing.pdf", "three.pdf"].map(enqueue);
+  const received = vi.fn();
+  const stop = createIosHost().opened(received);
+  await Promise.resolve();
+  stop();
+  const [first, missing, last] = received.mock.calls.map(([file]) => file);
+  copies.delete(missing.uri);
+  const ios = createIosHost();
+  const again = vi.fn();
+  ios.opened(again);
+  deliver();
+  await Promise.resolve();
+  expect(again.mock.calls).toEqual([[first], [last]]);
+  expect(pending).toEqual([waiting[0], waiting[2]]);
+  ios.pickers.remove(first.uri);
+  expect(copies.has(first.uri)).toBe(false);
+  expect(pending).toEqual([waiting[2]]);
+  const next = createIosHost();
+  const remaining = vi.fn();
+  next.opened(remaining);
+  await Promise.resolve();
+  expect(remaining).toHaveBeenCalledExactlyOnceWith(last);
+  next.pickers.remove(last.uri);
   expect(pending).toEqual([]);
+  expect(copies.size).toBe(0);
+});
+
+it("#8325: forgetting clears a waiting file even when the phone couldn't ready its folder", async () => {
+  const { createIosHost, enqueue, pending } = await openedFiles();
+  const ios = createIosHost();
+  const received = vi.fn();
+  host.fullPhone = true;
+  onTestFinished(() => {
+    host.fullPhone = false;
+  });
+  enqueue("one.pdf");
+  ios.opened(received);
+  await Promise.resolve();
+  expect(received).not.toHaveBeenCalled();
+  expect(pending).toHaveLength(1);
+  await ios.forgetOpened();
+  expect(pending).toEqual([]);
+});
+
+it("#8325: forgetting clears both offered and unread deliveries, leaving a later unpaired file alone", async () => {
+  const { createIosHost, enqueue, pending, copies, deliver } = await openedFiles();
+  const ios = createIosHost();
+  const received = vi.fn();
+  enqueue("one.pdf");
+  ios.opened(received);
+  await Promise.resolve();
+  enqueue("two.pdf");
+  deliver();
+  await ios.forgetOpened();
+  expect(received).toHaveBeenCalledOnce();
+  expect(pending).toEqual([]);
+  expect(copies.size).toBe(0);
+  const next = enqueue("next.pdf");
+  deliver();
+  await Promise.resolve();
+  expect(pending).toEqual([next]);
+  expect(received).toHaveBeenLastCalledWith(expect.objectContaining({ name: "next.pdf" }));
 });
 
 it("#8187: a native alert or action sheet delays the file and a cancelled wait stays cancelled", async () => {
@@ -1053,7 +1219,8 @@ it("#8187: a native alert or action sheet delays the file and a cancelled wait s
     await Promise.resolve();
     expect(open).not.toHaveBeenCalled();
     stop();
-    await vi.runAllTimersAsync();
+    // Only as far as the next look: the engine's own timers here start themselves again.
+    await vi.advanceTimersByTimeAsync(200);
     expect(old).not.toHaveBeenCalled();
     expect(open).toHaveBeenCalledTimes(1);
   } finally {

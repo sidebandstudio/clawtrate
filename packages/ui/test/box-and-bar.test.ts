@@ -287,7 +287,7 @@ it("with a bot that runs for nobody yet, the bar says why and whom to ask in pla
     );
   const others = "only Managers and the owner can use it.";
   expect(drawn()).toContain(others);
-  const why = "Ask a Manager or the owner to choose another agent for Ada.";
+  const why = "A Manager or the owner can choose another agent for Ada.";
   expect(drawn(why)).toContain(why);
   expect(drawn(why)).not.toContain(others);
 });
@@ -414,6 +414,6 @@ it("#6649: with an answer to Stop and settle lost, the real engine's chat has bo
   });
   await here.draw("box");
   await waitUntil(() => copies().length === 0, "both back in the box");
-  expect(here.text()).toBe("Then the pots.\nThen the path.\nHalf a thought");
+  expect(here.text()).toBe("Then the pots.\n\nThen the path.\n\nHalf a thought");
   expect(here.waiting()).toBe(0);
 });

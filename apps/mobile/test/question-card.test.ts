@@ -29,7 +29,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
 import { draftKey } from "../src/drafts.ts";
 import { questionKey } from "../src/question-drafts.ts";
-import { createSharing, SAVE_TO_FILES } from "../src/host/share.ts";
+import { createSharing, SAVE_TO_FILES, SHARE_WORDS } from "../src/host/share.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { CHAT_MIN, type WindowShape } from "../src/presentation/panes.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -54,6 +54,7 @@ const native = vi.hoisted(() => ({
   alert: vi.fn(),
   gatewayRead: vi.fn(),
   sheet: [] as Array<{ options: string[]; choose: (index: number) => void }>,
+  appChanges: new Set<(state: string) => void>(),
 }));
 
 vi.mock("react-native", async () => ({
@@ -80,6 +81,14 @@ vi.mock("react-native", async () => ({
     dismissActionSheet: () => {},
   },
   Image: "Image",
+  AppState: {
+    currentState: "active",
+    addEventListener: (_event: string, changed: (state: string) => void) => {
+      native.appChanges.add(changed);
+      return { remove: () => native.appChanges.delete(changed) };
+    },
+  },
+  Linking: { openURL: async () => {} },
   useWindowDimensions: () => native.window,
   AccessibilityInfo: {
     isReduceMotionEnabled: async () => true,
@@ -537,6 +546,18 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(mine(drawn)).toEqual([PLAN, answered("Ridge trail")]);
   });
 
+  it("#8470: the message box sends an indented answer and clears it once it arrives", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    const code = "    if ready:\n        run()";
+    await act(async () => one(drawn, "composer-field").props.onChangeText(`\n${code} \n`));
+    await press(one(drawn, "send"));
+    await settle(() => mine(drawn).length === 2);
+    expect(asking.sent()).toMatchObject([{ answer: { text: code } }]);
+    expect(mine(drawn)).toEqual([PLAN, answered(code)]);
+    expect(one(drawn, "composer-field").props.value).toBe("");
+  });
+
   it("F-303: the composer sends a typed answer, which shows as your message under the question", async () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();
@@ -676,6 +697,8 @@ describe("when answering fails, on the engine (F-113)", () => {
     expect(textOf(error)).toContain("Couldn't send.");
     expect(textOf(error)).toContain(`Refused for ${REDACTED}`);
     expect(textOf(drawn.renderer.root)).not.toContain(SECRET);
+    // #8954: VoiceOver hears it too.
+    expect(native.announced).toEqual([`Couldn't send. Refused for ${REDACTED}`]);
     // The choice stays.
     expect(option(drawn, "B").props.accessibilityState).toMatchObject({ selected: true });
     // Try again: the same answer goes once more. While it goes, Try again is gone, and a tap on
@@ -1041,6 +1064,23 @@ describe("opening a task on the engine that waits for an answer", () => {
 });
 
 describe("an engine's question at the largest text size and in dark", () => {
+  it("#8431: the choices are drawn anew when the text size changes, so none keeps its old width", async () => {
+    native.window = { width: CHAT_MIN, height: 844, fontScale: 3.12, scale: 3 };
+    const { chat, transcript, draw } = await askedOnEngine();
+    const drawn = await draw();
+    const before = option(drawn, "A");
+    native.window = { width: CHAT_MIN, height: 844, fontScale: 1, scale: 3 };
+    const questions = transcript().questions.map((question) => ({ ...question }));
+    await act(async () => {
+      chat.me.client.store.update((state) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [chat.key]: { ...transcript(), questions } },
+      }));
+    });
+    expect(() => before.props).toThrow();
+    expect(option(drawn, "A").props.style({ pressed: false }).flexDirection).toBe("row");
+  });
+
   it("#4519: each choice uses the full line below its letter and grows with its text at the largest size", async () => {
     native.window = { width: CHAT_MIN, height: 844, fontScale: 3.12, scale: 3 };
     const drawn = await (await askedOnEngine()).draw();
@@ -1410,7 +1450,7 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(noteRow(drawn)).toBeDefined();
   });
 
-  it("F-320 F-449: replaces failed lists and previews on retry and shows why a file it can't show has no share actions", async () => {
+  it("F-320 F-449: replaces failed lists and previews on retry, and a PDF, read whole, opens and is shared", async () => {
     const pdf = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe, 0x01, 0x02, 0x80]);
     const { chat, drawn } = await setup({}, { files: { [NOTE]: content, "lease.pdf": pdf } });
     // The engine refuses the reads this phone sends while this is set.
@@ -1440,11 +1480,10 @@ describe("a task's files on iPhone, on the engine", () => {
     const preview = textOf(one(drawn, "task-file-preview"));
     expect(preview).toContain("lease.pdf");
     expect(preview).toContain(`${pdf.length} B`);
-    // Why it isn't shown, and no Share or Save for what can't be given whole.
     expect(preview).toContain("PDF");
-    expect(preview).toContain("lease.pdf isn't text or a picture, so it can't be shown here.");
-    expect(buttons(drawn, "Share")).toHaveLength(0);
-    expect(buttons(drawn, "Save to Files")).toHaveLength(0);
+    expect(preview).not.toContain("can't be shown here");
+    for (const action of ["Preview", "Share", "Save to Files"])
+      expect(buttons(drawn, action)).toHaveLength(1);
   });
 
   it("F-319 F-450: sends the original bytes to both share actions, deletes the file after the sheet ends, and keeps the same chat mounted", async () => {
@@ -1546,6 +1585,29 @@ describe("a task's files on iPhone, on the engine", () => {
     await act(() => sleep(30));
     expect(all(drawn, "task-info")).toHaveLength(0);
     expect(one(drawn, "chat-more").props.menu.rows).toEqual([]);
+  });
+
+  it("#8716: back from iPhone Settings with Photos on, a task file no longer says it is off", async () => {
+    const { drawn } = await setup();
+    const photosOff = vi.fn(() => true);
+    Object.assign(drawn.runtime.runtime, {
+      photosOff,
+      shareFile: () => Promise.reject(new Error(SHARE_WORDS.photosOff)),
+    });
+    await open(drawn);
+    await waitForScreen(() => !!noteRow(drawn));
+    await press(noteRow(drawn)!);
+    await waitForScreen(() => all(drawn, "task-file-text").length === 1);
+    await press(buttons(drawn, "Share")[0]!);
+    for (const off of [true, false]) {
+      photosOff.mockReturnValue(off);
+      await press(one(drawn, "open-iphone-settings"));
+      await act(async () => {
+        for (const change of [...native.appChanges]) change("active");
+      });
+      expect(all(drawn, "open-iphone-settings")).toHaveLength(off ? 1 : 0);
+    }
+    expect(all(drawn, "task-files-error")).toHaveLength(0);
   });
 
   it("holds Share and Save to Files after reconnect until the open file is read again", async () => {

@@ -1,6 +1,7 @@
 import { hashText } from "../bots/files.ts";
 import { canPause, helperRemovalMark } from "./helper.ts";
 import { NO_TEAM_FILES, teamChatRefusal, teamHold, teamTargetRefusal } from "./team-target.ts";
+import { verifyTeamCreate } from "./team-create.ts";
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
 import { runsIn } from "../devices/writes.ts";
@@ -19,10 +20,12 @@ import {
   isOffered,
   MAX_MESSAGE_FILES,
   MAX_SENT_FILE_BYTES,
+  MISSED_REASONS,
   NOT_OFFERED_LINE,
   PLAN_SKIPPED,
   TEAM_UNCONFIRMED,
   type ChatService,
+  type MissedWhy,
   type RoutineFile,
 } from "../wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -54,6 +57,7 @@ import {
   isTime,
   isTooSoonAfter,
   lastRun,
+  missedSlots,
   nextRun,
   parseSchedule,
   sameSchedule,
@@ -64,6 +68,7 @@ import {
 } from "./schedule.ts";
 import {
   BRIEF_READS,
+  isOver,
   MAX_BOT_CHECKINS,
   REMOVED_KEEP_MS,
   skippedThrough,
@@ -183,10 +188,38 @@ export function clockTime(at: number, timeZone: string): string {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute} (${timeZone})`;
 }
 
-/** The line a run of missed runs leaves in the check-in's task. */
-export function missedLine(checkIn: CheckIn, slot: number): string {
-  const when = clockTime(slot, lineZone(checkIn.schedule));
-  return `The routine "${checkIn.name}" was missed at ${when}.`;
+/** A run nothing ran when it was due, and why, where that is known. */
+type Missed = { slot: number; why?: MissedWhy };
+
+/** The line missed runs leave in the check-in's task: one for all those of a gap. */
+export function missedLine(checkIn: CheckIn, slot: number, since = slot, days = 1): string {
+  const zone = lineZone(checkIn.schedule);
+  const when = clockTime(slot, zone);
+  return since === slot
+    ? `The routine "${checkIn.name}" was missed at ${when}.`
+    : `The routine "${checkIn.name}" was missed on ${days === 1 ? "1 day" : `${days} days`}, from ${clockTime(since, zone)} to ${when}.`;
+}
+
+const missedReason = (missed: Missed | undefined): string =>
+  missed?.why === undefined ? "Its time was missed." : MISSED_REASONS[missed.why];
+
+/** What that line tells of them, oldest first. */
+function missedGap(checkIn: CheckIn, missed: readonly Missed[]) {
+  const [first, last] = [missed[0]!, missed.at(-1)!];
+  const zone = lineZone(checkIn.schedule);
+  const days = new Set(missed.map(({ slot }) => clockTime(slot, zone).slice(0, 10))).size;
+  const why = missed.every((each) => each.why === first.why) ? first.why : undefined;
+  return {
+    text: missedLine(checkIn, last.slot, first.slot, days),
+    fields: {
+      ...missedFields(checkIn, last.slot),
+      ...(missed.length > 1 && {
+        sinceWallAt: missedFields(checkIn, first.slot).wallAt,
+        days,
+      }),
+      ...(why && { why }),
+    },
+  };
 }
 
 function missedFields(checkIn: CheckIn, dueAt: number) {
@@ -225,8 +258,8 @@ const planOutLine = (checkIn: CheckIn, plan: PlanOut): string =>
  * lines that says in the bot's chat; `week`, for its weekly limit. `out`: its bot's plan, used up
  * when the run came due. `ends`: the turn that only
  * waits for an answer, which gives way to this run where it is the last run's and waits for no approval.
- * `asleep`: the computer slept when a missed run was due. `lost`: its files found gone just now,
- * which keep it from starting.
+ * `missed`: the runs before this one, or with no `slot` up to it, that nothing ran, oldest first.
+ * `lost`: its files found gone just now, which keep it from starting.
  */
 function run(
   state: StateView,
@@ -240,16 +273,20 @@ function run(
   pastLimit?: { reason: string; lines: NewEvent[]; week: boolean },
   out?: { plan: PlanOut; at: number },
   ends?: string,
-  asleep = false,
+  missed: readonly Missed[] = [],
   lost: readonly RoutineFile[] = [],
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
   const keep = checkIn.target === "one-task";
+  const unrunnable = whyNotRun(state, checkIn);
+  // No subscription is chosen yet, so nothing of it counts as missed.
+  const unchosen = unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!);
+  const gap = unchosen ? [] : missed;
   // A missed run's line goes to the task its runs go to: the kept one, or the latest.
   const reuse = keep
     ? checkIn.taskId
-    : slot === null
+    : slot === null || gap.length > 0
       ? (state.lastRunWithTask(checkIn.id)?.taskId ?? null)
       : null;
   // A task deleted, archived or written in from Slack or Discord since, or one that isn't the
@@ -290,7 +327,17 @@ function run(
     };
     events.push({ kind: "message.sent", taskId: at, payload });
   };
-  const unrunnable = whyNotRun(state, checkIn);
+  // The missed ones have one line, before anything the run itself says or sends.
+  let missedTask: string | null = null;
+  if (gap.length > 0) {
+    const known = taskId !== null;
+    const { text: words, fields: told } = missedGap(checkIn, gap);
+    say(words, told);
+    missedTask = taskId;
+    // A run in a chat of its own leaves the line in the chat it had, or takes one made for it.
+    if (slot !== null && !keep && known) taskId = null;
+  }
+  const lineEvents = events.length;
   let status: RunStatus = "sent";
   let reason: string | null = null;
   let turnId: string | null = null;
@@ -314,17 +361,13 @@ function run(
     pastLimit === undefined &&
     out === undefined &&
     lost.length === 0;
-  if (unrunnable !== undefined && needsSubscription(state.bot(checkIn.botId)!)) {
-    // Nothing is made for it, as for a failure, but nothing failed: no subscription is chosen yet.
-    // It comes first, so nothing of it counts as missed either.
+  if (unchosen) {
+    // Nothing is made for it, as for a failure, but nothing failed.
     status = "skipped-no-subscription";
     reason = unrunnable;
   } else if (slot === null) {
     status = "skipped-missed";
-    reason = asleep ? "The computer was asleep when it was due." : "Its time was missed.";
-    // One line for a run of misses.
-    if (checkIn.lastStatus !== "skipped-missed")
-      say(missedLine(checkIn, due), missedFields(checkIn, due));
+    reason = missedReason(gap.at(-1));
   } else if (tooSoon) {
     status = "skipped-too-soon";
     reason = `It ran less than ${BOT_MIN_EVERY_MS / 60_000} minutes before.`;
@@ -427,10 +470,34 @@ function run(
   if (status === "skipped-run-limit" && pastLimit && checkIn.schedule.kind === "once")
     Object.assign(fields, { weekSkippedSlot: slot, skippedDaily: !pastLimit.week });
   else if (status === "sent" && checkIn.notRun !== undefined) fields.weekSkippedSlot = null;
+  // The missed before it, each a run of its own. Their ids are in the order they were due, as runs
+  // that fired at one time are listed by id: the last is the routine's newest.
+  const earlier = slot === null ? gap.slice(0, -1) : gap;
+  const ids = [...earlier, null].map(() => newId()).sort();
+  // What it says or sends in the chat the line is in comes after the line.
+  const own = events.splice(lineEvents).map((event) => {
+    const { ordinal } = event.payload;
+    return missedTask !== null && event.taskId === missedTask && typeof ordinal === "number"
+      ? { ...event, payload: { ...event.payload, ordinal: ordinal + 1 } }
+      : event;
+  });
+  events.push(...own);
+  for (const [n, each] of earlier.entries()) {
+    const run: Omit<CheckInRun, "firedAt"> = {
+      id: ids[n]!,
+      checkInId: checkIn.id,
+      slot: each.slot,
+      taskId: missedTask,
+      turnId: null,
+      status: "skipped-missed",
+      reason: missedReason(each),
+    };
+    events.push({ kind: "checkin.ran", payload: { checkInId: checkIn.id, run, fields: {} } });
+  }
   const ran: Omit<CheckInRun, "firedAt"> = {
-    id: newId(),
+    id: ids.at(-1)!,
     checkInId: checkIn.id,
-    slot: slot ?? due,
+    slot: slot ?? gap.at(-1)?.slot ?? due,
     taskId,
     turnId,
     status,
@@ -572,7 +639,7 @@ function chatOf(
   brief: boolean,
   target: CheckInTarget,
   imported: boolean,
-): string | { refused: string } {
+): string | { refused: string; refusedDetail?: { briefId: string } } {
   const taskId = payload.taskId;
   if (!brief && !imported) return { refused: CHAT_ONLY_BRIEF };
   if (target !== "one-task") return { refused: CHAT_ONE_TASK };
@@ -584,7 +651,9 @@ function chatOf(
   if (service !== undefined) return { refused: chatFromService(service) };
   if (!brief) return task.id;
   if (task.startedBy !== null) return { refused: CHAT_STARTED_BY_BOT };
-  if (state.briefOfTask(task.id) !== undefined) return { refused: CHAT_HAS_BRIEF };
+  const existing = state.briefOfTask(task.id);
+  if (existing !== undefined)
+    return { refused: CHAT_HAS_BRIEF, refusedDetail: { briefId: existing.id } };
   return task.id;
 }
 
@@ -622,11 +691,24 @@ export function restoreBlocked(
   state: StateView,
   checkIn: CheckIn,
 ): { full: boolean; brief: CheckIn | undefined } {
-  const full = checkIn.madeBy === "bot" && state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS;
+  const full =
+    checkIn.madeBy === "bot" &&
+    !isOver(state, checkIn) &&
+    state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS;
   // A brief that named its chat isn't put back beside one made for that chat since.
   const chat = checkIn.purpose === "brief" && checkIn.target === "one-task" ? checkIn.taskId : null;
   const there = chat === null ? undefined : state.briefOfTask(chat);
   return { full, brief: there?.id === checkIn.id ? undefined : there };
+}
+
+/** Why nothing ran a run due at `slot`, from what `checkin.fire` was told; empty where unknown. */
+function whyMissed({ slept, began }: Payload, slot: number): { why?: MissedWhy } {
+  const sleep = slept as { from: number; to: number } | undefined;
+  if (sleep && slot > sleep.from && slot <= sleep.to) return { why: "asleep" };
+  const { bootedAt, startedAt } = (began ?? {}) as { bootedAt?: number; startedAt?: number };
+  if (bootedAt === undefined || startedAt === undefined) return {};
+  // Before the computer last started it may have been off, or on with Clawtrate closed.
+  return slot >= bootedAt && slot < startedAt ? { why: "closed" } : {};
 }
 
 /** The next run of a check-in that has just fired at `due`: none left for a `once`. */
@@ -679,6 +761,11 @@ export function createCheckIn(
   if (!isOffered(state.bot(botId)?.agent)) return { refused: NOT_OFFERED_LINE };
   const fields = fieldsOf(payload, false);
   if (typeof fields === "string") return { refused: fields };
+  const team = command.kind === "checkin.team.create";
+  if (team) {
+    const refusal = verifyTeamCreate(state, command, fields);
+    if (refusal) return { refused: refusal };
+  }
   const brief = briefFields(payload);
   if (typeof brief === "string") return { refused: brief };
   const sourceId = text(payload, "source") ?? null;
@@ -712,9 +799,11 @@ export function createCheckIn(
   }
   // Never import one the person removed.
   if (sourceId !== null && state.checkInSourceRemoved(sourceId)) return NOTHING;
-  // A brief routine whose runs stay in one task may name that task: the person's own chat.
+  // The dedicated command has already verified the root. Ordinary creates keep their own rules.
   let chat: string | null = null;
-  if ("taskId" in payload) {
+  if (team) {
+    chat = payload.taskId as string;
+  } else if ("taskId" in payload) {
     const isBrief = brief.purpose === "brief";
     const named = chatOf(state, payload, botId, isBrief, fields.target!, sourceId !== null);
     if (typeof named !== "string") return named;
@@ -853,6 +942,10 @@ function runNow(
 
 /** The check-in commands. */
 export const CHECKIN_DECIDERS: Record<string, Decider> = {
+  "checkin.team.create"(state, command, newId) {
+    return createCheckIn(state, command, newId, "person");
+  },
+
   "checkin.create"(state, command, newId) {
     if ("madeBy" in command.payload) return { refused: MADE_BY_REFUSED };
     // The import commits under the engine's own ids, which no client may send.
@@ -1233,7 +1326,9 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
   /**
    * The scheduler's: a run that is due, with `away`, the name of its bot's machine when that isn't
    * connected, or when `two` computers have connected on its join, `ends`, the last run's turn
-   * when that only waits for an answer, and `lost`, its files whose bytes were found gone. Its command id is made from the
+   * when that only waits for an answer, and `lost`, its files whose bytes were found gone. `slept` is
+   * when the computer last slept, and `began` when it and the engine started, which tell why a run
+   * was missed. Its command id is made from the
    * check-in and the slot, so the same run is decided once; a slot the schedule has moved past does
    * nothing.
    */
@@ -1245,9 +1340,14 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // A `once` fires at its own time and no other.
     const { schedule } = checkIn;
     if (schedule.kind === "once" && due !== schedule.at) return NOTHING;
-    const slot = slotToFire(schedule, due, command.at, (after) =>
-      state.nextCheckInRun(checkIn, after),
-    );
+    // Use the time we can send for the record, limits and next run. A file check begun
+    // within the grace period keeps that run if there is no current one to send.
+    const slotAt = (at: number) =>
+      slotToFire(schedule, due, at, (after) => state.nextCheckInRun(checkIn, after));
+    const { scanAt } = command.payload;
+    const slot =
+      slotAt(command.at) ??
+      (isTime(scanAt) && scanAt >= due && scanAt < command.at ? slotAt(scanAt) : null);
     // Decide the slot once, before anything can create a replacement chat, end a question
     // or add a line there. No turn or task was started by this attempt. What an earlier run left
     // waiting ends with it, so nothing of it starts once the team is kept or put back.
@@ -1295,13 +1395,37 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const week = routinePastWeek(state, checkIn, command.at, newId);
     const daily = week ? undefined : routinePastLimit(state, checkIn, command.at, newId);
     const pastLimit = week ? { ...week, week: true } : daily && { ...daily, week: false };
-    const plan = planOut(state, checkIn, command.at);
+    // A one-time routine has no next time: its run fails out loud, where a skip could go unseen.
+    const plan = schedule.kind === "once" ? undefined : planOut(state, checkIn, command.at);
     const out = plan && { plan, at: command.at };
     const ends = text(command.payload, "ends");
-    const asleep = command.payload.asleep === true;
+    const slots =
+      schedule.kind === "cron" && slot !== due
+        ? missedSlots(schedule, due, slot, command.at, checkIn.lastRunAt, (after) =>
+            state.nextCheckInRun(checkIn, after),
+          )
+        : [];
+    const missed = slots.map((each) => ({ slot: each, ...whyMissed(command.payload, each) }));
     return run(
       ...([state, checkIn, slot, due, newId, command.at, tooSoon] as const),
-      ...([away, pastLimit, out, ends, asleep, lost] as const),
+      ...([away, pastLimit, out, ends, missed, lost] as const),
+    );
+  },
+
+  /**
+   * In a copied record (`copied.ts`): the run that came due at `slot` before its bots worked here is
+   * missed, whatever its schedule, as the engine it was copied from may have run it. One line says it
+   * for all such runs in a row.
+   */
+  "checkin.passed"(state, command, newId) {
+    const checkIn = checkInOf(state, command);
+    const slot = command.payload.slot;
+    if (checkIn === undefined || !checkIn.enabled || typeof slot !== "number") return NOTHING;
+    if (checkIn.nextRunAt !== slot) return NOTHING;
+    const missed = checkIn.lastStatus === "skipped-missed" ? [] : [{ slot }];
+    return run(
+      ...([state, checkIn, null, slot, newId, command.at, false] as const),
+      ...([undefined, undefined, undefined, undefined, missed] as const),
     );
   },
 

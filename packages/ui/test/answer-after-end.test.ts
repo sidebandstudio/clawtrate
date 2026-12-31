@@ -95,6 +95,17 @@ it("#5356: typing an answer still counts once the run has ended, until the perso
   expect(secret).toMatchObject({ placeholder: "Message Ada", mode: "send", answers: null });
 });
 
+it("#6256: a question that takes several answers says to choose above, while the run waits and once it has ended", () => {
+  const options = [
+    { id: "1", label: "North" },
+    { id: "2", label: "South" },
+  ];
+  const several = asks("q1", { options, several: true });
+  const placeholder = "Type here, or choose above";
+  for (const told of [[several], [several, ends("stopped")]])
+    expect(composerFor(chat(...told), HERE)).toMatchObject({ ...ANSWERS, placeholder });
+});
+
 it("#4124: words typed where a secret is asked for are its answer, however they begin and whatever is beside them", () => {
   const asks1 = chat(asks("q1", { secret: true }));
   const { id } = asks1.questions[0]!;

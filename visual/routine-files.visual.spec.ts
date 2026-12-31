@@ -140,6 +140,56 @@ test.describe("1440", () => {
     await expect(state).not.toContainText("missing");
   });
 
+  test("#6698: the editor and the page say a routine's files are loading, and name them once read", async ({
+    page,
+  }) => {
+    await open(page, `${KEEPS}&routinehold=routine-digest`);
+    const release = () =>
+      page.evaluate(() =>
+        (window as unknown as { releaseRoutineReads(): void }).releaseRoutineReads(),
+      );
+    const row = view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" });
+    await row.locator(".r-row-main").click();
+    await expect(files(page)).toContainText("Loading files…");
+    await expect(save(page)).toBeDisabled();
+    await release();
+    await expect(uses(page)).toHaveText(["Uses notes.csvRemove"]);
+    await expect(save(page)).toBeEnabled();
+    await editor(page).getByRole("button", { name: "Runs and details" }).click();
+    const kept = view(page).getByTestId("routine-files");
+    await expect(kept).toHaveText("Loading files…");
+    await release();
+    await expect(kept).toHaveText("notes.csv");
+  });
+
+  test("#6698: files that can't be read are said so, and an edit saved then leaves them", async ({
+    page,
+  }) => {
+    await open(page, `${KEEPS}&routinefail=routine-digest`);
+    const row = view(page).getByTestId("routine-row").filter({ hasText: "Morning digest" });
+    await row.locator(".r-row-main").click();
+    await expect(files(page)).toContainText(
+      "Couldn't read the files. Clawtrate couldn't do this. Try again.",
+    );
+    await expect(files(page).getByRole("button", { name: "Try again" })).toBeVisible();
+    // The routine's page reads the same.
+    await editor(page).getByRole("button", { name: "Runs and details" }).click();
+    await expect(view(page).getByTestId("routine-files")).toContainText(
+      "Couldn't read the files. Clawtrate couldn't do this. Try again.",
+    );
+    await view(page).getByRole("button", { name: "Edit", exact: true }).click();
+    await editor(page).getByLabel("Name").fill("Daily digest");
+    await save(page).click();
+    await expect(editor(page)).toHaveCount(0);
+    const edit = await page.evaluate(() => {
+      type Sent = { type: string; edit: object };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: { sent: Sent[] } };
+      return clawtrateFixture.sent.findLast((each) => each.type === "updateRoutine")!.edit;
+    });
+    expect(edit).toMatchObject({ name: "Daily digest", fileIds: [expect.any(String)] });
+    expect(edit).not.toHaveProperty("files");
+  });
+
   test("#6571: an engine that keeps no files is offered none", async ({ page }) => {
     await newRoutine(page, "Count Delivery.xlsx.", KEEPS.replace("&routinefiles=on", ""));
     await expect(files(page)).toHaveCount(0);

@@ -9,6 +9,7 @@ import {
   type AppSummary,
   type Bot,
   type ClawtrateState,
+  type ConnectionState,
   type Store,
   type Task,
 } from "@clawtrate/core";
@@ -23,7 +24,7 @@ import {
 import { selectionAsync } from "expo-haptics";
 import { AccessibilityInfo, ActionSheetIOS, Alert } from "react-native";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DEVICE_SESSION_ENDED, type EngineSocket } from "@clawtrate/engine-client";
 import { welcomed } from "../../../packages/engine-client/src/fold/connection.ts";
 import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
@@ -34,6 +35,7 @@ import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
 import { App } from "../src/App.tsx";
+import { SessionEnded } from "../src/screens/Connect.tsx";
 import { shortcutId } from "../src/navigation.ts";
 import {
   followShortcuts,
@@ -41,8 +43,8 @@ import {
   shortcutChoices,
   type Shortcuts,
 } from "../src/shortcuts.ts";
-import { machineLabel } from "../src/machine.ts";
-import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { machineLabel, sharedMachineInside } from "../src/machine.ts";
+import { lostMachine, RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
 import { NavBar, useNavBar } from "../src/components/NavBar.tsx";
 import {
@@ -137,6 +139,7 @@ const pickers = {
   read: vi.fn(async () => ""),
   remove: vi.fn(),
 };
+const attached = createAttached(new AttachmentStore({ newId: () => "file" }), pickers);
 
 vi.mock("@react-navigation/native", async () =>
   (await import("./navigation-native.ts")).navigationNative(),
@@ -211,6 +214,7 @@ vi.mock("react-native-safe-area-context", () => ({
   SafeAreaListener: "SafeAreaListener",
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "KeyboardProvider" }));
 vi.mock("../src/reads-store.ts", () => ({ READS_STORE: {} }));
 // The stand-in runtimes here hold no engine to ask about a device that waits (`join-wait.test.ts`).
@@ -222,6 +226,7 @@ vi.mock("../src/reads.ts", () => ({
 }));
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
+  lostMachine: (await import("@clawtrate/core")).createStore(null),
   shownRuntime: (() => {
     const shown = { opened: native.opened };
     return { get: () => native.base ?? shown, subscribe: () => () => {} };
@@ -243,9 +248,10 @@ vi.mock("../src/runtime.ts", async () => ({
         ? runtime
         : {
             client,
+            drafts,
+            attached,
             ...(client.store.get().connection.engine && {
               engine: true,
-              drafts,
               work,
               redactExcerpt: (s: string) => s,
               arrangements: { get: () => null },
@@ -442,6 +448,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     sidebar,
     onNewChat,
     onOwnMark,
+    gone,
   }: ComponentProps<typeof Chat>) => {
     const rail = useVerticalBar();
     const [place] = useState(() => ({}));
@@ -455,6 +462,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
         autoFocus,
         edit,
         name: task.key,
+        gone: gone?.how,
         engineId: current.store.get().connection.gatewayId,
         rail,
         task,
@@ -532,7 +540,7 @@ vi.mock("../src/screens/NewTask.tsx", () => ({
   },
 }));
 vi.mock("../src/screens/Search.tsx", () => ({
-  Search: ({ covered, onOpen, onCancel }: ComponentProps<typeof Search>) => {
+  Search: ({ covered, others, onOpen, onCancel }: ComponentProps<typeof Search>) => {
     const [results] = useState(() => ({}));
     return createElement("Search", {
       results,
@@ -540,6 +548,8 @@ vi.mock("../src/screens/Search.tsx", () => ({
       onBack: onCancel,
       onPress: () => onOpen({ kind: "task", key: first.key, botId: first.botId }),
       onBot: () => onOpen({ kind: "bot", botId: first.botId }),
+      onAway: () =>
+        onOpen({ kind: "away", machine: others![0]!, botId: first.botId, key: second.key }),
       onFile: () => onOpen({ kind: "file", botId: first.botId, path: "maps/plan.txt" }),
       onRoutine: () => onOpen({ kind: "routine", botId: first.botId, id: "tidy" }),
       onApp: () => onOpen({ kind: "app", id: workouts.id }),
@@ -611,6 +621,8 @@ vi.mock("../src/screens/Routines.tsx", async () => {
       pane,
       onBack,
       onRoutine,
+      onDeleted,
+      onDeleteFailed,
       onTask,
       barActions,
     }: ComponentProps<typeof Routines>) =>
@@ -621,6 +633,8 @@ vi.mock("../src/screens/Routines.tsx", async () => {
           bot,
           pane,
           onBack,
+          onDeleted,
+          onDeleteFailed,
           onPress: () => onRoutine("tidy"),
           onTask: () => onTask?.(first),
         },
@@ -680,7 +694,7 @@ function shown(root: ReactTestInstance, type: string) {
 }
 
 /** A paired computer, Forge, numbered by when it was paired. */
-const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
+const pair = (machines: Store<readonly Runtime[]>, generation: number, withApp = false) => {
   const gatewayId = `engine-${generation}`;
   const stamp = { gatewayId, target: 0, connectedAt: 1 };
   const state = {
@@ -711,6 +725,7 @@ const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
       host: `machine-${generation}.example`,
       computer: "Forge",
       named: true,
+      withApp,
     },
     engine: true,
     drafts: createDrafts(memoryStorage()),
@@ -1088,6 +1103,19 @@ it("#6036: with several computers paired, a file opened in Clawtrate asks which 
   expect(props.state.connection.gatewayId).toBe("engine-2");
 });
 
+it("#8911 #8921: a chat found on another computer opens there, and Back leads to that computer's Home", async () => {
+  const machines = createStore<readonly Runtime[]>([]);
+  const one = pair(machines, 1);
+  native.base = one;
+  machines.set([one, pair(machines, 2)]);
+  const { root } = await draw();
+  await press(host(root, "Home")[0]!, "onSearch");
+  await press(shown(root, "Search"), "onAway");
+  expect(shown(root, "Chat").props).toMatchObject({ engineId: "engine-2", name: second.key });
+  await press(shown(root, "Chat"), "onBack");
+  expect(host(front(root), "Home")[0]!.props.engineId).toBe("engine-2");
+});
+
 describe("Files opened from another app", () => {
   const file = (name: string, mimeType = "application/pdf", bytes = 120) => ({
     uri: `file:///app/Documents/Inbox/${name}`,
@@ -1107,6 +1135,66 @@ describe("Files opened from another app", () => {
     machines.set([one]);
     return { machines, one };
   }
+
+  it("#8325: a delivery stored on another computer is settled before any bot can be chosen", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    const key = draftKey(two.client.state.connection, mainKey);
+    const read = Promise.withResolvers<string>();
+    two.drafts = createDrafts({ ...memoryStorage(), get: () => read.promise });
+    machines.set([one, two]);
+    const { root } = await draw();
+    await openFile({ ...pdf, opened: "opened-first" });
+    await openFile({ ...picture, opened: "opened-next" });
+    expect(rows(root)).toHaveLength(0);
+    await act(async () =>
+      read.resolve(
+        JSON.stringify({
+          drafts: {},
+          held: [],
+          returned: [],
+          files: { [key]: [["opened-first", pdf.name, pdf.mimeType, pdf.bytes, Date.now()]] },
+        }),
+      ),
+    );
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(pdf.uri);
+    expect(root.findByProps({ children: picture.name })).toBeDefined();
+    await tap(rows(root)[0]!);
+    expect(one.attached.get(draftKey(one.client.state.connection, mainKey))).toMatchObject([
+      picture,
+    ]);
+    expect(two.drafts.files()?.get(key)).toMatchObject([{ copy: "opened-first" }]);
+  });
+
+  it("#8325: drafts that can't be read hold an opened file back for three seconds only", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    two.drafts = createDrafts({ ...memoryStorage(), get: () => new Promise(() => {}) });
+    machines.set([one, two]);
+    const { root } = await draw();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    await openFile({ ...pdf, opened: "opened-first" });
+    expect(rows(root)).toHaveLength(0);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
+    expect(rows(root).length).toBeGreaterThan(0);
+  });
+
+  it("#8325: forgetting the last computer clears waiting files before another pairing", async () => {
+    const { machines } = paired();
+    const renderer = await draw();
+    await openFile(pdf);
+    await openFile(picture);
+    await act(async () => {
+      machines.set([]);
+      native.base = null;
+      renderer.update(createElement(App, {}));
+    });
+    expect(rows(renderer.root)).toHaveLength(0);
+    paired();
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(rows(renderer.root)).toHaveLength(0);
+  });
 
   it("#8187: shared bots still open Import, including a renamed JSON, while ordinary JSON goes into chat", async () => {
     const { one } = paired();
@@ -1141,9 +1229,9 @@ describe("Files opened from another app", () => {
     expect(rows(root)).toHaveLength(1);
   });
 
-  function waitingForImport() {
+  function waitingForImport(withApp = false) {
     const { one, machines } = paired();
-    const two = pair(machines, 2);
+    const two = pair(machines, 2, withApp);
     const online = two.client.store.get();
     one.client.store.update((state) => ({ ...state, cantMakeBots: true }));
     two.client.store.set({
@@ -1183,6 +1271,36 @@ describe("Files opened from another app", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("#4280: an opened file says which of a Mac's two engines it waits for", async () => {
+    waitingForImport(true);
+    await draw();
+    vi.useFakeTimers();
+    try {
+      await openFile(file("wren.clawtratebot"));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      const [sheet, choose] = native.picker.mock.calls[0]!;
+      expect(sheet).toMatchObject({ title: "Waiting for Forge (while Clawtrate is open)…" });
+      await act(async () => choose(0));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#4280: an opened file says which of a Mac's two engines has no bot to message", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2, true);
+    two.client.store.update((state) => ({ ...state, bots: [] }));
+    machines.set([one, two]);
+    const { root } = await draw();
+    await openFile(pdf);
+    const lines = root
+      .findAll((node) => Array.isArray(node.props.children))
+      .map((node) => node.props.children.join(""));
+    expect(lines).toContain("No bots you can message on Forge (while Clawtrate is open).");
   });
 
   it("#8187: reconnecting dismisses the wait and resumes the import without a late Cancel losing the file", async () => {
@@ -1787,6 +1905,215 @@ it("F-050: Delete bot…'s sheet outlives the profile when the engine drops the 
   expect(shown(root, "Home")).toBeDefined();
 });
 
+describe("Undo after deleting a routine", () => {
+  async function deleted() {
+    const renderer = await engineHome();
+    const { root } = renderer;
+    const stamp = gatewayStamp(client.state.connection);
+    const update = async (state: ClawtrateState) => {
+      client.store.set(state);
+      await act(async () => renderer.update(createElement(App, {})));
+    };
+    await press(shown(root, "Home"), "onRoutines");
+    const remove = (change: string) =>
+      act(async () =>
+        shown(root, "Routines").props.onDeleted({
+          stamp,
+          id: "tidy",
+          change,
+          name: "Tidy",
+          bot: bot.name,
+          until: Date.now() + 3_600_000,
+        }),
+      );
+    await remove("first");
+    const undo = () => host(root, "Button").find((each) => each.props.label === "Undo");
+    const words = () =>
+      host(root, "Txt").find((each) => each.props.testID === "task-notice-text")?.props.children;
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    return { root, stamp, undo, words, update, remove };
+  }
+
+  it("#8240: two Undo presses send only this delete once with the current list, and a late answer leaves the chat open", async () => {
+    const { root, stamp, undo, words, update } = await deleted();
+    await back(root);
+    await update({ ...client.state, routines: { ...client.state.routines, listedOn: 12 } });
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    const button = undo()!;
+    expect(button.props.spoken).toContain("“Tidy” for Spruce");
+    await act(async () => {
+      button.props.onPress({ nativeEvent: {} });
+      button.props.onPress({ nativeEvent: {} });
+    });
+    expect(native.send.mock.calls).toEqual([
+      [
+        {
+          type: "restoreRoutine",
+          id: "tidy",
+          ifChange: "first",
+          listedOn: 12,
+          stamp,
+        },
+      ],
+    ]);
+    await act(async () => shown(root, "Home").props.onOpenChat(second));
+    await act(async () => answer.resolve({ status: "restored" }));
+    expect(shown(root, "Chat").props.name).toBe(second.key);
+    expect(words()).toBe("Put back “Tidy” for Spruce");
+    expect(undo()).toBeUndefined();
+  });
+
+  it.each([
+    [
+      { status: "unknown", error: "No reply." },
+      "Undo for “Tidy” for Spruce not confirmed. No reply.",
+    ],
+    [{ status: "gone" }, "Couldn't put back “Tidy” for Spruce: it's gone for good."],
+    [{ status: "conflict" }, "Couldn't put back “Tidy” for Spruce: it changed meanwhile."],
+    [{ status: "refused", error: "Full." }, "Couldn't put back “Tidy” for Spruce: Full."],
+    [{ status: "unsupported" }, "This engine can't bring back “Tidy” for Spruce."],
+    [
+      { status: "not-sent", reason: "admin" },
+      "Couldn't put back “Tidy” for Spruce: nothing was sent.",
+    ],
+  ] as const)("#8240: Undo ends after %j and says why", async (result, line) => {
+    const { undo, words } = await deleted();
+    native.send.mockResolvedValueOnce(result);
+    await press(undo()!);
+    expect(words()).toBe(line);
+    expect(undo()).toBeUndefined();
+  });
+
+  it("#8240: only an unsent Undo can be tried again, never on another computer", async () => {
+    const { undo, words, update } = await deleted();
+    native.send.mockResolvedValueOnce({ status: "not-sent", reason: "offline" });
+    await press(undo()!);
+    expect(words()).toContain("nothing was sent");
+    const retry = undo()!.props.onPress;
+    await update({
+      ...client.state,
+      connection: { ...client.state.connection, gatewayId: "other" },
+    });
+    await act(async () => retry({ nativeEvent: {} }));
+    expect(native.send).toHaveBeenCalledTimes(1);
+    expect(words()).toBeUndefined();
+  });
+
+  it("#8240: a different target sends nothing, and Dismiss clears the line", async () => {
+    const { root, undo, words, update, stamp } = await deleted();
+    await update({
+      ...client.state,
+      connection: { ...client.state.connection, target: stamp.target + 1 },
+    });
+    await press(undo()!);
+    expect(native.send).not.toHaveBeenCalled();
+    expect(words()).toContain("the connection changed");
+    expect(undo()).toBeUndefined();
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBeUndefined();
+  });
+
+  it("#8240: the keyboard hides Undo and a covered result waits to speak once", async () => {
+    const { root, undo, words } = await deleted();
+    await act(async () =>
+      native.keyboard.get("keyboardWillShow")!({ endCoordinates: { height: 300 } }),
+    );
+    expect(words()).toBeUndefined();
+    await act(async () => native.keyboard.get("keyboardWillHide")!({}));
+    await back(root);
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    await press(undo()!);
+    await press(shown(root, "Home"), "onSettings");
+    const say = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    say.mockClear();
+    await act(async () => answer.resolve({ status: "restored" }));
+    expect(words()).toBeUndefined();
+    expect(say).not.toHaveBeenCalled();
+    await press(shown(root, "Settings"), "onClose");
+    expect(say).toHaveBeenCalledExactlyOnceWith("Put back “Tidy” for Spruce", { queue: true });
+  });
+
+  it("#8240: a delete failure after Back speaks once without Undo and leaves the previous Undo intact", async () => {
+    const { root, stamp, undo, words } = await deleted();
+    const failed = shown(root, "Routines").props.onDeleteFailed;
+    await back(root);
+    const say = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    say.mockClear();
+    await act(async () => failed(stamp, "Other", "Couldn't delete it. Full."));
+    expect(words()).toBe("“Other”: Couldn't delete it. Full.");
+    expect(say).toHaveBeenCalledExactlyOnceWith(words(), { queue: true });
+    expect(undo()).toBeUndefined();
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    expect(undo()).toBeDefined();
+  });
+
+  it("#8240: a late refusal takes the line until dismissed and the newer Undo still works", async () => {
+    const { root, remove, undo, words } = await deleted();
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    await press(undo()!);
+    await remove("second");
+    const say = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    say.mockClear();
+    await act(async () => answer.resolve({ status: "refused", error: "Full." }));
+    expect(words()).toBe("Couldn't put back “Tidy” for Spruce: Full.");
+    expect(say).toHaveBeenCalledExactlyOnceWith(words(), { queue: true });
+    expect(undo()).toBeUndefined();
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    native.send.mockResolvedValueOnce({ status: "restored" });
+    await press(undo()!);
+    expect(native.send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "restoreRoutine", ifChange: "second" }),
+    );
+  });
+
+  it("#8240: pressing Undo after a forward clock change clears the expired line", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { undo, words } = await deleted();
+      vi.setSystemTime(Date.now() + 3_600_001);
+      await press(undo()!);
+      expect(words()).toBeUndefined();
+      expect(native.send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#8240: a later delete replaces a pending Undo and its hour includes time under the keyboard", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { remove, undo, words } = await deleted();
+      const answer = Promise.withResolvers<unknown>();
+      native.send.mockReturnValueOnce(answer.promise);
+      await press(undo()!);
+      await remove("second");
+      await act(async () => answer.resolve({ status: "restored" }));
+      await act(async () => {
+        vi.advanceTimersByTime(3_599_999);
+      });
+      expect(words()).toBe("Deleted “Tidy” for Spruce");
+      const late = undo()!.props.onPress;
+      await act(async () =>
+        native.keyboard.get("keyboardWillShow")!({ endCoordinates: { height: 300 } }),
+      );
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      await act(async () => native.keyboard.get("keyboardWillHide")?.({}));
+      expect(words()).toBeUndefined();
+      await act(async () => late({ nativeEvent: {} }));
+      expect(native.send).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("Undo after deleting a bot", () => {
   async function deleted(chat = false) {
     botStatus.set("removed");
@@ -1815,6 +2142,33 @@ describe("Undo after deleting a bot", () => {
     );
     return { root, before, stamp, update, undo, words };
   }
+
+  it("#8240: an unconfirmed bot restore waits under Settings and leaves a newer routine Undo intact", async () => {
+    const { root, stamp, undo, words } = await deleted();
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    await press(undo()!);
+    await press(shown(root, "Home"), "onRoutines");
+    await act(async () =>
+      shown(root, "Routines").props.onDeleted({
+        stamp,
+        id: "tidy",
+        change: "next",
+        name: "Tidy",
+        bot: bot.name,
+        until: Date.now() + 3_600_000,
+      }),
+    );
+    await back(root);
+    await press(shown(root, "Home"), "onSettings");
+    await act(async () => answer.resolve({ kind: "refused", message: "No answer.", again: true }));
+    expect(words()).toBeUndefined();
+    await press(shown(root, "Settings"), "onClose");
+    expect(words()).toContain("No answer.");
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    expect(undo()).toBeDefined();
+  });
 
   it("#8229: two Undo presses restore once, reopen the same chat and announce the newly scheduled routine", async () => {
     const { root, before, stamp, undo, words, update } = await deleted(true);
@@ -2000,10 +2354,10 @@ describe("Undo after deleting a bot", () => {
 describe("#8154: iPhone shortcuts", () => {
   const request = { engineId: "engine-2", botId: shortcutId(bot) };
   const key = `engine-2|${mainKey}`;
-  function paired() {
+  function paired(withApp = false) {
     const machines = createStore<readonly Runtime[]>([]);
     const one = pair(machines, 1);
-    const two = pair(machines, 2);
+    const two = pair(machines, 2, withApp);
     machines.set([one, two]);
     native.base = one;
     let listener: () => void;
@@ -2141,6 +2495,32 @@ describe("#8154: iPhone shortcuts", () => {
     stop();
   });
 
+  it("#4280: Shortcuts lists a bot of each of a Mac's two engines apart, and says which can't be reached", async () => {
+    const { one, two, run } = paired(true);
+    expect(shortcutChoices([one, two], [])).toMatchObject([
+      { engineId: "engine-1", computer: "Forge" },
+      { engineId: "engine-2", computer: "Forge, while Clawtrate is open" },
+    ]);
+    const { connection } = two.client.store.get();
+    const away = {
+      ...connection,
+      status: "error" as const,
+      error: { code: "UNREACHABLE", message: "", hint: null },
+    };
+    two.client.store.update((state) => ({ ...state, connection: away }));
+    const renderer = await draw();
+    vi.mocked(Alert.alert).mockClear();
+    await run();
+    // It is tried again first (#8923), and that fails too.
+    const error = { ...away.error };
+    two.client.store.update((state) => ({ ...state, connection: { ...away, error } }));
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
+      "Can’t reach Forge (while Clawtrate is open).",
+      "The chat will open when it reconnects.",
+    );
+  });
+
   it("#8154: one shortcut that fails leaves the next one its turn", async () => {
     const { one, two, shortcuts, run } = paired();
     const { root } = await draw();
@@ -2206,9 +2586,9 @@ describe("F-207: a tapped notification", () => {
     expect(machines.get().map(machineLabel)).toEqual(["studio", "mini", "Machine"]);
   });
 
-  function endedAndOther() {
+  function endedAndOther(withApp = false) {
     const machines = createStore<readonly Runtime[]>([]);
-    const ended = pair(machines, 1);
+    const ended = pair(machines, 1, withApp);
     const store = createStore<ClawtrateState>({
       ...ended.client.state,
       connection: {
@@ -2226,6 +2606,50 @@ describe("F-207: a tapped notification", () => {
     machines.set([ended, other]);
     return { machines, ended, other, forget };
   }
+
+  it("#8528: a computer that leaves the iPhone's list because its session ended says so, once", async () => {
+    const { machines, ended, other } = endedAndOther();
+    native.base = other;
+    await draw();
+    vi.mocked(Alert.alert).mockClear();
+    await act(async () => {
+      machines.set([other]);
+      lostMachine.set(ended);
+    });
+    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
+      "This iPhone is no longer connected to Forge.",
+      "It was removed there, or went unused for 30 days. To use it again, scan a new setup code.",
+      undefined,
+      { userInterfaceStyle: "light" },
+    );
+    expect(lostMachine.get()).toBeNull();
+  });
+
+  it("#4280: a session that ended on one of a Mac's two engines says which, in the list and gone from it", async () => {
+    const { machines, ended, other } = endedAndOther(true);
+    const where = "Forge (while Clawtrate is open)";
+    native.base = ended;
+    const { root } = await draw();
+    expect(root.findByType(SessionEnded).props.computer).toBe(where);
+    vi.mocked(Alert.alert).mockClear();
+    await act(async () => {
+      machines.set([other]);
+      lostMachine.set(ended);
+    });
+    // The other engine's, beside this one: the computer's name alone.
+    await act(async () => {
+      machines.set([ended]);
+      lostMachine.set(other);
+    });
+    // Beside another that says the same, this one isn't told apart by it.
+    await act(async () => {
+      machines.set([pair(machines, 3, true)]);
+      lostMachine.set(ended);
+    });
+    expect(vi.mocked(Alert.alert).mock.calls.map(([title]) => title)).toEqual(
+      [where, "Forge", "Forge"].map((name) => `This iPhone is no longer connected to ${name}.`),
+    );
+  });
 
   it("#6613: Home opens the ended computer's setup and forget choices", async () => {
     const { ended, other } = endedAndOther();
@@ -2310,6 +2734,232 @@ describe("F-207: a tapped notification", () => {
     expect(sheet.options).toEqual(["Forge 1", "Forge 2", "Cancel"]);
     await act(async () => choose(0));
     expect(shown(root, "NewBotSheet").props.state.connection.gatewayId).toBe("engine-1");
+  });
+
+  /** Two computers, the second not connected yet, and a notification of its task. */
+  async function waitingTap(at: Partial<ConnectionState>, launched = false) {
+    const machines = createStore<readonly Runtime[]>([]);
+    const one = pair(machines, 1),
+      two = pair(machines, 2);
+    native.base = one;
+    machines.set([one, two]);
+    const online = two.client.store.get();
+    const connection = { ...online.connection, ...at };
+    two.client.store.set({ ...online, connection });
+    const notice = { ...tap, engineId: "engine-2" };
+    if (launched) one.taps!.launched = () => notice;
+    vi.mocked(Alert.alert).mockClear();
+    const renderer = await draw();
+    const redraw = () => act(async () => renderer.update(createElement(App, {})));
+    return {
+      root: renderer.root,
+      redraw,
+      tapped: () => act(async () => native.tapped!(notice)),
+      // This mock's state is read as the app draws: drawn again, as the store's change would.
+      become: async (next: Partial<ConnectionState>, over: Partial<ClawtrateState> = {}) => {
+        const now = two.client.store.get();
+        two.client.store.set({ ...now, ...over, connection: { ...now.connection, ...next } });
+        await redraw();
+      },
+    };
+  }
+  const failed = (retryAt: number) => ({ status: "reconnecting" as const, retryAt });
+  const connected = { status: "connected" as const, retryAt: null };
+  const connecting = { status: "connecting" as const, retryAt: null };
+
+  it("#8923: for a computer that can't be reached says so, then opens its chat once it is back", async () => {
+    const { root, tapped, become } = await waitingTap(failed(1));
+    await tapped();
+    // Its last try may be from before the tap, so it is tried again first.
+    expect(native.send).toHaveBeenCalledWith({ type: "retry" });
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await become(connecting);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await become(failed(2));
+    await become(failed(3));
+    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
+      "Can’t reach Forge 2.",
+      "The chat will open when it reconnects.",
+    );
+    expect(host(root, "Chat")).toHaveLength(0);
+    await become(connected);
+    expect(shown(root, "Chat").props).toMatchObject({ name: first.key, engineId: "engine-2" });
+    expect(Alert.alert).toHaveBeenCalledOnce();
+  });
+
+  it("#8923: tapped as the app comes back opens its chat without a word, unless the try then fails", async () => {
+    for (const fails of [false, true]) {
+      const { root, tapped, become } = await waitingTap({ status: "disconnected", retryAt: null });
+      await tapped();
+      await become(connecting);
+      expect(Alert.alert).not.toHaveBeenCalled();
+      if (fails) await become(failed(1));
+      await become(connected);
+      expect(shown(root, "Chat").props).toMatchObject({ name: first.key, engineId: "engine-2" });
+      expect(Alert.alert).toHaveBeenCalledTimes(fails ? 1 : 0);
+    }
+  });
+
+  it("#8923: for a computer that refused the last try asks for another, and says so only if that fails", async () => {
+    const refusal = (code: string) => ({
+      status: "error" as const,
+      error: { code, message: "Refused.", hint: null },
+    });
+    const { root, tapped, become } = await waitingTap(refusal("WRONG_ENGINE"));
+    await tapped();
+    expect(native.send).toHaveBeenCalledExactlyOnceWith({ type: "retry" });
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await become({ ...connecting, error: null });
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await become(refusal("WRONG_ENGINE"));
+    expect(Alert.alert).toHaveBeenCalledOnce();
+    await become({ ...connected, error: null });
+    expect(shown(root, "Chat").props).toMatchObject({ name: first.key, engineId: "engine-2" });
+
+    // An ended session is never dialled again, so nothing is asked or promised.
+    native.send.mockClear();
+    const ended = await waitingTap(refusal(DEVICE_SESSION_ENDED));
+    await ended.tapped();
+    expect(native.send).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it("#8923: a connection that only dropped is no failed try", async () => {
+    const { tapped, become } = await waitingTap(connected);
+    await become({}, { discovery: { ...initialState.discovery, status: "loading" } });
+    await tapped();
+    await become(failed(1));
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await become(failed(2));
+    expect(Alert.alert).toHaveBeenCalledOnce();
+  });
+
+  it("#8923: that launched the app over a slow connection opens its chat without a word", async () => {
+    const { root, become } = await waitingTap(connecting, true);
+    const { discovery } = initialState;
+    await become({}, { discovery });
+    await become(connected, { discovery: { ...discovery, status: "loading" } });
+    expect(host(root, "Chat")).toHaveLength(0);
+    const read = { gatewayId: "engine-2", target: 0, connectedAt: 1 };
+    await become({}, { discovery: { ...discovery, status: "ready", tasksRead: read } });
+    expect(shown(root, "Chat").props).toMatchObject({ name: first.key, engineId: "engine-2" });
+    expect(Alert.alert).not.toHaveBeenCalled();
+  });
+
+  it("#8923: that waits for its computer leaves a person who opened another chat there", async () => {
+    const { root, tapped, become } = await waitingTap(failed(1));
+    await tapped();
+    await press(host(front(root), "Home")[0]!);
+    expect(shown(root, "Chat").props).toMatchObject({ name: mainKey, engineId: "engine-2" });
+    await become(connected);
+    expect(shown(root, "Chat").props.name).toBe(mainKey);
+  });
+
+  it.each([true, false])(
+    "#8923: for a computer the phone has forgotten leaves a person who opened another chat (all known: %s)",
+    async (known) => {
+      const { root, redraw, become } = await waitingTap(connected);
+      await press(host(front(root), "Home")[1]!);
+      await back(root);
+      const old = pair(createStore<readonly Runtime[]>([]), 3);
+      if (!known) {
+        Object.assign(old.engineSession!, { engineId: undefined });
+        Object.assign(old.client.state.connection, { gatewayId: null });
+        (native.base!.machines as Store<readonly Runtime[]>).update((all) => [...all, old]);
+      }
+      await become(failed(1));
+      await act(async () => native.tapped!({ ...tap, engineId: "engine-9" }));
+      await press(host(front(root), "Home")[0]!);
+      await become(connected);
+      Object.assign(old.engineSession!, { engineId: "engine-3" });
+      await redraw();
+      expect(shown(root, "Chat").props).toMatchObject({ name: mainKey, engineId: "engine-2" });
+    },
+  );
+
+  it.each([null, duo])(
+    "#8923: that launched the app before its computer is known opens its chat (%o)",
+    async (shape) => {
+      native.shape = shape;
+      const machines = createStore<readonly Runtime[]>([]);
+      const one = pair(machines, 1);
+      Object.assign(one.engineSession!, { engineId: undefined });
+      native.base = one;
+      machines.set([one]);
+      const online = one.client.store.get();
+      const connection = { ...online.connection, ...connecting, gatewayId: null };
+      Object.assign(one.client, { state: { ...online, connection } });
+      one.client.store.set({ ...online, connection });
+      one.taps!.launched = () => ({ ...tap, engineId: "engine-1" });
+      const renderer = await draw();
+      Object.assign(one.client, { state: online });
+      one.client.store.set(online);
+      await act(async () => renderer.update(createElement(App, {})));
+      expect(shown(renderer.root, "Chat").props.name).toBe(first.key);
+    },
+  );
+
+  it("#8923: that waits still opens after the app itself folds, unfolds or puts a chat's key right", async () => {
+    const { root, redraw, tapped, become } = await waitingTap(connected);
+    await press(host(front(root), "Home")[1]!);
+    expect(shown(root, "Chat").props).toMatchObject({ name: mainKey, engineId: "engine-2" });
+    await become(failed(1));
+    await tapped();
+    const main = { ...second, isMain: true };
+    await become({}, { tasksByBot: { [bot.id]: [first, main] } });
+    expect(shown(root, "Chat").props.name).toBe(main.key);
+    for (const shape of [duo, null, duo]) {
+      native.shape = shape;
+      await redraw();
+    }
+    await become(connected);
+    expect(shown(root, "Chat").props.name).toBe(first.key);
+  });
+
+  it.each(["onSearch", "onAll", "onSettings"])(
+    "#8923: that waits leaves a person who went on beside the chat on the open Duo (%s)",
+    async (opens) => {
+      native.shape = duo;
+      const { root, tapped, become } = await waitingTap(failed(1));
+      await tapped();
+      const [home] = host(root, "Home");
+      if (opens === "onAll") await act(async () => home!.props.work.toggle());
+      else await press(home!, opens);
+      await become(connected);
+      expect(host(root, "Chat")).toHaveLength(0);
+    },
+  );
+
+  it("#4280: a Mac's two engines are told apart by which runs only while Clawtrate is open, in lists, beside a bot and in a sentence", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const named = (...withApp: boolean[]) => {
+      machines.set(withApp.map((own, at) => pair(machines, at + 1, own)));
+      return machines.get().map((each) => [machineLabel(each), sharedMachineInside(each)]);
+    };
+    const open = "Forge, while Clawtrate is open";
+    const own = [open, "Forge (while Clawtrate is open)"];
+    const both = [["Forge", "Forge"], own];
+    expect(named(false, true)).toEqual(both);
+    expect(named(true, false)).toEqual(both.toReversed());
+    // Two that say the same, or nothing as an older engine does, are numbered as before.
+    const numbered = ["Forge 1", "Forge 2"].map((name) => [name, name]);
+    expect(named(true, true)).toEqual(numbered);
+    expect(named(false, false)).toEqual(numbered);
+    expect(named(false, true, false)).toEqual([numbered[0], own, numbered[1]]);
+    // Alone, it is the computer's one engine for this phone.
+    expect(named(true)).toEqual([["Forge", undefined]]);
+
+    named(false, true);
+    native.base = machines.get()[0]!;
+    const { root } = await draw();
+    await press(host(root, "Home")[0]!, "onNewBot");
+    expect(native.picker.mock.lastCall![0].options).toEqual(["Forge", open, "Cancel"]);
+
+    // A notification goes by its engine, whatever the two are called.
+    for (const engineId of ["engine-2", "engine-1"]) {
+      await act(async () => native.tapped!({ ...tap, engineId }));
+      expect(shown(root, "Chat").props.engineId).toBe(engineId);
+    }
   });
 
   it("#7457: a widget button fills an empty draft and adds each new line once without sending", async () => {
@@ -2419,6 +3069,24 @@ describe("F-207: a tapped notification", () => {
     expect(shown(root, "DeleteBotSheet")).toBe(sheet);
     await act(async () => sheet.props.onClose());
     expect(shown(root, "Chat").props.name).toBe(first.key);
+  });
+
+  it("#8387: New bot on the stack reopens the paired computer's draft in a fresh runtime", async () => {
+    const storage = memoryStorage();
+    const launch = async () => {
+      const machines = createStore<readonly Runtime[]>([]);
+      const phone = pair(machines, 1);
+      phone.drafts = createDrafts(storage);
+      native.base = phone;
+      machines.set([phone]);
+      const tree = await draw();
+      await press(shown(tree.root, "Home"), "onNewBot");
+      return { tree, sheet: shown(tree.root, "NewBotSheet").props.draftState };
+    };
+    const { tree, sheet } = await launch();
+    await act(async () => sheet.patch({ name: "Ada" }));
+    await act(async () => tree.unmount());
+    expect((await launch()).sheet.draft.name).toBe("Ada");
   });
 
   it("closes New bot without losing its draft", async () => {
@@ -2696,6 +3364,133 @@ it("#3617: on the Duo, a chat opened beside has New chat and Mark as yours, whic
   expect(host(root, "Settings")).toHaveLength(0);
   await press(beside(), "onNewChat");
   expect(host(root, "NewTask")).toHaveLength(1);
+});
+
+describe("a chat that another device settled or deleted (#8479)", () => {
+  const WORDS = "A long message about the garden plan";
+  const key = "0b9c7a52-7f43-4a53-9f0e-3c8f7f2a11d4";
+  const long = { ...first, key };
+  const place = draftKey({ gatewayId: "garden", target: 0 }, key);
+
+  /** Home with the chat listed, words typed in it, and an engine that has it `settled` or not at all. */
+  async function typed(settled: boolean) {
+    native.send.mockImplementation(async (command) => {
+      const asked = command as { type: string; keys: string[] };
+      if (asked.type === "listArchived")
+        return { tasks: settled ? [{ key, archivedAt: 1 }] : [], more: false };
+      if (asked.type === "missingTasks") return settled ? [] : asked.keys;
+      return undefined;
+    });
+    onTestFinished(() => {
+      native.send.mockReset();
+      drafts.set(place, "");
+    });
+    drafts.set(place, WORDS);
+    const renderer = await engineHome();
+    const { root } = renderer;
+    const list = (tasks: Task[], bots = [bot]) =>
+      act(async () => {
+        const { connection, discovery, ...state } = client.store.get();
+        client.store.set({
+          ...{ ...state, connection, bots },
+          discovery: { ...discovery, tasksRead: { ...connection } as never },
+          tasksByBot: Object.fromEntries(bots.map(({ id }) => [id, tasks])),
+        });
+        renderer.update(createElement(App, {}));
+      });
+    await list([long, second]);
+    return {
+      root,
+      list,
+      open: () =>
+        act(async () =>
+          host(root, "Home")[0]!.props.onOpenChat({ key, botId: bot.id, runId: null }),
+        ),
+      chats: () => host(root, "Chat").map(({ props }) => [props.name, props.gone]),
+      texts: () => host(root, "Txt").map(({ props }) => props.children),
+      button: (id: string) => host(root, "Button").find(({ props }) => props.testID === id),
+    };
+  }
+
+  it("#8479: stays under the profile over it, and is that chat again once it is listed", async () => {
+    const { root, list, open, chats } = await typed(true);
+    await open();
+    await press(shown(root, "Chat"), "onProfile");
+    await list([second]);
+    expect(host(front(root), "BotProfile")).toHaveLength(1);
+    expect(chats()).toEqual([[key, "settled"]]);
+    await back(root);
+    expect(shown(root, "Chat").props.name).toBe(key);
+    await list([long, second]);
+    expect(chats()).toEqual([[key, undefined]]);
+    // Emptied, it closes as ever.
+    await act(async () => drafts.set(place, ""));
+    await list([second]);
+    expect(chats()).toEqual([]);
+  });
+
+  it("#8479: leaves the profile of a bot deleted elsewhere for the chat, which says so", async () => {
+    const { root, list, open, texts } = await typed(false);
+    await open();
+    await press(shown(root, "Chat"), "onProfile");
+    await list([], []);
+    expect(host(root, "BotProfile")).toHaveLength(0);
+    expect(host(root, "Chat")).toHaveLength(0);
+    expect(texts()).toContain("Spruce isn’t on this computer any more, nor is this chat.");
+    expect(texts()).toContain(WORDS);
+  });
+
+  it("#8479: stays in the open Duo's side pane, beside the chat on the right", async () => {
+    native.shape = duo;
+    const { root, list, chats } = await typed(true);
+    const home = () => host(root, "Home")[0]!.props;
+    await act(async () =>
+      home().work.open(home().work.all.find((row: Task) => row.key === second.key)),
+    );
+    await act(async () => home().onOpenBeside(long));
+    await list([second]);
+    expect(chats()).toEqual([
+      [key, "settled"],
+      [second.key, undefined],
+    ]);
+  });
+
+  it("#8479: Home says where the words of a deleted chat are, and Show opens them to discard", async () => {
+    const { root, list, texts, button } = await typed(false);
+    await list([second]);
+    const line = "You have an unsent message in a deleted chat.";
+    expect(texts()).toContain(line);
+    expect(button("task-notice-restore")!.props.label).toBe("Show");
+    await press(button("task-notice-restore")!);
+    expect(texts()).not.toContain(line);
+    expect(texts()).toContain("This chat was deleted.");
+    expect(texts()).toContain(WORDS);
+    await press(button("unsent-discard")!);
+    expect(drafts.get(place)).toBe("");
+    expect(shown(root, "Home")).toBeDefined();
+  });
+
+  it("#8479: on the open Duo the words of a deleted chat open beside Home, with Back in the bar", async () => {
+    native.shape = { ...duo, verticalBarEdge: "right", nativeBar: true };
+    const { root, list, texts, button } = await typed(false);
+    await list([second]);
+    await press(button("task-notice-restore")!);
+    expect(host(root, "Home")).toHaveLength(1);
+    expect(texts()).toContain(WORDS);
+    const items = host(root, "Bar").flatMap(({ props }) => props.items as { id: string }[]);
+    expect(items.map(({ id }) => id)).toContain("back");
+    // Undo on the Mac: the words are in the chat again.
+    await list([long, second]);
+    expect(texts()).not.toContain(WORDS);
+    expect(drafts.get(place)).toBe(WORDS);
+  });
+
+  it("#8479: Home says nothing of the words of a settled chat", async () => {
+    const { list, texts } = await typed(true);
+    await list([second]);
+    expect(native.send).toHaveBeenCalledWith(expect.objectContaining({ keys: [key] }));
+    expect(texts()).not.toContain("You have an unsent message in a deleted chat.");
+  });
 });
 
 it("F-696: archiving the open task from All tasks leaves the list beside the empty pane", async () => {

@@ -328,8 +328,7 @@ describe("a bot's own fast mode", () => {
 
   it("#3873: set_fast_mode never turns fast mode on, and says when it is off already", async () => {
     const onlyPerson = {
-      refused:
-        "Only the person can turn fast mode on, with its switch in your settings. Nothing was changed.",
+      refused: "Only the person can turn fast mode on. Nothing was changed.",
     };
     const off = own();
     expect(await off.run(setFastMode, { on: true })).toEqual(onlyPerson);
@@ -503,8 +502,7 @@ describe("Undo of a bot's own effort and fast mode", () => {
     const runs = (fast: boolean) => [model("opus", { isDefault: true, fast })];
     const on = "Fast mode is already on. Nothing was changed.";
     const refused = {
-      refused:
-        "Only the person can turn fast mode on, with its switch in your settings. Nothing was changed.",
+      refused: "Only the person can turn fast mode on. Nothing was changed.",
     };
     // This computer's list says the opposite of each: opus runs fast here, and sonnet doesn't.
     const can = away([model("sonnet", { isDefault: true, fast: true })], {

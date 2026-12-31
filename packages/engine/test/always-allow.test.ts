@@ -676,7 +676,7 @@ describe("#3705: Always allow on the engine", () => {
     await send("Run 4");
     expect(await answerOpen(peer, taskId, { optionId: "allow_once", always: true })).toMatchObject({
       ok: false,
-      reason: "Ada's list of what it does without asking is full. Remove one in Rules first.",
+      reason: "Ada's list of what it does without asking is full.",
     });
     const kept = (await bot()).allowed as Frame[];
     expect(kept).toHaveLength(3);

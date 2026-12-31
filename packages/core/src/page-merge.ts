@@ -30,12 +30,21 @@ export function pageValuesOf(pairs: unknown): PageValues | null {
 
 export const APP_VALUES_BAD = "A page keeps at most 32 KB of text.";
 
+export const PAGE_FULL =
+  "Your last change was not saved. This page is full. Delete something in it first.";
+
 export const PAGE_CHANGED = "Your last change wasn’t saved because this page changed elsewhere.";
 
 export const PAGE_REFRESH = {
   text: "Another device changed this page.",
   more: "What you typed and didn't save goes when you refresh.",
   button: "Refresh",
+};
+
+/** The same offer over typed words or a choice that the refresh drops. */
+export const PAGE_REFRESH_DROPS = {
+  text: "This page changed on another device.",
+  more: "Refreshing drops what you typed here.",
 };
 
 export const PAGE_ENGINE_UPDATE = "Update the engine to save changes to this page.";

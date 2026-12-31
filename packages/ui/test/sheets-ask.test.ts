@@ -7,6 +7,7 @@ import {
   initialState,
   botMainConversationKey,
   isCopiedDraft,
+  parseBridgeCommand,
   type Bot,
   type BotTeam,
   type BridgeCommand,
@@ -30,9 +31,11 @@ import { CardEnvContext } from "../src/cards/context.tsx";
 import { dropDrafts } from "../src/kept-drafts.ts";
 import { forgetRemovedSheets, forgetSheets } from "../src/kept-sheets.ts";
 import { takeLinkWords } from "../src/link-words.ts";
-import { newDraft } from "../src/routines/draft.ts";
+import { newDraft, type Draft } from "../src/routines/draft.ts";
 import { Editor, type EditorTarget } from "../src/routines/Editor.tsx";
 import { BotTeamsSection } from "../src/settings/BotTeams.tsx";
+import { teamPlaceOf } from "../src/team-chat/schedule.ts";
+import { TeamSchedule } from "../src/team-chat/TeamSchedule.tsx";
 import { followUnsent } from "../src/unsent-here.ts";
 import {
   act,
@@ -194,7 +197,12 @@ const editor = (
     return open
       ? createElement(Editor, {
           ...{ state: now, target },
-          ...{ onClose: go("closed"), onSaved: go("saved"), onDetails: go("details") },
+          ...{
+            onClose: go("closed"),
+            onSaved: go("saved"),
+            onDetails: go("details"),
+            onRecovered: go("details"),
+          },
         })
       : null;
   };
@@ -371,17 +379,18 @@ describe("a routine's sheet", () => {
   });
 
   const PLAN = { id: "f1", name: "Beds.txt", type: "text/plain", size: 4 };
-  /** The sheet on an engine that keeps a routine's files; `give` lets the one on its way arrive. */
-  const withFiles = async (key = "main") => {
+  /** The sheet on an engine that keeps a routine's files. The upload waits for the check. */
+  const withFiles = async (target: EditorTarget = EDIT, key = "main") => {
     const main = { botId: "pip", key, title: "Pip", isMain: true } as Task;
-    let give: (file: object) => void = () => {};
+    const upload = Promise.withResolvers<object>();
     const page = await editor(
-      EDIT,
+      target,
       stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] } }),
-      ({ type }) =>
-        type === "addRoutineFile"
-          ? new Promise((resolve) => (give = resolve))
-          : new Promise(() => {}),
+      ({ type }) => {
+        if (type === "addRoutineFile") return upload.promise;
+        if (type === "readRoutineFiles") return Promise.resolve({ uses: [], choose: [] });
+        return new Promise(() => {});
+      },
     );
     const choose = () =>
       act(async () => {
@@ -392,9 +401,50 @@ describe("a routine's sheet", () => {
         });
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
-    const arrive = () => act(async () => give(PLAN));
-    return { ...page, choose, arrive };
+    const arrive = () => act(async () => upload.resolve(PLAN));
+    const refuse = () => act(async () => upload.reject(new Error("Couldn't add Beds.txt.")));
+    return { ...page, choose, arrive, refuse };
   };
+
+  it("#7344: Keep editing waits for the file before another can be added or the routine created", async () => {
+    const page = await withFiles(NEW);
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water them.");
+    await page.choose();
+    await page.escape();
+    await page.press("Keep editing");
+    expect(page.text()).toContain("Adding Beds.txt…");
+    expect(page.button("Add a file")!.props.disabled).toBe(true);
+    expect(page.button("Create routine")!.props.disabled).toBe(true);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await page.arrive();
+      await act(async () => void vi.advanceTimersByTime(400));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(page.button("Add a file")!.props.disabled).toBe(false);
+    expect(page.button("Create routine")!.props.disabled).toBe(false);
+    await page.press("Create routine");
+    expect(page.sent.filter(({ type }) => type === "createRoutine")).toMatchObject([
+      { input: { files: [PLAN] } },
+    ]);
+  });
+
+  it.each(["before", "after"])(
+    "#7344: an upload refused %s Keep editing says why and allows another try",
+    async (when) => {
+      const page = await withFiles();
+      await page.choose();
+      await page.escape();
+      if (when === "before") await page.refuse();
+      await page.press("Keep editing");
+      if (when === "after") await page.refuse();
+      expect(page.text()).toContain("Couldn't add Beds.txt.");
+      expect(page.button("Add a file")!.props.disabled).toBe(false);
+      expect(page.sent.some(({ type }) => type === "updateRoutine")).toBe(false);
+    },
+  );
 
   // Only what was already written survives a forced end. An orderly quit unmounts first.
   const restart = async (forced = true) => {
@@ -564,6 +614,71 @@ describe("a routine's sheet", () => {
     stop();
   });
 
+  it("#6499 #7036: a message for a team's chat is there after a restart, and gone once discarded", async () => {
+    await (await schedule()).type("e-text", WORDS);
+    await restart();
+    const back = await schedule();
+    expect(back.value("e-text")).toBe(WORDS);
+    await back.escape();
+    await back.press("Discard");
+    await restart();
+    expect((await schedule()).value("e-text")).toBe("");
+  });
+
+  it("#7562: after a restart a draft stays reachable only in its own chat when its team changes", async () => {
+    await (await schedule()).type("e-text", WORDS);
+    await restart();
+    const changed = inTeam({ leadBotId: "june", revision: 2 });
+    const at = { key: "newest" };
+    const page = await show(
+      () =>
+        createElement(TeamSchedule, {
+          key: at.key,
+          botId: "pip",
+          taskId: at.key,
+          onSaved: () => {},
+        }),
+      changed,
+    );
+    const open = "Schedule a message…";
+    expect(page.button(open)).toBeUndefined();
+    at.key = "here";
+    await page.now(changed);
+    await page.press(open);
+    expect(page.value("e-text")).toBe(WORDS);
+    expect(page.button(CREATE)!.props.disabled).toBe(true);
+    expect(madeBy(page)).toEqual([]);
+    await page.escape();
+    await page.press("Discard");
+    expect(page.button(open)).toBeUndefined();
+  });
+
+  it("#6499 #7036: a create for a team's chat still out as the app closes is never sent again after the restart", async () => {
+    const page = await schedule({ from: { text: WORDS } });
+    await page.press(CREATE);
+    expect(madeBy(page)).toHaveLength(1);
+    await restart();
+    const back = await schedule({ from: { text: WORDS } });
+    expect(back.text()).toContain("Clawtrate closed while this was being saved.");
+    expect(back.button(CREATE)).toBeUndefined();
+    expect(madeBy(back)).toEqual([]);
+  });
+
+  it("#6499 #7036: a quit doesn't ask about a message for a team's chat that the disk has", async () => {
+    let lost: readonly string[] = [];
+    const stop = followUnsent((_unsent, keys) => (lost = keys), undefined);
+    const page = await schedule();
+    await page.type("e-text", WORDS);
+    expect(lost).toEqual([]);
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    await page.type("e-text", `${WORDS} And next week?`);
+    expect(whereLost(lostWords(lost, stateOf()))).toBe("They're in a routine for Pip.");
+    write.mockRestore();
+    await page.type("e-text", `${WORDS} Or later?`);
+    expect(lost).toEqual([]);
+    stop();
+  });
+
   it("#7792: words changed back to what the disk already has aren't asked about after a refused write", async () => {
     let lost: readonly string[] = [];
     const stop = followUnsent((_unsent, keys) => (lost = keys), undefined);
@@ -627,6 +742,15 @@ describe("a routine's sheet", () => {
       expect((await editor(allBots)).value("e-name")).toBe("");
     });
 
+  for (const what of ["bot", "computer"])
+    it(`#6499 #7036: removing the ${what} also removes a message for a team's chat left since a restart`, async () => {
+      await (await schedule()).type("e-text", WORDS);
+      await restart();
+      if (what === "bot") forgetRemovedSheets(stateOf({}, { bots: [JUNE] }));
+      else forgetSheets("e1");
+      expect((await schedule()).value("e-text")).toBe("");
+    });
+
   it("#7172: Save again keeps the first command and interval through an interrupted retry", async () => {
     const from = { ...newDraft("pip", [], Date.now()), when: "every" as const };
     const target = { mode: "new" as const, botId: "pip", from };
@@ -664,7 +788,7 @@ describe("a routine's sheet", () => {
     await restart();
     const back = await editor(NEW);
     expect(back.value("e-text")).toBe("Water.");
-    expect(back.text()).toContain("Look in Routines");
+    expect(back.text()).toContain("Your draft is still here.");
     expect(back.button("Check now") ?? back.button("Create routine")).toBeUndefined();
     await back.press("Discard");
     await restart();
@@ -685,10 +809,66 @@ describe("a routine's sheet", () => {
       { type: "readRoutineCreate", commandId: first.key, stamp: first.stamp },
     ]);
     await restart();
-    const confirmed = await editor(NEW, state, async () => "r9");
+    const confirmed = await editor(NEW, state, async ({ type }) =>
+      type === "readRoutineCreate" ? "r9" : { ...ROUTINE, id: "r9" },
+    );
     expect(confirmed.text()).toContain("This routine was created.");
-    expect(confirmed.sent).toEqual(back.sent);
+    expect(confirmed.sent).toEqual([
+      ...back.sent,
+      { type: "readRoutine", id: "r9", stamp: first.stamp },
+    ]);
     expect(confirmed.button("Save again") ?? confirmed.button("Create routine")).toBeUndefined();
+  });
+
+  it("#8662: Check again keeps a crashed draft and opens only its confirmed routine without a second create", async () => {
+    const state = stateOf({ routineGuards: true });
+    const page = await editor(NEW, state);
+    await page.type("e-name", ROUTINE.name);
+    await page.type("e-text", ROUTINE.text);
+    await page.press("Create routine");
+    const first = page.sent.find((each) => each.type === "createRoutine")!;
+    await restart();
+    let answer: Routine | undefined;
+    const back = await editor(NEW, state, async ({ type }) =>
+      type === "readRoutineCreate" ? (answer ? "r9" : null) : answer,
+    );
+    expect(back.value("e-text")).toBe(ROUTINE.text);
+    expect(back.button("Open in Routines")).toBeUndefined();
+    answer = { ...ROUTINE, id: "r9", botId: "june" };
+    await back.press("Check again");
+    expect(back.button("Open in Routines")).toBeUndefined();
+    answer = { ...ROUTINE, id: "r9", name: "Renamed" };
+    await back.press("Check again");
+    expect(back.sent.map((command) => command.type)).toEqual([
+      "readRoutineCreate",
+      "readRoutineCreate",
+      "readRoutine",
+      "readRoutineCreate",
+      "readRoutine",
+    ]);
+    for (const command of back.sent) {
+      if (command.type === "readRoutineCreate") expect(command.commandId).toBe(first.key);
+      if (command.type === "readRoutine") expect(command.id).toBe("r9");
+    }
+    await back.press("Open in Routines");
+    expect(back.gone).toEqual({ closed: 0, details: 1, saved: 0 });
+  });
+
+  it("#8662: a receipt for a deleted routine leaves the words and no way to send or open it", async () => {
+    const state = stateOf({ routineGuards: true });
+    const page = await editor(NEW, state);
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water.");
+    await page.press("Create routine");
+    await restart();
+    const back = await editor(NEW, state, async ({ type }) =>
+      type === "readRoutineCreate" ? "removed" : null,
+    );
+    expect(back.text()).toContain("no longer available");
+    expect(back.value("e-text")).toBe("Water.");
+    expect(back.sent.map((command) => command.type)).toEqual(["readRoutineCreate", "readRoutine"]);
+    for (const label of ["Open in Routines", "Save again", "Create routine"])
+      expect(back.button(label)).toBeUndefined();
   });
 
   it("#7036: an unwritable create marker leaves no draft to send again", async () => {
@@ -769,6 +949,66 @@ describe("a routine's sheet", () => {
     expect(back.text()).not.toContain("Choose the files again");
   });
 
+  it("#8413: restarting before the file lookup keeps a new routine's words without a missing file warning", async () => {
+    const main = { botId: "pip", key: "main", isMain: true } as Task;
+    const state = stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] } });
+    const page = await editor(NEW, state);
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water the beds.");
+    await restart();
+    const back = await editor(NEW, state);
+    expect(back.value("e-name")).toBe("Beds");
+    expect(back.value("e-text")).toBe("Water the beds.");
+    expect(back.text()).not.toContain("Choose the files again");
+  });
+
+  it.each([false, true])(
+    "#8500: a restored routine warns about an interrupted file search (finished: %s)",
+    async (finished) => {
+      const main = { botId: "pip", key: "main", isMain: true } as Task;
+      const state = stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] } });
+      const lookup = Promise.withResolvers<object>();
+      const page = await editor(NEW, state, () => lookup.promise);
+      await page.type("e-name", "Beds");
+      await page.type("e-text", "Read Beds.txt");
+      await vi.waitFor(() =>
+        expect(page.sent).toMatchObject([{ type: "readRoutineFiles", text: "Read Beds.txt" }]),
+      );
+      if (finished) await act(async () => lookup.resolve({ uses: [], choose: [] }));
+      expect(page.byId("editor-files-unchecked")).toHaveLength(0);
+      await restart();
+      vi.useFakeTimers();
+      try {
+        const back = await editor(NEW, state);
+        await act(async () => void vi.advanceTimersByTime(400));
+        expect(back.value("e-text")).toBe("Read Beds.txt");
+        const warning =
+          "Clawtrate couldn't look up files in the chat. If the instructions name any, check the list and add what's missing.";
+        expect(back.byId("editor-files-unchecked").map(textOf)).toEqual(finished ? [] : [warning]);
+        expect(back.text()).not.toContain("Choose the files again");
+        expect(back.button("Remove Beds.txt")).toBeUndefined();
+        expect(back.sent).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("#8500: a restored routine warns about files its words name when its own were still being read", async () => {
+    const main = { botId: "pip", key: "main", isMain: true } as Task;
+    const routine = { ...ROUTINE, fileIds: ["p1"] };
+    const routines = { ...initialRoutinesState, status: "loaded" as const, routines: [routine] };
+    const state = stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] }, routines });
+    const target: EditorTarget = { mode: "edit", routine };
+    const page = await editor(target, state);
+    await page.type("e-text", "Read Beds.txt");
+    expect(page.sent.some(({ type }) => type === "readRoutineFiles")).toBe(false);
+    await restart();
+    const back = await editor(target, state);
+    expect(back.value("e-text")).toBe("Read Beds.txt");
+    expect(back.byId("editor-files-unchecked")).toHaveLength(1);
+  });
+
   it("#7036: after a restart the form says when a file needs choosing again", async () => {
     const page = await withFiles();
     await page.type("e-text", "Read Beds.txt");
@@ -776,7 +1016,7 @@ describe("a routine's sheet", () => {
     await page.arrive();
     await restart();
     vi.useFakeTimers();
-    const back = await withFiles("other");
+    const back = await withFiles(EDIT, "other");
     try {
       await vi.runOnlyPendingTimersAsync();
       expect(back.sent).toEqual([]);
@@ -852,6 +1092,345 @@ describe("a routine's sheet", () => {
     });
 });
 
+/** Two chats of the same team with the same name: a routine belongs to the one it was made in. */
+const teamChat = (key: string, botIds = ["pip", "june"]) =>
+  ({
+    ...{ key, botId: "pip", title: "Weekend plans" },
+    teamChat: { teamId: "homes", route: "lead", botIds, atWork: false },
+  }) as Task;
+const inTeam = (
+  team: Partial<BotTeam> = {},
+  connection: Partial<ClawtrateState["connection"]> = {},
+  chats = [teamChat("newest"), teamChat("here")],
+) =>
+  stateOf(
+    { teamRoutines: true, ...connection },
+    { botTeams: [{ ...TEAM, ...team }, TRIPS], tasksByBot: { pip: chats } },
+  );
+const WORDS = "What is worth a tour this week?";
+const guardOf = (revision: number) => String(revision).repeat(64);
+const HOMES = { id: "f2", name: "Homes.txt", type: "text/plain", size: 4, by: "person", at: 1 };
+
+/** The form in the chat `key`, on an engine that answers each create as `create` does. */
+const schedule = (
+  { state = inTeam(), from = {} }: { state?: ClawtrateState; from?: Partial<Draft> } = {},
+  create: () => Promise<unknown> = () => new Promise(() => {}),
+  receipt: () => string | null = () => null,
+  deleted = false,
+) => {
+  const draft = { ...newDraft("pip", [], Date.now(), true), name: "Homes", target: "other" };
+  const team = teamPlaceOf(inTeam(), "pip", "here")!;
+  const target = { mode: "new", botId: "pip", team, from: { ...draft, ...from } } as EditorTarget;
+  return editor(target, state, async (command) => {
+    if (command.type === "readTeamRoutine") return { guard: guardOf(command.teamRevision) };
+    if (command.type === "createTeamRoutine") return create();
+    // A file of that name is in the lead's own chat.
+    if (command.type === "readRoutineFiles") return { uses: [HOMES], choose: [] };
+    if (command.type === "readRoutineCreate") return receipt();
+    if (command.type === "readRoutine") return deleted ? null : { ...ROUTINE, id: command.id };
+    return new Promise(() => {});
+  });
+};
+/** What was sent to be made, each as the host takes it. */
+const madeBy = (page: Shown) =>
+  page.sent.flatMap((command) => {
+    if (command.type === "createRoutine") throw new Error("An ordinary routine was made.");
+    return command.type === "createTeamRoutine" ? [parseBridgeCommand(command)] : [];
+  });
+const CREATE = "Create routine";
+
+describe("a message scheduled in a bot team's chat", () => {
+  it("#6499: after a lost answer, Save again sends exactly what went out the first time, also once the team changed", async () => {
+    const lost = () => Promise.reject(new Error("The connection was lost."));
+    const page = await schedule({ from: { when: "every", text: WORDS } }, lost);
+    await page.press(CREATE);
+    expect(page.text()).toContain("Not confirmed.");
+    // A new name and a new goal: another revision, whose guard is another one.
+    await page.now(inTeam({ name: "Flats", goal: "Sell two flats", revision: 2 }));
+    await page.press("Check now");
+    expect(page.text()).toContain("Saving again won’t make a second routine.");
+    await page.press("Save again");
+    const [first, again] = madeBy(page);
+    expect(first).toMatchObject({ teamRevision: 1, guard: guardOf(1) });
+    expect(again).toEqual({ ...first, again: true });
+    // Left and opened again, it is still the same one.
+    await leaveAll();
+    const back = await schedule({ state: inTeam({ revision: 2 }) }, lost);
+    await back.press("Check now");
+    await back.press("Save again");
+    expect(madeBy(back)).toEqual([{ ...first, again: true }]);
+  });
+
+  it("#6499: sent again and refused, a routine the first try made is found by its receipt and never made twice", async () => {
+    let tries = 0;
+    let receipt: string | null = null;
+    const page = await schedule(
+      { from: { text: WORDS } },
+      () =>
+        ++tries === 1
+          ? Promise.reject(new Error("The connection was lost."))
+          : ((receipt = "r9"), Promise.resolve({ status: "refused", error: "The team changed." })),
+      () => receipt,
+    );
+    await page.press(CREATE);
+    await page.press("Check now");
+    expect(page.gone.saved).toBe(0);
+    await page.press("Save again");
+    expect(page.gone.saved).toBe(1);
+    expect(tries).toBe(2);
+  });
+
+  for (const [way, take] of [ESCAPE, CLOSE, CANCEL])
+    it(`#6499: ${way} asks before a message for the team's chat goes`, async () => {
+      const page = await schedule();
+      await page.type("e-text", WORDS);
+      await take(page);
+      expect(page.asks()).toBe(true);
+      await page.press("Keep editing");
+      expect(page.value("e-text")).toBe(WORDS);
+      expect(page.gone.closed).toBe(0);
+    });
+
+  it("#6499: the form names this chat, its team, who leads and who else is in it, and sends nothing until Create", async () => {
+    const page = await schedule();
+    expect(page.text()).toContain("In this chat: “Weekend plans”");
+    expect(page.text()).toContain("Homes: Pip leads, with June.");
+    expect(page.text()).toContain("This team chat");
+    expect(page.button("Bot")).toBeUndefined();
+    await page.type("e-text", WORDS);
+    expect(page.sent.map(({ type }) => type)).toEqual(["readTeamRoutine"]);
+    await page.press(CREATE);
+    expect(madeBy(page)).toMatchObject([
+      {
+        ...{ taskId: "here", teamId: "homes", teamRevision: 1, guard: guardOf(1) },
+        input: { botId: "pip", text: WORDS, target: "other", delivery: "none" },
+      },
+    ]);
+  });
+
+  it("#6499: a file the message names isn't looked for, offered or sent, also when the lead's own chat has one", async () => {
+    const main = { botId: "pip", key: "main", title: "Pip", isMain: true } as Task;
+    const state = inTeam({}, { routineFiles: true }, [main, teamChat("here")]);
+    const page = await schedule({ state, from: { text: "Read Homes.txt and say what is new." } });
+    expect(page.byId("routine-file")).toHaveLength(0);
+    // The press waits for no look at another chat's files.
+    await page.press(CREATE);
+    const [made, ...more] = madeBy(page);
+    expect(more).toEqual([]);
+    expect(made).toMatchObject({ taskId: "here", input: { text: expect.any(String) } });
+    expect((made as { input: object }).input).not.toHaveProperty("files");
+    expect(page.sent.filter(({ type }) => type === "readRoutineFiles")).toEqual([]);
+  });
+
+  for (const [kind, from] of [
+    ["at", { when: "once" }],
+    ["every", { when: "every" }],
+    ["cron", { when: "daily" }],
+    ["cron", { cron: "0 8 1 * *" }],
+  ] as [string, Partial<Draft>][])
+    it(`#6499: the team's chat takes the form's own times: ${from.cron ?? from.when}`, async () => {
+      const page = await schedule({ from: { ...from, text: WORDS } });
+      await page.press(CREATE);
+      expect(madeBy(page)).toMatchObject([{ input: { schedule: { kind } } }]);
+    });
+
+  it("#6499: a team changed during the review says what changed, and is used only once the person says so", async () => {
+    const page = await schedule({ from: { text: WORDS } });
+    await page.now(inTeam({ goal: "Sell two homes", revision: 2 }));
+    expect(textOf(page.byId("editor-team")[0]!)).toContain("What the team is for changed.");
+    expect(page.button(CREATE)!.props.disabled).toBe(true);
+    await page.press("Use the team as it is now");
+    expect(page.byId("editor-team")).toHaveLength(0);
+    await page.press(CREATE);
+    expect(madeBy(page)).toMatchObject([{ teamRevision: 2, guard: guardOf(2) }]);
+  });
+
+  it("#6499: a chat its team has left can't take the message: the words stay and no other chat gets it", async () => {
+    const page = await schedule({ from: { text: WORDS } });
+    await page.now(inTeam({ leadBotId: "june", revision: 2 }));
+    expect(textOf(page.byId("editor-team")[0]!)).toContain("June leads the team now.");
+    expect(page.button("Use the team as it is now")).toBeUndefined();
+    expect(page.button(CREATE)!.props.disabled).toBe(true);
+    expect(page.value("e-text")).toBe(WORDS);
+    expect(madeBy(page)).toEqual([]);
+  });
+
+  const NOT_OFFERED: [string, ClawtrateState][] = [
+    ["an engine that can't", inTeam({}, { teamRoutines: false })],
+    ["a person who can't manage", inTeam({}, { canManage: false })],
+    ["its computer away", inTeam({}, AWAY)],
+    ["another person's chat", inTeam({}, {}, [{ ...teamChat("here"), cantWrite: true } as Task])],
+    ["a chat from before a bot joined", inTeam({}, {}, [teamChat("here", ["pip"])])],
+    ["a chat with a bot that left", inTeam({}, {}, [teamChat("here", ["pip", "june", "otto"])])],
+    ["a team that is gone", stateOf({ teamRoutines: true }, { botTeams: [] })],
+  ];
+  /** The button of the chat `at` names, which another press can change, as its heading draws it. */
+  const button = (
+    state: ClawtrateState,
+    at = { key: "here" },
+    answer?: (command: BridgeCommand) => Promise<unknown>,
+  ) =>
+    show(
+      () =>
+        createElement(TeamSchedule, {
+          ...{ key: at.key, botId: "pip", taskId: at.key, onSaved: () => {} },
+        }),
+      state,
+      answer,
+    );
+  const OPEN = "Schedule a message…";
+  it("#6499: Schedule a message is offered in a team's chat this person can schedule in, and in no other", async () => {
+    await (await button(inTeam())).press(OPEN);
+    await leaveAll();
+    const offered: string[] = [];
+    for (const [when, state] of NOT_OFFERED)
+      if ((await button(state)).button(OPEN)) offered.push(when);
+    expect(offered).toEqual([]);
+  });
+
+  it("#8077: a switch after the receipt keeps a team routine unconfirmed until checked on the original computer", async () => {
+    let switched = false;
+    let first = true;
+    const page = await button(inTeam(), undefined, async (command) => {
+      if (command.type === "readTeamRoutine") return { guard: guardOf(command.teamRevision) };
+      if (command.type === "createTeamRoutine") throw new Error("The reply was lost.");
+      if (command.type === "readRoutineCreate") {
+        switched = first;
+        first = false;
+        return "r9";
+      }
+      if (command.type === "readRoutine") {
+        // The host changed computers after answering the receipt, before the next call.
+        if (switched && command.stamp?.gatewayId === "e1") throw new Error("Computer changed.");
+        return switched ? null : { ...ROUTINE, id: command.id };
+      }
+      return new Promise(() => {});
+    });
+    await page.press(OPEN);
+    await page.type("e-text", WORDS);
+    await page.press(CREATE);
+    await page.press("Check now");
+    expect(page.text()).toContain("Not confirmed.");
+    expect(page.value("e-text")).toBe(WORDS);
+    await page.press("Check again");
+    expect(page.byId("routine-editor")).toHaveLength(0);
+    expect(madeBy(page)).toHaveLength(1);
+  });
+
+  it("#6499: another chat coming on screen keeps the words for the chat they were written in, not for one with the same name", async () => {
+    const at = { key: "here" };
+    const page = await button(inTeam(), at);
+    await page.press(OPEN);
+    await page.type("e-text", WORDS);
+    at.key = "newest";
+    await page.now(inTeam());
+    expect(page.byId("routine-editor")).toHaveLength(0);
+    await page.press(OPEN);
+    expect(page.value("e-text")).toBe("");
+    at.key = "here";
+    await page.now(inTeam());
+    await page.press(OPEN);
+    expect(page.value("e-text")).toBe(WORDS);
+  });
+
+  for (const [way, take] of [ESCAPE, CLOSE, CANCEL])
+    for (const arrives of [true, false])
+      it(`#6499: ${way} after a lost answer keeps the create that ${arrives ? "was accepted" : "never arrived"}, so opened again there is one routine`, async () => {
+        // As the engine does: a routine for each id it accepted, found by that id's receipt.
+        const made = new Map<string, string>();
+        let tries = 0;
+        const page = await button(inTeam(), undefined, async (command) => {
+          if (command.type === "readTeamRoutine") return { guard: guardOf(command.teamRevision) };
+          if (command.type === "readRoutineCreate") return made.get(command.commandId) ?? null;
+          if (command.type === "readRoutine") return { ...ROUTINE, id: command.id };
+          if (command.type !== "createTeamRoutine") return new Promise(() => {});
+          const { commandId } = command;
+          if (++tries > 1 || arrives)
+            made.set(commandId, made.get(commandId) ?? `made-${made.size + 1}`);
+          if (tries === 1) throw new Error("The connection was lost.");
+          return { status: "saved", routine: { ...ROUTINE, id: made.get(commandId)! } };
+        });
+        await page.press(OPEN);
+        await page.type("e-text", WORDS);
+        await page.press(CREATE);
+        expect(page.text()).toContain("Not confirmed.");
+        await take(page);
+        // Nothing says that what was sent hasn't been saved.
+        expect(page.asks()).toBe(false);
+        expect(page.byId("routine-editor")).toHaveLength(0);
+        await page.press(OPEN);
+        expect(page.text()).toContain("Not confirmed.");
+        expect(page.value("e-text")).toBe(WORDS);
+        expect(page.button(CREATE)).toBeUndefined();
+        await page.press("Check now");
+        if (!arrives) await page.press("Save again");
+        expect(page.byId("routine-editor")).toHaveLength(0);
+        expect(made.size).toBe(1);
+        expect(
+          new Set(madeBy(page).map((each) => (each as { commandId: string }).commandId)).size,
+        ).toBe(1);
+        // Settled: the next one starts empty.
+        await page.press(OPEN);
+        expect(page.value("e-text")).toBe("");
+      });
+
+  // As the engine says it of each chat: one of a team that is gone is an ordinary task again.
+  const plain = { key: "here", botId: "pip", title: "Weekend plans" } as Task;
+  for (const [what, changed, says] of [
+    [
+      "its team was removed",
+      stateOf({ teamRoutines: true }, { botTeams: [TRIPS], tasksByBot: { pip: [plain] } }),
+      "Its team was removed.",
+    ],
+    ["another bot leads", inTeam({ leadBotId: "june", revision: 2 }), "June leads the team now."],
+    [
+      "a bot left",
+      inTeam({ members: [TEAM.members[0]!], revision: 2 }),
+      "June isn't in the team now.",
+    ],
+  ] as const)
+    it(`#6499: the form stays when ${what}, and its words are reached again after leaving the chat`, async () => {
+      const page = await button(inTeam());
+      await page.press(OPEN);
+      await page.type("e-text", WORDS);
+      await page.now(changed);
+      expect(textOf(page.byId("editor-team")[0]!)).toContain(says);
+      expect(page.value("e-text")).toBe(WORDS);
+      await leaveAll();
+      const back = await button(changed);
+      await back.press(OPEN);
+      expect(back.value("e-text")).toBe(WORDS);
+      expect(back.button(CREATE)!.props.disabled).toBe(true);
+      await back.escape();
+      await back.press("Discard");
+      // Nothing is left here, and this chat can't take another.
+      expect(back.button(OPEN)).toBeUndefined();
+    });
+
+  for (const how of ["Check now", "Save again"])
+    it(`#6499: a routine made and deleted since is said plainly after ${how}, and the form is free again`, async () => {
+      let receipt: string | null = how === "Check now" ? "r9" : null;
+      const lost = async () => ({ status: "unknown", error: "The connection was lost." });
+      const page = await schedule({ from: { text: WORDS } }, lost, () => receipt, true);
+      await page.press(CREATE);
+      await page.press("Check now");
+      if (how === "Save again") {
+        receipt = "r9";
+        await page.press(how);
+      }
+      expect(page.text()).toContain("The routine was made, and has been deleted since.");
+      expect(page.text()).not.toContain("may or may not");
+      expect(page.gone.saved).toBe(0);
+      expect(page.value("e-text")).toBe(WORDS);
+      expect(page.button(CREATE)!.props.disabled).toBe(false);
+      await page.press(CREATE);
+      const [first, ...later] = madeBy(page);
+      const next = later.at(-1) as { commandId: string; again?: true };
+      expect(next.commandId).not.toBe((first as typeof next).commandId);
+      expect(next.again).toBeUndefined();
+    });
+});
+
 const NAME = "e.g. Real estate";
 const settings = (state = stateOf(), answer?: (command: BridgeCommand) => Promise<unknown>) =>
   show(
@@ -882,6 +1461,41 @@ const chat = (line = LINE) =>
   );
 
 describe("a bot team's sheet", () => {
+  it("#8428: a new team is announced when listed and unavailable only after it goes away", async () => {
+    const team = { ...TEAM, id: "new", name: "Orchard" };
+    const page = await settings(stateOf(), async () => ({ teamId: team.id }));
+    const status = () => page.all(({ props }) => props.role === "status").map(textOf);
+    await page.press("New team");
+    await page.type(NAME, team.name);
+    await page.press("Select all");
+    await page.submit();
+    await page.submit();
+    expect(status()).toEqual([]);
+    await page.now(stateOf({}, { botTeams: [TEAM, team] }));
+    expect(status()).toEqual(["Created Orchard"]);
+    await page.now(stateOf());
+    expect(status().join(" ")).toContain("That team is unavailable.");
+  });
+
+  it("#8428: a team gone before its first listing leaves a way back while waiting and after the read", async () => {
+    const before = stateOf();
+    const page = await settings(before, async () => ({ teamId: "new" }));
+    await page.press("New team");
+    await page.type(NAME, "Orchard");
+    await page.press("Select all");
+    await page.submit();
+    await page.submit();
+    await page.now({ ...before });
+    expect(page.all(({ type }) => type === "h4").map(textOf)).toContain("Waiting for the team…");
+    expect(page.button("Show other teams")).toBeDefined();
+    await page.now(stateOf());
+    expect(page.all(({ props }) => props.role === "status").map(textOf)).toEqual([
+      "That team is unavailable.Show other teams",
+    ]);
+    await page.press("Show other teams");
+    expect(page.byId("team-roles")).toHaveLength(1);
+  });
+
   it("#8112: ready teams return only when both name and goal are empty and undo the suggested picks", async () => {
     const page = await settings();
     const goal = "What should the team deliver?";

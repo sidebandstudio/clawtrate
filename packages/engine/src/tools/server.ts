@@ -30,6 +30,8 @@ import type {
   ServerNotification,
   ServerRequest,
 } from "@modelcontextprotocol/sdk/types.js";
+import { settingIn } from "../setting-refusal.ts";
+import { settingLink } from "./setting-link.ts";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
 import {
@@ -98,6 +100,7 @@ import { removeSubscription, SETTING_CHANGE_TOOLS } from "./change-setting.ts";
 import { APPS_OFF } from "../apps/on.ts";
 import { makeWidget, updateWidget, widgetGuide } from "./widgets.ts";
 import { APP_TOOLS } from "./apps.ts";
+import { loadingTasks, type LoadingTasks } from "../turns/loading.ts";
 import { listRoutines, ROUTINE_TOOLS } from "./routines.ts";
 import { scheduleCheckIn } from "./schedule-check-in.ts";
 import { startBrief } from "./start-brief.ts";
@@ -364,6 +367,7 @@ export interface ToolEndpointOptions {
   home: string;
   /** The file a call from a machine names there, by the word its home put with it (`remote.ts`). */
   offered?: (word: string) => OfferedFile | undefined;
+  takesBotFiles?: ToolContext["takesBotFiles"];
   /** The store in `home`, when the engine shares it; else the endpoint opens it. */
   files?: FileStore;
   clock?: { now(): number };
@@ -386,10 +390,12 @@ export interface ToolEndpoint extends ToolGrants {
   readonly computer?: Record<string, DirectRequest | DirectCall>;
   /** The task whose bot waits while someone uses the engine's Mac, and each change of it. */
   readonly personAtMac?: MacTask;
+  /** Turns checking an app, including calls only identified by their receipt once done. */
+  readonly checkingApps?: Pick<LoadingTasks, "has" | "subscribe">;
   /** The task whose bot has the engine's Mac, where its screen can be watched. */
   readonly macSession?: MacSession;
-  /** Why the turn can't have the engine's Mac now: another run has it. */
-  macInUse?(turnId: string): string | undefined;
+  /** Why the turn can't have the engine's Mac now: another run has it. `named`: with its bot. */
+  macInUse?(turnId: string, named: boolean): string | undefined;
   /** Set by the engine server once it listens; until then no session gets a token. */
   listening(url: string | undefined): void;
   /** Answers one request to `/mcp` that passed the server's own checks. */
@@ -599,6 +605,13 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const stillAsking = new Set<string>();
   /** Runs under way that called the Mac's `computer` tool. */
   const onMac = new Set<string>();
+  const checkingApps = loadingTasks();
+  const checkingApp = (turnId: string) => {
+    // A second call in the same turn waits until the first has closed its browser.
+    if (checkingApps.has(turnId)) return null;
+    checkingApps.set(turnId, true);
+    return () => checkingApps.set(turnId, false);
+  };
   /** Runs under way whose question calls ended for their routine's next run (#5349). */
   const gaveWay = new Set<string>();
   /** Calls waiting on another task's turn, across the engine. */
@@ -739,6 +752,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
+    ...(options.takesBotFiles && { takesBotFiles: options.takesBotFiles }),
     ...(grant.work && { work: true }),
     asksChanges: grant.asksChanges,
     profile: join(options.home, PROFILE_FOLDER),
@@ -749,13 +763,18 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     sweepFiles,
     signal,
     commit,
-    refusal: (kind, payload) =>
-      record.refusal({
+    refusal: (kind, payload) => {
+      const why = record.refusalOf({
         id: `${REPORT_ID_PREFIX}tool:${randomUUID()}`,
         kind,
         payload,
         at: clock.now(),
-      }),
+      });
+      if (!why) return undefined;
+      const setting = settingIn(why.refusedDetail);
+      if (setting) throw new ToolRefusal(why.refused, { setting });
+      return why.refused;
+    },
     waitsFor: (work) => waiting(call, work),
     nextEvent: (match) =>
       waiting(
@@ -996,6 +1015,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let refused: true | undefined;
         let refusedFiles: FilesRefused | undefined;
         let forPerson: string | undefined;
+        let advice: string | undefined;
         let isError = false;
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         const notHandedOff = () => {
@@ -1046,7 +1066,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           };
           const call = {
             ...context,
-            ...(turnId === undefined ? {} : { turnId }),
+            ...(turnId === undefined ? {} : { turnId, checkingApp: () => checkingApp(turnId) }),
             ...(offered && {
               offered: {
                 ...offered,
@@ -1127,6 +1147,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             ...(unheld && { unheld }),
           });
           keepChanges(record, botsRoot, before, { turnId });
+          if (typeof result !== "string" && result.setting)
+            advice = settingLink(record.engineId, context.botId, result.setting);
           ({ text, startedTaskId, png, title, existed, placed, forPerson } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
@@ -1136,6 +1158,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             title = error.title;
             placed = error.placed;
             forPerson = error.forPerson;
+            advice = error.setting
+              ? settingLink(record.engineId, context.botId, error.setting)
+              : error.advice;
+            if (advice) forPerson ??= text;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
@@ -1195,6 +1221,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         return {
           content: [
             { type: "text" as const, text },
+            ...(advice ? [{ type: "text" as const, text: advice }] : []),
             ...started,
             ...(png ? [{ type: "image" as const, mimeType: "image/png", data: png }] : []),
           ],
@@ -1354,6 +1381,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
       waiter?.resolve(answer);
       return waiter !== undefined;
     },
+    checkingApps,
     usedMac: (turnId) => onMac.has(turnId),
     ...(computer &&
       options.computerHost && {

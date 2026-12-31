@@ -4,11 +4,13 @@
 import { isAbsolute, resolve } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { NOT_ONE_LINE } from "@clawtrate/agents/text";
+import type { RoutineWarning } from "@clawtrate/import";
 import { checkLabel, checkPicture } from "../bots/bot.ts";
 import { hashText } from "../bots/files.ts";
 import {
   botWorkWaitingSql,
   createBot,
+  forgetLandingRoutineRemovals,
   namedOther,
   pictureInput,
   removal,
@@ -300,6 +302,7 @@ export interface ImportRow {
   /** Why the whole import failed, as a code. */
   failure: string | null;
   progress: ImportProgress;
+  routineWarning?: RoutineWarning;
   bots: ImportedBot[];
 }
 
@@ -362,6 +365,11 @@ export interface ImportView {
   taskLook(taskId: string): string | undefined;
   /** How a task an import makes under `title` looks when made. */
   madeLook(title: string): string;
+  /** Previous imports used a chat key or session id followed by a line or row number. */
+  oldChatMessages(
+    taskId: string,
+    visit: (source: string, role: string, text: string, at: number) => void,
+  ): void;
   /** Each of `sources` the task already has, with the turn its message belongs to or starts. */
   knownMessages(taskId: string, sources: readonly string[]): Map<string, string | undefined>;
   lastOrdinal(taskId: string): number;
@@ -393,6 +401,7 @@ const toImport = (row: Row): ImportRow => {
     failure: row.failure === null ? null : String(row.failure),
     progress: counts.progress ?? EMPTY_PROGRESS,
     bots: counts.bots ?? [],
+    ...(counts.routineWarning && { routineWarning: counts.routineWarning }),
   };
 };
 
@@ -657,6 +666,14 @@ export function importView(db: DatabaseSync): ImportView {
         to: row.ended_at === null ? Number.MAX_SAFE_INTEGER : Number(row.ended_at),
       }));
     },
+    oldChatMessages(taskId, visit) {
+      const rows = db.prepare(
+        "SELECT source, role, text, created_at FROM messages WHERE task_id = ? AND source GLOB '*:[0-9]*' ORDER BY ordinal DESC",
+      );
+      for (const row of rows.iterate(taskId)) {
+        visit(String(row.source), String(row.role), String(row.text), Number(row.created_at));
+      }
+    },
     knownMessages(taskId, sources) {
       const known = new Map<string, string | undefined>();
       const find = db.prepare(
@@ -688,12 +705,19 @@ export function importView(db: DatabaseSync): ImportView {
   return view;
 }
 
-/** The running import as the shell carries it, or nothing when none is running. */
-export function shellImport(db: DatabaseSync): { import?: ShellImport } {
+/** Only one import runs at a time, so the newest ended row is the last to finish. */
+export function shellImport(db: DatabaseSync): {
+  import?: ShellImport;
+  lastEndedImportId?: string;
+} {
+  const last = db
+    .prepare("SELECT id FROM imports WHERE status != 'running' ORDER BY rowid DESC LIMIT 1")
+    .get();
+  const ended = last === undefined ? {} : { lastEndedImportId: String(last.id) };
   const row = db.prepare(RUNNING).get();
-  if (row === undefined) return {};
+  if (row === undefined) return ended;
   const { id, product, progress } = toImport(row);
-  return { import: { id, product, ...progress } };
+  return { ...ended, import: { id, product, ...progress } };
 }
 
 const NOTHING: Decision = { events: [], effects: [] };
@@ -1179,13 +1203,22 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
   "import.check"(state) {
     const row = state.runningImport();
     if (row === undefined) return NOTHING;
-    const payload = { importId: row.id, status: "stopped", ...state.importLeftBy(row) };
+    const payload = {
+      importId: row.id,
+      status: "stopped",
+      ...(row.routineWarning && { routineWarning: row.routineWarning }),
+      ...state.importLeftBy(row),
+    };
     return { events: [{ kind: "import.ended", payload }], effects: [] };
   },
 };
 
 const countsJson = (payload: Payload): string =>
-  JSON.stringify({ progress: payload.progress, bots: payload.bots });
+  JSON.stringify({
+    progress: payload.progress,
+    bots: payload.bots,
+    routineWarning: payload.routineWarning,
+  });
 
 export const IMPORT_PROJECTORS: Record<string, Projector> = {
   "import.started"(db, event) {
@@ -1226,6 +1259,8 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
     // holder): it gives the source up, with its chats' and its routines', so the bot made again
     // holds them alone. Put back later, it comes back without them.
     const held = "SELECT id FROM bots WHERE source = ? AND id <> ?";
+    for (const row of db.prepare(held).all(source, botId))
+      forgetLandingRoutineRemovals(db, String(row.id));
     db.prepare(`UPDATE tasks SET source = NULL WHERE bot_id IN (${held})`).run(source, botId);
     db.prepare(`UPDATE check_ins SET source_id = NULL WHERE bot_id IN (${held})`).run(
       source,

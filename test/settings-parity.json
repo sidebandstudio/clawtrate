@@ -110,6 +110,7 @@
     "readGoogleSendActivity",
     "readMemory",
     "readMemoryItemSource",
+    "readRoutine",
     "readServiceChannels",
     "readSharedSkill",
     "readSkillFiles",
@@ -121,6 +122,7 @@
   ],
   "person": [
     "addBotReference",
+    "answerCopied",
     "backgroundEngineBack",
     "backgroundEngineCancel",
     "backgroundEngineConnect",
@@ -301,7 +303,9 @@
     },
     "notYet": [],
     "reads": [
+      "appUpdates.computers",
       "appUpdates.get",
+      "appUpdates.onComputersChanged",
       "appUpdates.subscribe",
       "appearance.background",
       "appearance.catalog",
@@ -364,6 +368,7 @@
       "appearance.undoPick",
       "appearance.uninstallTheme",
       "dictate.set",
+      "notifications.openSystem",
       "speechLanguage.choose",
       "speechServices.disconnect",
       "speechServices.leave",

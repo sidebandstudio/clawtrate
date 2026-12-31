@@ -85,7 +85,7 @@ test.describe("Settings › Notifications", () => {
     // The iPhone keeps its own: a line that says where, and nothing to press here.
     const iphone = shown.getByTestId("notify-iphone");
     await expect(iphone).toContainText("Phone notifications");
-    await expect(iphone).toContainText("Set on the iPhone, in Clawtrate's Settings.");
+    await expect(iphone).toContainText("You control these notifications on your iPhone.");
     await expect(iphone.getByRole("button")).toHaveCount(0);
   });
 

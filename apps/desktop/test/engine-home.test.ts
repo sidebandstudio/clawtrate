@@ -289,6 +289,21 @@ describe("what the engine gets of the person's computer", () => {
     }
   });
 
+  it("#7319: only a person's own launch looks whether its engine was copied from another Mac", () => {
+    const serial = async () => "a-serial-number";
+    for (const [kind, given] of [
+      ["production", { serial }],
+      ["sandbox", {}],
+      ["refused", {}],
+    ] as const) {
+      const real = fakes();
+      const plain = real.realEngineOptions();
+      real.realEngineOptions.mockImplementation(() => ({ ...plain, serial }));
+      const from = fromThisComputer(engineReachesHome(kind), {}, programs, real, "darwin");
+      expect({ ...("serial" in from && { serial: from.serial }) }, kind).toEqual(given);
+    }
+  });
+
   it("#6292: gives the build's sender of notifications to a person's own launch, and to no other", () => {
     const pushUrl = "https://push.example/notify";
     for (const [kind, given] of [
@@ -301,8 +316,13 @@ describe("what the engine gets of the person's computer", () => {
       const plain = real.realEngineOptions();
       real.realEngineOptions.mockImplementation(() => ({ ...plain, pushUrl }));
       const env = { CLAWTRATE_ENGINE_PUSH_URL: pushUrl };
-      const from = fromThisComputer(engineReachesHome(kind), env, programs, real, "darwin");
-      expect({ ...("pushUrl" in from && { pushUrl: from.pushUrl }) }, kind).toEqual(given);
+      for (const platform of ["darwin", "win32"] as const) {
+        const from = fromThisComputer(engineReachesHome(kind), env, programs, real, platform);
+        expect(
+          { ...("pushUrl" in from && { pushUrl: from.pushUrl }) },
+          `${kind} on ${platform}`,
+        ).toEqual(given);
+      }
     }
   });
 

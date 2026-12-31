@@ -526,6 +526,7 @@ export function useBotActions({
     shareSheet: sharing && (
       <ShareSheet bot={sharing} draw={picture.draw} onClose={() => setSharing(null)} />
     ),
+    tell,
     held,
     swipe,
     unhide,

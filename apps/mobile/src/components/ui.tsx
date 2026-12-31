@@ -2,18 +2,26 @@
 // sections 3 and 4): text in one family and two weights, pill buttons, round
 // icon buttons and the status dot.
 
-import { Background, Text as UIText, TextField, type TextFieldProps } from "@expo/ui/swift-ui";
+import {
+  Background,
+  Text as UIText,
+  TextField,
+  type TextFieldProps,
+  useNativeState,
+} from "@expo/ui/swift-ui";
 import {
   accessibilityHidden,
   buttonStyle,
   fixedSize,
   foregroundStyle,
   lineLimit,
+  onAppear,
   onGeometryChange,
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import {
   useEffect,
+  useRef,
   useState,
   type ComponentProps,
   type ComponentRef,
@@ -21,8 +29,11 @@ import {
   type Ref,
 } from "react";
 import {
+  AccessibilityInfo,
+  AppState,
   type ColorValue,
   Keyboard,
+  Linking,
   Pressable,
   Text,
   type ModalProps,
@@ -54,6 +65,28 @@ export const NATIVE_ACCENT = {
   dynamic: { light: LIGHT.accent, dark: DARK.accent },
 } as unknown as ColorValue;
 
+/** Tell VoiceOver `words`, after what it is saying. */
+export const say = (words: string) =>
+  AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+
+/**
+ * VoiceOver hears each of `words` that wasn't there before: on iOS React Native speaks neither the
+ * alert role nor a live region. Nothing for what stood there as the view appeared.
+ */
+export function useSpoken(...words: (string | null | undefined | false)[]) {
+  const heard = useRef<readonly unknown[]>(words);
+  useEffect(() => {
+    for (const each of new Set(words)) if (each && !heard.current.includes(each)) say(each);
+    heard.current = words;
+  });
+}
+
+/** A fold's state for VoiceOver: React Native on iOS says "expanded", and nothing for a closed one. */
+export const foldState = (open: boolean) => ({
+  accessibilityState: { expanded: open },
+  accessibilityValue: open ? undefined : { text: "collapsed" },
+});
+
 function useKeyboardTop(focused: boolean) {
   const [top, setTop] = useState<number>();
   useEffect(() => {
@@ -78,7 +111,7 @@ export function MultilineField({
   max,
   modifiers = [],
   ...props
-}: Omit<TextFieldProps, "axis" | "onFocusChange"> & {
+}: Omit<TextFieldProps, "axis" | "onFocusChange" | "selection"> & {
   min: number;
   max: number;
 }) {
@@ -89,13 +122,23 @@ export function MultilineField({
   const lines =
     keyboard && line ? Math.max(1, Math.min(max, Math.floor((keyboard - top) / line))) : null;
   const limit = lineLimit(lines ? { min: lines, max: lines } : { min, max });
+  const caret = useNativeState({ start: 0, end: 0 });
+  const placed = useRef(false);
+  // From iOS 18 the field has a selection, and SwiftUI starts an unset one after the first letter
+  // when no tap placed it. It takes one only once on screen, and cuts one past the end to the end.
+  const toEnd = onAppear(() => {
+    if (placed.current) return;
+    placed.current = true;
+    caret.set({ start: Number.MAX_SAFE_INTEGER, end: Number.MAX_SAFE_INTEGER });
+  });
   return (
     <Background alignment="top">
       <TextField
         {...props}
         axis="vertical"
+        selection={caret}
         onFocusChange={onFocusChange}
-        modifiers={[...modifiers, limit]}
+        modifiers={[...modifiers, limit, toEnd]}
       />
       {/* Blank lines measure the native line spacing at this text size, independently of the field's own limit. */}
       <Background.Content>
@@ -334,6 +377,33 @@ export function Button({
         {label}
       </Txt>
     </Pressable>
+  );
+}
+
+/**
+ * Under a line that says iOS refused Clawtrate the camera or Photos: its own page of Settings.
+ * `onReturn`: the person is back from there, and it may be on now.
+ */
+export function PhoneSettings({ onReturn }: { onReturn: () => void }) {
+  const away = useRef(false);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (status) => {
+      if (status !== "active" || !away.current) return;
+      away.current = false;
+      onReturn();
+    });
+    return () => subscription.remove();
+  }, [onReturn]);
+  return (
+    <Button
+      testID="open-iphone-settings"
+      label="Open iPhone Settings"
+      style={{ minHeight: TOUCH.taskRow }}
+      onPress={() => {
+        away.current = true;
+        void Linking.openURL("app-settings:").catch(() => {});
+      }}
+    />
   );
 }
 

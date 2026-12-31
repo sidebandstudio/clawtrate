@@ -40,6 +40,8 @@
     return values;
   };
   const MAX_APP_OPS = 50;
+  // As many as the app itself takes from one press (`MOST_WRITES` in packages/core/src/app-session.ts).
+  const MOST_WRITES = 200;
   const MAX_APP_WRITE_BYTES = 3 * 1024 * 1024;
   // What a page opened as an app asks of its records (#6634): each change rebuilt from the
   // fields its kind has, its values plain and short. Null is anything else. The host checks it all
@@ -73,9 +75,17 @@
         const set = plain(each.set);
         const seen = each.seen === undefined ? undefined : plain(each.seen);
         if (!set || seen === null || !name(id)) return null;
-        ops.push({ op, id, set, ...(seen && { seen }) });
-      } else if (op === "remove" && name(id)) ops.push({ op, id });
-      else return null;
+        if (collection !== undefined && !name(collection)) return null;
+        const list = collection === undefined ? {} : { collection };
+        ops.push({ op, id, set, ...list, ...(seen && { seen }) });
+      } else if (op === "remove" && name(id)) {
+        const { revision } = each;
+        if (collection !== undefined && !name(collection)) return null;
+        if (revision === undefined) ops.push({ op, id, ...(collection && { collection }) });
+        else if (name(collection) && Number.isSafeInteger(revision) && revision > 0)
+          ops.push({ op, id, collection, revision });
+        else return null;
+      } else return null;
     }
     if (new TextEncoder().encode(JSON.stringify(ops)).length > MAX_APP_WRITE_BYTES) {
       refuse("total");
@@ -383,7 +393,7 @@
     const next = new Map();
     let count = 0;
     function visit(item, depth, inSvg) {
-      if (++count > 5000 || depth > 64) throw Error();
+      if (++count > (asApp ? 250_000 : 5000) || depth > 64) throw Error();
       if (typeof item === "string") return document.createTextNode(item);
       const [id, rawTag, values, children, fields] = item;
       const tag = inSvg ? svgNames.get(rawTag.toLowerCase()) : rawTag;
@@ -510,6 +520,26 @@
     cancelAnimationFrame(painted);
     painted = requestAnimationFrame(measure);
   }
+  // A worker can focus a node. Only a real click in a focused field starts following it.
+  const editable = (field) =>
+    field?.matches("input,textarea") &&
+    !field.readOnly &&
+    /^(text|search|number|textarea)$/.test(field.type);
+  let activeField = null;
+  const tellField = () => {
+    if (!activeField) return;
+    const field = document.activeElement;
+    if (!document.hasFocus() || !editable(field)) {
+      activeField = null;
+      tell({ field: null });
+      return;
+    }
+    const { top, bottom } = field.getBoundingClientRect();
+    if (activeField[0] === top && activeField[1] === bottom) return;
+    const tapped = activeField.length === 0;
+    activeField = [top, bottom];
+    tell({ field: activeField, tapped });
+  };
   let lastHeight = 0;
   let sentBoxes = "";
   let lastWide = false;
@@ -540,6 +570,7 @@
       lastControls = controls;
       tell({ height, wide, controls });
     }
+    tellField();
     // Every element's box, so the page can ask where anything is, whether it takes the pointer,
     // and the z-index of each layer it sits in. Sent only when one changed. Nodes come parent
     // first.
@@ -899,6 +930,13 @@
         ) {
           if (type !== "focusin" && type !== "focusout") synced = false;
           edit(type);
+          if (!fills && event.isTrusted) {
+            if (type === "click" && target === document.activeElement && editable(target))
+              activeField = [];
+            // Next blurs the old field before focusing the new one.
+            if (activeField && /^(click|focusin|focusout)$/.test(type))
+              requestAnimationFrame(tellField);
+          }
         }
         if (!id) return;
         const props = {};
@@ -1236,11 +1274,12 @@
       if (msg.kept) {
         const kept = pageValuesOf(msg.kept);
         if (kept) {
-          wrote = keepsValues;
-          if (!synced) tell({ kept });
+          const full = msg.full === true;
+          if (!full) wrote = keepsValues;
+          if (!synced) tell({ kept, ...(full && { full }) });
           const field = nodes.get(msg.field);
           // shortcut: a page that writes something else as a choice changes loses that choice to a restart, ask the page itself once that happens to somebody
-          if (keepsValues && field?.matches(choice) && edits.get(field) === msg.edit)
+          if (!full && keepsValues && field?.matches(choice) && edits.get(field) === msg.edit)
             checkFields(field);
         }
       }
@@ -1254,16 +1293,16 @@
         const appEntry = entryOf(msg.appWrite.ops, field);
         if (appEntry?.fields && toldTyped === "null") tellTyped(copyLimit);
         const error =
-          ++writes > 50
+          ++writes > MOST_WRITES
             ? "This app writes too often."
             : "An entry has only text up to 4000 characters, numbers, true, false and null.";
-        if (appWrite && writes <= 50) {
+        if (appWrite && writes <= MOST_WRITES) {
           if (field && editedFields.has(field) && edits.get(field) === msg.edit)
             savingFields.set(n, { field, edit: msg.edit, key: fieldKey(field) });
           tell({ appWrite, ...(appEntry && { appEntry }) });
         } else {
           worker.postMessage({ appReply: { n, error } });
-          if (appEntry) tell({ appRefusal: writes > 50 ? "fast" : cause, appEntry });
+          if (appEntry) tell({ appRefusal: writes > MOST_WRITES ? "fast" : cause, appEntry });
         }
       }
       if (!resting && msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
@@ -1290,7 +1329,7 @@
       }
       if (typeof msg.tree === "string") {
         try {
-          if (msg.tree.length > 1500000) throw Error();
+          if (msg.tree.length > (asApp ? 20_000_000 : 1_500_000)) throw Error();
           if (msg.tree !== serial) {
             draw(msg.tree);
             serial = msg.tree;

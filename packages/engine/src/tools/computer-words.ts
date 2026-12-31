@@ -66,14 +66,17 @@ export function computerWords(host?: string) {
     /** They went on for too long. The bot passes it on to them. */
     busy: `You're using ${it}. Tell me when I can go on.`,
     /** A bot on View only that would do more than look. */
-    viewOnly:
-      `You can only look at ${it}. To click or type, ask the person to choose View and control ` +
-      "for you in Settings, under Computer use. Don't try another way.",
+    viewOnly: `You can only look at ${it}. Clicking and typing need the person's permission. Don't try another way.`,
     // Of a bot that works on another computer, whose own this one isn't.
     otherBot: `This bot can't use ${name ?? "that Mac"}.`,
     otherTask: `This task isn't on ${name ?? "that computer"}.`,
   };
 }
+
+/** `inUse` for who may be told which bot has it. `asks`: that one waits for an answer. */
+export const usedByBot = (bot: string, asks: boolean, host?: string): string =>
+  `${data(bot)} is using ${data(host ?? "") || "the bot's computer"}. ` +
+  `${asks ? "Answer or stop" : "Stop"} ${data(bot)} first.`;
 
 export type ComputerWords = ReturnType<typeof computerWords>;
 

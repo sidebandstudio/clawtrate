@@ -39,7 +39,14 @@ import {
   SettingsSwitchRow,
 } from "../settings/parts.tsx";
 import { AddPermissionRow, SaidLine, StepButton, type Said } from "./connect-parts.tsx";
-import { CONNECT_WORDS, GROUP_OF, groupToAdd, nextStep, shownGroups } from "./connect-words.ts";
+import {
+  CONNECT_WORDS,
+  GROUP_OF,
+  groupToAdd,
+  nextStep,
+  shownGroups,
+  unavailableHere,
+} from "./connect-words.ts";
 import { CalendarMark, GmailMark, GoogleMark } from "./parts.tsx";
 import { SendRow, SendUnavailable } from "./SendRow.tsx";
 import {
@@ -53,6 +60,7 @@ import {
   googleOff,
   googleOffWords,
   holds,
+  isPaused,
   renewFor,
   renewLine,
   sendOf,
@@ -207,6 +215,7 @@ export function AccountPage({
               {whoElse}
             </p>
           )}
+          <PausedLine bot={bot} accounts={[account]} offer={offer} />
           <ModelLine bot={bot} />
           <div className="cx-permissions">
             <SettingsCard testId="access-abilities">
@@ -302,6 +311,29 @@ export const ModelLine = ({ bot }: { bot: Bot }) =>
     </p>
   );
 
+const PAUSED_LINE = "cx-paused-line";
+
+/** Why nothing the bot has on these accounts works now: once on a page, over the switches that name it. */
+export const PausedLine = ({
+  bot,
+  accounts,
+  offer,
+}: {
+  bot: Bot;
+  accounts: readonly GoogleAccount[];
+  offer: GoogleOffer | undefined;
+}) =>
+  accounts.some(
+    (account) =>
+      accountState(account, offer) === null &&
+      !googleOff(account, offer) &&
+      isPaused(account, bot.id),
+  ) ? (
+    <p className="cx-line cx-changers cx-paused" id={PAUSED_LINE} data-testid="access-paused">
+      {ACCESS_WORDS.pausedLine(bot.name)}
+    </p>
+  ) : null;
+
 /** A bot's abilities on an account, one row each: the same on the account's page and the bot's. */
 export function AbilityRows({
   account,
@@ -329,14 +361,20 @@ export function AbilityRows({
   // The same on a model that may not use an account, which the page says once (`ModelLine`).
   const onModel = bot.google?.access === undefined;
   const off = googleOff(account, offer) || !onModel;
+  const paused = !googleOff(account, offer) && isPaused(account, bot.id);
+  const pageLines = [onModel ? null : MODEL_LINE, paused ? PAUSED_LINE : null]
+    .filter(Boolean)
+    .join(" ");
   const shown = shownGroups(account, offer);
   const asks = sendOf(account, bot.id) === "ask";
-  const sends = canSend(account, bot, send?.canAsk === true);
+  const mailOff = unavailableHere(offer, "mail");
+  const sends = !mailOff && canSend(account, bot, send?.canAsk === true);
   return (
     <>
       {ABILITY_ORDER.map((ability) => {
         const words = ABILITY_WORDS[ability];
         const offered = account.offered.includes(ability);
+        const unavailable = unavailableHere(offer, GROUP_OF[ability]);
         const on = allowed.includes(ability);
         // What is on can always go off.
         if (!on && !shown.includes(GROUP_OF[ability])) return null;
@@ -361,7 +399,9 @@ export function AbilityRows({
                 title={<NamedFor words={words.name} bot={bot} account={account} />}
                 info={info}
                 line={
-                  !offered ? (
+                  unavailable ? (
+                    unavailable
+                  ) : !offered ? (
                     ACCESS_WORDS.notHeld
                   ) : !off && renew.includes(ability) ? (
                     <span className="cx-renew">{renewLine(account, bot, ability)}</span>
@@ -371,8 +411,8 @@ export function AbilityRows({
                 }
                 testId={`access-${ability}`}
                 on={on}
-                disabled={!on && (!offered || off)}
-                describedBy={onModel ? undefined : MODEL_LINE}
+                disabled={!on && (!offered || off || !!unavailable)}
+                describedBy={pageLines || undefined}
                 busy={busy}
                 onToggle={() => onToggle(ability, on)}
               />
@@ -391,10 +431,11 @@ export function AbilityRows({
           bot={bot}
           busy={busy}
           {...send}
+          unavailable={mailOff}
           whyNot={onModel ? undefined : MODEL_LINE}
         />
       ) : (
-        <SendUnavailable asks={asks} />
+        <SendUnavailable asks={asks} unavailable={mailOff} />
       )}
     </>
   );
@@ -436,7 +477,7 @@ export function AccessEnd({
           <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
         )
       )}
-      {canSend(account, bot, send?.canAsk === true) && (
+      {!unavailableHere(offer, "mail") && canSend(account, bot, send?.canAsk === true) && (
         <p className="cx-line cx-lock">
           <LockIcon />
           {ACCESS_WORDS.approveLine}

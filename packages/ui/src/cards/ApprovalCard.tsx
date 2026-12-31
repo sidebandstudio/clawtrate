@@ -49,6 +49,8 @@ import { wasAllowedLine } from "../bots/rule-words.ts";
 import { RoutineSummary } from "../routines/RoutineSummary.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS } from "../bots/MacLevel.tsx";
+import { allowedFull } from "@clawtrate/engine/ask-words";
+import { SettingLinkButton } from "../bots/SettingLink.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { refusalWords } from "../live.ts";
@@ -298,10 +300,7 @@ function macChoices(card: Approval, env: CardEnv, machine: string): string[] {
   const said: string[] = [];
   if (!always || card.allowedDecisions.includes("allow-run"))
     said.push(`Allow for this run ends when ${bot} is done.`);
-  if (always)
-    said.push(
-      "Allow for this task and Always allow last until you turn them off in Settings › Computer use.",
-    );
+  if (always) said.push("Allow for this task and Always allow last until you turn them off.");
   if (card.action?.macLevel === "view")
     said.push(
       `${atStart(bot)} is on View only, so it can’t click or type. ${MAC_LEVEL_WORDS.note(machine)}`,
@@ -961,6 +960,16 @@ function PendingApproval({
     </DecideButton>
   );
 
+  // The bridge passes only words. An older engine adds a direction after the refusal.
+  const full = allowedFull(name);
+  const rulesBot =
+    chosen === "allow-always" &&
+    env.connected &&
+    env.connection.canManage &&
+    !env.connection.onlyReads &&
+    (refused?.words === full || refused?.words === `${full} Remove one in Rules first.`)
+      ? env.bot
+      : null;
   /** The line where the form's sentence, or the decision's outcome, goes. */
   const outcomeLine = (sentence: ReactNode): ReactNode =>
     sending ? (
@@ -980,7 +989,19 @@ function PendingApproval({
           </>
         ) : (
           <>
-            <b>Couldn't send your decision.</b> {refused.words}
+            <b>Couldn't send your decision.</b> {rulesBot ? full : refused.words}
+            {rulesBot && (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  className="link-button"
+                  onClick={() => requestBotSettings(rulesBot.id, "rules")}
+                >
+                  Rules
+                </button>
+              </>
+            )}
           </>
         )}
       </div>
@@ -1137,6 +1158,16 @@ function PendingApproval({
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} sender={null} />
       <ConversationSent toBot={card.plugin?.toBot} />
       {!view.asked?.command && reasons}
+      {card.stopAsking &&
+        card.agentId &&
+        env.connected &&
+        mayChange &&
+        !env.connection.onlyReads &&
+        env.connection.gatewayId && (
+          <SettingLinkButton
+            link={{ engine: env.connection.gatewayId, botId: card.agentId, part: "ask-first" }}
+          />
+        )}
       {externalDisk && (
         <p className="request-reason">
           On an external disk, {env.bot?.name ?? "the bot"} asks each time.

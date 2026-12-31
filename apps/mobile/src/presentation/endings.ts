@@ -15,6 +15,7 @@ import {
   activeRun,
   callFromStep,
   isTerminal,
+  NEVER_REACHED,
   noReplyWords,
   readingContextOf,
   runLineOf,
@@ -26,6 +27,7 @@ import {
   type Transcript,
   type WorkMachine,
   isPersonsOwn,
+  STOPPED_BEFORE_IT_REACHED,
 } from "@clawtrate/core";
 import {
   botOfSession,
@@ -59,6 +61,8 @@ export type StopNoteRow = {
   text: string;
   /** What stopped with it and what may go on, a line each. */
   lines: string;
+  /** Send again is offered: the run was stopped before its bot had the message (`stoppedResend`). */
+  sendAgain?: true;
 };
 
 /** A failed turn's card (section 17). Its fields are words, so a kept row draws the same. */
@@ -153,6 +157,7 @@ export const ENDING_WORDS = {
   wordsCut:
     "The full text of this message isn't available here. To try again, send it again in full.",
   tryAgain: "Try again",
+  sendAgain: "Send again",
   copyRequestId: "Copy request ID",
   copiedRequestId: "Copied request ID",
   raw: "Raw",
@@ -181,6 +186,24 @@ export const ENDING_WORDS = {
 export const onEngine = (on: string | undefined): EngineConnection | undefined =>
   on === undefined ? undefined : { engine: true, computer: on };
 
+/**
+ * On the engine, the message Send again sends of a run stopped before its bot had it, by the
+ * desktop's rules: the person's own, not from Slack or Discord, and not one that went again
+ * already. Null where there is none.
+ */
+export function stoppedResend(run: Run, transcript: Transcript): string | null {
+  if (run.notGiven !== true || run.sentAgain) return null;
+  const asked = transcript.items.find((item) => item.id === run.anchorItemId);
+  if (!asked || asked.via !== undefined || !isPersonsOwn(asked, [])) return null;
+  return isElses(transcript, asked.id) ? null : asked.id;
+}
+
+/** That note where Send again isn't offered: what happened, and no more. */
+export const withoutSendAgain = ({ sendAgain: _, ...row }: StopNoteRow): StopNoteRow => ({
+  ...row,
+  text: NEVER_REACHED,
+});
+
 /** The note of a stop, of a stop not confirmed, or of a finish that beat Stop; null otherwise. */
 function stopNote(
   run: Run,
@@ -188,6 +211,7 @@ function stopNote(
   transcript: Transcript,
   bot: string,
   bots: readonly Pick<Bot, "id" | "name">[],
+  writes: boolean,
   on: string | undefined,
 ): StopNoteRow | null {
   const note = (mark: StopNoteRow["mark"], lead: string, rest: string, lines: string[] = []) => ({
@@ -210,6 +234,12 @@ function stopNote(
     return note("done", "Finished before Stop took effect.", "The turn completed normally.");
   if (ending.kind !== "stopped") return null;
   if (run.restarted) return note("stopped", W.restarted(bot), "");
+  if (run.notGiven) {
+    const said = note("stopped", NEVER_REACHED, "");
+    return writes && stoppedResend(run, transcript) !== null
+      ? { ...said, text: STOPPED_BEFORE_IT_REACHED, sendAgain: true }
+      : said;
+  }
   const after = ending.after ? `Stopped after ${ending.after}` : "Stopped";
   const said =
     ending.timeouts !== null
@@ -257,7 +287,15 @@ export function turnErrorPlan(
 ) {
   const there = run.error?.worksOn;
   const ranOn = there === undefined ? on : ranOnComputer(machines, there);
-  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot, onEngine(ranOn));
+  const said = turnErrorOf(
+    run,
+    ending,
+    transcript,
+    transcript.sessionKey,
+    bot,
+    onEngine(ranOn),
+    "Conversation",
+  );
   // Only the person's own message: a routine's or another bot's is never sent again as theirs.
   const anchor = transcript.items.find((item) => item.id === run.anchorItemId);
   const routineId = on === undefined ? null : (anchor?.routineId ?? null);
@@ -415,9 +453,9 @@ const NO_BOTS: readonly Pick<Bot, "id" | "name">[] = [];
 /**
  * How a run ended, in its rows: the stop's note or the failed turn's card, the run line, then the
  * receipt of each memory it replaced.
- * None while it goes on. `writes`: Try again is offered, where the connection writes to the
- * gateway the chat was opened on. `bots` name the other bots' runs a stop stopped. `on`: the
- * chat is on the engine, on this machine, and `machines` the others its bots work on
+ * None while it goes on. `writes`: Try again, or Send again, is offered, where the connection
+ * writes to the gateway the chat was opened on. `bots` name the other bots' runs a stop stopped.
+ * `on`: the chat is on the engine, on this machine, and `machines` the others its bots work on
  * (`turnErrorPlan`).
  */
 export function endingRows(
@@ -470,7 +508,7 @@ export function endingRows(
       });
     else if (ending) {
       const said =
-        stopNote(run, ending, transcript, bot, bots, on) ??
+        stopNote(run, ending, transcript, bot, bots, writes, on) ??
         turnError(run, ending, transcript, bot, bots, writes, on, machines);
       if (said) rows.push(said);
     }

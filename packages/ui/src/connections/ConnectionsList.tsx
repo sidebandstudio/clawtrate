@@ -5,9 +5,9 @@ import type { Bot, GoogleAccount, GoogleOffer } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import { NodesIcon } from "../icons.tsx";
 import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsPage } from "../settings/parts.tsx";
-import { CONNECT_WORDS } from "./connect-words.ts";
+import { CONNECT_WORDS, grantedGroups, unavailableHere } from "./connect-words.ts";
 import { Faces, GoogleMark } from "./parts.tsx";
-import { accountNeeds, ACCESS_WORDS, googleOff, hasAccess } from "./words.ts";
+import { accountNeeds, ACCESS_WORDS, googleOff, isPaused } from "./words.ts";
 
 /** What a connection's row opens, for the way back to put the keyboard on it again. */
 export const connectionPage = (id: string) => `connection:${id}`;
@@ -67,7 +67,7 @@ export function NoConnections({
   /** No account can be connected here: the computer its bots run on, for the line that says so. */
   notHere?: string | undefined;
   /** Null for a Member, who connects none. */
-  onAdd: (() => void) | null;
+  onAdd: React.MouseEventHandler<HTMLButtonElement> | null;
 }) {
   return (
     <SettingsPage>
@@ -98,12 +98,19 @@ export function GoogleRow({
   offer: GoogleOffer | undefined;
   onOpen: (id: string) => void;
 }) {
-  const needs = accountNeeds(account, offer);
   // Only from an engine that says whether each grant still works, and only those that do.
   const holding =
     account.grantsKnown && !googleOff(account, offer)
-      ? bots.filter((bot) => hasAccess(account, bot.id))
+      ? bots.filter((bot) =>
+          grantedGroups(account, bot.id).some((group) => !unavailableHere(offer, group)),
+        )
       : null;
+  const own = accountNeeds(account, offer);
+  const paused = own ? [] : (holding ?? []).filter((bot) => isPaused(account, bot.id));
+  const needs =
+    paused.length > 0
+      ? { word: ACCESS_WORDS.pausedFor(paused.map(({ name }) => name)), amber: true }
+      : own;
   return (
     <ConnectionRow
       id={account.id}
@@ -115,7 +122,8 @@ export function GoogleRow({
           <span className="visually-hidden">{`${ACCESS_WORDS.google}, ${account.address}`}</span>
         </>
       }
-      // The row's name has said the address: its line adds only what the account needs.
+      // The row's name has said the address and who is paused: its line adds only what the account
+      // needs.
       line={
         <>
           <span aria-hidden="true">
@@ -124,7 +132,11 @@ export function GoogleRow({
           </span>
           {needs && (
             <>
-              <span className="cx-needs" data-tone={needs.amber ? "warn" : undefined}>
+              <span
+                className="cx-needs"
+                data-tone={needs.amber ? "warn" : undefined}
+                aria-hidden={paused.length > 0 || undefined}
+              >
                 {needs.word}
               </span>
             </>
@@ -132,6 +144,7 @@ export function GoogleRow({
         </>
       }
       bots={holding}
+      paused={paused}
       onOpen={onOpen}
     />
   );
@@ -147,6 +160,7 @@ export function ConnectionRow({
   name,
   line,
   bots,
+  paused,
   onOpen,
 }: {
   id: string;
@@ -154,6 +168,8 @@ export function ConnectionRow({
   name: ReactNode;
   line: ReactNode;
   bots: readonly Bot[] | null;
+  /** Those of them whose access is paused. */
+  paused?: readonly Bot[] | undefined;
   onOpen: (id: string) => void;
 }) {
   return (
@@ -163,7 +179,12 @@ export function ConnectionRow({
       title={name}
       line={line}
       value={
-        bots && (bots.length > 0 ? <Faces bots={bots} /> : <span>{ACCESS_WORDS.noAccess}</span>)
+        bots &&
+        (bots.length > 0 ? (
+          <Faces bots={bots} {...(paused && { paused })} />
+        ) : (
+          <span>{ACCESS_WORDS.noAccess}</span>
+        ))
       }
       page={connectionPage(id)}
       onOpen={() => onOpen(id)}

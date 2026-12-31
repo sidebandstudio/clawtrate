@@ -1,20 +1,30 @@
 // What a missed run's line shows before Run now: the routine as the engine has it at this moment,
 // its whole instruction and where it runs. The line can be older than an edit. Each read comes with
 // the engine's guard for exactly what it gave, and a run is only ever started with that guard.
-import { isRoutineRunGuard, type ConnectionState, type Routine, type Task } from "@clawtrate/core";
+import {
+  isRoutineRunGuard,
+  type ConnectionState,
+  type Routine,
+  type RoutineWhole,
+  type Task,
+} from "@clawtrate/core";
 import { type FocusEvent, type ReactNode, useContext, useLayoutEffect, useRef } from "react";
 import { useBridge } from "../bridge.tsx";
 import { BriefShellContext } from "../brief/BriefReply.tsx";
 import { machineName } from "../format.ts";
 import { useKeyedRead } from "./read.ts";
-import { isOver, ROUTINE_FILES, RUN_REVIEW as W, TEAM_HOLD, teamHold } from "./words.ts";
+import { fileLabel, isOver, ROUTINE_FILES, RUN_REVIEW as W, TEAM_HOLD, teamHold } from "./words.ts";
 
 export type RunReview =
   | { status: "checking" }
   | { status: "failed"; error: string }
-  /** It can't be run from here, and why. Nothing of the routine is shown with it. */
-  | { status: "blocked"; why: string; open?: Pick<Routine, "id" | "botId"> }
-  | { status: "ready"; routine: Routine; runGuard: string };
+  /**
+   * It can't be run from here, and why. Nothing of the routine is shown with it. `update`: until its
+   * computer is updated, whose new connection reads the routine again by itself. `open`: the routine
+   * whose own page has the way on.
+   */
+  | { status: "blocked"; why: string; update?: true; open?: Pick<Routine, "id" | "botId"> }
+  | { status: "ready"; routine: RoutineWhole; runGuard: string };
 
 /** A team pause needs the checks on the routine's own page, even with a valid run guard. */
 function teamPause(routine: Routine): RunReview | null {
@@ -48,7 +58,8 @@ export function useRunReview(
     JSON.stringify([
       ...[gatewayId, target, connectedAt, clientId, deviceId, hello, listedOn],
       ...[listed.id, listed.botId, listed.change, listed.name, listed.text, listed.enabled],
-      ...[listed.target, listed.sharedSessionKey, listed.deliver, listed.files],
+      ...[listed.target, listed.sharedSessionKey, listed.deliver],
+      ...[listed.fileIds, listed.lostFiles],
     ]);
   const [read, again] = useKeyedRead(
     key || null,
@@ -74,7 +85,9 @@ export function useRunReview(
   if (routine.textCut) return blocked(W.tooLong);
   // An engine that keeps routines' files gives guards too: both came in one release.
   if (!isRoutineRunGuard(routine.runGuard))
-    return blocked(connection.routineFiles ? W.noGuard : W.older(machineName(connection)));
+    return connection.routineFiles
+      ? blocked(W.noGuard)
+      : [{ status: "blocked", why: W.older(machineName(connection)), update: true }, again];
   return [{ status: "ready", routine, runGuard: routine.runGuard }, again];
 }
 
@@ -152,17 +165,19 @@ export function RunReviewCard({
               ? W.failed(review.error)
               : review.why}
         </p>
-        {review.status !== "checking" && (!routine || open) && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            data-place={open ? "open" : "again"}
-            onClick={open ?? onAgain}
-          >
-            {open ? "Open in Routines" : "Check again"}
-          </button>
-        )}
+        {review.status !== "checking" &&
+          !(review.status === "blocked" && review.update) &&
+          (!routine || open) && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-place={open ? "open" : "again"}
+              onClick={open ?? onAgain}
+            >
+              {open ? "Open in Routines" : "Check again"}
+            </button>
+          )}
       </div>
     );
   }
@@ -193,6 +208,7 @@ export function RunReviewCard({
       </div>
     );
   const { routine } = review;
+  const { files } = routine;
   return (
     <div {...keeps} role="group" aria-label={W.label(routine.name)} data-status="ready">
       <p className="run-review-name" data-testid="run-review-name">
@@ -201,9 +217,9 @@ export function RunReviewCard({
       <p className="run-review-text" data-testid="run-review-text">
         {routine.text}
       </p>
-      {routine.files && (
+      {files && (
         <p data-testid="run-review-files">
-          {W.files(routine.files.map((file) => file.name).join(", "))}
+          {W.files(files.map((file) => fileLabel(file, files)).join(", "))}
         </p>
       )}
       <p data-testid="run-review-where">{runsIn(routine, tasks, taskKey, bot)}</p>

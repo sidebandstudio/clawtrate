@@ -190,8 +190,8 @@ jobs:
             --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/older-clients.json"
           node -e '
             const ran = require(process.argv[1]);
-            if (ran.numTotalTests !== 213 || ran.numPassedTests !== 213) {
-              console.error("Expected 213 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
+            if (ran.numTotalTests !== 219 || ran.numPassedTests !== 219) {
+              console.error("Expected 219 connected cases to pass. %s of %s did.", ran.numPassedTests, ran.numTotalTests);
               process.exit(1);
             }
           ' "$RUNNER_TEMP/older-clients.json"
@@ -425,7 +425,7 @@ jobs:
   # refuses. Each SHA-256 is written as two halves, as engine-pins.ts writes its pins. Signed
   # packages are made on the maintainer's Mac.
   engine-package:
-    name: engine-package (${{ matrix.target }})
+    name: engine-package (${{ matrix.target }}, ${{ matrix.runner }})
     needs: changes
     if: needs.changes.outputs.engine == 'true'
     strategy:

@@ -22,6 +22,7 @@ import {
   pictureFileName,
   toBase64,
   type ClawtrateBridge,
+  type SavedPicture,
 } from "@clawtrate/core";
 import {
   useCallback,
@@ -128,6 +129,7 @@ function pictureEntries(
   name: string | null,
   announce: (text: string) => void,
   fail: (text: string) => void,
+  saved: (copy: SavedPicture, error?: string) => void,
   done: () => void,
   open: (() => void) | null,
   original: (OriginalPicture & { failed: boolean; onFailed: () => void }) | undefined,
@@ -138,15 +140,19 @@ function pictureEntries(
   if (!picture) return entries;
   const { bytes, type } = picture;
   const fileName = pictureFileName(name, type);
+  // Copy and Open give a PNG of what is drawn: of a GIF one still picture, and of a smaller copy
+  // no more than that copy.
+  const still = !original && type === "image/gif" ? { note: "Still picture" } : {};
   if (canCopyImage())
     entries.push({
       kind: "item",
-      label: "Copy image",
+      label: original ? "Copy smaller image" : "Copy image",
+      ...still,
       onSelect: () => {
         done();
         // The item's promise goes to the clipboard at once, while the press still counts.
         navigator.clipboard.write([new ClipboardItem({ "image/png": asPng(bytes, type) })]).then(
-          () => announce("Copied the image"),
+          () => announce(original ? "Copied a smaller image" : "Copied the image"),
           () => fail("Couldn't copy the image."),
         );
       },
@@ -177,6 +183,7 @@ function pictureEntries(
     entries.push({
       kind: "item",
       label: "Open in default app",
+      ...(original ? { note: "Smaller preview" } : still),
       onSelect: () => {
         done();
         drawnPng(image)
@@ -184,7 +191,13 @@ function pictureEntries(
           .then((data) => openPicture({ name: pngName, data }))
           .then(
             (result) => {
-              if (result.status === "failed") fail(`Couldn't open ${pngName}. ${result.message}`);
+              if (result.status === "cancelled") return;
+              const error =
+                result.status === "failed"
+                  ? `Couldn't open ${pngName}. ${result.message}`
+                  : undefined;
+              if (result.saved) saved(result.saved, error);
+              else if (error) fail(error);
             },
             (error: unknown) =>
               fail(
@@ -262,13 +275,33 @@ function PictureMenu({
  * press on it closes it alone, as Escape does, and typing in a field leaves it: its answer can come
  * while the person writes.
  */
-function PictureFailed({ at, text, onClose }: { at: Point; text: string; onClose: () => void }) {
+type PictureNotice = { at: Point; text: string; reveal?: { label: string; show: () => void } };
+function PictureMessage({ at, text, reveal, onClose }: PictureNotice & { onClose: () => void }) {
   const said = useRef<HTMLParagraphElement>(null);
+  const returnTo = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const onDown = (event: Event) => {
       if (!said.current?.contains(event.target as Node)) onClose();
     };
+    const from = document.activeElement;
+    returnTo.current = from instanceof HTMLElement ? from : null;
     const onKey = (event: globalThis.KeyboardEvent) => {
+      if (
+        reveal &&
+        event.target === from &&
+        event.key === "Tab" &&
+        !event.shiftKey &&
+        !takesText(from)
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        said.current?.querySelector("button")?.focus();
+        return;
+      }
+      if (reveal && said.current?.contains(event.target as Node)) {
+        if (event.key === "Enter" || event.key === " ") return;
+        if (from instanceof HTMLElement) from.focus();
+      }
       if (event.key === "Escape") {
         event.preventDefault();
         event.stopPropagation();
@@ -283,15 +316,16 @@ function PictureFailed({ at, text, onClose }: { at: Point; text: string; onClose
       removeEventListener("keydown", onKey, true);
       removeEventListener("wheel", onClose, true);
     };
-  }, [onClose]);
-  return createPortal(
+  }, [onClose, reveal]);
+  return (
     <p
       ref={said}
-      className="menu rail-menu picture-menu picture-failed"
-      data-testid="picture-failed"
+      className={`menu rail-menu picture-menu picture-failed${reveal ? " picture-saved" : ""}`}
+      data-testid={reveal ? "picture-saved" : "picture-failed"}
       onClick={(event) => {
         // Never a press on what holds the picture, a slide for one.
         event.stopPropagation();
+        if (reveal && said.current?.contains(document.activeElement)) returnTo.current?.focus();
         onClose();
       }}
       style={{
@@ -299,9 +333,17 @@ function PictureFailed({ at, text, onClose }: { at: Point; text: string; onClose
         top: Math.max(8, Math.min(at.y, innerHeight - 8 - 120)),
       }}
     >
-      {text}
-    </p>,
-    document.querySelector(".app") ?? document.body,
+      {reveal ? (
+        <>
+          <span>{text}</span>
+          <button type="button" onClick={reveal.show}>
+            {reveal.label}
+          </button>
+        </>
+      ) : (
+        text
+      )}
+    </p>
   );
 }
 
@@ -551,8 +593,8 @@ export function OpenablePicture({
     entries: MenuEntry[];
   } | null>(null);
   const [announcer, announce] = useAnnouncer();
-  const [failed, setFailed] = useState<{ at: Point; text: string } | null>(null);
-  const forget = useCallback(() => setFailed(null), []);
+  const [notice, setNotice] = useState<PictureNotice | null>(null);
+  const forget = useCallback(() => setNotice(null), []);
   /** A save of the original failed: the smaller copy is offered beside it from then on. */
   const notSaved = useRef(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -595,7 +637,30 @@ export function OpenablePicture({
         announce,
         (text) => {
           announce(text);
-          setFailed({ at, text });
+          setNotice({ at, text });
+        },
+        (copy, error) => {
+          const where = copy.downloads ? "Saved in Downloads" : "Saved in the folder you chose";
+          const text = error ? `${where}. ${error}` : where;
+          announce(text);
+          const missing = () => {
+            const reason = "Couldn’t find the saved picture.";
+            announce(reason);
+            setNotice({ at, text: reason });
+          };
+          setNotice({
+            at,
+            text,
+            reveal: {
+              label: copy.showLabel,
+              show: () => {
+                if (!bridge?.showPicture) return;
+                void bridge.showPicture(copy.id).then((found) => {
+                  if (!found) missing();
+                }, missing);
+              },
+            },
+          });
         },
         () => closeMenu(true),
         open
@@ -621,7 +686,10 @@ export function OpenablePicture({
       onClose={closeMenu}
     />
   );
-  const shownFailure = failed && <PictureFailed {...failed} onClose={forget} />;
+  const message = notice && <PictureMessage {...notice} onClose={forget} />;
+  // A saved copy's Show button belongs to the modal dialog while the picture is enlarged.
+  const outside =
+    !open && message && createPortal(message, document.querySelector(".app") ?? document.body);
   // For a pointer and touch; a keyboard has Shift+F10 or the Menu key on the picture.
   const more = loaded && withMore && (
     <button
@@ -642,7 +710,12 @@ export function OpenablePicture({
       alt={alt}
       // A drawing's menu holds Open alone, so the view it opens has none.
       onMenu={loaded && !url.startsWith("data:image/svg+xml") ? openMenu : undefined}
-      menu={shownMenu}
+      menu={
+        <>
+          {shownMenu}
+          {message}
+        </>
+      }
       announcer={announcer}
       view={view}
       onClose={() => {
@@ -676,7 +749,7 @@ export function OpenablePicture({
         {!open && shownMenu}
         {!open && announcer}
         {viewer}
-        {shownFailure}
+        {outside}
       </>
     );
   return (
@@ -704,7 +777,7 @@ export function OpenablePicture({
       {!open && shownMenu}
       {!open && announcer}
       {viewer}
-      {shownFailure}
+      {outside}
     </>
   );
 }

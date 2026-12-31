@@ -59,6 +59,7 @@ export const EXTRA_COMMANDS = {
       taskId: mine(command.key),
       full: command.full,
       ...(command.view && { view: command.view }),
+      ...(command.runId && { turnId: command.runId }),
     });
     heldToHello(client, command.stamp);
     return result as MacView;
@@ -70,7 +71,9 @@ export const EXTRA_COMMANDS = {
       heldToHello(client, command.stamp);
       const result = await client.call("computer.control", {
         take,
+        ...(command.chat && { taskId: mine(command.chat.key), turnId: command.chat.runId }),
         ...(remote && { taskId: remote.key, view: remote.view }),
+        ...(remote?.runId && { turnId: remote.runId }),
       });
       heldToHello(client, command.stamp);
       return result === true;
@@ -111,6 +114,7 @@ export const EXTRA_COMMANDS = {
       .call("computer.input", {
         taskId: mine(command.remote.key),
         view: command.remote.view,
+        ...(command.remote.runId && { turnId: command.remote.runId }),
         frameId: command.frameId,
         input: command.input,
       })
@@ -124,7 +128,19 @@ export const EXTRA_COMMANDS = {
   },
   /** The engine keeps the limit and stops a turn at it itself: nothing here times a turn. */
   async setTurnLimit(command, { client }) {
-    await client.command("settings.set", { turnLimitMinutes: command.minutes });
+    if (command.stamp !== undefined) heldToHello(client, command.stamp);
+    await client.commandOnce(
+      "settings.set",
+      {
+        turnLimitMinutes: command.minutes,
+        ...(command.seen !== undefined && { seenTurnLimitMinutes: command.seen }),
+      },
+      `turn-limit:${randomId()}`,
+    );
+  },
+  async answerCopied({ here, stamp }, { client }) {
+    heldToHello(client, stamp);
+    await client.call("copied.answer", { here });
   },
   async lookT3Code({ stamp }, { client }) {
     heldToHello(client, stamp);

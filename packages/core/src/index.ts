@@ -43,6 +43,7 @@ export * from "./late-questions.ts";
 export * from "./open-questions.ts";
 export * as actionWords from "./action-words.ts";
 export * from "./attachments.ts";
+export type * from "./draft-place.ts";
 export * from "./draft-copy.ts";
 export * from "./app-settings.ts";
 export * from "./files.ts";
@@ -87,6 +88,7 @@ export * from "./machines.ts";
 export * from "./other-computer.ts";
 export * from "./phone-wifi.ts";
 export * from "./paired-devices.ts";
+export * from "./engine-address.ts";
 export * from "./work-machines.ts";
 export * from "./move-bots.ts";
 export * from "./computer-asks.ts";
@@ -106,6 +108,7 @@ export * from "./chat-link.ts";
 export * from "./chat-service.ts";
 export { utf8Length } from "./encoding.ts";
 export * from "./thread-link.ts";
+export * from "./typed-marks.ts";
 export * from "./composer-menus.ts";
 export {
   fromBase64,
@@ -139,6 +142,7 @@ export {
   forgottenItem,
   replacedItem,
   ROOT_MEMORY,
+  MEMORY_FORMAT_UPDATE,
   type MemoryChange,
   type RememberedEntry,
   type MemoryDocument,
@@ -172,4 +176,5 @@ export * from "./claude-code.ts";
 export * from "./drafts.ts";
 export * from "./state-patch.ts";
 export * from "./speech.ts";
+export * from "./waiting-recording.ts";
 export * from "./call-speech.ts";
