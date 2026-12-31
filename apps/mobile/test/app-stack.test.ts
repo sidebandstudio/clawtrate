@@ -1102,7 +1102,7 @@ it("#6036: with several computers paired, a file opened in Clawtrate asks which 
   expect(props.state.connection.gatewayId).toBe("engine-2");
 });
 
-it("#8921: an unread task of another computer opens there, and Back leads to that computer's Home", async () => {
+it("#8911 #8921: a chat found on another computer opens there, and Back leads to that computer's Home", async () => {
   const machines = createStore<readonly Runtime[]>([]);
   const one = pair(machines, 1);
   native.base = one;

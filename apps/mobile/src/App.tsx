@@ -1032,8 +1032,12 @@ function Screens({
       });
     // As its row on Home opens it, Back leads to that computer's Home.
     if (target.kind === "away") {
-      const { machine } = target;
-      return visitMachine(machine, conversationRoute(machine.client.store.get(), target, "home"));
+      const { machine, botId, key } = target;
+      const there = machine.client.store.get();
+      return visitMachine(
+        machine,
+        key ? conversationRoute(there, { botId, key }, "home") : mainRoute(there, botId),
+      );
     }
     if (duo || target.kind === "app") return selectTask(target);
     if (target.kind === "bot") {
