@@ -253,8 +253,7 @@ function joinedTurns(
   const here = new Set(held.map(({ id }) => id));
   const isHere = (id: string) => here.has(id);
   const placeOf = (id: string) => turns.findIndex((turn) => turn.id === id);
-  // The newest first: the run after each is then most often there already.
-  for (const turn of [...added].reverse()) {
+  for (const turn of added) {
     const place = order.indexOf(turn.id);
     const next = order.slice(place + 1).find(isHere);
     const last = order.slice(0, place).findLast(isHere);

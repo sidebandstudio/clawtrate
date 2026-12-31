@@ -1301,7 +1301,7 @@ export const TASK_READERS: Record<string, Reader> = {
       rows.length = place.limit;
     }
     const value = page(db, taskId, { ...place, steps });
-    const order = orderOf(db, taskId, value.turns, { id: before, ordinal: place.before });
+    const order = orderOf(db, taskId, value.turns, place.before);
     return { value: { ...value, order } };
   },
 
