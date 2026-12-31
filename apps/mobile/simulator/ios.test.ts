@@ -5192,6 +5192,21 @@ describe("the iOS app", () => {
       const limit = { id: "turn-limit-open" };
       const then = { id: "engine-update-line", text: lit(UPDATE_THE_APP) };
       const largest = "accessibility-extra-extra-extra-large";
+      // At the largest text size a row can be taller than the space for it, so it is found by a
+      // part of it and brought to the middle.
+      let atLargest = false;
+      const down = (to: Selector): Step =>
+        atLargest
+          ? {
+              scrollUntilVisible: {
+                element: to,
+                direction: "DOWN",
+                timeout: LARGEST_TEXT_SCROLL_MS,
+                visibilityPercentage: 10,
+                centerElement: true,
+              },
+            }
+          : scrollTo(to, "DOWN", SETTINGS_SCROLL_MS);
       /** A computer's row by its whole name, so that one engine is never taken for the other. */
       const row = (label: string) => ({
         id: "machine-open.*",
@@ -5203,32 +5218,28 @@ describe("the iOS app", () => {
         return [
           waitFor({ id: "home" }, 120_000),
           ...openSettings,
-          scrollTo(computers, "DOWN", SETTINGS_SCROLL_MS),
+          down(computers),
           still,
           tap(computers),
           waitFor({ id: "add-machine" }, 20_000),
-          scrollTo(row(label), "DOWN", SETTINGS_SCROLL_MS),
+          down(row(label)),
           still,
           tap(row(label)),
           waitFor({ id: "gateway-details" }, 20_000),
           still,
         ];
       };
-      const saysSo = [
-        scrollTo(line, "DOWN", SETTINGS_SCROLL_MS),
-        notSee({ id: "engine-update-open" }),
-        still,
-      ];
+      const saysSo = () => [down(line), notSee({ id: "engine-update-open" }), still];
       /** The sheet from the run time limit's page, for the one computer paired. */
       const openSheet = () => {
         launch({ engine: "joined" });
         return [
           waitFor({ id: "home" }, 120_000),
           ...openSettings,
-          scrollTo(limit, "DOWN", SETTINGS_SCROLL_MS),
+          down(limit),
           still,
           tap(limit),
-          scrollTo({ id: "engine-update-here" }, "DOWN", SETTINGS_SCROLL_MS),
+          down({ id: "engine-update-here" }),
           still,
           tap({ id: "engine-update-here" }),
           waitFor({ id: "engine-update-title", text: lit(said) }, 20_000),
@@ -5243,7 +5254,7 @@ describe("the iOS app", () => {
         // The app's own engine alone: the Mac's name has no addition.
         launch({ fresh: true, engine: "joined" });
         await join("app", { ...at.app, through: old.host });
-        await steps(step("alone"), [...openPage(name), ...saysSo]);
+        await steps(step("alone"), [...openPage(name), ...saysSo()]);
         await everywhere("alone", computers);
         await steps(step("sheet"), [...openSheet(), see(then)]);
         await everywhere("sheet", new RegExp(`^${lit(said)}$`));
@@ -5253,18 +5264,18 @@ describe("the iOS app", () => {
         await steps(step("add"), [
           waitFor({ id: "home" }, 120_000),
           ...openSettings,
-          scrollTo(computers, "DOWN", SETTINGS_SCROLL_MS),
+          down(computers),
           still,
           tap(computers),
           waitFor({ id: "add-machine" }, 20_000),
           tap({ id: "add-machine" }),
         ]);
         await join("background", at.background);
-        await steps(step("beside"), [...openPage(open), ...saysSo]);
+        await steps(step("beside"), [...openPage(open), ...saysSo()]);
         await everywhere("beside", computers);
         await steps(step("background"), [
           ...openPage(name),
-          scrollTo({ id: "engine-update-open" }, "DOWN", SETTINGS_SCROLL_MS),
+          down({ id: "engine-update-open" }),
           notSee(line),
           still,
         ]);
@@ -5272,7 +5283,7 @@ describe("the iOS app", () => {
 
         // Clawtrate closes on the Mac, and the iPhone app starts afresh.
         await old.close();
-        await steps(step("away"), [...openPage(open), ...saysSo]);
+        await steps(step("away"), [...openPage(open), ...saysSo()]);
         await everywhere("away", computers);
 
         // Last, the app's own engine alone again, at the largest text size.
@@ -5281,12 +5292,13 @@ describe("the iOS app", () => {
         launch({ fresh: true, engine: "joined" });
         await join("again", { ...at.app, through: again.host });
         textSize(largest);
-        await steps(step("alone-largest"), [...openPage(name), ...saysSo]);
+        atLargest = true;
+        await steps(step("alone-largest"), [...openPage(name), ...saysSo()]);
         await shoot(step("alone-largest"), "dark");
         await steps(step("sheet-largest"), openSheet());
         await shoot(step("sheet-largest"), "dark");
         // The sheet's second sentence is under its lower edge there.
-        await steps(step("sheet-largest-end"), [scrollTo(then, "DOWN", SETTINGS_SCROLL_MS), still]);
+        await steps(step("sheet-largest-end"), [down(then), still]);
         await shoot(step("sheet-largest-end"), "dark");
       } finally {
         await reset(
