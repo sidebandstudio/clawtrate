@@ -32,13 +32,8 @@ import { parsePlaceAddress, parseSettingAddress } from "@clawtrate/engine/wire";
 import { SettingLinkButton } from "./bots/SettingLink.tsx";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
 import { WebLink, WithoutLinkSites } from "./LinkSites.tsx";
-import {
-  fileLinkPath,
-  isFileLink,
-  labelHasPath,
-  ReplyFileLink,
-  unhandedFileLink,
-} from "./ReplyFiles.tsx";
+import { addressBeside, isFileLink } from "./link-paths.ts";
+import { ReplyFileLink, unhandedFileLink } from "./ReplyFiles.tsx";
 import { drawLines, LINES, replyMarkup, replyPageOf, typedMarkup } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 
@@ -127,7 +122,7 @@ export function keepCodeWhole() {
             kid.tagName === "a" &&
             typeof kid.properties?.href === "string" &&
             isFileLink(kid.properties.href) &&
-            !labelHasPath(textOf(kid), fileLinkPath(kid.properties.href))
+            addressBeside(kid.properties.href, textOf(kid)) !== null
           ) {
             const after = kids[at + 1];
             const close = after?.type === "text" ? CLOSING.exec(after.value ?? "")?.[0] : undefined;
@@ -234,9 +229,8 @@ const componentsFor = (reply: boolean): Components => ({
     // The desktop host opens only http and https (`openExternally`), so any other address is
     // words to copy: a scheme's address follows the link's words when they don't already say it.
     if (!/^https?:\/\//i.test(href)) {
-      const address = !/^[a-z][\w+.-]*:/i.test(href) ? "" : href.replace(/^mailto:/i, "");
-      const shownLabel = label.replace(/^mailto:/i, "");
-      return address && address !== shownLabel ? (
+      const address = addressBeside(href, label);
+      return address ? (
         <>
           {children}
           <span data-counted=""> ({address})</span>

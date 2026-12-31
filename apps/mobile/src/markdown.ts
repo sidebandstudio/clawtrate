@@ -16,11 +16,12 @@ import {
   THREAD_LINK_PREFIX,
   type ThreadLink,
 } from "@clawtrate/core";
-import type { Nodes, PhrasingContent, RootContent } from "mdast";
+import type { Nodes, PhrasingContent, Root, RootContent } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { questionTree } from "../../../packages/engine/src/question-words.ts";
+import { addressBeside } from "../../../packages/ui/src/link-paths.ts";
 import { FILE_LINK } from "./file-links.ts";
 import { REDACTED } from "./host/secrets.ts";
 
@@ -45,12 +46,21 @@ export type Inline =
       place: LinkPlace | null;
       children: Inline[];
     }
+  /** Where a link that opens nothing goes, or a footnote's number: shown, but not the bot's words. */
+  | { t: "beside"; text: string }
   | { t: "break" };
 
 export type Block =
   | { t: "p"; children: Inline[] }
   | { t: "h"; depth: number; children: Inline[] }
-  | { t: "list"; ordered: boolean; start: number; items: Block[][] }
+  /** `boxes`: whether each item of a task list is done, or null for one with no box. */
+  | {
+      t: "list";
+      ordered: boolean;
+      start: number;
+      items: Block[][];
+      boxes: (boolean | null)[];
+    }
   | { t: "code"; text: string }
   | { t: "quote"; children: Block[] }
   | { t: "rule" }
@@ -208,7 +218,7 @@ export function linkPlace(url: URL): LinkPlace | null {
 export function inlineText(nodes: Inline[]): string {
   return nodes
     .map((node) =>
-      node.t === "text" || node.t === "code"
+      node.t === "text" || node.t === "code" || node.t === "beside"
         ? node.text
         : node.t === "thread"
           ? node.title
@@ -362,7 +372,15 @@ function inlines(nodes: PhrasingContent[], source: string): Inline[] {
             },
           ];
         const url = openableUrl(node.url);
-        if (!url) return inlines(node.children, source);
+        if (!url) {
+          const beside = addressBeside(node.url, textOf(node));
+          return [
+            ...inlines(node.children, source),
+            ...(beside === null
+              ? []
+              : [{ t: "beside" as const, text: ` (${beside.replace(DIRECTION_CONTROLS, "")})` }]),
+          ];
+        }
         const children = withoutDirectionControls(inlines(node.children, source));
         return [
           {
@@ -377,8 +395,10 @@ function inlines(nodes: PhrasingContent[], source: string): Inline[] {
       }
       case "image":
         return node.alt ? [{ t: "text", text: node.alt }] : [];
+      case "footnoteReference":
+        return [{ t: "beside", text: `[${node.label ?? node.identifier}]` }];
       default:
-        // Raw HTML, footnote references and anything else: their text, never markup.
+        // Raw HTML and anything else: their text, never markup.
         return [{ t: "text", text: textOf(node) }];
     }
   });
@@ -398,6 +418,7 @@ function blocks(nodes: RootContent[], source: string): Block[] {
             ordered: node.ordered === true,
             start: node.start ?? 1,
             items: node.children.map((item) => blocks(item.children, source)),
+            boxes: node.children.map((item) => item.checked ?? null),
           },
         ];
       case "code":
@@ -414,12 +435,50 @@ function blocks(nodes: RootContent[], source: string): Block[] {
       }
       case "html":
         return node.value.trim() ? [{ t: "p", children: [{ t: "text", text: node.value }] }] : [];
+      case "footnoteDefinition": {
+        const note = blocks(node.children, source);
+        if (note[0]?.t === "p")
+          note[0].children.unshift({ t: "beside", text: `[${node.label ?? node.identifier}] ` });
+        return note;
+      }
       default: {
         const text = textOf(node);
         return text.trim() ? [{ t: "p", children: [{ t: "text", text }] }] : [];
       }
     }
   });
+}
+
+/** What stands before a list's item, with its space: its box, its number or a bullet. */
+export function itemMarker(list: Extract<Block, { t: "list" }>, index: number): string {
+  const done = list.boxes[index] ?? null;
+  // The selector keeps iOS from drawing the box as an emoji.
+  if (done !== null) return done ? "\u2611\ufe0e " : "\u2610\ufe0e ";
+  return list.ordered ? `${list.start + index}. ` : "\u2022 ";
+}
+
+/** Gives each reference link or picture (`[1]`, with `[1]: https://…` below) its address. */
+function resolveReferences(tree: Root, source: string) {
+  if (!source.includes("]:")) return;
+  const urls = new Map<string, string>();
+  const references: Extract<Nodes, { type: "linkReference" | "imageReference" }>[] = [];
+  const visit = (node: Nodes) => {
+    if (node.type === "definition" && !urls.has(node.identifier))
+      urls.set(node.identifier, node.url);
+    if (node.type === "linkReference" || node.type === "imageReference") references.push(node);
+    if ("children" in node) for (const child of node.children) visit(child);
+  };
+  visit(tree);
+  for (const node of references)
+    Object.assign(node, {
+      type: node.type === "linkReference" ? "link" : "image",
+      url: urls.get(node.identifier) ?? "",
+    });
+}
+
+function replyBlocks(tree: Root, source: string): Block[] {
+  resolveReferences(tree, source);
+  return blocks(tree.children, source);
 }
 
 const GFM_EXTENSIONS = [gfm()];
@@ -466,7 +525,7 @@ export function parseMarkdown(
   }
   marking = mark;
   try {
-    const result = blocks(markdownTree(text).children, text);
+    const result = replyBlocks(markdownTree(text), text);
     if (mark === null && text.length <= MARKDOWN_CACHE_MAX_CHARS) {
       markdownCache.set(text, result);
       if (markdownCache.size > MARKDOWN_CACHE_MAX) {
@@ -540,7 +599,7 @@ export function createStreamingMarkdown() {
     };
     visit(tree);
     if (from || previous) last = { text, source: short + source.slice(from), code };
-    return blocks(tree.children, source);
+    return replyBlocks(tree, source);
   };
 }
 
@@ -650,6 +709,8 @@ export function spokenText(nodes: Inline[], redact: (text: string) => string): s
             return "\n";
           case "thread":
             return redact(node.title);
+          case "beside":
+            return redact(node.text);
           case "link": {
             const beside = carriesCredential(node.url, redact) ? null : besideLink(node);
             if (beside === null) return read(node.children);

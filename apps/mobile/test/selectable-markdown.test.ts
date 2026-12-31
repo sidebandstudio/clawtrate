@@ -205,4 +205,80 @@ describe("#5845: selectable bot reply alignment", () => {
     expect(cut.text).toHaveLength(1_000);
     expect(engineAccepts(long, [{ messageId: "m-1", comment: "", ...cut }])).toHaveLength(1);
   });
+
+  /** Each paragraph as it stands: how far in it begins, how far in it wraps, and its words. */
+  const laidOut = (text: string) => {
+    const lines: [number, number, string][] = [];
+    let begins = true;
+    for (const segment of buildSelectableDoc(text, null, OPTS).segments) {
+      if (segment.kind !== "selectable") throw new Error("not one selectable text");
+      for (const run of segment.runs) {
+        if (run.text === "\n") begins = true;
+        else if (begins) {
+          lines.push([run.firstLineHeadIndent, run.headIndent, run.text]);
+          begins = false;
+        } else lines.at(-1)![2] += run.text;
+      }
+    }
+    return lines;
+  };
+
+  it("#8939: a list inside a list stands under its item, and so does an item's next paragraph", () => {
+    expect(
+      laidOut(
+        [
+          "- Backend",
+          "  - API",
+          "    1. sign in",
+          "  - storage",
+          "- Frontend",
+          "",
+          "  Waits for the API.",
+          "",
+          "After the list.",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      [0, 13, "• Backend"],
+      [13, 26, "• API"],
+      [26, 46, "1. sign in"],
+      [13, 26, "• storage"],
+      [0, 13, "• Frontend"],
+      [13, 13, "Waits for the API."],
+      [0, 0, "After the list."],
+    ]);
+  });
+
+  it("#8940: a task list shows which items are done, and a quote from it still sends", () => {
+    const text = "- [x] Back up the disk\n- [ ] Test the restore\n- plain";
+    const doc = buildSelectableDoc(text, null, OPTS);
+    const [segment] = doc.segments;
+    if (segment?.kind !== "selectable") throw new Error("not one selectable text");
+    expect(segment.plain).toBe(
+      "\u2611\ufe0e Back up the disk\n\u2610\ufe0e Test the restore\n• plain",
+    );
+    const passage = passageFromSelection(doc.words, segment.wordOffsets, {
+      start: 0,
+      end: segment.plain.length,
+    })!;
+    expect(passage.text).toBe("Back up the disk\nTest the restore\nplain");
+    expect(engineAccepts(text, [{ messageId: "m-1", ...passage, comment: "" }])).toHaveLength(1);
+  });
+
+  it("#8941: a quote across an address shown beside a link is the bot's own words", () => {
+    const text =
+      "See [the sign-in check](/srv/ada/app/auth.ts:42) and [Ada](mailto:ada@example.com) on Friday.";
+    const doc = buildSelectableDoc(text, null, OPTS);
+    const [segment] = doc.segments;
+    if (segment?.kind !== "selectable") throw new Error("not one selectable text");
+    expect(segment.plain).toBe(
+      "See the sign-in check (/srv/ada/app/auth.ts:42) and Ada (ada@example.com) on Friday.",
+    );
+    const passage = passageFromSelection(doc.words, segment.wordOffsets, {
+      start: 0,
+      end: segment.plain.length,
+    })!;
+    expect(passage.text).toBe("See the sign-in check and Ada on Friday.");
+    expect(engineAccepts(text, [{ messageId: "m-1", ...passage, comment: "" }])).toHaveLength(1);
+  });
 });

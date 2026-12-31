@@ -5,7 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { createReplyCache, Markdown, ReplyCache } from "../src/Markdown.tsx";
-import { fileLinkPath, isFileLink, labelHasPath } from "../src/ReplyFiles.tsx";
+import { fileLinkPath, isFileLink, labelHasPath } from "../src/link-paths.ts";
 import { personalityExcerpt } from "../src/bots/Personality.tsx";
 import { replyPageOf } from "../src/reply-markup.ts";
 import { replyBlockOf } from "../src/work/CodeBlock.tsx";

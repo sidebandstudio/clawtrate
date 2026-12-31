@@ -7,6 +7,7 @@ import {
   besideShown,
   carriesCredential,
   inlineText,
+  itemMarker,
   LINK_JOINER,
   parseMarkdown,
   spokenText,
@@ -201,6 +202,9 @@ type ParagraphStyle = {
   spacing: number;
 };
 
+/** Room for a list's marker, in points at the default text size. */
+const markerWidth = (marker: string) => (marker === "• " ? 13 : 20);
+
 function styleOf(fmt: Format): RunStyle {
   if (fmt.heading) return "heading";
   if (fmt.strong && fmt.em) return "boldItalic";
@@ -344,6 +348,14 @@ export function buildSelectableDoc(
             para,
           );
           break;
+        case "beside":
+          pushRun(
+            options.redact(node.text),
+            { style: styleOf(fmt), color: fmt.color, strikethrough: fmt.del },
+            para,
+            true,
+          );
+          break;
         case "strong":
           emitInlines(node.children, { ...fmt, strong: true }, para);
           break;
@@ -408,7 +420,7 @@ export function buildSelectableDoc(
       case "p":
       case "h": {
         const para: ParagraphStyle = {
-          headIndent: indent + (prefix ? (prefix === "• " ? 13 : 20) : 0),
+          headIndent: indent + (prefix ? markerWidth(prefix) : 0),
           firstLineHeadIndent: indent,
           blockquote,
           spacing,
@@ -442,12 +454,13 @@ export function buildSelectableDoc(
       }
       case "list":
         block.items.forEach((item, index) => {
-          const marker = block.ordered ? `${block.start + index}. ` : "• ";
+          const marker = itemMarker(block, index);
           item.forEach((child, childIndex) => {
             const isLast = index === block.items.length - 1 && childIndex === item.length - 1;
             emitBlock(
               child,
-              indent,
+              // What follows an item's first line, a list inside it included, stands under its words.
+              childIndex === 0 ? indent : indent + markerWidth(marker),
               blockquote,
               childIndex === 0 ? marker : null,
               isLast ? spacing : S["space-1"],

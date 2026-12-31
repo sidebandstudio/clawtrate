@@ -19,6 +19,7 @@ import type { Nodes, Parent, PhrasingContent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { addressBeside, isFileLink } from "./link-paths.ts";
 import { inLines, LINES } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 import { shownText } from "./work/chart.ts";
@@ -102,6 +103,17 @@ function definitionsOf(tree: Root): Map<string, string> {
   return found;
 }
 
+const wordsOf = (node: Nodes): string =>
+  "value" in node ? node.value : "children" in node ? node.children.map(wordsOf).join("") : "";
+
+/** A link of the Markdown. One that opens nothing has its address after its words, as in the chat. */
+function linkTo(url: string, node: Parent & Nodes): string {
+  const words = link(webAddress(url), childrenOf(node));
+  const beside = addressBeside(url, wordsOf(node));
+  if (beside === null) return words;
+  return `${words} (${isFileLink(url) ? tag("code", textOf(beside)) : textOf(beside)})`;
+}
+
 const childrenOf = (node: Parent, tight = false): string =>
   node.children.map((child) => fromNode(child, tight)).join("");
 
@@ -155,14 +167,14 @@ function fromNode(node: Nodes, tight = false): string {
     case "break":
       return "<br>";
     case "link":
-      return link(webAddress(node.url), childrenOf(node));
+      return linkTo(node.url, node);
     // A picture, here or by reference, is its text alternative: nothing a pasting app fetches.
     case "image":
     case "imageReference":
       return node.alt ? textOf(node.alt) : "";
     // A reference link's address is its definition's, checked as any link's.
     case "linkReference":
-      return link(webAddress(addresses.get(node.identifier)), childrenOf(node));
+      return linkTo(addresses.get(node.identifier) ?? "", node);
     case "footnoteReference":
       return textOf(`[${node.label ?? node.identifier}]`);
     case "footnoteDefinition":

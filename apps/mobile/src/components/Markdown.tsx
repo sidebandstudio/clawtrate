@@ -43,6 +43,7 @@ import {
   columnWidths,
   createStreamingMarkdown,
   inlineText,
+  itemMarker,
   LINK_WORDS,
   parseMarkdown,
   questionInlines,
@@ -215,6 +216,8 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
             return <Fragment key={index}>{"\n"}</Fragment>;
           case "thread":
             return <Fragment key={index}>{redact(node.title)}</Fragment>;
+          case "beside":
+            return <Fragment key={index}>{redact(node.text)}</Fragment>;
           case "file":
             return preview ? (
               <Inlines key={index} nodes={node.children} />
@@ -372,7 +375,7 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                 {block.items.map((item, i) => (
                   <View key={i} style={{ flexDirection: "row", gap: S["space-2"] }}>
                     <Txt size={TOUCH.bodyText} color="text-muted" style={{ minWidth: 14 }}>
-                      {block.ordered ? `${block.start + i}.` : "•"}
+                      {itemMarker(block, i).trimEnd()}
                     </Txt>
                     <View style={{ flex: 1 }}>
                       <Blocks blocks={item} caret={i === block.items.length - 1 && tail} />

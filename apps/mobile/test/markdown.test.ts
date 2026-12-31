@@ -8,6 +8,7 @@ import {
   carriesCredential,
   columnWidths,
   createStreamingMarkdown,
+  inlineText,
   COLUMN_WIDTH,
   LINK_JOINER,
   linkPlace,
@@ -211,6 +212,7 @@ describe("the bot's markdown on iOS", () => {
         children: [
           { t: "text", text: "Write " },
           { t: "text", text: "me" },
+          { t: "beside", text: " (someone@example.com)" },
           { t: "text", text: "." },
         ],
       },
@@ -524,6 +526,73 @@ describe("the bot's markdown on iOS", () => {
         { t: "link", url: "https://b.example/", plain: true },
       ],
     });
+  });
+
+  it("#8941: a link to a file or an email address says where it goes, once", () => {
+    const shown = (markdown: string) => {
+      const [block] = parseMarkdown(markdown);
+      return block?.t === "p" ? inlineText(block.children) : null;
+    };
+    for (const [markdown, words] of [
+      ["[auth.ts](/srv/ada/app/auth.ts:42)", "auth.ts (/srv/ada/app/auth.ts:42)"],
+      ["[the check](src/auth.ts#L42)", "the check (src/auth.ts:42)"],
+      ["[notes](<./my notes.md>)", "notes (./my notes.md)"],
+      ["[auth.ts](C:/work/auth.ts:42)", "auth.ts (C:/work/auth.ts:42)"],
+      ["[Ada](mailto:ada@example.com)", "Ada (ada@example.com)"],
+      ["[the check][1]\n\n[1]: src/auth.ts:42", "the check (src/auth.ts:42)"],
+      // Already said by the words.
+      ["[`src/auth.ts:42`](src/auth.ts#L42)", "src/auth.ts:42"],
+      ["ada@example.com", "ada@example.com"],
+      // Nothing a person can use.
+      ["[plan](clawtrate://file/e/t/f)", "plan"],
+      ["[run](javascript:alert(1))", "run"],
+      ["[who](https://ada:pw@example.com/)", "who"],
+    ])
+      expect(shown(markdown!), markdown).toBe(words);
+    // A path can hide a key in its escapes: it is scrubbed as it is drawn.
+    expect(
+      spokenText(
+        [{ t: "beside", text: " (/srv/ada/key-1234.txt)" }, ...links("[a](https://a.example)")],
+        (text) => text.replace("key-1234", "…"),
+      ),
+    ).toBe(" (/srv/ada/….txt)a (a.example)");
+  });
+
+  it("#8942: sources listed below a reply keep their numbers and open", () => {
+    const reply = [
+      "Sales grew 4% [1], mostly in [the north][north].[^a]",
+      "",
+      "[1]: https://example.com/report",
+      "[north]: https://example.org/north",
+      "[^a]: From [the survey](https://example.net/survey).",
+    ].join("\n");
+    for (const blocks of [
+      parseMarkdown(reply),
+      createStreamingMarkdown()("```\nx\n```\n\n" + reply).slice(1),
+    ]) {
+      expect(blocks).toMatchObject([
+        {
+          t: "p",
+          children: [
+            { t: "text", text: "Sales grew 4% " },
+            { t: "link", url: "https://example.com/report", children: [{ t: "text", text: "1" }] },
+            { t: "text", text: ", mostly in " },
+            { t: "link", url: "https://example.org/north" },
+            { t: "text", text: "." },
+            { t: "beside", text: "[a]" },
+          ],
+        },
+        {
+          t: "p",
+          children: [
+            { t: "beside", text: "[a] " },
+            { t: "text", text: "From " },
+            { t: "link", url: "https://example.net/survey" },
+            { t: "text", text: "." },
+          ],
+        },
+      ]);
+    }
   });
 
   it("gives each table column one width in every row, from its longest cell, within the bounds", () => {
