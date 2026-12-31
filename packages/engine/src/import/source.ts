@@ -72,6 +72,8 @@ export interface SkillFile {
   path: string;
   size: number;
   id: string;
+  /** Whether it may be run, as a script a skill starts by its path must. */
+  runs: boolean;
   /** The folders it is in, the skill's own first. */
   folders: readonly SeenFolder[];
 }
@@ -113,7 +115,8 @@ export function skillFiles(
         leave("skillOtherFiles", path);
       else {
         const stat = lstatSync(path, { bigint: true });
-        files.push({ parts: own, path, size: Number(stat.size), id: entryId(stat), folders });
+        const runs = (stat.mode & 0o111n) !== 0n;
+        files.push({ parts: own, path, size: Number(stat.size), id: entryId(stat), runs, folders });
       }
     }
   };

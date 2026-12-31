@@ -2345,6 +2345,72 @@ const drafted = (engine: string) => ({
   to: readDraftHandTo(`engine:${engine}|t1`),
   files: keptFilesOf(`engine:${engine}`, "t1").map(({ info }) => info?.id),
 });
+it.each(["sent", "not-sent"] as const)(
+  "#6470: Take back after a lost answer keeps the file and newer draft separate across restart until %s",
+  async (found) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    ordinary(engine);
+    const other = `engine:${engine}|t2`;
+    writeDraft(other, "Another task");
+    const at = await box(engine, (command) => {
+      if (command.type === "sendMessage") throw unanswered();
+      if (command.type === "findSent") return { found: "unsure" };
+    });
+    await at.press();
+    const [command] = sends(at.sent);
+    expect(command).toMatchObject({ text: "Still typing", attachmentIds: ["mine"] });
+    const sendId = command!.sendId;
+    expect(sendId).toBeTruthy();
+    expect(waitingSends([home])).toMatchObject([
+      { asked: true, send: { id: sendId, files: [{ info: { id: "mine" } }] } },
+    ]);
+    expect(at.value()).toBe("");
+    await at.online(false);
+    await at.type("A new draft");
+    await at.close();
+    const again = await box(engine, () => ({ found }));
+    expect(again.sent).toContainEqual({ type: "findSent", key: "t1", sendId });
+    expect(sends(again.sent)).toEqual([]);
+    expect(drafted(engine)).toEqual({ words: "A new draft", to: null, files: [] });
+    await again.type("");
+    expect(drafted(engine)).toEqual(
+      found === "sent"
+        ? { words: "", to: null, files: [] }
+        : { words: "Still typing", to: null, files: ["mine"] },
+    );
+    expect(readDraft(other)).toBe("Another task");
+    expect(sendings()).toEqual([]);
+    await again.close();
+  },
+);
+
+it.each(["typed", "returned", "returned at quota"])(
+  "#6470: a checked send with identical words in the draft stays separate only when %s",
+  async (how) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    const words = "Water the beds";
+    left(engine, {
+      checking: true,
+      ...(how !== "returned at quota" && { emptied: true as const }),
+      ...(how !== "typed" && { back: words.length }),
+      ...(how === "returned" && { said: CAME_BACK["not-sent"] }),
+    });
+    kept.set(ENTRY + home, entryValue(words, null));
+    const at = await box(engine, () => ({ found: how === "typed" ? "not-sent" : "unsure" }));
+    expect(at.words()).toBe(words);
+    if (how === "typed") {
+      expect(sendings()).toMatchObject([{ checking: true, said: {} }]);
+      await at.type("");
+      expect(at.words()).toBe(words);
+    }
+    expect(sendings()).toEqual([]);
+    expect(sends(at.sent)).toEqual([]);
+    await at.close();
+  },
+);
+
 const lostReply = () => new HostReplyLost();
 /** Loses the answer to each take-back named here, counted from the first, once it is done. */
 const losing = (...which: number[]) => {

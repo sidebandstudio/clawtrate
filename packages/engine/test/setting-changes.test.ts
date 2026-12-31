@@ -1953,7 +1953,7 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
     });
   }
 
-  it("#3617: a Manager's words rename or remove no subscription, install no agent, update no engine, set no time limit and change no bot's access, and each refusal names where Settings has it", async () => {
+  it("#3617: a Manager's words rename or remove no subscription, install no agent, update no engine, set no time limit and change no bot's access, and each refusal says who can ask", async () => {
     const rename = (work: string) => ({ subscription: work, name: "Client" });
     for (const [tool, input, place] of [
       ["rename_subscription", rename, "Settings › Providers"],
@@ -1977,6 +1977,20 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
       expect(shown.requests, tool).toEqual([]);
       expect(changes(shown), tool).toEqual([]);
       expect(JSON.stringify(shown), tool).toContain(settingNotTheOwner(place));
+      expect(settingNotTheOwner(place)).not.toContain(place);
+      const link =
+        tool === "install_agent"
+          ? "place/agent"
+          : place === "Settings › Providers"
+            ? "place/subscriptions"
+            : place === "Settings › Updates"
+              ? "place/updates"
+              : tool === "set_messages_from"
+                ? "messages"
+                : tool === "ask_before_each_use"
+                  ? "rules"
+                  : null;
+      if (link) expect(JSON.stringify(shown), tool).toContain("clawtrate-setting:" + link + "/");
     }
   });
 

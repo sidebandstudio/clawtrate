@@ -448,6 +448,7 @@ export function useProvidersSection({
       type="button"
       className="button providers-add"
       data-page="add-subscription"
+      data-testid="add-subscription-button"
       disabled={!here}
       onClick={openAdd}
     >

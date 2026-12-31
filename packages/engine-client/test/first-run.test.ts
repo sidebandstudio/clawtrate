@@ -60,8 +60,11 @@ const PASTED = "made-up-pasted-code-91d2#state-4b";
 const DEVICE_PAGE = "https://auth.example.test/codex/device-made-up-page-5e1";
 const SHORT_CODE = "MADE-UP-0A9";
 
-/** Two scripted agents, the stand-ins the engine sets them up with, and the engine. */
-async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) {
+/**
+ * Two scripted agents, the stand-ins the engine sets them up with, and the engine. `kiro`: a
+ * third, Kiro, whose looks say that.
+ */
+async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[]; kiro?: AgentLook } = {}) {
   const folder = tempDir("first-run-path-");
   const signed: Record<Agent, boolean> = { claude: false, codex: false };
   let opened!: () => void;
@@ -144,10 +147,19 @@ async function setUp(options: { claudeTurns?: (readonly ScriptStep[])[] } = {}) 
       },
     };
   };
+  const { kiro } = options;
   const started = await engine([], {
-    agents: new Map([
+    agents: new Map<EngineAgent["agent"], ScriptedAgent>([
       ["claude", agentOf("claude")],
       ["codex", agentOf("codex")],
+      ...(kiro === undefined
+        ? []
+        : [
+            [
+              "kiro",
+              Object.assign(new ScriptedAgent({ turns: [] }), { look: async () => kiro }),
+            ] as const,
+          ]),
     ]),
     env: { PATH: folder },
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
@@ -293,7 +305,7 @@ async function skippable(window: Peer) {
   };
 }
 
-const row = (state: ClawtrateState, agent: Agent): EngineAgent | undefined =>
+const row = (state: ClawtrateState, agent: EngineAgent["agent"]): EngineAgent | undefined =>
   state.engineAgents?.find((each) => each.agent === agent);
 
 /** The page as the client's state draws it. */
@@ -419,21 +431,20 @@ describe("the first-run page on the engine", () => {
   });
 
   it("#5658: Update asks the engine, which updates none of an agent it has no way for", async () => {
-    const run = await setUp();
-    run.place("claude");
+    const run = await setUp({ kiro: { found: true, needs: "runs" } });
     run.opened();
-    await until(run.client, (state) => row(state, "claude")?.state === "not-signed-in");
+    await until(run.client, (state) => row(state, "kiro")?.programNeeds === "runs");
     expect(
       await run.apply({
         type: "updateAgent",
-        agent: "claude",
+        agent: "kiro",
         stamp: helloStamp(run.client.state.connection),
       }),
     ).toEqual({
       result: "failed",
       reason: "not-supported",
     });
-    expect(await run.apply({ type: "updateAgent", agent: "claude" })).toEqual({
+    expect(await run.apply({ type: "updateAgent", agent: "kiro" })).toEqual({
       result: "failed",
       reason: "not-supported",
     });

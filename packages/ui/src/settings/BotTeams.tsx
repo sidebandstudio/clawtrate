@@ -51,7 +51,8 @@ import {
 import { DISCARD_WORDS, keepSheet, keptSheet, sheetKey } from "../kept-sheets.ts";
 import { addLinkWords } from "../link-words.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
-import { CoveredBot } from "../settings-close.ts";
+import { requestBotSettings } from "../bots/settings-request.ts";
+import { CloseSettings, CoveredBot } from "../settings-close.ts";
 import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
 import { couldnt } from "../task-menu.ts";
 import { useOpenTeamChat } from "../team-chat/useOpenTeamChat.ts";
@@ -102,8 +103,7 @@ export const TEAM_PAGE_WORDS = {
   chatStays: "The chat you have stays as it began.",
   startsNew: "Open chat starts a new one.",
   botRemoved: (name: string) => `${name} was removed.`,
-  closed: (name: string, lead: string) =>
-    `${name} doesn't take messages from ${lead}. Allow them in ${name}'s settings first.`,
+  closed: (name: string, lead: string) => `${name} doesn't take messages from ${lead}.`,
   elsewhere: (name: string) =>
     `${name} works on another computer now, so this can't be handed over from here.`,
 };
@@ -772,6 +772,31 @@ export function BotTeamsSection({
 }
 
 function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
+  const close = useContext(CloseSettings);
+  const bridge = useBridge();
+  const connection = useClawtrateSelector((state) => state.connection);
+  const canOpen =
+    row.unreachable === "closed" &&
+    lead?.bot &&
+    close &&
+    connection.engine &&
+    connection.status === "connected" &&
+    connection.canManage &&
+    !connection.onlyReads;
+  const open = () => {
+    const now = bridge.getState();
+    if (
+      !close ||
+      !sameShown(connection, now.connection) ||
+      !now.connection.canManage ||
+      now.connection.status !== "connected" ||
+      now.connection.onlyReads ||
+      !now.bots.some((bot) => bot.id === row.botId && bot.createdAt === row.bot?.createdAt)
+    )
+      return;
+    close();
+    requestBotSettings(row.botId, "messages");
+  };
   if (row.bot === null)
     return (
       <SettingsRow
@@ -794,6 +819,19 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
           {row.lead && " "}
           {row.lead && <small className="sp-team-tag">Lead</small>}
         </>
+      }
+      beside={
+        canOpen && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-label={`Message permissions for ${row.name}`}
+            onClick={open}
+          >
+            Message permissions
+          </button>
+        )
       }
       line={
         row.role || why ? (

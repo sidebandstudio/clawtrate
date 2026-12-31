@@ -9,13 +9,14 @@ import type {
   UpdateInspectionFailure,
   UpdateInstallRefusal,
 } from "@clawtrate/core";
+import { updateTryFailed } from "@clawtrate/core";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { clearUpdateDirectory, prepareUpdateDirectory } from "../private-update-directory.ts";
 import { checkFeedAddress, type LoopbackHttpForTests } from "./address.ts";
 import { watchUpdateFile } from "../update-file-watch.ts";
 import { UpdateEngine } from "./engine.ts";
-import type { UpdateInstaller } from "./install.ts";
+import type { UpdateInstaller, VerifiedArtifact } from "./install.ts";
 import { readAttempt, attemptOutcome, type UpdateQuit } from "./attempt.ts";
 import { readCheck, type StoredUpdatePreferences } from "./preferences.ts";
 import { whatsNewView, type BuildNotes } from "./whats-new.ts";
@@ -55,11 +56,18 @@ export interface UpdateServiceOptions {
   quitAfterLaunch?: () => void;
   /**
    * With `true`, resolves once no bot on this computer starts a run, from the last look before the
-   * installer until the app quits for it. With `false`, what waited starts.
+   * installer until the app quits for it. With `false`, what waited starts. `holdsAnswers`: nor is
+   * an answer to a bot taken, and one that came just before counts in the look that follows.
    */
-  pauseRuns?: (on: boolean, startsOnly?: boolean) => Promise<void | boolean>;
+  pauseRuns?: (
+    on: boolean,
+    startsOnly?: boolean,
+    holdsAnswers?: boolean,
+  ) => Promise<void | boolean>;
   /** Whether installing asks for an administrator's password: then nothing installs by itself. */
   asksPassword?: () => boolean;
+  /** Whether the drives have room for this update. With `false`, the person has been told. */
+  hasRoom?: (file: VerifiedArtifact) => Promise<boolean>;
   loopbackHttpForTests?: LoopbackHttpForTests;
 }
 
@@ -365,6 +373,7 @@ export class DesktopUpdateService {
       install = { kind: "unavailable-in-this-build", reason: "artifact-changed" };
       state = { kind: "failed", stage: "download", reason: "artifact-changed", retry: "check" };
     }
+    this.keepFailure(state);
     this.snapshot = this.complete({
       ...this.snapshot,
       state,
@@ -376,6 +385,25 @@ export class DesktopUpdateService {
     } catch {
       // A closing renderer cannot interrupt hashing or change a transfer result.
     }
+  }
+
+  /** On Windows, a failed try stays beside what the app's own checks find next (#8696). */
+  private keepFailure(state: DesktopUpdateState) {
+    if (this.options.platform !== "win32") return;
+    const { state: before, selectedTrack: track, lastFailure } = this.snapshot;
+    if (state.kind === "verified" && lastFailure?.state.kind === "failed") this.forgetFailure();
+    if (!updateTryFailed(state) || !track) return;
+    // The app's own download says nothing about a hand-over that failed.
+    if (state.kind === "failed" && lastFailure?.state.kind === "handoff-failed") return;
+    // A download that changed after its check names no version: the state it ends does.
+    const of = "version" in state ? state : (state.lastOffer ?? before);
+    if ("version" in of)
+      this.snapshot = { ...this.snapshot, lastFailure: { version: of.version, track, state } };
+  }
+
+  private forgetFailure() {
+    this.snapshot = { ...this.snapshot };
+    delete this.snapshot.lastFailure;
   }
 
   /** The same state and install with a new fact beside them, such as the last check's time. */
@@ -416,6 +444,7 @@ export class DesktopUpdateService {
 
   /** Another try begins, so the screen stops reporting the last one. */
   private triedAgain() {
+    this.forgetFailure();
     const { lastAttempt } = this.snapshot;
     if (lastAttempt)
       this.snapshot = { ...this.snapshot, lastAttempt: { ...lastAttempt, triedAgain: true } };
@@ -1167,10 +1196,11 @@ export class DesktopUpdateService {
       install.offerId !== id
     )
       return this.reply("invalid");
-    const pause = async (startsOnly: boolean) => {
-      if (!this.options.pauseRuns) return true;
+    const pause = async (startsOnly: boolean, holdsAnswers?: true) => {
+      const { pauseRuns } = this.options;
+      if (!pauseRuns) return true;
       runs.paused = true;
-      return (await this.options.pauseRuns(true, startsOnly).catch(() => false)) !== false;
+      return (await pauseRuns(true, startsOnly, holdsAnswers).catch(() => false)) !== false;
     };
     // For a manual restart, stop new runs before asking which ones may end. Keep the
     // verified offer intact for Cancel, and renew the pause after a long question.
@@ -1215,6 +1245,16 @@ export class DesktopUpdateService {
       this.publish({ kind: "handoff-failed", version, reason, ...this.failureFor(reason) });
       return this.reply("accepted");
     };
+    const { lastAttempt, lastFailure } = this.snapshot;
+    /** Nothing was tried: the update stays ready, and what an earlier try ended in shows again. */
+    const putBack = (noRoom?: string) => {
+      if (this.closed) return this.reply("superseded");
+      const kept = lastFailure && { lastFailure: { ...lastFailure, noRoom } };
+      this.snapshot = { ...this.snapshot, lastAttempt, ...kept };
+      this.pendingInstall = install;
+      this.publish(state);
+      return this.reply("accepted");
+    };
     this.triedAgain();
     this.publish({ kind: "preparing", version, offerId: id });
     const file = await engine.verifiedArtifact(id, selectedTrack, version);
@@ -1237,6 +1277,8 @@ export class DesktopUpdateService {
       if (this.closed) return this.reply("superseded");
       if (!this.fileWatch?.current()) return fail("artifact-changed");
     }
+    const room = await this.options.hasRoom?.(file).catch(() => true);
+    if (room === false) return putBack(version);
     if (ready && !(await ready())) {
       if (this.closed) return this.reply("superseded");
       this.pendingInstall = install;
@@ -1266,7 +1308,8 @@ export class DesktopUpdateService {
     };
     if (looksAgain) {
       // What came since the answer is asked about with no run starting meanwhile, and each yes can
-      // outlast the pause. Nothing is waited for between the last look and the installer.
+      // outlast the pause. Nothing is waited for between the last look and the installer. No
+      // answer is taken from that look on, as nobody would be asked about the bot it sets to work.
       const ask = async () => {
         try {
           return this.closed ? "cancel" : await confirmQuit();
@@ -1277,16 +1320,13 @@ export class DesktopUpdateService {
       let answer: RestartAnswer;
       do {
         answer = (await pause(true)) ? await ask() : "cancel";
-        if (answer === undefined) answer = (await pause(false)) ? await ask() : "cancel";
+        if (answer === undefined) answer = (await pause(false, true)) ? await ask() : "cancel";
       } while (answer === "again");
       if (this.closed) return this.reply("superseded");
       if (answer === "cancel") {
         this.writes = this.writes.then(() => this.options.store.forgetAttempt?.()).catch(() => {});
         await this.writes;
-        if (this.closed) return this.reply("superseded");
-        this.pendingInstall = install;
-        this.publish(state);
-        return this.reply("accepted");
+        return putBack();
       }
     }
     if (this.closed) return this.reply("superseded");

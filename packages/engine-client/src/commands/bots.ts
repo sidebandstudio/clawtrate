@@ -268,7 +268,9 @@ export async function made(
 export function copyOrigin(client: EngineClient, botId: string, source?: CopyOrigin): CopyOrigin {
   const { gatewayId, copySource } = client.state.connection;
   if (!copySource)
-    throw new Error("Update Clawtrate on this computer before duplicating or exporting a bot.");
+    throw new Error(
+      "Update Clawtrate on your bots' machine before duplicating or exporting a bot.",
+    );
   const bot = client.bot(botId);
   if (source && source.gatewayId !== gatewayId) throw new Error(CHANGED_WHILE_CHOOSING);
   if (

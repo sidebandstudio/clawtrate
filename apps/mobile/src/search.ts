@@ -6,6 +6,7 @@ import {
   type BridgeSession,
   type ClawtrateState,
   type ConnectionState,
+  type MessageSearch,
   type SearchedTo,
 } from "@clawtrate/core";
 import { isNotAvailable } from "./not-available.ts";
@@ -204,6 +205,8 @@ export function createSearch({ send, read }: SearchDeps) {
           query: q,
           botId: null,
           readsOn: true,
+          // One that only reads can't reopen a settled chat, so it is offered none.
+          ...(on.canOperate && { settled: true as const }),
           ...(after && { after }),
         }),
         engineMachine(on),
@@ -310,7 +313,12 @@ export function createSearch({ send, read }: SearchDeps) {
     botState(gen, botId, { state: "pending", added: undefined }, on);
     try {
       const reply = await withDeadline(
-        send({ type: "searchMessages", query: q, botId }),
+        send({
+          type: "searchMessages",
+          query: q,
+          botId,
+          ...(on.canOperate && { settled: true as const }),
+        }),
         engineMachine(read().connection),
       );
       botState(gen, botId, { state: "done", reply }, on);
@@ -371,6 +379,39 @@ export function createSearch({ send, read }: SearchDeps) {
 
     older() {
       void searchMessages(state.generation, query(), "older");
+    },
+
+    /** The settled chats named by the query after those listed. */
+    async moreSettled() {
+      const gen = state.generation;
+      const now = state.messages;
+      const after = now.status === "done" && now.reply.settledNext;
+      if (!after || now.settledMore === "loading") return;
+      const more = (settledMore: "loading" | "failed" | null, page?: MessageSearch) =>
+        setMessages(gen, (now) => {
+          if (now.status !== "done") return now;
+          if (!page) return { ...now, settledMore };
+          const { settledNext: _, ...reply } = now.reply;
+          const settled = [...(reply.settled ?? []), ...(page.settled ?? [])];
+          const next = page.settledNext && { settledNext: page.settledNext };
+          return { ...now, reply: { ...reply, settled, ...next }, settledMore };
+        });
+      more("loading");
+      try {
+        const page = await withDeadline(
+          send({
+            type: "searchMessages",
+            query: query(),
+            botId: null,
+            settled: true,
+            settledAfter: after,
+          }),
+          engineMachine(state.on),
+        );
+        more(null, page);
+      } catch {
+        more("failed");
+      }
     },
 
     /** Try again, after the message search failed. */

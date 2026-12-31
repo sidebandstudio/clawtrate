@@ -78,7 +78,9 @@ function CheckRow({
   restart = false,
   busy = false,
   primary = false,
+  openRules,
 }: {
+  openRules?: (() => void) | undefined;
   check: HelpCheck;
   /** More of what was found, under the line. */
   note?: string | null;
@@ -121,7 +123,20 @@ function CheckRow({
           </button>
         </span>
       )}
-      {!fix && check.instead && (
+      {openRules && (
+        <span className="help-fix">
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={busy}
+            onClick={openRules}
+          >
+            Open Rules
+          </button>
+        </span>
+      )}
+      {!openRules && !fix && check.instead && (
         <span className="help-fix help-instead" data-testid={`${id}-instead`}>
           {check.instead}
         </span>
@@ -308,6 +323,28 @@ export function HelpSheet({
   };
   // The note and the outgoing request use the same reason.
   const cause = helpCause(state);
+  const rulesBot =
+    cause === "rules" &&
+    status === "connected" &&
+    state.connection.canManage &&
+    !state.connection.onlyReads &&
+    state.bots.find((bot) => bot.id === botId);
+  const openRules = rulesBot
+    ? () => {
+        const now = bridge.getState();
+        if (
+          now.connection.gatewayId !== state.connection.gatewayId ||
+          now.connection.target !== state.connection.target ||
+          now.connection.status !== "connected" ||
+          !now.connection.canManage ||
+          now.connection.onlyReads ||
+          !now.bots.some((bot) => bot.id === rulesBot.id && bot.createdAt === rulesBot.createdAt)
+        )
+          return;
+        onClose();
+        requestBotSettings(rulesBot.id, "rules");
+      }
+    : undefined;
   const taker = onOpenTask ? helpAsk(state, cause) : null;
   // On an engine the panel has one main button: the first problem's own repair, else the bot to ask.
   const main = onEngine
@@ -396,6 +433,9 @@ export function HelpSheet({
                 // An engine checks each of its programs under one id.
                 key={`${check.id}:${index}`}
                 check={withReason(check, state)}
+                openRules={
+                  check.id === "attempt" && check.outcome === "problem" ? openRules : undefined
+                }
                 note={
                   onEngine && check.id === "subscription" && check.outcome === "problem"
                     ? limitNote(state)

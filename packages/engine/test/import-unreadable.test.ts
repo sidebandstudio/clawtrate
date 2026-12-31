@@ -1,8 +1,8 @@
 // A note or file that can't be read when a bot comes over from a made-up OpenClaw home: it is that
 // bot's alone, the list says it again on every look, and once it can be read it comes without
 // bringing a chat twice or taking back a change made here.
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -129,6 +129,28 @@ it.runIf(canLock)(
     expect((await e.list())[0]).toMatchObject({ left: { filesUnreadable: 0 }, new: { files: 1 } });
   },
 );
+
+it("#8737: a skill turned off in Hermes stays there and is named, until it is turned on", async () => {
+  const made = makeHermesHome();
+  const e = await engine(made.root);
+  expect((await e.list())[0]).toMatchObject({ skills: 1, left: { skillsOff: 1, skillFolders: 1 } });
+  const [atlas] = await e.bringOver();
+  expect(atlas).toMatchObject({ came: { skills: 1 }, left: { skillsOff: 1, skillFolders: 1 } });
+  expect(atlas!.items).toEqual(
+    expect.arrayContaining([
+      { code: "skillsOff", where: join("skills", "house", "tidy") },
+      { code: "skillFolders", where: resolve("/opt/team-skills") },
+    ]),
+  );
+  const tidy = e.inFolder(atlas!.botId, "skills/tidy");
+  expect(existsSync(e.inFolder(atlas!.botId, "skills/brew"))).toBe(true);
+  expect(existsSync(tidy)).toBe(false);
+
+  writeFileSync(join(made.dir, "config.yaml"), "skills:\n  disabled: []\n");
+  expect((await e.list())[0]).toMatchObject({ new: { skills: 1 }, left: { skillsOff: 0 } });
+  expect((await e.bringOver())[0]!.came).toEqual({ skills: 1 });
+  expect(existsSync(tidy)).toBe(true);
+});
 
 /** The folder at `path`, kept from being opened. */
 function lockFolder(path: string) {

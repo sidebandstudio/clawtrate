@@ -1506,6 +1506,8 @@ export type TranscriptItem = {
    */
   settingChange?: {
     changeId: string;
+    /** The program on an install line. Its result can arrive after the bot stopped. */
+    installAgent?: string;
     setting?: string;
     undone: boolean;
     replaced: boolean;
@@ -1785,6 +1787,8 @@ export type EngineAgent = {
   homebrewAhead?: true;
   /** Only the person can update it, the way they installed it: the version it needs. */
   updateTo?: string;
+  /** The same, where any later one will do too. */
+  updateFrom?: string;
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;
@@ -1848,9 +1852,10 @@ export type EngineUpdateFailure =
  * What was the matter where `EngineUpdateFailure` doesn't tell: `no-room`, no free space to back the
  * record up first; `disk-full`, none to download or unpack the new version; `unfinished`, on
  * `not-running`, the engine runs, and an earlier update of it is neither finished nor undone;
- * `unexpected`, on `failed`, no file was the matter.
+ * `unexpected`, on `failed`, no file was the matter; `in-app`, on `not-packaged`, the desktop app
+ * there runs the engine and updates it with itself.
  */
-export type EngineUpdateDetail = "no-room" | "disk-full" | "unfinished" | "unexpected";
+export type EngineUpdateDetail = "no-room" | "disk-full" | "unfinished" | "unexpected" | "in-app";
 
 /**
  * On an end of an update that went over SSH (`machineUpdateEngine`), as one tried again does too:
@@ -2639,7 +2644,10 @@ export type DiscoveryState = {
   error: string | null;
   /** The gateway's own words for the failure, when `error` says it plainly; null otherwise. */
   detail: string | null;
-  /** True when the gateway reported more tasks than the client loaded. */
+  /**
+   * True when the gateway reported more tasks than the client loaded. On an engine the others are on
+   * their way then: `status` is `loading` and `tasksRead` null until they came.
+   */
   partial: boolean;
   /** Where the task list shown was read (`ReadStamp`); null before the first list. */
   tasksRead: ReadStamp | null;
@@ -3254,6 +3262,8 @@ export interface GoogleBotAccess {
    * all. The Ask on drafts that is left once sending is turned off counts as none: it allows nothing.
    */
   stored: boolean;
+  /** It can use none of it until the engine can open its settings file, and all of it stays as set. */
+  paused?: true;
 }
 
 export interface ConnectionsState {
