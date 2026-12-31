@@ -74,10 +74,11 @@ const HANDED = `(EXISTS (SELECT 1 FROM messages
 
 /**
  * Whether the message `messages` had a run, and each one it had was stopped before a program was
- * given it. It stays in the chat, and no bot has it. Sent again it has a run that wasn't.
+ * given it. It stays in the chat, and no bot has it. Sent again it has a run that wasn't. A stopped
+ * run is looked for first, by the index: only a message with one goes through its chat's turns.
  */
-export const STOPPED_UNGIVEN = `(EXISTS (SELECT 1 FROM turns
-    WHERE turns.task_id = messages.task_id AND turns.message_id = messages.id)
+export const STOPPED_UNGIVEN = `(EXISTS (SELECT 1 FROM turns WHERE turns.task_id = messages.task_id
+    AND turns.status = 'stopped' AND turns.message_id = messages.id)
   AND NOT EXISTS (SELECT 1 FROM turns
     WHERE turns.task_id = messages.task_id AND turns.message_id = messages.id
       AND (turns.status <> 'stopped' OR ${HANDED})))`;

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   ProgramNotFoundError,
   ScriptedAgent,
@@ -21,6 +21,7 @@ import { createSituation } from "../src/situation.ts";
 import { ALREADY_READ, LEFT_ITS_MACHINE } from "../src/turns/commands.ts";
 import { recoverRunning } from "../src/effects.ts";
 import { KEPT_FILES_MIGRATION } from "../src/schema.ts";
+import type { StateView } from "../src/types.ts";
 import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../src/wire/frames.ts";
 import {
   BEFORE_HANDED,
@@ -912,6 +913,53 @@ describe("#6218: Stop never removes a person's message", () => {
       expect(reach()).toBe("open");
       stopped();
       expect(reach()).toBe("open");
+    }
+  });
+
+  it("#6218: in a long chat, only a message with a stopped run is looked up among all its runs", () => {
+    const path = recordPath();
+    const e = turnsRecord(path);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const runs = 300;
+    const n = `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${runs})`;
+    db.prepare(
+      `${n} INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_at, allowed)
+       SELECT 'm-' || i, ?, 'person', 'Words', 'whole', i, i, i, 'operate' FROM n`,
+    ).run(e.taskId);
+    db.prepare(
+      `${n} INSERT INTO turns (id, task_id, message_id, status, created_at)
+       SELECT 't-' || i, ?, 'm-' || i, 'finished', i FROM n`,
+    ).run(e.taskId);
+    const { messageId, turnId } = e.send("And this", e.taskId, { links: [e.other] });
+    e.commit("turn.stop", { turnId });
+
+    // Each query as the engine asks it, asked again with every run it looks at counted.
+    let seen = 0;
+    db.function("seen", (id) => (seen++, id));
+    const runsSeen = (read: (state: StateView) => unknown) => {
+      const all = vi.spyOn(StatementSync.prototype, "all");
+      onTestFinished(() => all.mockRestore());
+      const found = e.record.view(read);
+      const { sourceSQL } = all.mock.contexts[0] as StatementSync;
+      const values = all.mock.calls[0] as unknown as string[];
+      all.mockRestore();
+      const counted = sourceSQL.replaceAll("turns.message_id =", "seen(turns.message_id) =");
+      expect(counted).not.toBe(sourceSQL);
+      seen = 0;
+      db.prepare(counted).all(...values);
+      return { found, seen };
+    };
+    const link = runsSeen((state) => state.linkReach("bot-1", e.taskId, e.other));
+    const members = runsSeen((state) => state.membersIn(e.taskId, true));
+    const stopped = runsSeen((state) => state.stoppedUngiven(e.taskId));
+    expect(link.found).toBeUndefined();
+    expect(members.found).toEqual([null]);
+    expect(stopped.found).toEqual(new Set([messageId]));
+    // The one stopped run for each message, and every run once for the stopped message.
+    for (const each of [link, members, stopped]) {
+      expect(each.seen).toBeGreaterThan(0);
+      expect(each.seen).toBeLessThan(3 * runs);
     }
   });
 
