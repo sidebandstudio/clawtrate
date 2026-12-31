@@ -349,8 +349,8 @@ describe("Try again sends everything the person said into a run that failed", ()
       const turnId = e.begin(first);
       e.into("Two", {}, { from: PHONE });
       e.into("Three");
-      addPerson(e.db, "noor", "owner", 1500);
       e.into("Whose?", {}, { from: PHONE, at: 2000 });
+      addPerson(e.db, "noor", "owner", 1500);
       e.fails(turnId);
       return { e, first };
     };
@@ -362,10 +362,10 @@ describe("Try again sends everything the person said into a run that failed", ()
     expect(theirs.e.said().at(-1)).toBe("One");
     // Two that nobody is known to have said may be two people's.
     const e = engine();
-    addPerson(e.db, "noor", "owner", 1500);
     const first = e.send("Whose?", {}, { from: PHONE, at: 2000 });
     const turnId = e.begin(first);
     e.into("And whose?", {}, { from: PHONE, at: 2001 });
+    addPerson(e.db, "noor", "owner", 1500);
     e.fails(turnId);
     e.again(first, {}, PHONE);
     expect(e.said().at(-1)).toBe("Whose?");
@@ -450,6 +450,7 @@ describe("the whole run goes once", () => {
 
 describe("what the person said into a run that a routine or another bot began", () => {
   const BEGAN = "Plan the day";
+  const NOT_THEIRS = "Only your own message is tried again.";
   /** Such a run, given "One" with a file and "Two", which failed. */
   function into(by: "routine" | "bot" = "routine") {
     const e = engine();
@@ -560,10 +561,10 @@ describe("what the person said into a run that a routine or another bot began", 
     const own = start();
     expect(own.e.again(own.mine).error).toBeNull();
     expect(own.e.said().at(-1)).toBe("Mine\n\nMine too");
-    // Someone else's press takes nothing more of mine along.
+    // Someone else's press sends nothing of mine.
     const other = start();
-    other.e.again(other.mine, {}, NOOR);
-    expect(other.e.said()).not.toContain("Mine\n\nMine too");
+    expect(other.e.again(other.mine, {}, NOOR).error).toBe(NOT_THEIRS);
+    expect(other.e.said()).toEqual([BEGAN, "Mine", "Mine too", "Theirs"]);
   });
 
   it("#6288: what the owner's unmarked phone said into it before the team goes along, and nothing nobody is known to have said", () => {
@@ -573,9 +574,9 @@ describe("what the person said into a run that a routine or another bot began", 
       const first = e.into("One", {}, { from: PHONE });
       e.into("Two", {}, { from: PHONE });
       e.into("Three");
-      addPerson(e.db, "noor", "owner", 1500);
       const whose = e.into("Whose?", {}, { from: PHONE, at: 2000 });
       e.into("And whose?", {}, { from: PHONE, at: 2001 });
+      addPerson(e.db, "noor", "owner", 1500);
       e.fails(turnId);
       return { e, first, whose };
     };
@@ -583,12 +584,28 @@ describe("what the person said into a run that a routine or another bot began", 
     expect(mine.e.again(mine.first).error).toBeNull();
     expect(mine.e.said().at(-1)).toBe("One\n\nTwo\n\nThree");
     const theirs = start();
-    theirs.e.again(theirs.first, {}, NOOR);
-    expect(theirs.e.said().at(-1)).toBe("One");
+    expect(theirs.e.again(theirs.first, {}, NOOR).error).toBe(NOT_THEIRS);
     // Two that nobody is known to have said may be two people's.
     const nobodys = start();
-    nobodys.e.again(nobodys.whose, {}, PHONE);
-    expect(nobodys.e.said().at(-1)).toBe("Whose?");
+    expect(nobodys.e.again(nobodys.whose, {}, PHONE).error).toBe(NOT_THEIRS);
+    for (const { e } of [theirs, nobodys]) expect(e.said().at(-1)).toBe("And whose?");
+  });
+
+  it("#6288: what nobody is known to have said isn't sent once everyone else left, whatever an app asks", () => {
+    const e = engine();
+    const turnId = e.begun("routine");
+    const whose = e.into("Whose?", { files: [e.file("a")] }, { from: PHONE, at: 2000 });
+    const mine = e.into("Mine");
+    addPerson(e.db, "noor", "owner", 1500);
+    e.fails(turnId);
+    e.db.exec("UPDATE people SET removed_at = 3000");
+    const later = e.restarts();
+    expect(later.again(whose).error).toBe(NOT_THEIRS);
+    expect(later.said()).toEqual([BEGAN, "Whose?", "Mine"]);
+    expect(later.turns()).toHaveLength(1);
+    // The person's own beside it goes, alone.
+    expect(later.again(mine).error).toBeNull();
+    expect(later.said().at(-1)).toBe("Mine");
   });
 });
 

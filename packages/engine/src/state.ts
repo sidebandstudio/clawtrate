@@ -58,6 +58,7 @@ import {
   forgetAgain,
   keepAgain,
   keepInstruction,
+  sendsAgain,
   sentAgain,
 } from "./turns/again-kept.ts";
 import { repeatsAnswer } from "./turns/repeats-answer.ts";
@@ -1024,6 +1025,7 @@ export function stateView(
       );
     },
     sentAgain: (messageId) => sentAgain(db, messageId),
+    sendsAgain: (messageIds) => sendsAgain(db, messageIds),
     againById: (taskId, commandId) => againById(db, taskId, commandId),
     repeatsAnswer: (messageIds) => repeatsAnswer(db, messageIds),
     broughtFrom: (taskId) => broughtFrom(db, taskId),

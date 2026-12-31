@@ -2226,7 +2226,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       }
       if (
         kind === "message.send" &&
-        ((payload.asRun !== undefined && !store.get().connection.sendsAsRun) ||
+        ((payload.said === true && !store.get().connection.sendsSaidAgain) ||
+          (payload.asRun !== undefined && !store.get().connection.sendsAsRun) ||
           (payload.retryOn !== undefined && !store.get().connection.retryTargets))
       )
         return Promise.reject(new Error(UPDATE_TO_TRY_AGAIN));

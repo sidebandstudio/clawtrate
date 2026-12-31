@@ -498,18 +498,23 @@ export function movedFor(state: StateView, payload: Payload, viewer: Viewer): Pa
  * that is nobody's, whether they can't change it. With or without a team, the writer alone
  * gets the mark on a direct instruction. A moved chat keeps its writer label.
  * That one's computer is named only to whoever may see the computers here, as in `movedLineFor`.
+ * Each that sends another one again says which.
  */
 export function whoseMessages(
   state: StateView,
   messageIds: readonly string[],
   viewer: Viewer,
   label = labelShown,
-): ReadonlyMap<string, Pick<Message, "from" | "cantChange" | "directInstruction">> {
+): ReadonlyMap<
+  string,
+  Pick<Message, "from" | "senderUnknown" | "cantChange" | "directInstruction" | "again">
+> {
   if (messageIds.length === 0) return new Map();
   const writers = state.writersOf(messageIds);
   const again = state.repeatsAnswer(
     messageIds.filter((id) => writers.get(id)?.directInstruction === true),
   );
+  const sends = state.sendsAgain(messageIds);
   const team = state.team();
   const senders = new Set(team ? [...writers.values()].map(({ sender }) => sender) : []);
   const names = new Map<string | null | undefined, PersonShown | undefined>();
@@ -534,6 +539,8 @@ export function whoseMessages(
         id,
         {
           ...(from && { from }),
+          ...(team && sender === null && { senderUnknown: true }),
+          ...(sends.has(id) && { again: sends.get(id)! }),
           ...(cant && { cantChange: true }),
           ...(direct && { directInstruction: true }),
         },

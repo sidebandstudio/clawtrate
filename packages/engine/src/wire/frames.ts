@@ -377,6 +377,13 @@ export interface Message {
    */
   from?: PersonShown;
   /**
+   * With a team, on a message a person sent: nobody is known to have sent it. Unlike `from`, it says
+   * so also once nobody else is left.
+   */
+  senderUnknown?: true;
+  /** The message this one sends again (`message.send`'s `again`), while the engine keeps it. */
+  again?: string;
+  /**
    * On a message brought over in the person's place: it isn't known who wrote it, so no app calls it
    * the person's own. Also on one with no `from`, where the label over the message before it stands
    * for it too. An app from before this leaves it alone.
@@ -5491,7 +5498,8 @@ export type ServerFrame =
       sendsRunAgain?: true;
       /**
        * `again` may name what a person said into a run a routine or another bot began: all they said
-       * there goes in a run of its own, and not what began it (`firstSaidInto`).
+       * there goes in a run of its own, and not what began it (`firstSaidInto`). An app says
+       * `said: true` beside it, to send it to no engine that would take that one message alone.
        */
       sendsSaidAgain?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */

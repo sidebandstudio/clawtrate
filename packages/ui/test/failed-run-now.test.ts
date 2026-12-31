@@ -267,6 +267,8 @@ describe("what the person said into a run that a routine or another bot began", 
   it.each<[string, Parameters<typeof into>[1]]>([
     ["it is someone else's", { item: { from: { name: "Noor" } } }],
     ["the engine is from before", { on: {} }],
+    ["this device may only read", { on: { sendsSaidAgain: true, onlyReads: true } }],
+    ["this device may not write", { on: { sendsSaidAgain: true, canOperate: false } }],
     ["it went, or the run ended well", { run: { said: undefined } }],
   ])("#6288: isn't offered where %s", async (_, given) => {
     const card = await into(1, given);

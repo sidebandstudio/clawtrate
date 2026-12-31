@@ -15,6 +15,7 @@ import {
   newSendId,
   sendAgainId,
   sendAgainPrefix,
+  UPDATE_TO_TRY_AGAIN,
   validateAttachmentMeta,
   type BridgeSession,
 } from "@clawtrate/core";
@@ -22,6 +23,7 @@ import { UnansweredError, type LateAnswer, type ScriptStep } from "@clawtrate/ag
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { routineWords } from "../../ui/src/message-words.ts";
+import { BACK } from "../src/client.ts";
 import { readWhole } from "../src/commands/files.ts";
 import { NOT_TO_RETRY } from "../src/commands/retry.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
@@ -586,13 +588,21 @@ describe("Try again on a run given several messages", () => {
 });
 
 describe("a message sent into a run that a routine began", () => {
-  /** A routine's run that is given "Two" and "Three" and then ends as `end` has it. */
-  async function into(end: ScriptStep[], status: string) {
+  /**
+   * A routine's run that is given "Two" and "Three" and then ends as `end` has it. `on`: how the
+   * app's connection behaves. `next`: what the bot does in the run after it.
+   */
+  async function into(
+    end: ScriptStep[],
+    status: string,
+    on: Parameters<typeof peer>[1] = {},
+    next = ANSWER,
+  ) {
     const held = Promise.withResolvers<void>();
-    const { address, agent } = await engine([[{ type: "pause", ms: 1 }, ...end], ANSWER], {
+    const { address, agent } = await engine([[{ type: "pause", ms: 1 }, ...end], next], {
       agent: { clock: { sleep: () => held.promise }, capabilities: { canSteer: true } },
     });
-    const me = await peer(address);
+    const me = await peer(address, on);
     const botId = await bot(me);
     const { made } = await me.client.command("checkin.create", {
       ...{ botId, name: "Morning", text: "Plan the day.", target: "one-task" },
@@ -608,12 +618,19 @@ describe("a message sent into a run that a routine began", () => {
     const send = (text: string) =>
       me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
     const { messageId } = await send("Two");
-    await send("Three");
+    const { messageId: second } = await send("Three");
     await vi.waitFor(() => expect(agent.steered).toEqual(["Two", "Three"]));
     held.resolve();
     await until(me.client, () => me.client.record(key)?.turns[0]?.status === status);
     const run = (on: Peer) => on.client.state.transcripts[key]!.runs[0]!;
-    return { address, agent, me, key, messageId, run };
+    /** The same chat, opened now on another device. */
+    const later = async () => {
+      const other = await peer(address);
+      await other.apply({ type: "openSession", key });
+      await until(other.client, () => other.client.state.transcripts[key]?.runs[0]);
+      return run(other);
+    };
+    return { address, agent, me, key, messageId, second, run, later };
   }
 
   it("#6288: is offered with the others said there once that run fails, and goes once, by a press", async () => {
@@ -633,6 +650,104 @@ describe("a message sent into a run that a routine began", () => {
     await later.apply({ type: "openSession", key });
     await until(later.client, () => later.client.state.transcripts[key]?.runs.length === 2);
     expect(run(later)).not.toHaveProperty("said");
+  });
+
+  it("#6288: what nobody is known to have sent is neither offered nor counted", async () => {
+    const reshape = (frame: Record<string, unknown>) => {
+      const mark = (each: Record<string, unknown>) => {
+        const payload = (each.payload ?? each) as Record<string, unknown>;
+        if (payload.role === "person" && payload.text === "Two") payload.senderUnknown = true;
+      };
+      for (const list of [frame.events, frame.messages])
+        if (Array.isArray(list)) list.forEach(mark);
+    };
+    const { me, key, second, run } = await into(FAIL, "failed", { reshape });
+    await until(me.client, () => run(me).said);
+    expect(run(me).said).toEqual({ messageId: second, count: 1 });
+    // Nor is it in the words shown on their way.
+    const shown = vi.spyOn(me.client, "sending");
+    await me.apply({ type: "sendAgain", key, messageId: second });
+    expect(shown.mock.calls.at(-1)![1]).toMatchObject({ text: "Three" });
+  });
+
+  it.each(["never arrived", "arrived"])(
+    "#6288: isn't sent to an older engine it comes back to, when the press %s",
+    async (how) => {
+      let older = false;
+      let lost = false;
+      const { agent, me, key, messageId, run } = await into(FAIL, "failed", {
+        withhold: ({ kind }) => lost && how === "never arrived" && kind === "message.send",
+        drop: () => lost,
+        reshape: (frame) => {
+          if (older && frame.t === "welcome") delete frame.sendsSaidAgain;
+        },
+      });
+      await until(me.client, () => run(me).said);
+      const before = frames(me, "message.send").length;
+      lost = true;
+      const press = me.apply({ type: "sendAgain", key, messageId }).then(
+        () => "went",
+        (error: Error) => error.message,
+      );
+      await vi.waitFor(() => expect(frames(me, "message.send")).toHaveLength(before + 1));
+      if (how === "arrived") await vi.waitFor(() => expect(agent.started).toHaveLength(2));
+      older = true;
+      lost = false;
+      me.sockets.at(-1)!.socket.terminate();
+      await until(me.client, (state) => state.connection.status !== "connected");
+      me.clock.advance(60_000);
+      expect(await press).toBe(how === "arrived" ? "went" : BACK.lost);
+      expect(me.client.state.connection.sendsSaidAgain).toBe(false);
+      if (how === "never arrived")
+        await expect(me.apply({ type: "sendAgain", key, messageId })).rejects.toThrow(
+          UPDATE_TO_TRY_AGAIN,
+        );
+      expect(frames(me, "message.send")).toHaveLength(before + 1);
+      expect(agent.started.slice(1).map(({ text }) => text)).toEqual(
+        how === "arrived" ? ["Two\n\nThree"] : [],
+      );
+    },
+  );
+
+  it("#6288: with quotes too, it isn't repeated to an engine that would send one message alone", () => {
+    const now = { ...initialState.connection, replyQuotes: true };
+    const payload = { said: true, quotes: [{ messageId: "m1" }] };
+    const command = { frame: { kind: "message.send", payload } } as Parameters<typeof canRepeat>[0];
+    expect(canRepeat(command, now)).toBe(false);
+    expect(canRepeat(command, { ...now, sendsSaidAgain: true })).toBe(true);
+  });
+
+  it("#6288: isn't offered again once its copy was sent again and taken away, and is once nothing sent it", async () => {
+    const HOLD: ScriptStep[] = [{ type: "ask", id: "q", kind: "question", prompt: "Which bed?" }];
+    const { me, key, messageId, run, later } = await into(FAIL, "failed", {}, HOLD);
+    await until(me.client, () => run(me).said);
+    // Behind a run that waits, a copy never starts, so it can be taken back.
+    await me.client.command("message.send", { taskId: key, text: "Wait" });
+    await until(me.client, () => me.client.record(key)?.turns[1]?.status === "running");
+    const { messageId: copy } = await me.apply({ type: "sendAgain", key, messageId });
+    const again = { taskId: key, text: "Two", again: copy, queue: true };
+    const next = (await me.client.command("message.send", again)).made[0]!;
+    expect(next).not.toBe(copy);
+    const takenBack = async (id: string) => {
+      await me.client.command("queued.take-back", { messageId: id });
+      await until(me.client, () => persons(me, key).every((each) => each.id !== id));
+    };
+    await takenBack(copy);
+    expect(run(me)).not.toHaveProperty("said");
+    expect(await later()).not.toHaveProperty("said");
+    // With that one taken back as well, nothing sent them.
+    await takenBack(next);
+    expect(run(me).said).toEqual({ messageId, count: 2 });
+    expect((await later()).said).toEqual({ messageId, count: 2 });
+  });
+
+  it("#6288: isn't offered again when an app named another message of that run", async () => {
+    const { me, key, second, run, later } = await into(FAIL, "failed");
+    await until(me.client, () => run(me).said);
+    await me.client.command("message.send", { taskId: key, text: "Three", again: second });
+    await answered(me, key);
+    expect(run(me)).not.toHaveProperty("said");
+    expect(await later()).not.toHaveProperty("said");
   });
 
   it("#6288: isn't offered of a run that ended well", async () => {

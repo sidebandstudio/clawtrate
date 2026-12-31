@@ -1775,6 +1775,7 @@ const PERSON: Record<string, Decider> = {
     // One said into a routine's or another bot's run goes with the rest said there, by the first.
     const into = given === undefined ? undefined : state.message(given);
     const others = into?.taskId === taskId ? saidIntoOthers(state, command, into) : undefined;
+    if (others && "refused" in others) return others;
     const named = others?.said[0]!.id ?? given;
     const copy = named === undefined ? undefined : state.sentAgain(named);
     if (copy !== undefined && state.message(copy)?.taskId === taskId)

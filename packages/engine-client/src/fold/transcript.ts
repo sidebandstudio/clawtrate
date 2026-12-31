@@ -1621,6 +1621,8 @@ function staticFoldOf(
   // What the ids the messages here were sent under begin with: of one that is another sent again,
   // what that one's are known by (`sendAgainPrefix`).
   const sentUnder = new Set<string>();
+  // And those the engine says were sent again, also where the one that did was sent again itself.
+  const againOf = new Set<string>();
   // The runs the person said more into, or answered a question of.
   const saidMore = new Set<string>();
 
@@ -1630,6 +1632,7 @@ function staticFoldOf(
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
     if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
+    if (message.again !== undefined) againOf.add(message.again);
     if (message.commandId) sentUnder.add(message.commandId.slice(0, SEND_AGAIN_PREFIX_CHARS));
     const passed = passedOver.get(message.id);
     const run = stepless.get(message.turnId ?? "") ?? stepless.get(message.id);
@@ -1746,10 +1749,11 @@ function staticFoldOf(
     if (attempts.at(-1) !== turn.id || !attempts.some((id) => saidMore.has(id))) return undefined;
     const ids = new Set(attempts);
     const mine = record.messages.filter(
-      ({ from, writerUnknown }) => !writerUnknown && (from === undefined || from.you === true),
+      ({ from, writerUnknown, senderUnknown }) =>
+        !writerUnknown && !senderUnknown && (from === undefined || from.you === true),
     );
     const first = firstSaidInto(ids, mine);
-    const went = (id: string) => sentUnder.has(sendAgainPrefix(id));
+    const went = (id: string) => againOf.has(id) || sentUnder.has(sendAgainPrefix(id));
     if (first === undefined || went(first.id)) return undefined;
     const all = saidInto(first, ids, mine, went);
     // One the bot may not have yet waits for a run of its own.

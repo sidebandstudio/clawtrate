@@ -808,12 +808,6 @@ function RunEndingCard({
   // Its row on the Mac says "Stopped" for a moment, in this line's place.
   const saysStopped = useStoppedWord(run.id);
   if (!ending || saysStopped) return null;
-  // Of a run a routine or another bot began, only what the person said into it goes again.
-  const own = connection?.sendsSaidAgain === true ? run.said : undefined;
-  const askedId = own?.messageId ?? run.anchorItemId;
-  // With a team, a message is sent again only by the one who sent it, in a chat of theirs, to a bot
-  // that takes theirs.
-  const elses = othersChat || isElses(transcript, askedId) || !takesChats(bot);
   // Whoever has the chat's message box, as the conversation decides it (`interactive`).
   const writes =
     connection !== undefined &&
@@ -821,6 +815,12 @@ function RunEndingCard({
     connection.onlyReads !== true &&
     !othersChat &&
     takesChats(bot);
+  // Of a run a routine or another bot began, only what the person said into it goes again.
+  const own = writes && connection?.sendsSaidAgain === true ? run.said : undefined;
+  const askedId = own?.messageId ?? run.anchorItemId;
+  // With a team, a message is sent again only by the one who sent it, in a chat of theirs, to a bot
+  // that takes theirs.
+  const elses = othersChat || isElses(transcript, askedId) || !takesChats(bot);
   // Only the person's own message goes again: never another bot's, nor its bot's own brief.
   const asked = transcript.items[rowAt(transcript.items, run.anchorItemId)];
   // A service question belongs to its original thread. Resending here would start a separate run.

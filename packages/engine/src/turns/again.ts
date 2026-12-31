@@ -66,13 +66,13 @@ export function saidIntoRun(
 /**
  * What whoever sends `command` said into the failed or stopped run that `message` went into, where a
  * routine or another bot began that run, and the message that did, which doesn't go. Undefined for
- * any other run and for someone else's message.
+ * any other run. A message that isn't known to be theirs is refused, whatever the app offered.
  */
 export function saidIntoOthers(
   state: StateView,
   { from }: Pick<Command, "from">,
   message: Message,
-): { said: Message[]; began: string } | undefined {
+): { said: Message[]; began: string } | { refused: string } | undefined {
   const into = message.turnId === null ? undefined : state.turn(message.turnId);
   const began = into && state.message(into.messageId);
   if (began?.commandId !== null || began.via !== undefined) return undefined;
@@ -80,12 +80,13 @@ export function saidIntoOthers(
   const status = turns.at(-1)?.status;
   if (status !== "failed" && status !== "stopped") return undefined;
   const theirs = sentBy(state, from && personOf(state, from));
+  if (!theirs(message)) return { refused: "Only your own message is tried again." };
   const ids = new Set(turns.map(({ id }) => id));
   const messages = state
     .messages(message.taskId)
     .filter((each) => each.turnId !== null && ids.has(each.turnId) && theirs(each));
   const first = firstSaidInto(ids, messages);
-  if (first === undefined || !theirs(message)) return undefined;
+  if (first === undefined) return undefined;
   const went = (id: string) => state.sentAgain(id) !== undefined;
   return { said: saidInto(first, ids, messages, went), began: began.id };
 }

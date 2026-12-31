@@ -542,6 +542,8 @@ export const PROJECT: Record<string, Projector> = {
       ...callOf(payload.call),
       ...handedToOf(payload.handedTo),
       ...(payload.from != null && { from: payload.from as NonNullable<Message["from"]> }),
+      ...(payload.senderUnknown === true && { senderUnknown: true as const }),
+      ...(typeof payload.again === "string" && { again: payload.again }),
       ...(payload.via != null && { via: payload.via as NonNullable<Message["via"]> }),
       ...(payload.cantChange === true && { cantChange: true as const }),
       ...(payload.directInstruction === true && { directInstruction: true as const }),
@@ -1065,7 +1067,15 @@ export const PROJECT: Record<string, Projector> = {
             const { answeredAt: _, answeredBy: __, ...open } = request;
             return { ...open, status: "open", answer: null };
           });
-    return { ...withoutMessage(reopened, messageId), turns };
+    const left = withoutMessage(reopened, messageId);
+    // The one that sent it again now sends what it did, as the engine keeps it (`passAgain`).
+    const again = record.messages.find((message) => message.id === messageId)?.again;
+    const messages = change(
+      left.messages,
+      (message) => again !== undefined && message.again === messageId,
+      (message) => ({ ...message, again: again! }),
+    );
+    return { ...left, messages, turns };
   },
   "message.steered"(record, event) {
     const { payload } = event;
