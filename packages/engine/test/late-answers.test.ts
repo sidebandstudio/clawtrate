@@ -8,10 +8,16 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { MAX_TASKS_PER_TURN } from "../src/tools/tool.ts";
-import { fitHandoff, HANDED_INTRO, HANDOFF_MESSAGE_CHARS } from "../src/turns/handoff.ts";
+import {
+  fitHandoff,
+  fitLateReplies,
+  HANDED_INTRO,
+  HANDOFF_MESSAGE_CHARS,
+} from "../src/turns/handoff.ts";
 import { asksForWords, carriedFrom, ownersTurn, wordsMayManage } from "../src/turns/speaker.ts";
 import { MAX_REPLY_CHARS } from "../src/tools/message-bot.ts";
 import type * as Schema from "../src/schema.ts";
+import type { Message } from "../src/wire/frames.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -485,6 +491,42 @@ it("#8946: a run is told of the kinds among the answers it is given, not of thos
   );
   expect(await all()).not.toContain(HANDED_INTRO);
   expect(await all()).toContain(HANDED_INTRO);
+});
+
+it("#9022: a run is told of exactly the answers it is given, also where fewer words first would leave room for one more", () => {
+  const record = testRecord();
+  onTestFinished(() => record.close());
+  /** Five of the longest, a sixth of `length`, and one the person handed to another bot. */
+  const give = (length: number) => {
+    const replies = [...Array<number>(5).fill(HANDOFF_MESSAGE_CHARS), length, 10].map(
+      (size, index) => ({
+        ...{ id: `${index + 1}`, role: "person", fromBot: "june", fromTask: "away", file: null },
+        ...{ text: `Answer ${index + 1}: `.padEnd(size, "x"), createdAt: index },
+        ...(index === 6 && { handedTo: { botId: "june", taskId: "away", name: "June" } }),
+      }),
+    ) as unknown as Message[];
+    const { text, kept } = fitLateReplies(record, {
+      ...{ replies, timeZone: "UTC", readRepliesFrom: undefined },
+    })!;
+    const answers = [...text.matchAll(/^Answer (\d+):/gmu)].map(([, n]) => Number(n));
+    return {
+      answers,
+      kept,
+      handed: text.includes(HANDED_INTRO),
+      wait: /^\d+ more/mu.exec(text)?.[0],
+    };
+  };
+  // The longest sixth answer that is given: one character more, and it waits.
+  let [fits, waits] = [10, HANDOFF_MESSAGE_CHARS];
+  while (waits - fits > 1) {
+    const middle = Math.floor((fits + waits) / 2);
+    if (give(middle).kept > 5) fits = middle;
+    else waits = middle;
+  }
+  expect(give(fits)).toEqual({ answers: upTo(6), kept: 6, handed: false, wait: "1 more" });
+  expect(give(waits)).toEqual({ answers: upTo(5), kept: 5, handed: false, wait: "2 more" });
+  // Where all of them fit, it is told of each kind.
+  expect(give(10)).toEqual({ answers: upTo(7), kept: 7, handed: true, wait: undefined });
 });
 
 it("#8946: an answer longer than a run is given of one is given cut, and counts as given", async () => {
