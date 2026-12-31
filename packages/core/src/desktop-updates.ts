@@ -197,6 +197,11 @@ export interface DesktopUpdateSnapshot {
   pendingTrack: UpdateTrack | null;
   /** Most recent complete feed read accepted by this host. */
   lastCheck: { track: UpdateTrack; readAt: string } | null;
+  /**
+   * Set once checks failed for a full day, until one works. `since`: the last that worked, null
+   * where none ever did. `offline`: the computer surely had no network at the last one.
+   */
+  checksFailing?: { since: string | null; offline?: true };
   /** Most recent local settings or storage problem, separate from the release result. */
   preferenceIssue:
     | "attempt-not-read"

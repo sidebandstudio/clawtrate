@@ -51,6 +51,7 @@ import {
 } from "./update-restart.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
+import { listDay } from "./format.ts";
 import { shortcutKeys } from "./shortcut-keys.ts";
 import logoUrl from "./assets/logo-mark.png";
 import "./styles/updates.css";
@@ -100,6 +101,12 @@ const BROWSER_MAY: readonly string[] = [
   "proxy-unreachable",
   "proxy-unsupported",
 ];
+/** The line once checks failed for a full day; null before. */
+function notSince({ checksFailing }: DesktopUpdateSnapshot) {
+  if (!checksFailing) return null;
+  const { since } = checksFailing;
+  return `Clawtrate hasn't been able to check for updates ${since ? `since ${listDay(Date.parse(since))}` : "yet"}.`;
+}
 function capabilityLine(s: DesktopUpdateSnapshot) {
   const { state } = s;
   return state.kind === "failed" && Object.hasOwn(capabilities, state.reason)
@@ -131,7 +138,10 @@ export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.p
     case "handoff-failed":
       return true;
     case "failed":
-      return s.state.stage !== "preferences";
+      // Somebody without internet knows it, and it isn't about updates.
+      return (
+        !(s.state.stage === "check" && s.checksFailing?.offline) && s.state.stage !== "preferences"
+      );
     default:
       return false;
   }
@@ -179,7 +189,12 @@ function windowsInstaller(s: DesktopUpdateSnapshot, pending: UpdateTrack | null,
     return "everyone";
   // Another download may well end the same way, so there is a way on without it.
   if (windows && !pending && updateTryFailed(s.state)) return "failed";
-  if (windows && !pending && s.state.kind === "failed" && BROWSER_MAY.includes(s.state.reason))
+  if (
+    windows &&
+    !pending &&
+    s.state.kind === "failed" &&
+    (BROWSER_MAY.includes(s.state.reason) || (s.state.stage === "check" && s.checksFailing))
+  )
     return "failed";
   if (!pending && s.state.kind === "offered" && registrationFailed(s)) return "retry";
   return failedBefore(s, pending) ? "failed" : null;
@@ -330,7 +345,7 @@ function updateRow(
           action: "Check for updates",
         };
       return {
-        line: `Couldn't check for updates.${proxyLine(state.reason, device, installer)}`,
+        line: `${notSince(s) ?? "Couldn't check for updates."}${proxyLine(state.reason, device, installer)}`,
         action: "Try again",
         checkFailed: true,
       };

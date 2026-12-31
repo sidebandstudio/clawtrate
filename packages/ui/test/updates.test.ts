@@ -9,7 +9,7 @@ import {
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { filledUpdate, shownUpdateAction, Updates, showUpdateFooter } from "../src/Updates.tsx";
 import { UpdateButton } from "../src/TitleBar.tsx";
@@ -292,6 +292,67 @@ it("#8656: a connection that couldn't be verified sends nobody to fetch an insta
   const { html } = render(offer, { lastFailure }, null, null, "Windows");
   expect(html).toContain(`Clawtrate 1.1.0 wasn't installed. Couldn't download the update.${why}`);
   expect(html).not.toMatch(NO_WAY_BY_HAND);
+});
+it("#8656: after a day of failed checks the line says since when, with the year in another one", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    const state = { kind: "failed", stage: "check", reason: "unreachable" } as const;
+    const line = (since: Date | null) =>
+      render(state, {
+        checksFailing: { since: since && since.toISOString() },
+        lastCheck: { track: "stable", readAt: new Date(2026, 11, 30, 12).toISOString() },
+      }).html;
+    const says = (when: string) => `Clawtrate hasn't been able to check for updates ${when}.<`;
+    vi.setSystemTime(new Date(2026, 11, 31, 23, 59));
+    expect(line(new Date(2026, 11, 29, 12))).toContain(says("since Dec 29"));
+    // A minute later it is January 1.
+    vi.setSystemTime(new Date(2027, 0, 1, 0, 0));
+    expect(line(new Date(2026, 11, 29, 12))).toContain(says("since Dec 29, 2026"));
+    expect(line(new Date(2026, 11, 31, 23, 59))).toContain(says("since Dec 31, 2026"));
+    vi.setSystemTime(new Date(2027, 0, 3, 12));
+    expect(line(new Date(2027, 0, 1, 0, 0))).toContain(says("since Jan 1"));
+    expect(line(null)).toContain(says("yet"));
+    for (const html of [line(null), line(new Date(2027, 0, 1))]) {
+      expect(html).not.toContain("Couldn't check for updates");
+      expect(html).not.toContain("Up to date");
+    }
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("#8656: after a day of failed checks Windows has the installer for every reason but one", () => {
+  const checksFailing = { since: null } as const;
+  const line = "Clawtrate hasn't been able to check for updates yet.";
+  for (const reason of [
+    "unreachable",
+    "timed-out",
+    "http-status",
+    "malformed-feed",
+    "feed-signature-refused",
+    "proxy-refused",
+  ] as const) {
+    const state = { kind: "failed", stage: "check", reason } as const;
+    const windows = render(state, { checksFailing }, null, null, "Windows");
+    expect(windows.html).toContain(line);
+    expect(windows.html).toContain("Install the update yourself");
+    expect(windows.html).toContain('href="https://clawtrate.dev/download/windows/"');
+    expect(windows.actions).toEqual(["Try again"]);
+    const mac = render(state, { checksFailing }, null, null, "Mac");
+    expect(mac.html).toContain(line);
+    expect(mac.html).not.toMatch(NO_WAY_BY_HAND);
+    expect(mac.actions).toEqual(["Try again"]);
+  }
+  const signIn = { kind: "failed", stage: "check", reason: "proxy-sign-in" } as const;
+  expect(render(signIn, { checksFailing }, null, null, "Windows").html).toContain(
+    `${line} The proxy on this PC asks for a sign-in, which Clawtrate can't do.${BY_BROWSER}<`,
+  );
+  const refused = { kind: "failed", stage: "check", reason: "certificate-refused" } as const;
+  const { html } = render(refused, { checksFailing }, null, null, "Windows");
+  expect(html).toContain(`${line} The connection to the update source couldn't be verified.<`);
+  expect(html).not.toMatch(NO_WAY_BY_HAND);
+  // A download that failed keeps its own words.
+  const download = { kind: "failed", stage: "download", reason: "write-failed" } as const;
+  expect(render(download, { checksFailing }).html).not.toContain(line);
 });
 it("F-231: names the running and selected tracks and shows choices only with two sources", () => {
   const one = render({ kind: "not-checked" }, { tracks: snapshot.tracks.slice(0, 1) });

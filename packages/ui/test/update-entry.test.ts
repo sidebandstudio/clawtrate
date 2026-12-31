@@ -23,6 +23,24 @@ const at = (state: DesktopUpdateState, extra: Partial<DesktopUpdateSnapshot> = {
   updateEntry({ ...base, ...extra, state });
 const offer = { version: "1.1.0", offerId: "A" };
 
+it("#8656: Couldn't check shows after a day of failed checks, but not without any network", () => {
+  const state = { kind: "failed", stage: "check", reason: "unreachable" } as const;
+  expect(at(state, { checksFailing: { since: null } })).toMatchObject({
+    text: "Couldn't check",
+    press: "updates",
+    tone: "plain",
+  });
+  const offline = { since: null, offline: true } as const;
+  expect(at(state, { checksFailing: offline })).toBeNull();
+  // Any other state keeps its button.
+  expect(
+    at({ kind: "offered", releaseDate: "2026-11-01", ...offer }, { checksFailing: offline }),
+  ).toMatchObject({ text: "Update available" });
+  expect(
+    at({ kind: "failed", stage: "download", reason: "unreachable" }, { checksFailing: offline }),
+  ).toMatchObject({ text: "Download failed" });
+});
+
 describe("F-524: the update button", () => {
   it("says each state in words; an offer and a ready update open the panel", () => {
     const rows = [
