@@ -4,7 +4,8 @@ import type { Link, Nodes, PhrasingContent, Root, Text } from "mdast";
 
 /**
  * Where such an address ends: at CJK punctuation, a full-width form or a closing curly quote. Only
- * the start of a run of marks is tried, so a long run stays quick.
+ * the start of a run of marks is tried, so a long run stays quick. It also ends a host at `。`, which
+ * a browser reads as a dot there: an address followed by a new sentence is far more common.
  */
 const END =
   /(?<![?!.,:;*_~'"])[?!.,:;*_~'"]*[\u2018-\u201f\u3000-\u3003\u3008-\u3011\u3014-\u301b\uff01-\uff0f\uff1a-\uff20\uff3b-\uff40\uff5b-\uff65]/;

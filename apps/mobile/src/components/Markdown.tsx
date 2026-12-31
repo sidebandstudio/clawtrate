@@ -47,6 +47,7 @@ import {
   LINK_WORDS,
   parseMarkdown,
   questionInlines,
+  shownBeside,
   spokenText,
   type Block,
   type Inline,
@@ -195,9 +196,8 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
   const size = useContext(InlineSize);
   if (preview) {
     // Markdown can join or decode characters before drawing them.
-    const text = inlineText(nodes);
-    const safe = redact(text);
-    if (safe !== text) return <>{safe}</>;
+    const safe = redact(inlineText(nodes, redact));
+    if (safe !== inlineText(nodes)) return <>{safe}</>;
   }
   return (
     <>
@@ -217,7 +217,7 @@ function Inlines({ nodes }: { nodes: Inline[] }) {
           case "thread":
             return <Fragment key={index}>{redact(node.title)}</Fragment>;
           case "beside":
-            return <Fragment key={index}>{redact(node.text)}</Fragment>;
+            return <Fragment key={index}>{shownBeside(node.text, redact)}</Fragment>;
           case "file":
             return preview ? (
               <Inlines key={index} nodes={node.children} />

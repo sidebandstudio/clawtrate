@@ -15,6 +15,7 @@ import {
   openableUrl,
   parseMarkdown,
   sentThreadLinks,
+  shownSource,
   spokenText,
   type Block,
   type Inline,
@@ -624,7 +625,7 @@ describe("the bot's markdown on iOS", () => {
         ["Step", "Do"],
         ["1", "Stop it.\nStart it.\nLook."],
       ],
-      "Press Cmd+K, 103 and H2O.\nThen a List<T> or </b>.",
+      "Press Cmd+K, 10^3 and H2O.\nThen a List<T> or </b>.",
     ]);
     expect(parseMarkdown("<b>bold</b> <i>slant</i> <s>gone</s>")).toEqual([
       {
@@ -640,7 +641,7 @@ describe("the bot's markdown on iOS", () => {
     ]);
     // Tags on lines of their own are code, as on the Mac, and nothing is ever HTML.
     expect(parseMarkdown("<details>\n<summary>More</summary>\n\nInside")).toEqual([
-      { t: "code", text: "<details>\n<summary>More</summary>", tags: true },
+      { t: "code", text: "<details>\n<summary>More</summary>", uncounted: true },
       { t: "p", children: [{ t: "text", text: "Inside" }] },
     ]);
   });
@@ -688,6 +689,66 @@ describe("the bot's markdown on iOS", () => {
     const heading = createStreamingMarkdown()("Plan\n---\n\nFirst");
     expect(heading.map((block) => block.t)).toEqual(["h", "p"]);
     expect(parseMarkdown("Plan\n---")[0]!.t).toBe("h");
+  });
+
+  it("#8941: a key in a file link's or an address's escapes is hidden wherever its words go", () => {
+    const redact = (text: string) => text.replaceAll("key-1234", "[hidden]");
+    for (const [markdown, words] of [
+      ["[file](/srv/ada/key%2D1234.txt)", "file (/srv/ada/[hidden].txt)"],
+      // Shown with its escapes, which anyone can read.
+      ["[Ada](mailto:key%2D1234@example.com)", "Ada ([hidden]@example.com)"],
+      ["![key&#45;1234](https://a.example/x.png)", "[hidden]"],
+    ]) {
+      const [block] = parseMarkdown(markdown!);
+      if (block?.t !== "p") throw new Error("not a paragraph");
+      expect(inlineText(block.children, redact)).toBe(words);
+      expect(spokenText([...block.children, ...links("[a](https://a.example)")], redact)).toBe(
+        `${words}a (a.example)`,
+      );
+    }
+    expect(shownSource("[file](/srv/ada/key%2D1234.txt)", redact)).toBe("file");
+  });
+
+  it("#8942: a footnote that begins with a list has its number on a line of its own", () => {
+    expect(parseMarkdown("See [^1].\n\n[^1]: - First source\n    - Second source")).toMatchObject([
+      { t: "p" },
+      { t: "p", children: [{ t: "beside", text: "[1]" }] },
+      { t: "list", items: [[{ t: "p" }], [{ t: "p" }]] },
+    ]);
+  });
+
+  it("#8947: an exponent keeps its value in one line, and what ends a word stays part of it", () => {
+    const line = (markdown: string) => read(parseMarkdown(markdown))[0];
+    for (const [markdown, words] of [
+      ["10<sup>3</sup> m<sup>2</sup>", "10^3 m^2"],
+      ["10<sup>-3</sup>, x<sup>n+1</sup>", "10^-3, x^(n+1)"],
+      ["the 4<sup>th</sup>, Acme<sup>®</sup>", "the 4th, Acme®"],
+      ["H<sub>2</sub>O", "H2O"],
+    ])
+      expect(line(markdown!), markdown).toBe(words);
+    expect(spoken("10<sup>3</sup> [a](https://a.example)")).toBe("10^3 a (a.example)");
+  });
+
+  it("#8947: a page written as the whole reply keeps every line of the code in it as it comes in", () => {
+    const parse = createStreamingMarkdown();
+    const page = "<html>\n\n```\na\nb\nc\n```\n\n";
+    parse(page);
+    expect(read(parse(`${page}</html>`))).toEqual([{ code: `${page}</html>` }]);
+  });
+
+  it("#8948: a long run of spaces or of question marks is read quickly", () => {
+    // Seconds each where the time grows with the square of the run.
+    for (const reply of [
+      `**a${" ".repeat(100_000)}b**`,
+      `[f${"?".repeat(100_000)} x](/srv/ada/a.txt)`,
+      `a\n${"-".repeat(100_000)} x`,
+      `a${":".repeat(100_000)}b\nc: d`,
+    ]) {
+      const parse = createStreamingMarkdown();
+      const from = performance.now();
+      parse(reply);
+      expect(performance.now() - from, reply.slice(0, 5)).toBeLessThan(1_000);
+    }
   });
 
   it("gives each table column one width in every row, from its longest cell, within the bounds", () => {

@@ -10,6 +10,7 @@ import {
   itemMarker,
   LINK_JOINER,
   parseMarkdown,
+  shownBeside,
   spokenText,
   type Block,
   type Inline,
@@ -161,6 +162,7 @@ function skipInlines(nodes: Inline[], words: string, cursor: { at: number }) {
 }
 
 function skipBlock(block: Block, words: string, cursor: { at: number }) {
+  if (block.uncounted) return;
   switch (block.t) {
     case "p":
     case "h":
@@ -173,7 +175,7 @@ function skipBlock(block: Block, words: string, cursor: { at: number }) {
       for (const child of block.children) skipBlock(child, words, cursor);
       break;
     case "code":
-      alignToWords(block.text, words, cursor, block.tags);
+      alignToWords(block.text, words, cursor);
       break;
     case "table":
       for (const row of [block.header, ...block.rows]) {
@@ -239,6 +241,7 @@ export function buildSelectableDoc(
   let spokenParts: string[] = [];
   let hasSpokenAdditions = false;
   let lastParagraphIndex = -1;
+  let uncounted = false;
 
   const flushSelectable = () => {
     if (currentRuns.length === 0) {
@@ -277,7 +280,7 @@ export function buildSelectableDoc(
     decorative = false,
   ) => {
     if (text.length === 0) return;
-    const offsets = alignToWords(text, words, cursor, decorative);
+    const offsets = alignToWords(text, words, cursor, decorative || uncounted);
     currentRuns.push({
       text,
       style: fmt.style,
@@ -339,7 +342,7 @@ export function buildSelectableDoc(
           break;
         case "break":
           pushRun("\n", { style: "body", color: fmt.color }, para, true);
-          if (words[cursor.at] === "\n") cursor.at += 1;
+          if (!uncounted && words[cursor.at] === "\n") cursor.at += 1;
           break;
         case "thread":
           pushRun(
@@ -350,8 +353,14 @@ export function buildSelectableDoc(
           break;
         case "beside":
           pushRun(
-            options.redact(node.text),
-            { style: styleOf(fmt), color: fmt.color, strikethrough: fmt.del },
+            shownBeside(node.text, options.redact),
+            {
+              style: styleOf(fmt),
+              color: fmt.color,
+              strikethrough: fmt.del,
+              underline: fmt.underline,
+              linkIndex: fmt.linkIndex,
+            },
             para,
             true,
           );
@@ -416,6 +425,8 @@ export function buildSelectableDoc(
     prefix: string | null,
     spacing: number,
   ) => {
+    const outer = uncounted;
+    uncounted ||= block.uncounted === true;
     switch (block.t) {
       case "p":
       case "h": {
@@ -434,7 +445,7 @@ export function buildSelectableDoc(
           hasSpokenAdditions = true;
           spokenParts.push(prefix ? `${prefix}${spoken}` : spoken);
         } else {
-          const fallback = inlineText(block.children);
+          const fallback = inlineText(block.children, options.redact);
           spokenParts.push(prefix ? `${prefix}${fallback}` : fallback);
         }
         emitInlines(
@@ -482,6 +493,7 @@ export function buildSelectableDoc(
       default:
         break;
     }
+    uncounted = outer;
   };
 
   for (const block of blocks) {
@@ -490,7 +502,7 @@ export function buildSelectableDoc(
       emitBlock(block, 0, false, null, S["space-2"]);
     } else if (block.t === "code") {
       flushSelectable();
-      const offsets = alignToWords(block.text, words, cursor, block.tags);
+      const offsets = alignToWords(block.text, words, cursor, block.uncounted);
       segments.push({ kind: "code", text: block.text, wordOffsets: offsets });
     } else {
       flushSelectable();

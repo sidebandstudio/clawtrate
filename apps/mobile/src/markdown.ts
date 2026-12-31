@@ -51,13 +51,14 @@ export type Inline =
       children: Inline[];
     }
   /**
-   * Where a link that opens nothing goes, a footnote's number, or a tag shown as text: shown, but
-   * not counted among the words a quote takes.
+   * Where a link that opens nothing goes, a footnote's number, a picture's description, an
+   * exponent's "^", or a tag shown as text: shown (`shownBeside`), but not counted among the words a
+   * quote takes.
    */
   | { t: "beside"; text: string }
   | { t: "break" };
 
-export type Block =
+export type Block = (
   | { t: "p"; children: Inline[] }
   | { t: "h"; depth: number; children: Inline[] }
   /** `boxes`: whether each item of a task list is done, or null for one with no box. */
@@ -68,11 +69,14 @@ export type Block =
       items: Block[][];
       boxes: (boolean | null)[];
     }
-  /** `tags`: raw HTML the bot wrote outside a fence, which a quote's place doesn't count. */
-  | { t: "code"; text: string; tags?: true }
+  | { t: "code"; text: string }
   | { t: "quote"; children: Block[] }
   | { t: "rule" }
-  | { t: "table"; header: Inline[][]; rows: Inline[][][] };
+  | { t: "table"; header: Inline[][]; rows: Inline[][][] }
+) & {
+  /** A footnote, or raw HTML the bot wrote outside a fence: a quote's place doesn't count it. */
+  uncounted?: true;
+};
 
 /**
  * A link's address when it may open: http or https, it parses with a host, and it carries no
@@ -222,18 +226,24 @@ export function linkPlace(url: URL): LinkPlace | null {
   return host === "local" || host.endsWith(".local") || !host.includes(".") ? "network" : null;
 }
 
-/** The plain text of inlines. */
-export function inlineText(nodes: Inline[]): string {
+/** The plain text of inlines. `redact`: with what the app adds as the screen shows it. */
+export function inlineText(nodes: Inline[], redact?: (text: string) => string): string {
   return nodes
-    .map((node) =>
-      node.t === "text" || node.t === "code" || node.t === "beside"
-        ? node.text
-        : node.t === "thread"
-          ? node.title
-          : node.t === "break"
-            ? " "
-            : inlineText(node.children),
-    )
+    .map((node) => {
+      switch (node.t) {
+        case "text":
+        case "code":
+          return node.text;
+        case "beside":
+          return redact ? shownBeside(node.text, redact) : node.text;
+        case "thread":
+          return redact ? redact(node.title) : node.title;
+        case "break":
+          return " ";
+        default:
+          return inlineText(node.children, redact);
+      }
+    })
     .join("");
 }
 
@@ -273,6 +283,7 @@ function withoutDirectionControls(nodes: Inline[]): Inline[] {
     switch (node.t) {
       case "text":
       case "code":
+      case "beside":
         return { ...node, text: node.text.replace(DIRECTION_CONTROLS, "") };
       case "strong":
       case "em":
@@ -333,9 +344,10 @@ function flowing(nodes: Inline[], lines = false): Inline[] {
       if ("children" in node) return { ...node, children: walk(node.children) };
       const after = broken;
       broken = node.t === "break";
-      if (node.t !== "text") return node;
-      let text = after ? node.text.replace(/^[ \t]*(?:\r\n|\r|\n)/, "") : node.text;
-      if (!lines) text = text.replace(/[ \t]*(?:\r\n|\r|\n)[ \t]*/g, " ");
+      if (node.t !== "text" && node.t !== "beside") return node;
+      // The parser has taken the spaces around a line break already.
+      let text = after ? node.text.replace(/^(?:\r\n|\r|\n)/, "") : node.text;
+      if (!lines) text = text.replace(/\r\n|\r|\n/g, " ");
       return { ...node, text };
     });
   return walk(nodes);
@@ -369,6 +381,21 @@ const marked = (node: PhrasingContent) =>
   (node.position?.start.offset ?? Infinity) < marking.end &&
   (node.position?.end.offset ?? -Infinity) > marking.start;
 
+/**
+ * Raised words in a line that can't raise them: 10³ is "10^3", never "103". Words of two letters or
+ * more, as in 4th, and a sign such as ® only end the word before them.
+ */
+function raised(children: Inline[]): Inline[] {
+  const words = inlineText(children);
+  if (!words || /^(?:\p{L}{2,}|\p{So})$/u.test(words)) return children;
+  const sum = /.[-+−*/^ ]./u.test(words);
+  return [
+    { t: "beside", text: sum ? "^(" : "^" },
+    ...children,
+    ...(sum ? [{ t: "beside" as const, text: ")" }] : []),
+  ];
+}
+
 function inlines(nodes: PhrasingContent[], source: string): Inline[] {
   return nodes.flatMap((node): Inline[] => {
     switch (node.type) {
@@ -384,6 +411,7 @@ function inlines(nodes: PhrasingContent[], source: string): Inline[] {
         const name = tag?.hName ?? "em";
         if (name === "em" || name === "i") return [{ t: "em", children }];
         if (name === "strong" || name === "b") return [{ t: "strong", children }];
+        if (name === "sup") return raised(children);
         return name === "s" || name === "del" ? [{ t: "del", children }] : children;
       }
       case "delete":
@@ -426,7 +454,7 @@ function inlines(nodes: PhrasingContent[], source: string): Inline[] {
         ];
       }
       case "image":
-        return node.alt ? [{ t: "text", text: node.alt }] : [];
+        return node.alt ? [{ t: "beside", text: node.alt }] : [];
       case "footnoteReference":
         return [{ t: "beside", text: `[${node.label ?? node.identifier}]` }];
       default:
@@ -469,7 +497,7 @@ function blocks(nodes: RootContent[], source: string, top = false): Block[] {
           {
             t: "code",
             text: node.value,
-            ...(node.data && "hProperties" in node.data && { tags: true as const }),
+            ...(node.data && "hProperties" in node.data && { uncounted: true as const }),
           },
         ];
       case "blockquote":
@@ -487,9 +515,11 @@ function blocks(nodes: RootContent[], source: string, top = false): Block[] {
         return [{ t: "p", children: [{ t: "beside", text: node.value }] }];
       case "footnoteDefinition": {
         const note = blocks(node.children, source);
-        if (note[0]?.t === "p")
-          note[0].children.unshift({ t: "beside", text: `[${node.label ?? node.identifier}] ` });
-        return note;
+        const number = `[${node.label ?? node.identifier}]`;
+        if (note[0]?.t === "p") note[0].children.unshift({ t: "beside", text: `${number} ` });
+        else if (note.length > 0)
+          note.unshift({ t: "p", children: [{ t: "beside", text: number }] });
+        return note.map((block) => ({ ...block, uncounted: true }));
       }
       default: {
         const text = textOf(node);
@@ -542,9 +572,10 @@ function noHeadingYet(tree: Root, source: string) {
   }
 }
 
-function replyBlocks(tree: Root, source: string): Block[] {
+/** `whole`: the reply, where `source` leaves out lines of code it had before. */
+function replyBlocks(tree: Root, source: string, whole = source): Block[] {
   endBareAddresses(tree);
-  readReplyTags(tree, source);
+  readReplyTags(tree, whole);
   resolveReferences(tree, source);
   return blocks(tree.children, source, true);
 }
@@ -669,7 +700,7 @@ export function createStreamingMarkdown() {
     visit(tree);
     if (from || previous) last = { text, source: short + source.slice(from), code };
     noHeadingYet(tree, source);
-    return replyBlocks(tree, source);
+    return replyBlocks(tree, source, text);
   };
 }
 
@@ -780,7 +811,7 @@ export function spokenText(nodes: Inline[], redact: (text: string) => string): s
           case "thread":
             return redact(node.title);
           case "beside":
-            return redact(node.text);
+            return shownBeside(node.text, redact);
           case "link": {
             const beside = carriesCredential(node.url, redact) ? null : besideLink(node);
             if (beside === null) return read(node.children);
@@ -819,6 +850,20 @@ function decodeRuns(text: string, decode: (escaped: string) => string): string {
 export function carriesCredential(url: string, redact: (text: string) => string): boolean {
   const forms = [url, decodeRuns(url, decodeURI), decodeRuns(url, decodeURIComponent)];
   return forms.some((form) => redact(form) !== form || form.includes(REDACTED));
+}
+
+/**
+ * Words the app adds (`beside`) as they may show and be read: each credential in them is scrubbed,
+ * also where only decoding the address gives it.
+ */
+export function shownBeside(text: string, redact: (text: string) => string): string {
+  let shown = redact(text);
+  for (const decode of [decodeURI, decodeURIComponent]) {
+    const form = decodeRuns(shown, decode);
+    const safe = redact(form);
+    if (safe !== form) shown = safe;
+  }
+  return shown;
 }
 
 /**

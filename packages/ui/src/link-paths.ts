@@ -5,7 +5,8 @@ export const FILE_LINK = "clawtrate://file/";
 const PATH = /^(?:file:|sandbox:|[a-z]:[/\\]|(?:~|\.\.?)?[/\\])/i;
 const FILE_WITH_LINE = /^[^/?#:]+?\.[a-z0-9]{1,16}:\d+(?:-\d+)?(?:[?#].*)?$/i;
 const LINE_ANCHOR = /^#L(\d+)(?:-L?(\d+))?$/i;
-const TRAILING_QUERY_FRAGMENT = /(?:\?[^\s#]*)?(?:#([^\s]*))?$/;
+/** Read from the last space on: from each "?" in turn, a long run of them takes seconds. */
+const TRAILING_QUERY_FRAGMENT = /^((?:[^]*\s)?[^\s?#]*)(?:\?[^\s#]*)?(?:#(\S*))?$/;
 
 const lineOf = (fragment: string): string => {
   const match = LINE_ANCHOR.exec(fragment);
@@ -53,7 +54,7 @@ export function labelHasPath(label: string, path: string): boolean {
   if (!path) return true;
   const clean = stripFileScheme(label.trim()).replace(
     TRAILING_QUERY_FRAGMENT,
-    (_, fragment?: string) => (fragment ? lineOf(`#${fragment}`) : ""),
+    (_, words: string, fragment?: string) => words + (fragment ? lineOf(`#${fragment}`) : ""),
   );
   if (!clean) return false;
   const candidates = path.startsWith("./") ? [path, path.slice(2)] : [path];
