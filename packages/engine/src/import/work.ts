@@ -35,6 +35,7 @@ import {
   writeBotFile,
   type OwnFolder,
 } from "../bots/index.ts";
+import { checkFolder } from "../bots/own-folder.ts";
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
@@ -552,13 +553,15 @@ export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: 
     }),
   );
   for (const { botId, hash } of imports) {
+    const { refused, own } = checkFolder(record, botsRoot, botId);
+    if (refused !== undefined) continue;
     let copied: string;
     try {
-      const here = readBotFileBytes(botsRoot, botId, name);
+      const here = readBotFileBytes(botsRoot, botId, name, own);
       if (!here.bytes) continue;
       const kept = withoutGatewayGuides(name, here.bytes);
       if (kept === here.bytes) continue;
-      copied = writeBotFile(botsRoot, botId, name, kept, here.hash);
+      copied = writeBotFile(botsRoot, botId, name, kept, here.hash, undefined, own);
       record.keepLastLook(botId, null);
       if (hashText(here.bytes) !== hash) continue;
     } catch (error) {

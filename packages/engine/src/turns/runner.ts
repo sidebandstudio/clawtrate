@@ -190,6 +190,7 @@ import {
   WORK_OFF,
 } from "../chat/work.ts";
 import type { Live } from "./live.ts";
+import { LIMIT_SAID_FROM_MS, type LimitNear } from "./limit-near.ts";
 import type { LoadingTasks } from "./loading.ts";
 import {
   cutOffLine,
@@ -530,9 +531,13 @@ export interface TurnRunnerOptions {
     /** As a turn resolves it, with nothing recorded; without it the resolver itself. */
     preview?(botId: string, taskId: string): BotSetup | undefined;
   };
+  /** On Windows, what a turn waits out first: this engine's `openingWait`. */
+  folderWait?: Promise<void> | undefined;
   live: Live;
   /** Told which tasks' turns wait for their program to load the person's tools. */
   loading?: LoadingTasks;
+  /** Told which tasks' runs the time limit stops soon, and in how many minutes. */
+  near?: LimitNear;
   clock: TurnClock;
   /** The environment an agent's program runs with. */
   env?: Readonly<Record<string, string>>;
@@ -1577,6 +1582,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     limitReads,
     hasOnlyFree = () => false,
     loading,
+    near,
   } = options;
   const elapsed = () => clock.elapsed?.() ?? clock.now();
   const sessions = new Map<string, Held>();
@@ -2267,6 +2273,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (active.get(turn.taskId) === turn) {
       active.delete(turn.taskId);
       loading?.set(turn.taskId, false);
+      near?.set(turn.taskId, undefined);
     }
     if (active.size === 0) stopLimitCheck();
     const held = turn.session;
@@ -2333,6 +2340,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (active.get(turn.taskId) === turn) {
       active.delete(turn.taskId);
       loading?.set(turn.taskId, false);
+      near?.set(turn.taskId, undefined);
     }
     if (active.size === 0) stopLimitCheck();
     turn.markStarted();
@@ -2368,6 +2376,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (active.get(turn.taskId) === turn) {
       active.delete(turn.taskId);
       loading?.set(turn.taskId, false);
+      near?.set(turn.taskId, undefined);
     }
     if (active.size === 0) stopLimitCheck();
     turn.markStarted();
@@ -2676,10 +2685,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (turn.age && waits !== (since !== undefined)) {
       if (since === undefined) turn.waitingSince = turn.age();
       else {
-        turn.waited += turn.age() - since;
+        const age = turn.age();
+        turn.waited += age - since;
         turn.waitingSince = undefined;
+        if (near && !turn.ended && !turn.limitReached)
+          showLimit(
+            turn,
+            record.view((state) => state.settings().turnLimitMinutes) * 60_000 -
+              (age - turn.waited),
+          );
       }
     }
+    // Clear the warning as soon as a question opens, before the next timer tick.
+    if (waits) near?.set(turn.taskId, undefined);
     // Told each time: the worker takes its place back for an answer, which may leave it waiting.
     turn.rest?.(waits);
   };
@@ -2699,6 +2717,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return blocked;
     });
 
+  const showLimit = (turn: Running, left: number) => {
+    const says = turn.waitingSince === undefined && !turn.stopRequested;
+    const soon = says && left > 0 && left <= LIMIT_SAID_FROM_MS;
+    near?.set(turn.taskId, soon ? Math.ceil(left / 60_000) : undefined);
+  };
   /**
    * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
    * whole run from when it began, time the computer slept included, but for the time it waited on
@@ -2708,7 +2731,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
     for (const turn of [...active.values()]) {
       if (turn.ended || turn.limitReached || !turn.age) continue;
-      if ((turn.waitingSince ?? turn.age()) - turn.waited < limit) continue;
+      const left = limit - ((turn.waitingSince ?? turn.age()) - turn.waited);
+      showLimit(turn, left);
+      if (left > 0) continue;
       turn.limitReached = true;
       commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", {
         turnId: turn.id,
@@ -4703,7 +4728,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const startTurn: EffectHandler = async (effect, rest, deferIfPaused) => {
     const turn = newRunning(String(effect.payload.turnId), effect.taskId ?? "");
     turn.rest = rest;
-    const release = process.platform === "win32" ? await prepareReports() : undefined;
+    const release =
+      process.platform === "win32" ? await prepareReports(options.folderWait) : undefined;
     try {
       for (;;) {
         try {

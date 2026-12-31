@@ -470,11 +470,13 @@ for (const theme of ["dark", "light"] as const) {
         });
       }
 
-      test("removed: the line at the top of Machines, its i open", async ({ page }) => {
+      test("#8543: removal leaves lingering alone and shows no command for it", async ({
+        page,
+      }) => {
         const settings = await open(page, theme, onBox(), {
           state: "removed",
           lingering: "on",
-          lingerOffCommand: "loginctl disable-linger sam",
+          lingerOffCommand: null,
         });
         await machinePage(page, settings, "ssh");
         const sheet = await removeSheet(page, settings, /^Remove Clawtrate from homelab/);
@@ -483,10 +485,9 @@ for (const theme of ["dark", "light"] as const) {
         await expect(settings.locator('[data-machine="ssh"]')).toHaveCount(0);
         const line = settings.getByTestId("machine-removed");
         await expect(line).toContainText(
-          "Removed Clawtrate from homelab. Your bots and their files stay there.",
+          "Clawtrate was removed from homelab, but your bots and their files stay there.",
         );
-        await line.getByRole("button", { name: /^About/ }).click();
-        await expect(settings.getByText("loginctl disable-linger sam")).toBeVisible();
+        await expect(line.locator("code")).toHaveCount(0);
         await picture(page, name("removed"));
       });
 
@@ -503,12 +504,12 @@ for (const theme of ["dark", "light"] as const) {
         await expect(sheet).toHaveCount(0);
         const line = settings.getByTestId("machine-removed");
         await expect(line).toContainText(
-          "Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too.",
+          "Clawtrate was removed from homelab, but your bots, their files and possibly its Tailscale address remain.",
         );
         await line.getByRole("button", { name: /^About/ }).click();
         await expect(
           settings.getByText(
-            "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run this on homelab:",
+            "Another program on homelab may now use this address. Check before removing it.",
           ),
         ).toBeVisible();
         await expect(
@@ -518,13 +519,13 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("removed-tailscale"));
       });
 
-      test("#5139: removed with lingering on too: the address comes first, then lingering", async ({
+      test("#5139: removal with lingering on too only says what may remain on Tailscale", async ({
         page,
       }) => {
         const settings = await open(page, theme, onBox(), {
           state: "removed",
           lingering: "on",
-          lingerOffCommand: "loginctl disable-linger sam",
+          lingerOffCommand: null,
           tailscaleOffCommands: ["tailscale serve --https=443 --set-path=/ off"],
         });
         await machinePage(page, settings, "ssh");
@@ -533,9 +534,8 @@ for (const theme of ["dark", "light"] as const) {
         await expect(sheet).toHaveCount(0);
         const line = settings.getByTestId("machine-removed");
         await line.getByRole("button", { name: /^About/ }).click();
-        await expect(line).toContainText(
-          /If the address is still there.*tailscale serve.*Lingering stays on.*loginctl disable-linger sam/s,
-        );
+        await expect(line).toContainText("Another program on homelab may now use this address.");
+        await expect(line).not.toContainText("loginctl");
         await picture(page, name("removed-tailscale-lingering"));
       });
 

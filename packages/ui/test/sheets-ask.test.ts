@@ -901,6 +901,38 @@ describe("a routine's sheet", () => {
     expect(back.text()).not.toContain("Choose the files again");
   });
 
+  it.each([false, true])(
+    "#8500: a restored routine warns about an interrupted file search (finished: %s)",
+    async (finished) => {
+      const main = { botId: "pip", key: "main", isMain: true } as Task;
+      const state = stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] } });
+      const lookup = Promise.withResolvers<object>();
+      const page = await editor(NEW, state, () => lookup.promise);
+      await page.type("e-name", "Beds");
+      await page.type("e-text", "Read Beds.txt");
+      await vi.waitFor(() =>
+        expect(page.sent).toMatchObject([{ type: "readRoutineFiles", text: "Read Beds.txt" }]),
+      );
+      if (finished) await act(async () => lookup.resolve({ uses: [], choose: [] }));
+      expect(page.byId("editor-files-unchecked")).toHaveLength(0);
+      await restart();
+      vi.useFakeTimers();
+      try {
+        const back = await editor(NEW, state);
+        await act(async () => void vi.advanceTimersByTime(400));
+        expect(back.value("e-text")).toBe("Read Beds.txt");
+        const warning =
+          "Clawtrate couldn't look up files in the chat. If the instructions name any, check the list and add what's missing.";
+        expect(back.byId("editor-files-unchecked").map(textOf)).toEqual(finished ? [] : [warning]);
+        expect(back.text()).not.toContain("Choose the files again");
+        expect(back.button("Remove Beds.txt")).toBeUndefined();
+        expect(back.sent).toEqual([]);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("#7036: after a restart the form says when a file needs choosing again", async () => {
     const page = await withFiles();
     await page.type("e-text", "Read Beds.txt");

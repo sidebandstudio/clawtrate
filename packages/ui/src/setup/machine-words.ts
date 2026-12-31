@@ -145,8 +145,7 @@ export const MACHINE_WORDS = {
   // Two reasons `ssh` can't be used on Windows, the only system the package gives them on.
   // The steps: https://learn.microsoft.com/windows-server/administration/openssh/openssh_install_firstuse
   noSsh: (here: string) => `Clawtrate couldn't find OpenSSH on ${here}.`,
-  noSshLine:
-    "Type Optional features in Start and open it. In Settings, add OpenSSH Client, then press Try again.",
+  noSshLine: "An administrator can add OpenSSH Client in Optional features.",
   noSshInfo: (here: string) =>
     `Clawtrate reaches other computers with OpenSSH, an optional part of Windows. Adding it takes an administrator of ${here}.`,
   keyLocked: (name: string) => `Your SSH key for ${name} is locked`,
@@ -160,17 +159,15 @@ export const MACHINE_WORDS = {
   rootLine: (name: string) => `Sign in to ${name} as your own user, or add one.`,
   keyNotKept: (name: string) => `Can't check ${name}'s key`,
   keyNotKeptLine: (name: string) =>
-    `Your SSH settings skip the key check for ${name}. Clawtrate always checks, so it can't add it yet.`,
+    `SSH skips the key check for ${name}, so Clawtrate didn't connect.`,
   keyNotKeptInfo: (name: string) =>
-    `This happens with virtual machines on this computer that are set up to trust any key. Turn the check on for ${name} in your SSH settings and keep its key, then try again.`,
+    `Clawtrate needs SSH to check and keep the key for ${name}. Some virtual machines accept any key.`,
   unsupported: (name: string) => `Clawtrate can't run bots on ${name}'s system yet.`,
   /** The systems the engine has a program for, as the package's `TARGETS`, `MACOS_OLDEST` and `GLIBC_OLDEST` say. */
   systems:
     "Clawtrate runs on Macs with Apple silicon or Intel and macOS 13.5 or newer, and on 64-bit Linux (Intel or AMD, or Arm) with glibc 2.28 or newer.",
   lookFailed: (name: string) => `Couldn't tell what ${name} runs.`,
-  lookFailedInfo: (name: string) =>
-    `This can happen when a sign-in script on ${name} prints text. `,
-  printsNothing: " should print nothing.",
+  lookFailedInfo: (name: string) => `This can happen when a sign-in script on ${name} prints text.`,
   noDownload: (name: string) => `${name} can't reach Clawtrate's download.`,
   noDownloadLine: (name: string) =>
     `Check that ${name} can reach the internet, then press Try again.`,
@@ -415,6 +412,7 @@ export function stopWords(
           title: W.noSsh(here),
           line: [W.noSshLine],
           info: [W.noSshInfo(here)],
+          byCode: true,
           ...tryAgain,
         };
       return { ...sshProblem(W.sshFailed, run.name), ...tryAgain };
@@ -423,6 +421,7 @@ export function stopWords(
         title: W.keyNotKept(name),
         line: [W.keyNotKeptLine(run.name)],
         info: [W.keyNotKeptInfo(run.name)],
+        byCode: true,
         ...tryAgain,
       };
     case "unsupported-system":
@@ -430,8 +429,8 @@ export function stopWords(
     case "look-failed":
       return {
         title: W.lookFailed(name),
-        line: [W.pressTryAgain],
-        info: [W.lookFailedInfo(name), { command: `ssh ${run.name} true` }, W.printsNothing],
+        info: [W.lookFailedInfo(name)],
+        byCode: true,
         ...tryAgain,
       };
     case "no-download":
@@ -578,14 +577,14 @@ export const MACHINES_WORDS = {
   removing: "Removing…",
   cancel: "Cancel",
   removedSsh: (name: string) =>
-    `Removed Clawtrate from ${name}. Your bots and their files stay there.`,
-  lingering: "Lingering stays on. Other programs may use it. To turn it off: ",
+    `Clawtrate was removed from ${name}, but your bots and their files stay there.`,
+  lingering: "Other programs may depend on lingering. ",
   /** The removed line when the engine's record still held an entry on Tailscale. */
   removedSshTailscale: (name: string) =>
-    `Removed Clawtrate from ${name}. Your bots and their files stay there, and its address on Tailscale may too.`,
-  /** Behind its "i": where such an address points, and where to run the commands that remove it. */
-  tailscaleOff: (name: string, several: boolean) =>
-    `If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run ${several ? "these" : "this"} on ${name}: `,
+    `Clawtrate was removed from ${name}, but your bots, their files and possibly its Tailscale address remain.`,
+  /** A port in the old record does not prove the address still belongs to Clawtrate. */
+  tailscaleOff: (name: string, _several: boolean) =>
+    `Another program on ${name} may now use this address. Check before removing it. `,
   unverified: (name: string, unsettled: boolean) =>
     `Couldn't confirm that Clawtrate on ${name} is the same installation. Nothing was removed.` +
     (unsettled ? " If it's the right computer, restart it and sign in there, then try again." : ""),

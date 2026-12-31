@@ -238,7 +238,11 @@ export function PageSurface({
   );
   // A page met again goes on as it began: only a new frame starts from newer values.
   const [begunSynced] = useState(synced);
-  const refresh = useEffectEvent((offer?: (() => void) | null) => onRefresh?.(offer));
+  const offered = useRef<(() => void) | null>(null);
+  const refresh = useEffectEvent((offer?: (() => void) | null) => {
+    if (offer) offered.current?.();
+    onRefresh?.(offer);
+  });
   const session = useRef(app);
   const isAway = useRef(putAway);
   // Before the rest: a page met again has its records before its clocks go on.
@@ -337,6 +341,7 @@ export function PageSurface({
       reportEdit(value);
     };
     function closeFrame() {
+      refreshing = false;
       edited(false);
       records.close();
       refresh();
@@ -351,9 +356,14 @@ export function PageSurface({
     // What this page stored itself, now and when nothing in it was unfinished.
     let own: PageValues = [];
     let before = own;
+    let refreshing = false;
     const tellTyped = () => {
       if (typed?.length === 0) before = own;
-      typedNow(typed, typed && onlyTyped(typed, before, own));
+      typedNow(typed, typed && onlyTyped(typed, before, own, refreshing ? values() : undefined));
+    };
+    offered.current = () => {
+      refreshing = true;
+      tellTyped();
     };
     function open() {
       const kept = started ? undefined : values();
@@ -467,7 +477,7 @@ export function PageSurface({
         const kept = to && !to.keepsValues ? changes(values(), data.kept) : data.kept;
         if (result !== undefined) keepPageValues(result, kept);
         else records.receive({ kept });
-        // What it just stored isn't lost by a quit or a refresh.
+        // A refresh can still replace a value the page itself stored.
         if (to?.keepsValues) {
           own = pageValuesOf(kept) ?? own;
           tellTyped();
@@ -529,6 +539,7 @@ export function PageSurface({
     scheme.addEventListener("change", update);
     window.addEventListener("message", receive);
     return () => {
+      offered.current = null;
       closeFrame();
       clearTimeout(timeout);
       theme.disconnect();

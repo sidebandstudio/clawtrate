@@ -217,11 +217,9 @@ test("F-227: Cmd/Ctrl+, opens Settings with Machines; Remove from its page: remo
     await expect(sheet).toHaveCount(0, { timeout: 30_000 });
     const removed = settings.getByTestId("machine-removed");
     await expect(removed).toContainText(
-      "Removed Clawtrate from box. Your bots and their files stay there.",
+      "Clawtrate was removed from box, but your bots and their files stay there.",
     );
-    // Lingering was left on: its line is behind the "i", with the package's command.
-    await removed.getByRole("button", { name: /^About/ }).click();
-    await expect(settings.getByText("loginctl disable-linger sam")).toBeVisible();
+    await expect(removed.locator("code")).toHaveCount(0);
     await expect(row).toHaveCount(0);
 
     // Added again from Machines; this time its service won't go.
@@ -315,7 +313,7 @@ test("#4082: Remove from the page of a computer that isn't in use removes it, an
     await sheet.getByRole("button", { name: "Remove", exact: true }).click();
     await expect(sheet).toHaveCount(0, { timeout: 30_000 });
     await expect(settings.getByTestId("machine-removed")).toContainText(
-      "Removed Clawtrate from box. Your bots and their files stay there.",
+      "Clawtrate was removed from box, but your bots and their files stay there.",
     );
     await expect(row).toHaveCount(0);
     await expect(here).toContainText("Your bots");

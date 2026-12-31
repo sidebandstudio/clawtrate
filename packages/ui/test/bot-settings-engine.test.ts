@@ -568,7 +568,12 @@ describe("Model and permissions", () => {
     };
     const engineAgents = [row as EngineAgent];
     const html = draw(true, "ready", { ...more, accounts: old }, { bot: BOT, engineAgents });
-    for (const each of ["now it doesn", "Try again", "Other ways", "Run this command in Terminal"])
+    for (const each of [
+      "now it doesn",
+      "Try again",
+      "Other ways",
+      "After the update, press Check again.",
+    ])
       expect(html).toContain(each);
   });
 

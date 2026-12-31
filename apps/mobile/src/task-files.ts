@@ -7,6 +7,7 @@ import {
   type BridgeResultFor,
   type Bot,
   type ClawtrateState,
+  type FileFacts,
   type FileMark,
   type FileRead,
   type GatewayStamp,
@@ -126,6 +127,7 @@ export type Preview =
   | {
       status: "content";
       kind: "text" | "image" | "document";
+      facts?: FileFacts;
       mimeType: string;
       hash: string;
       data: Uint8Array;
@@ -191,18 +193,24 @@ export async function readPreview(
           size: file.size,
         },
   );
-  if (read.status === "cannot-show" && read.file) {
-    // The desktop can save these bytes. The phone only needs the file's facts.
-    const { id } = read.file.transfer;
-    if (id) void send({ type: "releaseFile", id }).catch(() => {});
-    return current() ? { status: read.status, facts: read.facts, limit: read.limit } : null;
-  }
-  if (read.status !== "content") return current() ? read : null;
-  const data = await collectPicture(send, read.transfer, read.bytes, () => !current());
+  if (read.status !== "content" && !(read.status === "cannot-show" && read.file))
+    return current() ? read : null;
+  const whole = read.status === "content" ? read : read.file!;
+  const data = await collectPicture(send, whole.transfer, whole.bytes, () => !current());
   if (!current()) return null;
-  return data
-    ? { ...read, data }
-    : { status: "failed", message: "The file's content arrived incomplete." };
+  if (!data) return { status: "failed", message: "The file's content arrived incomplete." };
+  if (read.status === "content" && (read.kind !== "text" || data.length <= PREVIEW_MAX_BYTES))
+    return { ...read, data };
+  // The pane draws neither a PDF nor a long text. Preview may, and Share and Save to Files take any.
+  const { facts } = read;
+  return {
+    status: "content",
+    kind: "document",
+    facts,
+    mimeType: facts.mimeType ?? "",
+    data,
+    hash: String(facts.updatedAt),
+  };
 }
 
 /** As the desktop's reader says it of a file it never reads. */

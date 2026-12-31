@@ -214,6 +214,24 @@ describe("the unit run's temporary folder", () => {
     expect(leftBehind(root)).toEqual(["clawtrate-home-Ab12Cd", "notes.txt"]);
   });
 
+  it("#6400: doesn't count the two files a PowerShell stopped as it started leaves there, and no others like them", () => {
+    const root = tempDir("clawtrate-run-temp-");
+    for (const name of ["n5n1hwag.2d2.ps1", "orerbzop.4z4.psm1"])
+      writeFileSync(join(root, `__PSScriptPolicyTest_${name}`), "1");
+    expect(leftBehind(root)).toEqual([]);
+    const others = [
+      "__PSScriptPolicyTest_n5n1hwag.2d2.ps1.txt",
+      "__PSScriptPolicyTest_n5n1hwag.ps1",
+      "__PSScriptPolicyTest_notes.ps1",
+      "a__PSScriptPolicyTest_n5n1hwag.2d2.ps1",
+      "n5n1hwag.2d2.ps1",
+    ];
+    for (const name of others) writeFileSync(join(root, name), "1");
+    // A folder of that name is a test's own.
+    mkdirSync(join(root, "__PSScriptPolicyTest_abcdefgh.abc.ps1"));
+    expect(leftBehind(root)).toEqual([...others, "__PSScriptPolicyTest_abcdefgh.abc.ps1"].sort());
+  });
+
   it("says which files a folder left behind holds, so a prefix two tests share names its test", () => {
     const root = tempDir("clawtrate-run-temp-");
     mkdirSync(join(root, "clawtrate-stand-in-Ab12Cd", "app", "keys"), { recursive: true });

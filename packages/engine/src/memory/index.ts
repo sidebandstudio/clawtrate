@@ -21,6 +21,7 @@ import {
 } from "./items.ts";
 import type { KeptItem, NotesRemoval, RememberCall } from "./rows.ts";
 import { BOT_FOLDER } from "../bots/bot.ts";
+import { notOwnFolder } from "../bots/own-folder.ts";
 import {
   folderIdentity,
   MEMORY_ARCHIVE_FILE,
@@ -31,6 +32,7 @@ import {
   taskNotesFile,
   turnParts,
   writeBotFile,
+  type OwnFolder,
 } from "../bots/index.ts";
 import {
   asMessage,
@@ -44,6 +46,7 @@ import {
   PLAIN_NAME,
   readBytes,
   readFile,
+  SETTINGS_UNVERIFIED,
   walk,
   writeFile,
 } from "../bots/files.ts";
@@ -73,6 +76,8 @@ export interface MemoryPlace {
   readonly record: EngineRecord;
   readonly botsRoot: string;
   readonly profile?: string;
+  /** The bot's own folder as it was checked for a save of its memory: written in that one alone. */
+  readonly own?: OwnFolder | undefined;
   /**
    * The profile's folder in place of `profile`, for a device that may neither see nor change it: a
    * change of something there is refused saying so, not as one that is gone.
@@ -113,9 +118,6 @@ export function withSaveCheck<T>(record: EngineRecord, check: SaveCheck, call: (
     else saveChecks.delete(record);
   }
 }
-
-export const SETTINGS_UNVERIFIED =
-  "Clawtrate couldn't verify this bot's settings. Close any program using them and try again.";
 
 /** A later attempt needs both the original bot record and the same, still identifiable folder. */
 export function sameSaveBot({ record, botsRoot }: MemoryPlace, id: string): () => boolean {
@@ -362,7 +364,7 @@ function write(
     last?.();
   };
   if (file.scope !== "personal") {
-    writeBotFile(place.botsRoot, botId, file.path, text, hash, check);
+    writeBotFile(place.botsRoot, botId, file.path, text, hash, check, place.own);
     return;
   }
   if (Buffer.byteLength(text) > BOT_FILE_MAX_BYTES) {
@@ -2827,6 +2829,9 @@ export function watchMemory(
   const dropNotes = (botId: string, taskId: string, notes: MemoryFile, step?: NotesRemoval) => {
     const key = keyOf(botId, notes);
     try {
+      // Kept for a later start, when the bot's own folder may be back.
+      const elsewhere = notOwnFolder(record, place.botsRoot, botId);
+      if (elsewhere !== undefined) throw new BotError("not-found", asMessage(elsewhere));
       const pending = dropNotesFile(place, botId, taskId, notes, step);
       if (pending !== undefined) {
         rows.keepForRemoval(key, botId, pending);

@@ -183,14 +183,27 @@ export function memoryRows(db: DatabaseSync, changed: (file: string) => void): M
         const hash = notesIdentity === undefined ? digest : `${notesIdentity}:${digest}`;
         const last = db.prepare("SELECT hash FROM memory_files WHERE file = ?").get(file);
         // Those from before ids are told apart by their sources once, also in an unchanged file.
-        if (!identify(file) && last?.hash === hash) return;
-        if (last !== undefined && last.hash !== hash) changed(file);
+        const identified = identify(file);
+        const kept = items(file);
+        // Notes with a `§` between them were kept as one before it parted them. Each keeps what is
+        // known of that one, and an unchanged file is looked at again for them.
+        const joined = [...kept].filter(([text]) => /^§$/mu.test(text));
+        if (!identified && last?.hash === hash && joined.length === 0) return;
         const texts = new Map<string, string[]>();
         for (const item of memoryItems(content)) {
           const source = hashText(memoryItemSource(content, item));
           texts.set(item.text, [...(texts.get(item.text) ?? []), source]);
         }
-        const kept = items(file);
+        // One that still reads so, as in a fenced block, is one note and stays it.
+        const parted = new Map(
+          joined
+            .filter(([text]) => !texts.has(text))
+            .flatMap(([text, row]) =>
+              text.split(/^§$/mu).map((part) => [part.trim(), row] as const),
+            ),
+        );
+        if (!identified && last?.hash === hash && parted.size === 0) return;
+        if (last !== undefined && (last.hash !== hash || parted.size > 0)) changed(file);
         const added = [...texts.keys()].filter((text) => !kept.has(text));
         // An item whose source is its text needs no more than its id, until another reads the same.
         const oneJson = (
@@ -241,11 +254,13 @@ export function memoryRows(db: DatabaseSync, changed: (file: string) => void): M
         for (const text of added) {
           const here = texts.get(text)!;
           const id = named ?? randomUUID();
+          const was = parted.get(text);
+          const from = was?.source ?? source;
           const json =
             here.length > 1
-              ? sourceJson(source, id, apartIn(here))
-              : oneJson(source, id, text, here[0]!);
-          add.run(file, text, json, Math.floor(at));
+              ? sourceJson(from, id, apartIn(here))
+              : oneJson(from, id, text, here[0]!);
+          add.run(file, text, json, Math.floor(was?.updatedAt ?? at));
         }
         db.prepare(
           `INSERT INTO memory_files (file, hash) VALUES (?, ?)

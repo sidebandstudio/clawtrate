@@ -10,9 +10,9 @@ import {
   WHY,
   andFolder,
   entries,
+  entriesOrNone,
   fileFacts,
   findInside,
-  goneReason,
   isDir,
   isFile,
   readText,
@@ -31,6 +31,7 @@ import type {
   UnreadableHome,
 } from "../types.ts";
 import type { GaveUp } from "../database.ts";
+import { take } from "../workspace.ts";
 import { readHermesChats } from "./chats.ts";
 import { readHermesSchedules } from "./schedules.ts";
 import { readProfileMeta, readProfileSettings } from "./settings.ts";
@@ -167,10 +168,11 @@ function readProfile(
   const meta = readProfileMeta(dir, skipped);
   const owner = { home: context.homeId, agent: id };
   const picture = readPicture(dir, skipped);
-  context.schedules.push(...readHermesSchedules(dir, owner, skipped));
-  const files = readFiles(dir, folders, skipped);
   const settings = readProfileSettings(dir, skipped);
+  context.schedules.push(...readHermesSchedules(dir, owner, settings.timeZone, skipped));
+  const files = readFiles(dir, folders, skipped);
   const skills = readHermesSkills(dir, folders, settings, skipped);
+  const chats = readHermesChats(dir, owner, skipped, context.gaveUp);
   // What is counted as left behind says whose it is.
   for (const entry of skipped.slice(before)) if (entry.left) entry.bot = id;
   return {
@@ -184,13 +186,13 @@ function readProfile(
     ...(settings.model === undefined ? {} : { model: settings.model }),
     files,
     skills,
-    chats: readHermesChats(dir, owner, skipped, context.gaveUp),
+    chats,
   };
 }
 
 /** Reports everything at the profile's root that isn't read, and the parts of read folders that aren't. */
 function sweep(dir: string, isHome: boolean, skipped: Skipped[]): void {
-  for (const entry of entries(dir)) {
+  for (const entry of entriesOrNone(dir)) {
     const path = join(dir, entry.name);
     const what = entry.isDirectory() ? "folder" : "file";
     if (TAKEN.has(entry.name) || (isHome && HOME_ONLY.has(entry.name))) continue;
@@ -207,7 +209,7 @@ function sweep(dir: string, isHome: boolean, skipped: Skipped[]): void {
   for (const [rel, kept] of Object.entries(keep)) {
     const folder = findInside(dir, rel);
     if (!isDir(folder)) continue;
-    for (const entry of entries(folder.path)) {
+    for (const entry of entriesOrNone(folder.path)) {
       if (kept.includes(entry.name)) continue;
       const path = join(folder.path, entry.name);
       const what = entry.isDirectory() ? "folder" : "file";
@@ -231,27 +233,11 @@ function readFiles(
   for (const [rel, name] of FILES) {
     const found = findInside(dir, rel);
     const folders = rel.startsWith("memories/") ? memories : profile;
-    const facts = !isFile(found)
-      ? undefined
-      : folders === undefined
-        ? { why: WHY.changed }
-        : fileFacts(name, found.path, folders);
-    if (facts !== undefined && !("why" in facts)) files.push(facts);
-    else if (facts !== undefined)
-      skipped.push({
-        what: "file",
-        where: join(dir, rel),
-        why: facts.why,
-        // One with a second name was left before it was read, and is only reported.
-        ...(facts.why === WHY.hardLink ? {} : { left: goneReason(facts.why), count: 1 }),
-      });
-    else
-      skipUnlessMissing(
-        skipped,
-        "file",
-        join(dir, rel),
-        "why" in found ? found : { why: WHY.notFile },
-      );
+    const path = join(dir, rel);
+    if (isFile(found))
+      take(folders ? fileFacts(name, path, folders) : { why: WHY.changed }, path, files, skipped);
+    else if (!("why" in found)) skipped.push({ what: "file", where: path, why: WHY.notFile });
+    else if (found.why !== WHY.missing) take(found, path, files, skipped);
   }
   return files;
 }

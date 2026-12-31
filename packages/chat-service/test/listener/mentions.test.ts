@@ -569,6 +569,12 @@ describe("A mention in a server", () => {
     server.gateway.happen("MESSAGE_CREATE", server.message(eve));
     const line = LINES.serverNotLinked(`<@${EVE}>`);
     await soon(() => expect(server.gateway.texts(CHANNEL)).toEqual([line]));
+    expect(server.gateway.asked.at(-1)!.body.components).toEqual([
+      {
+        type: 1,
+        components: [{ type: 2, style: 5, label: "Open Clawtrate", url: `${ORIGIN}/open/discord` }],
+      },
+    ]);
     server.gateway.happen("MESSAGE_CREATE", server.message(eve));
     server.gateway.happen("MESSAGE_CREATE", server.message({ channel_id: OTHER_CHANNEL }));
     await soon(() =>
