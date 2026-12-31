@@ -1664,7 +1664,7 @@ Each link in a message is `{ taskId, name, state }`, with `unlinkedAt` once it i
 The agent is told each linked task's name and id. `read_task` (`tools/read-task.ts`) then reads a linked task the bot could not otherwise read, from the record at each call, while all of these hold (`linkReach` in `state.ts`):
 
 - the call comes from a session of the linking task, of the same bot; another of its tasks, a task it started and another bot are refused;
-- the linking message is a person's (`PERSON_WROTE` in `state.ts`: its role is person, and no other bot, check-in or import sent it), in that task, and still there; a queued message that is cancelled takes its links with it. A message whose every run was stopped before the bot's program was given it stays with its links shown, and they open nothing until it, or another message with the link, is sent again (`STOPPED_UNGIVEN` in `turns/state.ts`);
+- the linking message is a person's (`PERSON_WROTE` in `state.ts`: its role is person, and no other bot, check-in or import sent it), in that task, and still there; a queued message that is cancelled takes its links with it. A message whose every run was stopped before the bot's program was given it stays with its links shown, and they open nothing until it, or another message with the link, is sent again (`stoppedUngivenIn` in `turns/state.ts`);
 - that message's link is not unlinked, or another such message of the task still links the same task. Otherwise it answers `LINK_UNLINKED`;
 - the linking task is not archived and its bot is not removed;
 - the linked task is `open`. An archived one answers `LINK_ARCHIVED`, a gone one `LINK_GONE`; a restore brings it back.
