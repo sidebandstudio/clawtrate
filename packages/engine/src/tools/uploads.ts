@@ -2,7 +2,7 @@
 // `file.put.end`, which stores it in the engine's file store and puts it in its task, ready for a
 // message to carry. An upload belongs to the connection that began it; its bytes wait in
 // `<home>/uploads` until it ends, and nothing of an unfinished one outlives its connection, its
-// time, its task or the engine. Once it has ended, its end may be said again, by any caller who
+// time, its task or the engine. Once its end is said, that may be said again, by any caller who
 // may operate its task and from any connection, and answers the same file while that file is put
 // and not sent: an answer lost on the way leaves no file the client cannot name.
 import { createHash, randomUUID, type Hash } from "node:crypto";
@@ -13,6 +13,7 @@ import type { Caller } from "../devices/devices.ts";
 import type { DirectCall } from "../server.ts";
 import type { EngineRecord } from "../record.ts";
 import { shownName } from "../bots/index.ts";
+import { NothingKept } from "../nothing-kept.ts";
 import { isFull } from "../record-copy.ts";
 import type { From } from "../turns/speaker.ts";
 import type { Payload } from "../types.ts";
@@ -22,6 +23,7 @@ import type { FileStore } from "./files.ts";
 import { NO_ROOM } from "./no-room.ts";
 import {
   APP_KEEP_DAYS,
+  FAULT_LINE,
   MAX_FILE_NAME_BYTES,
   MAX_PUT_PIECE_BYTES,
   MAX_SENT_FILE_BYTES,
@@ -93,6 +95,8 @@ interface Upload {
   received: number;
   head: Buffer;
   readonly stop: () => void;
+  /** Ends its times alone, once every byte has come: a slow disk is no slow upload. */
+  readonly allCome: () => void;
   /** Cancels the removal of an upload that has had no piece for a while. */
   idle: () => void;
   /** Its end's answer, from when its end is said. */
@@ -121,9 +125,9 @@ function uploadNameRefusal(name: unknown): string | undefined {
   return `${why} Rename the file, then add it again.`;
 }
 
-/** The refusal for `error` where the disk is full; any other error is thrown on. */
+/** The refusal for `error` where the disk is full; any other says that it can be tried again. */
 function whenFull(error: unknown, name: string): { refused: string } {
-  if (!isFull(error)) throw error;
+  if (!isFull(error)) throw new NothingKept(FAULT_LINE, { cause: error });
   // The person may sit at another computer than the one the engine runs on.
   const where = "The computer that keeps this chat is full.";
   return {
@@ -158,7 +162,19 @@ export function createUploads(options: UploadsOptions): Uploads {
     if (open.get(upload.id) !== upload) return;
     open.delete(upload.id);
     upload.stop();
-    rmSync(upload.path, { force: true });
+    try {
+      rmSync(upload.path, { force: true });
+    } catch {
+      // Such as a drive that is gone: the next start empties the folder.
+    }
+  };
+  /** Removes what no task holds; what can't go now, a later sweep takes. */
+  const clean = (): void => {
+    try {
+      sweep();
+    } catch {
+      // It hides neither the answer nor the error before it.
+    }
   };
   /** A piece or an end that breaks a rule ends its upload: nothing of it is left. */
   const refuse = (upload: Upload, reason: string): Answered => {
@@ -226,9 +242,12 @@ export function createUploads(options: UploadsOptions): Uploads {
       });
     };
     owner.addEventListener("abort", gone, { once: true });
-    const stop = () => {
+    const allCome = () => {
       cancel();
       upload.idle();
+    };
+    const stop = () => {
+      allCome();
       owner.removeEventListener("abort", gone);
     };
     const upload: Upload = {
@@ -243,6 +262,7 @@ export function createUploads(options: UploadsOptions): Uploads {
       received: 0,
       head: Buffer.alloc(0),
       stop,
+      allCome,
       idle: clock.after(UPLOAD_IDLE_SECONDS * 1000, gone),
     };
     measure(0);
@@ -258,7 +278,8 @@ export function createUploads(options: UploadsOptions): Uploads {
 
   const piece = (payload: Payload, owner: AbortSignal): Answered => {
     const upload = uploadOf(payload, owner);
-    if (upload === undefined) return { refused: NOT_OPEN };
+    // One whose end was said takes no more, and goes on.
+    if (upload === undefined || upload.ending !== undefined) return { refused: NOT_OPEN };
     const { offset, bytes } = payload;
     if (typeof bytes !== "string" || bytes === "" || !BASE64.test(bytes)) {
       return refuse(upload, "A piece is its bytes in base64.");
@@ -301,41 +322,43 @@ export function createUploads(options: UploadsOptions): Uploads {
       ended.delete(String(payload.uploadId));
       return { refused: NOT_OPEN };
     }
+    // Said again before the first has its answer, it waits for that one, as from any connection.
+    const ending = open.get(String(payload.uploadId))?.ending;
+    if (ending !== undefined) {
+      const first = await ending;
+      return "refused" in first ? first : end(payload, owner, caller);
+    }
     const upload = uploadOf(payload, owner);
     if (upload === undefined) return { refused: NOT_OPEN };
     if (upload.received !== upload.size) return refuse(upload, "Not all of the file has come.");
-    // Said again before the first has its answer, it gets that same answer.
-    return (upload.ending ??= finish(upload, caller));
+    return (upload.ending = finish(upload, caller).finally(clean));
   };
 
   /**
-   * Stores the file and puts it in its task. Its bytes are on the disk before the record names it,
-   * so a power cut never leaves a message with an empty file (#8659). The upload stays open until
-   * then: it still goes with its connection, its task or the engine.
+   * Stores the file and puts it in its task. Its bytes and its place are on the disk before the
+   * record names it (#8659); Windows writes only the bytes through. The upload stays open until
+   * then: it still counts, and still goes with its connection, its task or the engine.
    */
   const finish = async (upload: Upload, caller?: Caller): Promise<Answered> => {
-    // Every piece has come: a slow disk is not an idle upload.
-    upload.idle();
-    try {
-      await flushFile(upload.path);
-    } catch (error) {
-      if (open.get(upload.id) !== upload) return { refused: NOT_OPEN };
-      remove(upload);
-      return whenFull(error, upload.name);
-    }
-    if (open.get(upload.id) !== upload) return { refused: NOT_OPEN };
-    open.delete(upload.id);
-    upload.stop();
     const { taskId, name, size, forRoutine } = upload;
-    // The type is the bytes', never what the client said.
-    const type = typeOf(upload.head, name);
+    const gone = () => open.get(upload.id) !== upload;
+    upload.allCome();
     const hash = upload.hash.digest("hex");
     try {
-      files.holdFile(upload.path, hash);
+      await flushFile(upload.path);
+      // One removed meanwhile has nothing left to move.
+      await files.holdFile(upload.path, hash);
     } catch (error) {
+      if (gone()) return { refused: NOT_OPEN };
+      remove(upload);
       return whenFull(error, name);
     }
     try {
+      if (gone()) return { refused: NOT_OPEN };
+      open.delete(upload.id);
+      upload.stop();
+      // The type is the bytes', never what the client said.
+      const type = typeOf(upload.head, name);
       const result = commit(
         "file.put",
         { taskId, name, type, size, hash, ...(forRoutine && { forRoutine }) },
@@ -348,11 +371,11 @@ export function createUploads(options: UploadsOptions): Uploads {
       ended.set(upload.id, { fileId, answer });
       return { value: answer };
     } catch (error) {
+      // Another failure of the record's own may have come after it was written.
+      if (!isFull(error)) throw error;
       return whenFull(error, name);
     } finally {
       files.release(hash);
-      // A refused file is not kept.
-      sweep();
     }
   };
 

@@ -3,6 +3,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   closeSync,
+  constants,
   fsyncSync,
   mkdirSync,
   openSync,
@@ -14,8 +15,8 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { open } from "node:fs/promises";
 import { join } from "node:path";
-import { flushFolder } from "../bots/files.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import type { EngineRecord } from "../record.ts";
 import { FILE_GONE } from "../wire/frames.ts";
@@ -34,10 +35,11 @@ export interface FileStore {
   hold(bytes: Uint8Array): string;
   /**
    * Stores the file at `from`, whose bytes hash to `hash`, by moving it in (`from` must be on the
-   * store's disk, and written through to it); kept from `sweep` until `release`. `from` is gone
-   * afterwards either way.
+   * store's disk, and written through to it), and writes its new place through too, where the
+   * system can; kept from `sweep` until `release`. One that fails is not kept: what is left at
+   * `from` is the caller's, and what was moved is the next sweep's.
    */
-  holdFile(from: string, hash: string): void;
+  holdFile(from: string, hash: string): Promise<void>;
   /** Where a stored file is on disk. */
   path(hash: string): string;
   release(hash: string): void;
@@ -63,6 +65,23 @@ export interface FileStoreOptions {
   under?: string;
 }
 
+/** What a system says that can't write a folder through. Anything else is the disk's own failure. */
+const NO_FOLDER_SYNC = new Set(["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"]);
+
+/** Writes a folder's names through to the disk, off the engine's own thread. */
+async function syncFolder(path: string): Promise<void> {
+  // The store's own folders, which a person may have put elsewhere by a link: it is followed.
+  const { O_RDONLY, O_DIRECTORY, O_NONBLOCK } = constants;
+  const folder = await open(path, O_RDONLY | O_DIRECTORY | O_NONBLOCK);
+  try {
+    await folder.sync();
+  } catch (error) {
+    if (!NO_FOLDER_SYNC.has(String((error as NodeJS.ErrnoException).code))) throw error;
+  } finally {
+    await folder.close();
+  }
+}
+
 export function createFileStore(
   home: string,
   { platform = process.platform, log, under = "files" }: FileStoreOptions = {},
@@ -84,6 +103,8 @@ export function createFileStore(
     }
   };
   const held = new Map<string, number>();
+  /** Whether the store's own folder is known to be on the disk, in the home. */
+  let folderKept = false;
   const path = (hash: string): string => {
     if (!STORED.test(hash)) throw new Error("Not a stored file.");
     return join(folder, hash);
@@ -96,21 +117,20 @@ export function createFileStore(
   return {
     release,
     path,
-    holdFile(from, hash) {
+    async holdFile(from, hash) {
       const to = path(hash);
       held.set(hash, (held.get(hash) ?? 0) + 1);
       try {
         mkdirSync(folder, { recursive: true });
         renameSync(from, to);
+        // Windows opens no folder to write it through.
+        if (platform === "win32") return;
+        await syncFolder(folder);
+        if (!folderKept) await syncFolder(home);
+        folderKept = true;
       } catch (error) {
         release(hash);
-        rmSync(from, { force: true });
         throw error;
-      }
-      try {
-        flushFolder(folder);
-      } catch {
-        // The file is in place: only its surviving a power cut is unsure, as for a bot's own files.
       }
     },
     hold(bytes) {
