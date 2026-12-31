@@ -814,7 +814,12 @@ function RunView({
                   )}
                   <GetHelpButton
                     quiet={false}
-                    subject={{ botId: routine.botId, routine: routine.id }}
+                    subject={{
+                      botId: routine.botId,
+                      routine: routine.id,
+                      ...(key !== null &&
+                        run.turnId !== undefined && { run: { key, runId: run.turnId } }),
+                    }}
                   />
                   {under}
                 </div>

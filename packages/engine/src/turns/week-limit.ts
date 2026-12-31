@@ -26,7 +26,7 @@ import {
 } from "../wire/frames.ts";
 import type { Command, Decision, NewEvent, Payload, Reader, StateView } from "../types.ts";
 import type { RunUsed } from "./usage.ts";
-import { ownZone } from "./run-limit.ts";
+import { ownZone } from "../situation.ts";
 
 const HOUR = 60 * 60 * 1000;
 

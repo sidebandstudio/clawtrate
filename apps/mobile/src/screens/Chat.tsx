@@ -57,6 +57,7 @@ import {
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
 import { teamTitle } from "../presentation/bot-teams.ts";
+import { tasksToCome } from "../presentation/access.ts";
 import { useTeamHistory, useTeamRead } from "../../../../packages/ui/src/team-chat/reads.ts";
 import { OPEN_CHAT_WORDS, TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
 import { whoMaySee } from "../../../../packages/ui/src/team-chat/at-team.ts";
@@ -1664,7 +1665,9 @@ export function Chat({
       state.bots.some((each) => each.id === botId)
         ? botMainConversationKey(botId, state.tasksByBot[botId])
         : null,
-    listed: (botId, key) => (state.tasksByBot[botId] ?? []).some((each) => each.key === key),
+    listed: (botId, key) =>
+      (state.tasksByBot[botId] ?? []).some((each) => each.key === key) ||
+      (tasksToCome(state) ? null : false),
     approvals: transcript?.approvals ?? [],
     questions: transcript?.questions ?? [],
     redact,
@@ -3259,6 +3262,7 @@ export function Chat({
       selected,
       state.bots,
       state.tasksByBot,
+      tasksToCome(state),
       transcript?.runs,
       widgets,
       byId,
@@ -3318,7 +3322,12 @@ export function Chat({
     });
   const menu = {
     offer: offer.number,
-    rows: chatMenuRows(taskCount, !showingInfo && !elsewhere(opened, menuGateway), redact),
+    rows: chatMenuRows(
+      taskCount,
+      !showingInfo && !elsewhere(opened, menuGateway),
+      redact,
+      tasksToCome(state),
+    ),
   };
   const chooseMore = (choice: ChatMenuChoice) => {
     const now = runtime.client.store.get();

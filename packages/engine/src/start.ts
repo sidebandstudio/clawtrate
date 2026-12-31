@@ -363,9 +363,11 @@ export interface Engine {
    * program ends first is left for the next start to say so (`TurnRunner.leaveEnded`), and what
    * would start one waits in the record, as the next start finds it. The pause itself is this
    * engine's alone. While asking for consent, `startsOnly` keeps reporting real program exits.
+   * With `holdsAnswers`, for an installer about to end this engine, nor does it take an answer or a
+   * skip, as each could have a bot work on (`ANSWER_AFTER_UPDATE`).
    * None while it holds its record closed.
    */
-  pauseRuns?(on: boolean, startsOnly?: boolean): void;
+  pauseRuns?(on: boolean, startsOnly?: boolean, holdsAnswers?: boolean): void;
   /** Stops everything it started, the agents' sessions included. Safe to call again. */
   close(): Promise<void>;
 }
@@ -611,6 +613,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let namer: Namer | undefined;
   let asker: Asker | undefined;
   let worker: Worker | undefined;
+  /** Whether answers wait for an update (`Engine.pauseRuns`). */
+  let answersHeld = false;
   let accounts: ReturnType<typeof googleAccounts> | undefined;
   let server: EngineServer | undefined;
   let tools: ToolEndpoint | undefined;
@@ -1296,6 +1300,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           return { value: null };
         },
       },
+      answersHeld: () => answersHeld,
       copied: {
         state: copied,
         from: () => record?.copiedFrom(),
@@ -1448,6 +1453,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           isSignedIn: (id) => programs?.isSignedIn(id) ?? "unchecked",
           lookAt: async (id) => programs?.lookAt(id),
           lookAtUnpaid: async (id) => programs?.lookAtUnpaid(id),
+          ran: (id, run) => programs?.ran(id, run),
         },
         resolveBot,
         folderWait,
@@ -1654,8 +1660,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     ...(from !== undefined && { copiedFrom: from }),
     ...(own && { own }),
     ...(options.desktopWork && ownWork && { joinWork: ownWork.join, localWork: ownWork.localWork }),
-    pauseRuns(on, startsOnly) {
+    pauseRuns(on, startsOnly, holdsAnswers) {
       const pause = (now: boolean) => {
+        answersHeld = now && holdsAnswers === true;
         worker?.pause(now ? ["turn.start"] : []);
         runner?.leaveEnded(now && !startsOnly);
       };

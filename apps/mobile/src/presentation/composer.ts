@@ -28,6 +28,7 @@ import {
 } from "../../../../packages/ui/src/live.ts";
 import { TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
 import { TOUCH } from "../theme/tokens.ts";
+import { tasksToCome } from "./access.ts";
 
 export const COMPOSER_WORDS = {
   newAppStart: "Make me an app: ",
@@ -137,7 +138,7 @@ export function chatStop(key: string, bot: string, runId: string | null, team?: 
 
 /**
  * Why Send waits, or null when it goes: only to the gateway the screen was opened on (`opened`),
- * once the list it shows came from that gateway. "elsewhere": another gateway is named now;
+ * once the tasks it lists came from that gateway. "elsewhere": another gateway is named now;
  * "naming": connected, and the gateway hasn't said who it is (Retry asks again); "waiting":
  * anything else, such as the list still on its way.
  */
@@ -148,7 +149,9 @@ export function sendWait(
   state: Pick<ClawtrateState, "connection" | "discovery">,
 ): "waiting" | "naming" | "elsewhere" | null {
   const now = gatewayStamp(state.connection);
-  if (sameStamp(opened, now) && sameStamp(state.discovery.tasksRead, now)) return null;
+  const { tasksRead, botsRead } = state.discovery;
+  const read = tasksToCome(state) ? botsRead : tasksRead;
+  if (sameStamp(opened, now) && sameStamp(read ?? null, now)) return null;
   if (elsewhere(opened, now)) return "elsewhere";
   return state.connection.status === "connected" && now.gatewayId === null ? "naming" : "waiting";
 }
