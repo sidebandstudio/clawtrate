@@ -8,6 +8,7 @@ import {
   applyEvents,
   earlierFrom,
   fromSnapshot,
+  newestRun,
   withEarlier,
   type EarlierPage,
 } from "../src/fold/record.ts";
@@ -33,14 +34,20 @@ function chat() {
     commit("turn.message", { turnId, messageId: `${turnId}/r`, text: "Done.", whole: true });
     commit("turn.end", { turnId, status: "finished" });
   };
-  return { record, taskId, commit, send, answers };
+  /** The person's clock is set back. */
+  const back = (ms: number) => void (at -= ms);
+  return { record, taskId, commit, send, answers, back };
 }
 
 /** How a run ends that never began. */
 const NEVER = { status: "failed", failureMessage: "It can't start." };
 
 /** The chat as an app has it with its newest `limit` messages, and then after each older page. */
-function* loaded({ record, taskId }: ReturnType<typeof chat>, limit: number, withWaits = true) {
+function* loaded(
+  { record, taskId }: ReturnType<typeof chat>,
+  limit: number,
+  { withWaits = true, withOrder = true } = {},
+) {
   const read = record.readers()["task.history"]!;
   const snapshot = record.snapshot(taskId, limit) as Snapshot;
   // Older engines sent the waiting runs without their messages.
@@ -51,6 +58,8 @@ function* loaded({ record, taskId }: ReturnType<typeof chat>, limit: number, wit
     const { value } = read({ taskId, before: earlierFrom(held), limit }) as {
       value: EarlierPage;
     };
+    // Nor did they say the order of a page's runs.
+    if (!withOrder) delete value.order;
     held = withEarlier(held, value);
     yield held;
   }
@@ -133,7 +142,7 @@ it.each([true, false])(
     e.commit("turn.end", { turnId: began, status: "finished" });
     const kept = [began, waits, ...taken.map(({ turnId }) => turnId)];
     expect(e.record.snapshot(e.taskId).turns.map(({ id }) => id)).toEqual(kept);
-    const pages = [...loaded(e, 2, withWaits)];
+    const pages = [...loaded(e, 2, { withWaits })];
     expect(pages.map(({ turns }) => turns.map(({ id }) => id))).toEqual([
       kept.slice(1),
       kept,
@@ -166,4 +175,93 @@ it("#6412: a run that ended without beginning stays after the one before it that
   expect(pages[0]).not.toContain(never);
   for (const page of pages) expect(page).toEqual(kept.filter((id) => page.includes(id)));
   expect(pages.at(-1)).toEqual(kept);
+});
+
+const LIMIT = { status: "failed", failureKind: "usage-limit", failureMessage: "Later." };
+const idsOf = ({ turns }: { turns: readonly { id: string }[] }) => turns.map(({ id }) => id);
+
+it("#6412: a run sent ahead that never began stays before the one it went ahead of, which loads later", () => {
+  const e = chat();
+  const waits = e.send("One").turnId;
+  const ahead = e.send("Two");
+  e.commit("queued.send-now", { messageId: ahead.messageId });
+  e.commit("turn.end", { turnId: ahead.turnId, ...NEVER });
+  e.commit("turn.begin", { turnId: waits, canSteer: false });
+  e.commit("turn.end", { turnId: waits, ...LIMIT, resetsAt: 50_000 });
+  const pages = [...loaded(e, 1)].map(idsOf);
+  expect(pages).toEqual([[ahead.turnId], [ahead.turnId, waits]]);
+});
+
+it.each([true, false])(
+  "#6412: two runs stay in order when the clock went back between them, engine says the order: %s",
+  (withOrder) => {
+    const e = chat();
+    const first = e.send("One").turnId;
+    e.answers(first);
+    e.back(1000);
+    const last = e.send("Two").turnId;
+    e.commit("turn.begin", { turnId: last, canSteer: false });
+    e.commit("turn.end", { turnId: last, ...LIMIT, resetsAt: 50_000 });
+    expect(idsOf(e.record.snapshot(e.taskId))).toEqual([first, last]);
+    const pages = [...loaded(e, 1, { withOrder })].map(idsOf);
+    expect(pages[0]).toEqual([last]);
+    expect(pages.at(-1)).toEqual([first, last]);
+  },
+);
+
+it("#6412: runs go by their messages when none beside a page's was sent", () => {
+  const e = chat();
+  const ids = ["One", "Two", "Three", "Four"].map((text) => {
+    const { turnId } = e.send(text);
+    e.answers(turnId);
+    return turnId;
+  });
+  const [held] = loaded(e, 2);
+  // "Three" was too large to send, so the page is read before it.
+  const { messageId } = e.record.snapshot(e.taskId).turns[2]!;
+  const { value } = e.record.readers()["task.history"]!({
+    taskId: e.taskId,
+    before: messageId,
+    limit: 100,
+  }) as { value: EarlierPage };
+  expect(idsOf(held!)).toEqual([ids[3]]);
+  expect(value.order).toEqual(ids.slice(0, 3));
+  expect(idsOf(withEarlier(held!, value))).toEqual([ids[0], ids[1], ids[3]]);
+});
+
+it("#6412: a page's newest run alone, as one too large to send whole is read, goes in its place", () => {
+  const e = chat();
+  e.answers(e.send("One").turnId);
+  const waits = e.send("Two").turnId;
+  const ahead = e.send("Three");
+  e.commit("queued.send-now", { messageId: ahead.messageId });
+  e.commit("turn.end", { turnId: ahead.turnId, ...NEVER });
+  e.commit("turn.begin", { turnId: waits, canSteer: false });
+  e.commit("turn.end", { turnId: waits, ...LIMIT, resetsAt: 50_000 });
+  const [held] = loaded(e, 1);
+  const before = earlierFrom(held!);
+  const { value } = e.record.readers()["task.history"]!({
+    taskId: e.taskId,
+    before,
+    limit: 100,
+  }) as {
+    value: EarlierPage;
+  };
+  expect(value.messages.length).toBeGreaterThan(1);
+  expect(idsOf(withEarlier(held!, newestRun(value)))).toEqual([ahead.turnId, waits]);
+});
+
+it("#6412: a chat sent anew keeps the order of the older runs the app has", () => {
+  const e = chat();
+  const waits = e.send("One").turnId;
+  const ahead = e.send("Two");
+  e.commit("queued.send-now", { messageId: ahead.messageId });
+  e.commit("turn.end", { turnId: ahead.turnId, ...NEVER });
+  e.commit("turn.begin", { turnId: waits, canSteer: false });
+  e.commit("turn.end", { turnId: waits, ...LIMIT, resetsAt: 50_000 });
+  const held = [...loaded(e, 1)].at(-1)!;
+  const snapshot = e.record.snapshot(e.taskId, 1) as Snapshot;
+  const now = { ...snapshot, task: snapshot.task ?? null, upToDate: true as const };
+  const again = fromSnapshot({ t: "task.snapshot", taskId: e.taskId, ...now }, held);
+  expect(idsOf(again)).toEqual([ahead.turnId, waits]);
 });
