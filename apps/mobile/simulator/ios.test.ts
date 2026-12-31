@@ -9114,7 +9114,7 @@ describe("the iOS app", () => {
           typeInto("composer-field", words),
           tap({ id: "send" }),
           waitFor({ id: "sent-picture", text: "Your picture: .*\\.png" }, 120_000),
-          see({ id: "sent-file", text: "roses\\.md.*" }),
+          see({ id: "bot-file-info", text: "roses\\.md, .*" }),
         ]);
         await shoot("engine-sent-files", "dark");
         // The message as the engine keeps it; which of the scripted replies answers it depends on
