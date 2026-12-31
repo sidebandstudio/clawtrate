@@ -146,43 +146,83 @@ it("#4998: the installer keeps electron-builder's prompt and retries for a known
   expect(macro(template, "CHECK_APP_RUNNING")).toMatch(
     /StrCpy \$PowerShellPath "\$SYSDIR\\WindowsPowerShell\\v1\.0\\powershell\.exe"\s+!ifmacrodef customCheckAppRunning\s+!insertmacro customCheckAppRunning\s+!else\s+!insertmacro IS_POWERSHELL_AVAILABLE\s+!insertmacro _CHECK_APP_RUNNING\s+!endif/,
   );
-  // Keep the template's close sequence, with a nonzero exit after the last failed retry.
+  // The template's close sequence, with this file's steps, and a reason after the last failed retry.
   const copied = macro(template, "_CHECK_APP_RUNNING")!
     .replaceAll("!insertmacro FIND_PROCESS ", "!insertmacro CLAWTRATE_FIND_PROCESS ")
     .replaceAll("!insertmacro KILL_PROCESS ", "!insertmacro CLAWTRATE_KILL_PROCESS ")
     .replace("IDRETRY loop\n          Quit", "IDRETRY loop\n          Goto clawtrateCancel");
-  const check = macro(include(), "customCheckAppRunning")!;
-  const start = check.indexOf("  ${GetProcessInfo}");
-  expect(check.slice(start, check.indexOf("\n  Goto clawtrateCheckFile\n"))).toBe(copied);
+  expect(macro(include(), "customCheckAppRunning")).toContain(copied);
 });
 
-it("#4970: a failed search asks for a manual quit and a silent update stops before uninstall", () => {
+it("#4970: the installer looks for a running copy only when Windows says its program is in use", () => {
+  const nsh = include();
+  // Opened for writing, shared with everyone, and only if it is there: never created or changed.
+  expect(macro(nsh, "CLAWTRATE_IN_USE")).toBe(
+    `  StrCpy $0 "$INSTDIR\\\${APP_EXECUTABLE_FILENAME}"
+  System::Call 'kernel32::CreateFileW(w r0, i 0x40000000, i 7, p 0, i 3, i 0, p 0) p.r1 ?e'
+  Pop $2
+  StrCpy \${_RETURN} 1
+  \${if} $1 <> -1
+    System::Call 'kernel32::CloseHandle(p r1)'
+    StrCpy \${_RETURN} 0
+  \${elseif} $2 == 2
+  \${orIf} $2 == 3
+    StrCpy \${_RETURN} 0
+  \${elseif} $2 == 5
+    StrCpy \${_RETURN} 2
+  \${endIf}
+`,
+  );
+  // An update gives the app that started it time to close by itself.
+  expect(macro(nsh, "customCheckAppRunning")).toMatch(
+    /^ {2}\$\{if\} \$\{isUpdated\}\s+!insertmacro CLAWTRATE_WAIT_CLOSED \$R0\s+\$\{else\}\s+!insertmacro CLAWTRATE_IN_USE \$R0\s+\$\{endIf\}\s+StrCmp \$R0 0 clawtrateClosed\n/,
+  );
+});
+
+it("#4970: the installer's PowerShell finds its own modules when PowerShell 7 started the update", () => {
+  expect(macro(include(), "customCheckAppRunning")).toMatch(
+    /SetEnvironmentVariable\(t "PSModulePath", p 0\)'\s+!insertmacro IS_POWERSHELL_AVAILABLE\s+StrCmp \$IsPowerShellAvailable 0 \+2\s+Goto clawtrateAsk\n/,
+  );
+});
+
+it("#4970: an installer that can't tell asks for a manual quit, and a silent one says why and stops before any file changes", () => {
   const nsh = include();
   const check = macro(nsh, "customCheckAppRunning")!;
-  expect(check).toContain(
-    "  !insertmacro IS_POWERSHELL_AVAILABLE\n  StrCmp $IsPowerShellAvailable 0 +2\n    Goto clawtrateAsk",
-  );
+  // A failed or stuck search never means that nothing runs, and nothing is ended by name alone.
+  expect(macro(nsh, "CLAWTRATE_POWERSHELL")).toContain("nsExec::Exec /TIMEOUT=60000 ");
   expect(macro(nsh, "CLAWTRATE_FIND_PROCESS")).toMatch(
     /\$\{if\} \$\{_RETURN\} == 3\s+StrCpy \$\{_RETURN\} 1\s+\$\{elseif\} \$\{_RETURN\} != 0\s+Goto clawtrateAsk/,
   );
   expect(macro(nsh, "CLAWTRATE_KILL_PROCESS")).toContain("StrCmp $R0 0 +2\n    Goto clawtrateAsk");
   expect(nsh).not.toMatch(/!insertmacro (?:FIND|KILL)_PROCESS|taskkill|tasklist/i);
+  // Once the search finds nothing, a program still in use asks too. Retry waits for the quit.
   expect(check).toMatch(
-    /clawtrateAsk:\s+MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION "\$\(appCannotBeClosed\)" \/SD IDCANCEL IDRETRY clawtrateCheckFile\s+clawtrateCancel:\s+SetErrorLevel 2\s+Quit/,
+    /\n {2}!insertmacro CLAWTRATE_WAIT_CLOSED \$R0\s+StrCmp \$R0 1 0 clawtrateClosed\s+clawtrateAsk:\s+MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION "\$\(appCannotBeClosed\)" \/SD IDCANCEL IDRETRY clawtrateRetry\s+clawtrateCancel:\s+!insertmacro CLAWTRATE_SAY_STOPPED\s+SetErrorLevel 2\s+Quit\s+clawtrateRetry:\s+!insertmacro CLAWTRATE_WAIT_CLOSED \$R0\s+StrCmp \$R0 0 0 clawtrateAsk\s+clawtrateClosed:\n$/,
+  );
+  expect(macro(nsh, "CLAWTRATE_SAY_STOPPED")).toMatch(
+    /\$\{if\} \$\{Silent\}\s+System::Call 'kernel32::GetStdHandle\(i -12\) p\.r0'\s+FileWrite \$0 "Clawtrate may still be open, so nothing was changed\. Quit Clawtrate, then try again\./,
   );
   expect(nsis("installSection.nsh")).toMatch(
     /!insertmacro CHECK_APP_RUNNING[\s\S]*!insertmacro uninstallOldVersion SHELL_CONTEXT[\s\S]*!insertmacro installApplicationFiles/,
   );
 });
 
-it("#4970: Retry and the update's silent uninstaller check only the existing executable for write access", () => {
-  const check = macro(include(), "customCheckAppRunning")!;
-  expect(check).toMatch(
-    /!ifdef BUILD_UNINSTALLER\s+\$\{if\} \$\{isUpdated\}\s+Goto clawtrateCheckFile\s+\$\{endIf\}\s+!endif\s+!insertmacro IS_POWERSHELL_AVAILABLE/,
+it("#4970: a silent update that can't remove the old version ends instead of waiting for an answer", () => {
+  const template = nsis("include/installUtil.nsh");
+  // The template's own message has no silent answer. These hooks run in its place.
+  expect(template).toMatch(
+    /!ifmacrodef customUnInstallCheck\s+!insertmacro customUnInstallCheck\s+Return[\s\S]*!ifmacrodef customUnInstallCheckCurrentUser\s+!insertmacro customUnInstallCheckCurrentUser\s+Return/,
   );
-  expect(check.slice(check.indexOf("clawtrateCheckFile:"))).toMatch(
-    /StrCpy \$0 "\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}"\s+System::Call 'kernel32::CreateFileW\(w r0, i 0x40000000, i 0, p 0, i 3, i 0, p 0\) p.r1 \?e'\s+Pop \$2\s+\$\{if\} \$1 != -1\s+System::Call 'kernel32::CloseHandle\(p r1\)'\s+\$\{elseif\} \$2 != 2\s+\$\{andIf\} \$2 != 3\s+;[^\n]*\s+Goto clawtrateAsk/,
+  expect(template).toContain('MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0"\n');
+  const nsh = include();
+  for (const hook of ["customUnInstallCheck", "customUnInstallCheckCurrentUser"])
+    expect(macro(nsh, hook)).toBe("  !insertmacro CLAWTRATE_UNINSTALL_RESULT\n");
+  expect(macro(nsh, "CLAWTRATE_UNINSTALL_RESULT")).toMatch(
+    /\$\{ifNot\} \$\{Errors\}\s+\$\{andIf\} \$R0 != 0\s+MessageBox MB_OK\|MB_ICONEXCLAMATION "\$\(uninstallFailed\): \$R0" \/SD IDOK\s+!insertmacro CLAWTRATE_SAY_STOPPED\s+SetErrorLevel 2\s+Quit/,
   );
+  // No message of this file waits in a silent run.
+  for (const line of nsh.split("\n").filter((l) => /^\s*MessageBox/.test(l)))
+    expect(line).toContain(" /SD ");
 });
 
 it("#4970 #4998: the installer hands PowerShell its folder in a variable, so no name can change the command", () => {
@@ -191,7 +231,7 @@ it("#4970 #4998: the installer hands PowerShell its folder in a variable, so no 
   const shell = macro(nsh, "CLAWTRATE_POWERSHELL")!;
   // The folder goes from a register into the environment: the System plugin never parses it.
   expect(shell).toMatch(
-    /StrCpy \$0 \$INSTDIR\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", t r0\) i.r0'\s+\$\{if\} \$0 == 0\s+Pop \$0\s+Push 2\s+\$\{else\}\s+Pop \$0\s+nsExec::Exec `"\$PowerShellPath" -NoProfile -NonInteractive -C "try \{ \$\{CLAWTRATE_RUNNING\}; \$\{COMMAND\} \} catch \{ exit 2 \}"`\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", p 0\)'/,
+    /StrCpy \$0 \$INSTDIR\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", t r0\) i.r0'\s+\$\{if\} \$0 == 0\s+Pop \$0\s+Push 2\s+\$\{else\}\s+Pop \$0\s+nsExec::Exec \/TIMEOUT=60000 `"\$PowerShellPath" -NoProfile -NonInteractive -C "try \{ \$\{CLAWTRATE_RUNNING\}; \$\{COMMAND\} \} catch \{ exit 2 \}"`\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", p 0\)'/,
   );
   const commands = [...nsh.matchAll(/!insertmacro CLAWTRATE_POWERSHELL "(.*)"/g)].map((m) => m[1]!);
   expect(commands).toEqual([
@@ -204,18 +244,20 @@ it("#4970 #4998: the installer hands PowerShell its folder in a variable, so no 
   expect(macro(nsh, "CLAWTRATE_KILL_PROCESS")).toMatch(
     /StrCpy \$0 "-Force"\s+\$\{else\}\s+StrCpy \$0 ""/,
   );
-  // Keep the handle through both checks and the stop. An unknown owner never counts as ours.
+  // The whole path and this account's SID, checked with the process held open. A process that ends
+  // meanwhile is left out; one whose owner can't be read, or is another, fails the search.
   expect(running).toBe(
     "$$d = $$env:CLAWTRATE_INSTALL_DIR.TrimEnd('\\') + '\\Clawtrate.exe'; " +
       "$$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; " +
       "$$found = @(Get-CimInstance Win32_Process -ErrorAction Stop | ? { " +
       "[string]::Equals($$_.ExecutablePath, $$d, 'OrdinalIgnoreCase') } | % { " +
-      "$$p = [Diagnostics.Process]::GetProcessById($$_.ProcessId); " +
-      "if (-not $$p.Handle) { throw }; " +
-      "$$c = Get-CimInstance -InputObject $$_ -ErrorAction Stop; " +
-      "if (-not [string]::Equals($$c.ExecutablePath, $$d, 'OrdinalIgnoreCase')) { throw }; " +
+      "$$i = $$_; $$p = Get-Process -Id $$i.ProcessId -ErrorAction SilentlyContinue; " +
+      "if ($$p) { try { if (-not $$p.Handle) { throw }; " +
+      "$$c = Get-CimInstance -InputObject $$i -ErrorAction Stop; " +
+      "if ([string]::Equals($$c.ExecutablePath, $$d, 'OrdinalIgnoreCase')) { " +
       "$$o = Invoke-CimMethod -InputObject $$c -MethodName GetOwnerSid -ErrorAction Stop; " +
-      "if ($$o.ReturnValue -ne 0 -or $$o.Sid -ne $$me) { throw }; $$p })",
+      "if ($$o.ReturnValue -ne 0 -or $$o.Sid -ne $$me) { throw }; $$p } " +
+      "} catch { if (-not $$p.HasExited) { throw } } } })",
   );
 });
 

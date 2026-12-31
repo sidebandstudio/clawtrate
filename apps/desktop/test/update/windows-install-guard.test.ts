@@ -310,9 +310,9 @@ const cases: Case[] = [
     allowed: false,
   },
   {
-    name: "a registration with a quote, spaces, symbols and other scripts refuses, and the installer finds its app",
+    name: "a registration with a quote, spaces, symbols, other scripts and a trailing separator refuses, and the installer finds its app",
     machine: null,
-    user: s((at) => at.quote),
+    user: s((at) => at.quote + "\\"),
     launch: program((at) => at.quote),
     quoted: true,
     found: true,
@@ -336,9 +336,10 @@ const cases: Case[] = [
 function installerCheck(): string {
   const nsh = readFileSync(join(import.meta.dirname, "../../packaging/installer.nsh"), "utf8");
   const running = /^!define CLAWTRATE_RUNNING "(.*)"$/m.exec(nsh)![1]!;
-  const line = /!macro CLAWTRATE_POWERSHELL[\s\S]*?nsExec::Exec `"\$PowerShellPath" ([^`]+)`/.exec(
-    nsh,
-  )![1]!;
+  const line =
+    /!macro CLAWTRATE_POWERSHELL[\s\S]*?nsExec::Exec [^`]*`"\$PowerShellPath" ([^`]+)`/.exec(
+      nsh,
+    )![1]!;
   const find = /!insertmacro CLAWTRATE_POWERSHELL "(.*)"\s+Pop \$\{_RETURN\}/.exec(nsh)![1]!;
   return line
     .replace("${CLAWTRATE_RUNNING}", () => running)
@@ -585,7 +586,7 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
     root = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-guard-")));
     const app = join(root, "Clawtrate");
     const made = [app, join(root, "Clawtrate2")];
-    made.push(join(root, "Claw'trate & $x `y [1] (2) \u00e9\u043a\u10e5\u540d"));
+    made.push(join(root, "Claw'trate & $x `y [1] (2); %TEMP% \u00e9\u043a\u10e5\u540d"));
     made.push(join(root, "Claw\u2018\u2019\u201a\u201btrate"));
     for (const folder of made) mkdirSync(folder);
     // The app's folder by its 8.3 name, if this volume gives it one, and by a letter of its own.
