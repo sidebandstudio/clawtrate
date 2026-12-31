@@ -31,6 +31,7 @@ import { createDrafts, draftKey, MAX_DRAFTS, returnedDraft, type Drafts } from "
 import { linkedOn } from "../src/engine.ts";
 import { homeThreadList } from "../src/lists.ts";
 import { menuMaxHeight, shownRows } from "../src/presentation/composer-menus.ts";
+import { TASK_WORDS } from "../src/presentation/summary.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -984,6 +985,28 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     await waitFor(() => sent().length === 1);
     expect(sent()[0]).toMatchObject({ text: "Read this" });
     expect(sent()[0]).not.toHaveProperty("links");
+  });
+
+  it("#8767: a message whose linked chat is still to come says that it loads, not that the phone is offline", async () => {
+    const { chat, drawn, backups, mine, sent } = await onEngine();
+    await focus(drawn);
+    await linkBackups(drawn, "Read this");
+    const { store } = chat.me.client;
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          [chat.botId]: state.tasksByBot[chat.botId]!.filter(({ key }) => key !== backups),
+        },
+        discovery: { ...state.discovery, status: "loading", partial: true, tasksRead: null },
+      })),
+    );
+    await press(one(drawn, "send"));
+    await waitFor(() => all(drawn, "composer-notice").length > 0);
+    expect(textOf(one(drawn, "composer-notice"))).toContain(TASK_WORDS.stillLoading);
+    expect(sent()).toEqual([]);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([backups]);
   });
 
   it("#1894: a linked task renamed to hold a credential this device holds goes with it hidden, as its chip shows it", async () => {

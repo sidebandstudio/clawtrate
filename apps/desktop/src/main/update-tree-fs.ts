@@ -14,5 +14,5 @@ const plain = (
   process.versions.electron ? load("original-fs") : load("node:fs")
 ) as typeof FileSystem;
 
-/** `rm` that never reads an .asar file as a folder. */
-export const rm = plain.promises.rm;
+/** They never read an .asar file as a folder. */
+export const { rm, readdir, lstat } = plain.promises;

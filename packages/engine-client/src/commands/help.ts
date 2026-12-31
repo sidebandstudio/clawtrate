@@ -169,8 +169,8 @@ function programCheck(
       return check(
         "program",
         "problem",
-        `${name} is signed in.`,
-        "It needs a paid plan to run bots.",
+        `${name} is signed in on ${computer} but needs a paid plan.`,
+        "Bots on it can't answer without one.",
         LOOK_SOURCE,
       );
     case "not-signed-in":
