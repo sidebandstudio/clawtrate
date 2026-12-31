@@ -318,8 +318,36 @@ export type ChatEntry =
       /** On the first reply of a moved chat with no person messages, when account reads must ask. */
       readUnproven?: true;
     }
-  | { type: "call"; id: string; title: string; at: number }
-  | { type: "result"; id: string; title: string; text: string; failed: boolean; at: number };
+  | {
+      type: "call";
+      id: string;
+      title: string;
+      at: number;
+      /** The other program's own id of the step, where `id` is another (`steps.ts`). */
+      given?: string;
+    }
+  | {
+      type: "result";
+      id: string;
+      title: string;
+      text: string;
+      failed: boolean;
+      at: number;
+      given?: string;
+    };
+
+type StepEntry = Exclude<ChatEntry, { type: "message" }>;
+
+/** A step in the record: its place in its turn, and whether it has its result. */
+export interface KeptStep {
+  turn: string;
+  id: string;
+  ordinal: number;
+  done: boolean;
+  title: string;
+  /** In a turn no message began: its result, as JSON. Released versions added such turns again. */
+  detail?: string;
+}
 
 export interface ImportView {
   importRow(id: string): ImportRow | undefined;
@@ -375,6 +403,11 @@ export interface ImportView {
   /** The ordinal of the last message an import wrote in the task. */
   lastImported(taskId: string): number;
   firstTurn(taskId: string): string | undefined;
+  /**
+   * The steps an import wrote after the person's message that began the turn `from`, up to their
+   * next one, in order, and those of the turn `also`. None of a turn a message sent here began.
+   */
+  stepsSince(taskId: string, from: string, also: string): KeptStep[];
   /** The work item `id` of the turn, and whether it has its result. */
   itemOf(turnId: string, id: string): { done: boolean } | undefined;
 }
@@ -696,6 +729,34 @@ export function importView(db: DatabaseSync): ImportView {
       ),
     firstTurn: (taskId) =>
       one("SELECT id FROM turns WHERE task_id = ? ORDER BY rowid LIMIT 1", taskId)?.id as string,
+    stepsSince(taskId, from, also) {
+      const rows = db
+        .prepare(
+          `WITH here AS (SELECT rowid AS at FROM turns WHERE id = ?2),
+             next AS (SELECT MIN(turns.rowid) AS at FROM turns JOIN messages ON messages.id = turns.message_id
+               WHERE turns.task_id = ?1 AND turns.rowid > (SELECT at FROM here)
+                 AND messages.role = 'person' AND messages.source IS NOT NULL)
+           SELECT turns.id AS turn, items.id, items.ordinal, items.title,
+             items.detail_json <> 'null' AS done,
+             iif(EXISTS (SELECT 1 FROM messages WHERE messages.id = turns.message_id), NULL,
+               items.detail_json) AS detail
+           FROM turns CROSS JOIN items ON items.turn_id = turns.id
+           WHERE turns.task_id = ?1 AND (turns.id = ?3 OR (turns.rowid >= (SELECT at FROM here)
+               AND turns.rowid < COALESCE((SELECT at FROM next), turns.rowid + 1)))
+             AND NOT EXISTS (SELECT 1 FROM messages
+               WHERE messages.id = turns.message_id AND messages.source IS NULL)
+           ORDER BY turns.rowid, items.ordinal`,
+        )
+        .all(taskId, from, also);
+      return rows.map((row) => ({
+        turn: String(row.turn),
+        id: String(row.id),
+        ordinal: Number(row.ordinal),
+        done: row.done === 1,
+        title: String(row.title),
+        ...(row.detail !== null && { detail: String(row.detail) }),
+      }));
+    },
     itemOf(turnId, id) {
       const row = one("SELECT detail_json FROM items WHERE turn_id = ? AND id = ?", turnId, id);
       return row === undefined ? undefined : { done: row.detail_json !== "null" };
@@ -758,69 +819,200 @@ export interface PlacedEntry {
 
 /**
  * Where one page of a chat leaves off, for the next page of the same run: `open`, the turn this
- * run made that new entries still go in; `known`, the turn of the last entry already in the task,
- * where a call or result already there is looked for.
+ * run made that new entries still go in; `known`, the turn of the last entry already in the task.
+ * The rest is for the run alone, never in the record: `asked`, the turn of the person's last
+ * message when it was there already; `at`, the place in `known` of its last step read; `as`, the
+ * step in the record each named one is, where that has the plain id; `due`, the steps there whose
+ * results weren't read yet; and `out`, the steps left out since that message.
  */
 export interface Carry {
   open?: string;
   known?: string;
+  asked?: string;
+  at?: number;
+  as?: Record<string, KeptStep>;
+  due?: string[];
+  out?: string[];
+}
+
+/** The entries of a page that are new, and what the page says of the others. */
+export interface Placed {
+  /** The new ones, in order. */
+  placed: PlacedEntry[];
+  end: Carry;
+  /** Steps, by their index, that an earlier import left out: what came after them is there. */
+  left: Set<number>;
+  /**
+   * Where the page's last steps begin, when they come right after something already there and
+   * aren't: new when nothing after them in the chat is there, else left out by an earlier import.
+   * They are in `placed`, as at the chat's end. The page's length when there are none.
+   */
+  held: number;
 }
 
 /**
  * The entries not in the task yet, in order, each with the turn it belongs to, and where the page
  * leaves off. New entries go only in turns this run makes: a person's message starts one, and so
  * does the first new entry after what is already there; a turn an earlier run made, or one the
- * person's own message started, is never given anything. A call is known by its turn and its id
- * together, so a call already there, or a result already given, is left out, and an id used again
- * in a later turn is another call.
+ * person's own message started, is given nothing but the result of a step it has without one.
+ *
+ * A step is looked for by its id in all that came over between the person's message before it and
+ * their next one, so an id used again after that is another step. One that isn't there goes where
+ * the chat goes on, unless something after it is there already: there it would stand in the wrong
+ * place, so it stays out.
  */
 export function newEntries(
   view: ImportView,
   taskId: string,
   entries: readonly ChatEntry[],
   carry: Carry = {},
-): { placed: PlacedEntry[]; end: Carry } {
+): Placed {
   const sources = entries.flatMap((entry) => (entry.type === "message" ? [entry.source] : []));
   const there = view.knownMessages(taskId, sources);
   const placed: PlacedEntry[] = [];
-  const calls = new Set<string>();
-  const results = new Set<string>();
-  let { open: turn, known } = carry;
+  const left = new Set<number>();
+  let { open: turn, known, asked, at = 0 } = carry;
+  const as = new Map(Object.entries(carry.as ?? {}));
+  const due = new Set(carry.due);
+  const out = new Set(carry.out);
+  /** The turn of each step this page adds, and which of them have a result, since the person wrote. */
+  const started = new Map<string, string>();
+  const answered = new Set<string>();
+  /** Steps not there, right after something that is. */
+  let waiting: { entry: StepEntry; index: number }[] = [];
+  const waits = new Set<string>();
+
+  let looked = "";
+  const steps = new Map<string, KeptStep[]>();
+  /** The steps there under `id` since the person wrote. */
+  const stepsOf = (id: string): KeptStep[] => {
+    if (known === undefined) return [];
+    const from = asked ?? known;
+    if (looked !== `${from}\n${known}`) {
+      looked = `${from}\n${known}`;
+      steps.clear();
+      for (const step of view.stepsSince(taskId, from, known)) {
+        const same = steps.get(step.id);
+        if (same === undefined) steps.set(step.id, [step]);
+        else same.push(step);
+      }
+    }
+    return steps.get(id) ?? [];
+  };
+  const kept = (entry: StepEntry, index: number): KeptStep | undefined => {
+    // A turn no message began may hold a step from before the person wrote, brought once more by a
+    // released version: it is this one only with the same name and result.
+    const isIt = ({ title, done, detail }: KeptStep): boolean => {
+      if (detail === undefined) return true;
+      if (title !== entry.title && !due.has(entry.id)) return false;
+      const result =
+        entry.type === "result"
+          ? entry
+          : entries.find(
+              (each, at) => at > index && each.type === "result" && each.id === entry.id,
+            );
+      return !done || result?.type !== "result" || JSON.stringify(result.text) === detail;
+    };
+    const same = stepsOf(entry.id).filter(isIt);
+    // They also brought a result that came later as a step of its own.
+    const found = (entry.type === "result" ? same.find((step) => step.done) : undefined) ?? same[0];
+    if (found !== undefined || entry.given === undefined) return found;
+    // And they kept the plain id for the first step of it in each turn: that is this one when it
+    // comes after the last step read there.
+    const plain =
+      as.get(entry.id) ??
+      stepsOf(entry.given).find((step) => step.turn === known && step.ordinal > at && isIt(step));
+    if (plain !== undefined) as.set(entry.id, plain);
+    return plain;
+  };
+  const put = (entry: StepEntry, place: string) => {
+    if (entry.type === "call" ? started.has(entry.id) : answered.has(entry.id)) return;
+    const to = started.get(entry.id) ?? place;
+    const item = to.startsWith(NEW_TURN) ? undefined : view.itemOf(to, entry.id);
+    if (entry.type === "call" ? item !== undefined : item?.done === true) return;
+    if (entry.type === "result") answered.add(entry.id);
+    started.set(entry.id, to);
+    placed.push({ entry, turn: to });
+  };
+  const putWaiting = () => {
+    for (const { entry, index } of waiting) put(entry, (turn ??= `${NEW_TURN}${index}`));
+    waiting = [];
+    waits.clear();
+  };
+  const leaveWaiting = () => {
+    for (const { entry, index } of waiting) {
+      left.add(index);
+      out.add(entry.id);
+    }
+    waiting = [];
+    waits.clear();
+  };
+
   entries.forEach((entry, index) => {
-    const fresh = `${NEW_TURN}${index}`;
     if (entry.type === "message") {
-      if (there.has(entry.source)) {
+      const isThere = there.has(entry.source);
+      if (isThere) leaveWaiting();
+      else putWaiting();
+      const person = entry.role === "person";
+      if (person) for (const each of [started, answered, as, due, out]) each.clear();
+      if (isThere) {
+        const was = known;
         known = there.get(entry.source) ?? known;
+        if (known !== was) at = 0;
+        if (person) asked = known;
         turn = undefined;
         return;
       }
-      if (entry.role === "person") turn = fresh;
-      else turn ??= fresh;
+      if (person) {
+        turn = `${NEW_TURN}${index}`;
+        known = asked = undefined;
+      } else turn ??= `${NEW_TURN}${index}`;
       placed.push({ entry, turn });
       return;
     }
-    if (turn === undefined) {
-      // Right after what is already there: a call or result already in that turn is left out.
-      const item = known === undefined ? undefined : view.itemOf(known, entry.id);
-      if (entry.type === "call" ? item !== undefined : item?.done === true) return;
-      turn = fresh;
+    if (out.has(entry.id)) {
+      left.add(index);
+      return;
     }
-    const key = `${turn}\n${entry.id}`;
-    const item = turn.startsWith(NEW_TURN) ? undefined : view.itemOf(turn, entry.id);
-    if (entry.type === "call") {
-      if (item !== undefined || calls.has(key)) return;
-      calls.add(key);
-    } else {
-      if (item?.done === true || results.has(key)) return;
-      results.add(key);
+    const isNew = started.has(entry.id) || waits.has(entry.id);
+    const step = isNew ? undefined : kept(entry, index);
+    // One this run added on an earlier page is in the turn it goes on with.
+    if (step === undefined || step.turn === turn) {
+      if (turn === undefined && known !== undefined) {
+        waiting.push({ entry, index });
+        waits.add(entry.id);
+      } else put(entry, (turn ??= `${NEW_TURN}${index}`));
+      return;
     }
-    placed.push({ entry, turn });
+    if (entry.type === "result" && !step.done) {
+      // Its step came over before it had one.
+      if (!answered.has(entry.id))
+        placed.push({ entry: { ...entry, id: step.id }, turn: step.turn });
+      answered.add(entry.id);
+      return;
+    }
+    // The result of a step already read says nothing of what comes after what.
+    if (entry.type === "result" && due.delete(entry.id)) return;
+    if (entry.type === "call") due.add(entry.id);
+    leaveWaiting();
+    turn = undefined;
+    at = step.turn === known ? Math.max(at, step.ordinal) : step.ordinal;
+    known = step.turn;
   });
+  const held = waiting[0]?.index ?? entries.length;
+  putWaiting();
   return {
     placed,
+    left,
+    held,
     end: {
       ...(turn === undefined ? {} : { open: turn }),
       ...(known === undefined ? {} : { known }),
+      ...(asked === undefined ? {} : { asked }),
+      ...(at === 0 ? {} : { at }),
+      ...(as.size === 0 ? {} : { as: Object.fromEntries(as) }),
+      ...(due.size === 0 ? {} : { due: [...due] }),
+      ...(out.size === 0 ? {} : { out: [...out] }),
     },
   };
 }
@@ -1135,7 +1327,10 @@ export const IMPORT_WORK_DECIDERS: Record<string, Decider> = {
     }
     // Where the next page goes on from, with the turn this page started as its id.
     const open = end.open?.startsWith(NEW_TURN) ? started.get(end.open) : end.open;
-    const next: Carry = { ...end, ...(open === undefined ? {} : { open }) };
+    const next: Carry = {
+      ...(open === undefined ? {} : { open }),
+      ...(end.known === undefined ? {} : { known: end.known }),
+    };
     const others = from?.others === true && { others: true };
     const first = placed[0]!.entry;
     const unproven = from &&
