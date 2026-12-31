@@ -33,7 +33,7 @@ import {
   writeBotFile,
   type DiskNames,
 } from "./bots/index.ts";
-import { notOwnFolder } from "./bots/own-folder.ts";
+import { checkFolder, type CheckedFolder } from "./bots/own-folder.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { RECEIVED_FOLDER } from "./bots/received.ts";
 import {
@@ -1325,10 +1325,12 @@ export function moveLander(options: {
         throw new MoveRefused(MOVE_NOT_TAKEN);
       }
     };
+    let checked: CheckedFolder = {};
     const held = () => {
       const botId = record.view((state) => state.botOfSource(source));
       const row = botId === undefined ? undefined : record.view((state) => state.bot(botId));
-      if (row?.status !== "ready" || notOwnFolder(record, botsRoot, row.id) !== undefined)
+      if (row) checked = checkFolder(record, botsRoot, row.id);
+      if (row?.status !== "ready" || checked.refused !== undefined)
         throw new MoveRefused(MOVE_NOT_TAKEN);
       return row;
     };
@@ -1429,8 +1431,8 @@ export function moveLander(options: {
         const read = Buffer.from(bytes, "base64");
         if (read.length > BOT_FILE_MAX_BYTES) break;
         try {
-          const here = readBotFileBytes(botsRoot, botId, name);
-          writeBotFile(botsRoot, botId, name, read, here.hash);
+          const here = readBotFileBytes(botsRoot, botId, name, checked.own);
+          writeBotFile(botsRoot, botId, name, read, here.hash, undefined, checked.own);
           record.keepLastLook(botId, null);
         } catch (error) {
           if (error instanceof BotError) break;

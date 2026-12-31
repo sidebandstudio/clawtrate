@@ -122,6 +122,9 @@ const SAVES: [string, (e: Home) => Answer][] = [
   ["a file's removal", (e) => e.call("bot.reference.remove", { name: "plan.md" })],
 ];
 
+/** Those that write a bot's own file, which is held to the folder that was checked. */
+const HELD_SAVES = SAVES.slice(0, 10);
+
 const missing = (e: Home) => ({
   refused: `Bot's folder is missing. Put it back at ${e.folder}, or remove Bot.`,
 });
@@ -145,6 +148,23 @@ describe("#8610: another folder in a bot's place stays as it is", () => {
     expect(save(e)).toEqual({ value: expect.anything() });
     expect(everything(e.folder)).not.toEqual(before);
   });
+
+  it.each(HELD_SAVES)(
+    "#8610: a folder replaced after the check isn't changed by %s",
+    (_what, save) => {
+      const e = setUp();
+      let before: Record<string, string> | undefined;
+      // What the engine looks at next, between the check and the write.
+      const late = e.record.lateLooks.bind(e.record);
+      vi.spyOn(e.record, "lateLooks").mockImplementation((botId) => {
+        before ??= e.replace();
+        return late(botId);
+      });
+      expect(save(e)).toEqual({ refused: expect.any(String) });
+      expect(before).toBeDefined();
+      expect(everything(e.folder)).toEqual(before);
+    },
+  );
 
   it("#8610: a backup of the same bot, made at the same time, still takes a save", () => {
     const e = setUp();

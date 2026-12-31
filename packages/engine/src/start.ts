@@ -24,7 +24,6 @@ import { prepareFolderReads } from "./bots/hold-windows.ts";
 import { keepBefore, keepCutOff, keepRun, lookBefore, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
-import { notOwnFolder } from "./bots/own-folder.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { type CantAskYet, notYetThere } from "./bots/ask-words.ts";
 import { type AskingBot, askStatus, canAsk } from "./bots/can-ask.ts";
@@ -1442,9 +1441,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         }),
         skills: {
           link: (botId, signal, incomplete) =>
-            notOwnFolder(record, botsRoot, botId) === undefined
-              ? linkBotSkills(botsRoot, botId, { incomplete }, signal, () => shared.waiting(botId))
-              : [],
+            linkBotSkills(
+              botsRoot,
+              botId,
+              { incomplete },
+              signal,
+              () => shared.waiting(botId),
+              record.view((state) => state.bot(botId)?.createdAt),
+            ),
           ended: (botId, signal) => skillLinksEnded(botsRoot, botId, signal),
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,

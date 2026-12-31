@@ -41,7 +41,7 @@ import {
   type EffectHandler,
   type EffectReport,
 } from "../worker.ts";
-import type { Bot, BotFileEntry, FoundBot, NewBot, PathFacts } from "./index.ts";
+import type { Bot, BotFileEntry, FoundBot, NewBot, OwnFolder, PathFacts } from "./index.ts";
 import {
   clearUnfinishedCreate,
   copyBot,
@@ -139,7 +139,7 @@ import {
 } from "../memory/index.ts";
 import { broughtAt } from "../import/record.ts";
 import { heldBot, pictureInput, sameCopySource, sentence, type BotWork } from "./record.ts";
-import { notOwnFolder } from "./own-folder.ts";
+import { checkFolder, type CheckedFolder } from "./own-folder.ts";
 import { carriesLinksOut, folderSeen, isSkillName, skillLinkCheck } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
 import { OWNER_DOES } from "../devices/roles.ts";
@@ -929,8 +929,9 @@ const seesProfile = (record: EngineRecord, caller: Caller | undefined): boolean 
 function placeFor(
   { record, botsRoot, profile }: { record: EngineRecord; botsRoot: string; profile?: string },
   caller: Caller | undefined,
+  own?: OwnFolder,
 ): MemoryPlace {
-  const place = { record, botsRoot, ...(caller?.cantWrite && { cantNote: caller.cantWrite }) };
+  const place = { record, botsRoot, own, ...(caller?.cantWrite && { cantNote: caller.cantWrite }) };
   if (profile === undefined) return place;
   return seesProfile(record, caller) ? { ...place, profile } : { ...place, shutProfile: profile };
 }
@@ -1493,6 +1494,8 @@ export function botCallers(options: {
   skillMoved?: (botId: string, name: string, main?: string) => void;
 }): Record<string, DirectRequest> {
   const { record, botsRoot, shared } = options;
+  /** The folder checked for the call being answered: nothing else runs until it has written. */
+  let checked: CheckedFolder = {};
   /** Where the engine puts no link: a skill of the bot's own comes back there. */
   const noLinkAt = (botId: string) => () => shared?.waiting(botId) ?? [];
   /** Where a new item of a request goes, for who may put it there. */
@@ -1566,17 +1569,25 @@ export function botCallers(options: {
       const name = payloadText(payload, "name");
       const text = payloadText(payload, "text");
       const skill = /^skills\/([^/]+)\/SKILL\.md$/u.exec(name)?.[1];
-      const place = placeFor(options, caller);
+      const place = placeFor(options, caller, checked.own);
       const written = writtenByPerson(place, botId, name, text, Date.now(), () =>
-        writeBotFile(botsRoot, botId, name, text, hash, () => {
-          // Even an identical SKILL.md may belong to a replacement folder.
-          if (
-            skill !== undefined &&
-            payload.skillMade !== undefined &&
-            skillMade(botsRoot, botId, name) !== payload.skillMade
-          )
-            throw new BotError("changed", "the file changed since it was read");
-        }),
+        writeBotFile(
+          botsRoot,
+          botId,
+          name,
+          text,
+          hash,
+          () => {
+            // Even an identical SKILL.md may belong to a replacement folder.
+            if (
+              skill !== undefined &&
+              payload.skillMade !== undefined &&
+              skillMade(botsRoot, botId, name) !== payload.skillMade
+            )
+              throw new BotError("changed", "the file changed since it was read");
+          },
+          checked.own,
+        ),
       );
       // A bot a bot made can no longer be undone once a client has written to it.
       const id = `bot-file-written:${randomUUID()}`;
@@ -1607,7 +1618,7 @@ export function botCallers(options: {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      const place = placeFor(options, caller);
+      const place = placeFor(options, caller, checked.own);
       const text = itemTextOf(payload);
       if (changeItem(place, botId, payloadText(payload, "id"), text, Date.now())) {
         itemWritten(botId);
@@ -1619,7 +1630,7 @@ export function botCallers(options: {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      const place = placeFor(options, caller);
+      const place = placeFor(options, caller, checked.own);
       const listed = listedItem(payload);
       const text = payloadText(payload, "text");
       if (editItem(place, botId, payloadText(payload, "id"), text, Date.now(), listed)) {
@@ -1632,7 +1643,7 @@ export function botCallers(options: {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      const place = placeFor(options, caller);
+      const place = placeFor(options, caller, checked.own);
       const listed = listedItem(payload);
       const cut = removeItem(place, botId, payloadText(payload, "id"), listed, Date.now());
       itemWritten(botId);
@@ -1642,7 +1653,7 @@ export function botCallers(options: {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      const place = placeFor(options, caller);
+      const place = placeFor(options, caller, checked.own);
       if (putItemBack(place, botId, payloadText(payload, "undo"), payloadText(payload, "text"))) {
         itemWritten(botId);
       }
@@ -1652,7 +1663,7 @@ export function botCallers(options: {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      const place = placeFor(options, caller);
+      const place = placeFor(options, caller, checked.own);
       const { turnId, title, itemId } = changeRef(payload);
       restore(place, botId, turnId, title, itemId);
       return {};
@@ -1662,13 +1673,13 @@ export function botCallers(options: {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
-      revert(placeFor(options, caller), botId, changeRef(payload), Date.now());
+      revert(placeFor(options, caller, checked.own), botId, changeRef(payload), Date.now());
       return {};
     }),
     // An item as the person typed it, line breaks and all (#6451).
     "bot.memory.write": aboutReadyBot(record, (botId, payload, caller) => {
       const { scope, taskId } = itemScope(botId, payload, caller);
-      const place = placeFor(options, caller);
+      const place = placeFor(options, caller, checked.own);
       if (writeItem(place, botId, scope, payloadText(payload, "text"), taskId, Date.now())) {
         itemWritten(botId);
       }
@@ -1677,7 +1688,7 @@ export function botCallers(options: {
     "bot.memory.add": aboutReadyBot(record, (botId, payload, caller) => {
       const { scope, taskId } = itemScope(botId, payload, caller);
       const from = originOf(payload);
-      const place = placeFor(options, caller);
+      const place = placeFor(options, caller, checked.own);
       addItem(place, botId, scope, payloadText(payload, "text"), taskId, Date.now(), from);
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
@@ -1825,7 +1836,7 @@ export function botCallers(options: {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));
       }
       const changeId = payloadText(payload, "changeId");
-      undoSetting(record, botsRoot, botId, changeId, Date.now(), caller?.from);
+      undoSetting(record, botsRoot, botId, changeId, Date.now(), caller?.from, checked.own);
       return {};
     }),
     // The owner's app told them of these deleted bots.
@@ -1856,12 +1867,9 @@ export function botCallers(options: {
       (payload: Payload, ...rest: [signal?: AbortSignal, caller?: Caller]) => {
         const { botId } = payload;
         // Nothing waits from this look to the write.
-        const refused =
-          typeof botId === "string" ? notOwnFolder(record, botsRoot, botId) : undefined;
-        if (refused !== undefined) {
-          folderChanged(record, String(botId), "missing");
-          return { refused };
-        }
+        checked = typeof botId === "string" ? checkFolder(record, botsRoot, botId) : {};
+        if (checked.missing) folderChanged(record, String(botId), "missing");
+        if (checked.refused !== undefined) return { refused: checked.refused };
         const ready = typeof botId === "string" && isReady(record, botId);
         const before = lookOutside(record, botsRoot, ready ? botId : undefined);
         const about = before && skillOf(kind, payload);
