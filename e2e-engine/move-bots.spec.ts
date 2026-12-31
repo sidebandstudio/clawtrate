@@ -152,7 +152,7 @@ test("#7347: a bot whose routine needs a file stays here, routine and file with 
     // Office is updated: the same bot goes, once a person there allows it.
     door.older = false;
     await sheet.getByRole("button", { name: "Move again" }).click();
-    await expect(sheet).toContainText("Allow it on office, in its Settings › Computers.", {
+    await expect(sheet).toContainText("The move continues once someone approves it on office.", {
       timeout: 30_000,
     });
     await office.owner.call("machine.move.allow", { machineId, bots: 1 });

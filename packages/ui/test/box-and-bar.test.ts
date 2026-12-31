@@ -414,6 +414,6 @@ it("#6649: with an answer to Stop and settle lost, the real engine's chat has bo
   });
   await here.draw("box");
   await waitUntil(() => copies().length === 0, "both back in the box");
-  expect(here.text()).toBe("Then the pots.\nThen the path.\nHalf a thought");
+  expect(here.text()).toBe("Then the pots.\n\nThen the path.\n\nHalf a thought");
   expect(here.waiting()).toBe(0);
 });

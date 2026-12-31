@@ -2290,6 +2290,16 @@ button.status-line[data-tool]:hover > .status-meter {
   font-size: var(--text-md);
 }
 
+/* Named keys, such as Ctrl+Shift+Enter, are wider than signs: the longest sets the column. */
+.shortcuts dl[data-keys="named"] {
+  grid-template-columns: max-content minmax(0, 1fr);
+}
+
+.shortcuts dl[data-keys="named"] > div {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+}
+
 .shortcuts dd {
   margin: 0;
 }

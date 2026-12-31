@@ -21,6 +21,7 @@
           - paragraph: Codex didn't finish installing.
           - paragraph: The download didn't finish.
           - button "Try again"
+          - button "Get help"
           - group: Other ways
         - listitem:
           - paragraph: Sign in

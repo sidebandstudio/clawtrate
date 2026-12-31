@@ -159,6 +159,12 @@ export function joinNames(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
+/** Names with a comma before the last word too: "A", "A or B", "A, B, or C". */
+export const listed = (names: readonly string[], last: "and" | "or"): string =>
+  names.length < 3
+    ? names.join(` ${last} `)
+    : `${names.slice(0, -1).join(", ")}, ${last} ${names.at(-1)}`;
+
 /** On the engine, the machine's name for words that take one; on a gateway, undefined. */
 export const engineMachine = (connection: {
   engine?: true | undefined;
@@ -185,6 +191,13 @@ export const allowedOn = (connection: {
 export const botsElsewhere = (
   connection: Pick<ConnectionState, "scopes" | "otherComputer">,
 ): boolean => connection.otherComputer?.current === true || !connection.scopes.includes("owner");
+
+/** The same Mac in Computer use and in a chat, even on a device without a screen viewer. */
+export const sessionMac = (connection: ConnectionState): string =>
+  botsElsewhere(connection) ? machineName(connection) : "this Mac";
+
+export const waitingForMac = (mac: string) =>
+  mac === "this Mac" ? "Waiting while you use the Mac" : `Waiting while someone uses ${mac}`;
 
 /** This Mac to its owner. A paired manager needs the engine to offer its own screen. */
 export function availableMac(connection: ConnectionState): string | undefined {

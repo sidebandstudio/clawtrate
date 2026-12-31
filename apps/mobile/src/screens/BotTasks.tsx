@@ -8,7 +8,8 @@
 // writes (components/TaskActions.tsx).
 
 import { actionWords, type Bot, type ClawtrateState, type Task } from "@clawtrate/core";
-import { noTasksBody, taskLabel, TASK_WORDS } from "../presentation/summary.ts";
+import { LIST_WORDS, noTasksBody, taskLabel, TASK_WORDS } from "../presentation/summary.ts";
+import { tasksCurrent, tasksToCome } from "../presentation/access.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { useState, type ReactElement } from "react";
 import {
@@ -89,7 +90,7 @@ export function BotTasks({
   const runtime = useRuntime();
   const { redact, drafts } = runtime;
   const saved = state.connection.engine ? drafts.list(state.connection.gatewayId) : undefined;
-  const current = state.connection.status === "connected" && state.discovery.status === "ready";
+  const current = tasksCurrent(state);
   const tasks = state.tasksByBot[bot.id] ?? [];
   const actions = useTaskActions({
     state,
@@ -462,7 +463,7 @@ export function BotTasks({
           renderItem={renderItem}
           ListFooterComponent={
             <>
-              {rows.every((task) => task.isMain) &&
+              {(rows.every((task) => task.isMain) || tasksToCome(state)) &&
                 (state.discovery.status === "ready" ? (
                   <View style={{ padding: S["space-3"], gap: S["space-1"] }}>
                     <Txt weight="medium">{TASK_WORDS.none}</Txt>
@@ -476,7 +477,9 @@ export function BotTasks({
                   </View>
                 ) : (
                   <Txt size={S["text-sm"]} color="text-faint" style={{ padding: S["space-3"] }}>
-                    {TASK_WORDS.loading}
+                    {tasksToCome(state) && state.connection.status !== "connected"
+                      ? LIST_WORDS.partial
+                      : TASK_WORDS.loading}
                   </Txt>
                 ))}
               {actions.archived}

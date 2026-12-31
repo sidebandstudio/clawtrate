@@ -9,6 +9,7 @@ import { type By, keepChanges, lookOutside } from "./changes.ts";
 import { BotError, entryAt, walk } from "./files.ts";
 import { ownSkillFiles } from "./index.ts";
 import { archiveKey } from "./learned.ts";
+import { notOwnFolder } from "./own-folder.ts";
 import { sentence } from "./record.ts";
 import {
   ARCHIVED,
@@ -57,6 +58,8 @@ export function createOwnSkills(options: {
     !shared.isShared(botId, name) && ownSkillFiles(botsRoot, botId, [name])[0] !== undefined;
   /** Moves a skill's folder, and keeps that `by` did. */
   const move = <T>(botId: string, by: By, removed: boolean, work: () => T & { name: string }) => {
+    const refused = notOwnFolder(record, botsRoot, botId);
+    if (refused !== undefined) return { refused };
     const before = lookOutside(record, botsRoot, botId);
     let moved: T & { name: string };
     try {

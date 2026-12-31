@@ -356,6 +356,23 @@ describe("what came over", () => {
     expect(leftGroups({ botRemoved: 1 }, "openclaw")).toEqual({ groups: [], total: 0 });
   });
 
+  it("#8737: names skills turned off in Hermes, and folders of skills outside it", () => {
+    const { groups, total } = leftGroups({ skillsOff: 2, skillFolders: 1 }, "hermes");
+    expect(total).toBe(3);
+    expect(groups.map(({ title, line, count }) => [title, line, count])).toEqual([
+      [
+        "Skills turned off in Hermes",
+        "To bring one over, turn it on in Hermes, then bring over again.",
+        2,
+      ],
+      [
+        "Folders with more skills outside Hermes",
+        "They stay where they are. Copy the skills your bot needs by hand.",
+        1,
+      ],
+    ]);
+  });
+
   it("counts what stayed behind in plain groups, a person's own changes left out", () => {
     expect(text(sheet({ run: run(3, 3) }))).toContain("\n45 things stayed behind\n");
     expect(

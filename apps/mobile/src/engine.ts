@@ -199,6 +199,8 @@ export function engineClient(
     here: false,
     showsServiceWaits: true,
     showsWorkspaces: true,
+    // On a slow connection the newest chats open before the rest of a long list came.
+    showsPartList: true,
     // Keep recently visited chats ready for instant reopening via incremental `after` follow.
     cacheClosedTasks: 16,
     // A connection that dies but looks open, after a network change, is let go and dialled again

@@ -108,7 +108,7 @@ function setUp(wrap: (store: FileStore) => FileStore = (store) => store) {
     VALUES ('bot-2', 'Two', 'null', 'codex', 'full', 0, 'ready')`);
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot);
-  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex" });
+  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex", at: 0 });
   const folder = join(botsRoot, "bot-1");
   const put = (file: string, content: string | Uint8Array, mode = 0o644) => {
     mkdirSync(join(folder, file, ".."), { recursive: true });

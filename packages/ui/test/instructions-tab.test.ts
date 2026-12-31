@@ -102,6 +102,7 @@ vi.stubGlobal("localStorage", {
 vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 // A page with nothing focused. Markdown listens for copies on it.
 vi.stubGlobal("document", { addEventListener: () => {}, activeElement: null });
+vi.stubGlobal("window", { addEventListener: () => {} });
 afterAll(() => vi.unstubAllGlobals());
 
 let tree: Renderer | null = null;

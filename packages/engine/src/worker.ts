@@ -11,6 +11,7 @@ import {
 } from "./effects.ts";
 import { transaction } from "./schema.ts";
 import type { Command, CommitResult, Effect, Payload } from "./types.ts";
+import { ENGINE_CLOSING } from "./wire/frames.ts";
 
 /** What a handler reports; it is committed as a command. */
 export interface EffectReport {
@@ -82,7 +83,7 @@ export class EffectDeferredError extends Error {}
 /** A handler couldn't finish because the engine is closing. It runs at the next start. */
 export class EngineClosingError extends EffectDeferredError {
   constructor() {
-    super("The engine is closing.");
+    super(ENGINE_CLOSING);
     this.name = "EngineClosingError";
   }
 }

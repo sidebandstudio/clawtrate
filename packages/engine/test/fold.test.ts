@@ -24,6 +24,7 @@ it("#7326: a word is found with and without its accents, however they are writte
     ["İstanbul", "istanbul"],
     [apart("が"), "が"],
     [apart("각"), "각"],
+    ["Ada’s Café – plan", "ada's cafe - plan"],
   ] as const)
     expect(finds(text, query), `${text} by ${query}`).toBe(true);
 });

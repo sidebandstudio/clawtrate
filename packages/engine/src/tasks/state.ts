@@ -6,7 +6,7 @@ import { forgetGoogleReadIn } from "../connections/google-models.ts";
 import type { BotAgent } from "../bots/bot.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { fold } from "../fold.ts";
-import { FOLLOW_MAX_EVENTS, headSequence, page } from "../log.ts";
+import { FOLLOW_MAX_EVENTS, headSequence, orderOf, page } from "../log.ts";
 import { broughtMarks, keptWriter } from "../moved-writer.ts";
 import { stmt } from "../statements.ts";
 import type {
@@ -550,8 +550,13 @@ const LOCAL_CHANGES = new Set([
   "task.model.set",
   "task.demoted",
   "message.sent",
+  "message.steered",
+  "message.handed",
+  "message.progress",
   "bot.message",
   "turn.began",
+  "turn.handed",
+  "turn.stopping",
   "turn.ended",
   "item.changed",
   "item.files",
@@ -1286,7 +1291,9 @@ export const TASK_READERS: Record<string, Reader> = {
       place.limit = Math.floor(rows.length / 2);
       rows.length = place.limit;
     }
-    return { value: page(db, taskId, { ...place, steps }) };
+    const value = page(db, taskId, { ...place, steps });
+    const order = orderOf(db, taskId, value.turns, { id: before, ordinal: place.before });
+    return { value: { ...value, order } };
   },
 
   /**
