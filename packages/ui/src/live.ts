@@ -1865,6 +1865,16 @@ const CHANGE_FIRST = new Set([
 /** What Try again sends: the message again, the copy the host holds, or its words. */
 export type Resend = Extract<NonNullable<RetryPlan>, { kind: "again" | "retained" | "text" }>;
 
+function turnLimitReason(engine: boolean, limitPage?: string) {
+  if (limitPage !== undefined)
+    return engine
+      ? `Clawtrate stopped it at the time limit set in Settings › ${limitPage}. Send a message to pick up where it left off.`
+      : "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off.";
+  return engine
+    ? "Clawtrate stopped this reply."
+    : "The gateway confirmed that Clawtrate stopped this reply. Send a message to pick up where it left off.";
+}
+
 /**
  * What the failed-turn card says, and what its Try again sends (section 17; #663, #686): its title
  * and reason, a message the gateway couldn't run in plain words (`notRun`), whether it happened on
@@ -1878,8 +1888,8 @@ export function turnErrorOf(
   bot: string,
   /** On the engine: its own words, and its limit stopped it, set now perhaps to another length. */
   connection?: EngineConnection,
-  /** Kept for callers that supply a page name. */
-  _limitPage?: string,
+  /** A caller without a Change the limit button supplies the page to name instead. */
+  limitPage?: string,
 ) {
   const engine = connection?.engine === true;
   // No message is known to have started it: said to be for an earlier one, with no Try again.
@@ -1928,9 +1938,7 @@ export function turnErrorOf(
         ? `${notRun.reason} Try again.`
         : notRun.reason
     : ending.kind === "turn-limit"
-      ? engine
-        ? "Clawtrate stopped this reply."
-        : "The gateway confirmed that Clawtrate stopped this reply. Send a message to pick up where it left off."
+      ? turnLimitReason(engine, limitPage)
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."
         : ending.kind === "failed"
