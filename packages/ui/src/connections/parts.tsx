@@ -3,7 +3,7 @@
 
 import type { Bot } from "@clawtrate/core";
 import { Avatar } from "../Avatar.tsx";
-import { haveAccess } from "./words.ts";
+import { ACCESS_WORDS, haveAccess } from "./words.ts";
 import calendarLogo from "./logos/calendar.svg";
 import gmailLogo from "./logos/gmail.svg";
 import googleLogo from "./logos/google-g.png";
@@ -28,8 +28,8 @@ export const CalendarMark = () => (
 const FACES = 3;
 
 /**
- * The bots that hold access on an account, overlapped, the rest counted; named for VoiceOver, but
- * for the `paused`, which the row's line says.
+ * The bots that hold access on an account, overlapped, the rest counted; named for VoiceOver, the
+ * `paused` of them as paused.
  */
 export function Faces({ bots, paused = [] }: { bots: readonly Bot[]; paused?: readonly Bot[] }) {
   const named = bots.filter((bot) => !paused.includes(bot)).map((bot) => bot.name);
@@ -38,9 +38,11 @@ export function Faces({ bots, paused = [] }: { bots: readonly Bot[]; paused?: re
   return (
     <span
       className="cx-faces"
-      {...(named.length > 0
-        ? { role: "img", "aria-label": haveAccess(named) }
-        : { "aria-hidden": true })}
+      role="img"
+      aria-label={[
+        ...(paused.length > 0 ? [ACCESS_WORDS.pausedFor(paused.map((bot) => bot.name))] : []),
+        ...(named.length > 0 ? [haveAccess(named)] : []),
+      ].join(". ")}
     >
       {shown.map((bot) => (
         <span className="cx-face" key={bot.id}>

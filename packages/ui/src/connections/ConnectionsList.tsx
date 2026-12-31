@@ -120,7 +120,7 @@ export function GoogleRow({
           <span className="visually-hidden">{`${ACCESS_WORDS.google}, ${account.address}`}</span>
         </>
       }
-      // The row's name has said the address: its line adds only what the account needs.
+      // The row's name has said the address, and who is paused: its line adds only what the account needs.
       line={
         <>
           <span aria-hidden="true">
@@ -129,7 +129,11 @@ export function GoogleRow({
           </span>
           {needs && (
             <>
-              <span className="cx-needs" data-tone={needs.amber ? "warn" : undefined}>
+              <span
+                className="cx-needs"
+                data-tone={needs.amber ? "warn" : undefined}
+                aria-hidden={paused.length > 0 || undefined}
+              >
                 {needs.word}
               </span>
             </>
@@ -161,7 +165,7 @@ export function ConnectionRow({
   name: ReactNode;
   line: ReactNode;
   bots: readonly Bot[] | null;
-  /** Those of them its line says are paused. */
+  /** Those of them whose access is paused. */
   paused?: readonly Bot[] | undefined;
   onOpen: (id: string) => void;
 }) {

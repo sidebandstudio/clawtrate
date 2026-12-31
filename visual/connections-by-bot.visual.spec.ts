@@ -185,9 +185,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           .filter({ hasText: "desk@" });
         await expect(desk).toContainText("Access paused for Pip");
         // Read out, a paused bot isn't also one that has access.
-        await expect(desk).toHaveAccessibleName(/Access paused for Pip/);
-        await expect(desk).toHaveAccessibleName(/Otto has access/);
-        await expect(desk).not.toHaveAccessibleName(/Pip (and|has|have)/);
+        await expect(desk).toHaveAccessibleName(
+          "Google, desk@example.com Access paused for Pip. Otto has access",
+        );
+        await expect(desk).toHaveAccessibleDescription("");
         await desk.click();
         await page.getByRole("tab", { name: "Pip", exact: true }).click();
         await expect(why).toBeVisible();
