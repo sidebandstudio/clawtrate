@@ -113,6 +113,9 @@ describe("packaging configuration", () => {
       'DeleteRegKey HKCU "Software\\Classes\\clawtrate"',
     ];
     expect(install.match(/DeleteRegKey.*/g)).toEqual(removed);
+    expect(install).toMatch(
+      /\$\{if\} \$installMode == "all"\s+\$\{andIf\} \$clawtratePerUserDir == \$INSTDIR\s+DeleteRegKey[^\n]*\s+DeleteRegKey[^\n]*\s+\$\{endIf\}/,
+    );
     expect(script.match(/DeleteRegKey HKCU.*/g)).toEqual(removed);
   });
 

@@ -126,11 +126,12 @@ export class Computer {
     return run.finish(() => run.body(`${context}\n!insertmacro CHECK_APP_RUNNING\n${removal}`));
   }
 
-  /** The installer's own steps around a new copy for every user in `folder`: its links and entries. */
-  register(folder: string) {
+  /** The installer's own steps around a new copy in `folder`: its links and entries. */
+  register(folder: string, mode: "CurrentUser" | "all" = "all") {
     const run = new Run(this, false, "S:\\setup.exe", "/S", folder);
-    Object.assign(run.vars, { installmode: "all", appexe: `${folder}\\Clawtrate.exe` });
-    run.body("SetShellVarContext all\n!insertmacro customInit\n!insertmacro customInstall");
+    Object.assign(run.vars, { installmode: mode, appexe: `${folder}\\Clawtrate.exe` });
+    const context = `SetShellVarContext ${mode === "all" ? "all" : "current"}`;
+    run.body(`${context}\n!insertmacro customInit\n!insertmacro customInstall`);
   }
 
   /** Starts an uninstaller's file, with `folder` as the one it is for. */

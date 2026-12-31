@@ -101,7 +101,8 @@ it("#8783: a folder whose uninstaller is gone keeps its files from another copy'
   expect(state()).toEqual(before);
 });
 
-const MISSING = /uninstaller is missing from this folder, or Windows can't read it:[^]*Nothing was/;
+const MISSING =
+  /uninstaller is missing from this folder, or Windows can't read it:[^]*install Clawtrate again, then uninstall it\.$/;
 
 it("#8783: a copy moved by hand, with its old folder left, is told that the uninstaller there is missing", () => {
   const moved = "D:\\Moved\\Clawtrate";
@@ -217,6 +218,13 @@ it("#8783: an install for every user takes over a folder that Windows has for th
   expect(pc.registry.has("HKCU install InstallLocation")).toBe(true);
   pc.register(MACHINE);
   expect([...pc.registry.keys()].filter((key) => /^HKCU/.test(key))).toEqual([]);
+});
+
+it("#8783: an update of this account's only copy keeps its entry on Windows' list", () => {
+  pc.install("HKCU", USER, "old", OLD);
+  pc.register(USER, "CurrentUser");
+  expect(pc.registry.get("HKCU install InstallLocation")).toBe(USER);
+  expect(pc.registry.has("HKCU uninstall UninstallString")).toBe(true);
 });
 
 it("#8783: an install for every user leaves this account's copy in another folder on Windows' list", () => {

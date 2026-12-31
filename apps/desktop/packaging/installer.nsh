@@ -278,7 +278,7 @@
           Pop $0
           ${if} $0 == "nothing"
           ${orIf} $1 != ""
-            MessageBox MB_OK|MB_ICONEXCLAMATION "Clawtrate's uninstaller is missing from this folder, or Windows can't read it:$\r$\n$INSTDIR$\r$\n$\r$\nNothing was removed. Try again. If you see this again, install Clawtrate in this folder, then uninstall it." /SD IDOK
+            MessageBox MB_OK|MB_ICONEXCLAMATION "Clawtrate's uninstaller is missing from this folder, or Windows can't read it:$\r$\n$INSTDIR$\r$\n$\r$\nNothing was removed. Try again. If you see this again, install Clawtrate again, then uninstall it." /SD IDOK
             SetErrorLevel 2
             Quit
           ${endIf}
@@ -597,10 +597,10 @@ Var pid
 ; An install for every user removes the old copy for every user, then this account's. The template
 ; copies both uninstallers to one temporary name, so where the second is gone, the first would run
 ; again, in the second copy's folder (#8783). This is the template's own answer to the first removal
-; (handleUninstallResult in installUtil.nsh). Then the first uninstaller goes.
+; (handleUninstallResult in installUtil.nsh), without its log lines, which nothing shows. Then the
+; first uninstaller goes.
 !macro customUnInstallCheck
   ${if} ${Errors}
-    DetailPrint `Uninstall was not successful. Not able to launch uninstaller!`
     StrCpy $R0 0
   ${endIf}
   ${if} $R0 == 0
@@ -623,7 +623,6 @@ Var pid
   ${endIf}
   ${if} $R0 != 0
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0"
-    DetailPrint `Uninstall was not successful. Uninstaller error code: $R0.`
     SetErrorLevel 2
     Quit
   ${endIf}
