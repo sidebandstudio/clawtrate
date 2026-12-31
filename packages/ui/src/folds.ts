@@ -15,6 +15,22 @@ export function openLiveFold(panel: HTMLElement): void {
   panel.hidden = false;
 }
 
+/** A team answer keeps all its words in the page but clips them until Show all. */
+export function openTeamAnswer(node: Node): boolean {
+  const bubble = node.parentElement?.closest<HTMLElement>(".team-body .bubble[data-folded]");
+  if (!bubble) return false;
+  const button = bubble
+    .closest(".team-body")
+    ?.querySelector<HTMLButtonElement>(
+      `.team-more[aria-controls="${CSS.escape(bubble.id)}"][aria-expanded="false"]`,
+    );
+  if (!button) return false;
+  button.click();
+  // As with the live panel, measure the match before the control redraws.
+  delete bubble.dataset.folded;
+  return true;
+}
+
 /** The run whose block a working line opens to, or null for anything else (#4730). */
 export function runOfWorkingLine(line: Element | null | undefined): string | null {
   const panel = document.getElementById(line?.getAttribute("aria-controls") ?? "");
