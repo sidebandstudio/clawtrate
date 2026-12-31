@@ -35,6 +35,8 @@ const CHANGED =
   "The team or its chat changed. Check the original team chat before running this routine again.";
 const MISSING = "Delivery.xlsx is missing. This routine won't run until you choose it again.";
 const lost: RoutineFile = { id: "f1", name: "Delivery.xlsx", type: "", size: 5, lost: true };
+/** What the state has of it: the page and the editor read the file itself. */
+const LOST = { fileIds: [lost.id], lostFiles: 1 };
 const routine = (over: Partial<Routine> = {}): Routine => ({
   ...{ id: "r1", botId: "otto", name: "Stock", enabled: true, text: "Count it.", textCut: false },
   schedule: { kind: "every", everyMs: 3_600_000, expr: null, tz: null, at: null, name: null },
@@ -65,7 +67,11 @@ const stateOf = (one: Routine, tasks: Task[]): ClawtrateState => ({
   routines: { ...initialState.routines, status: "loaded", schedulerOn: true, routines: [one] },
 });
 
-async function shown(first: ClawtrateState, at: Partial<RoutinesNav> = {}) {
+async function shown(
+  first: ClawtrateState,
+  at: Partial<RoutinesNav> = {},
+  files: RoutineFile[] = [lost],
+) {
   let state = first;
   let nav: RoutinesNav = { ...ROUTINES_HOME, ...at };
   const sent: BridgeCommand[] = [];
@@ -79,6 +85,7 @@ async function shown(first: ClawtrateState, at: Partial<RoutinesNav> = {}) {
       if (command.type === "readUnreadRoutines") return [];
       if (command.type === "readRoutineRuns") return { runs: [], nextOffset: null };
       if (command.type === "readRoutineTeam") return { status: "unsupported" };
+      if (command.type === "readRoutine") return { ...state.routines.routines[0]!, files };
       if (command.type === "readRoutineFiles")
         return new Promise((resolve) => looks.push(resolve as never));
       return new Promise(() => {});
@@ -161,9 +168,12 @@ it("#7350: Duplicate restores only that routine's edits and saves its own copy o
   vi.stubGlobal("innerHeight", 900);
   const copy = async (id: string) => {
     const files = [{ id: `file-${id}`, name: "Delivery.xlsx", type: "", size: 5 }];
-    const view = await shown(stateOf(routine({ id, files, target: "isolated" }), [main]));
+    const fileIds = files.map((file) => file.id);
+    const one = routine({ id, fileIds, target: "isolated" });
+    const view = await shown(stateOf(one, [main]), {}, files);
     await view.duplicate();
-    await act(async () => view.looks[0]!({ uses: [], choose: [] }));
+    // The copy's own files are read first, and only then looked for.
+    await act(async () => view.looks.at(-1)!({ uses: [], choose: [] }));
     return view;
   };
   try {
@@ -231,7 +241,7 @@ it("#6571: Save pressed before the chat was known as a team's saves nothing by i
 
 it("#6571: a page with a held team and a missing file says the team alone, then the file, which can only be removed", async () => {
   const both = routine({
-    ...{ enabled: false, pausedReason: "team", files: [lost], lastRunAt: 1 },
+    ...{ enabled: false, pausedReason: "team", ...LOST, lastRunAt: 1 },
     ...{ lastStatus: "error", lastFailure: "not-started", lastError: CHANGED },
   });
   const view = await shown(stateOf(both, TEAM), { routine: "r1" });
@@ -240,7 +250,7 @@ it("#6571: a page with a held team and a missing file says the team alone, then 
   expect(view.named("Choose again")).toHaveLength(0);
 
   // The team is kept: the file is still missing, and the editor takes no other in its place.
-  await view.become(stateOf(routine({ files: [lost] }), TEAM));
+  await view.become(stateOf(routine(LOST), TEAM));
   expect(view.said("routine-state")).toEqual([expect.stringContaining(MISSING)]);
   await view.press("Choose again");
   expect(view.named("Choose Delivery.xlsx again")).toHaveLength(0);

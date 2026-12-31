@@ -1532,17 +1532,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : undefined;
     const you = record.view((state) => viewerShown(state, viewer));
     const personAt = tools?.personAtMac?.task();
+    const checking = ({ running }: ShellTask) =>
+      running !== undefined && tools?.checkingApps?.has(running.turnId);
     const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
     const limitOf = (id: string) => (connection.limitIn ? near?.minutes(id) : undefined);
     const rows =
       personAt === undefined &&
       usedIn === undefined &&
-      !tasks.some(({ id }) => loading?.has(id) || limitOf(id) !== undefined)
+      !tasks.some(
+        (task) => checking(task) || loading?.has(task.id) || limitOf(task.id) !== undefined,
+      )
         ? tasks
         : tasks.map((task) => ({
             ...task,
             ...(task.id === personAt && { personAtMac: true as const }),
             ...(task.id === usedIn && { usesMac: true as const, ...tools?.macSession?.seen() }),
+            ...(checking(task) && { checkingApp: true as const }),
             ...(loading?.has(task.id) && { loadsTools: true as const }),
             ...(limitOf(task.id) !== undefined && { limitIn: limitOf(task.id)! }),
           }));
@@ -3425,6 +3430,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const { refusedFor, refusedKind, refusedDetail } = receipt;
         const error = receipt.error ?? "refused";
         const reason = error === STILL_ARRIVING ? stillArriving(payload.botId) : error;
+        // A replay can arrive after the brief has moved or been replaced. A receipt
+        // never points to the replacement or reveals a routine in a different chat.
+        const briefId = refusedDetail?.briefId;
+        const showBrief =
+          kind === "checkin.create" &&
+          receipt.kind === kind &&
+          scopes.includes("read") &&
+          typeof briefId === "string" &&
+          typeof payload.taskId === "string" &&
+          payload.purpose === "brief" &&
+          record.view((state) => {
+            const existing = state.checkIn(briefId);
+            return (
+              existing?.purpose === "brief" &&
+              existing.botId === payload.botId &&
+              existing.target === "one-task" &&
+              existing.taskId === payload.taskId
+            );
+          });
         if (refusedKind === "app-record-changed") {
           // As it is now, for the writer to look at: the receipt keeps no value.
           const { appId } = payload;
@@ -3446,6 +3470,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           id,
           ok: false,
           reason,
+          ...(showBrief && { briefId }),
           ...(refusedFor !== null && { taskId: refusedFor }),
           ...(refusedKind !== null && { kind: refusedKind }),
           ...(refusedKind === "week-limit" &&
@@ -6022,6 +6047,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   });
   const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
   const unsubscribeSession = tools?.macSession?.subscribe(queueShell);
+  const unsubscribeChecking = tools?.checkingApps?.subscribe(queueShell);
   const unsubscribeLoading = loading?.subscribe(queueShell);
   const unsubscribeTrying = live?.onTrying((taskId, turnId, trying) => {
     for (const connection of connections)
@@ -6050,6 +6076,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeCopied?.();
     unsubscribePerson?.();
     unsubscribeSession?.();
+    unsubscribeChecking?.();
     unsubscribeLoading?.();
     unsubscribeTrying?.();
     devices.close();

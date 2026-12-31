@@ -492,7 +492,8 @@ export type RunError = {
   /**
    * On the engine, for an `auth-required` run: the model choice the agent said needs signing in.
    * It is about that choice alone; no subscription is signed out by it. For a `model-refused` run:
-   * the model the run asked its agent for, by the agent's id for it.
+   * the model the run asked its agent for, by the agent's id for it. For a `usage-limit` run,
+   * the weekly window when the engine confirmed a single model family reached its limit.
    */
   choice?: string;
   /** On the engine, for an `other` run: a rule of the bot's that its agent can't be held to stopped it. */

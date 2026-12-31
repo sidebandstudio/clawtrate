@@ -1,10 +1,15 @@
 // The files a routine's editor would save (#6571): what the instruction names in the chat, what the
 // person took out, chose or added, and what stops a save.
-import { sameRoutineFiles, type RoutineChatFile, type RoutineFile } from "@clawtrate/core";
+import {
+  changedFields,
+  sameRoutineFiles,
+  type RoutineChatFile,
+  type RoutineFile,
+} from "@clawtrate/core";
 import { expect, it } from "vitest";
 import { draftFiles, fileChoices, filesProblem } from "../src/routines/Files.tsx";
 import { fieldsOfDraft, forBot, mineOver, newDraft, type Draft } from "../src/routines/draft.ts";
-import { ROUTINE_FILES } from "../src/routines/words.ts";
+import { fileLabel, ROUTINE_FILES } from "../src/routines/words.ts";
 
 const chatFile = (id: string, name: string): RoutineChatFile => ({
   ...{ id, name, type: "", size: 5, at: 1, by: "person" },
@@ -56,6 +61,30 @@ it("#6571: a lost file stops a new routine, not another change to the one that l
   expect(ROUTINE_FILES.lost(lost.files)).toBe(
     "Delivery.xlsx is missing. This routine won't run until you choose it again.",
   );
+});
+
+it("#6698: files of one name are told apart by size, then by place", () => {
+  const same = [
+    ...[
+      file("a", "Plan.pdf", { size: 82_000 }),
+      file("b", "plan.pdf", { size: 82_100, lost: true }),
+    ],
+    ...[file("c", "Plan.pdf", { size: 91_000 }), file("d", "Other.csv")],
+  ];
+  expect(same.map((each) => fileLabel(each, same))).toEqual([
+    ...["Plan.pdf (82 KB, 1 of 2)", "plan.pdf (82 KB, 2 of 2)", "Plan.pdf (91 KB)", "Other.csv"],
+  ]);
+  expect(ROUTINE_FILES.lost(same)).toContain("plan.pdf (82 KB, 2 of 2) is missing.");
+});
+
+it("#6698: before their names are read, files are compared by id: as many others are a change", () => {
+  const files = [file("a", "Delivery.xlsx"), file("b", "Shelves.csv")];
+  const { files: _, ...bare } = fieldsOfDraft(draft({ files }));
+  const unread = { ...bare, fileIds: ["a", "b"] };
+  expect(changedFields(unread, { ...bare, files })).toEqual([]);
+  expect(changedFields(unread, { ...bare, fileIds: ["a", "b"] })).toEqual([]);
+  expect(changedFields(unread, { ...bare, fileIds: ["a", "c"] })).toEqual(["files"]);
+  expect(changedFields(unread, bare)).toEqual(["files"]);
 });
 
 it("#6571: files stay with their bot, and a change of them is the person's own beside another's", () => {

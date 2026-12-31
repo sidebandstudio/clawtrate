@@ -1047,6 +1047,116 @@ it("#4280: the page of a Mac's engine that runs while Clawtrate is open says so 
   act(() => renderer.unmount());
 });
 
+describe("#6407: the engine that the Clawtrate app on a Mac runs", () => {
+  const byApp = "The Clawtrate app on Garden Mac updates it.";
+  const check = { type: "checkEngineUpdate" };
+  const shown = (renderer: ReactTestRenderer, id: string) =>
+    renderer.root
+      .findAll((node) => typeof node.type === "string" && node.props.testID === id && !hidden(node))
+      .map(textOf);
+  const refused = { engineUpdate: { phase: "failed", reason: "not-packaged" } } as const;
+
+  it("says that the app there updates it, with nothing to press, and is never asked for an update", () => {
+    const { renderer, one, two, second } = pairedSettings(true, undefined, { withApp: true });
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    const says = () => {
+      expect(shown(renderer, "engine-update-row-line")).toEqual([byApp]);
+      expect(shown(renderer, "engine-update-open")).toEqual([]);
+      expect(shown(renderer, "engine-check")).toEqual([]);
+      expect(shownText(renderer.root)).not.toContain("Couldn't check for updates");
+    };
+    says();
+    // Also over what a check answered before the phone knew that the app runs it.
+    act(() => second.update((state) => ({ ...state, ...refused })));
+    says();
+    expect(two.send).not.toHaveBeenCalled();
+    // The Mac's other engine, which runs in the background, is still asked.
+    expect(one.send).toHaveBeenCalledExactlyOnceWith(check);
+    act(() => renderer.unmount());
+  });
+
+  it("names the computer by its number beside another Mac of that name", () => {
+    const { renderer, one, two, machines } = pairedSettings(true, undefined, { withApp: true });
+    Object.assign(one.engineSession!, { withApp: true });
+    act(() => machines.set([one, two]));
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(shown(renderer, "engine-update-row-line")).toEqual([
+      "The Clawtrate app on Garden Mac 2 updates it.",
+    ]);
+    act(() => renderer.unmount());
+  });
+
+  it("while it is away, also after a fresh start of the iPhone app, its page has the same row, and promises no check once it is back", () => {
+    const { renderer, second } = pairedSettings(false, undefined, { withApp: true });
+    // The iPhone doesn't keep the version between launches.
+    act(() =>
+      second.update((state) => ({
+        ...state,
+        connection: { ...state.connection, serverVersion: null },
+      })),
+    );
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(shown(renderer, "engine-update-row-line")).toEqual([byApp]);
+    expect(shownText(renderer.root)).toContain("Software update");
+    expect(shown(renderer, "engine-update-access")).toEqual([]);
+    back(renderer);
+    press(renderer, "machine-open-1");
+    expect(shown(renderer, "engine-update-row-line")).toEqual([]);
+    expect(shown(renderer, "engine-update-access")).toEqual(["Reconnect to check for updates."]);
+    act(() => renderer.unmount());
+  });
+
+  it("says so to a person without permission to update, and to one who can't run the computer that only its owner updates", () => {
+    const { renderer, second } = pairedSettings(true, undefined, { withApp: true });
+    const may = (change: Partial<ConnectionState>) =>
+      act(() =>
+        second.update((state) => ({ ...state, connection: { ...state.connection, ...change } })),
+      );
+    may({ canManage: false });
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(shown(renderer, "engine-update-row-line")).toEqual([byApp]);
+    expect(shown(renderer, "engine-update-access")).toEqual([]);
+    may({ cantRunComputer: true });
+    expect(shown(renderer, "engine-update-row-line")).toEqual([]);
+    expect(shown(renderer, "engine-update-access")).toEqual([
+      "Only the owner can install updates.",
+    ]);
+    act(() => renderer.unmount());
+  });
+
+  it("is asked once as soon as it says that the app no longer runs it", () => {
+    const { renderer, one, two, machines } = pairedSettings(true, undefined, { withApp: true });
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(two.send).not.toHaveBeenCalled();
+    Object.assign(two.engineSession!, { withApp: false });
+    act(() => machines.set([one, two]));
+    expect(two.send).toHaveBeenCalledExactlyOnceWith(check);
+    expect(shown(renderer, "engine-update-row-line")).toEqual([]);
+    act(() => renderer.unmount());
+  });
+
+  it("one that runs in the background, or is too old to say, is asked and keeps today's words", () => {
+    const { renderer, two, second } = pairedSettings(true);
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(two.send).toHaveBeenCalledExactlyOnceWith(check);
+    act(() => second.update((state) => ({ ...state, ...refused })));
+    expect(shown(renderer, "engine-update-row-line")).toEqual([
+      "Couldn't check for updates on Garden Mac 2.",
+    ]);
+    press(renderer, "engine-update-open");
+    expect(shown(renderer, "engine-update-line")).toEqual([
+      "Clawtrate on Garden Mac 2 wasn't installed from a release, so update it the way it was installed.",
+    ]);
+    act(() => renderer.unmount());
+  });
+});
+
 it("#5753: Computers says Add computer, the Mac's word, to pair another", () => {
   const { renderer } = pairedSettings(false);
   press(renderer, "gateway-details-open");
@@ -5740,6 +5850,39 @@ describe("F-206: Notifications in iPhone Settings", () => {
     change({ pushOffUntil: true, status: "disconnected" });
     press(renderer, "device-notifications-hour");
     expect(line()).toContain(`${where} will pause alerts when it reconnects.`);
+    act(() => renderer.unmount());
+  });
+
+  it("#6407: Update beside the alerts of an engine that the Clawtrate app on a Mac runs says that the app updates it, and asks for no check", () => {
+    const push = {
+      device: createStore<boolean | number>(true),
+      waiting: createStore(false),
+      permission: createStore<Permission | null>("granted"),
+      choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
+      showWords: null,
+    } as unknown as Push;
+    const { renderer, machines, one, two, second } = pairedSettings(true, undefined, {
+      push,
+      withApp: true,
+    });
+    act(() => {
+      second.update((state) => ({
+        ...state,
+        connection: { ...state.connection, pushOffUntil: false },
+      }));
+      machines.set([one, two]);
+    });
+    press(renderer, "notifications");
+    press(renderer, "alerts-update-2");
+    const said = ["heading", "title", "line"].map((part) =>
+      textOf(host(renderer, `engine-update-${part}`)[0]!),
+    );
+    expect(said).toEqual([
+      "Software update",
+      "The Clawtrate app on Garden Mac updates it.",
+      "Update the app there.",
+    ]);
+    expect(two.send).not.toHaveBeenCalled();
     act(() => renderer.unmount());
   });
 

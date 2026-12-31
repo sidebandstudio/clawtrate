@@ -912,6 +912,8 @@ export type TurnFailure =
       readonly kind: "usage_limit";
       readonly resetsAt?: string;
       readonly free?: true;
+      /** The weekly window Claude Code explicitly rejected, when it named one model. */
+      readonly choice?: "seven_day_opus" | "seven_day_sonnet";
       readonly message?: string;
     }
   /** `not_found`: the agent's program is not on this computer. */

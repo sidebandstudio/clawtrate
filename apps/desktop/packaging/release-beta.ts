@@ -73,6 +73,7 @@ import {
   LATEST_MAC_NAME,
   MAC_ARCHITECTURES,
   makeLatestMac,
+  PUSH_SENDER_URL,
   releaseFolder,
   REPOSITORY,
   TEAM_ID,
@@ -843,12 +844,6 @@ export type PackEngine = (
   session: EngineSession,
   given: NodeJS.ProcessEnv,
 ) => Promise<{ team: string }>;
-
-/**
- * The push sender a released engine sends its notifications to, the Mac app's own engine too
- * (docs/development/push-sender.md).
- */
-export const PUSH_SENDER_URL = "https://push.clawtrate.dev";
 
 export const packEngine: PackEngine = async (runner, version, out, session, given) => {
   const base = ENGINE_DEPS(given);

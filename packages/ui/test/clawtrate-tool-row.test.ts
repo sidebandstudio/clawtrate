@@ -19,6 +19,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StatusLine } from "../src/StatusLine.tsx";
 import {
+  appToRetry,
   clawtrateToolName,
   clawtrateToolRow,
   engineToolOf,
@@ -166,6 +167,43 @@ describe("which calls the live line draws as a Clawtrate tool row", () => {
       expect(drawn(tool, 1)).toContain('class="clawtrate-mark"');
     },
   );
+
+  it("#8736: the checking line follows the engine's turn, also before a tool receipt, and gives way to Stop", () => {
+    const waiting = step("clawtrate: make_app");
+    const checkingApp = "run-1";
+    expect(viewOf([waiting], { checkingApp, quiet: true })).toMatchObject({
+      phrase: "Still checking the app",
+      tool: "clawtrate",
+    });
+    expect(viewOf([waiting], { checkingApp: "earlier" }).tool).toBeUndefined();
+    expect(viewOf([waiting], { checkingApp, engine: false }).tool).toBeUndefined();
+    const stopping = run([waiting], { state: "stopping" });
+    expect(statusLineFor(stopping, transcript([stopping]), { ...engine, checkingApp }).phrase).toBe(
+      "Stopping…",
+    );
+  });
+
+  it("#8736: only an unpublished app the bot has not since fixed offers another try", () => {
+    const text = "The app isn't published yet.";
+    const result = { text, totalChars: text.length };
+    const failed = own("make_app", undefined, { status: "failed", result });
+    const ended = (...steps: Step[]) => run(steps, { state: "completed" });
+    expect(appToRetry(ended(failed, own("read_task", undefined, { status: "done" })))).toEqual({
+      runId: "run-1",
+      callId: failed.toolCallId,
+    });
+    expect(appToRetry(run([failed]))).toBeUndefined();
+    expect(appToRetry(ended(failed, own("make_app", "Lifts", { status: "done" })))).toBeUndefined();
+    expect(appToRetry(ended(step("make_app", {}, { status: "failed", result })))).toBeUndefined();
+    expect(
+      appToRetry(
+        ended({
+          ...failed,
+          result: { ...result, text: "The app's code has a mistake for the bot to put right." },
+        }),
+      ),
+    ).toBeUndefined();
+  });
 
   it("#6984: the app guide says an app is being worked on until the next call", () => {
     const guide = own("list_apps", "App guide", { status: "done" });

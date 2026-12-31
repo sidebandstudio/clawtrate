@@ -1907,6 +1907,11 @@ export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed
 export const RULES_CHOICE = "rules";
 /** A turn's `failureChoice` when what is used up is its agent's own free models, not the agent. */
 export const FREE_MODELS_CHOICE = "free-models";
+/** A usage limit confirmed for one Claude Code model family alone. */
+export const isModelLimitChoice = (
+  choice: unknown,
+): choice is "seven_day_opus" | "seven_day_sonnet" =>
+  choice === "seven_day_opus" || choice === "seven_day_sonnet";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
 /**
@@ -2047,7 +2052,8 @@ export interface Turn {
    * (an agent's own model id, which may name its provider). For `model-refused`, the model the turn
    * asked for, when it named one. For `other`, `RULES_CHOICE` when a rule of the bot's its agent
    * can't be held to stopped it: what to change is the bot's rules. For `usage-limit`,
-   * `FREE_MODELS_CHOICE` when it is the limit of the agent's own free models. Not there for any
+   * `FREE_MODELS_CHOICE` for the agent's own free models, or the weekly window for a single
+   * Claude Code model family (`isModelLimitChoice`). Not there for any
    * other failure.
    */
   failureChoice?: string;
@@ -4196,6 +4202,8 @@ export interface ShellTask extends Task {
    * Never in the record, so a restart ends it. An app from before it ignores it.
    */
   loadsTools?: true;
+  /** Only while the engine checks an app for the task's running turn. */
+  checkingApp?: true;
   /**
    * In the last minutes before the time limit stops its run: how many whole minutes are left, as the
    * engine counts them. Absent while the run waits for the person. To an app that asks alone
@@ -5750,6 +5758,8 @@ export type ServerFrame =
       kind?: RefusalKind;
       /** With `week-limit`: what the box needs. */
       weekLimit?: WeekLimitRefused;
+      /** The brief that prevented a second create in this chat, if still there. */
+      briefId?: string;
       /** For readers with `app-record-changed`: the record's id, and what it is now, null for one removed. */
       recordId?: string;
       record?: AppRecord | null;

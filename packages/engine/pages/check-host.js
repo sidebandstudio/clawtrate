@@ -17,12 +17,23 @@ async function _check({ frame, worker, page, probe, views, records, collections,
   const shown = (record) => {
     const { fields = [] } = collections.find(({ key }) => key === record.collection) ?? {};
     const unset = Object.fromEntries(fields.map((field) => [field.key, field.default ?? null]));
-    return { ...record, values: { ...unset, ...record.values } };
+    return { revision: 1, ...record, values: { ...unset, ...record.values } };
   };
   const tell = (view, message) =>
     view.element.contentWindow.postMessage({ openPage: true, ...message }, "*");
   const write = (view, { n, ops }) => {
-    for (const { op, id, set, seen } of ops) {
+    for (const { op, id, set, seen, revision, collection } of ops) {
+      if (op === "remove") {
+        const record = view.kept.get(id);
+        if (!record) return tell(view, { appReply: { n, error: "That entry was removed." } });
+        if (
+          (collection !== undefined && record.collection !== collection) ||
+          (revision !== undefined && (record.revision ?? 1) !== revision)
+        )
+          return tell(view, {
+            appReply: { n, error: "That entry changed since. Look at it again." },
+          });
+      }
       if (op !== "update" || !seen) continue;
       const record = view.kept.get(id);
       if (!record) return tell(view, { appReply: { n, error: "That entry was removed." } });
@@ -49,11 +60,16 @@ async function _check({ frame, worker, page, probe, views, records, collections,
         removed.push(op.id);
         continue;
       }
-      if (op.op === "update" && !was) continue;
+      if (
+        op.op === "update" &&
+        (!was || Object.keys(op.set).every((key) => was.values[key] === op.set[key]))
+      )
+        continue;
       const now = Date.now();
       const id = was?.id ?? `added-${said.writes.length}`;
       const record = {
         ...(was ?? { id, collection: op.collection, createdAt: now }),
+        revision: was ? (was.revision ?? 1) + 1 : 1,
         values: { ...was?.values, ...(op.values ?? op.set) },
         ...{ updatedAt: now, by: { kind: "person", name: "You", you: true } },
       };

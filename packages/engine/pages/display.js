@@ -76,8 +76,14 @@
         const seen = each.seen === undefined ? undefined : plain(each.seen);
         if (!set || seen === null || !name(id)) return null;
         ops.push({ op, id, set, ...(seen && { seen }) });
-      } else if (op === "remove" && name(id)) ops.push({ op, id });
-      else return null;
+      } else if (op === "remove" && name(id)) {
+        const { revision } = each;
+        if (collection !== undefined && !name(collection)) return null;
+        if (revision === undefined) ops.push({ op, id, ...(collection && { collection }) });
+        else if (name(collection) && Number.isSafeInteger(revision) && revision > 0)
+          ops.push({ op, id, collection, revision });
+        else return null;
+      } else return null;
     }
     if (new TextEncoder().encode(JSON.stringify(ops)).length > MAX_APP_WRITE_BYTES) {
       refuse("total");

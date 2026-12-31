@@ -364,6 +364,24 @@ describe("a turn the agent refused for one model choice", () => {
     ).not.toHaveProperty("rules");
   });
 
+  it("#7196: a failed run keeps the model window as well as the reason and reset", () => {
+    const limit = {
+      failureMessage: "Limit reached",
+      failureChoice: "seven_day_sonnet",
+      resetsAt: 1_000,
+    };
+    expect(ended({ failureKind: "usage-limit", ...limit })).toMatchObject({
+      message: limit.failureMessage,
+      kind: "usage-limit",
+      choice: limit.failureChoice,
+      resetsAt: 1_000,
+    });
+    expect(ended({ failureKind: "other", ...limit })).not.toHaveProperty("choice");
+    expect(
+      ended({ failureKind: "usage-limit", ...limit, failureChoice: "seven_day_unknown" }),
+    ).not.toHaveProperty("choice");
+  });
+
   it("#7556: a limit on another computer keeps its reset without naming this computer’s plan", () => {
     const limit = { failureKind: "usage-limit", failureMessage: "Limit reached.", resetsAt: 2_000 };
     const error = {

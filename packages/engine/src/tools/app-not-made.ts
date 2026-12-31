@@ -1,6 +1,7 @@
 // What is said when a bot's app can't be made or changed. The bot reads the whole refusal, with what
 // to do next. The person reads only what went wrong, on the call's row (`ToolRefusal.forPerson`):
 // the engine records those words as the row's, and what the bot was told for its Raw view (#6966).
+import { APP_UNPUBLISHED } from "@clawtrate/core";
 import {
   APP_ICON_BAD,
   APP_NOTE_BAD,
@@ -41,13 +42,19 @@ export const refuseApp = (told: string, wrong = RECORDS.get(told)): never => {
 /** A refused change of an app: its row also says that nothing happened to the app. */
 export function unchanged(error: unknown): never {
   if (!(error instanceof ToolRefusal) || error.forPerson === undefined) throw error;
-  if (error.forPerson === APP_WRONG.changed) throw error;
+  if (error.forPerson === APP_WRONG.changed || error.forPerson === APP_UNPUBLISHED.revise_app)
+    throw error;
   const forPerson = `${error.forPerson} The app stays as it was.`;
   throw new ToolRefusal(error.message, { cause: error, forPerson });
 }
 
-// What a bot is told to do once its app couldn't be looked at (#6955), after the engine's own
-// sentence, which the person reads alone.
+// What a bot is told after the browser's reason (#6955). The person sees the effect on the app.
 const NEXT = "Try once more. If it fails again, tell the person that the app couldn't be made.";
-export const APP_NOT_MADE = `There is no app yet. ${NEXT}`;
-export const APP_NOT_CHANGED = `The app stays as it was. ${NEXT}`;
+export const APP_NOT_MADE = {
+  told: `There is no app yet. ${NEXT}`,
+  forPerson: APP_UNPUBLISHED.make_app,
+};
+export const APP_NOT_CHANGED = {
+  told: `The app stays as it was. ${NEXT}`,
+  forPerson: APP_UNPUBLISHED.revise_app,
+};
