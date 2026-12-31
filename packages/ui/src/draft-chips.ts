@@ -62,8 +62,10 @@ export function letGoChips(key: string): void {
   else draftChips.delete(key);
 }
 
-export function writeDraftChips(key: string, chips: readonly MenuRow[]): void {
+/** Without `lasts`, they are this window's alone. */
+export function writeDraftChips(key: string, chips: readonly MenuRow[], lasts = true): void {
   try {
+    if (!lasts) throw new Error("Not to be stored");
     const kept = keptOf(chips);
     if (kept !== null) localStorage.setItem(keptAt(key), kept);
     else localStorage.removeItem(keptAt(key));

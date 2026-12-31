@@ -18,7 +18,7 @@ import {
   type AttachmentInfo,
   type ClawtrateBridge,
 } from "@clawtrate/core";
-import { onDropped, storage } from "./kept-drafts.ts";
+import { onDropped, storage, unkeptDrafts } from "./kept-drafts.ts";
 import {
   ENGINE_FILES,
   filesIn,
@@ -281,6 +281,8 @@ function setStuck(key: string, files: readonly AttachmentInfo[]): void {
  */
 export function sureOfFiles(key: string): void {
   const asked = unsureFilesOf(key);
+  const lender = lent.get(key);
+  if (lender) sureOfFiles(lender);
   if (asked.size === 0) return;
   // One that another window has taken off by now wasn't asked of yet.
   if (catchUp(key)) looked.delete(key);
@@ -288,16 +290,42 @@ export function sureOfFiles(key: string): void {
   setUnsure(key, new Map([...unsureFilesOf(key)].filter(([id]) => !asked.has(id))));
   setKept(key, kept.get(key) ?? []);
 }
+/** Whether the browser says all it keeps of the files of the draft `key`, if this page can read any. */
+export const canReadFiles = (key: string): boolean => catchUp(key) !== null || !hasRead;
+export const isSavedFile = (key: string, file: Attached): boolean =>
+  !!savedAt(key)?.files.some(({ id }) => id === entryOf(file)?.id);
+/** By a draft's key, the one its box shows files of that are still kept there, and only there. */
+const lent = new Map<string, string>();
 /**
- * Ahead of the files themselves, as the draft `from` goes on under `to`. An order kept there gives
- * way to the mark as they are written (`setKept`).
+ * Keeps `files`, those of both drafts, for `to` with what is asked of them, while they are kept for
+ * `from` still. False where the browser didn't take it all.
  */
-export function moveStuck(from: string, to: string): void {
+export function moveFiles(from: string, to: string, files = kept.get(to) ?? []): boolean {
+  const saved = savedAt(from);
+  lent.delete(to);
+  // Ahead of the files: an order kept there gives way to the mark as they are written.
   setUnsure(to, new Map([...unsureFilesOf(to), ...unsureFilesOf(from)]));
-  setUnsure(from, SURE);
-  const gone = stuckFilesOf(from);
-  if (gone.length > 0) setStuck(to, [...stuckFilesOf(to), ...gone]);
-  setRefused(to, [...refusedFilesOf(to), ...refusedFilesOf(from)]);
+  const [gone, still] = [stuckFilesOf(from), refusedFilesOf(from)];
+  setStuck(to, [...without(stuckFilesOf(to), gone), ...gone]);
+  setRefused(to, [...without(refusedFilesOf(to), still), ...still]);
+  setKept(to, files);
+  if (!hasRead) return true;
+  const now = savedAt(to);
+  const named = without(saved?.files ?? [], gone);
+  if (!saved || !now || without(named, now.files).length > 0) return false;
+  return now.asks || !asksOf(to, now.files);
+}
+/** The box of `to` shows the files of `from`, and nothing of that is kept for `to`. */
+export function lendFiles(from: string, to: string): void {
+  lent.set(to, from);
+  setKept(to, kept.get(to) ?? []);
+}
+/** The files of `from` are those of `to` from now on, or once the browser takes them. */
+export function settleFiles(from: string, to: string): void {
+  // Of files that are at `to` already, that they left `from` says nothing.
+  if (lent.has(to)) catchUp(from);
+  if (moveFiles(from, to)) setKept(from, []);
+  else lendFiles(from, to);
 }
 const isAsked = (key: string): boolean => valuesAt([ORDER + key])?.[0] === ASK;
 /**
@@ -361,6 +389,9 @@ function catchUp(key: string): Saved | null {
  * the storage can't say what became of them, they are asked of as well, once.
  */
 export function mayHaveLeft(key: string): boolean {
+  const lender = lent.get(key);
+  if (lender && mayHaveLeft(lender))
+    setUnsure(key, new Map([...unsureFilesOf(key), ...unsureFilesOf(lender)]));
   if (catchUp(key)) looked.delete(key);
   else if (hasRead) {
     const [last, sure] = [seen.get(key)?.ids, looked.get(key)];
@@ -383,6 +414,11 @@ export function takesOff(key: string, file: Attached): boolean {
   const names = LASTING.map(({ start }) => start + key);
   const gone = [...without(stuckFilesOf(key), [info]), info];
   const others = without(refusedFilesOf(key), [info]);
+  const lender = lent.get(key);
+  if (lender && !takesOff(lender, file)) {
+    setRefused(key, [...others, info]);
+    return false;
+  }
   let done = !hasRead;
   const saved = catchUp(key);
   if (saved) {
@@ -531,7 +567,15 @@ function setKept(key: string, files: readonly Attached[]): void {
     return;
   }
   // What another window took off stays off there, unless the person keeps it.
-  const isOwn = ({ id }: AttachmentInfo) => unsureFilesOf(key).get(id) !== false;
+  const lender = lent.get(key);
+  const theirs = infosOf(lender ? (kept.get(lender) ?? []) : []);
+  // One taken off or sent here goes from where it is still kept too.
+  if (lender && without(theirs, infosOf(files)).length > 0)
+    changeKept(lender, (all) =>
+      all.filter((file) => infosOf([file]).some((i) => ids.includes(i.id))),
+    );
+  const isOwn = (info: AttachmentInfo) =>
+    unsureFilesOf(key).get(info.id) !== false && without([info], theirs).length > 0;
   const own = files.filter((file) => infosOf([file]).every(isOwn));
   const lists = LASTING.map(({ start, lasts }, at) => {
     const now = savedOf(own.filter(lasts));
@@ -674,6 +718,7 @@ onDropped((which, dropped) => {
   for (const key of [...unsure.keys()]) if (which(key)) setUnsure(key, SURE);
   for (const all of [seen, looked, unchecked])
     for (const key of [...all.keys()]) if (which(key)) all.delete(key);
+  for (const key of [...lent.keys()]) if (which(key)) lent.delete(key);
   for (const [key, files] of [...kept]) {
     if (!which(key)) continue;
     letGoFiles(files);
@@ -793,6 +838,9 @@ export function followHeldFiles(bridge: Host): () => void {
     // Nor what waits to be asked of at the next start.
     for (const key of new Set([...stuck.keys(), ...unsure.keys(), ...refused.keys()]))
       setKept(key, kept.get(key) ?? []);
+    // Not ahead of the words they are with.
+    for (const [to, from] of [...lent])
+      if (unkeptDrafts().get(to) !== Infinity) settleFiles(from, to);
     storeFiles();
     // Past what a host holds at most, the first are ones it lost: the next look asks for the rest.
     const attachmentIds = [...kept.values()].flatMap(heldIds).slice(0, MAX_PENDING_ATTACHMENTS);

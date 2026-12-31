@@ -1,3 +1,4 @@
+import { digestKey, digestOf } from "@clawtrate/core";
 import { dropEntry, extraEntries } from "./apps/entry-copy.ts";
 
 // Drafts are the person's unsent words: kept per gateway and task for this
@@ -245,8 +246,11 @@ export function writeEntry(
     const all = theirs || !words ? others : both(both(above, words), below);
     const own = theirs ? "" : words;
     const here = choices.get(key);
+    // Those kept here for another bot wait for the person's choice until these are in their place.
+    const waits = here && words && !others && kept.words && here.to !== keptChoices(key).to;
+    if (waits) saveChoices(key, { ...here, to: "null" }, "");
     try {
-      if (here && words) saveChoices(key, here, others);
+      if (here && words && !waits) saveChoices(key, here, others);
     } catch {
       // Even if the hold or the app won't fit, keep the words.
     }
@@ -259,7 +263,18 @@ export function writeEntry(
     }
     if (!words && here?.to === "null") here.to = null;
     mine.set(key, own);
+    if (waits) changeChoices(key, {});
   });
+}
+let isHereOnly = false;
+/** Runs `change`: what it writes is this window's alone, as where the storage has no room for it. */
+export function hereOnly(change: () => void): void {
+  isHereOnly = true;
+  try {
+    change();
+  } finally {
+    isHereOnly = false;
+  }
 }
 function write(
   key: string,
@@ -272,6 +287,7 @@ function write(
   const memoryOnly = secret || (unkept.get(key) ?? Infinity) < Infinity;
   let since = memoryOnly && text ? Date.now() : 0;
   try {
+    if (isHereOnly) throw new Error("Not to be stored");
     keep(memoryOnly ? earlier : both(earlier, text));
   } catch {
     // Storage may be full or unavailable; the draft still lives for this page.
@@ -372,6 +388,8 @@ function saveChoices(key: string, here: Choices, others: string) {
     else storage().setItem(partAt("-app", key), app);
   }
 }
+/** For the words written next: they are stored with those. */
+export const choose = (key: string, next: Choices): void => void choices.set(key, next);
 export function changeChoices(key: string, change: Partial<Choices>): void {
   const here = { ...draftChoices(key), ...change };
   choices.set(key, here);
@@ -411,16 +429,44 @@ export function draftArrived(key: string): boolean {
   }
 }
 export function markArrived(key: string): void {
-  if (draftArrived(key)) return;
+  taken.delete(key);
   try {
-    storage().setItem(arrivedMark(key), "1");
+    if (storage().getItem(arrivedMark(key)) !== "1") storage().setItem(arrivedMark(key), "1");
   } catch {
+    draftAnew(key);
     arrivedHere.add(key);
+  }
+}
+/**
+ * By the stand-in's key, the very words the browser kept there as its conversation took them in. The
+ * mark says so (`stored`) until they are gone there, and is plain then: the same words written there
+ * later are new ones.
+ */
+const taken = new Map<string, string>();
+const markOf = (key: string): string => {
+  const words = [ENTRY, WORDS_ALONE].map((name) => storage().getItem(name + key));
+  return `taken ${digestKey(digestOf(JSON.stringify(words)))}`;
+};
+export function markTaken(key: string, stored: boolean): void {
+  try {
+    taken.set(key, markOf(key));
+    if (stored) storage().setItem(arrivedMark(key), markOf(key));
+  } catch {
+    // Without the mark, a start after a close right here has them twice.
+  }
+}
+export function isTaken(key: string): boolean {
+  try {
+    const mark = markOf(key);
+    return taken.get(key) === mark || storage().getItem(arrivedMark(key)) === mark;
+  } catch {
+    return false;
   }
 }
 /** The person writes in the box of `key` again: a new draft, not decided yet. */
 export function draftAnew(key: string): void {
   arrivedHere.delete(key);
+  taken.delete(key);
   try {
     storage().removeItem(arrivedMark(key));
   } catch {

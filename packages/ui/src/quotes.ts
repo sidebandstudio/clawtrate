@@ -325,10 +325,13 @@ export function moveQuotes(gatewayId: string | null, from: string, to: string, s
   const added = entry.quotes.filter(({ id }) => !before.some((each) => each.id === id));
   held.set(toKey, { session: there?.session, quotes: [...before, ...added] });
   if (stay && !unkept.has(fromKey)) return void stayed.set(toKey, fromKey);
+  keep(toKey, before);
+  const isThere = !unkept.has(toKey);
   held.delete(fromKey);
   const [name, kept] = [keptAt(fromKey), unkept.has(fromKey) ? null : storedAt(fromKey)];
-  // Taken away first: a full store has room for them once, not twice.
   keep(fromKey, entry.quotes);
+  if (isThere) return;
+  // Taken away first: a full store has room for them once, not twice.
   keep(toKey, before);
   if (!unkept.has(toKey) || !kept || before.length > 0) return;
   try {
