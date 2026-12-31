@@ -4308,6 +4308,12 @@ describe("moving this computer's bots from the app, on a link held only while th
     expect(seen).not.toContainEqual(expect.objectContaining({ moved: 1, waitsForAllow: true }));
   });
 
+  it("#7260: a move stopped by a change says to remove the unfinished copy before moving again", () => {
+    expect(moveWords("studio", "office")(MOVE_CHANGED)).toBe(
+      "That bot changed while it moved, so it stayed on studio. Remove its unfinished copy on office, then move it again.",
+    );
+  });
+
   it("F-713 #4489: each sentence a move shows names the computers it is about, and none says this computer", () => {
     const named = moveWords("studio", "office");
     expect(named(MOVE_STOPPED)).toBe("The move stopped on studio. Move the bots again to finish.");

@@ -25,7 +25,7 @@ import {
 } from "../src/index.ts";
 import { lastRun, nextRun } from "../src/checkins/schedule.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { moveTo } from "./moved.ts";
+import { moveTo, removeUnfinished } from "./moved.ts";
 import { BEFORE_BRIEFS, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
 import { connect, serve, SECRET } from "./socket.ts";
 
@@ -2447,6 +2447,7 @@ describe("skipping one run of a repeating routine", () => {
         await expect(move()).rejects.toThrow(/Undo the skip/);
         stop();
         expect(list(home.record)).toMatchObject([{ enabled: false }]);
+        await removeUnfinished(home.record, home.clock.now());
       }
       const due = slot + count * five;
       for (let at = slot; at < due; at += five) {
@@ -2494,6 +2495,7 @@ describe("skipping one run of a repeating routine", () => {
         await expect(move()).rejects.toThrow();
         stop();
         expect(list(home.record)).toMatchObject([{ enabled: false }]);
+        await removeUnfinished(home.record, home.clock.now());
       }
       const cron = (expression: string) => ({ kind: "cron", expression, timeZone: "UTC" });
       if (after === "edit" || after === "edit to other times") {

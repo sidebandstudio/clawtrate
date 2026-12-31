@@ -104,7 +104,7 @@ export function moveWords(here = "the engine's computer", there = `the computer 
     ],
     [
       MOVE_CHANGED,
-      `That bot changed while it moved, so it stayed on ${here}. Move it again to finish.`,
+      `That bot changed while it moved, so it stayed on ${here}. Remove its unfinished copy on ${there}, then move it again.`,
     ],
     [FOLDER_GONE, `That bot's folder isn't on ${here}.`],
     [
