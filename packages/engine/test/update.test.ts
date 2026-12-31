@@ -970,8 +970,9 @@ describe("#8908: a start while the engine goes back", () => {
   for (const held of [false, true])
     it(`#8908: a refusal lets the next start in: ${held ? "held closed" : "not running"}`, async () => {
       const { s, path } = await unchanged(held);
-      mkdirSync(join(s.root, ".install-lock"));
-      expect(await goingBack(s, "links", () => {})).toBe("busy");
+      // An install begins right after the record was looked at.
+      const install = () => mkdirSync(join(s.root, ".install-lock"));
+      expect(await goingBack(s, "links", install)).toBe("busy");
       expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
       stopEngine(s);
       startsAgain(s);
