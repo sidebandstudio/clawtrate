@@ -112,7 +112,7 @@ export async function engineSubscriptions(page: Page, signedOut = false) {
 export async function signedOutRun(
   page: Page,
   rows: EngineAgent[],
-  kind: "not-signed-in" | "auth-required",
+  kind: "not-signed-in" | "auth-required" | "not-found",
   unpaid = false,
 ) {
   await page.evaluate(

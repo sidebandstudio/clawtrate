@@ -193,6 +193,9 @@ export const FIRST_RUN_WORDS = {
   install: (name: string) => `Install ${name}`,
   get: (name: string) => `Get ${name}`,
   cantInstall: (where: string, _maker: string) => `Clawtrate can't install it on ${where}.`,
+  /** On Windows, in its place where a launcher of the program's name is there and can't be started. */
+  cantStartCopy: (name: string, where: string, maker: string) =>
+    `Clawtrate found ${name} on ${where} but can't start this copy. Install ${name} from ${maker}, then press Check again.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
   /** Another copy of the app or another engine started it. */
   beingInstalled: (name: string) => `${name} is being installed already.`,
@@ -287,6 +290,7 @@ export const FIRST_RUN_WORDS = {
   cantAnswer: (bot: string) => `${bot} can't answer yet`,
   notSignedInOn: (name: string, where: string) => `${name} isn't signed in on ${where}.`,
   notOn: (name: string, where: string) => `${name} isn't on ${where}.`,
+  cantStartOn: (name: string, where: string) => `Clawtrate can't start ${name} on ${where}.`,
   // Its agent ready since: the turn can go again.
   readyOn: (name: string, where: string) => `${name} is ready on ${where}.`,
   // Settings' row that opens the page again, and its end once the first run is past.
@@ -309,10 +313,13 @@ export const UPDATE_WITH_GET = {
 
 /**
  * Under an agent to set up, on the first-run page and in Settings' Providers: the account it takes
- * and, once the engine has looked (`where`), that it isn't on the computer.
+ * and, once the engine has looked (`where`), that it isn't on the computer, or can't be started
+ * there (`refused`).
  */
-export function toSetUp(agent: EngineAgentKind, where?: string): string {
-  return `${AGENT_FACTS[agent].needs}.${where === undefined ? "" : ` ${FIRST_RUN_WORDS.notHere(where)}`}`;
+export function toSetUp(agent: EngineAgentKind, where?: string, refused = false): string {
+  const { needs } = AGENT_FACTS[agent];
+  if (where === undefined) return `${needs}.`;
+  return `${needs}. ${refused ? `Clawtrate can't start the copy on ${where}.` : FIRST_RUN_WORDS.notHere(where)}`;
 }
 
 /** An open row's step, with what `toSetUp` said before for the one that needs a paid plan. */

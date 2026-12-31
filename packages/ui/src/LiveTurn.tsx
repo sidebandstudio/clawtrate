@@ -1446,7 +1446,9 @@ function RunEndingCard({
             {unpaid
               ? NO_PLAN_WORDS.line
               : missing
-                ? FR.notOn(name, where)
+                ? there === undefined && look?.state === "not-found" && look.launcherRefused
+                  ? FR.cantStartOn(name, where)
+                  : FR.notOn(name, where)
                 : FR.notSignedInOn(name, where)}
           </p>
         )}

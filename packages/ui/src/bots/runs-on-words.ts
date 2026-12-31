@@ -33,6 +33,7 @@ import {
   PROVIDER_ROW_WORDS as R,
   stateWord,
   uncheckedLine,
+  notThere,
 } from "./words.ts";
 
 export const RUNS_ON_WORDS = {
@@ -730,7 +731,7 @@ export function providerRowState(
         : own === "not-signed-in"
           ? warn(bots > 0 ? `${R.signedOut} · ${botsWord(bots)}` : R.signedOut)
           : own === "not-found" || (own === undefined && account.status === "not-found")
-            ? warn(`Not on ${computer}`)
+            ? warn(notThere(account, computer))
             : usedUp !== null
               ? warn(usedUp)
               : own === "unknown"

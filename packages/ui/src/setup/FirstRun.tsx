@@ -2118,7 +2118,10 @@ export function FirstRun({
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
-    else if (missing) line = W.cantInstall(computer, facts.maker);
+    else if (missing)
+      line = row.launcherRefused
+        ? W.cantStartCopy(facts.name, computer, facts.maker)
+        : W.cantInstall(computer, facts.maker);
     else if (off) line = W.untried(facts.name, row.programUntried!);
     else if (signsIn) line = W.noFreeModels;
     else if (signedOut) line = W.signInThere(facts.name);

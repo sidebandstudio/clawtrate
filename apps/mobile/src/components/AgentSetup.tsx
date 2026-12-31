@@ -176,11 +176,13 @@ export function AgentSetup({ state, setup }: { state: ClawtrateState; setup: Set
         )}
         {!allowed && (
           <Txt color="text-muted" size={S["text-sm"]}>
-            {!command
-              ? byHand
-              : missing
-                ? W.cantInstall(computer, maker)
-                : W.notSignedInOn(name, computer)}
+            {missing && row.launcherRefused
+              ? W.cantStartCopy(name, computer, maker)
+              : !command
+                ? byHand
+                : missing
+                  ? W.cantInstall(computer, maker)
+                  : W.notSignedInOn(name, computer)}
           </Txt>
         )}
         {(allowed ? failure || (missing && row.installUnfinished) : command) && (
