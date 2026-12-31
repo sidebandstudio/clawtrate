@@ -1,0 +1,6 @@
+- group "Mac permissions":
+  - heading "Mac permissions" [level=4]
+  - button "How Mac permissions work"
+  - button "Screen Recording Checking…" [disabled]: Screen Recording See the main display while it’s awake and the Mac is unlocked. Checking…
+  - button "Accessibility Checking…" [disabled]: Accessibility Move the pointer, click and type. Checking…
+  - paragraph: Only you can approve a macOS permission. Choose one to open it in System Settings.

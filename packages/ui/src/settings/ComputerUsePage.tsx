@@ -214,7 +214,9 @@ export const computerUseWords = {
   openSettingsFor: (permission: string) => `Open System Settings for ${permission}`,
   turnOn:
     "Turn on Clawtrate in the list that opens. If macOS offers to quit and reopen Clawtrate, choose Later.",
-  unknown: (permission: string) => `Clawtrate can’t tell right now whether ${permission} is on.`,
+  checking: "Checking…",
+  couldntCheck: "Couldn't check",
+  checkAgain: "Check again",
   tryIt: "Try it",
   // In its place where a task waited for this Mac while the page was open.
   back: "Go back to the task",
@@ -273,29 +275,38 @@ function MacPicture() {
  * An answer that comes after a newer read, or once the page is gone, is dropped, and none is kept
  * past the Mac it was read on. "failed": the last read did, so nothing is known of either.
  */
-export function useMacPermissions(reads: boolean): MacPermissions | "failed" | null {
+function useMacPermissions(reads: boolean, revision: number) {
   const permissions = useBridge().macPermissions;
-  const [read, setRead] = useState<MacPermissions | "failed" | null>(null);
+  type Read = MacPermissions | "failed" | null;
+  const [{ read, checking }, set] = useState<{ read: Read; checking: boolean }>({
+    read: null,
+    checking: true,
+  });
   useEffect(() => {
     if (!reads || !permissions) return;
     let newest = 0;
     let open = true;
     const look = () => {
       const asked = ++newest;
-      permissions.read().then(
-        (answer) => open && asked === newest && setRead(answer),
-        () => open && asked === newest && setRead("failed"),
-      );
+      // On focus keep each answer we know. A new page or Check again starts fresh.
+      set((previous) => ({ read: asked === 1 ? null : previous.read, checking: true }));
+      const settle = (read: Read) => {
+        if (open && asked === newest) set({ read, checking: false });
+      };
+      permissions.read().then(settle, () => settle("failed"));
     };
     look();
     window.addEventListener("focus", look);
     return () => {
       open = false;
-      setRead(null);
+      set({ read: null, checking: true });
       window.removeEventListener("focus", look);
     };
-  }, [reads, permissions]);
-  return reads && permissions ? read : null;
+  }, [reads, permissions, revision]);
+  return {
+    read: reads && permissions ? read : null,
+    checking: Boolean(reads && permissions && checking),
+  };
 }
 
 const PERMISSIONS: [MacPermission, string, string, typeof ScreenIcon][] = [
@@ -312,34 +323,56 @@ const permissionLine = (key: MacPermission, line: string, bots: readonly Bot[]):
 const STEP_ICONS = [BotIcon, GearIcon, PointerIcon];
 
 /**
- * Each permission: a press opens its page in System Settings. They stand there from the start and say
- * On or Off once macOS answers, so nothing under them moves. One the app can't tell is said to be so
- * to a screen reader.
+ * Only a known answer opens System Settings. Check again just reads both answers.
+ * Keep the rows in place while the Mac answers, including when the window comes back.
  */
 function MacPermissionRows({
   bots,
   read,
+  checking,
+  onCheck,
   onHelp,
 }: {
   bots: readonly Bot[];
   read: MacPermissions | null;
+  checking: boolean;
+  onCheck: () => void;
   onHelp: () => void;
 }) {
   const permissions = useBridge().macPermissions!;
+  const heading = useRef<HTMLHeadingElement>(null);
+  const unknown = read !== null && PERMISSIONS.some(([key]) => typeof read[key] !== "boolean");
   return (
     <SettingsGroup
       heading={W.macPermissions}
+      headingRef={heading}
       action={
-        <button
-          type="button"
-          className="icon-button cu-help"
-          data-variant="quiet"
-          aria-label={W.permissionsGuide}
-          title={W.permissionsGuide}
-          onClick={onHelp}
-        >
-          <HelpIcon />
-        </button>
+        <span className="cu-checks">
+          {unknown && !checking && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-testid="computer-use-check-again"
+              onClick={() => {
+                heading.current?.focus();
+                onCheck();
+              }}
+            >
+              {W.checkAgain}
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-button cu-help"
+            data-variant="quiet"
+            aria-label={W.permissionsGuide}
+            title={W.permissionsGuide}
+            onClick={onHelp}
+          >
+            <HelpIcon />
+          </button>
+        </span>
       }
       foot={
         <span className="cu-lock">
@@ -358,12 +391,13 @@ function MacPermissionRows({
               title={title}
               line={permissionLine(key, line, bots)}
               value={
-                given === undefined ? (
-                  read && <span className="visually-hidden">{W.unknown(title)}</span>
+                typeof given !== "boolean" ? (
+                  <span aria-live="polite">{checking ? W.checking : W.couldntCheck}</span>
                 ) : (
                   <RowState tone={given ? "ok" : "off"}>{given ? W.on : W.off}</RowState>
                 )
               }
+              off={typeof given !== "boolean"}
               onOpen={() => permissions.open(key)}
               testId={`computer-use-${key}`}
             />
@@ -455,6 +489,7 @@ function BotRow({
  * the app couldn't tell never counts as missing.
  */
 export function macOffer(read: MacPermissions): { title: string; button: string } | null {
+  if (read.recording === null || read.accessibility === null) return null;
   if (read.recording !== false && read.accessibility !== false) return null;
   return read.recording === true || read.accessibility === true
     ? { title: W.finish, button: W.continueSetup }
@@ -541,6 +576,8 @@ function SetUpMac({
   first,
   mac,
   read,
+  checking,
+  onCheck,
   waited,
   openBot,
   openTask,
@@ -552,6 +589,8 @@ function SetUpMac({
   first: string | undefined;
   mac: string | undefined;
   read: MacPermissions;
+  checking: boolean;
+  onCheck: () => void;
   /** The task that waited for this Mac: the second step leads back to it, with no example. */
   waited: { bot: Bot; task: Task } | null;
   openBot: ((botId: string) => void) | null;
@@ -575,7 +614,7 @@ function SetUpMac({
   const goesAhead = asks && tasks?.some((task) => task.key === chat && task.mayUseMac === true);
   const already = goesAhead ? (chosen?.macLevel === "view" ? "see" : "use") : undefined;
   const given = read.recording === true && read.accessibility === true;
-  const unknown = PERMISSIONS.filter(([key]) => read[key] === undefined);
+  const unknown = PERMISSIONS.some(([key]) => typeof read[key] !== "boolean");
   // The control in use can go: a permission's button once it is given, a removed bot's switch. The
   // keyboard then stays at its step, or at the last one left when the step went with the last bot.
   const steps = useRef<HTMLOListElement>(null);
@@ -633,7 +672,9 @@ function SetUpMac({
                     line={permissionLine(key, line, bots)}
                     testId={`computer-use-setup-${key}`}
                   >
-                    {read[key] === true ? (
+                    {typeof read[key] !== "boolean" ? (
+                      <span aria-live="polite">{checking ? W.checking : W.couldntCheck}</span>
+                    ) : read[key] === true ? (
                       <span className="cu-given">
                         <CheckIcon aria-hidden="true" />
                         {W.on}
@@ -653,10 +694,18 @@ function SetUpMac({
                   </SettingsRow>
                 ))}
               </SettingsCard>
-              {unknown.map(([key, title]) => (
-                <p key={key}>{W.unknown(title)}</p>
-              ))}
-              {!given && <p>{W.turnOn}</p>}
+              {unknown && !checking && (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  data-testid="computer-use-setup-check-again"
+                  onClick={onCheck}
+                >
+                  {W.checkAgain}
+                </button>
+              )}
+              {PERMISSIONS.some(([key]) => read[key] === false) && <p>{W.turnOn}</p>}
             </Step>
             {waited && openTask ? (
               <Step
@@ -1056,12 +1105,13 @@ export function ComputerUsePage({
       : listed.some((bot) => availableScreen(connection, bot) !== undefined);
   // macOS's answers are this Mac's: only its owner, on its own engine, sees them.
   const reads = connection.scopes.includes("owner") && !added;
-  const told = useMacPermissions(reads);
+  const [revision, setRevision] = useState(0);
+  const checkAgain = () => setRevision((n) => n + 1);
+  const { read: told, checking: asking } = useMacPermissions(reads, revision);
   const failed = told === "failed";
   const read = failed ? {} : told;
   const answered =
     read !== null && (read.recording !== undefined || read.accessibility !== undefined);
-  const asking = reads && read === null && bridge.macPermissions !== undefined;
   // One answer that says nothing is a Mac no bot can use: the rows go. A read that failed keeps them.
   const rows = answered || asking || failed;
   const offer = answered ? macOffer(read) : null;
@@ -1112,7 +1162,13 @@ export function ComputerUsePage({
           </section>
         </div>
         {rows ? (
-          <MacPermissionRows bots={listed} read={read} onHelp={() => setExplaining(true)} />
+          <MacPermissionRows
+            bots={listed}
+            read={read}
+            checking={asking}
+            onCheck={checkAgain}
+            onHelp={() => setExplaining(true)}
+          />
         ) : (
           <div className="sp-group">
             <p className="sp-group-foot cu-lock">
@@ -1210,6 +1266,8 @@ export function ComputerUsePage({
           first={none?.first}
           mac={mac}
           read={read ?? {}}
+          checking={asking}
+          onCheck={checkAgain}
           waited={waited}
           openBot={openBot}
           openTask={openTask}

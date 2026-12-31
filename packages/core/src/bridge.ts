@@ -3207,15 +3207,15 @@ const THERMAL_STATES: readonly ThermalState[] = [
 export const lowPowerOf = (raw: unknown): boolean => raw === true;
 
 export type MacPermission = "recording" | "accessibility";
-/** Whether macOS has given each. One the app can't tell now, or may not use, is left out. */
-export type MacPermissions = { [permission in MacPermission]?: boolean };
+/** A timed-out check is null. Older hosts omit an answer they couldn't get. */
+export type MacPermissions = { [permission in MacPermission]?: boolean | null };
 
-/** The permissions from the host, checked: anything but true or false is left out. */
+/** Only a boolean is a decision. An empty reply is also used where the Mac host is unavailable. */
 export function macPermissionsOf(raw: unknown): MacPermissions {
   const { recording, accessibility } = (raw ?? {}) as Record<string, unknown>;
   return {
-    ...(typeof recording === "boolean" && { recording }),
-    ...(typeof accessibility === "boolean" && { accessibility }),
+    ...((typeof recording === "boolean" || recording === null) && { recording }),
+    ...((typeof accessibility === "boolean" || accessibility === null) && { accessibility }),
   };
 }
 

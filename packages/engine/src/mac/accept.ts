@@ -9,6 +9,7 @@ import {
 } from "../computer.ts";
 import {
   KNOWS_BEHIND_FROM,
+  KNOWS_CHECK_TIMEOUT_FROM,
   KNOWS_OLD_FROM,
   KNOWS_PERSON_FROM,
   KNOWS_STOP_FROM,
@@ -42,6 +43,8 @@ const sendable = (result: ComputerPreview | ComputerResult) =>
  * `elsewhere` it hears that it was sent and to check it, and the next input waits for a look.
  */
 function known(result: ReturnType<typeof sendable>, id: number) {
+  if (result.status === "check-timeout" && id < KNOWS_CHECK_TIMEOUT_FROM)
+    return { ...result, status: "failed" as const };
   if (result.status === "old" && id < KNOWS_OLD_FROM) return failed;
   if (result.status === "behind" && id < KNOWS_BEHIND_FROM) return failed;
   if (result.status === "elsewhere" && id < KNOWS_BEHIND_FROM) return { status: "sent" as const };

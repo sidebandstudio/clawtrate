@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { connect } from "node:net";
@@ -7,6 +8,30 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+/**
+ * Only the bare helper reads access without asking, taking a picture or sending input.
+ * Give a cold start one more chance before any work, never replay work or prolong a
+ * check between pieces of text. A late answer belongs to its own process alone.
+ */
+export async function screenState(helpers: string, stop?: AbortSignal, retry = true) {
+  for (;;) {
+    stop?.throwIfAborted();
+    const deadline = AbortSignal.timeout(2000);
+    const signal = stop ? AbortSignal.any([stop, deadline]) : deadline;
+    try {
+      const { stdout } = await promisify(execFile)(join(helpers, "ClawtrateConsole"), [], {
+        signal,
+      });
+      if (!signal.aborted) return stdout.trim();
+    } catch {
+      if (!deadline.aborted) return "failed";
+    }
+    stop?.throwIfAborted();
+    if (!retry) return "check-timeout";
+    retry = false;
+  }
+}
 
 /** Only the explicit direct-capture refusal has this meaning. Discard all driver text. */
 export class CaptureConfirmationRequired extends Error {}

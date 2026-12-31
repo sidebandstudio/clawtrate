@@ -88,6 +88,27 @@
   color: var(--text);
 }
 
+/* Check again reads both rows. Keep its heading and the words beside each state steady. */
+.cu-checks {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-block: -6px;
+  min-height: 32px;
+}
+
+.cu-page .sp-group:has(.cu-checks) .sp-value {
+  min-width: 7em;
+}
+
+.cu-page .sp-group:has(.cu-checks) .sp-row[aria-disabled="true"] > * {
+  opacity: 1;
+}
+
+.cu-page .sp-group:has(.cu-checks) [aria-disabled="true"] .sp-chevron {
+  visibility: hidden;
+}
+
 /* Beside its heading, which keeps its height. */
 .cu-help.icon-button {
   width: 34px;
