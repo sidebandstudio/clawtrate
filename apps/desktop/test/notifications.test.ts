@@ -271,7 +271,10 @@ async function host(
     },
     clearTimer: (timer) => ((timer as Timer).cleared = true),
     changed: (snapshot) => changes.push(snapshot),
-    chosen: () => (chosen += 1),
+    chosen(late) {
+      chosen += 1;
+      if (!late) forward += 1;
+    },
     comeForward: () => (forward += 1),
     unreached: (homeId) => unreached.push(homeId),
   });
@@ -288,7 +291,7 @@ async function host(
     changes,
     written,
     chosen: () => chosen,
-    /** How often the window came forward for a choice that waits for its computer. */
+    /** How often a choice brought the window forward, at once or to wait for its computer. */
     forward: () => forward,
     /** The computers the window was told a choice waited for in vain. */
     unreached,
@@ -340,6 +343,115 @@ it("#3721: a background approval opens only its own home even when the same bot 
   app.shown[2]!.events.chosen();
   expect(focused).toEqual(["there", "there"]);
   expect(app.notifications.take()).toBeNull();
+});
+
+describe("#7366: a notification chosen while its computer reconnects", () => {
+  const A = "agent:marlow:a";
+  const away = (of: NoticeState) =>
+    ({ ...of, connection: { ...of.connection, status: "reconnecting" } }) as NoticeState;
+  /** Marlow's chat asked or failed on a computer that then went away, and its notification is up. */
+  const pressed = async (event: "question" | "failed", platform = "darwin") => {
+    const asks = event === "question" ? askingFor(A, "q1") : task(A, { status: "failed" });
+    const clients = new Map([
+      ["here", { state: state([task("agent:pip:b")]), handlingEvent: () => true }],
+      ["there", { state: state([task(A)], "other"), handlingEvent: () => true }],
+    ]);
+    const app = await host({
+      platform,
+      homes: {
+        homeClients: () => clients,
+        useBotHome(id) {
+          app.engineNow({ ...clients.get(id)!.state, botHomeId: id });
+          return true;
+        },
+      },
+    });
+    const here = { ...clients.get("here")!.state, botHomeId: "here" };
+    const there = (next: NoticeState) => {
+      clients.get("there")!.state = next;
+      app.notifications.update(here, false);
+    };
+    there(state([task(A)], "other"));
+    const waits = state([asks], "other");
+    there(waits);
+    const [banner] = app.shown;
+    banner!.events.shown();
+    there(away(waits));
+    banner!.events.chosen();
+    return { app, banner: banner!, waits, there };
+  };
+
+  it.each([
+    ["question", "darwin"],
+    ["failed", "darwin"],
+    ["question", "win32"],
+    ["failed", "win32"],
+  ] as const)(
+    "#7366: brings the window at once and opens its chat once the computer is back, once, without taking the person from another app (%s, %s)",
+    async (event, platform) => {
+      const { app, banner, waits, there } = await pressed(event, platform);
+      expect(app.forward()).toBe(1);
+      expect(app.notifications.take()).toBeNull();
+      there(waits);
+      expect(app.notifications.take()).toMatchObject({ taskKey: A, gatewayId: "other" });
+      // The window came when it was pressed, and isn't brought again.
+      expect(app.forward()).toBe(1);
+      const before = app.chosen();
+      there(away(waits));
+      there(waits);
+      banner.events.chosen();
+      expect([app.chosen(), app.notifications.take()]).toEqual([before, null]);
+    },
+  );
+
+  it.each(["the computer isn't back in time", "the person went to another bot"])(
+    "#7366: opens nothing later when %s",
+    async (why) => {
+      const { app, waits, there } = await pressed("question");
+      app.notifications.showing("pip");
+      if (why === "the person went to another bot") app.notifications.showing("otto");
+      else
+        app
+          .armed()
+          .find(({ ms }) => ms === MAX_CHOICE_WAIT_MS)!
+          .run();
+      there(waits);
+      expect(app.notifications.take()).toBeNull();
+      expect(app.forward()).toBe(1);
+    },
+  );
+
+  it("#7366: one whose chat is gone brings the window alone, which opens nothing pressed before it", async () => {
+    const B = "agent:marlow:b";
+    const clients = new Map([
+      ["there", { state: state([task(A), task(B)], "other"), handlingEvent: () => true }],
+    ]);
+    const app = await host({
+      homes: {
+        homeClients: () => clients,
+        useBotHome(id) {
+          app.engineNow({ ...clients.get(id)!.state, botHomeId: id });
+          return true;
+        },
+      },
+    });
+    const there = (next: NoticeState) => {
+      clients.get("there")!.state = next;
+      const current = { ...next, botHomeId: "there" };
+      app.notifications.update(current, false);
+    };
+    there(state([task(A), task(B)], "other"));
+    there(state([task(A, { status: "failed" }), task(B, { status: "failed" })], "other"));
+    expect(app.shown).toHaveLength(2);
+    for (const { events } of app.shown) events.shown();
+    app.shown[0]!.events.chosen();
+    expect(app.forward()).toBe(1);
+    // The window is still opening when the second is pressed, and its chat was deleted.
+    there(state([task(A, { status: "failed" })], "other"));
+    app.shown[1]!.events.chosen();
+    expect(app.forward()).toBe(2);
+    expect(app.notifications.take()).toBeNull();
+  });
 });
 
 describe("a notification clicked while its computer reconnects", () => {

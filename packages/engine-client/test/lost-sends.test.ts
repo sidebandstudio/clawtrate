@@ -1270,6 +1270,59 @@ describe("what became of a message sent before", () => {
       expect(await find(me, key, id)).toBe("sent");
     });
 
+  it.each(["sent", "not-sent"] as const)(
+    "#6470: offline Take back preserves the file and another device settles the original id as %s",
+    async (found) => {
+      const sendId = newSendId();
+      const { me, key, server } = await idle({
+        withhold: (frame) => found === "not-sent" && frame.id === sendId,
+      });
+      const { store, session, id } = await withFile(me, key);
+      me.hold.when = (frame) => frame.t === "task.events" || frame.id === sendId;
+      const ended = endOf(
+        session.apply({
+          type: "sendMessage",
+          key,
+          text: "Next",
+          mode: "auto",
+          attachmentIds: [id],
+          sendId,
+        }),
+      );
+      await expect.poll(() => sends(me)[0]!.at(-1)?.id).toBe(sendId);
+      if (found === "sent")
+        await expect.poll(() => me.hold.frames.some(({ frame }) => frame.id === sendId)).toBe(true);
+      await drop(me);
+      await until(me.client, () => rows(me, key)[0]?.carried === "waiting");
+      await session.apply({ type: "cancelQueued", key, messageId: rows(me, key)[0]!.id });
+      expect(unsureSend(await ended)).toBe(true);
+      expect(await find(me, key, sendId)).toBe("unsure");
+      expect(store.get([id])[0]!.content).toBe(Buffer.from("hi").toString("base64"));
+      const later = await peer(server.address);
+      await later.apply({ type: "openSession", key });
+      await until(later.client, (state) => state.transcripts[key]?.status === "ready");
+      expect(await find(later, key, sendId)).toBe(found);
+      const messages = later.client.record(key)!.messages.filter((m) => m.commandId === sendId);
+      expect(messages).toHaveLength(found === "sent" ? 1 : 0);
+      if (found === "sent") {
+        const file = messages[0]!.files[0]!;
+        expect(await readWhole(later.client, key, file.id, file.size)).toEqual(
+          new Uint8Array([104, 105]),
+        );
+      } else {
+        expect(await letThrough(server.address, sends(me)[0]!.at(-1)!)).toMatchObject({
+          ok: false,
+        });
+      }
+      me.hold.when = null;
+      me.hold.frames = [];
+      await back(me);
+      // The reconnect itself closes ids taken back while offline. Let that question finish first.
+      await expect.poll(() => find(me, key, sendId)).toBe(found);
+      expect(sends(me)[1]).toEqual([]);
+    },
+  );
+
   it("#5864: one with files goes under the id it was given", async () => {
     const { me, key } = await idle();
     const { session, id } = await withFile(me, key);

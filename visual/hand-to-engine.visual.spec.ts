@@ -646,6 +646,8 @@ test.describe("A message sent straight to another bot", () => {
       page.evaluate(() =>
         (window as unknown as Host).invoked.filter((each) => each.type === "resolveApproval"),
       );
+    // A new card takes no press at all for its first half second (STILL_MS).
+    await expect(card(page).locator('[data-decision="allow-once"]')).toBeEnabled();
     for (const decision of ["allow-always", "allow-once"]) {
       await card(page).locator(`[data-decision="${decision}"]`).focus();
       for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);

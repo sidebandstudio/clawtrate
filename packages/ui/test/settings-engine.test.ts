@@ -992,6 +992,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
       "accounts",
       "appearance",
       "gateway",
+      "general",
       "teams",
       "updates",
       "voice",

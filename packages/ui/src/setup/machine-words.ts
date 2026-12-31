@@ -727,10 +727,11 @@ export const MACHINES_WORDS = {
   makeCode: "Make a code",
   making: "Making a code…",
   goodOnce: (time: string) => `Good once, until ${time}.`,
-  /** Read before the command that joins. */
+  /** The same warning the person accepting a work invitation sees. */
   controls: (home: string) =>
     `Whoever controls ${home} can then do anything on the other computer that you can.`,
-  joinThere: "On the other computer, run this, then paste the code:",
+  joinThere:
+    "On the other Mac, open Add computer and paste this in the Setup code field. For a computer without a screen, choose Set up over SSH here.",
   noAddress: (home: string) =>
     `${home} has no address another computer can reach yet, over Tailscale or the same Wi-Fi.`,
   codeFailed: "Couldn't make a code. Press Try again.",

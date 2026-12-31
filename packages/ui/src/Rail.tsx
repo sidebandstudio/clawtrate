@@ -120,7 +120,7 @@ import {
   UnreadIcon,
 } from "./icons.tsx";
 import { listenForShortcuts } from "./window-keys.ts";
-import { Menu, type MenuEntry } from "./Menu.tsx";
+import { allAbout, Menu, type MenuEntry } from "./Menu.tsx";
 import {
   ArchivedGroup,
   RailDialog,
@@ -177,6 +177,7 @@ import {
   APPS_CHANGED,
   archivedMenuItems,
   CHECK_APPS,
+  chatIs,
   deleteQuestion,
   isActive,
   linkOffered,
@@ -185,6 +186,7 @@ import {
   pinWords,
   SETTLED_WORDS,
   SETTLE_BUSY,
+  settleIs,
   settleNote,
   settleWords,
   sortTasksPinnedFirst,
@@ -2890,6 +2892,11 @@ export const Rail = memo(function Rail({
   ];
 
   const menuBot = menu?.kind === "bot" ? bots.find((b) => b.id === menu.botId) : undefined;
+  /** Where the rows of an open menu are of: a restored copy of it has the same bots and chats. */
+  const rowsFrom = () => {
+    const { gatewayId, target } = listedOn();
+    return `${gatewayId} ${target}`;
+  };
   const botEntries = (bot: Bot): MenuEntry[] => {
     const tasks = tasksByBot[bot.id] ?? [];
     const hidden = roster.prefs.hidden.includes(bot.id);
@@ -2906,6 +2913,12 @@ export const Rail = memo(function Rail({
     const unreadTasks = tasks.filter((each) => isUnread(each, selection.unreadSeen));
     const only = tasks.length === 1 ? tasks[0]! : null;
     const onlyItems = only ? taskMenuItems(only, interactive) : [];
+    // What a row acts on, where another chat could take its place while the menu is open.
+    const onlyIs = only && chatIs(only);
+    const latest = tasks.reduce<Task | null>(
+      (a, b) => (a === null || (b.updatedAt ?? 0) > (a.updatedAt ?? 0) ? b : a),
+      null,
+    );
     return tidy([
       ...(interactive && startsChats(connection, bot)
         ? [
@@ -2972,19 +2985,16 @@ export const Rail = memo(function Rail({
               ? {
                   kind: "item" as const,
                   label: "Mark as read",
+                  about: JSON.stringify(unreadTasks.map(chatIs).sort()),
                   icon: <UnreadIcon />,
                   onSelect: after(() => unreadTasks.forEach((each) => mark(each, false))),
                 }
               : {
                   kind: "item" as const,
                   label: "Mark as unread",
+                  about: latest && chatIs(latest),
                   icon: <UnreadIcon />,
-                  onSelect: after(() =>
-                    mark(
-                      tasks.reduce((a, b) => ((b.updatedAt ?? 0) > (a.updatedAt ?? 0) ? b : a)),
-                      true,
-                    ),
-                  ),
+                  onSelect: after(() => mark(latest!, true)),
                 },
           ]
         : []),
@@ -2994,6 +3004,7 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: "Rename task…",
+              about: onlyIs,
               icon: <EditIcon />,
               onSelect: () => {
                 const trigger = menu?.trigger ?? null;
@@ -3035,6 +3046,7 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: TASK_MENU_WORDS.copyLink,
+              about: chatIs(task),
               icon: <CopyIcon />,
               onSelect: after(() => copyLink(task)),
             },
@@ -3106,6 +3118,8 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: "Settle task",
+              // Whether it asks first, too: it does while something runs there.
+              about: `${onlyIs} ${settleIs(only)}`,
               note: settleNote(only),
               icon: <ArchiveIcon />,
               onSelect: () => {
@@ -3121,6 +3135,7 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: "Delete task…",
+              about: onlyIs,
               icon: <TrashIcon />,
               tone: "danger" as const,
               onSelect: () => {
@@ -3209,6 +3224,7 @@ export const Rail = memo(function Rail({
       {
         kind: "item",
         label: LINK_CHAT_WORDS.here,
+        about: JSON.stringify([task && chatIs(task), selectedKey]),
         icon: <LinkIcon />,
         // The focus goes to the message box, where the chat went.
         onSelect: () => {
@@ -3320,6 +3336,7 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: settleWords(task),
+              about: settleIs(task),
               note: settleNote(task),
               icon: <ArchiveIcon />,
               onSelect: () => {
@@ -4393,6 +4410,7 @@ export const Rail = memo(function Rail({
       )}
       {menu?.kind === "bot" && menuBot && (
         <Menu
+          key={menuBot.id}
           label={menuBot.name}
           className="rail-menu"
           style={{
@@ -4400,7 +4418,8 @@ export const Rail = memo(function Rail({
             // Room for its longest list, Move up, Move down, Duplicate… and Export… included.
             top: Math.max(8, Math.min(menu.y, window.innerHeight - 480)),
           }}
-          entries={botEntries(menuBot)}
+          entries={allAbout(rowsFrom(), botEntries(menuBot))}
+          inPlace="close"
           onClose={closeMenu}
           trigger={menu.trigger}
           fitWindow
@@ -4426,13 +4445,15 @@ export const Rail = memo(function Rail({
           if (!bot || !task) return null;
           return (
             <Menu
+              key={task.key}
               label={titleIn(bot.id, task)}
               className="rail-menu task-menu"
               style={{
                 left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
                 top: Math.max(8, Math.min(menu.y, window.innerHeight - 300)),
               }}
-              entries={taskEntries(bot, task)}
+              entries={allAbout(`${rowsFrom()} ${chatIs(task)}`, taskEntries(bot, task))}
+              inPlace="close"
               onClose={closeMenu}
               trigger={menu.trigger}
             />
