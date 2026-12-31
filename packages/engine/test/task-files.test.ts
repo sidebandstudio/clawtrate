@@ -3586,6 +3586,16 @@ describe("a search of a bot's folder by file name", () => {
     });
   });
 
+  it("#8909: finds a file by either kind of apostrophe and dash in its name", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const path = "Ada’s plan – May.md";
+    writeFileSync(join(folder, path), "");
+    expect(
+      await read(e.peer, "bot.workspace.search", { botId, query: "ada's plan - may" }),
+    ).toEqual({ hits: [{ path, name: path }], complete: true });
+  });
+
   it("#8857: for a mention, finds only names, and goes into no hidden folder", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);

@@ -363,6 +363,7 @@ function Screens({
 }) {
   const runtime = useRuntime();
   const multiple = machines.length > 1;
+  const others = useMemo(() => machines.filter((each) => each !== runtime), [machines, runtime]);
   const state = useClawtrateState();
   const taskSync = useTaskSync(state);
   const {
@@ -1028,6 +1029,15 @@ function Screens({
         fromSearch: true,
         ...here,
       });
+    // As its row on Home opens it, Back leads to that computer's Home.
+    if (target.kind === "away") {
+      const { machine, botId, key } = target;
+      const there = machine.client.store.get();
+      return visitMachine(
+        machine,
+        key ? conversationRoute(there, { botId, key }, "home") : mainRoute(there, botId),
+      );
+    }
     if (duo || target.kind === "app") return selectTask(target);
     if (target.kind === "bot") {
       setKeptBot(keptAfterOpening(state, keptBot, target.botId));
@@ -1267,19 +1277,17 @@ function Screens({
       firstBot={all || multiple ? undefined : firstBot}
       {...(multiple &&
         !all && {
-          otherMachines: machines
-            .filter((each) => each !== runtime)
-            .map((other) => (
-              <RuntimeContext.Provider value={other} key={other.generation}>
-                <OtherHome
-                  active={active && !settingsOpen}
-                  now={now}
-                  recent={appearance.recent}
-                  onNewBot={newBot}
-                  visitMachine={visitMachine}
-                />
-              </RuntimeContext.Provider>
-            )),
+          otherMachines: others.map((other) => (
+            <RuntimeContext.Provider value={other} key={other.generation}>
+              <OtherHome
+                active={active && !settingsOpen}
+                now={now}
+                recent={appearance.recent}
+                onNewBot={newBot}
+                visitMachine={visitMachine}
+              />
+            </RuntimeContext.Provider>
+          )),
         })}
       seen={seen}
       now={now}
@@ -1680,6 +1688,7 @@ function Screens({
           kept={keptBot}
           now={now}
           covered={false}
+          others={others}
           onCancel={() => setPaneSearching(false)}
           onOpen={openResult}
         />
@@ -1892,6 +1901,7 @@ function Screens({
                       now={now}
                       besideChat={split}
                       covered={!focused}
+                      others={others}
                       onCancel={() => navigation.goBack()}
                       onOpen={openResult}
                     />

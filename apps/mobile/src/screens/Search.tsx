@@ -19,6 +19,7 @@ import { Host, Picker, Text as UIText } from "@expo/ui/swift-ui";
 import { ignoreSafeArea, pickerStyle, tag, tint } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import {
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -47,11 +48,13 @@ import {
   reason,
   SAY_AFTER_MS,
   SEARCH_WORDS,
+  type OpeningHit,
 } from "../../../../packages/ui/src/search/rules.ts";
 import { findHistory } from "../../../../packages/ui/src/history-page.ts";
 import { useNewMessages } from "../../../../packages/ui/src/search/changed-chats.ts";
 import { stampOf } from "../../../../packages/ui/src/search/files.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import { couldnt, TASK_FAILED } from "../../../../packages/ui/src/task-menu.ts";
 import { unreadKey, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { AppTile } from "../components/AppTile.tsx";
 import { Avatar } from "../components/Avatar.tsx";
@@ -67,12 +70,15 @@ import {
   unreadTasks,
   type SearchInput,
   type SearchPlace,
+  type AwayPlace,
+  type Elsewhere,
   type Opening,
   type SearchRow,
 } from "../presentation/search.ts";
 import { createKept } from "../presentation/kept.ts";
 import { prepareChat } from "../prepare-chat.ts";
-import { useRuntime } from "../runtime.ts";
+import { machineLabel } from "../machine-name.ts";
+import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
 import { asksMessages, createSearch, sameConnection, switchedGateway } from "../search.ts";
 import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
@@ -83,8 +89,41 @@ export type SearchTarget =
   | SearchPlace
   | { kind: "app"; id: string }
   | { kind: "bot"; botId: string }
+  | (Omit<AwayPlace, "machine"> & { kind: "away"; machine: Runtime })
   | { kind: "task"; botId: string; key: string }
   | { kind: "message"; botId: string; key: string; messageId: string; said: string; query: string };
+
+/** The other computers while they are connected, each anew only when what is found there changed. */
+function useElsewhere(others: readonly Runtime[]): readonly Elsewhere[] {
+  const last = useRef<readonly Elsewhere[]>([]);
+  const subscribe = useCallback(
+    (listener: () => void) => {
+      const stops = others.map(({ client }) => client.store.subscribe(listener));
+      return () => stops.forEach((stop) => stop());
+    },
+    [others],
+  );
+  return useSyncExternalStore(subscribe, () => {
+    const now = others.flatMap((machine): Elsewhere[] => {
+      const { generation, redact, redactExcerpt, client } = machine;
+      const state = client.store.get();
+      if (state.connection.status !== "connected") return [];
+      const was = last.current.find((each) => each.generation === generation);
+      return was &&
+        was.state.bots === state.bots &&
+        was.state.tasksByBot === state.tasksByBot &&
+        was.state.discovery === state.discovery &&
+        was.state.connection === state.connection
+        ? [was]
+        : [{ generation, on: machineLabel(machine), state, redact, redactExcerpt }];
+    });
+    if (now.length !== last.current.length || now.some((each, i) => each !== last.current[i]))
+      last.current = now;
+    return last.current;
+  });
+}
+
+const NO_OTHERS: readonly Runtime[] = [];
 
 export function Search({
   state,
@@ -93,6 +132,7 @@ export function Search({
   now,
   covered,
   besideChat = false,
+  others = NO_OTHERS,
   onCancel,
   onOpen,
 }: {
@@ -104,11 +144,14 @@ export function Search({
   /** A place opened from it is over it: it keeps its state and hears nothing. */
   covered: boolean;
   besideChat?: boolean;
+  /** The phone's other computers. */
+  others?: readonly Runtime[];
   onCancel: () => void;
   onOpen: (target: SearchTarget) => void;
 }) {
   const indicators = useSidePaneIndicators(besideChat, true);
-  const { send, redact, redactExcerpt, handOver, client, drafts, arrangements } = useRuntime();
+  const runtime = useRuntime();
+  const { send, redact, redactExcerpt, handOver, client, drafts, arrangements } = runtime;
   const local = useSyncExternalStore(arrangements.subscribe, () =>
     arrangements.get(state.connection.gatewayId),
   );
@@ -125,6 +168,7 @@ export function Search({
   const now_ = useSyncExternalStore(search.subscribe, search.get);
   const query = now_.text.trim();
   const { connection, routines } = state;
+  const elsewhere = useElsewhere(others);
   useNewMessages(state.transcripts, query, now_.generation, search.refreshMessages);
   const stamp = connection.engine && stampOf(connection);
   const [routineRead, retryRoutines] = useKeyedRead(
@@ -196,6 +240,10 @@ export function Search({
     asked.current = open;
     setPending(open);
   };
+  /** The query or connection it was asked for is gone, which React may not have drawn yet. */
+  const outdated = (open: Opening) =>
+    open.generation !== search.get().generation ||
+    !sameConnection(open.from, client.store.get().connection);
   /** Another result takes the screen, or the search moved on: a pending open never lands. */
   const cancelOpening = () => {
     showOpening(null);
@@ -268,6 +316,7 @@ export function Search({
         onSearchButtonPress: () => systemField.current?.blur(),
         onCancelButtonPress: () => {
           closed.current = true;
+          asked.current = null;
           setClosing(true);
           // A frame later, once the hidden row is drawn: going in the same commit takes the page
           // out of React before it is, and iOS slides the page out as it last was.
@@ -315,6 +364,8 @@ export function Search({
       seen,
       state,
       kept,
+      others: others.length > 0,
+      elsewhere,
       messages: now_.messages,
       files: now_.files,
       ...(stamp && { routineRead }),
@@ -350,12 +401,8 @@ export function Search({
   // bot, its task under that bot and the session the result came from are all still there.
   const finishOpening = (open: Opening) => {
     if (asked.current !== open || open.reread) return;
+    if (outdated(open)) return cancelOpening();
     const current = client.store.get();
-    if (
-      open.generation !== search.get().generation ||
-      !sameConnection(open.from, current.connection)
-    )
-      return cancelOpening();
     const place = placeLine(current, botName, open.hit);
     if (place) {
       letGo();
@@ -426,6 +473,67 @@ export function Search({
     showOpening({ ...open, status: "failed", line: SEARCH_WORDS.loadFailed(reason(error)) });
   };
 
+  /** Reads the task a message result is in, until its history holds the message. */
+  const openHit = (next: Opening) => {
+    const current = client.store.get();
+    const gone = placeLine(current, botName, next.hit);
+    if (gone) {
+      showOpening({ ...next, status: "gone", line: gone });
+      return letGo();
+    }
+    showOpening(next);
+    // The task's history, if the phone doesn't hold it loaded yet; Home stays as it was
+    // meanwhile. One still loading is held, so its load goes on to the end.
+    const transcript = current.transcripts[next.hit.key];
+    if (transcript && transcript.status !== "loading") {
+      letGo();
+      return finishOpening(next);
+    }
+    hold(next.hit.key).then(
+      () => finishOpening(next),
+      (error: unknown) => failedOpen(next, error),
+    );
+  };
+
+  /** Reopens a result's settled chat, as its row in Settled does, then goes on to `then`. */
+  const reopen = (row: SearchRow, hit: OpeningHit, title: string, then: () => void) => {
+    const stamp = stampOf(view.from);
+    if (!stamp) return;
+    letGo();
+    const open: Opening = {
+      rowKey: row.key,
+      hit,
+      said: "",
+      status: "loading",
+      line: null,
+      generation: now_.generation,
+      from: view.from,
+      reread: true,
+      reopens: row,
+    };
+    showOpening(open);
+    send({ type: "restoreTask", key: hit.key, stamp }).then(
+      () => {
+        if (asked.current !== open) return;
+        if (outdated(open)) return cancelOpening();
+        then();
+      },
+      (error: unknown) => {
+        if (asked.current === open)
+          showOpening({
+            ...open,
+            status: "failed",
+            line: couldnt(TASK_FAILED.restore(title), error),
+          });
+      },
+    );
+  };
+
+  const leave = () => {
+    cancelOpening();
+    onCancel();
+  };
+
   const press = (row: SearchRow) => {
     const { scope, generation } = search.get();
     if (now_.scope !== scope || now_.generation !== generation) return;
@@ -443,6 +551,8 @@ export function Search({
       open.kind === "message" ||
       open.kind === "messages" ||
       open.kind === "older" ||
+      open.kind === "more-settled" ||
+      (open.kind === "task" && open.settled !== undefined) ||
       open.kind === "latest" ||
       open.kind === "retry-open";
     if (
@@ -478,7 +588,31 @@ export function Search({
         if (!current.bots.some((bot) => bot.id === open.botId)) return;
         cancelOpening();
         return onOpen(open);
+      case "away": {
+        const { botId, key } = open;
+        const machine = others.find(({ generation }) => generation === open.machine);
+        const there = machine?.client.store.get();
+        if (
+          !machine ||
+          !sameConnection(row.away!.state.connection, there!.connection) ||
+          (key === undefined
+            ? !there!.bots.some((bot) => bot.id === botId)
+            : !there!.tasksByBot[botId]?.some((task) => task.key === key))
+        )
+          return;
+        cancelOpening();
+        return onOpen({ ...open, machine });
+      }
       case "task": {
+        const { botId, key, settled } = open;
+        // Reopened meanwhile, on another device or for an earlier press, it only opens.
+        if (settled !== undefined && !current.tasksByBot[botId]?.some((task) => task.key === key)) {
+          const hit = { key, botId, messageId: "", timestamp: null, sessionId: null };
+          return reopen(row, { ...hit, wasListed: true }, settled, () => {
+            cancelOpening();
+            onOpen({ kind: "task", botId, key });
+          });
+        }
         const tasks = row.unreadKey
           ? unreadTasks(current, kept, seen, arrangements.get(current.connection.gatewayId))
           : current.tasksByBot[open.botId];
@@ -486,37 +620,34 @@ export function Search({
         if (!task || (row.unreadKey && row.unreadKey !== unreadKey(task, current.botHomeId)))
           return;
         cancelOpening();
-        return onOpen(open);
+        return onOpen({ kind: "task", botId, key });
       }
       case "message": {
-        const gone = placeLine(current, botName, open.hit);
         const next: Opening = {
           rowKey: row.key,
           hit: open.hit,
           said: open.said,
-          status: gone ? "gone" : "loading",
-          line: gone,
+          status: "loading",
+          line: null,
           generation: now_.generation,
           from: view.from,
           reread: false,
         };
-        showOpening(next);
-        if (gone) return letGo();
-        // The task's history, if the phone doesn't hold it loaded yet; Home stays as it was
-        // meanwhile. One still loading is held, so its load goes on to the end.
-        const transcript = current.transcripts[open.hit.key];
-        if (transcript && transcript.status !== "loading") {
-          letGo();
-          return finishOpening(next);
-        }
-        hold(open.hit.key).then(
-          () => finishOpening(next),
-          (error: unknown) => failedOpen(next, error),
-        );
-        return;
+        const { key, botId } = open.hit;
+        if (
+          open.settled !== undefined &&
+          !current.tasksByBot[botId]?.some((task) => task.key === key)
+        )
+          return reopen(row, open.hit, open.settled, () => openHit(next));
+        return openHit(next);
       }
       case "older":
         return search.older();
+      case "more-settled":
+        // All shows only a group's first rows, so the rest are shown in the tasks' own scope.
+        if (scope === "all") search.choose("messages");
+        setExpanded({ generation, groups: new Set([...shown, "tasks"]) });
+        return void search.moreSettled();
       case "messages": {
         const { action } = open;
         if (action.kind === "retry") return search.retry();
@@ -538,6 +669,7 @@ export function Search({
       }
       case "retry-open": {
         if (!opening) return;
+        if (opening.reopens) return press(opening.reopens);
         // Read again under a hold of Search's own; the failed history counts once the read began.
         const again: Opening = { ...opening, status: "loading", line: null, reread: true };
         showOpening(again);
@@ -641,11 +773,11 @@ export function Search({
             />
           </View>
           {large ? (
-            <RoundButton testID="search-cancel" label={W.cancel} onPress={onCancel}>
+            <RoundButton testID="search-cancel" label={W.cancel} onPress={leave}>
               <CloseIcon color={c.text} />
             </RoundButton>
           ) : (
-            <Button testID="search-cancel" label={W.cancel} variant="quiet" onPress={onCancel} />
+            <Button testID="search-cancel" label={W.cancel} variant="quiet" onPress={leave} />
           )}
         </ClockRow>
       )}
@@ -739,13 +871,19 @@ export function Search({
                     </Txt>
                   )}
                   {section.rows.map((row) => (
-                    <Row
+                    <RuntimeContext.Provider
                       key={row.unreadKey ?? row.key}
-                      row={row}
-                      state={state}
-                      stack={stack}
-                      onPress={() => press(row)}
-                    />
+                      value={
+                        others.find((each) => each.generation === row.away?.generation) ?? runtime
+                      }
+                    >
+                      <Row
+                        row={row}
+                        state={row.away?.state ?? state}
+                        stack={stack}
+                        onPress={() => press(row)}
+                      />
+                    </RuntimeContext.Provider>
                   ))}
                 </View>
               ))}
@@ -858,7 +996,10 @@ function Row({
       testID={`search-option-${redact(row.key)}`}
       accessibilityRole="button"
       accessibilityLabel={row.spoken}
-      onPressIn={() => (open.kind === "bot" || open.kind === "task") && prepareChat(runtime, open)}
+      onPressIn={() =>
+        (open.kind === "bot" || (open.kind === "task" && open.settled === undefined)) &&
+        prepareChat(runtime, open)
+      }
       onPress={() => onPress()}
       style={({ pressed }) => ({
         minHeight: TOUCH.searchRow,

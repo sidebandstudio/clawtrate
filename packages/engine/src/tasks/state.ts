@@ -1,5 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
-import { commandTitle, jsonTextLength, MAX_BOT_TOOL_CHARS, pastFolder } from "@clawtrate/core";
+import {
+  commandTitle,
+  jsonTextLength,
+  MAX_BOT_TOOL_CHARS,
+  pastFolder,
+  typedMarks,
+} from "@clawtrate/core";
 import { cutMiddle, shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { leaveTaskApps, unsavedOf } from "../apps/apps.ts";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
@@ -974,7 +980,8 @@ const optionalText = (payload: Payload, key: string): string | null | undefined 
  * Lower case one character at a time, so the fold of a piece of text is the same wherever the
  * piece is, and a match in the fold is a match between whole characters of the text.
  */
-const fold = (text: string): string => {
+const fold = (written: string): string => {
+  const text = typedMarks(written);
   // Whole-string lowercasing can turn Σ into ς at the end of a word. Keep σ in every position.
   if (!text.includes("Σ")) return text.toLowerCase();
   let folded = "";

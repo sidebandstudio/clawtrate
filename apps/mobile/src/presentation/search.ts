@@ -28,6 +28,7 @@ import { canOperate } from "../../../../packages/ui/src/access.ts";
 import {
   gatewayLabel,
   engineMachine,
+  joinNames,
   rowTime,
   stampTime,
 } from "../../../../packages/ui/src/format.ts";
@@ -146,9 +147,20 @@ export type Opening = {
   from: ConnectionState;
   /** Try again's read has not begun: the failed history still shown says nothing yet. */
   reread: boolean;
+  /** The row whose settled chat is being reopened, or couldn't be: Try again presses it again. */
+  reopens?: SearchRow;
 };
 
 type ShownGroup = GroupId | "unread";
+
+/** Another connected computer, whose bots and chats are found by name. */
+export type Elsewhere = Pick<SearchInput, "state" | "redact" | "redactExcerpt"> & {
+  /** Its runtime's. */
+  generation: number;
+  on: string;
+};
+/** A bot there, or one of its chats. */
+export type AwayPlace = { machine: number; botId: string; key?: string };
 
 export type SearchPlace =
   | { kind: "file"; botId: string; path: string }
@@ -161,10 +173,13 @@ export type SearchOpen =
   | { kind: "routines" }
   | { kind: "app"; id: string }
   | { kind: "bot"; botId: string }
-  | { kind: "task"; botId: string; key: string }
-  | { kind: "message"; hit: OpeningHit; said: string }
+  | ({ kind: "away" } & AwayPlace)
+  /** `settled`: the title of a settled chat, which is reopened first. */
+  | { kind: "task"; botId: string; key: string; settled?: string }
+  | { kind: "message"; hit: OpeningHit; said: string; settled?: string }
   | { kind: "messages"; action: MessagesAction }
   | { kind: "older" }
+  | { kind: "more-settled" }
   | { kind: "show-all"; group: ShownGroup }
   | { kind: "see-all"; scope: Scope }
   | { kind: "latest" }
@@ -176,6 +191,8 @@ export type SearchRow = {
   kind: "bot" | "app" | "task" | "message" | "link" | "file" | "routine" | "action";
   /** The avatar's bot, for a bot, task or message row. */
   botId: string | null;
+  /** The computer of a bot or chat on another one, which draws its avatar. */
+  away?: Elsewhere;
   first: string;
   /** Where the phone itself found the query in `first`. */
   mark: [number, number] | null;
@@ -224,6 +241,9 @@ export type SearchInput = {
   state: ClawtrateState;
   /** The bot kept on Home (F-562). */
   kept: string | null;
+  /** The phone has other computers too, and those of them connected. */
+  others?: boolean;
+  elsewhere?: readonly Elsewhere[];
   messages: MessagesState;
   files?: SearchState["files"];
   routineRead?: Read<void>;
@@ -326,6 +346,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
       );
   const mainKey = (botId: string) => botMainConversationKey(botId, state.tasksByBot[botId]);
   const listed = listedBots(state, kept);
+  const elsewhere = input.elsewhere ?? [];
   const discoveryFailed = state.discovery.status === "error";
   // More of its tasks are found as they come, so nothing is said not to be there until then.
   const toCome = tasksToCome(state);
@@ -372,6 +393,27 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
         },
       ];
     });
+    for (const away of elsewhere)
+      for (const bot of listedBots(away.state, null)) {
+        const { generation: machine, on, redact } = away;
+        const name = redact(bot.name);
+        const mark = findIn(name, query);
+        if (!mark) continue;
+        const label = bot.theme ? redact(bot.theme) : null;
+        rows.push({
+          key: `bot:${machine}:${bot.id}`,
+          kind: "bot",
+          botId: bot.id,
+          away,
+          first: name,
+          mark,
+          address: null,
+          second: label ? `${label} · ${on}` : on,
+          spoken: `${botRowName({ name, theme: label })}, on ${on}`,
+          note: null,
+          open: { kind: "away", machine, botId: bot.id },
+        });
+      }
     facts("bots", {
       count: rows.length,
       lines: discoveryFailed
@@ -440,13 +482,74 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
         },
       ];
     });
+    if (!unread)
+      for (const away of elsewhere) {
+        const { generation: machine, on, state, redact, redactExcerpt } = away;
+        for (const task of Object.values(listedTasks(state, null)).flatMap(tasksUnderBot)) {
+          const named = teamTitle(state.botTeams, task);
+          if (!findIn(named, query)) continue;
+          const title = redactExcerpt(named);
+          const mark = findIn(title, query);
+          if (!mark) continue;
+          const owner = state.bots.find((bot) => bot.id === task.botId)?.name ?? task.botId;
+          const bot = redact(owner);
+          const when = rowTime(task.updatedAt, now);
+          rows.push({
+            key: `task:${machine}:${task.key}`,
+            kind: "task",
+            botId: task.botId,
+            away,
+            first: title,
+            mark,
+            address: null,
+            second: `${bot} · ${on}`,
+            time: when,
+            spoken: taskRowName(title, `${bot} on ${on}`, when),
+            note: null,
+            open: { kind: "away", machine, botId: task.botId, key: task.key },
+          });
+        }
+      }
+    const answer = asks && messages.status === "done" ? messages : null;
+    const settled = (answer?.reply.settled ?? [])
+      .filter((task) => !task.cantChange && !taskByKey.has(task.key))
+      .flatMap(({ key, botId, title: named, updatedAt }): SearchRow[] => {
+        const title = redactExcerpt(named);
+        // The engine matched the title before it was scrubbed.
+        const mark = findIn(title, query);
+        if (!mark) return [];
+        const when = rowTime(updatedAt, now);
+        const second = `${botName(botId)} · ${SEARCH_WORDS.settled}`;
+        return [
+          {
+            key: `task:${key}`,
+            kind: "task",
+            botId,
+            first: title,
+            mark,
+            address: null,
+            second,
+            time: when,
+            spoken: taskRowName(SEARCH_WORDS.settledTitle(title), botName(botId), when),
+            note: null,
+            open: { kind: "task", botId, key, settled: title },
+          },
+        ];
+      });
+    const awayToCome = !unread && elsewhere.some(({ state }) => tasksToCome(state));
+    const more = answer?.reply.settledNext && answer.settledMore !== "loading";
     facts("tasks", {
-      count: rows.length,
-      partial: toCome,
-      lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
-      sections: [{ line: null, rows }],
-      actions: [],
-      searching: toCome && online,
+      count: rows.length + settled.length,
+      partial: toCome || awayToCome || !!answer?.reply.settledNext,
+      lines: [
+        ...(discoveryFailed ? [SEARCH_WORDS.tasksStale] : []),
+        ...(answer?.settledMore === "failed" ? [SEARCH_WORDS.settledFailed] : []),
+      ],
+      sections: [{ line: null, rows: [...rows, ...settled] }],
+      actions: more
+        ? [action("tasks:more", SEARCH_WORDS.moreSettled, { kind: "more-settled" })]
+        : [],
+      searching: (toCome && online) || awayToCome || answer?.settledMore === "loading",
     });
   }
 
@@ -496,6 +599,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
               : hit.sessionKey === mainKey(hit.botId)
                 ? bot
                 : redactExcerpt(hitTitle(task, section.reply, hit.sessionKey));
+            const settled = !task && hit.settled === true;
             const when = rowTime(hit.timestamp, now);
             // Scrubbed as the gateway sent it, before its white space is made one.
             const scrubbed = redactExcerpt(hit.snippet);
@@ -512,11 +616,20 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
               botId: hit.botId,
               first: title,
               mark: null,
-              sender: messageSender(sender, bot),
+              sender: messageSender(sender, bot) + (settled ? ` · ${SEARCH_WORDS.settled}` : ""),
               time: when,
               address: null,
               second: snippet,
-              spoken: [messageRowName(title, sender, bot, hit.timestamp, snippet), fallback]
+              spoken: [
+                messageRowName(
+                  settled ? SEARCH_WORDS.settledTitle(title) : title,
+                  sender,
+                  bot,
+                  hit.timestamp,
+                  snippet,
+                ),
+                fallback,
+              ]
                 .filter(Boolean)
                 .join(". "),
               note: fallback ? { text: fallback } : null,
@@ -533,6 +646,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
                       wasListed: listedKeys.has(hit.sessionKey),
                     },
                     said: openedSaid(title, sender, bot, hit.timestamp),
+                    ...(settled && { settled: title }),
                   },
             };
           }),
@@ -584,7 +698,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
       // Scrubbed as an action's text is (`scrubText`), so an address that carries a credential
       // percent-encoded goes whole before it is matched, drawn or said.
       const address = scrubText(link.address, redact);
-      if (!address.toLowerCase().includes(query.toLowerCase())) return [];
+      if (!findIn(address, query)) return [];
       const task = taskByKey.get(link.sessionKey);
       const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";
       const title =
@@ -692,7 +806,8 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     groups,
     firstReply: reply,
     readsOn: !!older,
-    saysHowFar: !!below || cutShort,
+    saysHowFar:
+      !!below || cutShort || (asks && messages.status === "done" && !!messages.reply.settledNext),
     discoveryFailed,
     connected: state.connection.status === "connected",
     notSearched: asks && !engine ? sources : null,
@@ -700,6 +815,14 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     gatewayName: gatewayLabel(state.connection.gatewayUrl),
   }).map(redact);
   if (cutShort) status.push(LIST_WORDS.partial);
+  if (input.others && engine && asks && online && !pending) {
+    const searched = [
+      "messages",
+      ...(all && input.files && input.files !== "unavailable" ? ["files"] : []),
+      ...(all && !routinesUnavailable ? ["routines"] : []),
+    ];
+    status.push(redact(SEARCH_WORDS.onlyOn(engine, joinNames(searched))));
+  }
   if (below && !older.reading) status.push(below.line || below.action.label);
   if (engine && asks && from.status !== "connected")
     status.push(redact(SEARCH_WORDS.notConnectedOn(engine, sources)));
