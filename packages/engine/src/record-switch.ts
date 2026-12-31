@@ -747,6 +747,14 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const back = options.root === undefined ? undefined : notes.back;
   if (back?.to === version && back.migrates !== false && linksAgree(options.root, back.from))
     throw new Error("The engine has returned to its previous version.");
+  // Nor one that `update --back` left, launched before `current` moved to the version kept.
+  if (
+    options.root !== undefined &&
+    pending?.from === version &&
+    (peek?.schema ?? 0) < reads &&
+    linksAgree(options.root, pending.to)
+  )
+    throw new Error("The engine has returned to its previous version.");
   let mine = found?.version === version && found.to === reads ? found : undefined;
   // A start after one that held the record closed is a deliberate restart: it tries again. Its note
   // says so once it is written again, before anything migrates.

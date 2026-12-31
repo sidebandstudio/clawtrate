@@ -295,9 +295,13 @@ export class RulesNotHeldThereError extends Error {
 }
 /** A machine bots work on whose name isn't known any more. */
 export const ITS_MACHINE = "The machine this bot works on";
-/** Why a turn there ended whose machine's socket closed before its end was known (#2532). */
-export const cutOffLine = (machine = ITS_MACHINE): string =>
-  `${machine} disconnected. We couldn't confirm how this run ended.`;
+/**
+ * Why a turn of `bot` there ended whose machine's socket closed before its end was known (#2532). It
+ * may have done some or all of the work, so sent again it could do that twice.
+ */
+export const cutOffLine = (bot: string, machine = ITS_MACHINE): string =>
+  `${machine} disconnected. We couldn't confirm how this run ended. ` +
+  `Check what ${bot} did before you send it again.`;
 /** Why a call there ended when the machine never answered it, such as one too old to run turns. */
 export const NO_ANSWER_THERE = "The machine this bot works on didn't answer.";
 /** Why a turn there failed that its machine said finished, never having said it took it. */

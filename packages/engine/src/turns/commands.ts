@@ -22,6 +22,7 @@ import { ownerTold } from "../bots/changes.ts";
 import { putOnAllowed } from "../bots/allowed.ts";
 import { macControlRefusal } from "../bots/mac-level.ts";
 import { answerStopAsking, stopAskingRefusal } from "../bots/stop-asking.ts";
+import { waitsAgain } from "../bots/team-stop.ts";
 import { CALL_OVER, finishedCut, NO_CALL } from "../calls/record.ts";
 import { DECLINE, ENGINE_CARD, letInByYes } from "../chat/tables.ts";
 import { hasAccountsToClose, ONLY_THEIRS } from "../chat/work.ts";
@@ -1127,12 +1128,12 @@ export function stopReaches(state: StateView, turnId: string): Reached[] {
 /**
  * What a person's Stop of a running turn does to the runs it reaches (`stopReaches`): each
  * one's first turn, exactly as bound when its task was made, or the retry of it that goes now.
- * Queued, it is cancelled before it starts; running, it is asked to stop; ended, it had finished. A
- * first turn the record no longer holds is not known, and nothing is sent to it. Each says so on the
- * turn's own task, once: a handoff a Stop already reached is left as it is. An answer that waits to
- * start a run stays in its chat for the next one.
+ * Queued, it is cancelled before it starts, or, had it begun, ends as stopped; running, it is asked
+ * to stop; ended, it had finished. A first turn the record no longer holds is not known, and nothing
+ * is sent to it. Each says so on the turn's own task, once: a handoff a Stop already reached is left
+ * as it is. An answer that waits to start a run stays in its chat for the next one.
  */
-function stopHandoffs(state: StateView, source: Turn): Decided {
+function stopHandoffs(state: StateView, source: Turn, at: number, newId: () => string): Decided {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
   for (const { handoff, turn, reply } of stopReaches(state, source.id)) {
@@ -1145,7 +1146,12 @@ function stopHandoffs(state: StateView, source: Turn): Decided {
     }
     let stop: HandoffStop;
     if (turn === undefined || turn.taskId !== handoff.taskId) stop = "uncertain";
-    else if (turn.status === "queued") {
+    else if (turn.retryOf === undefined && waitsAgain(state, turn)) {
+      const ended = stopWaiting(state, turn, at, newId);
+      events.push(...ended.events.map((event) => fromStopOf(handoff, event)));
+      effects.push(...ended.effects);
+      stop = "stopped";
+    } else if (turn.status === "queued") {
       events.push(...stopTurn(turn).events.map((event) => fromStopOf(handoff, event)));
       stop = "cancelled";
     } else if (turn.status === "running") {
@@ -1997,7 +2003,7 @@ const PERSON: Record<string, Decider> = {
     }
     if ((!ends && turn.status !== "running") || stopped.events.length === 0) return stopped;
     // Only a person's Stop of a turn nothing was stopping yet reaches what it started.
-    const reached = turn.stopRequested ? NOTHING : stopHandoffs(state, turn);
+    const reached = turn.stopRequested ? NOTHING : stopHandoffs(state, turn, command.at, newId);
     const by = stoppedBy(state, turn.id, command.from);
     const said = by === undefined ? [] : [lineIn(state, turn.taskId, by, newId())];
     return {
@@ -3991,7 +3997,12 @@ const waitsLeft = (state: StateView, turn: Turn): NewEvent[] =>
     .map(({ taskId }) => ({ kind: "handoff.late", taskId: turn.taskId, payload: { taskId } }));
 
 /** A turn that waits, ended by a person's Stop as one at work is: its message stays, never given. */
-function stopWaiting(state: StateView, turn: Turn, at: number, newId: () => string): Decided {
+export function stopWaiting(
+  state: StateView,
+  turn: Turn,
+  at: number,
+  newId: () => string,
+): Decided {
   const payload = { turnId: turn.id, handed: turn.handed };
   const ended = endedByRestart(state, { ...turn, stopRequested: true }, at, newId);
   const stopping: NewEvent = { kind: "turn.stopping", taskId: turn.taskId, payload };

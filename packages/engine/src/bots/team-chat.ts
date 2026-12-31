@@ -8,6 +8,7 @@ import {
   nextOrdinal,
   setAside,
   stopTurn,
+  stopWaiting,
   targetEnded,
 } from "../turns/commands.ts";
 import { stmt } from "../statements.ts";
@@ -508,11 +509,12 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
    * Stops everyone at work in the chat `taskId`: the lead's run, and each run in the tasks started
    * from it, however deep and from whichever run, one that waits for an approval too. What waits to
    * run is taken back, and so is a retry; an answer or a reply that waits is kept, and given to the
-   * next run there. A message the person has waiting still runs, as after `turn.stop`, and so does
-   * what they started by themselves in a helper's task, with all it led to (`ownWork`). With a team
-   * of people, the chat gets one line that says who stopped it, as after `turn.stop`.
+   * next run there. A run that had begun and waits to go again ends as stopped, and its message or
+   * request stays. A message the person has waiting that hasn't begun still runs, and so does what
+   * they started by themselves in a helper's task, with all it led to (`ownWork`). With a team of
+   * people, the chat gets one line that says who stopped it, as after `turn.stop`.
    */
-  "botTeam.stop"(state, { payload, from: sender }, newId) {
+  "botTeam.stop"(state, { payload, at: now, from: sender }, newId) {
     const chatId = typeof payload.taskId === "string" ? payload.taskId : "";
     const chat = state.botTeamChat(chatId);
     if (chat?.taskId !== chatId) return { refused: BOT_TEAM_CHAT_GONE };
@@ -527,9 +529,13 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
       const from = (event: NewEvent): NewEvent =>
         inChat ? event : { ...event, payload: { ...event.payload, stoppedFrom: chatId } };
       events.push(...retries.map((retry) => from(cancelled(retry, "stop"))));
-      for (const { turn, kept } of runs) {
-        const queued = turn.status === "queued";
-        const stopped = kept ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
+      for (const { turn, kept, again } of runs) {
+        const queued = turn.status === "queued" && !again;
+        const stopped = kept
+          ? { events: [setAside(turn)], effects: [] }
+          : again
+            ? stopWaiting(state, turn, now, newId)
+            : stopTurn(turn);
         if (!queued && stopped.events.length > 0) under ??= turn;
         events.push(...stopped.events.map(from));
         effects.push(...stopped.effects);
@@ -541,7 +547,8 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
         // What it did is told where the run was asked for.
         if (stopped.events.length === 0 || handoff?.turnId !== turn.id) continue;
         if (handoff.tool === "message_bot" && handoff.stop === null) {
-          events.push(handoffStop(handoff, queued ? "cancelled" : "pending"));
+          const stop = again ? "stopped" : queued ? "cancelled" : "pending";
+          events.push(handoffStop(handoff, stop));
         } else if (handoff.tool === "person" && queued) {
           events.push(...targetEnded(state, handoff, "stopped"));
         }

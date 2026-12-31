@@ -3,6 +3,7 @@
 // own group, each through the engine's items, saved as the person's. `useMemoryItems` holds the list
 // and what is done in it; Settings' page about the person (`AboutYouPage`) shows the profile with it.
 
+import { MEMORY_FORMAT_UPDATE } from "@clawtrate/core";
 import type {
   ConnectionState,
   MemoryEntry,
@@ -14,6 +15,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { NextDraft } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { featureUpdate } from "../feature-update.tsx";
 import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
@@ -47,7 +49,6 @@ import {
   type MemoryNames,
 } from "./memory-groups.ts";
 import {
-  engineTooOld,
   memoryEdits,
   notPutBack,
   sameItem,
@@ -312,6 +313,11 @@ export function useMemoryItems({
     }
   }
 
+  const update = featureUpdate("memory", machineName(connection));
+  const formatting =
+    actionError === MEMORY_FORMAT_UPDATE
+      ? featureUpdate("formatting", machineName(connection))
+      : null;
   const edits = memoryEdits((command) => bridge.invoke(command), botId, connection);
 
   /** Opens an item's editor on what its file holds, its links, code and line breaks among it. */
@@ -319,7 +325,7 @@ export function useMemoryItems({
     setActionError(null);
     openNone();
     if (item.revision === undefined) {
-      setUnopened({ item, error: engineTooOld(connection) });
+      setUnopened({ item, error: update.line });
       return;
     }
     const mine = (asked.current = {});
@@ -394,11 +400,16 @@ export function useMemoryItems({
         />
       </label>
       {(changed || !canSave(current)) && (
-        <p role="status">{changed ? changedLine : engineTooOld(connection)}</p>
+        <p role="status">
+          {changed
+            ? changedLine
+            : "This draft has no original text to compare with the note. You can still copy it."}
+        </p>
       )}
-      {actionError && <p role="alert">{actionError}</p>}
+      {actionError && <p role="alert">{formatting?.line ?? actionError}</p>}
       {/* With why it wasn't saved, which stands right over them. */}
       <div className="b-actions" ref={actionError ? intoView : undefined}>
+        {formatting?.button}
         <NextDraft announce={announce} field={() => editor.current} show={nextDraft} busy={busy} />
         <button
           type="button"
@@ -498,7 +509,7 @@ export function useMemoryItems({
         )}
         {unopened && unopenedAt === item && (
           <p role="alert" ref={intoView}>
-            {unopened.error}
+            {unopened.error} {unopened.item.revision === undefined && update.button}
           </p>
         )}
       </li>
@@ -622,7 +633,11 @@ export function useMemoryItems({
     </>
   );
   const refusal = actionError ?? (unopenedAt ? null : unopened?.error);
-  const foot = refusal && !draft && <p role="alert">{refusal}</p>;
+  const foot = refusal && !draft && (
+    <p role="alert">
+      {refusal} {!actionError && unopened && unopened.item.revision === undefined && update.button}
+    </p>
+  );
   return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit };
 }
 
