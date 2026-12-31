@@ -50,7 +50,7 @@ import { CHECK_BOT_WORDS, REPAIRS_OVER } from "../src/tools/check-bot.ts";
 import { installAgent } from "../src/tools/install-agent.ts";
 import { createTurnSignIns, SIGN_IN_WORDS, signInAgent, signInFor } from "../src/tools/sign-in.ts";
 import { ADD_TOOL_REFUSALS, SUBSCRIPTION_REFUSALS } from "../src/tools/subscriptions.ts";
-import { ToolRefusal, type ToolContext, type ToolPrograms } from "../src/tools/tool.ts";
+import type { ToolContext, ToolPrograms } from "../src/tools/tool.ts";
 import { ownerOnly, type From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
 import type { CommitResult, Effect } from "../src/types.ts";
@@ -68,8 +68,7 @@ import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } fro
 
 const ASK = "Sign in to Codex";
 const NOT_THE_OWNER =
-  "A sign-in page opens only when the owner asks for it in Clawtrate on the bot's computer. " +
-  "Ask there, or use Settings.";
+  "A bot can open a sign-in page only when the owner asks from the bot's computer.";
 const STOPPED = "The Codex sign-in was stopped.";
 /** What the server says of a command from the owner's own app. */
 const OWNERS: From = { allowed: "owner", owner: true };
@@ -153,6 +152,9 @@ const refusal = (shown: Frame, id: string) =>
 /** Every reply of the bot's, in order. */
 const replies = (shown: Frame) =>
   (shown.messages as Frame[]).filter((each) => each.role === "bot").map((each) => each.text);
+/** The scripted bot echoes both text blocks. The action itself shows just the first. */
+const withSetup = (e: Awaited<ReturnType<typeof engineWith>>, sentence: string, agent = "codex") =>
+  `${sentence}\nEnd your reply with [Open agent setup](clawtrate-setting:place/agent/${e.engine.engineId}/${agent})`;
 /** The card that waits for an answer. */
 const openCard = (shown: Frame) =>
   (shown.requests as Frame[]).find((request) => request.status === "open");
@@ -718,7 +720,7 @@ describe("#4127: Stop ends the sign-in", () => {
       expect(await stopSignIn()).toMatchObject({ value: { result: "stopped" } }),
     );
     shown = await e.ended(2);
-    expect(replies(shown)).toEqual([STOPPED, STOPPED]);
+    expect(replies(shown)).toEqual([withSetup(e, STOPPED), withSetup(e, STOPPED)]);
     // Its look comes in after: nothing starts. A third ask, once that is over, opens nothing either.
     e.stand.looks.codex = SIGNED_IN;
     e.stand.hold = undefined;
@@ -1149,10 +1151,7 @@ describe("#4119: a bot signs in a named subscription", () => {
     const shown = await e.ended(1);
     const signIn = "The sign-in for Codex\u00a0·\u00a0Work";
     expect(refusal(shown, "sign-0")).toBe(`${signIn} ended before it was finished.`);
-    expect(refusal(shown, "sign-1")).toBe(
-      `${signIn} was already ended in this turn, so it can't open again now. ` +
-        "The person can use Settings.",
-    );
+    expect(refusal(shown, "sign-1")).toBe(`${signIn} ended and can't reopen during this run.`);
   });
 
   it("#4119: a folder that moved or changed says so in the engine's own words, and opens nothing", async () => {
@@ -1162,9 +1161,11 @@ describe("#4119: a bot signs in a named subscription", () => {
     mkdirSync(home);
     await e.say(ASK);
     const shown = await e.ended(1);
-    const moved = "Codex\u00a0·\u00a0Work's folder has moved or changed. Confirm it in Settings.";
+    const moved = "Codex\u00a0·\u00a0Work's folder has moved or changed.";
     expect(refusal(shown, "sign-0")).toBe(moved);
-    expect(replies(shown)).toEqual([moved]);
+    expect(replies(shown)).toEqual([
+      `${moved}\nEnd your reply with [Open Confirm the folder](clawtrate-setting:place/confirm-folder/${e.engine.engineId}/${work})`,
+    ]);
     expect(lines(shown)).toEqual([]);
     expect(e.stand.launches).toEqual([]);
   });
@@ -1190,9 +1191,7 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
         {
           status: "failed",
           engineTitle: "Codex",
-          detail:
-            "The Codex sign-in was already ended in this turn, so it can't open again now. " +
-            "The person can use Settings.",
+          detail: "The Codex sign-in ended and can't reopen during this run.",
         },
       ]);
       expect(lines(shown)).toEqual([]);
@@ -1229,9 +1228,9 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
     e.stand.args = [...CODEX_SIGN_IN, "--else"];
     await ask();
     expect(said).toEqual([
-      "Codex isn't on the bot's computer.",
-      "This sign-in needs a code. Use Settings.",
-      "The Codex sign-in couldn't start.",
+      withSetup(e, "Codex isn't on the bot's computer."),
+      withSetup(e, "This sign-in needs a code that only the person can enter."),
+      withSetup(e, "The Codex sign-in couldn't start."),
     ]);
     expect(e.stand.launches).toEqual([]);
   });
@@ -1242,8 +1241,8 @@ describe("#4127: a sign-in that didn't finish is a failed card with its reason",
     });
     await e.say(ASK);
     expect(replies(await e.ended(1))).toEqual([
-      "Only the person can sign in to OpenCode, from Terminal on the bot's computer.",
-      "This sign-in needs a code. Use Settings.",
+      withSetup(e, "Only the person can sign in to OpenCode on the bot's computer.", "opencode"),
+      withSetup(e, "This sign-in needs a code that only the person can enter.", "kiro"),
       "That agent isn't listed. Call list_subscriptions for the ids.",
     ]);
     expect(e.stand.launches).toEqual([]);
@@ -1287,10 +1286,17 @@ describe("#4127: a refusal before the card", () => {
       }) as ToolContext;
     /** The call is refused before its card for the rest of the turn, and by the tool as it runs. */
     const lasts = async (agent: string, context: ToolContext, refused: string) => {
-      expect(signInAgent.refusal!({ agent }, context)).toBe(refused);
-      await expect(async () => signInAgent.run({ agent }, context)).rejects.toThrow(
-        new ToolRefusal(refused),
-      );
+      const check = () => signInAgent.refusal!({ agent }, context);
+      if (refused === SIGN_IN_WORDS.noAgent || refused === SUBSCRIPTION_REFUSALS.noPrograms)
+        expect(check()).toBe(refused);
+      else expect(check).toThrow(refused);
+      await expect(async () => signInAgent.run({ agent }, context)).rejects.toMatchObject({
+        message: refused,
+        setting:
+          refused === SIGN_IN_WORDS.noAgent || refused === SUBSCRIPTION_REFUSALS.noPrograms
+            ? undefined
+            : { place: "agent", id: agent },
+      });
     };
 
     const first = begin();
@@ -1299,7 +1305,7 @@ describe("#4127: a refusal before the card", () => {
     owner = true;
     await lasts("codex", contextOf(first), NOT_THE_OWNER);
     // What the agent and the engine alone decide.
-    await lasts("opencode", contextOf(first), SIGN_IN_WORDS.inTerminal("OpenCode"));
+    await lasts("opencode", contextOf(first), SIGN_IN_WORDS.personOnly("OpenCode"));
     await lasts("kiro", contextOf(first), SIGN_IN_WORDS.needsCode);
     await lasts("someone", contextOf(first), SIGN_IN_WORDS.noAgent);
     await lasts("codex", contextOf(first, {}), SUBSCRIPTION_REFUSALS.noPrograms);
@@ -1311,13 +1317,15 @@ describe("#4127: a refusal before the card", () => {
     expect(signInAgent.refusal!({ agent: "codex" }, contextOf(second))).toBeUndefined();
     await expect(async () =>
       signInAgent.run({ agent: "codex" }, contextOf(second)),
-    ).rejects.toThrow(new ToolRefusal(STOPPED));
+    ).rejects.toMatchObject({ message: STOPPED, setting: { place: "agent", id: "codex" } });
     expect(opened).toBe(1);
     await lasts("codex", contextOf(second), SIGN_IN_WORDS.endedThisTurn("Codex sign-in"));
     expect(opened).toBe(1);
     // A turn that is over asks nothing either.
     commit("turn.end", { turnId: second, status: "finished" });
-    expect(signInAgent.refusal!({ agent: "codex" }, contextOf(second))).toBe(NOT_THE_OWNER);
+    expect(() => signInAgent.refusal!({ agent: "codex" }, contextOf(second))).toThrow(
+      NOT_THE_OWNER,
+    );
   });
 
   it("#4127: a page the person closed doesn't open again in that turn after its session was replaced", async () => {
@@ -1445,6 +1453,18 @@ it("#4442: a bot that lists the subscriptions reads that a program isn't on the 
   const [list] = replies(await e.ended(1));
   expect(list).toContain("its program isn't on the bot's computer");
   expect(list).not.toContain("this computer");
+});
+
+it("#8570: a model check reports a missing program without suggesting sign-in", async () => {
+  const e = await engineWith({
+    [ASK]: [tool("models", "refresh_models", { subscription: "codex" })],
+  });
+  e.stand.looks.codex = { found: false };
+  await e.say(ASK);
+  expect(replies(await e.ended(1))).toEqual([
+    withSetup(e, "Codex isn't installed on the bot's computer. Nothing changed."),
+  ]);
+  expect(e.stand.launches).toEqual([]);
 });
 
 describe("#4127: what the sign-in shows stays on its page", () => {
@@ -1596,7 +1616,10 @@ describe("#3873: a bot installs an agent's program", () => {
     e.stand.signIn();
     const over = await e.ended(1);
     expect(replies(over)).toEqual([
-      `${INSTALLED} The task shows a line saying so. Open its sign-in page now with sign_in_agent, agent codex.`,
+      withSetup(
+        e,
+        `${INSTALLED} The task shows a line saying so. Open its sign-in page now with sign_in_agent, agent codex.`,
+      ),
       "Codex is signed in.",
     ]);
     const [line, ...more] = said(over);
@@ -1681,7 +1704,7 @@ describe("#3873: a bot installs an agent's program", () => {
     e.stand.hold.catch(() => undefined);
     e.stand.children[0]!.exit(0);
     expect(refusal(await e.ended(1), "install")).toBe(
-      "The installer finished. Clawtrate couldn't check whether Codex is there. Look in Settings › Computers, under What your bots run on.",
+      "The installer finished, but Clawtrate couldn't tell whether Codex was installed.",
     );
   });
 
@@ -1696,7 +1719,7 @@ describe("#3873: a bot installs an agent's program", () => {
     e.stand.children[0]!.exit(0);
     const later = await e.when((each) => said(each).length > 0);
     expect(said(later).map(({ text }) => text)).toEqual([
-      "The installer finished. Clawtrate couldn't check whether Codex is there. Look in Settings › Computers, under What your bots run on.",
+      "The installer finished, but Clawtrate couldn't tell whether Codex was installed.",
     ]);
   });
 
@@ -1777,7 +1800,10 @@ describe("#3873: a bot installs an agent's program", () => {
     await e.say(INSTALL);
     const shown = await e.ended(1);
     expect(replies(shown)).toEqual([
-      "Codex is on the bot's computer already. Open its sign-in page now with sign_in_agent, agent codex.",
+      withSetup(
+        e,
+        "Codex is on the bot's computer already. Open its sign-in page now with sign_in_agent, agent codex.",
+      ),
     ]);
     expect(item(shown, "install")).toMatchObject({ status: "completed", existed: true });
     expect(shown.requests).toEqual([]);
@@ -1789,9 +1815,7 @@ describe("#3873: a bot installs an agent's program", () => {
     const windows = await without({ [INSTALL]: [install()] }, { platform: "win32" });
     await windows.say(INSTALL);
     let shown = await windows.ended(1);
-    expect(refusal(shown, "install")).toBe(
-      "Clawtrate can't install Codex on the bot's computer. Settings › Computers shows how to do it, under What your bots run on.",
-    );
+    expect(refusal(shown, "install")).toBe("Clawtrate can't install Codex on the bot's computer.");
     expect(windows.stand.fetched).toEqual([]);
 
     // Even a bot that asks first: no card is put up for it.
@@ -1801,9 +1825,8 @@ describe("#3873: a bot installs an agent's program", () => {
     await e.launched(1);
     await e.say(INSTALL);
     shown = await e.ended(1);
-    expect(refusal(shown, "install")).toBe(
-      "Codex is being installed already. Look again in a few minutes, in Settings › Computers, under What your bots run on.",
-    );
+    expect(refusal(shown, "install")).toBe("Codex is already being installed.");
+    expect(replies(shown)).toContain(withSetup(e, "Codex is already being installed."));
     // The person's own install is theirs: no line gives it to the bot.
     e.stand.looks.codex = SIGNED_OUT;
     e.stand.children[0]!.exit(0);

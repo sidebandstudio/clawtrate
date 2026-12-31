@@ -925,8 +925,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             if (!lost)
               return {
                 kind: "made",
-                code: "MADEUPCODE",
-                host: null,
+                code: "MADEUPCODEABCDEFGHIJ",
+                host: "studio.example.net",
+                engineId: "12345678-1234-4567-8901-123456789abc",
+                key: "A".repeat(43),
                 expiresAt: Date.now() + 60_000,
               };
             lost = false;
@@ -937,7 +939,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const card = settings.getByTestId("work-code");
         await card.getByRole("button", { name: "Make a code" }).click();
         await lostKey(page, card, `background-lost-key-add-${theme}-${size.name}.png`);
-        await expect(card.getByTestId("work-code-text")).toHaveText("MADEUPCODE");
+        await expect(card.getByRole("button", { name: "Copy code" })).toBeVisible();
+        await expect(card).not.toContainText("MADEUPCODEABCDEFGHIJ");
       });
 
     for (const theme of ["dark", "light"] as const)

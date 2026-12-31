@@ -43,8 +43,8 @@ import {
   type LineUndo,
 } from "./line-words.ts";
 import { decidesThere, needsYes } from "./decides-itself.ts";
-import { SettingLinkButton } from "./SettingLink.tsx";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
+import { SettingLinkButton } from "./SettingLink.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
 import { botsOn, programNames } from "./runs-on-words.ts";
 
@@ -182,6 +182,18 @@ export function AddedLine({
         {words}
         {shows.refused !== null && <span>{` ${UNDO_REFUSED} ${shows.refused}`}</span>}
       </p>
+      {account &&
+        !line.undone &&
+        (account.homeChanged || (shows.refused !== null && !shows.signIn)) &&
+        state.connection.gatewayId && (
+          <SettingLinkButton
+            link={{
+              engine: state.connection.gatewayId,
+              place: account.homeChanged ? "confirm-folder" : "subscription",
+              id: line.subscriptionId,
+            }}
+          />
+        )}
       {(undoes || shows.signIn) && (
         <div className="name-line-actions">
           {shows.signIn && (
@@ -362,7 +374,9 @@ export function SettingChangeLine({
   text: string;
 }) {
   const bridge = useBridge();
-  const { connection } = useClawtrateState();
+  const { connection, engineAgents } = useClawtrateState();
+  const install =
+    change.installAgent && engineAgents?.find((each) => each.agent === change.installAgent);
   const whole = aboutItsMac(change) ? macAsk(said, allowedOn(connection)) : said;
   // What a change still lacks to hold is on a line of its own (#5129).
   const [text = "", more] = whole.split("\n");
@@ -392,6 +406,11 @@ export function SettingChangeLine({
         {more !== undefined && <span className="name-line-more">{more}</span>}
         {shows.refused !== null && ` ${undoRefusedWords(shows.refused, pressed?.whole)}`}
       </p>
+      {install && install.state !== "ready" && connection.gatewayId && (
+        <SettingLinkButton
+          link={{ engine: connection.gatewayId, place: "agent", id: install.agent }}
+        />
+      )}
       {shows.undo && (
         <div className="name-line-actions">
           <button

@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type AgentSession } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
@@ -20,6 +20,7 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { DECIDERS } from "../src/commands.ts";
+import { briefOf } from "../src/devices/brief.ts";
 import { cutAtWord } from "../src/tasks/commands.ts";
 import { drawnWords } from "../src/tasks/words.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
@@ -1653,6 +1654,49 @@ describe("reads", () => {
         items: [{ id: "one" }, { id: "two" }],
       },
     });
+  });
+
+  it("#8756: the messages that wait in it are found by their turns, not by going through it", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    say(record, taskId, "Waiting");
+    say(record, taskId, "Next");
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    onTestFinished(() => all.mockRestore());
+    expect(record.snapshot(taskId, 1).waits).toMatchObject([{ text: "Waiting" }]);
+    const waits = all.mock.contexts
+      .map((statement) => (statement as StatementSync).sourceSQL)
+      .filter((sql) => /^SELECT \* FROM messages .* status = 'queued'/s.test(sql));
+    all.mockRestore();
+    expect(waits).toHaveLength(1);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${waits[0]}`).all(taskId, 2);
+    expect(plan.map((step) => step.detail)).toContainEqual(
+      expect.stringMatching(/^SEARCH messages USING INDEX \S+ \(id=\?\)$/),
+    );
+  });
+
+  it("#8756: a notification's words are found in its run's own messages, not by reading them all", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    let ended;
+    for (const n of [1, 2, 3]) {
+      const turnId = String(say(record, taskId, `Check ${n}`).events[0]?.payload.startsTurn);
+      run(record, "turn.begin", { turnId, canSteer: false });
+      run(record, "turn.message", {
+        ...{ turnId, messageId: `reply-${n}` },
+        ...{ text: `Checked ${n}`, whole: true },
+      });
+      const { events } = run(record, "turn.end", { turnId, status: "finished" });
+      ended ??= events.find(({ kind }) => kind === "turn.ended");
+    }
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    onTestFinished(() => all.mockRestore());
+    expect(record.view((state) => briefOf(ended!, state, "finished"))).toBe("Checked 1");
+    const read = all.mock.results.flatMap(({ value }) => value as { id?: unknown }[]);
+    expect(read.map(({ id }) => id)).toEqual(["reply-1"]);
   });
 
   it("follows a task with its newest messages and reads the page before", async () => {
