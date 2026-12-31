@@ -1,6 +1,6 @@
 // Like a bot's Settings drafts, with a separate key for each pairing and sheet.
 import { fieldsOf, sha256Hex, utf8Bytes } from "@clawtrate/core";
-import { keptDraft, letGoTyped, writeDraft } from "../kept-drafts.ts";
+import { draftKeys, keptDraft, letGoTyped, storage, writeDraft } from "../kept-drafts.ts";
 import type { EditorTarget, Left } from "./Editor.tsx";
 import type { TeamPlace } from "../team-chat/schedule.ts";
 import { knownZone, type Draft } from "./draft.ts";
@@ -8,6 +8,28 @@ import { knownZone, type Draft } from "./draft.ts";
 export const routinePrefix = (on: string) => `engine:${on}|routine-form|`;
 const home = (on: string, key: string) => routinePrefix(on) + key;
 const LIMIT = 1024 * 1024;
+
+// Keep the same sheet identity for cleanup, with an extra pair for a separate Create.
+const createPrefix = (key: string) => key.slice(0, -1) + ',"create",';
+
+export function createSlot(
+  on: string,
+  key: string,
+  own: Left | null,
+  command: string,
+): string | null {
+  const slot = own?.slot ?? key;
+  const at = home(on, slot);
+  try {
+    const stored = storage().getItem("clawtrate.draft." + at);
+    if (!stored || stored === "null" || stored === own?.written) return slot;
+  } catch {
+    // Don't send while an earlier, editable copy of this form might still be on disk.
+    if (own?.written) return null;
+  }
+  letGoTyped(at);
+  return createPrefix(key) + JSON.stringify(command) + "]";
+}
 
 export function endRoutineDraft(on: string, key: string): boolean {
   const at = home(on, key);
@@ -63,6 +85,20 @@ export function storeRoutine(on: string, key: string, left: Left): string | unde
 
 /** Only whole records from this version. A zone known on another system may be missing here. */
 export function readRoutineDraft(on: string, key: string, mode: EditorTarget): Left | null {
+  const regular = readAt(on, key, mode);
+  if (regular) return regular;
+  // The other window's unfinished draft comes first. Once it is finished, a Create
+  // interrupted in this window can still be checked, never sent again on restart.
+  const prefix = routinePrefix(on);
+  for (const at of draftKeys(prefix + createPrefix(key))) {
+    const slot = at.slice(prefix.length);
+    const left = readAt(on, slot, mode);
+    if (left) return left;
+  }
+  return null;
+}
+
+function readAt(on: string, key: string, mode: EditorTarget): Left | null {
   const raw = keptDraft(home(on, key));
   if (!raw || raw.length > LIMIT + 100) return null;
   try {
@@ -84,7 +120,7 @@ export function readRoutineDraft(on: string, key: string, mode: EditorTarget): L
       const { change: _change, files: _files, ...current } = mode.routine;
       row.accepted = { ...current, ...row.accepted };
     }
-    return { ...row, written: raw, mode, restored: true, save: { status: "idle" } };
+    return { ...row, slot: key, written: raw, mode, restored: true, save: { status: "idle" } };
   } catch {
     return null;
   }

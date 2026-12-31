@@ -473,6 +473,73 @@ describe("a routine's sheet", () => {
     return () => act(async () => answer({ status: "saved", routine: ROUTINE }));
   };
 
+  // The second window has separate sheets but writes to the same disk before Create.
+  async function beforeCreate(answer?: (command: BridgeCommand) => Promise<unknown>) {
+    const other = await editor(NEW);
+    await other.type("e-name", "Prune");
+    await other.type("e-text", "Prune the vines.");
+    const newer = [...storage].find(([name]) => name.includes("|routine-form|"))!;
+    await leaveAll();
+    forgetSheets("e1");
+    const page = await editor(NEW, stateOf({ routineGuards: true }), answer);
+    await page.type("e-name", "Water");
+    await page.type("e-text", "Water the beds.");
+    storage.set(...newer);
+    return page;
+  }
+
+  it("#8017: Create leaves another window's newer routine draft after a restart", async () => {
+    const page = await beforeCreate(async () => ({ status: "saved", routine: ROUTINE }));
+    await page.press("Create routine");
+    expect(page.gone.saved).toBe(1);
+    await restart();
+    const back = await editor(NEW);
+    expect(back.value("e-name")).toBe("Prune");
+    expect(back.value("e-text")).toBe("Prune the vines.");
+    await back.escape();
+    await back.press("Discard");
+    await restart();
+    expect((await editor(NEW)).value("e-text")).toBe("");
+  });
+
+  it("#8017: an interrupted Create checks its own receipt after the other draft, without resending", async () => {
+    const page = await beforeCreate();
+    await page.press("Create routine");
+    const sent = page.sent.find((each) => each.type === "createRoutine")!;
+    await restart();
+    const back = await editor(NEW);
+    expect(back.value("e-name")).toBe("Prune");
+    await back.escape();
+    await back.press("Discard");
+    await restart();
+    const receipt = await editor(NEW, stateOf({ routineGuards: true }), async () => "r1");
+    expect(receipt.sent).toEqual([
+      { type: "readRoutineCreate", commandId: sent.key, stamp: sent.stamp },
+    ]);
+    expect(receipt.text()).toContain("This routine was created.");
+    expect(receipt.button("Create routine")).toBeUndefined();
+    await receipt.press("Discard");
+    await restart();
+    expect((await editor(NEW)).value("e-text")).toBe("");
+  });
+
+  it("#8017: no room for a separate Create warns on quit and leaves the newer draft intact", async () => {
+    const page = await beforeCreate();
+    let lost: readonly string[] = [];
+    const stop = followUnsent((_unsent, keys) => (lost = keys), undefined);
+    const write = vi.spyOn(localStorage, "setItem").mockImplementation(full);
+    try {
+      await page.press("Create routine");
+      expect(page.sent.some((each) => each.type === "createRoutine")).toBe(true);
+      expect(whereLost(lostWords(lost, stateOf()))).toBe("They're in a routine for Pip.");
+    } finally {
+      stop();
+      write.mockRestore();
+    }
+    await restart();
+    expect((await editor(NEW)).value("e-text")).toBe("Prune the vines.");
+  });
+
   it("#7036: a late Create reply leaves newer words in a second window on disk", async () => {
     const second = await editor(NEW);
     const saved = await createLater();
