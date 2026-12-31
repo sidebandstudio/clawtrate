@@ -13,6 +13,9 @@ export const CoveredBot = createContext<string | null>(null);
 /** Whether Settings covers the chat now. What the chat was still opening then opens nothing. */
 export const ChatCovered = createContext(false);
 
+/** The open app's Updates page currently offers an action for the app itself. */
+export const AppUpdateOffered = createContext(false);
+
 export const OpenSettings = createContext<
   ((section?: SettingsSection, openClaw?: boolean, row?: string | null) => void) | null
 >(null);

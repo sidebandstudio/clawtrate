@@ -8,7 +8,7 @@ import {
   type SettingLink,
 } from "@clawtrate/engine/wire";
 import { useBridge, useClawtrateState, useBridgeIfAny } from "../bridge.tsx";
-import { OpenSettings } from "../settings-close.ts";
+import { AppUpdateOffered, OpenSettings } from "../settings-close.ts";
 import { ThreadLinksContext } from "../ThreadLink.tsx";
 import { useWeekLimit } from "../usage/WeekLimit.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
@@ -39,14 +39,21 @@ function Here({
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
-  const destination = placeDestination(link, state, bridge);
+  const appUpdate = useContext(AppUpdateOffered);
+  const destination = placeDestination(link, state, bridge, appUpdate);
   if ("instead" in destination) return <>{destination.instead}</>;
   const open = () =>
-    openPlace(link, state, bridge, {
-      settings,
-      agent: requestAgentsPage,
-      account: requestProvidersPage,
-    });
+    openPlace(
+      link,
+      state,
+      bridge,
+      {
+        settings,
+        agent: requestAgentsPage,
+        account: requestProvidersPage,
+      },
+      appUpdate,
+    );
   return (
     <button type="button" className="link-button" onClick={open}>
       {PLACE_LABELS[link.place]}

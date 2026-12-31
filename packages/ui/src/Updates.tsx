@@ -73,6 +73,11 @@ function capabilityLine(s: DesktopUpdateSnapshot) {
     ? capabilities[state.reason as keyof typeof capabilities]
     : null;
 }
+/** The same switch is also a reason to offer Updates while a check is in progress. */
+export function offersBackgroundDownload(s: DesktopUpdateSnapshot | null): boolean {
+  return !!s && !!sourceFor(s) && !downloadBlocked(s.install);
+}
+
 function sourceFor(s: DesktopUpdateSnapshot) {
   if (capabilityLine(s)) return;
   return s.tracks.find((t) => t.track === s.selectedTrack)?.source;
@@ -846,7 +851,7 @@ export function Updates({
       : null;
   const tracks = source && s.tracks.length === 2;
   // The background-download switch: wherever Download shows, so does it.
-  const backgroundSwitch = !!source && !downloadBlocked(s.install);
+  const backgroundSwitch = offersBackgroundDownload(s);
   const shownAction = action && s.selectedTrack ? action : null;
   const filled = filledUpdate(shownAction) === "app";
   // Standing facts, one level down in Build details: what this copy is, where it looks, and that
