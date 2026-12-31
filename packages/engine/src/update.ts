@@ -2170,6 +2170,8 @@ async function goBack(
           held = await options.ask(service.home);
         }
       } catch (error) {
+        // What it said before it ended no longer counts.
+        held = undefined;
         if (decides) {
           const none = error instanceof NoEngineError;
           const stopped = none ? stoppedSchema(service.home, locks) : undefined;

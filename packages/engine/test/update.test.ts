@@ -947,6 +947,26 @@ describe("#8908: a start while the engine goes back", () => {
         expect(s.engine).toBe("2.0.0");
       });
 
+  for (const comesUp of [true, false])
+    it(`#8908: a record changed right after the engine said it holds it closed refuses, and nothing is switched: 2.0.0 then ${comesUp ? "runs" : "ends"}`, async () => {
+      const { s, path } = await unchanged(true);
+      s.up = (version) => comesUp || version !== "2.0.0";
+      const { ask } = s.options();
+      let asked = 0;
+      const changedSince = async (home: string) => {
+        const said = await ask(home);
+        if ((asked += 1) === 1) startsAgain(s);
+        return said;
+      };
+      expect(await s.update(["--back", "--json"], { ask: changedSince })).toBe("record-newer");
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(restarts(s)).toBe(0);
+      expect(readSwitch(s.home)).toBeUndefined();
+      expect(s.engine).toBe(comesUp ? "2.0.0" : undefined);
+      stopEngine(s);
+      expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    });
+
   for (const held of [false, true])
     it(`#8908: a refusal lets the next start in: ${held ? "held closed" : "not running"}`, async () => {
       const { s, path } = await unchanged(held);
