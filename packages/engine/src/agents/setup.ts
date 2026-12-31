@@ -1060,6 +1060,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   const unwatchFolders = record.subscribe((event) => {
     if (event.kind !== "subscription.home.changed" && event.kind !== "subscription.home.confirmed")
       return;
+    // What was refused was the sign-in in the folder before.
+    refusals.delete(String(event.payload.subscriptionId));
     const going = signIns.get(String(event.payload.subscriptionId));
     if (going !== undefined && !going.over && replaced(going.target)) {
       dropStale(going.target, going);
@@ -1488,6 +1490,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       let forgot = false;
       const stateNow = (answer: Parameters<typeof stateOf>[0]): Looked => {
         const said = stateOf(answer);
+        // Said by the program itself: once it calls itself signed in again, that is another sign-in.
+        if (said.state === "not-signed-in" && said.signedOutBecause === undefined)
+          refusals.delete(target.id);
         const refused = said.state === "ready" && refusals.get(target.id)?.again === true;
         return refused ? { state: "not-signed-in" } : said;
       };
@@ -1518,7 +1523,6 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (answer === "failed") return unfinished("failed");
         if (answer === "cut" || cut.signal.aborted) return unfinished("timed-out");
         if ("couldNotLook" in answer) return unfinished("could-not-look");
-        const looked = stateNow(answer);
         // On Windows, whether a sign-in may start the program a session would: found within the
         // same deadline, since a PATH folder on a share may never answer.
         if (windows !== undefined) {
@@ -1531,6 +1535,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           if (program === "cut" || cut.signal.aborted) return unfinished("timed-out");
           startsHere.set(target.agent, program !== undefined);
         }
+        // After that wait: Check again may have come meanwhile, and joins this look.
+        const looked = stateNow(answer);
         let askLimits = false;
         if (answer.found && !stale(target)) {
           const before = forgot;
@@ -2768,7 +2774,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         if (before?.again) void lookAt(id);
         return;
       }
-      const seen = named.get(id) ?? defaults.get(id as BotAgent);
+      // One that didn't finish keeps the state of an earlier look, with its own time.
+      const byDefault = defaults.get(id as BotAgent);
+      const seen = named.get(id) ?? (byDefault?.finished ? byDefault : undefined);
       const again =
         before !== undefined &&
         (before.again ||

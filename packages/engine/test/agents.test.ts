@@ -2272,6 +2272,100 @@ describe("a sign-in", () => {
     await until(() => expect(entry("claude").state).toBe("ready"));
   });
 
+  /** Runs on `id` refused twice, with a look between that found it signed in. */
+  const refusedTwice = async ({ clock, work }: ReturnType<typeof setUpWork>, id = "claude") => {
+    for (let n = 0; n < 2; n += 1) {
+      clock.advance(1);
+      await work.lookAt(id);
+      clock.advance(1);
+      work.ran(id, { startedAt: clock.now(), refused: true });
+    }
+    // The look that follows the second is over.
+    await work.lookAt(id);
+  };
+
+  it("#8848: a folder confirmed in place of one whose sign-in was refused is believed", async () => {
+    const set = setUpWork();
+    const { folder, claude, clock, call, addSubscription, record } = set;
+    placeProgram(folder, "claude");
+    claude.state.signed = "yes";
+    const { id, home } = addSubscription("claude");
+    const state = async () => {
+      clock.advance(60_000);
+      return await call("agents.look", { subscription: id });
+    };
+    await refusedTwice(set, id);
+    expect(await state()).toMatchObject({ value: { state: "not-signed-in" } });
+    renameSync(home, join(tempDir("before-"), "home"));
+    mkdirSync(home);
+    expect(await state()).toHaveProperty("refused");
+    const payload = { subscriptionId: id };
+    record.commit({ id: "confirm", kind: "subscription.home.confirm", payload, at: 2 });
+    expect(await state()).toMatchObject({ value: { state: "ready" } });
+  });
+
+  it("#8848: a program that has called itself signed out is believed once it says signed in", async () => {
+    const set = setUpWork();
+    const { folder, claude, clock, entry, work } = set;
+    placeProgram(folder, "claude");
+    claude.state.signed = "yes";
+    await refusedTwice(set);
+    expect(entry("claude").state).toBe("not-signed-in");
+    for (const signed of ["no", "yes"] as const) {
+      claude.state.signed = signed;
+      clock.advance(1);
+      await work.lookAt("claude");
+    }
+    expect(entry("claude").state).toBe("ready");
+  });
+
+  it("#8848: a look that didn't finish is no word that a refused sign-in is good", async () => {
+    const { folder, claude, clock, entry, work } = setUpWork();
+    placeProgram(folder, "claude");
+    const refused = () => {
+      clock.advance(1);
+      work.ran("claude", { startedAt: clock.now(), refused: true });
+    };
+    claude.state.signed = "yes";
+    await work.lookAt("claude");
+    refused();
+    claude.state.signed = "slow";
+    const looked = work.lookAt("claude");
+    clock.advance(LOOK_DEADLINE_MS);
+    await looked;
+    expect(entry("claude")).toMatchObject({ state: "ready", checkFailed: "timed-out" });
+    claude.state.signed = "yes";
+    refused();
+    await work.lookAt("claude");
+    expect(entry("claude").state).toBe("ready");
+  });
+
+  it("#8848: Check again counts for a look already under way on Windows", async () => {
+    const there = windowsComputer({ claude: CLAUDE_EXE });
+    let held: Promise<void> | undefined;
+    const windows: WindowsPrograms = {
+      ...there,
+      find: async (agent, env) => (await held, there.find(agent, env)),
+    };
+    const agent = windowsAgent("claude", windows);
+    const agents = new Map<string, AgentAdapter>([
+      ["claude", { ...agent, look: async () => ({ found: true, signedIn: true }) }],
+    ]);
+    const set = setUpWork({ platform: "win32", windows, agents });
+    const { clock, call, entry, work } = set;
+    await refusedTwice(set);
+    expect(entry("claude").state).toBe("not-signed-in");
+    let release!: () => void;
+    held = new Promise((resolve) => (release = resolve));
+    clock.advance(1);
+    const looked = work.lookAt("claude");
+    await settle();
+    const again = call("agents.look", { subscription: "claude", fresh: true });
+    release();
+    await looked;
+    expect(await again).toMatchObject({ value: { state: "ready" } });
+  });
+
   it("refuses a second while one is under way, and starts nothing when signed in or missing", async () => {
     const { folder, claude, stand, call } = setUpWork();
     expect(await call("agent.sign-in", { agent: "claude" })).toEqual({

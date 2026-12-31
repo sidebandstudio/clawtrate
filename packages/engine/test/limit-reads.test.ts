@@ -9,6 +9,7 @@ import {
   type AgentLimits,
   type LookInput,
   type OpenSessionInput,
+  type ScriptStep,
   type TurnInput,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -592,23 +593,25 @@ describe("a turn's end", () => {
     const readLimits = vi.fn(async (): Promise<AgentLimits | undefined> => used(61));
     /** What happens as a turn's program is given its message. */
     const during = vi.fn();
+    /** Each session runs these from the first. */
+    const scripts = ends.map((end): ScriptStep[] =>
+      end === "say" || end === "limits"
+        ? [
+            ...(end === "limits" ? [{ type: "limits" as const, limits: used(95) }] : []),
+            { type: "say", pieces: ["Hi."] },
+          ]
+        : [
+            {
+              type: "end",
+              outcome: "failed",
+              failure: { kind: end === "used-up" ? "usage_limit" : "not_signed_in" },
+            },
+          ],
+    );
     const scripted = new ScriptedAgent({
       sessionId: "conversation-1",
       capabilities: { canResumeAfterRestart: true },
-      turns: ends.map((end) =>
-        end === "say" || end === "limits"
-          ? [
-              ...(end === "limits" ? [{ type: "limits" as const, limits: used(95) }] : []),
-              { type: "say" as const, pieces: ["Hi."] },
-            ]
-          : [
-              {
-                type: "end",
-                outcome: "failed",
-                failure: { kind: end === "used-up" ? "usage_limit" : "not_signed_in" },
-              },
-            ],
-      ),
+      turns: scripts,
     });
     const adapter: AgentAdapter = {
       kind: "claude",
@@ -651,7 +654,7 @@ describe("a turn's end", () => {
       e.commit("message.send", { taskId, text: "Hello" });
       await worker.drain();
     };
-    return { readLimits, during, opened: adapter.openSession, task, turn };
+    return { readLimits, during, scripts, opened: adapter.openSession, task, turn };
   }
 
   it("#4655: asks the session's own program, at most every five minutes", async () => {
@@ -705,14 +708,17 @@ describe("a turn's end", () => {
 
   it("#8847: a chat whose program runs since before a sign-in goes on in a new one, with its conversation", async () => {
     const e = setUp();
-    const { opened, task, turn } = turns(e, e.record, ["say", "signed-out", "say", "say"]);
+    const { opened, scripts, task, turn } = turns(e, e.record, ["say", "signed-out", "say", "say"]);
     const taskId = await task();
     await turn(taskId);
     await turn(taskId);
     expect(opened).toHaveBeenCalledTimes(1);
     e.reads.forget("claude");
+    scripts.splice(0, 2);
     await turn(taskId);
     await turn(taskId);
+    const statuses = e.record.snapshot(taskId).turns.map(({ status }) => status);
+    expect(statuses).toEqual(["finished", "failed", "finished", "finished"]);
     expect(opened).toHaveBeenCalledTimes(2);
     expect(opened).toHaveBeenLastCalledWith(
       expect.objectContaining({ resumeSessionId: "conversation-1" }),
