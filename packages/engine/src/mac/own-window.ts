@@ -36,11 +36,13 @@ export function outsideClawtrate(helper: Helper): OutsideClawtrate {
 /** Where a bot's input would go, in numbers macOS gives out anew. Never a title or an app's name. */
 export type FrontWindows = {
   /**
-   * The app with the keyboard, its window with it, the first ordinary window and a dialog. So another
-   * app, another window of the same app and a dialog or a sheet over one are each another one. A menu,
+   * The app with the keyboard, its window with it, the first ordinary window, a dialog and the main display when known. So
+   * another app, another window of the same app and a dialog or a sheet over one are each another one. A menu,
    * a list under a field and a notification are not.
    */
   keys: string;
+  /** Older helpers do not report which display was main. */
+  display?: number;
   /**
    * Whether the bot can have seen where a key goes. Not when the window with the keyboard isn't in the
    * picture, as on another display, is Clawtrate's, or can't be told from the app's others.
@@ -68,7 +70,7 @@ export type AskLast = (
 
 /** Reads the helper's line of numbers. Undefined for anything else. */
 export function frontWindows(answer: string): FrontWindows | undefined {
-  if (!/^\d+ (?:\d+|-1) \d+ \d+(?:;\d+(?: -?\d+){2} \d+ \d+ [01])*$/.test(answer)) return;
+  if (!/^\d+ (?:\d+|-1) \d+ \d+(?: \d+)?(?:;\d+(?: -?\d+){2} \d+ \d+ [01])*$/.test(answer)) return;
   const [keys, ...rest] = answer.split(";") as [string, ...string[]];
   const windows: FrontWindows["windows"] = rest.map((each) => {
     const [id, left, top, width, height, ordinary] = each.split(" ").map(Number) as number[];
@@ -80,8 +82,15 @@ export function frontWindows(answer: string): FrontWindows | undefined {
     };
   });
   // An app without any window has none to see.
-  const keyboard = Number(keys.split(" ")[1]);
-  return { keys, told: keyboard === 0 || windows.some(({ id }) => id === keyboard), windows };
+  const fields = keys.split(" ");
+  const keyboard = Number(fields[1]);
+  const display = Number(fields[4]);
+  return {
+    keys,
+    ...(display > 0 && { display }),
+    told: keyboard === 0 || windows.some(({ id }) => id === keyboard),
+    windows,
+  };
 }
 
 /**

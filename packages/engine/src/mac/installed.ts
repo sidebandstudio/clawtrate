@@ -52,7 +52,11 @@ export function installedComputer(
       async (signal) => {
         if (viewer) return start(signal);
         // Keep Apple's Stop available between tool calls, even without a viewer.
-        const stream = macPipe(helper, "session", userStopped);
+        const stream = macPipe(helper, "session", userStopped, () => {
+          if (sharing !== stream) return;
+          sharing = undefined;
+          host.displayChanged();
+        });
         sharing = stream;
         const closeStream = () => {
           if (sharing === stream) sharing = undefined;

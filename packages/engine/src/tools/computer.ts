@@ -1054,7 +1054,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         }
         const typed = typedSoFar(action, result);
         if (result.status === "stale" && action.action === "screenshot" && !signal.aborted)
-          return refuse("Windows moved while the picture was taken. Take another screenshot.");
+          return refuse("The screen changed while the picture was taken. Take another screenshot.");
         if (signal.aborted) {
           return cutOff(tooMuch() ? typed : "", typingAtStop);
         }

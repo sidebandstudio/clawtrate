@@ -80,6 +80,16 @@ it("#3348: Apple's Stop stays available without encoding a viewer frame for the 
   );
 });
 
+it("#7299: only a verified replacement display can retire a stream without Stop", () => {
+  const preview = native("preview.m");
+  expect(preview).toMatch(
+    /SCStreamErrorUserStopped\)\s*_exit\(2\);.*changedDisplay\(self.display/s,
+  );
+  expect(preview).toContain("main != display && !previewBlocked(main, includeApp)");
+  expect(preview).toMatch(/if \(statusOnly\).*changedDisplay\(display, YES\).*_exit\(3\)/s);
+  expect(native("front-window.h")).toContain("display != CGMainDisplayID()");
+});
+
 it("#3348: only the embedded child can ask macOS for confirmation in its private home", () => {
   const source = native("engine-host.m");
   const launch = source.slice(source.indexOf("static int drive("), source.indexOf("int main("));
@@ -183,7 +193,7 @@ it("#7296: of the windows in front the helper says only numbers, never a title o
   expect(front.match(/(?:printf|puts)\("[^"]*"/g)).toEqual([
     'printf("-"',
     'printf("~"',
-    'printf("%d %lld %u %u"',
+    'printf("%d %lld %u %u %u"',
     'printf(";%u %.0f %.0f %.0f %.0f %d"',
   ]);
   // Nothing of Clawtrate's own is ever where an input may go, asked as late as the rest.

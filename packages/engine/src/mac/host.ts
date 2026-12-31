@@ -185,7 +185,7 @@ export function macComputer(
   use?: ReadInputUse,
   /** A bot looks again once another window is where its input goes. Without it that goes unseen. */
   last?: AskLast,
-): ComputerHost {
+): ComputerHost & { displayChanged(): void } {
   /** What the last question before an input said of the Mac's use, for the watch to take in. */
   let said: InputUse | undefined;
   const person = use && personWatch(async (signal) => said ?? (await use(signal)));
@@ -199,6 +199,7 @@ export function macComputer(
     | undefined;
   let untold = 0;
   const giveUp = () => (++untold >= UNTOLD ? "capture-failed" : "stale");
+  let displayRevision = 0;
   let driver: Driver | undefined;
   let picture: Picture | undefined;
   // Kept when only the driver ends: what it goes by is no newer for that.
@@ -220,6 +221,12 @@ export function macComputer(
     });
     leaving = all;
   }
+  // Either the sharing stream or the keyboard watch can see a new main display first.
+  function displayChanged() {
+    displayRevision++;
+    look = undefined;
+    close();
+  }
   /** Whether anybody used the Mac since the bot's look, or it has none. */
   function used(): boolean {
     if (look && person?.since(look.at)) look.used = true;
@@ -228,6 +235,12 @@ export function macComputer(
   async function askNow(stop: AbortSignal, points: readonly Point[] = []) {
     const answer = await last!(points, stop).catch(() => undefined);
     stop.throwIfAborted();
+    const before = look?.windows?.display;
+    const now = typeof answer === "object" && answer.windows.display;
+    if (before && now && before !== now) {
+      displayChanged();
+      stop.throwIfAborted();
+    }
     return answer;
   }
   /**
@@ -317,19 +330,24 @@ export function macComputer(
   function follow(stop: AbortSignal) {
     const typed = new AbortController();
     const until = AbortSignal.any([stop, typed.signal]);
+    let moved = false;
     const left = (async () => {
       for (;;) {
         await pause(FOLLOW_MS, until);
         const astray = await strayed(stop);
-        if (astray) return astray;
+        if (astray === "stale") {
+          // A moving window can precede the answer naming the new display. Keep watching.
+          moved = true;
+        } else if (astray) return astray;
       }
-    })().catch(() => undefined);
+    })().catch(() => (moved ? ("stale" as const) : undefined));
     return () => {
       typed.abort();
       return left;
     };
   }
   return {
+    displayChanged,
     close() {
       begun = false;
       look = undefined;
@@ -340,6 +358,7 @@ export function macComputer(
       // An answer after a stop says that nothing more goes in: whoever stopped it waits for one.
       if (leaving) await leaving;
       if (active || signal.aborted) return { status: "failed" };
+      const display = displayRevision;
       active = new AbortController();
       const stop = AbortSignal.any([signal, active.signal]);
       signal.addEventListener("abort", close, { once: true });
@@ -542,6 +561,7 @@ export function macComputer(
               throw error;
             });
           const left = await followed?.();
+          stop.throwIfAborted();
           const meanwhile = await person?.sent(stop);
           // Kept with the look as it is seen, whatever the times say or a later question can't.
           if (look && (meanwhile || used())) look.used = true;
@@ -584,6 +604,14 @@ export function macComputer(
         }
         close();
         if (sending) person?.over();
+        // A piece in flight is uncertain. The bot must check the field before typing again.
+        // Other inputs have no partial result and must never be reported as unsent.
+        if (
+          display !== displayRevision &&
+          !signal.aborted &&
+          (!sending || action.action === "type")
+        )
+          return partly({ status: "stale" });
         if (error instanceof CaptureConfirmationRequired) return { status: "confirmation" };
         return partly({ status: "failed" });
       } finally {

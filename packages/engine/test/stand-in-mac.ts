@@ -12,6 +12,8 @@ import type { InputUse } from "../src/mac/person.ts";
 export function standInMac(png: string, pressed: () => void = () => {}) {
   const mac: {
     focus: string;
+    display?: number;
+    closed?: () => void;
     check: "ready" | "locked" | "accessibility" | "dialog";
     /**
      * Runs as each text reaches the driver, with how many have. A throw is the driver failing. The
@@ -87,7 +89,7 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
     setTimeout(() => (mac.focus = app), 300);
   }
   const start = async (): Promise<Driver> => ({
-    close() {},
+    close: () => mac.closed?.(),
     async call(name, args) {
       if (args.target) asked.push({ name, args });
       switch (name) {
@@ -148,7 +150,7 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
     const { over } = mac;
     const told = !mac.mute && mac.focus !== "Clawtrate";
     return [
-      `${501 + apps.indexOf(mac.focus)} ${told ? mac.window : -1} 0 ${mac.dialog ?? 0}`,
+      `${501 + apps.indexOf(mac.focus)} ${told ? mac.window : -1} 0 ${mac.dialog ?? 0}${mac.display ? " " + mac.display : ""}`,
       // Beside everything the tests press.
       ...(mac.elsewhere ? [] : [`${mac.window} 150 80 5 5 1`]),
       ...(over ? [`${over.id} ${over.x} 0 160 90 ${over.high ? 0 : 1}`] : []),

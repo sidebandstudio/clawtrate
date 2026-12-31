@@ -10,6 +10,7 @@ export function macPipe(
   binary: MacConsole,
   role: "full" | "mini" | "check" | "session" | "input",
   userStopped?: () => void,
+  displayChanged?: () => void,
 ) {
   function begin() {
     const paired = typeof binary !== "string";
@@ -39,7 +40,13 @@ export function macPipe(
     if (userStopped && role !== "check") {
       child.once("exit", (code) => {
         // preview.m reserves 2 for the system menu. Ignore an old stream we already closed.
-        if (role === "session") return lost();
+        if (role === "session") {
+          if (code !== 3 || !displayChanged) return lost();
+          if (active?.stop !== stop) return;
+          stop();
+          displayChanged();
+          return;
+        }
         if (code !== 2 || active?.stop !== stop) return;
         stop();
         userStopped();
