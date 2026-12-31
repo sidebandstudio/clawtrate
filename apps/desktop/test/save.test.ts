@@ -146,6 +146,10 @@ vi.mock("electron", () => {
     app,
     autoUpdater: { on() {}, removeListener() {} },
     BrowserWindow,
+    screen: {
+      getPrimaryDisplay: () => ({ workArea: { x: 0, y: 24, width: 1440, height: 840 } }),
+      getAllDisplays: () => [],
+    },
     dialog: {
       showSaveDialog: (options: { defaultPath: string }) =>
         new Promise<Chosen>((answer) => electron.dialogs.push({ options, answer })),
