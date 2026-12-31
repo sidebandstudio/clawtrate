@@ -1208,6 +1208,25 @@ describe("a message scheduled in a bot team's chat", () => {
     ]);
   });
 
+  it("#7989: scheduling shows this team chat's own model and leaves the lead's model alone", async () => {
+    const newest = { ...teamChat("newest"), modelOverride: "codex/stone" };
+    const here = { ...teamChat("here"), modelOverride: "codex/clay" };
+    const state = inTeam({}, {}, [newest, here]);
+    const accounts = {
+      ...state.accounts,
+      bindings: [
+        { botId: "pip", provider: "codex", model: "loam", account: null, effort: null },
+      ] as ClawtrateState["accounts"]["bindings"],
+    };
+    const page = await schedule({ state: { ...state, accounts } });
+    expect(page.text()).toContain("clay");
+    expect(page.text()).toContain("The task it runs in has a model of its own.");
+    expect(page.button("Change model")).toBeUndefined();
+    await page.now({ ...inTeam({}, {}, [newest, teamChat("here")]), accounts });
+    expect(page.text()).toContain("loam");
+    expect(page.button("Change model")).toBeDefined();
+  });
+
   it("#6499: a file the message names isn't looked for, offered or sent, also when the lead's own chat has one", async () => {
     const main = { botId: "pip", key: "main", title: "Pip", isMain: true } as Task;
     const state = inTeam({}, { routineFiles: true }, [main, teamChat("here")]);
