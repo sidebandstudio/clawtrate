@@ -1049,8 +1049,6 @@ it("#4280: the page of a Mac's engine that runs while Clawtrate is open says so 
 
 describe("#6407: the engine that the Clawtrate app on a Mac runs", () => {
   const byApp = "The Clawtrate app on Garden Mac updates it. Update the app there.";
-  const notReleased =
-    "Clawtrate on Garden Mac wasn't installed from a release, so update it the way it was installed.";
   const check = { type: "checkEngineUpdate" };
   const shown = (renderer: ReactTestRenderer, id: string) =>
     renderer.root
@@ -1102,18 +1100,18 @@ describe("#6407: the engine that the Clawtrate app on a Mac runs", () => {
   });
 
   it("one that runs in the background, or is too old to say, is asked and keeps today's words", () => {
-    const { renderer, two, second, machines } = pairedSettings(true);
-    // By the computer's name alone.
-    act(() => machines.set([two]));
+    const { renderer, two, second } = pairedSettings(true);
     press(renderer, "gateway-details-open");
-    press(renderer, "machine-open");
+    press(renderer, "machine-open-2");
     expect(two.send).toHaveBeenCalledExactlyOnceWith(check);
     act(() => second.update((state) => ({ ...state, ...refused })));
     expect(shown(renderer, "engine-update-row-line")).toEqual([
-      "Couldn't check for updates on Garden Mac.",
+      "Couldn't check for updates on Garden Mac 2.",
     ]);
     press(renderer, "engine-update-open");
-    expect(shown(renderer, "engine-update-line")).toEqual([notReleased]);
+    expect(shown(renderer, "engine-update-line")).toEqual([
+      "Clawtrate on Garden Mac 2 wasn't installed from a release, so update it the way it was installed.",
+    ]);
     act(() => renderer.unmount());
   });
 });
