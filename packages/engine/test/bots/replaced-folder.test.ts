@@ -1,6 +1,7 @@
-// An older folder of the same name where a bot's own should be: a backup of it, or the folder of a
-// deleted bot whose name was used again (#8610). Its `bot.json` has the bot's id and another time it
-// was made. No save may change it. On real files, through the calls an app makes; no agent runs.
+// Another folder where a bot's own should be, such as that of a deleted bot whose name was used
+// again (#8610). Its `bot.json` has the bot's id and another time it was made. No save may change it.
+// A backup of the same bot has the same time, and takes its saves. On real files, through the calls
+// an app makes; no agent runs.
 import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
@@ -19,7 +20,7 @@ import { moveLander, MOVED_LIMITS } from "../../src/move.ts";
 import { createFileStore } from "../../src/tools/files.ts";
 import { createTaskFiles } from "../../src/turns/files.ts";
 import type { MemoryEntry } from "../../src/wire/frames.ts";
-import { createTask, taskIdOf, testRecord } from "../helpers.ts";
+import { createTask, recordPath, taskIdOf, testAccess, testRecord } from "../helpers.ts";
 import { owner, SECRET, type Frame } from "../socket.ts";
 
 type Payload = Record<string, unknown>;
@@ -46,7 +47,8 @@ function setUp() {
   const botId = "bot-1";
   const folder = join(botsRoot, botId);
   createBot(botsRoot, { id: botId, name: "Bot", job: "Plans.", agent: "claude", at: MADE });
-  const record = testRecord();
+  const db = recordPath();
+  const record = testRecord(db);
   const options = { record, botsRoot, profile: join(home, "profile") };
   const calls = { ...botReaders(options), ...botCallers(options) } as unknown as Record<
     string,
@@ -71,7 +73,7 @@ function setUp() {
   const cut = done("bot.memory.remove", listed()[1]);
   const [tea] = listed();
   return {
-    ...{ home, botsRoot, botId, folder, record, call, archived: archived as string, tea, cut },
+    ...{ home, botsRoot, botId, folder, db, record, call, archived: archived as string, tea, cut },
     /** Puts a folder with the same files in the bot's place, by default one made at another time. */
     replace(bot: Payload = { createdAt: 5 }) {
       const own = join(home, "own");
@@ -124,7 +126,7 @@ const missing = (e: Home) => ({
   refused: `Bot's folder is missing. Put it back at ${e.folder}, or remove Bot.`,
 });
 
-describe("#8610: an older folder in a bot's place stays as it is", () => {
+describe("#8610: another folder in a bot's place stays as it is", () => {
   it.each(SAVES)("#8610: saving %s changes nothing there and says why", (_what, save) => {
     const e = setUp();
     const before = e.replace();
@@ -142,6 +144,23 @@ describe("#8610: an older folder in a bot's place stays as it is", () => {
     const before = everything(e.folder);
     expect(save(e)).toEqual({ value: expect.anything() });
     expect(everything(e.folder)).not.toEqual(before);
+  });
+
+  it("#8610: a backup of the same bot, made at the same time, still takes a save", () => {
+    const e = setUp();
+    e.replace({});
+    expect(file("AGENTS.md")(e)).toEqual({ value: expect.anything() });
+    expect(everything(e.folder)).toMatchObject({ "AGENTS.md": "Changed.\n" });
+    expect(e.record.view((state) => state.bot(e.botId)?.status)).toBe("ready");
+  });
+
+  it("#8610: a refused save ends the bot's account access and its chat links", () => {
+    const e = setUp();
+    const access = testAccess(e.record, e.db, e.botId);
+    expect(access()).toEqual({ connection_grants: 1, chat_links: 1 });
+    e.replace();
+    expect(file("AGENTS.md")(e)).toEqual(missing(e));
+    expect(access()).toEqual({ connection_grants: 0, chat_links: 0 });
   });
 
   it("#8610: every call about a bot is refused there, also one added later", () => {

@@ -8,7 +8,7 @@ import { hashText } from "../../src/bots/files.ts";
 import { createBot } from "../../src/bots/index.ts";
 import { botCallers, botReaders } from "../../src/bots/work.ts";
 import { listMemory, listProfile, watchMemory } from "../../src/memory/index.ts";
-import { createTask, recordPath, testRecord } from "../helpers.ts";
+import { createTask, recordPath, testAccess, testRecord } from "../helpers.ts";
 import { manualClock, owner, serve } from "../socket.ts";
 
 const disk = vi.hoisted(() => ({
@@ -441,6 +441,21 @@ it("#6117: unreadable bot settings stop a save after its original half second", 
   expect(e.read()).toBe(before);
   disk.held = undefined;
   expect(await e.answered(e.save())).toMatchObject({ ok: true });
+});
+
+it("#8610: a save while the bot's settings can't be read takes no account or chat link away", async () => {
+  const e = await setUp("MEMORY.md");
+  const access = testAccess(e.record, e.db, botId);
+  disk.held = join(e.botsRoot, botId, "bot.json");
+  const saved = e.save();
+  for (let n = 0; n < 6; n++) {
+    await e.ping();
+    e.clock.advance(100);
+  }
+  expect(await e.answered(saved)).toMatchObject({ ok: false });
+  expect(e.read()).toBe(before);
+  expect(access()).toEqual({ connection_grants: 1, chat_links: 1 });
+  expect(e.record.view((state) => state.bot(botId)?.status)).toBe("ready");
 });
 
 it.each(["new record", "new folder with copied settings"])(

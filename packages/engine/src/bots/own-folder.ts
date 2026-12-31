@@ -1,6 +1,7 @@
 // Whether what is at a bot's path is still that bot's own folder, asked right before anything is
-// saved there. A person can put another folder in its place by hand: a backup, or the folder of a
-// deleted bot whose name was used again. Its `bot.json` has the same id, but not when the bot was made.
+// saved there. A person can put another folder in its place by hand, such as that of a deleted bot
+// whose name was used again. Its `bot.json` has the same id, but not when the bot was made. A backup
+// of the same bot has both, and counts as its own folder.
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { fromHome } from "@clawtrate/agents";
