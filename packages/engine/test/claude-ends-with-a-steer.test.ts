@@ -629,6 +629,115 @@ it("#8789: a message isn't given while Claude Code starts again in a new convers
   expect(e.turns()[1]).toMatchObject({ status: "running", handed: true });
 });
 
+/**
+ * "Second" as Claude Code starts for it, asked to go on with the first conversation, or again after
+ * that one turned out gone. Why a program ended isn't known until `version` says.
+ */
+async function startsWithVersionOpen(again = false) {
+  const e = await firstRuns();
+  e.programs[0]!.says({ type: "system", subtype: "init", tools: [], mcp_servers: [] });
+  e.send("Second", true);
+  e.programs[0]!.ends();
+  await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
+  await settled();
+  e.at.next = () => {};
+  e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+  await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+  await settled();
+  if (again) {
+    e.programs[1]!.ends(GONE);
+    await settled();
+    expect(e.programs).toHaveLength(3);
+  }
+  return { ...e, program: e.programs.at(-1)! };
+}
+
+it.each([
+  ["", false],
+  [" again in a new conversation", true],
+])(
+  "#8789: a message whose Claude Code answers and ends at once as it starts%s was never given, and goes again by itself",
+  async (_, again) => {
+    const e = await startsWithVersionOpen(again);
+    e.program.starts();
+    await Promise.resolve();
+    e.program.ends();
+    await settled();
+    expect(e.turns()[1]).toMatchObject({ status: "running", handed: false });
+    e.version.resolve({ code: 1, stdout: "", stderr: "" });
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
+    expect(e.turns()[1]).toMatchObject({ handed: false });
+    expect(e.times("Second")).toBe(0);
+    await settled();
+    e.at.next = (program) => (e.resumed.at(-1) ? program.ends(GONE) : program.starts());
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.times("Second")).toBe(1));
+  },
+);
+
+it.each<[string, number, (e: Awaited<ReturnType<typeof startsWithVersionOpen>>) => Promise<void>]>([
+  [
+    "answered, and then said that its conversation is gone",
+    START_ANSWER_MS - 1,
+    async ({ program }) => {
+      program.starts();
+      program.says({
+        type: "result",
+        subtype: "error_during_execution",
+        startup_failure_reason: "resume_target_not_found",
+        errors: [GONE],
+        is_error: true,
+        num_turns: 0,
+      });
+      program.ends();
+    },
+  ],
+  [
+    "had its 30 seconds, and then ended as its conversation is gone",
+    // The message goes again by itself only within a minute of the first program's end.
+    5000,
+    async ({ clock, program }) => {
+      clock.advance(START_ANSWER_MS);
+      await Promise.resolve();
+      await Promise.resolve();
+      program.ends(GONE);
+    },
+  ],
+])(
+  "#8789: a second start isn't given the message for what the first one showed: that one %s",
+  async (_, ms, first) => {
+    const e = await startsWithVersionOpen();
+    await first(e);
+    await settled();
+    expect(e.programs).toHaveLength(3);
+    expect(e.turns()[1]).toMatchObject({ status: "running", handed: false });
+    // It has 30 seconds of its own, and is given nothing in them before it answers.
+    e.clock.advance(ms);
+    await settled();
+    expect(e.turns()[1]).toMatchObject({ handed: false });
+    e.programs[2]!.ends();
+    e.version.resolve({ code: 1, stdout: "", stderr: "" });
+    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
+    expect(e.turns()[1]).toMatchObject({ handed: false });
+    expect(e.times("Second")).toBe(0);
+  },
+);
+
+it("#8789: Stop as the runner waits for that second start ends the run, never given", async () => {
+  const e = await startsWithVersionOpen();
+  e.clock.advance(START_ANSWER_MS);
+  await Promise.resolve();
+  await Promise.resolve();
+  e.program.ends(GONE);
+  await settled();
+  e.stop(e.turns()[1]!.id);
+  await vi.waitFor(() => expect(e.statuses()[1]).toBe("stopped"));
+  expect(e.turns()[1]).toMatchObject({ handed: false });
+  e.programs[2]!.starts();
+  await settled();
+  expect(e.times("Second")).toBe(0);
+});
+
 it("#8789: it goes to that second start the moment it says that it started, once, with what was said before", async () => {
   const e = await startsAgain();
   await e.passes(START_ANSWER_MS - 2);

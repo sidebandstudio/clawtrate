@@ -279,8 +279,11 @@ export class ClaudeSession implements AgentSession {
   #answered = false;
   /** Claude Code says of each message when it takes it. */
   #saysTaken = false;
+  /** The time this start has to answer: `over` once it had it, given up once it isn't needed. */
+  #startWait: { stop: AbortController; over: boolean; late: Promise<void> } | undefined;
   /** Why the program ended when it had said nothing, while and once it is asked its version. */
   #early: Promise<TurnFailure> | undefined;
+  #earlyKnown = false;
   /** What the bot's folder sets up, as last looked at, and as it was when the program started. */
   #setup: FolderSetup;
   #started: FolderSetup = NOTHING_SET;
@@ -402,15 +405,31 @@ export class ClaudeSession implements AgentSession {
         await this.#restarting;
         continue;
       }
-      if (this.#answered) return;
+      if (!this.starting()) return;
       const ended = this.#queryEnded;
-      const late = this.#deps.clock.sleep(START_ANSWER_MS);
+      const late = this.#answerTime();
       await Promise.race([this.#initialized, ended, late]);
-      if (this.#query === query && this.#answered) return;
+      if (this.#query === query && !this.starting()) return;
       // A start request that failed is the program's end, which its output tells next.
       await Promise.race([ended, late]);
-      if (this.#query === query) return;
     }
+  }
+
+  starting(): boolean {
+    if (this.#state.status === "closed") return false;
+    if (this.#query !== null) return !this.#answered && this.#startWait?.over !== true;
+    return this.#restarting !== undefined || (this.#early !== undefined && !this.#earlyKnown);
+  }
+
+  /** This start's time to answer, counted once however often it is asked for. */
+  #answerTime(): Promise<void> {
+    if (this.#startWait === undefined) {
+      const stop = new AbortController();
+      const late = this.#deps.clock.sleep(START_ANSWER_MS, stop.signal);
+      const wait = { stop, over: false, late: late.then(() => void (wait.over = true)) };
+      this.#startWait = wait;
+    }
+    return this.#startWait.late;
   }
 
   async startTurn(input: TurnInput): Promise<void> {
@@ -823,6 +842,7 @@ export class ClaudeSession implements AgentSession {
     if (this.#turn) this.#endTurn(this.#turn, { outcome: "stopped" });
     const query = this.#query;
     this.#query = null;
+    this.#startWait?.stop.abort();
     this.#prompts.end();
     query?.close();
     this.#emit({ type: "session", status: "closed" });
@@ -909,6 +929,8 @@ export class ClaudeSession implements AgentSession {
     this.#stderr = "";
     this.#heard = false;
     this.#early = undefined;
+    this.#startWait?.stop.abort();
+    this.#startWait = undefined;
     // What a program runs ends with it; a new one says what it runs from its start.
     this.#tasks.clear();
     this.#theirs.clear();
@@ -925,6 +947,7 @@ export class ClaudeSession implements AgentSession {
       (result) => {
         if (this.#query !== query) return;
         this.#answered = true;
+        this.#startWait?.stop.abort();
         this.#address = result?.account?.email?.trim() || undefined;
         if (this.#offers.changed) return;
         if (!Array.isArray(result?.commands)) return;
@@ -1428,6 +1451,7 @@ export class ClaudeSession implements AgentSession {
   /** The query ended: Claude Code's program is gone. */
   #ended() {
     this.#query = null;
+    this.#startWait?.stop.abort();
     const turn = this.#turn;
     // A fresh conversation only while the program may still act: otherwise it ends as any end does.
     const missing = this.#missing || (this.#resuming && this.#stderr.includes(NOT_FOUND));
@@ -1511,7 +1535,9 @@ export class ClaudeSession implements AgentSession {
     if (this.#version !== undefined) return this.#over(ended(this.#version.said));
     const early = this.#deps.readVersion().then(ended);
     this.#early = early;
+    this.#earlyKnown = false;
     void early.then((failure) => {
+      if (this.#early === early) this.#earlyKnown = true;
       // Too old with no turn yet: the next one says so.
       const waits = this.#turn === null && "tooOld" in failure;
       if (this.#early === early && !waits) this.#over(failure);

@@ -578,6 +578,12 @@ export interface AgentSession {
    * nothing: the session is closed by then, or its next turn says why.
    */
   started?(): Promise<void>;
+  /**
+   * Whether nothing may be given to it yet: its program still has to show that it started, is
+   * started again, or ended and it isn't known yet why. `started` can have resolved for a program
+   * that is gone by now, so this is asked right before an input counts as given.
+   */
+  starting?(): boolean;
   startTurn(input: TurnInput): Promise<void>;
   /**
    * Resolves once the agent took the input, which can be long after it was `written`: a program takes

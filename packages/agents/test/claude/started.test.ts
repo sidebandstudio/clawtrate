@@ -40,7 +40,7 @@ async function opened(
     ends(stderr?: string): void;
     resume: unknown;
   }[] = [];
-  const waits: { ms: number; over: () => void }[] = [];
+  const waits: { ms: number; over: () => void; signal?: AbortSignal | undefined }[] = [];
   const run: RunQuery = ({ options }) => {
     const { stderr, resume } = options as Options;
     const out = new AsyncQueue<SDKMessage>();
@@ -75,7 +75,7 @@ async function opened(
   const adapter = new ClaudeAdapter({
     run,
     log: () => {},
-    clock: { sleep: (ms) => new Promise((over) => waits.push({ ms, over })) },
+    clock: { sleep: (ms, signal) => new Promise((over) => waits.push({ ms, over, signal })) },
     startProgram,
   });
   const watched = new Watched(
@@ -89,7 +89,9 @@ async function opened(
   void session.started!().then(() => (at.started = true));
   await settled();
   const last = () => watched.events.at(-1);
-  return { at, last, programs, session, waits, watched };
+  /** The timers for an answer to the start request that still run. */
+  const timers = () => waits.filter((w) => w.ms === START_ANSWER_MS && !w.signal?.aborted).length;
+  return { at, last, programs, session, timers, waits, watched };
 }
 
 const CLOSED = { type: "session", status: "closed" };
@@ -172,6 +174,34 @@ describe("a session says that its Claude Code started", () => {
     await settled();
     expect(e.at.started).toBe(true);
     expect(e.last()).not.toMatchObject(CLOSED);
+  });
+
+  it("#8789: and keeps one timer for that while a start is open, and none after it", async () => {
+    const e = await opened({ resumeSessionId: "s1" });
+    void e.session.started!();
+    await settled();
+    // The same start has one time to answer, however often it is asked for.
+    expect(e.timers()).toBe(1);
+    e.programs[0]!.ends(NOT_FOUND);
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    await settled();
+    expect(e.timers()).toBe(1);
+    expect(e.session.starting!()).toBe(true);
+    e.programs[1]!.answer();
+    await settled();
+    expect(e.timers()).toBe(0);
+    expect(e.session.starting!()).toBe(false);
+    for (const over of [
+      (one: typeof e) => one.programs[0]!.ends(),
+      (one: typeof e) => one.session.close(),
+    ]) {
+      const one = await opened();
+      expect(one.timers()).toBe(1);
+      await over(one);
+      await settled();
+      expect(one.timers()).toBe(0);
+      expect(one.session.starting!()).toBe(false);
+    }
   });
 
   it("#8789: and that next start has as long as the first had, from its own begin", async () => {

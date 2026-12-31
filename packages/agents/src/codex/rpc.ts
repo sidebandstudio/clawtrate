@@ -54,7 +54,11 @@ export class NoAnswerError extends Error {
 
 /** Waits that never end on their own; timers that do not keep the program running. */
 export const SYSTEM_CLOCK: Clock = {
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms).unref()),
+  sleep: (ms, signal) =>
+    new Promise((resolve) => {
+      const timer = setTimeout(resolve, ms).unref();
+      signal?.addEventListener("abort", () => clearTimeout(timer), { once: true });
+    }),
 };
 
 interface Handlers {
