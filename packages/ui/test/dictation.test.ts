@@ -817,6 +817,7 @@ describe("where the words go", () => {
     ["Chinese after its full stop", "你好。|", "请浇水。", "你好。请浇水。"],
     ["Chinese inside Chinese", "请给|浇水", "花园", "请给花园浇水"],
     ["Japanese after Japanese", "今日は|", "暑いです。", "今日は暑いです。"],
+    ["a long vowel's sign before Japanese", "コーヒー|", "をください", "コーヒーをください"],
     ["Thai after Thai", "สวัสดี|", "ครับ", "สวัสดีครับ"],
     // Each of these keeps its space.
     ["cents", "It costs|", ".95", "It costs .95"],

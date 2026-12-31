@@ -638,6 +638,43 @@ describe.runIf(process.platform === "darwin")("the speech helper's words, on sta
     ],
     ["the same word on each side", ["ended No", "words No"], ["final No."], "No No."],
     [
+      "a number written another way as it settles",
+      ["ended I have twenty dollars"],
+      ["final I have $20."],
+      "I have $20.",
+    ],
+    [
+      "a word heard anew as it settles",
+      ["ended Meet me their at noon"],
+      ["final Meet me there at noon."],
+      "Meet me there at noon.",
+    ],
+    [
+      "Chinese with a word heard anew",
+      ["ended 请给花园浇水"],
+      ["final 请给公园浇水。"],
+      "请给公园浇水。",
+    ],
+    [
+      "new words that come at once as the last",
+      ["ended I have eggs in the fridge."],
+      ["final We need some milk."],
+      "I have eggs in the fridge. We need some milk.",
+    ],
+    [
+      "a question mark after the pause",
+      ["ended Do you have milk", "words ?"],
+      ["final ?"],
+      "Do you have milk?",
+    ],
+    [
+      "a comma after the pause",
+      ["ended Milk", "words , eggs"],
+      ["final , eggs and bread."],
+      "Milk, eggs and bread.",
+    ],
+    ["Japanese", ["ended コーヒー", "words を"], ["final をください。"], "コーヒーをください。"],
+    [
       "a system that keeps the words before the pause",
       ["ended Water the beds.", "words Water the beds then"],
       ["final Water the beds, then weed them."],

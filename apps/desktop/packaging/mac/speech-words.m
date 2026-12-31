@@ -1,28 +1,51 @@
 #import "speech-words.h"
 
-/** One part after another, with no space where the script has none, as in Chinese. */
+/**
+ * One part after another, with no space where none is written: before a sign that closes, and in a
+ * script that has none, as in Chinese. The same rule as `placeWords` in packages/ui/src/dictation.ts.
+ */
 static NSString *joined(NSString *before, NSString *after) {
     if (!before.length) return after;
-    NSString *meet = [[before substringFromIndex:before.length - 1] stringByAppendingString:[after substringToIndex:1]];
-    BOOL unspaced = [meet rangeOfString:@"^[\\p{Han}\\p{Hiragana}\\p{Katakana}\\p{Thai}\\u3001-\\u303f\\uff01-\\uff65]{2}$"
-                                options:NSRegularExpressionSearch].location != NSNotFound;
+    NSString *meet = [[before substringFromIndex:before.length - 1] stringByAppendingString:after];
+    NSString *wide = @"[\\u3001-\\u303f\\uff01-\\uff65]";
+    NSString *letter = @"[\\p{Han}\\p{Hiragana}\\p{Katakana}\\p{Thai}\\u30fc]";
+    NSString *tight = [NSString stringWithFormat:
+        @"^(?:.(?:[;!?)\\]}\\u2026]|:(?![-)(])|[.,](?![\\p{L}\\p{N}])|%@)|%@|%@{2})", wide, wide, letter];
+    BOOL unspaced = [meet rangeOfString:tight options:NSRegularExpressionSearch].location != NSNotFound;
     return [NSString stringWithFormat:unspaced ? @"%@%@" : @"%@ %@", before, after];
 }
 
-/** The letters and digits alone: settling can change the case and the punctuation. */
-static NSString *spoken(NSString *text) {
-    return [[text.lowercaseString componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet]
-        componentsJoinedByString:@""];
+/** The words alone, also in a script without spaces: settling can change the case and the signs. */
+static NSArray<NSString *> *wordsOf(NSString *text) {
+    NSMutableArray *words = [NSMutableArray array];
+    [text enumerateSubstringsInRange:NSMakeRange(0, text.length)
+                             options:NSStringEnumerationByWords
+                          usingBlock:^(NSString *word, NSRange range, NSRange around, BOOL *stop) {
+        [words addObject:word.lowercaseString];
+    }];
+    return words;
 }
 
 /**
  * Whether `text` still holds `before`, which ended at a pause. The recognizer begins again after one,
- * with nothing of what it heard; with no more speech it says the same words once more as it settles.
+ * with nothing of what it heard; with no more speech it says the same phrase once more as it settles,
+ * where "twenty dollars" can become "$20", so half of the words are enough.
  * A long phrase that comes back whole is one that a system kept, not one said twice.
+ * shortcut: a short phrase reworded in full stands twice, until the results' own times tell them apart.
  */
 static BOOL goesOn(NSString *before, NSString *text, BOOL settles) {
-    NSString *was = spoken(before), *is = spoken(text);
-    return (settles && [is isEqualToString:was]) || (was.length >= 12 && [is hasPrefix:was]);
+    NSArray *was = wordsOf(before), *is = wordsOf(text);
+    NSString *all = [was componentsJoinedByString:@""];
+    if (all.length >= 12 && [[is componentsJoinedByString:@""] hasPrefix:all]) return YES;
+    if (!settles) return NO;
+    NSCountedSet *left = [NSCountedSet setWithArray:was];
+    NSUInteger same = 0;
+    for (NSString *word in is)
+        if ([left countForObject:word]) {
+            [left removeObject:word];
+            same++;
+        }
+    return same * 2 >= MAX(was.count, is.count);
 }
 
 @implementation SpeechWords {

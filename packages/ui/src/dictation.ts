@@ -383,7 +383,7 @@ const CLOSED_BY: Record<string, string> = {
   ...{ "«": "»", "»": "«»", "‹": "›", "›": "‹›" },
 };
 /** Written with no spaces, so a quote right after a word there opens as often as after a space. */
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\u30fc]/u;
 /** What a quote closes or belongs to when it stands right after it, unless one after it says otherwise. */
 const HELD = /[\p{L}\p{N}\p{Pe}.!?…%‰°]/u;
 /** What stands before a quote that opens and never before one that closes. */
