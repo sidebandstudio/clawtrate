@@ -3034,6 +3034,8 @@ export const ROOM_THEN_AGAIN = "Make some room there, then try again.";
 export const FAULT_LINE = "Clawtrate couldn't do this. Try again.";
 /** The same where the engine can't tell whether it was done. */
 export const FAULT_UNKNOWN = "It isn't known whether this was done. Check before you try again.";
+/** Why an engine that is about to stop did none of a request. */
+export const ENGINE_CLOSING = "The engine is closing.";
 /** Why a bot was not made: its folder could not be. Its name is free for the next try. */
 export const botNotMadeLine = (failure: unknown): string =>
   [

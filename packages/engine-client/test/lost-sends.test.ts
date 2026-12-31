@@ -9,6 +9,7 @@ import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
   newSendId,
+  refusedFiles,
   takenBackSend,
   unansweredSend,
   unsureSend,
@@ -20,6 +21,7 @@ import {
   messageSettleIdOf,
   TOO_MUCH_WAITING,
 } from "@clawtrate/engine/wire";
+import { EngineClosingError, EngineRecord } from "@clawtrate/engine";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { BACK, SENDS_ITSELF_MS } from "../src/client.ts";
@@ -1022,6 +1024,51 @@ describe("a file that goes again in a chat that is almost full", () => {
       .sent.filter(({ kind }) => String(kind).startsWith("file."))
       .map(({ kind, payload }) => `${String(kind)}${(payload as Frame).lost ? " lost" : ""}`);
 
+  /** Resolves once the engine has answered what went before. */
+  const answered = ({ client }: Peer) =>
+    client.read("task.file", { taskId: "none", fileId: "none", offset: 0 }).catch(() => {});
+
+  /** A file of two bytes put in the chat and not sent: its id. */
+  const putIn = async (me: Peer, key: string) => {
+    const begun = await me.client.call("file.put.begin", { taskId: key, name: "x.txt", size: 2 });
+    const { uploadId } = begun as { uploadId: string };
+    await me.client.call("file.put.piece", { uploadId, offset: 0, bytes: "YWE=" });
+    const put = await me.client.call("file.put.end", { uploadId });
+    return (put as { fileId: string }).fileId;
+  };
+
+  /** Connects to another engine, and `back` to the first one: what each was asked about files. */
+  const elsewhere = async (me: Peer) => {
+    const { requested: url } = me.sockets.at(-1)!;
+    const first = me.client.state.connection.gatewayId;
+    const other = await engine([]);
+    const to = async (address: string, engineId: string | null) => {
+      await me.client.connect({ url: address });
+      await until(
+        me.client,
+        ({ connection }) => connection.status === "connected" && connection.gatewayId === engineId,
+      );
+    };
+    await to(other.address, other.engineId);
+    const there = me.sockets.length - 1;
+    return { asked: () => calls(me, there), back: () => to(url, first) };
+  };
+
+  /** The places for listeners the store still has. */
+  const places = ({ client: { store } }: Peer) => {
+    const taken: (() => void)[] = [];
+    try {
+      for (;;) taken.push(store.subscribe(() => {}));
+    } catch {
+      return { count: taken.length, free: () => taken.forEach((stop) => stop()) };
+    }
+  };
+  const freePlaces = (me: Peer) => {
+    const { count, free } = places(me);
+    free();
+    return count;
+  };
+
   /** The engine doesn't hear that this connection has ended; `end` ends it for the app. */
   const unheard = (me: Peer) => {
     const { socket } = me.sockets.at(-1)!;
@@ -1255,11 +1302,7 @@ describe("a file that goes again in a chat that is almost full", () => {
 
   it("#8761: a file removed while there is no connection is removed once it is back", async () => {
     const { me, key } = await idle();
-    const begun = await me.client.call("file.put.begin", { taskId: key, name: "x.txt", size: 1 });
-    const { uploadId } = begun as { uploadId: string };
-    await me.client.call("file.put.piece", { uploadId, offset: 0, bytes: "YQ==" });
-    const put = await me.client.call("file.put.end", { uploadId });
-    const { fileId } = put as { fileId: string };
+    const fileId = await putIn(me, key);
     const { session } = await withFile(me, key);
     await drop(me);
     await session.apply({ type: "releaseAttachments", attachmentIds: [fileId] });
@@ -1268,6 +1311,174 @@ describe("a file that goes again in a chat that is almost full", () => {
     await expect(me.client.read("task.file", { taskId: key, fileId, offset: 0 })).rejects.toThrow(
       "That file is not in the task.",
     );
+  });
+
+  it.each(["the engine is left", "another computer is chosen"])(
+    "#8761: when %s while a message's files go up, those already there are removed once it is back",
+    async (how) => {
+      let pieces = 0;
+      const { me, store, id, pressed, kept } = await almostFull(
+        "chat",
+        { withhold: (frame) => frame.kind === "file.put.piece" && ++pieces === 3 },
+        4,
+      );
+      const second = store.add({ fileName: "b.txt", mimeType: "text/plain" }, 2, () => "aGk=");
+      const ended = pressed([id, second.id]);
+      await expect.poll(() => pieces).toBe(3);
+      if (how === "the engine is left") {
+        const { requested: url } = me.sockets.at(-1)!;
+        me.client.disconnect();
+        await ended;
+        await me.client.connect({ url });
+      } else {
+        const { asked, back: again } = await elsewhere(me);
+        await ended;
+        expect(asked()).toEqual([]);
+        await again();
+      }
+      await expect.poll(() => calls(me).toSorted()).toEqual(["file.drop", "file.put.end lost"]);
+      await answered(me);
+      expect(await kept()).toEqual([]);
+    },
+  );
+
+  /** A message the engine refuses, from a composer that keeps files with its draft. */
+  const refusedDraft = async (options: Parameters<typeof idle>[0] = {}) => {
+    const made = await almostFull("chat", {
+      ...options,
+      rewrite: ({ kind, payload }) => {
+        const message = payload as Frame;
+        if (kind === "message.send" && message.text === "Next") message.replyTo = "no-such-message";
+      },
+    });
+    const { key, id, session } = made;
+    const command = { type: "sendMessage", key, text: "Next", mode: "auto" } as const;
+    const ended = endOf(session.apply({ ...command, attachmentIds: [id], engineFiles: [] }));
+    return { ...made, ended };
+  };
+
+  it("#8761: a refused message's files are removed from their own engine when it was left before it kept them", async () => {
+    let keeps = 0;
+    // The first is the big file's own.
+    const { me, ended, kept } = await refusedDraft({
+      withhold: ({ kind }) => kind === "file.keep" && ++keeps === 2,
+    });
+    await expect.poll(() => keeps).toBe(2);
+    const { asked, back: again } = await elsewhere(me);
+    await ended;
+    expect(asked()).toEqual([]);
+    await again();
+    await expect.poll(() => calls(me)).toEqual(["file.drop"]);
+    await answered(me);
+    expect(await kept()).toEqual([]);
+  });
+
+  it("#8761: a draft's file removed on another engine is removed from its own once that is back", async () => {
+    const { me, ended, session, kept } = await refusedDraft();
+    const attachmentIds = refusedFiles(await ended)!.kept.map(({ file }) => file.id);
+    expect(attachmentIds).toHaveLength(1);
+    const { asked, back: again } = await elsewhere(me);
+    await session.apply({ type: "releaseAttachments", attachmentIds });
+    await answered(me);
+    expect(asked()).toEqual([]);
+    await again();
+    await expect.poll(() => calls(me)).toEqual(["file.drop"]);
+    await answered(me);
+    expect(await kept()).toEqual([]);
+  });
+
+  /** The engine fails at removing a file while `on`, as its record would with `error`. */
+  const failing = (error: Error) => {
+    const fault = { on: true };
+    const { commit } = EngineRecord.prototype;
+    const spy = vi.spyOn(EngineRecord.prototype, "commit").mockImplementation(function (
+      this: EngineRecord,
+      command,
+    ) {
+      if (fault.on && command.kind === "file.drop") throw error;
+      return commit.call(this, command);
+    });
+    onTestFinished(() => spy.mockRestore());
+    return fault;
+  };
+  const FULL = Object.assign(new Error("database or disk is full"), { errcode: 13 });
+  it.each([
+    ["fails at", new Error("disk I/O error")],
+    ["has no room for", FULL],
+    ["closes before", new EngineClosingError()],
+  ])("#8761: a removal the engine %s is tried again before the next file", async (_how, error) => {
+    const { me, key, session, pressed } = await almostFull("chat");
+    const fileId = await putIn(me, key);
+    const fault = failing(error);
+    await session.apply({ type: "releaseAttachments", attachmentIds: [fileId] });
+    await expect.poll(() => calls(me).at(-1)).toBe("file.drop");
+    // It still takes its room, and the engine says so.
+    expect((await pressed())?.message).toBe(NO_ROOM);
+    fault.on = false;
+    expect(await pressed()).toBeNull();
+  });
+
+  it("#8761: a removal the engine always fails at stops no file that fits", async () => {
+    const { me, key, session, pressed, store } = await almostFull("chat", {}, 6);
+    const fileId = await putIn(me, key);
+    failing(new Error("disk I/O error"));
+    await session.apply({ type: "releaseAttachments", attachmentIds: [fileId] });
+    expect(await pressed()).toBeNull();
+    const { id } = store.add({ fileName: "b.txt", mimeType: "text/plain" }, 2, () => "aGk=");
+    const { gatewayId, target } = me.client.state.connection;
+    const command = { type: "addRoutineFile", key, attachmentId: id } as const;
+    expect(await session.apply({ ...command, stamp: { gatewayId, target } })).toMatchObject({
+      name: "b.txt",
+    });
+  });
+
+  it("#8761: a file the engine says is gone is asked about once", async () => {
+    const { me, session, pressed } = await almostFull("chat");
+    await session.apply({ type: "releaseAttachments", attachmentIds: ["gone"] });
+    expect(await pressed()).toBeNull();
+    await drop(me);
+    await back(me);
+    const all = me.sockets.flatMap(({ sent }) => sent);
+    expect(all.filter(({ kind }) => kind === "file.drop")).toHaveLength(1);
+  });
+
+  it("#8761: many files removed while there is no connection take one listener, and all go once it is back", async () => {
+    const { me, key } = await idle();
+    const fileId = await putIn(me, key);
+    const { session } = await withFile(me, key);
+    await drop(me);
+    const before = freePlaces(me);
+    const attachmentIds = [...Array.from({ length: 40 }, (_, at) => `gone-${at}`), fileId];
+    await session.apply({ type: "releaseAttachments", attachmentIds });
+    await expect.poll(() => freePlaces(me)).toBe(before - 1);
+    await back(me);
+    await expect.poll(() => calls(me)).toEqual(attachmentIds.map(() => "file.drop"));
+    await expect.poll(() => freePlaces(me)).toBe(before);
+  });
+
+  it("#8761: a client that is stopped keeps no listener for what is left to remove", async () => {
+    const { me, key } = await idle();
+    const { session } = await withFile(me, key);
+    await drop(me);
+    const before = freePlaces(me);
+    const remove = () => session.apply({ type: "releaseAttachments", attachmentIds: ["x"] });
+    await remove();
+    expect(freePlaces(me)).toBe(before - 1);
+    me.client.stop();
+    await expect.poll(() => freePlaces(me)).toBe(before);
+    await remove();
+    expect(freePlaces(me)).toBe(before);
+  });
+
+  it("#8761: with no place for a listener, what is left goes before the next file", async () => {
+    const { me, key, session, pressed } = await almostFull("chat");
+    const fileId = await putIn(me, key);
+    await drop(me);
+    const { free } = places(me);
+    await session.apply({ type: "releaseAttachments", attachmentIds: [fileId] });
+    free();
+    await back(me);
+    expect(await pressed()).toBeNull();
   });
 
   it("#8761: when the connection ends while it waits, it comes back at once, and its first try goes on the next", async () => {

@@ -402,6 +402,8 @@ export interface EngineClient extends HostClient {
   idle(): Promise<void>;
   retry(): void;
   disconnect(): void;
+  /** Settles once this client is stopped. */
+  readonly stopped: Promise<null>;
   /** `outgoing`, for a `message.send`: the row it sends, which the engine's message replaces. */
   command(kind: string, payload: Payload, outgoing?: Outgoing): Promise<Committed>;
   /**
@@ -2180,6 +2182,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       drop();
       connection({ status: "disconnected", retryAt: null });
     },
+    stopped,
     idle: () =>
       new Promise((resolve) => {
         idleWaiters.add(resolve);
