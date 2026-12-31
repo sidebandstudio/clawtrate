@@ -14,8 +14,9 @@ import {
   type GatewayAccount,
 } from "@clawtrate/core";
 import { createElement } from "react";
+import { AppState } from "react-native";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import { writeView } from "../../../packages/ui/src/actions/view-state.ts";
@@ -815,6 +816,52 @@ describe("#8692: a run stopped before its bot had the message, on iPhone", () =>
     expect(textOf("stop-note-refused")).toBe("Couldn't send it again: That file is gone.");
     await press();
     expect(sent).toHaveLength(2);
+  });
+
+  it.each([
+    [
+      "the computer's chats are still coming",
+      { discovery: { status: "loading", tasksRead: null } },
+      "Waiting for Garden Mac. Your words stay here.",
+    ],
+    [
+      "it is on another computer now",
+      { connection: { gatewayId: "engine-2" } },
+      "This chat is from another computer. Go back and open the task again to send there.",
+    ],
+    [
+      "this phone may no longer send there",
+      { connection: { canOperate: false } },
+      "The connection changed since this screen was read, so nothing was sent. Look again, then try again.",
+    ],
+  ])(
+    "#8692: a press sends nothing while %s, and says why",
+    async (_, now: { connection?: object; discovery?: object }, words) => {
+      const sent: BridgeCommand[] = [];
+      const state = early();
+      const connection = { ...state.connection, computer: "Garden Mac", ...now.connection };
+      const discovery = { ...state.discovery, ...now.discovery };
+      const press = await drawn({ ...state, connection, discovery }, async (command) => {
+        sent.push(command);
+      });
+      await press();
+      expect(sent).toEqual([]);
+      expect(textOf("stop-note-refused")).toBe(words);
+    },
+  );
+
+  it("#8692: a press that lands as the app leaves the screen sends nothing", async () => {
+    const sent: BridgeCommand[] = [];
+    const press = await drawn(early(), async (command) => {
+      sent.push(command);
+    });
+    onTestFinished(() => void (AppState.currentState = "active"));
+    AppState.currentState = "background";
+    await press();
+    expect(sent).toEqual([]);
+    AppState.currentState = "active";
+    await press();
+    expect(sent).toHaveLength(1);
   });
 
   it("#8692: a press sends nothing once another device sent it", async () => {
