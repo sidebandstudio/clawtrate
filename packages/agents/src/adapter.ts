@@ -406,7 +406,11 @@ export interface ProgramSeen {
 }
 
 export type AgentLook =
-  | { readonly found: false }
+  /**
+   * `launcherRefused`: on Windows, a `.cmd` or `.bat` of the program's name is on the PATH, and it
+   * is none Clawtrate starts (`hasRefusedLauncher`).
+   */
+  | { readonly found: false; readonly launcherRefused?: true }
   /**
    * The program is there but could not be looked at: it did not start, ended badly or answered
    * nothing usable. It says nothing of the sign-in.

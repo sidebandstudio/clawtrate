@@ -1754,6 +1754,11 @@ export type EngineAgent = {
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
   /**
+   * With `not-found`: a launcher of its name is on that Windows computer, and Clawtrate can't start
+   * it. Absent from an engine from before it.
+   */
+  launcherRefused?: true;
+  /**
    * With `unknown`: not signed in, and all it can run are its own models, which the person has
    * `chosen` to use here or not yet (`offered`).
    */

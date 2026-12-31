@@ -3883,6 +3883,11 @@ export interface ShellAgent {
    */
   signedOutBecause?: "unreachable";
   /**
+   * With `not-found` only: on Windows, a launcher of the program's name (`.cmd` or `.bat`) is on
+   * the PATH and is none the engine starts. Never where it is: that is a path of the person's.
+   */
+  launcherRefused?: true;
+  /**
    * With `unknown` only: the program isn't signed in, and all it can run are its own models.
    * `chosen` once the person said to use them (`settings.freeModels`); until then `offered`.
    */

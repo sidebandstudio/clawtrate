@@ -657,6 +657,8 @@ interface Looked {
   /** With `ready`: its program named no paid plan (`AgentLook.noPlanNamed`). */
   noPlanNamed?: true;
   signedOutBecause?: "unreachable";
+  /** With `not-found` (`ShellAgent.launcherRefused`). */
+  launcherRefused?: true;
   /** With `unknown`: not signed in, and all it can run are its own models. Their prices are separate. */
   onlyFree?: true;
   /** The program's version, cleaned, when the look learned it. */
@@ -774,7 +776,7 @@ interface Leaving {
  */
 const stateOf = (look: Exclude<AgentLook, { couldNotLook: true }>): Looked =>
   !look.found
-    ? { state: "not-found" }
+    ? { state: "not-found", ...(look.launcherRefused && { launcherRefused: true }) }
     : look.signedIn === true
       ? {
           state: "ready",
@@ -1294,6 +1296,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.signedOutBecause === undefined
           ? {}
           : { signedOutBecause: seen.signedOutBecause }),
+        ...(!looking && seen.launcherRefused && { launcherRefused: true }),
         ...(looking || seen.onlyFree === undefined ? {} : { freeModels }),
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...(looking || seen.needs === undefined ? {} : { programNeeds: seen.needs }),
@@ -1467,6 +1470,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(kept.noPlanNamed && { noPlanNamed: true }),
         ...(kept.plan === undefined ? {} : { plan: kept.plan }),
         ...(kept.signedOutBecause === undefined ? {} : { signedOutBecause: kept.signedOutBecause }),
+        ...(kept.launcherRefused && { launcherRefused: true }),
         ...(kept.onlyFree === undefined ? {} : { onlyFree: kept.onlyFree }),
         ...(kept.version === undefined ? {} : { version: kept.version }),
         ...(kept.needs === undefined ? {} : { needs: kept.needs }),

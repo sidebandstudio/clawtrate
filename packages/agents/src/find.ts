@@ -443,3 +443,22 @@ export async function windowsProgramOnPath(
   }
   return undefined;
 }
+
+/**
+ * Whether a folder of the PATH that names its drive or share holds `<name>.cmd` or `<name>.bat`:
+ * asked only once no program was found, so it is a launcher Clawtrate doesn't start. Its name alone
+ * is looked for. It is never opened or run to learn more.
+ */
+export async function hasRefusedLauncher(
+  name: string,
+  env: Readonly<Record<string, string>>,
+  files: WindowsFiles,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  for (const folder of windowsPathFolders(env))
+    for (const end of ["cmd", "bat"]) {
+      if (signal?.aborted) return false;
+      if (await files.isFile(win32.join(folder, `${name}.${end}`))) return true;
+    }
+  return false;
+}

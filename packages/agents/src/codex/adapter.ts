@@ -27,6 +27,7 @@ import {
   withDeadline,
   type StartProgram,
 } from "../name.ts";
+import { hasRefusedLauncher } from "../find.ts";
 import {
   codexAskCall,
   imageLaunch,
@@ -47,6 +48,7 @@ import {
   findCodexProgram,
   isToolServerList,
   refuseNul,
+  THIS_CODEX_HOST,
   type CodexHost,
   type CodexLaunch,
 } from "./launch.ts";
@@ -318,7 +320,14 @@ export class CodexAdapter implements AgentAdapter {
   async look(input: LookInput): Promise<AgentLook> {
     const codex = await this.#find(input.env, input.signal).catch(() => null);
     if (codex === null || input.signal.aborted) return COULD_NOT_LOOK;
-    if (codex === undefined) return { found: false };
+    if (codex === undefined) {
+      const { codexPath, host = THIS_CODEX_HOST } = this.#options;
+      const refused =
+        host.platform === "win32" &&
+        codexPath === undefined &&
+        (await hasRefusedLauncher("codex", input.env, host.files, input.signal));
+      return { found: false, ...(refused && { launcherRefused: true }) };
+    }
     const start = this.#options.start ?? spawnCodex;
     let process: CodexProcess;
     try {
