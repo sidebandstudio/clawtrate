@@ -4151,17 +4151,23 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return { t: "answer", id, ok: true, value: null };
   };
   /**
-   * Whether the person whose device this is is at the task's chat now, on another of their devices.
-   * An engine with no team is one person's, and so is every device of it.
+   * The other devices on which the person whose device this is is at the task's chat now. An engine
+   * with no team is one person's, and so is every device of it.
    */
-  const isAtChat = (taskId: string, scopes: readonly Scope[], deviceId: string): boolean =>
-    [...connections].some(
-      (each) =>
-        each.present?.taskId === taskId &&
-        clock.now() < each.present.until &&
-        (standing(scopes, deviceId) === undefined ||
-          isTheirCall(each.deviceId ?? null, scopes, deviceId)),
-    );
+  const atChat = (
+    taskId: string,
+    scopes: readonly Scope[],
+    deviceId: string,
+  ): (string | undefined)[] =>
+    [...connections]
+      .filter(
+        (each) =>
+          each.present?.taskId === taskId &&
+          clock.now() < each.present.until &&
+          (standing(scopes, deviceId) === undefined ||
+            isTheirCall(each.deviceId ?? null, scopes, deviceId)),
+      )
+      .map((each) => each.deviceId);
 
   /**
    * What streams in one followed task, for every connection that follows it: one subscription, each
@@ -5828,7 +5834,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         if (!theirs) return false;
         // An answer they are at in the app isn't also one for their phone.
         const answers = moment.kind === "finished" || moment.kind === "routine";
-        if (answers && isAtChat(taskId, scopes, id)) return false;
+        const on = answers ? atChat(taskId, scopes, id) : [];
+        if (on.length > 0) {
+          unlessProved({ event, on, untilRead: true, again: () => tell(event, taskId, id) });
+          return false;
+        }
         return pushAllowed(choices, moment.kind, moment.botId, taskId, now);
       });
       const base = { ...shared, engineId: record.engineId, taskId };

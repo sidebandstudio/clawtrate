@@ -2596,6 +2596,23 @@ describe("notifications to a closed device", () => {
       expect(await open(me)).toMatchObject({ unread: true });
     });
 
+    it("#8894: a closed phone is told of a reply in the chat somebody was at on a device that lost its network", async () => {
+      const { sender, engine, me, clock, taskId, device, open, answered } = await setUp([
+        say("One"),
+      ]);
+      await closedDevice(engine.port, me, "closed-phone");
+      await open(device.peer);
+      await ask(device.peer, "call", "task.present", { taskId });
+      device.peer.socket.pause();
+      await answered();
+      expect(sender.bodies).toEqual([]);
+      await cutOff(me, clock, device.id);
+      await sender.received(2);
+      await settle();
+      const told = parsed(sender).map((body) => body.address);
+      expect(told.sort()).toEqual([ADDRESS, "closed-phone"].sort());
+    });
+
     it("#8894: isn't told of a reply that a device still there had open as it came", async () => {
       const { engine, me, clock, device, kinds, open, answered } = await setUp([say("One")]);
       const other = await pairDevice(engine.port, me, "Tablet");
