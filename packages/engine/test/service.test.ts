@@ -26,9 +26,9 @@ import { UnreadableAnswerError } from "../src/control-client.ts";
 import { macUnitEnv } from "../src/mac-unit.ts";
 import { CLOSED_MS } from "../src/record-switch.ts";
 import { Refusal, refusalOf } from "../src/refusal.ts";
-import { BLOCKED_MS } from "../src/serve.ts";
 import { PortTakenError } from "../src/start.ts";
 import {
+  BLOCKED_MS,
   rotateServiceLog,
   runBounded,
   runService,

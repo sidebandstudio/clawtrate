@@ -28,12 +28,12 @@ import { CURRENT_LINK } from "./program-folder.ts";
 import { Refusal } from "./refusal.ts";
 import { shellWord } from "./shell-word.ts";
 import {
+  BLOCKED_MS,
   launcherLeads,
   PROGRAM_NAME,
   rootRefused,
   rotateServiceLog,
   SERVICE_ENV,
-  START_LIMIT_S,
   typedProgram,
   type ServiceState,
 } from "./service.ts";
@@ -304,12 +304,6 @@ export function servedProgram(
     : join(programRoot!, CURRENT_LINK, "bin", PROGRAM_NAME);
 }
 
-/**
- * How long an engine its service runs stays up with its record blocked (`HeldWhy`) before it ends for
- * the service to start it again. Longer than all the time systemd counts starts over, so that its next
- * start is the first of a new count, however many failed just before this one.
- */
-export const BLOCKED_MS = (START_LIMIT_S + 10) * 1000;
 const BLOCKED_AGAIN = "The engine ends to look again at what kept it closed.";
 
 /** Starts the engine in its home and keeps it running until `stop` aborts. */

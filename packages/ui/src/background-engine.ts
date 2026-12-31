@@ -69,7 +69,7 @@ export const BACKGROUND_WORDS = {
     blocked: "A file the update needs is in use by another program, or can't be changed.",
   },
   heldSafe: "Your data is safe.",
-  /** Its service starts it again: `BLOCKED_MS` in the engine's `serve.ts`. */
+  /** Its service starts it again: `BLOCKED_MS` in the engine's `service.ts`. */
   heldRetries:
     "The update tries again by itself every five minutes. If this keeps happening, restart this Mac.",
   /** With no service that does. */

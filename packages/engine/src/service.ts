@@ -61,6 +61,12 @@ export const SERVICE_LOG = "service.log";
 export const SERVICE_ENV = "CLAWTRATE_ENGINE_SERVICE";
 /** Starts within this many seconds of the first count together, and systemd gives up past the burst. */
 export const START_LIMIT_S = 300;
+/**
+ * How long an engine its service runs stays up with its record blocked (`HeldWhy`) before it ends for
+ * the service to start it again. Longer than all the time systemd counts starts over, so that its next
+ * start is the first of a new count, however many failed just before this one.
+ */
+export const BLOCKED_MS = (START_LIMIT_S + 10) * 1000;
 /** Past this size, the log is moved aside when `serve` starts under the service. */
 export const SERVICE_LOG_LIMIT = 10 * 1024 * 1024;
 
