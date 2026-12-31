@@ -273,7 +273,10 @@ node apps/desktop/packaging/windows-trial.ts feeds signed --candidate Clawtrate-
   --predecessor Clawtrate-0.3.0-win-x64.exe --predecessor-version 0.3.0 --release-date 2026-12-21T00:00:00.000Z
 # The release service signs each of signed/candidate.json, changed-installer.json and older-version.json
 # into <name>.json.sig with windows-feed.ts sign and the release key, away from GitHub.
+# predecessor-run and predecessor-attempt name the predecessor's own Windows beta run. Leave both out
+# when its release has the installer.
 gh workflow run windows-beta-trial.yml -f build-run=<run> -f build-attempt=<attempt> -f predecessor=v0.3.0 \
+  -f predecessor-run=<run> -f predecessor-attempt=<attempt> \
   -f feeds="$(node apps/desktop/packaging/windows-trial.ts bundle signed)"
 ```
 

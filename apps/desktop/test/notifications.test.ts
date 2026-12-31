@@ -1148,6 +1148,23 @@ describe("the desktop host's notifications", () => {
     expect((await run.notifications.get()).system).toBe("on");
   });
 
+  it("#8540: Windows confirms a disabled switch and checks it again on return without a test toast", async () => {
+    const setting = vi.fn(async (): Promise<"on" | "off"> => "off");
+    const show = vi.fn(() => null);
+    const { notifications, written } = await host({ platform: "win32", system: { show, setting } });
+    notifications.inFront(true);
+    expect((await notifications.get()).system).toBe("off");
+    notifications.inFront(false);
+    setting.mockRejectedValueOnce(new Error("Unavailable"));
+    notifications.inFront(true);
+    expect((await notifications.get()).system).toBe("off");
+    setting.mockResolvedValueOnce("on");
+    notifications.inFront(true);
+    expect((await notifications.get()).system).toBe("on");
+    expect(show).not.toHaveBeenCalled();
+    expect(written).toEqual([]);
+  });
+
   it("#5949: a failed Windows notification leaves choices alone and the next success clears the failure", async () => {
     const { notifications, shown, written } = await host({
       platform: "win32",
