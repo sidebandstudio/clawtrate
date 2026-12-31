@@ -2578,7 +2578,8 @@ export interface AgentRequest {
   /** open, answered, skipped, or closed when its turn ended first (an approval; a question stays open). */
   status: string;
   /**
-   * `{ optionId }` or `{ text }`. An approval's carries `always: true` when the person answered
+   * `{ optionId }` or `{ text }`. Several options chosen together are `{ text, optionIds }`, the text
+   * being their labels. An approval's carries `always: true` when the person answered
    * "Always allow", with `on`, the machine's id, for one given in a turn on a machine bots work on,
    * and `standing: true` when the engine answered it from such an answer before,
    * without asking: no card shows for that one.
@@ -2628,6 +2629,11 @@ export interface AgentRequest {
    * from an older engine or computer.
    */
   optionsOnly?: true;
+  /**
+   * A question that takes several of `options`: answered with `{ optionIds }`, or like any other. An
+   * older engine or computer never says so, and an app from before it takes one answer.
+   */
+  several?: true;
   /**
    * What became of the answer to a `secret` question, whose words the record never has: `sending`
    * until its bot's program was handed it (`given`). `unsure` when the engine can't tell, and
@@ -3914,6 +3920,8 @@ export interface ShellAgent {
    * then.
    */
   updateTo?: string;
+  /** The same, where any later version within its first number will do too. */
+  updateFrom?: string;
   /** Update was pressed, and waits for the bots at work on the program here to finish. */
   updateWaits?: true;
   /** While that update runs, with `installing`, which an app from before this field goes by. */
@@ -4856,6 +4864,8 @@ export interface Shell {
   subscriptions: ShellSubscription[];
   /** Account metadata and bot grants, for the owner alone. */
   connections?: ShellConnection[];
+  /** To the owner with a team and no account yet: would each read need approval? */
+  connectionReadsAsk?: boolean;
   /** Slack and Discord; absent for anyone who can't link a bot, and from an engine that offers neither. */
   serviceLinks?: ShellServiceLinks;
   /** The engine's own settings; absent from an engine before them. */
@@ -5440,6 +5450,8 @@ export type RefusalKind =
   // A removed bot whose purge would take apps its question didn't tell of: it goes back on the list.
   | "bot-kept"
   | "undo-blocked"
+  // Restoring an action removed by ask_again would exceed this bot's Always allow limit.
+  | "undo-rules-full"
   | "undo-unfinished"
   | "undo-unknown"
   // A bot has its own skill of a shared one's name: asked again with `archiveOwn`, it gives way.

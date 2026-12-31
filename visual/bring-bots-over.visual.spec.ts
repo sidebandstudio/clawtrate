@@ -671,6 +671,56 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("choose"));
       });
 
+      if (theme === "dark")
+        test("#8666: losing support for Ask before changes leaves the import blocked", async ({
+          page,
+        }) => {
+          const opened = await choose(page, theme);
+          const ask = opened.getByRole("radio", { name: "Ask me first" });
+          await ask.click();
+          await expect(ask).toBeChecked();
+          await page.evaluate(() => {
+            (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState(
+              (state) => {
+                const { reviewsStarts: _previous, ...rest } = state;
+                // The engine inside the app updates with the app. This one has its own update.
+                const { bundledEngine: _inApp, ...connection } = state.connection;
+                return {
+                  ...rest,
+                  connection: { ...connection, serverVersion: "9.0.0" },
+                  engineUpdate: { phase: "available", current: "9.0.0", newest: "9.1.0" },
+                };
+              },
+            );
+          });
+          // This engine can't review what each bot starts on, so every agent is chosen again.
+          const bring = opened.getByRole("button", { name: "Bring 4 bots over" });
+          await expect(bring).toBeDisabled();
+          for (const { name } of FOUR) {
+            await opened.getByRole("button", { name: `Runs on, ${name}: Choose` }).click();
+            await page.getByRole("menuitemradio", { name: "Claude Code" }).click();
+          }
+          await expect(ask).toBeDisabled();
+          await expect(
+            opened.getByRole("radio", { name: "Let it work without asking" }),
+          ).not.toBeChecked();
+          await expect(bring).toBeDisabled();
+          const view = opened.getByRole("button", { name: "View engine updates" });
+          await expect(view).toBeVisible();
+          await page.mouse.move(0, 0);
+          await picture(page, name("engine-needed"));
+          await view.click();
+          await expect(opened).toHaveCount(0);
+          await expect(settingsPage(page).getByTestId("updates-computers")).toContainText("9.1.0");
+          expect(
+            await page.evaluate(() =>
+              (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.some(
+                ({ type }) => type === "importStart",
+              ),
+            ),
+          ).toBe(false);
+        });
+
       test("#5850: the new bots start on working without asking, and with Ask me first a routine waits", async ({
         page,
       }) => {

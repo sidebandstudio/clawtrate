@@ -2,6 +2,9 @@ import type { Step } from "./runs.ts";
 import type { ClawtrateState, ImportProduct } from "./types.ts";
 
 export const MAX_MEMORY_BYTES = 256 * 1024;
+/** The bridge carries the refusal as text, including when only the engine client is newer. */
+export const MEMORY_FORMAT_UPDATE =
+  "Update Clawtrate on your bots' machine to keep line breaks, spacing, links and formatting.";
 export const ROOT_MEMORY = ["MEMORY.md", "USER.md"] as const;
 
 export type MemoryFile = {
