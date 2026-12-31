@@ -89,7 +89,8 @@ export const RUN_REVIEW = {
   /** The engine gave no guard: the chat it runs in is archived or gone. */
   noGuard: "Clawtrate couldn't confirm that this routine can run here.",
   /** An engine from before it gave any, on that computer. */
-  older: (computer: string) => `This version of Clawtrate on ${computer} can't run it from here.`,
+  older: (computer: string) =>
+    `The engine on ${computer} needs an update to run this routine from here.`,
   /** The files its run is given, by name. */
   files: (names: string) => `Files: ${names}`,
   newChat: (bot: string) => `Runs in a new chat with ${bot}`,

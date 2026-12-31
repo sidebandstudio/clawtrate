@@ -467,8 +467,10 @@ describe("an open routine menu", () => {
       expect(run.props["aria-disabled"]).toBe(true);
       expect(run.props.onClick).toBeUndefined();
       // Only Run now waits: the menu is still there, and says why.
-      expect(run.props["aria-description"]).toMatch(
-        detail === first ? /^Update Clawtrate on / : /^This routine just changed\.$/,
+      expect(run.props["aria-description"]).toBe(
+        detail === first
+          ? "The engine on this Mac needs an update to run this routine from here."
+          : "This routine just changed.",
       );
       expect(view.named("Delete routine").props.onClick).toBeDefined();
     }

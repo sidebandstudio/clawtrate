@@ -393,7 +393,9 @@ it.each([
     const older = { ...connection, computer, routineFiles: false };
     const view = await drawn({ connection: older } as Partial<ClawtrateState>);
     await view.detail({ runGuard: undefined });
-    expect(view.all()).toContain(`This version of Clawtrate on ${named} can't run it from here.`);
+    expect(view.all()).toContain(
+      `The engine on ${named} needs an update to run this routine from here.`,
+    );
     expect(view.button("Open in Routines")).toBeDefined();
     expect(view.button("Run now")).toBeUndefined();
     expect(view.runs).toHaveLength(0);
@@ -423,7 +425,9 @@ it.each([true, false])(
 it("#7116: an engine from before reviews offers no Check again, and once it is updated the review comes by itself", async () => {
   const view = await drawn({ connection: { ...connection, routineFiles: false } } as never);
   await view.detail({ runGuard: undefined });
-  expect(view.all()).toContain("This version of Clawtrate on");
+  expect(view.all()).toContain(
+    "The engine on this Mac needs an update to run this routine from here.",
+  );
   expect(view.button("Check again")).toBeUndefined();
   await view.connect({ routineFiles: true, connectedAt: 20 }, 5);
   expect(view.reads).toHaveLength(2);
