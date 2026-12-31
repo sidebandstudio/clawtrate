@@ -5,12 +5,14 @@ import { describe, expect, it } from "vitest";
 import {
   columnsHolding,
   filesHolding,
+  heldAcross,
   heldIn,
+  holdBack,
   linesOf,
   notThePage,
-  placeOf,
   telling,
   whyNoLink,
+  withoutLink,
 } from "../proofs/sign-in-output.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 
@@ -26,10 +28,73 @@ describe("what the sign-in proof looks for in what a program printed", () => {
   it("#8994: every line of both outputs counts, without its colors, and so does the link's own state alone", () => {
     const lines = linesOf([`Opening\r\n\u001b[94m${CODEX}\u001b[0m\n\n`, "A line of errors"]);
     expect(lines).toEqual(["Opening", CODEX, "A line of errors"]);
-    const hidden = telling(lines);
+    const { hidden } = telling(lines, "");
     for (const one of ["A line of errors", CODEX, STATE])
       expect(heldIn(`before ${one} after`, hidden), one).toBeGreaterThan(0);
     expect(heldIn("the engine said something else", hidden)).toBe(0);
+  });
+
+  it("#8994: a short line counts too, such as a code of six digits, unless the engine had said that word before or it stands in any text", () => {
+    const before = JSON.stringify({ t: "shell", agent: "codex", at: 1481516234 });
+    const { hidden, untold } = telling(["481516", "codex", "ok", "A line of its own"], before);
+    expect(hidden).toEqual(["481516", "A line of its own"]);
+    expect(untold).toBe(2);
+    expect(heldAcross(["the engine wrote 481", "516\n"], hidden)).toBe(true);
+  });
+
+  it("#8994: a link cut in two is found in what was written, and never printed", () => {
+    const { hidden } = telling([CLAUDE], "");
+    // As far from its end as its state can be cut with neither half long enough to tell.
+    const at = CLAUDE.length - 13;
+    expect(heldAcross([CLAUDE.slice(0, at), CLAUDE.slice(at)], hidden)).toBe(true);
+    expect(heldAcross(["nothing", "of it"], hidden)).toBe(false);
+    const printed: string[] = [];
+    let called = 0;
+    const real = (chunk: unknown) => printed.push(String(chunk)) > 0;
+    const stream = { write: real } as unknown as NodeJS.WriteStream;
+    const held = holdBack(stream);
+    // Cut also within a character, as bytes are.
+    const bytes = Buffer.from(`…${CLAUDE}`);
+    stream.write(bytes.subarray(0, 1));
+    stream.write(bytes.subarray(1, at + 3), () => (called += 1));
+    stream.write(CLAUDE.slice(at), "utf8", () => (called += 1));
+    expect(held.text()).toBe(`…${CLAUDE}`);
+    held.print("proved: something");
+    held.release();
+    expect(printed).toEqual(["proved: something\n"]);
+    expect(stream.write).toBe(real);
+    return Promise.resolve().then(() => expect(called).toBe(2));
+  });
+
+  it("#8994: the link counts as given once only in one answer to that call, and all else sent is looked through", () => {
+    const answer = (value: object, id = "proof-2") =>
+      JSON.stringify({ t: "answer", id, ok: true, value });
+    const given = answer({ result: "started", id: "a", link: CODEX });
+    const shell = JSON.stringify({ t: "shell", agents: [] });
+    const { hidden } = telling([CODEX], "");
+    const rest = withoutLink([shell, given], "proof-2", CODEX)!;
+    expect(rest).toHaveLength(2);
+    expect(heldAcross(rest, hidden)).toBe(false);
+    for (const more of [
+      [answer({ result: "started", link: CODEX, line: `Go to ${CODEX}` })],
+      [given, answer({ link: CODEX }, "proof-1")],
+      [given, JSON.stringify({ t: "shell", link: CODEX })],
+    ])
+      expect(heldAcross(withoutLink(more, "proof-2", CODEX)!, hidden)).toBe(true);
+    // Twice, not at all, another link, or in a frame that is no answer.
+    for (const frames of [
+      [given, given],
+      [given, JSON.stringify({ t: "event", id: "proof-2" })],
+      [shell],
+      [answer({ result: "started", link: CLAUDE })],
+      [answer({ result: "started" })],
+      [given.replace('"answer"', '"event"')],
+    ])
+      expect(withoutLink(frames, "proof-2", CODEX)).toBeUndefined();
+    // With no link, the answer is looked through as it is.
+    const bare = answer({ result: "started", id: "a" });
+    expect(withoutLink([bare], "proof-2", undefined)).toEqual([bare]);
+    expect(withoutLink([given], "proof-2", undefined)).toBeUndefined();
   });
 
   it("#8994: a line is found as it is, inside JSON and inside an address", () => {
@@ -58,6 +123,8 @@ describe("what the sign-in proof looks for in what a program printed", () => {
     db.close();
     expect(filesHolding(home, [STATE])).toContain(join("bots", "one", "notes.md"));
     expect(filesHolding(home, [STATE])).not.toContain("other");
+    writeFileSync(join(home, `of ${STATE}`), "");
+    expect(filesHolding(home, [STATE])).toContain(`of ${STATE}`);
     expect(columnsHolding(record, [long])).toEqual(["events.body"]);
     expect(columnsHolding(record, [STATE]).sort()).toEqual(["events.body", "events.raw"]);
     expect(columnsHolding(record, ["not there at all"])).toEqual([]);
@@ -72,6 +139,7 @@ describe("what the sign-in proof looks for in what a program printed", () => {
       ["codex", CODEX.replace("/authorize", "/other")],
       ["codex", CODEX.replace("localhost", "x.test")],
       ["codex", CODEX.replace(BACK, "")],
+      ["codex", `${CODEX}&redirect_uri=${encodeURIComponent("https://x.test/auth/callback")}`],
       ["claude", CLAUDE.replace("claude.com", "notclaude.com")],
       ["claude", CLAUDE.replace("claude.com", "claude.com:8443")],
       ["claude", CLAUDE.replace("claude.com", "someone@claude.com")],
@@ -81,19 +149,22 @@ describe("what the sign-in proof looks for in what a program printed", () => {
       expect(notThePage(agent, new URL(url)), url).toBeTypeOf("string");
   });
 
-  it("#8994: with no link, it says which host and path were printed and why none counted, never what follows", () => {
+  it("#8994: no reason it gives holds a host, a path or a code of what was printed, only fixed words and counts", () => {
+    const CODE = "k7f3-91d2";
     const said = [
-      whyNoLink("codex", [`Go to ${CODEX}`]),
-      whyNoLink("codex", [CODEX.replace("/authorize", `/${"c".repeat(30)}`)]),
+      whyNoLink("codex", [`Go to ${CODEX}`, "Opening"]),
+      whyNoLink("codex", [CODEX.replace("/oauth/authorize", `/verify/${CODE}`)]),
+      whyNoLink("claude", [CLAUDE.replace("claude.com", `${CODE}.x.test`), "https://["]),
       whyNoLink("claude", ["Opening your browser"]),
-      placeOf(new URL(CLAUDE)),
     ];
     expect(said).toEqual([
-      "it printed 1 lines, with auth.openai.com/oauth/authorize is the page, but wasn't taken, with other words on its line",
-      "it printed 1 lines, with auth.openai.com/oauth/(long) is another page there",
-      "it printed 1 lines, none with an address",
-      "claude.com/cai/oauth/authorize",
+      "it printed 2 lines and 1 addresses: one is its maker's page, but wasn't taken, with other words on its line",
+      "it printed 1 lines and 1 addresses: one is another page there",
+      "it printed 2 lines and 2 addresses: one isn't on its maker's site; one can't be read",
+      "it printed 1 lines and 0 addresses",
     ]);
-    for (const one of said) expect(one).not.toContain(STATE);
+    // A page that counts can hold a code before its end: nothing gives it back either.
+    const within = new URL(CLAUDE.replace("/cai/", `/${CODE}/`));
+    expect(notThePage("claude", within)).toBeUndefined();
   });
 });
