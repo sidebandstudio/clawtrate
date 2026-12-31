@@ -280,19 +280,27 @@ export function tryingAgain(message: SDKAPIRetryMessage): TryingAgain | undefine
   return status === null ? { attempt, of, reason: "connection" } : { attempt, of };
 }
 
-/** Why a turn's result failed it. */
+/**
+ * Why a turn's result failed it. `limit` is what the turn itself was told of the plan's limit; with
+ * none, too many requests go by the one told `before` it, which never fails a turn by itself.
+ */
 export function failureOf(
   result: SDKResultMessage,
   lastError: string | undefined,
   limit: SDKRateLimitInfo | undefined,
+  before?: SDKRateLimitInfo,
 ): TurnFailure {
   const text = result.subtype === "success" ? result.result : result.errors.join("\n");
   const message = text.trim() === "" ? {} : { message: text };
   const status = result.subtype === "success" ? result.api_error_status : undefined;
   if (status === 529 || lastError === "overloaded") return { kind: "busy", ...message };
-  if (status === 429 || lastError === "rate_limit" || limit?.status === "rejected") {
-    // A limit told of while it still allowed says when it resets, not when this refusal ends.
-    const resetsAt = limit?.status === "rejected" ? isoFromSeconds(limit.resetsAt) : undefined;
+  const tooMany = status === 429 || lastError === "rate_limit";
+  // Too many requests at once, while the plan's limit was last said to allow more.
+  const last = limit ?? before;
+  if (tooMany && (last?.status === "allowed" || last?.status === "allowed_warning"))
+    return { kind: "busy", ...message };
+  if (tooMany || limit?.status === "rejected") {
+    const resetsAt = last?.status === "rejected" ? isoFromSeconds(last.resetsAt) : undefined;
     return {
       kind: "usage_limit",
       ...(resetsAt === undefined ? {} : { resetsAt }),

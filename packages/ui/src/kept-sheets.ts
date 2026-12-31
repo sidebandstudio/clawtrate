@@ -3,10 +3,11 @@
 // coming into use. Then the sheet is there again, as it was left, when it next opens for the same
 // thing. Routines also keep a copy over a quit. An update waits while a sheet may still have
 // something only this window holds, such as files chosen for a routine.
-import type { ClawtrateState } from "@clawtrate/core";
+import { MAX_ACCOUNTS, type ClawtrateState } from "@clawtrate/core";
 import { useEffect, useRef } from "react";
 import { draftKeys, letGoTyped, readDraft, removeStoredDraft } from "./kept-drafts.ts";
 import { endRoutineDraft, routinePrefix } from "./routines/kept.ts";
+import { sameShown } from "./stamp.ts";
 import { holdWords } from "./unsent-here.ts";
 import { allBotsListed } from "./whole-lists.ts";
 
@@ -33,7 +34,8 @@ export function keepSheet(key: string, held: unknown, stored = false): void {
   if (held === null) {
     kept.delete(key);
     const [on, , kind] = JSON.parse(key) as Key;
-    if (kind === "routine" || kind === "new-routine") endRoutineDraft(on, key);
+    if (kind === "routine" || kind === "new-routine" || kind === "team-routine")
+      endRoutineDraft(on, key);
   } else kept.set(key, held);
   holdWords(`sheet ${key}`, held !== null, held !== null && stored);
 }
@@ -87,6 +89,12 @@ function forget(engineId: string, gone: (...key: Key) => boolean): void {
   }
 }
 
+/** Whether something is left in a sheet of that engine. */
+export const hasSheets = (engineId: string): boolean =>
+  [...kept.keys()].some((key) => (JSON.parse(key) as Key)[0] === engineId) ||
+  // One that was discarded while its entry couldn't be removed is there as null.
+  draftKeys(routinePrefix(engineId)).some((at) => !["", "null"].includes(readDraft(at)));
+
 /** The computer was removed: what was left in its sheets goes too. */
 export const forgetSheets = (engineId: string): void => forget(engineId, () => true);
 
@@ -103,6 +111,19 @@ export function forgetRemovedSheets(state: ClawtrateState): void {
     ? null
     : routines.removed;
   const listed = allBotsListed(state);
+  // A missing program can hide all its subscriptions. Require a current list that includes
+  // the program's own account before dropping a rename. Add account has no id yet.
+  const { accounts, readOn } = state.accounts;
+  const removedAccount = (id: string) =>
+    id !== "" &&
+    connection.engine === true &&
+    readOn !== null &&
+    sameShown(readOn, connection) &&
+    accounts.length < MAX_ACCOUNTS &&
+    accounts.some(
+      (each) => each.subscription === each.provider && id.startsWith(`${each.provider}:`),
+    ) &&
+    !accounts.some((each) => each.id === id);
   const complete =
     routines.status === "loaded" &&
     routines.omitted === 0 &&
@@ -113,6 +134,7 @@ export function forgetRemovedSheets(state: ClawtrateState): void {
       (botId !== null && listed && !bots.some((bot) => bot.id === botId)) ||
       (kind === "routine" &&
         (removed?.id === id || (complete && !routines.routines.some((each) => each.id === id)))) ||
+      (kind === "subscription-name" && removedAccount(id)) ||
       (kind === "team" && botTeams !== undefined && !botTeams.some((team) => team.id === id)),
   );
 }

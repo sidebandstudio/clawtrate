@@ -290,3 +290,14 @@ it("#6927: a draft refused before is kept once there is room, with what it is fo
     expect(await opened()).toEqual(["The north one", meant]);
   }
 });
+
+it("#8470: what was typed after a message that goes keeps its indent and its last space", async () => {
+  const page = await openWindow();
+  const left = (words: string) => {
+    page.writeWords(HOME, words, message);
+    return page.withoutSent(HOME, "  First");
+  };
+  expect(left("  First\n\n    if ready:\n        run()")).toBe("    if ready:\n        run()");
+  expect(left("  First second ")).toBe("second ");
+  expect(left("  First \n ")).toBe("");
+});

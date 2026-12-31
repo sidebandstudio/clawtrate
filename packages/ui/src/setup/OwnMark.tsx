@@ -13,7 +13,7 @@ import { CopyFace, useCopied } from "../copied.tsx";
 import { CheckIcon } from "../icons.tsx";
 import { clock, PhoneSheetHead } from "../PhoneCodeSheet.tsx";
 import { OWN_MARK_ROW, OWN_MARK_WORDS as W } from "./own-mark-words.ts";
-import { outcomeNote, type Note } from "./PairedDevices.tsx";
+import { outcomeNote, type Note } from "./paired-devices.ts";
 import { PAIRED_WORDS } from "./paired-device-words.ts";
 
 type Made = Extract<OwnMarkCode, { kind: "made" }>;

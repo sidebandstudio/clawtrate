@@ -15,6 +15,7 @@ import {
 } from "./OtherComputer.tsx";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -23,6 +24,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
+import { DraftReturn } from "./draft-return.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { modalOver } from "./bots/on-top.ts";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
@@ -36,7 +38,7 @@ import { designerProgress } from "./appearance/designer/progress.ts";
 import { ignoreHeldKeys } from "./held-keys.ts";
 import { screenFor } from "./screen.ts";
 import { keepsSend } from "./kept-sends.ts";
-import { chatStillSending, restartWaitingMessages } from "./update-restart.ts";
+import { chatStillSending, misplacedLines, restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
 import type { Machine } from "./setup/MachinesSection.tsx";
@@ -165,7 +167,11 @@ export function App({
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
-  const { desktopUpdates } = bridge;
+  const returning = useContext(DraftReturn);
+  const desktopUpdates = useMemo(
+    () => returning?.withRestart(bridge.desktopUpdates) ?? bridge.desktopUpdates,
+    [bridge.desktopUpdates, returning],
+  );
   // Only the window going away can interrupt Studio. Remember that fact once at next launch,
   // never the question, its pictures or any subscription details.
   useEffect(() => {
@@ -221,6 +227,7 @@ export function App({
   const settingsOpener = useRef<HTMLElement | null>(null);
   const openSettings = useCallback(
     (section?: SettingsSection, openClaw = false, row: string | null = null) => {
+      if (section === "updates") returning?.leaving();
       setOpenSection(section ?? null);
       setAtOpenClaw(openClaw);
       setOpenRow(row);
@@ -235,7 +242,7 @@ export function App({
       });
       setSettingsOpened((n) => n + 1);
     },
-    [],
+    [returning],
   );
   const openConnections = useCallback(
     (asked: AskedService) => {
@@ -355,7 +362,11 @@ export function App({
   // connection (#592).
   const lost = status !== "connected";
   const unsentHere = useUnsentHere();
-  const waitingMessages = restartWaitingMessages(state, unsentHere, keepsSend);
+  // Move asks about a waiting recording with other draft losses before copying and checks
+  // again before quitting. Restart to Update asks about it here in the window.
+  const moving = updated.snapshot && misplacedLines(updated.snapshot.install);
+  const atRisk = moving ? { ...unsentHere, recording: null } : unsentHere;
+  const waitingMessages = restartWaitingMessages(state, atRisk, keepsSend);
   useLayoutEffect(() => onRestartWarning?.(waitingMessages), [onRestartWarning, waitingMessages]);
   const openUpdates = useCallback(
     (row?: "update-changes") => openSettings("updates", false, row),
@@ -401,19 +412,24 @@ export function App({
   };
   // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
   const [helpOpen, setHelpOpen] = useState(false);
-  // Add a computer over SSH, from a setup code's sheet: the one open under it, or one of its own,
-  // kept with the opening of Settings it stands over, if any.
-  const [addingOverSsh, setAddingOverSsh] = useState<{ over: number | null } | null>(null);
+  // A setup code's sheet can return to Add a computer. A refused sign-in opens it
+  // with the saved SSH name, over the same opening of Settings, if any.
+  const [addingOverSsh, setAddingOverSsh] = useState<{ over: number | null; name: string } | null>(
+    null,
+  );
   const settingsShown = settingsOpen ? settingsOpened : null;
-  const addOverSsh = useCallback(() => {
-    // Open under the code's sheet: the first run's own waits closed while Settings is shown.
-    const under = document.querySelector(
-      '[data-testid="add-machine"][open], [data-testid="machine-run"][open]',
-    );
-    if (!under) return setAddingOverSsh({ over: settingsShown });
-    // After the closed sheet has given the keyboard back to what opened it (`Dialog`).
-    requestAnimationFrame(() => under.querySelector<HTMLElement>("[data-b-focus]")?.focus());
-  }, [settingsShown]);
+  const addOverSsh = useCallback(
+    (name = "") => {
+      // Open under the code's sheet: the first run's own waits closed while Settings is shown.
+      const under = document.querySelector(
+        '[data-testid="add-machine"][open], [data-testid="machine-run"][open]',
+      );
+      if (!under) return setAddingOverSsh({ over: settingsShown, name });
+      // After the closed sheet has given the keyboard back to what opened it (`Dialog`).
+      requestAnimationFrame(() => under.querySelector<HTMLElement>("[data-b-focus]")?.focus());
+    },
+    [settingsShown],
+  );
   // The bot's failure it was opened from, when it was; the panel checks that bot too.
   const [helpSubject, setHelpSubject] = useState<HelpSubject | undefined>(undefined);
   const openHelp = useCallback((subject?: HelpSubject) => {
@@ -496,6 +512,7 @@ export function App({
                           here={here}
                           run={state.connection.machine?.run ?? null}
                           adding
+                          name={addingOverSsh.name}
                           onClose={() => setAddingOverSsh(null)}
                         />
                       </FromSettings.Provider>

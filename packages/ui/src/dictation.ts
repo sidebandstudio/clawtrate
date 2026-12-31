@@ -56,7 +56,9 @@ export type DictationLine =
       started: boolean;
       language?: true | undefined;
       /** Another key for the service may be the way on. */
-      key?: true | undefined;
+      key?: SpeechServiceId | undefined;
+      /** A recording kept for a service other than the one in use now. */
+      resumeWith?: SpeechServiceId;
     };
 
 /**
@@ -93,7 +95,8 @@ export type DictationView =
 
 export type Dictation = {
   view(): DictationView;
-  hasRecording(): boolean;
+  /** A recording can still be waiting during Try again or a later on-device dictation. */
+  hasRecording(includeLive?: boolean): boolean;
   /**
    * Press the microphone: ask the source to listen. Nothing happens while one is open, nor for a
    * service while a recording waits: a second one would take its place.
@@ -254,7 +257,7 @@ export function createDictation(
             message: event.message,
             started: view.phase !== "starting",
             language: event.language,
-            key: event.key,
+            key: event.key ? (view.service ?? undefined) : undefined,
           };
           const { service, phase } = view;
           if (service)
@@ -272,7 +275,8 @@ export function createDictation(
   };
   return {
     view: () => view,
-    hasRecording: () => !!kept || (view.phase !== "off" && !!view.service),
+    hasRecording: (includeLive = false) =>
+      !!kept || (includeLive && view.phase !== "off" && !!view.service),
     start() {
       if (view.phase !== "off" || (kept && serviceNow())) return;
       begin(
@@ -381,7 +385,7 @@ const CLOSED_BY: Record<string, string> = {
   ...{ "«": "»", "»": "«»", "‹": "›", "›": "‹›" },
 };
 /** Written with no spaces, so a quote right after a word there opens as often as after a space. */
-const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\u30fc]/u;
 /** What a quote closes or belongs to when it stands right after it, unless one after it says otherwise. */
 const HELD = /[\p{L}\p{N}\p{Pe}.!?…%‰°]/u;
 /** What stands before a quote that opens and never before one that closes. */
@@ -511,6 +515,14 @@ function betweenThem(
   return [lead, trail];
 }
 
+/** What stands right after a word, with no space: not the dot of a number or a name, nor a ":)". */
+const FOLLOWS = /^(?:[;!?)\]}…]|:(?![-)(])|[.,](?![\p{L}\p{N}]))/u;
+/** A Chinese or Japanese sign, which brings its own room. */
+const WIDE = /[\u3001-\u303f\uff01-\uff65]/;
+/** Whether two letters or signs side by side are written with no space. */
+const unspaced = (left: string, right: string) =>
+  WIDE.test(left) || WIDE.test(right) || (UNSPACED.test(left) && UNSPACED.test(right));
+
 /**
  * The draft with `words` put where the caret was (`start` to `end`, a selection replaced), and where
  * the caret goes after them. At a caret a space is kept on each side where words meet. Over a
@@ -539,8 +551,10 @@ export function placeWords(
     const inside = figure && /\S$/.test(before) && /^[.,:/_-]?[\p{L}\p{N}]/u.test(after);
     const goesOn =
       goesOnFrom(before, words, after) || (/\p{N}[.,:]$/u.test(before) && /^\p{N}+$/u.test(words));
-    lead = inside || goesOn ? "" : " ";
-    trail = !inside && STARTS_WITH_WORD.test(after) ? " " : "";
+    const joined = FOLLOWS.test(words) || unspaced(before.slice(-1), words[0]!);
+    lead = inside || goesOn || joined ? "" : " ";
+    trail =
+      !inside && STARTS_WITH_WORD.test(after) && !unspaced(words.at(-1)!, after[0]!) ? " " : "";
   }
   const placed = before + (before && !/\s$/.test(before) ? lead : "") + words;
   return {
@@ -578,6 +592,7 @@ export const DICTATION_WORDS = {
   again: "Try again",
   transcribe: "Transcribe",
   changeKey: "Change key",
+  resumeService: (service: SpeechServiceId) => `Use ${SPEECH_SERVICES[service].name}`,
   refused: {
     microphone: "Clawtrate can’t use the microphone.",
     speech: "Clawtrate can’t use speech recognition.",

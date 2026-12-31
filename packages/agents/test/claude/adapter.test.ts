@@ -1009,6 +1009,23 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(attempts(said)).toEqual([1, 2, 3, 6, 7, 8, 9, 10, null]);
   });
 
+  it("#8798: says that the conversation was compacted, with its id", async () => {
+    const boundary = {
+      ...{ type: "system", subtype: "compact_boundary" },
+      compact_metadata: { trigger: "auto", pre_tokens: 160_000 },
+    };
+    const { events } = await retried(
+      (frame) => frame,
+      (nth) => (nth === 4 ? [boundary] : []),
+    );
+    const sessions = of(events, "session").filter(({ status }) => status === "ready");
+    const { agentSessionId } = sessions.find((event) => event.agentSessionId !== undefined)!;
+    expect(sessions).toContainEqual({
+      ...{ type: "session", status: "ready" },
+      ...{ agentSessionId, compacted: true },
+    });
+  });
+
   it("reports each limit window it is told of, once a value in it changes", async () => {
     // Hand-made with made-up values: the recorded events name no window.
     const played = play("rate_limits/claude_transcript.ndjson");
@@ -1118,7 +1135,7 @@ describe("the Claude Code adapter, against recordings", () => {
   });
 
   it.each(["allowed", "allowed_warning"])(
-    "#5276: a refusal while the limit was last %s gives no time it ends",
+    "#7384: too many requests while the limit was last %s is busy, not a plan used up",
     async (status) => {
       const recording = rejectedBeforeFirstResult(1790310000, status);
       const entries = recording.entries.map((entry) => {
@@ -1132,13 +1149,59 @@ describe("the Claude Code adapter, against recordings", () => {
       const watched = await open(played);
       await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
       const ended = await watched.ended("t1");
-      expect(ended).toMatchObject({ failure: { kind: "usage_limit" } });
-      expect(ended).not.toHaveProperty("failure.resetsAt");
+      expect(ended).toMatchObject({ failure: { kind: "busy" } });
       await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
       expect(await watched.ended("t2")).toMatchObject({ outcome: "finished" });
       played.player.finish();
     },
   );
+
+  it.each([
+    { status: "rejected", resetsAt: true, kind: "usage_limit" },
+    { status: "allowed", resetsAt: false, kind: "busy" },
+  ])(
+    "#8846: a second try refused for too many requests goes by the limit told in the turn before, last $status",
+    async ({ status, resetsAt, kind }) => {
+      const recording = rejectedBeforeFirstResult(1790310000, status);
+      const entries = recording.entries.map((entry) => {
+        const frame = "frame" in entry ? (entry.frame as Record<string, unknown>) : {};
+        return frame.type === "result"
+          ? { ...entry, frame: { ...frame, is_error: true, api_error_status: 429 } }
+          : entry;
+      });
+      const played = play({ ...recording, entries } as Recording);
+      const [first, second] = prompts(played.recording);
+      const watched = await open(played);
+      const failure = {
+        kind,
+        message: expect.any(String),
+        ...(resetsAt && { resetsAt: new Date(1790310000 * 1000).toISOString() }),
+      };
+      await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+      expect(await watched.ended("t1")).toHaveProperty("failure", failure);
+      await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
+      expect(await watched.ended("t2")).toHaveProperty("failure", failure);
+      played.player.finish();
+    },
+  );
+
+  it("#8846: a limit told in the turn before fails no turn that failed for another reason", async () => {
+    const recording = rejectedBeforeFirstResult(1790310000);
+    const entries = recording.entries.map((entry) => {
+      const frame = "frame" in entry ? (entry.frame as Record<string, unknown>) : {};
+      return frame.type === "result" && frame.is_error !== true
+        ? { ...entry, frame: { ...frame, is_error: true, api_error_status: 500 } }
+        : entry;
+    });
+    const played = play({ ...recording, entries } as Recording);
+    const [first, second] = prompts(played.recording);
+    const watched = await open(played);
+    await watched.session.startTurn({ turnId: "t1", text: first!, files: [] });
+    expect(await watched.ended("t1")).toMatchObject({ failure: { kind: "usage_limit" } });
+    await watched.session.startTurn({ turnId: "t2", text: second!, files: [] });
+    expect(await watched.ended("t2")).toMatchObject({ failure: { kind: "other" } });
+    played.player.finish();
+  });
 
   it("gives a usage limit's ordinary reset time as a date", async () => {
     const played = play(rejectedBeforeFirstResult(1790310000));

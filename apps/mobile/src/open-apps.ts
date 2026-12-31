@@ -12,6 +12,7 @@ import {
   type AppCollection,
   type AppLink,
   type AppSession,
+  type BridgeCommand,
   type KeyValueStore,
   type PageValues,
 } from "@clawtrate/core";
@@ -26,7 +27,8 @@ export type OpenApp = {
 };
 
 export type OpenApps = {
-  waitingEntries(): Promise<number | null>;
+  waitingEntries(appId?: string): Promise<number | null>;
+  purge(command: Extract<BridgeCommand, { type: "purgeApp" }>): Promise<void>;
   /**
    * Opens the app, once its engine is there. With `trial`, a design's own collections, it is on a
    * copy of the records that goes with `release`; else every place that holds it has the same one.
@@ -34,8 +36,8 @@ export type OpenApps = {
   hold(appId: string, trial?: AppCollection[]): { opened: Promise<OpenApp>; release(): void };
   saveBeforePairing(): Promise<void>;
   handOver(): Promise<void>;
-  /** Settles once this device's engine is there, and rejects only with what the engine said. */
-  whenConnected<T>(read: () => Promise<T>): Promise<T>;
+  /** Retry a read on reconnect for as long as its page needs it. */
+  whenConnected<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T>;
   reload(): Promise<void>;
   forget(): Promise<void>;
 };
@@ -67,7 +69,11 @@ export function createOpenApps(
 ): OpenApps {
   const item = `engine.apps.${scope}`;
   const sessions = new Set<AppSession>();
-  const shared = new Map<string, { places: number; opened: Promise<Opened> }>();
+  const shared = new Map<
+    string,
+    { places: number; opened: Promise<Opened>; opening: AbortController | null }
+  >();
+  const reconnect = new Set<() => void>();
   let reading: Promise<Kept> | null = null;
   let saving = Promise.resolve();
   let waiting = false;
@@ -76,16 +82,21 @@ export function createOpenApps(
   const stamp = () => gatewayStamp(client.store.get().connection);
   const here = () => client.store.get().connection.status === "connected";
 
-  async function whenConnected<T>(read: () => Promise<T>): Promise<T> {
+  async function whenConnected<T>(signal: AbortSignal, read: () => Promise<T>): Promise<T> {
     for (;;) {
-      if (!here())
+      if (signal.aborted) throw new Error("The app was closed.");
+      if (!here()) {
         await new Promise<void>((resolve) => {
-          const stop = client.store.subscribe(() => {
-            if (!here()) return;
-            stop();
+          const wake = () => {
+            reconnect.delete(wake);
+            signal.removeEventListener("abort", wake);
             resolve();
-          });
+          };
+          reconnect.add(wake);
+          signal.addEventListener("abort", wake);
         });
+        continue;
+      }
       try {
         return await read();
       } catch (error) {
@@ -151,6 +162,7 @@ export function createOpenApps(
       session.follow(state);
       if (session.state.status === "closed") sessions.delete(session);
     }
+    if (here()) for (const wake of reconnect) wake();
     if (!here() || !state.apps) {
       listed = undefined;
       return;
@@ -186,10 +198,11 @@ export function createOpenApps(
   });
   async function start(
     appId: string,
+    signal: AbortSignal,
     trial?: AppCollection[],
     current?: () => boolean,
   ): Promise<Opened> {
-    const [kept, { values }] = await whenConnected(() =>
+    const [kept, { values }] = await whenConnected(signal, () =>
       Promise.all([read(), send({ type: "readApp", appId, stamp: stamp() })]),
     );
     if (forgotten) throw new Error("This computer was forgotten.");
@@ -264,23 +277,38 @@ export function createOpenApps(
       await saving;
     },
     hold(appId, trial) {
+      const opening = new AbortController();
       if (trial) {
-        const opened = start(appId, trial);
+        const opened = start(appId, opening.signal, trial);
         return {
           opened,
-          release: () =>
+          release() {
+            opening.abort();
             void opened.then(
               ({ session }) => end(session),
               () => {},
-            ),
+            );
+          },
         };
       }
-      const app = shared.get(appId) ?? {
-        places: 0,
-        opened: start(appId, trial, (): boolean => shared.get(appId) === app),
-      };
-      shared.set(appId, app);
-      app.opened.catch(() => shared.get(appId) === app && shared.delete(appId));
+      const current = shared.get(appId);
+      const left = !current || current.opening?.signal.aborted;
+      const app = left
+        ? {
+            places: 0,
+            opening,
+            opened: start(appId, opening.signal, trial, (): boolean => shared.get(appId) === app),
+          }
+        : current;
+      if (left) {
+        shared.set(appId, app);
+        void app.opened.then(
+          () => {
+            app.opening = null;
+          },
+          () => shared.get(appId) === app && shared.delete(appId),
+        );
+      }
       app.places += 1;
       let held = true;
       return {
@@ -289,6 +317,9 @@ export function createOpenApps(
           if (!held) return;
           held = false;
           app.places -= 1;
+          if (app.places) return;
+          // A read on its way still counts, for entries that wait to be sent; it isn't tried again.
+          app.opening?.abort();
           leave(appId);
         },
       };
@@ -306,11 +337,21 @@ export function createOpenApps(
       await store.delete(item);
       reading = Promise.resolve({});
     },
-    async waitingEntries() {
+    async purge(command) {
+      const { appId } = command;
+      const writes = loaded?.[appId]?.writes;
+      await send(command);
+      if (!writes || loaded?.[appId]?.writes !== writes) return;
+      delete loaded[appId];
+      save(loaded);
+      await saving;
+    },
+    async waitingEntries(appId) {
       const kept = await read().catch(() => null);
       if (!kept) return null;
       let count = 0;
-      for (const { writes } of Object.values(kept)) {
+      for (const [id, { writes }] of Object.entries(kept)) {
+        if (appId !== undefined && id !== appId) continue;
         if (writes === undefined) continue;
         const entries = countStoredAppWrites(writes);
         // Restoring skips damaged entries. Forget needs the whole count.

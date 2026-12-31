@@ -23,9 +23,11 @@ typedef NS_ENUM(NSInteger, SpeechNext) {
 @property(nonatomic) BOOL stopping;
 /**
  * The words of the current piece so far, `final` once the recognizer settles them. A revision
- * replaces the words; an empty result revises nothing. `say` gets each line to send.
+ * replaces the words; an empty result revises nothing. `ended`: the recognizer took a pause as the
+ * end of these, and what it hears next in the same piece stands after them. `say` gets each line to
+ * send.
  */
-- (SpeechNext)piece:(NSString *)text final:(BOOL)final say:(void (^)(NSDictionary *line))say;
+- (SpeechNext)piece:(NSString *)text final:(BOOL)final ended:(BOOL)ended say:(void (^)(NSDictionary *line))say;
 /** The recognizer stopped the current piece with an error; `silence` when it heard no speech. */
 - (SpeechNext)error:(BOOL)silence;
 @end

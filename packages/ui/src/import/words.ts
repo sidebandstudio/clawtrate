@@ -1,5 +1,5 @@
 // The words of bringing bots over, for any screen: plain text, no React and no DOM.
-import type { ImportProduct } from "@clawtrate/core";
+import type { ImportProduct, ImportRoutineWarning } from "@clawtrate/core";
 import { PRODUCT_NAMES } from "../engine-lines.ts";
 
 export { PRODUCT_NAMES };
@@ -17,11 +17,12 @@ export function foundWords(found: readonly { product: ImportProduct; bots: numbe
 
 /** What one bot holds or brought, zeros left out: "112 chats · 3 routines, paused · 5 skills". */
 export function countsWords(
-  counts: { chats: number; routines: number; skills: number },
+  counts: { chats: number; newMessages?: number; routines: number; skills: number },
   paused = 0,
 ): string {
   const parts: string[] = [];
   if (counts.chats > 0) parts.push(many(counts.chats, "chat"));
+  if (counts.newMessages) parts.push(many(counts.newMessages, "new message"));
   if (counts.routines > 0) {
     const routines = many(counts.routines, "routine");
     parts.push(paused > 0 ? `${routines}, paused` : routines);
@@ -90,6 +91,8 @@ export const BRING_WORDS = {
   /** While a bot can be put on them, and once one is: `name` is the agent whose models they are. */
   freeModelsRisk: (name: string) =>
     `The companies behind ${name}'s free models may use a bot's chats and memory to improve them. Don't choose them for a bot that knows anything private.`,
+  priceUnknown: (note: string) =>
+    note.replace(/^Free(?:\.|$)/u, "OpenCode didn't say what it costs."),
   /** The model OpenCode starts new bots on, by its name and with its own note where it has one. */
   startsOn: (model: string, note?: string) => (note === undefined ? model : `${model} · ${note}`),
   startsLine: (model: string, note: string) =>
@@ -118,12 +121,21 @@ export const BRING_WORDS = {
     `${name} isn't signed in on ${where}. Sign in, then bring your bots over.`,
   noAgent: (where: string) =>
     `No agent is ready on ${where} yet. Set one up, then bring your bots over.`,
-  footnote: (product: ImportProduct) =>
+  routineWarning: (warning: ImportRoutineWarning, stage: "choose" | "result") => {
+    if (warning === "unchecked")
+      return stage === "choose"
+        ? "Clawtrate couldn't check for routines, so none will come over."
+        : "Clawtrate couldn't check for routines, so none came over. Bring your bots over again later to get them.";
+    return warning.withoutBot === 1
+      ? "1 routine stays in OpenClaw because its bot isn't there any more."
+      : `${warning.withoutBot} routines stay in OpenClaw because their bots aren't there any more.`;
+  },
+  footnote: (product: ImportProduct, unchecked = false) =>
     `${
       product === "hermes"
         ? "Chats arrive as finished tasks."
         : "Each bot's main chat arrives in its conversation; its other chats as finished tasks."
-    } Routines arrive paused. ${keysStay(PRODUCT_NAMES[product])}`,
+    }${unchecked ? "" : " Routines arrive paused."} ${keysStay(PRODUCT_NAMES[product])}`,
   /** Behind the "i" after the footnote. */
   footnoteMore: (where: string) =>
     `A bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agents on ${where}.`,
@@ -143,15 +155,53 @@ export const BRING_WORDS = {
       : "Bring them over again to try once more.",
   /** An import that ended before every bot was finished: its title, and each such bot's line. */
   stoppedPartway: "Stopped partway",
-  incomplete: (came: string) => (came === "" ? "May be incomplete" : `${came} · may be incomplete`),
+  incomplete: (came: string) => (came === "" ? "Not complete yet" : `${came} · not complete yet`),
   notBrought: "Not brought over yet",
   notUpdated: "Not updated yet",
   notConfirmed: (before: boolean) => `Couldn't confirm it ${before ? "was updated" : "came over"}`,
-  /** Under those: what looking at the same source again does. */
+  /**
+   * At a bot already here: nothing of it is new, nothing new came while something stayed behind, or
+   * only changes to its notes and work came.
+   */
+  noneNew: "Nothing new",
+  noneNewCame: "Nothing new came over",
+  updated: "Updated",
+  /** Under those: what Finish does. */
+  finish: "Finish",
+  finishRest: "Finish brings the rest. Nothing already here is copied twice.",
+  /** The same where the engine can't tell every bot: what looking at the source again does. */
   finishFrom: (product: ImportProduct) =>
     `Check ${PRODUCT_NAMES[product]} again to see what's left and bring it over. Nothing already here is copied twice.`,
   open: "Open",
   undo: "Undo",
+  undoTitle: (names: readonly string[]) =>
+    `Remove ${names.length === 1 ? names[0] : many(names.length, "bot")} again?`,
+  keep: "Keep",
+  remove: "Remove",
+  /** `stay`: after Finish, how many bots here from before it this leaves alone. */
+  undoWarning: (
+    n: number,
+    product: ImportProduct,
+    again: boolean,
+    alsoChats: boolean,
+    stay: number,
+  ) => {
+    const program = PRODUCT_NAMES[product];
+    const them = n === 1 ? "it" : "them";
+    return [
+      `Chats, memory, skills, routines, files and unsaved apps go too, also what's new since you brought ${them} over.`,
+      n === 1
+        ? `The original in ${program} stays as it is.`
+        : `The originals in ${program} stay as they are.`,
+      again && `You can bring ${them} over again.`,
+      stay > 0 &&
+        `This removes only the ${n === 1 ? "bot" : "bots"} you just brought over. ${stay === 1 ? "The one from before stays." : "The ones from before stay."}`,
+      alsoChats &&
+        "In bots already here, only chats added this time go, unless they changed since.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  },
   done: "Done",
   stayedBehind: (n: number) => `${many(n, "thing")} stayed behind`,
   pausedNote: (product: ImportProduct) =>
@@ -179,7 +229,7 @@ export const BRING_WORDS = {
   isSeparate: (name: string, label: string | null) =>
     `Separate from your other ${name}${label === null ? "" : `, labeled ${label}`}.`,
   newChats: (n: number) => many(n, "new chat"),
-  mayBeIncomplete: "may be incomplete",
+  notComplete: "not complete yet",
   isNew: "New",
   keptHere: "Changes you made to a bot here are kept.",
   /** A source in the way: why, when the engine says (`folder`, `settings`), else the plain one. */
@@ -260,7 +310,7 @@ export const BRING_WORDS = {
   noticeDone: (n: number, product: ImportProduct, left: number) =>
     `${areHere(n)} from ${PRODUCT_NAMES[product]}.${left > 0 ? ` ${many(left, "thing")} stayed behind.` : ""}`,
   noticePartway: (here: number, total: number, incomplete = 0) =>
-    `Bringing bots over stopped partway. ${here} of ${total} are here.${incomplete > 0 ? ` ${incomplete} may be incomplete.` : ""}`,
+    `Bringing bots over stopped partway. ${here} of ${total} are here.${incomplete > 0 ? ` ${incomplete} ${incomplete === 1 ? "isn't" : "aren't"} complete yet.` : ""}`,
   /** The same where an older engine lost count of some of them. */
   noticeUnsure: "Bringing bots over stopped partway. We couldn't confirm which bots came over.",
   /** Some bots are here, and each other one says on its own row why it isn't. */
@@ -389,6 +439,16 @@ export const LEFT_GROUPS: readonly {
     codes: ["skillNameTaken"],
   },
   {
+    title: "Skills turned off in Hermes",
+    line: "To bring one over, turn it on in Hermes, then bring over again.",
+    codes: ["skillsOff"],
+  },
+  {
+    title: "Folders with more skills outside Hermes",
+    line: "They stay where they are. Copy the skills your bot needs by hand.",
+    codes: ["skillFolders"],
+  },
+  {
     title: "The oldest messages of very long chats",
     line: "Past what one bring-over carries. The newest came over.",
     codes: ["eventsOverLimit"],
@@ -514,7 +574,11 @@ export const notReadOf = (left: Readonly<Record<string, number>>): number =>
   );
 
 /** The groups with a count, in order, zeros left out, each with the codes it holds; then the total. */
-export function leftGroups(left: Readonly<Record<string, number>>, product: ImportProduct) {
+export function leftGroups(
+  left: Readonly<Record<string, number>>,
+  product: ImportProduct,
+  warning?: ImportRoutineWarning,
+) {
   const newer = newerGroup(product);
   // As drawn, the newer version's group goes after pictures and files inside messages.
   const drawn = [...LEFT_GROUPS.slice(0, 2), newer, ...LEFT_GROUPS.slice(2)];
@@ -552,6 +616,13 @@ export function leftGroups(left: Readonly<Record<string, number>>, product: Impo
       ...("update" in group ? { update: true as const } : {}),
     })),
     { ...unsupportedGroup(notOffered.count), ...notOffered },
+    {
+      title: "Routines without a bot",
+      line: `They stay as they are in ${PRODUCT_NAMES[product]}.`,
+      count: warning && warning !== "unchecked" ? warning.withoutBot : 0,
+      // This count belongs to the home. No bot lists these routines among its items.
+      has: () => false,
+    },
     { ...routinesGroup(product, kinds.count), ...kinds },
     { ...unreadGroup(product), ...holds((code) => !named.has(code) && !KEPT.has(code)) },
   ].filter((group) => group.count > 0);

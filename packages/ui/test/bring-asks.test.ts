@@ -79,7 +79,8 @@ async function sheet(
     cant = {},
     old = false,
     refuse = false,
-  }: { cant?: Record<string, object>; old?: boolean; refuse?: boolean } = {},
+    tells = false,
+  }: { cant?: Record<string, object>; old?: boolean; refuse?: boolean; tells?: boolean } = {},
 ) {
   const starts: Extract<BridgeCommand, { type: "importStart" }>[] = [];
   const state = {
@@ -106,9 +107,11 @@ async function sheet(
         starts.push(command);
         return { importId: String(starts.length) };
       }
-      // The second bot is refused or the run stops before it.
+      // The second bot is refused or the run stops before it, which an older engine leaves out:
+      // only one that `tells` of it is offered Finish.
       const { bots: sources } = starts.at(-1)!;
-      const ended = sources.map((source, at) => ({
+      const reached = refuse || tells ? sources : sources.slice(0, 1);
+      const ended = reached.map((source, at) => ({
         ...{ source, botId: at === 0 ? source : null, came: {}, left: {} },
         ...(at > 0 &&
           (refuse ? { refused: "Choose again.", left: { botsRefused: 1 } } : { unfinished: true })),
@@ -116,6 +119,7 @@ async function sheet(
       return { id: "1", status: refuse ? "done" : "stopped", bots: ended };
     },
   } as unknown as ClawtrateBridge;
+  let home = HOME;
   let now = bots;
   let opening = 0;
   const Hold = () => {
@@ -124,7 +128,7 @@ async function sheet(
       ...{ key: opening, over, agents, running: undefined, bots: [], where: "Studio" },
       found: {
         status: "ready",
-        homes: [{ id: HOME, product: "openclaw", name: ".openclaw", bots: now }],
+        homes: [{ id: home, product: "openclaw", name: ".openclaw", bots: now }],
       },
       initial: over.run === null ? { at: "choose", home: HOME } : { at: "sources" },
       ...{ onAgain: () => {}, onOpen: () => {}, onClose: () => {} },
@@ -146,6 +150,14 @@ async function sheet(
   return {
     starts,
     click,
+    back: (nextHome = HOME, engine = "engine-1") =>
+      act(() => {
+        const back = all((node) => node.props["aria-label"] === "Back")[0]!;
+        (back.props.onClick as () => void)();
+        home = nextHome;
+        state.connection.gatewayId = engine;
+        tree!.update(drawn());
+      }),
     /** Each choice, marked as the page shows it; none where it has no choice. */
     choice: () =>
       all((node) => node.type === "button" && node.props.role === "radio").map(
@@ -210,12 +222,70 @@ it("#5850: what was chosen stays for the same bots after a stop, also in a sheet
 
   const other = await sheet([fern, scout]);
   await other.click(/^Ask me first/);
-  await act(() => {
-    const back = tree!.root.findAll((node) => node.props["aria-label"] === "Back")[0]!;
-    (back.props.onClick as () => void)();
-  });
+  await other.back("openclaw-123456789abcdef0");
   await other.click(/^Bring over$/);
+  // Reopening a listed home waits for a fresh preview before offering its choices.
+  expect(other.choice()).toEqual([]);
+  await other.look([fern, scout]);
   expect(other.choice()).toEqual(FREELY);
+});
+
+it("#8266: Back keeps Ask me first for the same source and sends it with the bots", async () => {
+  const fern = bot("Fern");
+  const at = await sheet([fern]);
+  await at.click(/^Ask me first/);
+  await at.back();
+  await at.click(/^Bring over$/);
+  expect(at.choice()).toEqual([]);
+  await at.look([fern]);
+  expect(at.choice()).toEqual(ASKING);
+  await at.click(/^Bring 1/);
+  expect(at.sent()).toEqual(["ask"]);
+});
+
+it("#8266: the same folder on another computer starts afresh and the first keeps its choice", async () => {
+  const fern = bot("Fern");
+  const at = await sheet([fern]);
+  await at.click(/^Ask me first/);
+  await at.back(HOME, "engine-2");
+  await at.click(/^Bring over$/);
+  await at.look([fern]);
+  expect(at.choice()).toEqual(FREELY);
+  await at.back();
+  await at.click(/^Bring over$/);
+  await at.look([fern]);
+  expect(at.choice()).toEqual(ASKING);
+});
+
+it("#8266: Back keeps full access for the limits already seen and asks again for new ones", async () => {
+  const fern = bot("Fern", { limits: ["read"] });
+  const scout = bot("Scout");
+  const at = await sheet([fern, scout]);
+  await at.click(/^Let it work/);
+  await at.back();
+  await at.click(/^Bring over$/);
+  await at.look([fern, scout]);
+  expect(at.choice()).toEqual(FREELY);
+  await at.back();
+  await at.click(/^Bring over$/);
+  await at.look([fern, { ...scout, limits: ["sandbox"] }]);
+  expect(at.choice()).toEqual(ASKING);
+  await at.click(/^Bring 2/);
+  expect(at.sent()).toEqual(["ask", "ask"]);
+});
+
+it("#8266: going back cannot give a bot full access when its agent stops supporting Ask me first", async () => {
+  const fern = bot("Fern");
+  const agent = row("codex");
+  const at = await sheet([fern], [agent]);
+  await at.click(/^Ask me first/);
+  await at.back();
+  agent.canAskFirst = false;
+  await at.click(/^Bring over$/);
+  await at.look([fern]);
+  expect(at.waits()).toBe(true);
+  expect(at.choice()).not.toEqual(FREELY);
+  expect(at.starts).toHaveLength(0);
 });
 
 it("#5850: with only bots already here ticked there is nothing to choose, and beside a new one it is sent for the new one", async () => {
@@ -412,6 +482,15 @@ it.each(["Try again", "Check again"])(
     expect(at.sent()).toEqual(["ask"]);
   },
 );
+
+it("#6444: Finish brings the bot that didn't come as the run had it, asking first", async () => {
+  const fern = bot("Fern", { limits: ["folderOnly"] });
+  const at = await sheet([fern, bot("Scout")], [CLAUDE], { tells: true });
+  await at.click(/^Bring 2/);
+  await at.click(/^Finish$/);
+  expect(at.starts).toHaveLength(2);
+  expect(at.sent()).toEqual(["ask"]);
+});
 
 it("#7882: the page distinguishes possible limits from known ones and describes a sandbox for some chats", async () => {
   const at = await sheet([bot("Fern", { limits: ["included"] })]);

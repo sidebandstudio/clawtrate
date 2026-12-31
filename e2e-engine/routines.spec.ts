@@ -47,7 +47,10 @@ function spelled(ms: number, tz: string): string {
   const now = Date.now();
   const relative =
     day(ms) === day(now) ? "Today, " : day(ms) === day(now + 86_400_000) ? "Tomorrow, " : "";
-  return `${relative}${date}, ${time}`;
+  // The year is said only where it isn't the one now, as in "Fri Jan 1, 2027" read in December.
+  const yearOf = (at: number) => day(at).slice(0, 4);
+  const year = yearOf(ms) === yearOf(now) ? "" : `, ${yearOf(ms)}`;
+  return `${relative}${date}${year}, ${time}`;
 }
 
 const view = (page: Page) => page.getByTestId("routines-view");
@@ -555,7 +558,7 @@ test("F-190: a done run leaves later replies in its chat", async ({ page }) => {
   const composer = page.getByTestId("composer-input");
   await composer.fill("Ask a question");
   await composer.press("Enter");
-  await page.getByRole("radio", { name: /North bed/ }).click();
+  await page.getByRole("button", { name: /North bed/ }).click();
   const later = "Watered the bed you chose.";
   await expect(page.getByTestId("transcript")).toContainText(later);
   await composer.fill("hand over AGENTS.md");

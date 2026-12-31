@@ -222,6 +222,33 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       });
     });
 
+const SAVED_APPS = "Your 2 saved apps stay in Apps (Workouts, Shopping list).";
+
+for (const size of [
+  { name: "1024", width: 1024, height: 768 },
+  ...SIZES.filter((each) => each.phone),
+])
+  test.describe(`saved apps before scrolling ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#8093: Delete bot shows which saved apps stay without scrolling past routines", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `${PIP}&access=admin&delapps=1&delroutines=team&delwaiting=team`,
+        "dark",
+      );
+      await setConnection(page, { engine: true, computer: "this Mac", gatewayRequestedScopes: [] });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByRole("alertdialog", { name: "Delete Pip?" });
+      await expect(dialog.getByTestId("delete-teams")).toContainText("Marlow is waiting");
+      await expect(dialog.getByTestId("delete-routines")).toContainText("Stock check");
+      await expect(dialog.getByText(SAVED_APPS)).toBeInViewport({ ratio: 1 });
+      await expect(dialog).toHaveAccessibleDescription(/Your 2 saved apps stay in Apps/);
+    });
+  });
+
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
   test.describe(`a bot with apps ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
@@ -234,10 +261,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
       await page.getByRole("button", { name: "Delete bot…" }).click();
       const dialog = page.getByTestId("delete-bot");
       const goes = dialog.getByTestId("delete-goes").getByRole("listitem");
-      const kept = dialog
-        .getByTestId("delete-stays")
-        .getByText("Your 2 saved apps stay in Apps (Workouts, Shopping list).");
-      await expect(kept).toBeVisible();
+      const kept = dialog.getByText(SAVED_APPS);
+      await expect(kept).toBeInViewport({ ratio: 1 });
       await expect(goes).toHaveText([
         "Pip, with its settings and its place in your sidebar",
         /Undo doesn't bring these back$/,
@@ -470,6 +495,17 @@ test.describe("dark", () => {
   /** Whether the first run was on screen at any moment since. */
   const firstRunSeen = (page: Page) =>
     page.evaluate(() => (window as unknown as { firstRunSeen: boolean }).firstRunSeen);
+
+  test("#8424: deleting the only bot closes the Work drawer and puts focus on Undo", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    const dialog = await onlyBot(page);
+    await dialog.getByRole("button", { name: "Delete Pip" }).press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Work" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Undo" })).toBeFocused();
+  });
 
   test("#4726: deleting the only bot leaves its Undo in reach: the first run never opens over it", async ({
     page,

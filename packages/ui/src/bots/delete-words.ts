@@ -11,8 +11,10 @@ import {
   type BotDeleteRead,
   type BotEnds,
   type BotRoutinesNow,
+  type ClawtrateBridge,
   type ConfirmTarget,
   type ConnectionState,
+  type GatewayStamp,
 } from "@clawtrate/core";
 import {
   appsGoLine,
@@ -27,6 +29,7 @@ import {
 } from "@clawtrate/engine/delete-words";
 import { atStart } from "../format.ts";
 import { dueWords } from "../routines/words.ts";
+import { couldnt } from "../task-menu.ts";
 
 export { appsGoLine, leadLine };
 
@@ -127,9 +130,9 @@ export const undoable = (
  * Under the title: whether the delete can be undone. For one whose move here hasn't ended
  * (`arriving`), first that this may be all there is of it.
  */
-export const undoLine = (name: string, undo: boolean, arriving = false): string => {
+export const undoLine = (name: string, undo: boolean | "while-gone", arriving = false): string => {
   const line = undo
-    ? `You can undo this for a few seconds after you delete ${name}.`
+    ? `You can undo this ${undo === true ? "for a few seconds" : "right"} after you delete ${name}.`
     : `Deleting ${arriving ? "it" : name} can't be undone.`;
   return arriving ? `${onlyCopyLine(name)} ${line}` : line;
 };
@@ -190,13 +193,13 @@ export const routinesUndoLine = ({ on, paused }: BotRoutinesNow): string =>
     .join(" ");
 
 /** Said once Undo has the bot back with a routine to run, as the engine planned it; else null. */
-export function backWords(name: string, routines: BotRoutinesNow, now: number): string | null {
+export function backWords(back: string, routines: BotRoutinesNow, now: number): string | null {
   const [next] = routines.on;
   const due = next === undefined ? null : dueWords(next, now);
   if (next === undefined || due === null) return null;
   return next.lead === undefined
-    ? `${UNDO_DELETE.back(name)}. Its next routine is ${next.name}, due ${due}.`
-    : `${UNDO_DELETE.back(name)}. ${next.lead}’s team routine ${next.name} is due ${due}.`;
+    ? `${back}. Its next routine is ${next.name}, due ${due}.`
+    : `${back}. ${next.lead}’s team routine ${next.name} is due ${due}.`;
 }
 
 /** The notice after a delete, with Undo, and what Undo came to. */
@@ -204,8 +207,35 @@ export const UNDO_DELETE = {
   deleted: (name: string) => `${name} was deleted`,
   /** Announced: the sidebar shows it. */
   back: (name: string) => `${name} is back`,
+  /** Another bot took its name meanwhile. */
+  backAs: (name: string, now: string) => `${name} is back as ${now}`,
   failed: (name: string) => `bring ${name} back`,
 } as const;
+
+export async function restoreDeletedBot(
+  invoke: ClawtrateBridge["invoke"],
+  { botId, name, stamp }: { botId: string; name: string; stamp: GatewayStamp },
+  restored: () => void,
+) {
+  const outcome = await invoke({ type: "restoreBot", botId, stamp }).catch((failure: unknown) => ({
+    kind: "refused" as const,
+    message: failure instanceof Error ? failure.message : String(failure),
+    again: true,
+  }));
+  if (outcome.kind === "refused")
+    return { ...outcome, text: couldnt(UNDO_DELETE.failed(name), outcome.message) };
+
+  restored();
+  // Only the engine knows when the routines run next, now that it has planned them again.
+  const now = await invoke({ type: "readBotDelete", botId }).catch(() => null);
+  const back =
+    outcome.name === undefined ? UNDO_DELETE.back(name) : UNDO_DELETE.backAs(name, outcome.name);
+  const next = now?.routines && backWords(back, now.routines, Date.now());
+  return {
+    kind: "restored" as const,
+    next: next ?? (outcome.name === undefined ? null : `${back}.`),
+  };
+}
 
 /**
  * Said by the Delete button: what doesn't come back, true to the choice as it is. The lead under
@@ -259,7 +289,9 @@ export function deleteLines(
   undo = false,
   /** Another computer it works on, by its name: its folder there is never touched. */
   works?: string,
-): { goes: string[]; stays: string[] } {
+  /** The Mac dialog names saved apps above the lists. The sheet keeps them in the lists. */
+  savedAppsAt: "list" | "lead" = "list",
+): { goes: string[]; stays: string[]; savedApps?: string } {
   const said = saidElsewhereLine(name);
   const folder = removeFolder && canRemoveFolder(read);
   const shared = read.folder === "shared" ? sharedLine(read) : null;
@@ -269,30 +301,34 @@ export function deleteLines(
   if (on !== undefined) {
     const bot = botGoesLine(name);
     const apps = read.apps && !read.apps.stay ? [appsGoLine(read.apps)] : [];
-    const kept = read.apps?.stay ? [appsStayLine(read.apps.count, read.apps.names)] : [];
+    const saved = read.apps?.stay ? appsStayLine(read.apps.count, read.apps.names) : undefined;
+    const kept = saved && savedAppsAt === "list" ? [saved] : [];
+    let savedApps = savedAppsAt === "lead" ? saved : undefined;
     if (read.unsavedApps) {
       const what = read.unsavedApps === 1 ? "1 unsaved app" : `${read.unsavedApps} unsaved apps`;
       const loss = folder
         ? `${what} and all entries in ${read.unsavedApps === 1 ? "it" : "them"} will be deleted.`
         : `${what} and ${read.unsavedApps === 1 ? "its" : "their"} entries will be hidden.`;
-      apps.push(kept.length ? loss : `${loss} Saved apps stay in Apps.`);
+      const reminder = "Saved apps stay in Apps.";
+      if (savedAppsAt === "lead" && !read.apps) savedApps = reminder;
+      apps.push(savedAppsAt === "list" && !saved ? `${loss} ${reminder}` : loss);
     }
     const there = works === undefined ? [] : [`Its working files on ${works}`];
-    return folder
-      ? {
-          goes: [bot, TASKS_LINE, "Its routines", ...apps, FOLDER_LINE],
-          stays: [...kept, ...there, said],
-        }
-      : {
-          goes: [bot, ...apps, ...(undo ? [endsLine(read.ends)] : [])],
-          stays: [
+    return {
+      ...(savedApps && { savedApps }),
+      goes: folder
+        ? [bot, TASKS_LINE, "Its routines", ...apps, FOLDER_LINE]
+        : [bot, ...apps, ...(undo ? [endsLine(read.ends)] : [])],
+      stays: folder
+        ? [...kept, ...there, said]
+        : [
             ...kept,
             undo ? TASKS_STAY : `${TASKS_STAY}; the app can't bring them back`,
             shared ? `${FOLDER_LINE}. ${shared}.` : FOLDER_LINE,
             ...there,
             said,
           ],
-        };
+    };
   }
   const goes = [
     botGoesLine(name),

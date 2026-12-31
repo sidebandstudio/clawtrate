@@ -1,7 +1,9 @@
 // The real app surface and session. The frame holds the draft until the page restarts.
 import {
   initialState,
+  PAGE_REFRESH,
   type AppFrame,
+  type AppRecord,
   type AppSession,
   type AppSummary,
   type BridgeCommand,
@@ -9,12 +11,14 @@ import {
   type ClawtrateState,
   type PageValues,
 } from "@clawtrate/core";
-import { createElement, useEffect, useRef, useState } from "react";
+import { createElement, useEffect, useRef, useState, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppSurface } from "../src/apps/AppSurface.tsx";
+import { openAlready } from "../src/apps/open-apps.ts";
 import { AppsView } from "../src/apps/AppsView.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { act, create } from "./rail-harness.ts";
+import { KeptPages, useKeptPages, type TypedField } from "../src/work/KeptPages.tsx";
+import { act, create, setUpRailWorld } from "./rail-harness.ts";
 
 vi.mock("../src/work/InteractivePage.tsx", () => ({
   PageSurface({
@@ -53,15 +57,17 @@ vi.mock("../src/bots/Dialog.tsx", () => ({
   Confirm: (props: object) => createElement("section", props),
 }));
 
+setUpRailWorld();
 let serial = 0;
 let tree: ReturnType<typeof create> | null = null;
 afterEach(async () => {
   if (tree) await act(async () => tree!.unmount());
   tree = null;
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-async function open() {
+async function open(write?: Promise<void>, around = (surface: ReactNode): ReactNode => surface) {
   const id = `garden-${++serial}`;
   let state = {
     connection: {
@@ -72,6 +78,7 @@ async function open() {
     },
     apps: [{ id, changed: 0 }],
   };
+  const saved: AppRecord[] = [];
   const listeners = new Set<(next: typeof state) => void>();
   let read = async () => {};
   const bridge = {
@@ -86,6 +93,27 @@ async function open() {
         return { source: `v${command.n}`, collections: [] };
       }
       if (command.type === "readApp") return {};
+      if (command.type === "writeApp") {
+        await write;
+        const person = { kind: "person", you: true } as const;
+        for (const op of command.ops) {
+          if (op.op !== "add") throw new Error("Expected an addition");
+          const at = saved.length + 1;
+          saved.push({
+            id: op.id,
+            collection: op.collection,
+            values: op.values,
+            revision: 1,
+            createdAt: at,
+            updatedAt: at,
+            createdBy: person,
+            updatedBy: person,
+          });
+        }
+        return { outcome: "taken" };
+      }
+      if (command.type === "readAppChanges")
+        return { records: saved.slice(command.after), removed: [], changed: saved.length };
       return { records: [], removed: [], next: null, changed: 0 };
     },
   } as unknown as ClawtrateBridge;
@@ -94,7 +122,7 @@ async function open() {
       const app = { id, name: "Garden", version } as AppSummary;
       const node = createElement(BridgeProvider, {
         bridge,
-        children: createElement(AppSurface, { app, resting }),
+        children: around(createElement(AppSurface, { app, resting })),
       });
       if (tree) tree.update(node);
       else tree = create(node);
@@ -106,6 +134,7 @@ async function open() {
   const confirm = () => tree!.root.findAll(({ type }) => type === "section")[0];
   return {
     show,
+    id,
     connect: (status: string, gatewayId: string | null, pairingId?: string) =>
       act(async () => {
         state = { ...state, connection: { status, gatewayId, pairingId, target: 1 } };
@@ -202,6 +231,89 @@ it("#7032: a page error leaves the Refresh offer visible", async () => {
   await act(async () => (onRefresh as (offer: () => void) => void)(() => {}));
   expect(tree!.root.findAllByProps({ children: why })).toHaveLength(1);
   expect(app.button("Refresh")).toBeDefined();
+});
+
+it("#7594: a connected app shows entries waiting for confirmation until the computer accepts them", async () => {
+  let accept = () => {};
+  const reply = new Promise<void>((done) => {
+    accept = done;
+  });
+  const app = await open(reply);
+  const session = openAlready("home", app.id, 1, "first")!.session;
+  const page = session.open(() => {});
+  const add = (n: number) =>
+    act(() => {
+      page.receive({
+        appWrite: { n, ops: [{ op: "add", collection: "plants", values: { count: n } }] },
+      });
+    });
+  const line = () => tree!.root.findAllByProps({ role: "status" })[0]?.props.children;
+  vi.useFakeTimers();
+  await add(1);
+  expect(session.state).toMatchObject({ connected: true, pending: 1, unsaved: 0 });
+  expect(line()).toBeUndefined();
+  await act(async () => {
+    await vi.runOnlyPendingTimersAsync();
+  });
+  expect(line()).toBe("1 entry waiting for confirmation");
+  await add(2);
+  expect(line()).toBe("2 entries waiting for confirmation");
+  expect(app.button("Discard")).toBeUndefined();
+  expect(app.button("Try again")).toBeUndefined();
+  await act(async () => accept());
+  expect(session.state.pending).toBe(0);
+  expect(line()).toBeUndefined();
+  page.close();
+});
+
+it("#8196: the line beside Refresh says when a refresh drops what was typed", async () => {
+  let kept: ReturnType<typeof useKeptPages> = null;
+  const Kept = () => {
+    kept = useKeptPages();
+    return null;
+  };
+  await open(undefined, (surface) => createElement(KeptPages, null, surface, createElement(Kept)));
+  const { appPlace, onRefresh, onTyped } = tree!.root.findAll(({ props }) => !!props.onRefresh)[0]!
+    .props as {
+    appPlace: string;
+    onRefresh(offer: () => void): void;
+    onTyped(typed: unknown, unstored: readonly TypedField[] | null): void;
+  };
+  const line = () =>
+    tree!.root
+      .findAll(({ props }) => props.role === "status")
+      .flatMap((status) => status.findAll(({ type }) => type === "b" || type === "span"))
+      .map(({ props }) => props.children);
+  const stays = [PAGE_REFRESH.text, PAGE_REFRESH.more];
+  await act(async () => onRefresh(() => {}));
+  expect(line()).toEqual(stays);
+  const drops = (field?: string) => [
+    "This page changed on another device.",
+    field
+      ? `Refreshing replaces what you entered in “${field}”.`
+      : "Refreshing drops what you typed here.",
+  ];
+  const rain: TypedField[] = [["Rain", "On", true]];
+  await act(async () => onTyped(rain, rain));
+  expect(line()).toEqual(drops("Rain"));
+  await act(async () => onTyped(rain, []));
+  expect(line()).toEqual(stays);
+  await act(async () => onTyped(null, null));
+  expect(line()).toEqual(drops());
+  // An entry the app refused stays listed to copy after a refresh, until it is discarded.
+  const note: TypedField[] = [["Note", "beans", false]];
+  await act(async () => onTyped(note, note));
+  expect(line()).toEqual(drops("Note"));
+  await act(async () => kept!.entry(appPlace, note)("Not saved."));
+  expect(line().slice(-2)).toEqual(stays);
+  await act(async () => onTyped([...note, ...rain], [...note, ...rain]));
+  expect(line().slice(-2)).toEqual(drops("Rain"));
+  await act(async () => onTyped(note, note));
+  expect(line().slice(-2)).toEqual(stays);
+  await act(async () => kept!.dismiss(appPlace));
+  expect(line()).toEqual(drops("Note"));
+  await act(async () => onTyped([], []));
+  expect(line()).toEqual(stays);
 });
 
 // The words live only in the frame above. A new frame with the same source starts empty.

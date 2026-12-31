@@ -39,6 +39,16 @@ describe("the app's configuration for files", () => {
     expect(app.expo.ios.infoPlist.LSSupportsOpeningDocumentsInPlace).toBe(false);
   });
 
+  it("#8187: iPhone offers Clawtrate as an alternate viewer for pictures, PDFs, text and other files", () => {
+    const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
+    expect(app.expo.ios.infoPlist.CFBundleDocumentTypes).toContainEqual({
+      CFBundleTypeName: "File",
+      CFBundleTypeRole: "Viewer",
+      LSHandlerRank: "Alternate",
+      LSItemContentTypes: ["public.image", "com.adobe.pdf", "public.text", "public.data"],
+    });
+  });
+
   it('#6036: a .clawtratebot file is a "Clawtrate bot" that Clawtrate opens as its own', () => {
     const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
     const { UTExportedTypeDeclarations, CFBundleDocumentTypes } = app.expo.ios.infoPlist;
@@ -59,7 +69,7 @@ describe("the app's configuration for files", () => {
     });
   });
 
-  it("#6036: the scene keeps a file that launches the app, which comes before JavaScript listens", async () => {
+  async function openedScene() {
     const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
     expect(app.expo.plugins).toContain("./config/with-opened-files.mjs");
     type Mod = (config: object) => Promise<unknown>;
@@ -87,13 +97,58 @@ describe("the app's configuration for files", () => {
     await prebuild();
     // Run again, as a second prebuild does: still one override.
     await prebuild();
-    const written = readFileSync(scene, "utf8");
+    return { written: readFileSync(scene, "utf8"), OPENED_FILE };
+  }
+
+  it("#6036: the scene keeps a file that launches the app, which comes before JavaScript listens", async () => {
+    const { written, OPENED_FILE } = await openedScene();
     expect(written.match(/openURLContexts URLContexts/g)).toHaveLength(1);
     expect(written).toContain(
-      `UserDefaults.standard.set(file.absoluteString, forKey: "${OPENED_FILE}")`,
+      `UserDefaults.standard.set(waiting + files, forKey: "${OPENED_FILE}")`,
     );
     expect(written).toContain("super.scene(scene, openURLContexts: URLContexts)");
     expect(written).toContain("  // Extension point for config plugins.\n}\n");
+  });
+
+  it("#8187: a photo in the connecting scene is kept before Expo starts JavaScript", async () => {
+    const { written } = await openedScene();
+    expect(written.match(/willConnectTo session/g)).toHaveLength(1);
+    expect(written).toContain(
+      "keep(connectionOptions.urlContexts)\n    super.scene(scene, willConnectTo: session, options: connectionOptions)",
+    );
+    expect(written).toContain("keep(URLContexts)");
+  });
+
+  it("#8325: reading the scene queue leaves every file in order until its own delivery is finished", async () => {
+    const { written, OPENED_FILE } = await openedScene();
+    expect(written).toContain("URLContexts.compactMap");
+    expect(written).toContain(`array(forKey: "${OPENED_FILE}")`);
+    expect(written).toContain('"id": UUID().uuidString');
+    expect(written).toContain("set(waiting + files,");
+    const share = readFileSync(
+      join(import.meta.dirname, "../modules/clawtrate-share/ios/ClawtrateShareModule.swift"),
+      "utf8",
+    );
+    expect(share).toContain(`let key = "${OPENED_FILE}"`);
+    const [read, finish] = share.split('AsyncFunction("finishOpenedFile")');
+    expect(read).toContain('AsyncFunction("openedFiles")');
+    expect(read).not.toContain("removeObject(forKey: key)");
+    expect(finish).toContain('files.filter { $0["id"] != id }');
+    expect(finish).toContain("if waiting.isEmpty { defaults.removeObject(forKey: key) }");
+    expect(finish).toContain("defaults.set(waiting, forKey: key)");
+  });
+
+  it("#8325: the scene stores relative Inbox paths and the share module excludes waiting copies from backup", async () => {
+    const { written } = await openedScene();
+    expect(written).toContain("Documents/Inbox|tmp/[^/]+-Inbox");
+    expect(written).toContain("String(url[$0].dropFirst())");
+    const share = readFileSync(
+      join(import.meta.dirname, "../modules/clawtrate-share/ios/ClawtrateShareModule.swift"),
+      "utf8",
+    );
+    expect(share).toContain('URL.applicationSupportDirectory.appending(path: "Opened")');
+    expect(share).toContain("values.isExcludedFromBackup = true");
+    expect(share).toContain("try directory.setResourceValues(values)");
   });
 
   it("F-284: asks only for the camera, in plain words, and gives the reason the file picker reads a file's date", () => {

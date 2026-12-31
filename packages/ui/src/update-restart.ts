@@ -1,11 +1,12 @@
 import {
   endsWithEngine,
+  waitingRecording,
   type ClawtrateState,
   type DesktopUpdateSnapshot,
   type OutgoingMessage,
   type UpdateInspectionFailure,
 } from "@clawtrate/core";
-import { atStart, hereOf, machineName } from "./format.ts";
+import { hereOf, machineName } from "./format.ts";
 import { versionLabel } from "./version-label.ts";
 
 export {
@@ -16,6 +17,10 @@ export {
   restartCapability,
   WINDOWS_INSTALL_STEPS,
 } from "@clawtrate/core";
+
+/** The same where the update didn't fit: the installer takes that room however it is started. */
+export const WINDOWS_NO_ROOM_STEPS =
+  "The update didn't fit on the disk. Free up space first, then download the new installer, quit Clawtrate and run it.";
 
 /** The recorded reason an inspection failed, when the snapshot carries one. */
 export function inspectionFailure(s: DesktopUpdateSnapshot): UpdateInspectionFailure | null {
@@ -80,16 +85,19 @@ export function inspectionFailureDetails(
 
 /** Whether the app that handed the update off finished quitting, when it recorded that. */
 function quitLine(attempt: NonNullable<DesktopUpdateSnapshot["lastAttempt"]>) {
-  if (attempt.quit === "not-finished")
-    return " No finished quit was recorded for this update, and macOS installs it only after the app quits.";
+  if (attempt.quit === "not-finished") return " No finished quit was recorded for this update.";
+  if (attempt.quit === "not-read")
+    return " Clawtrate couldn't read whether the app finished quitting for the update.";
   if (attempt.quit !== "finished") return "";
-  if (attempt.quitMs === undefined) return " The app quit, but macOS didn't install the update.";
-  return ` The app quit for the update after ${Math.max(1, Math.round(attempt.quitMs / 1000))} s, but macOS didn't install it.`;
+  if (attempt.quitMs === undefined) return " The app finished quitting.";
+  return ` The app quit for the update after ${Math.max(1, Math.round(attempt.quitMs / 1000))} s.`;
 }
 
 export function attemptLine(
   attempt: DesktopUpdateSnapshot["lastAttempt"],
   runningTrack: DesktopUpdateSnapshot["runningTrack"],
+  /** Nothing is offered yet, so the next step is a check. */
+  unchecked = true,
 ) {
   if (!attempt) return null;
   if (attempt.running) {
@@ -99,7 +107,7 @@ export function attemptLine(
     const target = versionLabel(attempt.target, attempt.track);
     if (attempt.kind === "target-running") return `Clawtrate ${running} is running.`;
     if (attempt.kind === "old-version-running")
-      return `Clawtrate ${running} is running, not ${target}.${quitLine(attempt)} Check for updates to try again.`;
+      return `Clawtrate ${running} is running, not ${target}.${quitLine(attempt)}${unchecked ? " Check for updates to try again." : ""}`;
     return `Clawtrate ${running} is running. Clawtrate couldn't confirm that it restarted into ${target}.${quitLine(attempt)}`;
   }
   return `Clawtrate couldn't confirm that it restarted into ${versionLabel(attempt.target, attempt.track)}.`;
@@ -113,12 +121,15 @@ const isOver = (message: OutgoingMessage, engine: boolean) =>
 
 /**
  * What a restart does to the messages on their way, in every task's outbox, and to what lives only
- * in this window (`here`): files added to a composer, passages from Ask about this. `isKept`: this
+ * in this window (`here`): files, passages from Ask about this and a waiting recording. `isKept`: this
  * device keeps the message of that id, so the next start asks for it (`kept-sends.ts`).
  */
 export function restartWaitingMessages(
-  state: Outboxes & Partial<Pick<ClawtrateState, "connection">>,
-  here: { files: number; passages: number; page?: boolean } = { files: 0, passages: 0 },
+  state: Outboxes & Partial<Pick<ClawtrateState, "connection" | "botHomes">>,
+  here: { files: number; passages: number; pages?: number; recording?: string | null } = {
+    files: 0,
+    passages: 0,
+  },
   isKept: (id: string) => boolean = () => false,
 ) {
   const engine = state.connection?.engine === true;
@@ -131,19 +142,20 @@ export function restartWaitingMessages(
     if (recipient === undefined) recipient = bot?.name ?? null;
     else if (bot?.name !== recipient) recipient = null;
     for (const message of pending) {
-      // On the engine, one whose connection ended before its answer went out all the same.
-      const unsent =
-        !message.carried &&
-        (["held", "queued", "not-sent", "awaiting-access"].includes(message.status) ||
-          (message.status === "sending" && message.leftAt === null));
+      // The engine client leaves leftAt null even while awaiting a receipt. Only a row
+      // queued behind an earlier send is known to be waiting on this device.
+      const unsent = engine
+        ? message.status === "queued" && !message.carried
+        : !message.carried &&
+          (["held", "queued", "not-sent", "awaiting-access"].includes(message.status) ||
+            (message.status === "sending" && message.leftAt === null));
       if (isKept(message.id)) count[unsent ? "keptUnsent" : "keptSent"]++;
       else count[unsent ? "unsent" : "sent"]++;
     }
   }
   const to = recipient ? " to " + recipient : "";
-  // On the engine, runs go on where its bots live.
   const runsOn = engine ? machineName(state.connection!) : "the gateway";
-  const itStill = engine ? atStart(runsOn) : "The gateway";
+  const runs = state.connection?.bundledEngine ? "" : ` Runs on ${runsOn} keep going.`;
   const warnings: string[] = [];
   const { keptUnsent, keptSent, unsent, sent } = count;
   if (keptUnsent)
@@ -161,16 +173,26 @@ export function restartWaitingMessages(
   if (unsent)
     warnings.push(
       unsent === 1
-        ? `1 message${to} hasn't been sent yet. Restarting discards it: it isn't kept as a draft. Runs on ${runsOn} keep going.`
-        : `${unsent} messages${to} haven't been sent yet. Restarting discards them: they aren't kept as drafts. Runs on ${runsOn} keep going.`,
+        ? `1 message${to} hasn't been sent yet. Restarting discards it: it isn't kept as a draft.${runs}`
+        : `${unsent} messages${to} haven't been sent yet. Restarting discards them: they aren't kept as drafts.${runs}`,
     );
-  if (sent)
+  if (sent && engine)
     warnings.push(
       sent === 1
-        ? `1 message${to} was sent to ${runsOn} and isn't confirmed yet. Restarting stops following it. ${itStill} may still have it.`
-        : `${sent} messages${to} were sent to ${runsOn} and aren't confirmed yet. Restarting stops following them. ${itStill} may still have them.`,
+        ? `1 message${to} isn't confirmed yet. This device hasn't kept a copy. Check the chat before sending it again.`
+        : `${sent} messages${to} aren't confirmed yet. This device hasn't kept copies. Check your chats before sending them again.`,
     );
-  if (here.files)
+  else if (sent)
+    warnings.push(
+      sent === 1
+        ? `1 message${to} was sent to ${runsOn} and isn't confirmed yet. Restarting stops following it. The gateway may still have it.`
+        : `${sent} messages${to} were sent to ${runsOn} and aren't confirmed yet. Restarting stops following them. The gateway may still have them.`,
+    );
+  if (here.pages) {
+    const edits = here.pages === 1 ? "changes on 1 page" : `changes on ${here.pages} pages`;
+    const files = here.files === 1 ? "1 unsent attachment" : `${here.files} unsent attachments`;
+    warnings.push(`Restarting discards ${here.files ? `${files} and ` : ""}${edits}.`);
+  } else if (here.files)
     warnings.push(
       here.files === 1
         ? "1 file added to a message hasn't been sent yet. Restarting discards it."
@@ -182,7 +204,8 @@ export function restartWaitingMessages(
         ? "1 passage chosen with Ask about this hasn't been sent yet. Restarting discards it."
         : `${here.passages} passages chosen with Ask about this haven't been sent yet. Restarting discards them.`,
     );
-  if (here.page) warnings.push("Restarting may discard changes in an app or on a page.");
+  if (here.recording)
+    warnings.push(`${waitingRecording(here.recording, state)} Restart and lose it?`);
   return warnings.join(" ");
 }
 

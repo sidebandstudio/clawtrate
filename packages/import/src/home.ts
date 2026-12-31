@@ -5,7 +5,7 @@ import { countChats, readChats } from "./chats.ts";
 import { readConfig, type AgentEntry, type HomeConfig } from "./config.ts";
 import { withDatabase, type GaveUp } from "./database.ts";
 import { readFileChats } from "./file-chats.ts";
-import { WHY, entries, findInside, isDir, readText } from "./files.ts";
+import { WHY, entriesOrNone, findInside, isDir, readText } from "./files.ts";
 import { parseIdentity } from "./identity.ts";
 import {
   builtRoot,
@@ -112,7 +112,8 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     },
     gaveUp,
   );
-  if ("why" in read && read.why !== WHY.missing) {
+  const unchecked = "why" in read && read.why !== WHY.missing;
+  if (unchecked) {
     skipped.push({ what: "database", where: join(dir, STATE_DB), why: read.why });
   }
   if (!("why" in read)) skipped.push(...read.left);
@@ -141,7 +142,11 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     ...(defaultId === undefined ? {} : { defaultBot: defaultId }),
     skipped,
   };
-  return { ...home, summary: summarize(home) };
+  const summary = summarize(home);
+  const withoutBot = summary.noBot.schedules + summary.noBot.scheduleKinds;
+  if (unchecked) return { ...home, summary, routineWarning: "unchecked" };
+  if (withoutBot > 0) return { ...home, summary, routineWarning: { withoutBot } };
+  return { ...home, summary };
 }
 
 /**
@@ -182,6 +187,7 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
     const owns = (agent: string | undefined) => ownerOf(agent) === bot.id;
     const left: Record<LeftReason, number> = {
       archivedMessages: 0,
+      unreadableEvents: 0,
       unreadableChats: 0,
       unreadableStores: 0,
       storesFromNewer: 0,
@@ -192,6 +198,9 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
       eventsOverLimit: 0,
       workspacesNotFound: 0,
       filesUnreadable: 0,
+      unreadableSchedules: 0,
+      skillsOff: 0,
+      skillFolders: 0,
     };
     const counted = [
       ...skipped.filter((entry) => owns(entry.bot)),
@@ -307,7 +316,7 @@ function gatewayBotOf(
 function reportRemovedBots(context: Context, roster: Map<string, AgentEntry>): void {
   const agents = findInside(context.dir, "agents");
   if (!isDir(agents)) return;
-  for (const entry of entries(agents.path)) {
+  for (const entry of entriesOrNone(agents.path)) {
     if (!entry.isDirectory() || roster.has(entry.name)) continue;
     const chats = countChats(context.dir, agentDb(entry.name), context.gaveUp);
     if (typeof chats === "object" && chats.why === WHY.missing) continue;
@@ -344,7 +353,15 @@ function readBot(
     ? named(context, entry.agentDir)
     : builtRoot(context.policy, dir, `agents/${id}/agent`);
   if ("why" in agentDir && agentDir.why !== WHY.missing) {
-    skipped.push({ what: "agent folder", where: id, why: agentDir.why });
+    skipped.push({
+      what: "agent folder",
+      where: id,
+      why: agentDir.why,
+      // The default folder's database is looked at below, and counted there.
+      ...(entry.agentDir !== undefined && agentDir.why === WHY.unreadable
+        ? { left: "unreadableStores" as const, count: 1 }
+        : {}),
+    });
   }
   const skills = readSkills(
     [
@@ -416,8 +433,15 @@ function workspaceOf(
   isDefault: boolean,
 ): Placed {
   const { dir, policy } = context;
-  const place = (root: Root, where: string): Placed =>
-    "why" in root ? { why: root.why, where } : root;
+  const place = (root: Root, where: string): Placed => {
+    if ("why" in root) return { why: root.why, where };
+    try {
+      readdirSync(root.path);
+      return root;
+    } catch {
+      return { why: WHY.unreadable, where };
+    }
+  };
   if (entry.workspace) return place(named(context, entry.workspace), entry.workspace);
   const shared = config.defaultWorkspace;
   if (isDefault) {

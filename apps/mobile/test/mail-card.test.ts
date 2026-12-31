@@ -198,7 +198,7 @@ describe("#4108: an email to approve on iPhone", () => {
     const { sent, press, text, labels } = await drawn("open", "waiting", "Studio");
     expect(text("mail-title")).toBe("Waiting for approval");
     expect(text("mail-line")).toBe(
-      `Only Clawtrate on Studio, where ${FROM} was connected, can send this email.`,
+      `Clawtrate on Studio, where ${FROM} was connected, can send this email.`,
     );
     expect(labels()).toEqual(["Don't send"]);
     await press("mail-decline");
@@ -217,7 +217,7 @@ describe("#4108: an email to approve on iPhone", () => {
   it("#4108: with the computer's name unknown, the phone says this bot's computer", async () => {
     const { text } = await drawn("open", "waiting");
     expect(text("mail-line")).toBe(
-      `Only Clawtrate on this bot's computer, where ${FROM} was connected, can send this email.`,
+      `Clawtrate on this bot's computer, where ${FROM} was connected, can send this email.`,
     );
   });
 

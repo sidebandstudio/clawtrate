@@ -1,6 +1,7 @@
 import type { RequestAnswer, UsageCount } from "@clawtrate/agents";
 import type { DatabaseSync } from "node:sqlite";
 import type { KeptModel } from "./agents/models.ts";
+import type { widgetView } from "./widgets.ts";
 import type { AppView } from "./apps/apps.ts";
 import type { ChangesView } from "./bots/changes.ts";
 import type { DeletedView } from "./bots/deleted.ts";
@@ -89,6 +90,8 @@ export interface Command {
   id: string;
   kind: string;
   payload: Payload;
+  /** The last sequence its app had as the person pressed, on a press sent again (`changed-since.ts`). */
+  since?: number;
   /** Milliseconds since the epoch. */
   at: number;
 }
@@ -205,6 +208,7 @@ export interface StateView
     BotTeamView,
     BotTeamChatView,
     AppView,
+    ReturnType<typeof widgetView>,
     CheckInView,
     ChangesView,
     DeletedView,
@@ -219,6 +223,7 @@ export interface StateView
   readonly engineId: string;
   modelsThere: ModelsThere;
   movingBots: ReadonlySet<string>;
+  firstSuggestions(): { taskId: string; messageId: string } | undefined;
   task(id: string): Task | undefined;
   /**
    * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own
@@ -230,6 +235,19 @@ export interface StateView
   /** The bot's tasks with a model or an effort of their own, archived ones too. */
   tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
+  /** The task's messages of this turn alone (`Message.turnId`), oldest first. */
+  saidIn(turn: Pick<Turn, "id" | "taskId">): Message[];
+  /**
+   * What was said in the task's last `most` finished turns, `except` left out, oldest first, and
+   * whether more finished before them.
+   */
+  lastSaid(taskId: string, except: string, most: number): { messages: Message[]; earlier: boolean };
+  branchMessages(
+    taskId: string,
+    through: number,
+    reset: number,
+    limit: number,
+  ): { message: Message; speaker: Speaker }[];
   /**
    * Whether the message is a person's own and something below it in its task is part of a turn
    * already: a reply, or a message that has begun a turn or gone into one. As its own turn begins, or
@@ -270,6 +288,8 @@ export interface StateView
   sentByClient(id: string): boolean;
   /** Whether the task is its bot's main one or began with a person's words: no routine's, no other bot's. */
   begunByPerson(taskId: string): boolean;
+  /** The routine whose message the task began with; null for a task that began with anything else. */
+  beganWith(taskId: string): string | null;
   /** What the bot works without while it asks first, as its program said last (`turn.asks-without`). */
   saidWithout(botId: string): string | undefined;
   /**
@@ -322,10 +342,7 @@ export interface StateView
   unknownFrom(taskId: string): (string | null)[];
   /** The device a chat's `accounts-ended` line names, by its id; undefined with none. */
   endedByDevice(taskId: string): string | undefined;
-  /**
-   * What a chat says in other words to someone who can't change its bot, by the ids of its messages
-   * and turns: where a bot moved here from and what it needs, and why a run didn't start.
-   */
+  /** Messages and turns whose wording, link, queue or answer controls change with the person's role. */
   saidByRole(taskId: string): string[];
   /** Whether the person was given another role after the event `sequence`. */
   roleChangedSince(person: string, sequence: number): boolean;
@@ -393,8 +410,13 @@ export interface StateView
    * marked it so themselves, else null.
    */
   unreadOf(person: string): ReadonlyMap<string, number | null>;
-  /** A new message or request can leave an unread chat's manual mark unchanged. */
+  failedRoutineRun(turnId: string): boolean;
+  /** A new message, request or routine failure can leave an unread chat's manual mark unchanged. */
   newsAfter(taskId: string, sequence: number): boolean;
+  /** Oldest live Slack or Discord choice by task, when the engine offers those services. */
+  serviceChoices?: () => ReadonlyMap<string, "start" | "post">;
+  /** Whether messages of the task are still on their way here in a move (`MachineHub`). */
+  chatArriving?: (taskId: string) => boolean;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
   /** Whether a person or a bot said something there after `sequence` (`tasks/said-after.ts`). */
@@ -427,6 +449,10 @@ export interface StateView
   >;
   /** The message that sent `messageId` again, while it is there. */
   sentAgain(messageId: string): string | undefined;
+  /** The message a command that names none sends again, by its own id (`turns/again-kept.ts`). */
+  againById(taskId: string, commandId: string): string | undefined;
+  /** Those of these messages that a person sent again and that repeat an answer (`turns/repeats-answer.ts`). */
+  repeatsAnswer(messageIds: readonly string[]): ReadonlySet<string>;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
    * does where the person is known to have written in it, but for a line that says otherwise.
@@ -435,13 +461,26 @@ export interface StateView
   broughtFrom(taskId: string): { product: "openclaw" | "hermes"; goesOn: boolean } | undefined;
   /** The place of the last message before the new conversation a chat brought over began (`import/anew.ts`). */
   anewFrom(taskId: string): number | undefined;
-  /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
-  membersIn(taskId: string): (string | null)[];
+  /**
+   * What the line of a new conversation that begins with this message goes by (`Held`): `noLine`,
+   * that it gets none, and `anew`, that it is the first since its chat began anew.
+   */
+  lineFor(taskId: string, messageId: string): { noLine: boolean; anew: boolean };
+  /**
+   * The people of `peopleIn` whose words there were said with less than `manage`, a Member's.
+   * `butStopped`: but for messages stopped before any bot had them (`stoppedUngiven`).
+   */
+  membersIn(taskId: string, butStopped?: boolean): (string | null)[];
   /**
    * Who allowed or declined an approval in these turns, once each; null for nobody's device, but for
    * an answer from before the team began.
    */
   decidedBy(turnIds: readonly string[]): (string | null)[];
+  /**
+   * Set while the bot's settings file can't be opened (`bots/folder-held.ts`), and then the same for
+   * as long as that lasts: its accounts and its Slack and Discord links give it nothing meanwhile.
+   */
+  folderHeld(botId: string): string | undefined;
   /** Whether the bot may use an account the original owner connected, in some way, as it is now. */
   usesOwnersAccounts(botId: string): boolean;
   /**
@@ -509,6 +548,8 @@ export interface StateView
    * computer too. One that ended before its agent had its message keeps it. Undefined for any other.
    */
   heldTo(turnId: string): string | undefined;
+  /** Whether the turn began while its bot's settings file couldn't be opened: it gets no accounts. */
+  beganHeld(turnId: string): boolean;
   /** What a person's message was sent for, on a turn that waits or runs (`SentFor`). */
   sentFor(turnId: string): SentFor | undefined;
   /** What a message a person sends to the task now is sent for; `botId`: to a new task of that bot. */
@@ -529,8 +570,8 @@ export interface StateView
    */
   agentHome(taskId: string): string | null;
   /**
-   * The hashes of the bot's own text as the task's saved conversation on Codex was last given it
-   * (`givenText`); null for any other.
+   * The hashes of the bot's own text as the task's saved conversation on Codex or Claude Code
+   * was last given it (`givenText`); null for any other.
    */
   agentGiven(taskId: string): string | null;
   /**
@@ -703,6 +744,11 @@ export interface StateView
    */
   waitingMessages(taskId: string): Set<string>;
   /**
+   * The task's messages, but for the replies of other bots, whose every run was stopped before a
+   * program was given them. They stay in the chat, and no bot has them.
+   */
+  stoppedUngiven(taskId: string): Set<string>;
+  /**
    * Messages waiting behind a remote turn, with no turn of their own yet for unhanded steers. `now`:
    * sent with Send now.
    */
@@ -794,6 +840,12 @@ export interface ChatNote {
   /** The person was asked first, so it stops at what their card listed. */
   asked?: true;
   said: SaidThere;
+  /**
+   * The chat's message whose run had begun when the line was written, and whose program hadn't been
+   * given it. Once that run is stopped so, the line is from who spoke but for it: `speaker` and
+   * `said`, or `alone` when nobody else had.
+   */
+  ifStopped?: { id: string; speaker?: Payload; alone?: true; said: SaidThere };
 }
 
 /** A line that says a bot is given an open chat, with the task it is in and the chat's. */
@@ -876,4 +928,4 @@ export type Reader = (
 
 export type FollowResult =
   | { mode: "events"; events: StoredEvent[] }
-  | { mode: "snapshot"; snapshot: Snapshot };
+  | { mode: "snapshot"; snapshot: Snapshot; keepsEarlier?: true };

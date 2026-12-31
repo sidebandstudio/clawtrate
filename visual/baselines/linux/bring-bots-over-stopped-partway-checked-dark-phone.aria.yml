@@ -16,7 +16,7 @@
     - listitem:
       - paragraph: Codex
       - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
-      - button "Set up"
+      - button "Set up Codex": Set up
   - heading "Bring your bots over" [level=3]
   - paragraph: Found 2 in OpenClaw
   - paragraph: Copies them here. Nothing changes where they are now.
@@ -33,7 +33,7 @@
       - text: Otto Already here · nothing new
     - listitem:
       - checkbox "Juniper" [checked]
-      - text: Juniper Already here · 17 new chats · may be incomplete Claude Code
+      - text: Juniper Already here · 17 new chats · not complete yet Claude Code
     - listitem:
       - checkbox "Marlow" [checked]
       - text: Marlow New · 9 chats Claude Code

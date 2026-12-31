@@ -151,6 +151,52 @@ for (const [size, theme] of [
       }
     });
 
+    test("#8112: a ready team fills New team and its roles follow a new lead until edited", async ({
+      page,
+    }) => {
+      if (size.phone) await page.emulateMedia({ reducedMotion: "reduce" });
+      const settings = await open(page, theme, "none");
+      await settings.getByTestId("new-team").click();
+      const sheet = page.getByTestId("bot-team-sheet");
+      const choices = sheet.getByRole("group", { name: "Start with" });
+      await expect(choices.getByRole("button")).toHaveCount(3);
+      await shot(page, "start-with");
+      await choices.getByRole("button", { name: "Research and write" }).click();
+      await expect(choices).toHaveCount(0);
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Research and write");
+      await expect(sheet.getByLabel("Shared goal")).toHaveValue(/draft/);
+      await expect(sheet.getByLabel("Example task")).toHaveValue(/growing herbs/);
+      await expect(sheet.getByRole("checkbox", { checked: true })).toHaveCount(2);
+      await shot(page, "ready");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      const roles = sheet.getByRole("textbox");
+      await expect(roles.first()).toHaveValue(/Write the draft/);
+      await expect(roles.last()).toHaveValue(/Find reliable sources/);
+      await expect
+        .poll(() =>
+          roles.evaluateAll((fields) =>
+            fields.every((field) => field.scrollHeight <= field.clientHeight + 1),
+          ),
+        )
+        .toBe(true);
+      await shot(page, "ready-roles");
+      await sheet.getByTestId("team-lead").click();
+      await page.getByRole("menuitemradio", { checked: false }).click();
+      await expect(roles.first()).toHaveValue(/Find reliable sources/);
+      await expect(roles.last()).toHaveValue(/Write the draft/);
+      await roles.first().fill("Check the dates.");
+      await sheet.getByRole("button", { name: "Back" }).click();
+      await sheet.getByLabel("Team name").clear();
+      await expect(choices).toHaveCount(0);
+      await sheet.getByLabel("Shared goal").clear();
+      await expect(sheet.getByLabel("Example task")).toHaveValue("");
+      await choices.getByRole("button", { name: "Look after my website" }).click();
+      await expect(sheet.getByLabel("Team name")).toHaveValue("Look after my website");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      await expect(roles.first()).toHaveValue("Check the dates.");
+      await expect(roles.last()).toHaveValue(/visitors/);
+    });
+
     test("#4322: New team asks for a name and two bots, then who leads and each one's role, and shows the team", async ({
       page,
     }) => {
@@ -421,12 +467,10 @@ test.describe("bot teams, one size", () => {
 
   test("#4322: the page says which bots the lead can't reach", async ({ page }) => {
     const settings = await open(page, "dark", "apart");
-    await expect(
-      settings.getByText(
-        "Otto doesn't take messages from Pip. Allow them in Otto's settings first.",
-      ),
-    ).toBeVisible();
+    await expect(settings.getByText("Otto doesn't take messages from Pip.")).toBeVisible();
     await picture(page, "settings-bot-teams-apart-dark-1440.png");
+    await settings.getByRole("button", { name: "Message permissions for Otto" }).click();
+    await expect(page.getByTestId("bot-messages").getByRole("button")).toBeFocused();
   });
 
   test("#4322: a lead that asks first is said on the page and where the lead is chosen", async ({

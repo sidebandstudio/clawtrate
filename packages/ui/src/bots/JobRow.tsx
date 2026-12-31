@@ -8,7 +8,7 @@ import {
   gatewayStamp,
   JOB_CHANGED,
   jobDigest,
-  MAX_BOT_JOB_CHARS,
+  jobProblem,
   isJobDocument,
   NEEDS_A_JOB,
   type Bot,
@@ -59,7 +59,7 @@ export function JobRow({
   // The read a save was refused over: the row opens no field on it, and reads the job again.
   const [stale, setStale] = useState<Read | null>(null);
   const at = connection.connectedAt;
-  // Read again when the bot changes its job from a chat, or that is undone (`instructionsRev`); a
+  // Read again when its job changes, by the bot or on any device (`instructionsRev`); a
   // field open stays on the read it opened on.
   const instructionsRev = bot.instructionsRev ?? 0;
   useEffect(() => {
@@ -128,7 +128,7 @@ export function JobRow({
             <InPlaceField
               value={open.job ?? ""}
               label={`What ${bot.name} is for`}
-              maxLength={MAX_BOT_JOB_CHARS}
+              tooLong={jobProblem}
               emptyWords={NEEDS_A_JOB}
               placeholder={JOB_EXAMPLE}
               multiline
@@ -161,7 +161,11 @@ export function JobRow({
                 noteJobSaved(scope, bot.id, job);
                 announce("Saved");
               }}
-              onDone={() => setEditing(null)}
+              onDone={(_, from) => {
+                // The earlier field's Save updated its own row. Read what landed for this one.
+                if (from === "reopened") setStale(shown);
+                setEditing(null);
+              }}
             />
           ) : canEdit ? (
             <button

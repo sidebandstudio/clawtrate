@@ -20,6 +20,7 @@ import type {
   RequestEvent,
   RequestOption,
   SessionEvent,
+  SteerInput,
   TurnFailure,
   ToolServer,
   TryingAgainEvent,
@@ -107,6 +108,8 @@ export type ScriptStep =
       readonly unheld?: readonly string[];
       readonly unheldTools?: readonly string[];
     }
+  /** Compacts its conversation, as a program does as its context fills up. */
+  | { readonly type: "compacted" }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
   /**
@@ -230,8 +233,8 @@ interface Turn {
   calling: AbortController | null;
   /** The last engine tool call's result text, or its failure's: what a `found` say says. */
   found: string;
-  /** The words of each steer no `heed` step has taken yet, in order. */
-  steers: string[];
+  /** Each steer no `heed` step has taken yet, in order. */
+  steers: Pick<SteerInput, "text" | "taken">[];
   /** Resumes a `heed` step waiting for a steer. */
   heeding: (() => void) | null;
   /** It said its model is asked again, and no step of its own came since. */
@@ -321,13 +324,13 @@ class ScriptedSession implements AgentSession {
     void this.#run(turn, script);
   }
 
-  async steerTurn(input: { readonly text: string }): Promise<void> {
+  async steerTurn(input: Pick<SteerInput, "text" | "taken">): Promise<void> {
     if (!this.#steered) throw new Error("the scripted agent cannot steer");
     const turn = this.#turn;
     if (!turn) throw new Error("no turn is running");
     this.#beforeActing?.();
     this.#steered.push(input.text);
-    turn.steers.push(input.text);
+    turn.steers.push(input);
     turn.heeding?.();
   }
 
@@ -443,6 +446,8 @@ class ScriptedSession implements AgentSession {
         this.#emit({ type: "commands", commands: step.commands });
       } else if (step.type === "tools") {
         this.#emit(step);
+      } else if (step.type === "compacted") {
+        this.#emit({ ...this.#state, compacted: true });
       } else if (step.type === "notice") {
         this.#emit({ type: "notice", notice: step.notice });
       } else if (step.type === "tool") {
@@ -455,7 +460,8 @@ class ScriptedSession implements AgentSession {
           turn.heeding = null;
           if (this.#turn !== turn) return;
         }
-        const words = turn.steers.shift()!;
+        const { text: words, taken } = turn.steers.shift()!;
+        taken?.();
         const id = step.id === undefined ? {} : { id: step.id };
         this.#say(turn, { type: "say", pieces: [`${step.saying}${words}`], ...id });
       } else {

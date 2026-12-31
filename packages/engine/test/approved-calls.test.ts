@@ -552,7 +552,7 @@ describe("#4168: a bot that asks waits for the person's yes before a call", () =
   });
 });
 
-it("#4325: files go with no message to a bot that works on another computer, and nobody is asked", async () => {
+it("#4325: a computer that has not said it takes bot files gets none, and nobody is asked", async () => {
   for (const permissions of ["ask", "full"] as const) {
     const e = await engine(permissions);
     writeFileSync(join(e.root, "ada", "tides.csv"), "6:12,low");

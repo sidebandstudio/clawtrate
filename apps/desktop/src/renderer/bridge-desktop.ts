@@ -11,8 +11,8 @@ import {
   thermalStateOf,
 } from "@clawtrate/core";
 import { isNotAvailable } from "../../../../packages/ui/src/not-available.ts";
-import { plainRefusal, refusalWords } from "../../../../packages/ui/src/refusal-words.ts";
-import type { DesktopHostApi } from "../preload/index.ts";
+import { plainRefusal } from "../../../../packages/ui/src/refusal-words.ts";
+import type { DesktopHostApi } from "../preload/host-api.ts";
 
 declare global {
   interface Window {
@@ -27,6 +27,21 @@ function answered(value: unknown): unknown {
   const { error, taskId, linkState, unanswered, taskMade, kind, files, weekLimit } = refused;
   throw bridgeError(error, taskId, linkState, unanswered, taskMade, kind, files, weekLimit);
 }
+
+/** What Electron puts before the words of an error the main process throws, and the error's own name. */
+const OVER_IPC = /^Error invoking remote method '[^']*': (?:(\w+)(?: \[\w+\])?(?:: |$))?/;
+
+/** Asks the main process; a refusal is thrown again in its own words and under its own name (#7251). */
+const plainly =
+  <Asked extends unknown[], Told>(ask: (...asked: Asked) => Promise<Told>) =>
+  (...asked: Asked): Promise<Told> =>
+    ask(...asked).catch((error: unknown) => {
+      const before = error instanceof Error ? OVER_IPC.exec(error.message) : null;
+      if (before === null) throw error;
+      const told = new Error((error as Error).message.slice(before[0].length));
+      if (before[1] !== undefined) told.name = before[1];
+      throw told;
+    });
 
 /** How long a refused open or close waits for the window to hear of a new connection. */
 const CATCH_UP_MS = 5_000;
@@ -186,9 +201,23 @@ function taskPrefetch(
 
 /** Bridge over Electron IPC, through the API the preload script exposes. */
 export async function createDesktopBridge(
-  api: DesktopHostApi,
+  host: DesktopHostApi,
   page?: EventTarget,
 ): Promise<ClawtrateBridge> {
+  const api: DesktopHostApi = {
+    ...host,
+    send: plainly(host.send),
+    attach: plainly(host.attach),
+    save: plainly(host.save),
+    saveAppExport: plainly(host.saveAppExport),
+    saveHanded: plainly(host.saveHanded),
+    saveWorkFile: plainly(host.saveWorkFile),
+    saveHandedFiles: plainly(host.saveHandedFiles),
+    openPicture: plainly(host.openPicture),
+    pasteSetupLink: plainly(host.pasteSetupLink),
+    chooseFolder: plainly(host.chooseFolder),
+    gatewayWelcomeSeen: plainly(host.gatewayWelcomeSeen),
+  };
   let state: ClawtrateState | null = null;
   const holds = taskHolds(api, () => state!);
   const tasks = taskPrefetch(api, () => state!, holds);
@@ -242,22 +271,24 @@ export async function createDesktopBridge(
       await ask(command);
     },
     invoke: (command) => ask(command) as Promise<BridgeResultFor<typeof command>>,
-    // Said beside the file as it is: Electron puts words of its own before the host's.
-    attach: (file) =>
-      api.attach(file).catch((error: unknown) => {
-        throw new Error(refusalWords(error instanceof Error ? error.message : String(error)));
-      }),
+    attach: (file) => api.attach(file),
     save: (file) => api.save(file),
     saveAppExport: (file) => api.saveAppExport(file),
     saveHanded: (file) => api.saveHanded(file),
     saveWorkFile: (file) => api.saveWorkFile(file),
     saveHandedFiles: (files) => api.saveHandedFiles(files),
     openPicture: (file) => api.openPicture(file),
+    showPicture: (id) => api.showPicture(id),
     pasteSetupLink: () => api.pasteSetupLink(),
+    ...(api.localWork && { localWork: plainly(api.localWork) }),
+    ...(api.joinWork && { joinWork: plainly(api.joinWork) }),
     chooseFolder: () => api.chooseFolder(),
     gatewayWelcomeSeen: () => api.gatewayWelcomeSeen(),
     onChatLink: (listener) => api.onChatLink(listener),
     notifications: api.notifications,
+    ...(api.openTailscaleCertificates && {
+      openTailscaleCertificates: api.openTailscaleCertificates,
+    }),
     ...(api.speech ? { speech: api.speech } : {}),
     ...(api.call ? { callSpeech: api.call.speech, voice: api.call.voice } : {}),
     ...(api.haptic ? { haptic: api.haptic } : {}),
