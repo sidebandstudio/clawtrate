@@ -25,7 +25,7 @@ import { forConversation } from "../context.ts";
 import { CantAskEveryTimeError, ProgramNeedsError, RulesNotTakenError } from "../find.ts";
 import { STOP_KILL_MS } from "../name.ts";
 import { OpenWork } from "../settle.ts";
-import { programEndedWords, type ProgramExit } from "../transport.ts";
+import { ProgramEndedError, programEndedWords, type ProgramExit } from "../transport.ts";
 import { UntriedVersionError } from "../tried.ts";
 import {
   allowedAbove,
@@ -298,6 +298,15 @@ export class CodexSession implements AgentSession {
       this.#emit({ type: "session", status: "ready", agentSessionId: threadId, ...said, ...ran });
     } catch (error) {
       await this.close();
+      // A pending request ends unanswered. One made after the exit fails before it goes out.
+      if (
+        !this.#notHeld &&
+        this.#endedItself &&
+        (error instanceof UnansweredError ||
+          error instanceof ProgramEndedError ||
+          error === this.#over)
+      )
+        throw new ProgramEndedError(this.#error(error).message);
       const kept =
         error instanceof AskPlanError ||
         error instanceof CantAskEveryTimeError ||

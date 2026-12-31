@@ -4,12 +4,19 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
-import { atStart, mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
+import {
+  atStart,
+  mayGoAgain,
+  PROGRAM_ENDED_WAIT_MS,
+  startsLater,
+  waitedToStart,
+} from "./recovery.ts";
 import { runsFast } from "./runs-fast.ts";
 import { isAbsolute, join, sep } from "node:path";
 import {
   asksHeld,
   cleanText,
+  ProgramEndedError,
   ProgramNotFoundError,
   notHeldLine,
   notAsked,
@@ -4656,6 +4663,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         endsLater !== undefined || record.view((state) => startsLater(state, turn, now));
       if (!cut && notStarted && waits)
         return waitsAgain(turn, failureText(failure.message) ?? "", now + PROGRAM_ENDED_WAIT_MS);
+      // Its program ended as it opened, or its time to start is over: the next one waiting has its
+      // own. A refusal with a mark of its own says more than that no program started.
+      const isPlain = Object.keys(failure).every((key) => key === "kind" || key === "message");
+      if (
+        !cut &&
+        notStarted &&
+        isPlain &&
+        (error instanceof ProgramEndedError || record.view((state) => waitedToStart(state, turn)))
+      )
+        return finish(turn, "failed", { ...failure, kind: "process_ended" });
       if (!cut && !(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).

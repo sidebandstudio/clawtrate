@@ -31,7 +31,7 @@ import { forConversation, turnText } from "../context.ts";
 import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { guardMarks, mark } from "../marks.ts";
 import { OpenWork } from "../settle.ts";
-import { programEndedWords, type ProgramExit } from "../transport.ts";
+import { ProgramEndedError, programEndedWords, type ProgramExit } from "../transport.ts";
 import { majorOf, refuseUntried, UntriedVersionError } from "../tried.ts";
 import { elicitationAsk, OpenAsks, permissionAsk, type AcpAsk } from "./asks.ts";
 import { readSettings, settingRequest, type SessionSettings, type SettingName } from "./config.ts";
@@ -334,7 +334,7 @@ export class AcpSession implements AgentSession {
       const { gone } = await this.#startConversation();
       this.#resumed = Boolean(this.#input.resumeSessionId) && !gone;
       await this.#lateModel();
-      if (this.#isClosed()) throw new Error("the session was closed");
+      if (this.#isClosed()) throw new ProgramEndedError("the session was closed");
       const model = this.#settings.model?.current;
       this.#emit({
         type: "session",
@@ -345,7 +345,8 @@ export class AcpSession implements AgentSession {
       });
     } catch (error) {
       await this.close();
-      throw this.#error(error);
+      const safe = this.#error(error);
+      throw error instanceof ProgramEndedError ? new ProgramEndedError(safe.message) : safe;
     }
   }
 
