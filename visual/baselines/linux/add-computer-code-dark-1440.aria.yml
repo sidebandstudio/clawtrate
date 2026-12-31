@@ -39,7 +39,7 @@
   - textbox "Setup code"
   - button "Paste"
   - status
-  - text: Where to get the code On the other computer, open Clawtrate and go to Settings › Computers › This Mac or This PC › Connect a phone or computer. Press Make a code, then Copy code. No Clawtrate there yet? Get it at clawtrate.dev.
+  - text: Where to get the code In Clawtrate on the other computer, use Connect a phone or computer to make and copy a code. No Clawtrate there yet? Get it at clawtrate.dev.
   - group:
     - text: Other ways
     - button "Over SSH For a server, or a computer you already use with ssh."
