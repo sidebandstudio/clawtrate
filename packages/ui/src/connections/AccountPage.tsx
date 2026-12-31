@@ -306,7 +306,7 @@ export const ModelLine = ({ bot }: { bot: Bot }) =>
 
 const PAUSED_LINE = "cx-paused-line";
 
-/** Why nothing the bot has on these accounts works now: once on a page, over its switches, which name it. */
+/** Why nothing the bot has on these accounts works now: once on a page, over the switches that name it. */
 export const PausedLine = ({
   bot,
   accounts,
