@@ -150,9 +150,13 @@ it("#4998: the installer's check for a running app is electron-builder's own wit
   const copied = macro(template, "_CHECK_APP_RUNNING")!
     .replaceAll("!insertmacro FIND_PROCESS ", "!insertmacro CLAWTRATE_FIND_PROCESS ")
     .replaceAll("!insertmacro KILL_PROCESS ", "!insertmacro CLAWTRATE_KILL_PROCESS ");
-  expect(macro(include(), "customCheckAppRunning")).toBe(
-    "  !insertmacro IS_POWERSHELL_AVAILABLE\n" + copied,
-  );
+  // The uninstaller's look at its folder comes first (#8783, two-installs.test.ts).
+  expect(
+    macro(include(), "customCheckAppRunning")!.replace(
+      /^ {2}!ifdef BUILD_UNINSTALLER\n[\s\S]*?^ {2}!endif\n/m,
+      "",
+    ),
+  ).toBe("  !insertmacro IS_POWERSHELL_AVAILABLE\n" + copied);
   // Without PowerShell, or once its search fails, the template's own steps run.
   expect(macro(include(), "CLAWTRATE_FIND_PROCESS")).toMatch(
     /\$\{if\} \$\{_RETURN\} == 3\s+StrCpy \$\{_RETURN\} 1\s+\$\{elseif\} \$\{_RETURN\} != 0\s+StrCpy \$IsPowerShellAvailable 1\s+\$\{endIf\}\s+\$\{endIf\}\s+\$\{if\} \$IsPowerShellAvailable != 0\s+!insertmacro FIND_PROCESS "\$\{_FILE\}" \$\{_RETURN\}/,
