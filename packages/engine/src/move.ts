@@ -33,6 +33,7 @@ import {
   writeBotFile,
   type DiskNames,
 } from "./bots/index.ts";
+import { notOwnFolder } from "./bots/own-folder.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { RECEIVED_FOLDER } from "./bots/received.ts";
 import {
@@ -1327,7 +1328,8 @@ export function moveLander(options: {
     const held = () => {
       const botId = record.view((state) => state.botOfSource(source));
       const row = botId === undefined ? undefined : record.view((state) => state.bot(botId));
-      if (row?.status !== "ready") throw new MoveRefused(MOVE_NOT_TAKEN);
+      if (row?.status !== "ready" || notOwnFolder(record, botsRoot, row.id) !== undefined)
+        throw new MoveRefused(MOVE_NOT_TAKEN);
       return row;
     };
     /** Arrived and works on that machine: a try whose answer never reached it is told so again. */

@@ -21,6 +21,7 @@ import {
 } from "./items.ts";
 import type { KeptItem, NotesRemoval, RememberCall } from "./rows.ts";
 import { BOT_FOLDER } from "../bots/bot.ts";
+import { notOwnFolder } from "../bots/own-folder.ts";
 import {
   folderIdentity,
   MEMORY_ARCHIVE_FILE,
@@ -2827,6 +2828,9 @@ export function watchMemory(
   const dropNotes = (botId: string, taskId: string, notes: MemoryFile, step?: NotesRemoval) => {
     const key = keyOf(botId, notes);
     try {
+      // Kept for a later start, when the bot's own folder may be back.
+      const elsewhere = notOwnFolder(record, place.botsRoot, botId);
+      if (elsewhere !== undefined) throw new BotError("not-found", asMessage(elsewhere));
       const pending = dropNotesFile(place, botId, taskId, notes, step);
       if (pending !== undefined) {
         rows.keepForRemoval(key, botId, pending);

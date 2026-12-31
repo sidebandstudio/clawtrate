@@ -139,6 +139,7 @@ import {
 } from "../memory/index.ts";
 import { broughtAt } from "../import/record.ts";
 import { heldBot, pictureInput, sameCopySource, sentence, type BotWork } from "./record.ts";
+import { notOwnFolder } from "./own-folder.ts";
 import { carriesLinksOut, folderSeen, isSkillName, skillLinkCheck } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
 import { OWNER_DOES } from "../devices/roles.ts";
@@ -1848,12 +1849,19 @@ export function botCallers(options: {
     if (kind === "bot.file.write") return name;
     return kind.startsWith("bot.reference.") ? `references/${name}` : undefined;
   };
-  // With a team, what each of them changed is kept with who sent it.
+  // Each only in the bot's own folder, and with a team, what it changed is kept with who sent it.
   return Object.fromEntries(
     Object.entries(callers).map(([kind, answer]) => [
       kind,
       (payload: Payload, ...rest: [signal?: AbortSignal, caller?: Caller]) => {
         const { botId } = payload;
+        // Nothing waits from this look to the write.
+        const refused =
+          typeof botId === "string" ? notOwnFolder(record, botsRoot, botId) : undefined;
+        if (refused !== undefined) {
+          folderChanged(record, String(botId), "missing");
+          return { refused };
+        }
         const ready = typeof botId === "string" && isReady(record, botId);
         const before = lookOutside(record, botsRoot, ready ? botId : undefined);
         const about = before && skillOf(kind, payload);

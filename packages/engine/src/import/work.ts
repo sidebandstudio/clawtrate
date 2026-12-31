@@ -35,6 +35,7 @@ import {
   writeBotFile,
   type OwnFolder,
 } from "../bots/index.ts";
+import { notOwnFolder } from "../bots/own-folder.ts";
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
@@ -552,6 +553,7 @@ export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: 
     }),
   );
   for (const { botId, hash } of imports) {
+    if (notOwnFolder(record, botsRoot, botId) !== undefined) continue;
     let copied: string;
     try {
       const here = readBotFileBytes(botsRoot, botId, name);

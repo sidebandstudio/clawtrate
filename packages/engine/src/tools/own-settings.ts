@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { BotError } from "../bots/files.ts";
 import { readBotFile, writeBotFile } from "../bots/index.ts";
+import { notOwnFolder } from "../bots/own-folder.ts";
 import {
   cleanJob,
   isJobDocument,
@@ -40,7 +41,10 @@ function ready(context: ToolContext): void {
   if (bot?.status !== "ready" || !isOffered(bot.agent)) refuse(NOT_READY);
 }
 
+/** The file as it is read for a change of it, in the bot's own folder alone. */
 function readFile(context: ToolContext, name: string) {
+  const missing = notOwnFolder(context.record, context.botsRoot, context.botId);
+  if (missing !== undefined) refuse(missing);
   try {
     return readBotFile(context.botsRoot, context.botId, name);
   } catch {
