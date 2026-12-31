@@ -525,8 +525,8 @@ const teamRows = createKept<ShownRow, ShownRow>();
  * With a team, as the desktop's chat: someone else's name over the first of their messages in a
  * row, in history and the outbox alike (`writtenBy`), where a message of a person nobody knows is
  * someone else's, never one's own; the account over each from Slack or Discord, with a team or
- * without; and no Try again or Send again to a bot that takes no message of this person's (`takesChats`). A stamp
- * between keeps a row of messages; anything else ends it.
+ * without; and no Try again or Send again to a bot that takes no message of this person's
+ * (`takesChats`). A stamp between keeps a row of messages; anything else ends it.
  */
 export function withTeam(rows: readonly ShownRow[], bot: Pick<Bot, "cantChat">): ShownRow[] {
   const takes = takesChats(bot);

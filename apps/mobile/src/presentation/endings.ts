@@ -453,9 +453,9 @@ const NO_BOTS: readonly Pick<Bot, "id" | "name">[] = [];
 /**
  * How a run ended, in its rows: the stop's note or the failed turn's card, the run line, then the
  * receipt of each memory it replaced.
- * None while it goes on. `writes`: Try again, or Send again, is offered, where the connection writes to the
- * gateway the chat was opened on. `bots` name the other bots' runs a stop stopped. `on`: the
- * chat is on the engine, on this machine, and `machines` the others its bots work on
+ * None while it goes on. `writes`: Try again, or Send again, is offered, where the connection
+ * writes to the gateway the chat was opened on. `bots` name the other bots' runs a stop stopped.
+ * `on`: the chat is on the engine, on this machine, and `machines` the others its bots work on
  * (`turnErrorPlan`).
  */
 export function endingRows(

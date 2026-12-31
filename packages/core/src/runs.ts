@@ -4255,7 +4255,7 @@ function gatewayAuthored(message: RawRecord): boolean {
 export const UNCONFIRMED_ERROR =
   "The gateway accepted this message, but its history does not show it. It may not have been delivered.";
 
-/** Of a message stopped before the bot had it, where the person can't send it again. */
+/** Of a message stopped before the bot had it: alone where the person can't send it again. */
 export const NEVER_REACHED = "Stopped before it reached the bot.";
 /** After `NEVER_REACHED`, where they can. */
 export const SEND_IT_AGAIN = "Send it again if you still want it.";
