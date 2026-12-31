@@ -119,7 +119,8 @@ async function proxyThat(
     client.on("end", () => client.destroy());
     client.resume();
     if (answer === "silent") return;
-    if (answer !== "tunnel" && answer !== "tunnel, then silent") return client.end(answer);
+    // It leaves a connection it refused open, so that only the app can close it.
+    if (answer !== "tunnel" && answer !== "tunnel, then silent") return client.write(answer);
     client.write("HTTP/1.1 200 Connection established\r\n\r\n");
     if (answer !== "tunnel") return;
     const far = connect(portOf(servers[to]), "127.0.0.1");
@@ -213,6 +214,9 @@ const engineWith = (
     ...more,
   });
 const by = (way: string) => vi.fn(async (_url: URL) => way);
+/** What `work` comes to, or that it goes on well past the limit a test set. */
+const soon = <T>(work: Promise<T>) =>
+  Promise.race([work, new Promise<"still going">((r) => setTimeout(r, 3000, "still going"))]);
 const failed = (cause: string, stage = "check"): UpdateState =>
   ({ kind: "failed", stage, cause }) as UpdateState;
 
@@ -291,7 +295,8 @@ describe("updates through the system's proxy", () => {
     ["says yes and shows a page", "HTTP/1.1 200 OK\r\n\r\n<html>", "proxy-refused"],
   ])("#8656: a proxy that %s ends the check, asked once", async (_what, answer, cause) => {
     const [proxy, other] = [await proxyThat(answer), await proxyThat("tunnel")];
-    expect(await engineWith(by(`${proxy.way};${other.way};DIRECT`)).check()).toEqual(failed(cause));
+    const engine = engineWith(by(`${proxy.way};${other.way};DIRECT`));
+    expect(await soon(engine.check())).toEqual(failed(cause));
     expect(proxy.asked).toHaveLength(1);
     expect(proxy.asked[0]!.headers).not.toHaveProperty("proxy-authorization");
     expect([other.asked, asked]).toEqual([[], []]);
@@ -312,7 +317,7 @@ describe("updates through the system's proxy", () => {
       setTimeout(() => late.abort(), 100);
       return late.signal;
     });
-    expect((await engineWith(by(ways)).check()).kind).toBe("available");
+    expect(await soon(engineWith(by(ways)).check())).toMatchObject({ kind: "available" });
     // The last one has the whole of the request's own time.
     expect(limit.mock.calls).toEqual([[NEXT_PROXY_MS], [NEXT_PROXY_MS]]);
     expect(NEXT_PROXY_MS).toBe(4000);
@@ -328,14 +333,14 @@ describe("updates through the system's proxy", () => {
     async (_when, answer, cause) => {
       const proxy = await proxyThat(answer);
       const engine = engineWith(by(proxy.way), { limits: { feedTimeoutMs: 200 } });
-      expect(await engine.check()).toEqual(failed(cause));
+      expect(await soon(engine.check())).toEqual(failed(cause));
       await vi.waitFor(() => expect(proxy.open()).toBe(0));
     },
   );
 
   it("#8656: the time limit ends a check when the system never says which proxy", async () => {
     const engine = engineWith(() => new Promise(() => {}), { limits: { feedTimeoutMs: 100 } });
-    expect(await engine.check()).toEqual(failed("timed-out"));
+    expect(await soon(engine.check())).toEqual(failed("timed-out"));
   });
 
   it("#8656: a download whose bytes stop, and one that is cancelled, let go of the proxy", async () => {
