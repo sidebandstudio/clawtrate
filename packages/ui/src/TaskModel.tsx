@@ -263,7 +263,7 @@ export function TaskModel({
     // On the engine nothing waits: the change lands at once and the running turn keeps its model.
     const waits = held && !engine;
     settle({ kind: "saving", held: waits, patch, order });
-    if (waits && inView()) announce(`Held until ${bot.name}'s turn ends`);
+    if (waits) announce(`Held until ${bot.name}'s turn ends`);
     try {
       const receipt = await bridge.invoke({
         type: "setTaskModel",

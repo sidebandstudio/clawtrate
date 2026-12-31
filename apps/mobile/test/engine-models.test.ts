@@ -283,6 +283,9 @@ it.each([
     await act(async () => answer.reject(error));
     const kept = changesHere(modelChanges(runtime).get(), own as TaskModelTarget, stamp);
     expect(kept.map((change) => change.text)).toEqual([said]);
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalledWith(said, {
+      queue: true,
+    });
     // In the engine's time, just after the last it said of the task.
     expect(kept[0]!.at).toBe(own.updatedAt! + 1);
   },
@@ -354,6 +357,16 @@ it.each(["before", "after"])(
     expect(words()).not.toContain("Not this one.");
   },
 );
+
+it("#1383: a change still on its way when the connection is replaced holds none of the new one's choices", async () => {
+  const { send, now } = await modelPage(own);
+  send.mockImplementationOnce(() => new Promise(() => {}));
+  await act(async () => byId("task-model-choice")[2]!.props.onPress({ nativeEvent: {} }));
+  const held = () => byId("task-model-choice").map((row) => modifierOf(row.props, "disabled"));
+  expect(held()).toEqual([true, true, true]);
+  await now("connected", 13);
+  expect(held()).toEqual([false, false, false]);
+});
 
 const press = (id: string, at: number) => byId(id)[at]!.props.onPress({ nativeEvent: {} });
 it.each<[string, () => void, Partial<Task>, boolean]>([
