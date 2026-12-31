@@ -367,7 +367,7 @@ function valueOf(name: string): string | null | undefined {
 function remove(name: string, retrying = false): void {
   if (!retrying) {
     holdUpload(name);
-    stale.set(name, valueOf(name));
+    if (!isStale(name)) stale.set(name, valueOf(name));
   }
   whole.delete(name);
   try {
