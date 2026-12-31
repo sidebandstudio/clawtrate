@@ -11280,6 +11280,134 @@ describe("the iOS app", () => {
     },
   );
 
+  // Pictures only, on a throwaway branch: what the Model page says of a change that failed as the
+  // connection went. The engine itself refuses it: the press goes again on the next connection, and
+  // the chat was changed elsewhere meanwhile.
+  it(
+    "on the engine: #1383 pictures: on iPhone, the Model page keeps why a change failed while the chat waits to reconnect, and once it is back",
+    { tags: ["engine"] },
+    async () => {
+      const { engine, link, launchThrough } = await cuttableEngine();
+      const { url, credential } = engine;
+      const name = "Wilhelmina of the Long North Garden Beds";
+      const nursery = "Garden Nursery Extended Context Preview for Long Plans";
+      const elsewhere = "This was changed elsewhere. Choose again if you still want yours.";
+      onTestFinished(() => engineRemoveBots(url, credential, [name]));
+      onTestFinished(() => link.release());
+      const bot = (await engineBots(url, credential, [name]))[0]!;
+      const title = "Sort the seed packets for every bed along the north wall";
+      const kept = (key: string) => engineTaskSettings(url, credential, bot, key);
+      const part = (element: Selector, direction: "UP" | "DOWN"): Step => ({
+        scrollUntilVisible: {
+          element,
+          direction,
+          visibilityPercentage: 50,
+          timeout: LARGEST_TEXT_SCROLL_MS,
+        },
+      });
+      const toPicker = (key: string): Step[] => [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${bot}` }),
+        ...openBotTasks(bot),
+        waitFor({ id: `task-${lit(key)}` }, 60_000),
+        tap({ id: `task-${lit(key)}` }),
+        waitFor(lit(ENGINE_REPLY), 120_000),
+        ...chatAction("Task details"),
+        waitFor({ id: "task-info" }, 20_000),
+        part({ id: "task-model-row" }, "DOWN"),
+        tap({ id: "task-model-row" }),
+        waitFor({ id: "task-model-page" }, 20_000),
+      ];
+      /** The press that waits here is lost with its connection, and `change` comes first. */
+      const refused = async (key: string, change: Record<string, unknown>) => {
+        await until("the change held", async () => link.holding, 60_000);
+        await link.cut();
+        link.release();
+        await engineCommand(url, credential, "task.model.set", { taskId: key, ...change });
+        await link.restore();
+      };
+      try {
+        for (const size of ["large", "accessibility-extra-extra-extra-large"] as const) {
+          const tag = size === "large" ? "default" : "ax5";
+          textSize(size);
+          const key = await engineTask(url, credential, bot, "Sort the seed packets", title);
+          launchThrough();
+          const choice = { id: "task-model-choice", text: lit(nursery) };
+          await steps(`model-kept-open-${tag}`, [...toPicker(key), part(choice, "DOWN"), still]);
+          await shoot(`model-kept-1-choices-${tag}`);
+          link.holdFrom("task.model.set");
+          await steps(`model-kept-press-${tag}`, [tap(choice)]);
+          await refused(key, { model: "garden-small" });
+          await steps(`model-kept-back-${tag}`, [
+            waitFor(lit(elsewhere), 120_000),
+            waitGone({ id: "status-strip" }, 120_000),
+            still,
+            see("Try again"),
+          ]);
+          await shoot(`model-kept-2-back-${tag}`);
+          await link.cut();
+          await steps(`model-kept-waiting-${tag}`, [
+            waitFor("Waiting for the chat to reconnect.", 60_000),
+            waitFor(lit(`Couldn't change the model: ${elsewhere}`), 60_000),
+            notSee("Try again"),
+            still,
+          ]);
+          await shoot(`model-kept-3-waiting-${tag}`);
+          await link.restore();
+          await steps(`model-kept-again-${tag}`, [
+            waitFor("Try again", 120_000),
+            waitFor(lit(elsewhere), 60_000),
+            waitGone({ id: "status-strip" }, 120_000),
+            still,
+          ]);
+          await steps(`model-kept-retry-${tag}`, [
+            tap("Try again"),
+            waitFor({ id: "task-model-row" }, 60_000),
+          ]);
+          await until(
+            "the engine keeps the model of Try again",
+            async () => (await kept(key)).model === "codex/garden-nursery",
+          );
+        }
+        textSize("large");
+        const key = await engineTask(url, credential, bot, "Label the pots", null);
+        const toggle = { id: "task-fast-mode" };
+        launchThrough();
+        await steps("model-kept-fast-open", [
+          ...toPicker(key),
+          scrollTo(toggle, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+        ]);
+        link.holdFrom("task.model.set");
+        await steps(
+          "model-kept-fast-press",
+          tapUntilShown(
+            await switchPoint(toggle.id),
+            { ...toggle, checked: true },
+            "Turn on fast mode",
+          ),
+        );
+        await refused(key, { fast: false });
+        const line = { text: lit(`Couldn't change fast mode: ${elsewhere}`) };
+        await steps("model-kept-fast-back", [
+          waitFor({ id: "task-model-choice", text: "Garden Small" }, 120_000),
+          scrollTo(line, "DOWN", SETTINGS_SCROLL_MS),
+          still,
+        ]);
+        await shoot("model-kept-4-fast-back-default");
+        await link.cut();
+        await steps("model-kept-fast-waiting", [
+          waitFor("Waiting for the chat to reconnect.", 60_000),
+          waitFor(line, 60_000),
+          still,
+        ]);
+        await shoot("model-kept-5-fast-waiting-default");
+      } finally {
+        await reset(() => textSize("large"));
+      }
+    },
+  );
+
   it(
     "on the engine: F-045: on iPhone, a task's fast mode and model change in Task details, the engine keeps each on the task alone, and the chat shows one line for each",
     { tags: ["engine"] },
