@@ -670,6 +670,12 @@ export function Settings({
     onClose,
     announce,
     initialMachine,
+    initialComputer:
+      initialRow === "machine-page" || initialRow === "connect-device"
+        ? { current: true }
+        : initialRow?.startsWith("saved-computer-")
+          ? { id: initialRow.slice("saved-computer-".length) }
+          : null,
     initialOwnMark: initialRow === OWN_MARK_ROW || initialRow === OWN_MARK_FROM_CONNECTIONS,
     initialDevices: initialRow === MARKED_DEVICES,
     // Its switch, once this device is marked; until then the button that led there.

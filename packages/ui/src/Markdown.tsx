@@ -27,7 +27,7 @@ import {
   plainOfSelection,
 } from "./rich-copy.ts";
 import { MERMAID_WORDS } from "./work/mermaid/words.ts";
-import { parseSettingAddress } from "@clawtrate/engine/wire";
+import { parsePlaceAddress, parseSettingAddress } from "@clawtrate/engine/wire";
 import { SettingLinkButton } from "./bots/SettingLink.tsx";
 import { ThreadLinkChip } from "./ThreadLink.tsx";
 import { WebLink, WithoutLinkSites } from "./LinkSites.tsx";
@@ -209,7 +209,7 @@ const componentsFor = (reply: boolean): Components => ({
     const { dataFootnoteRef, dataFootnoteBackref } = (node as Node | undefined)?.properties ?? {};
     if (dataFootnoteRef !== undefined || dataFootnoteBackref !== undefined)
       return <span data-generated="">{children}</span>;
-    const setting = href ? parseSettingAddress(href) : null;
+    const setting = href ? (parseSettingAddress(href) ?? parsePlaceAddress(href)) : null;
     if (setting) return reply ? <SettingLinkButton link={setting} /> : <>{children}</>;
     const link = href ? parseThreadLink(href) : null;
     const label = node ? textOf(node as Node) : "";
@@ -434,7 +434,8 @@ function useCleanCopy() {
 
 /** Only the custom anchor sees a local path. It never becomes an href or an image source. */
 const keepLinks = (url: string, key: string) =>
-  key === "href" && (parseThreadLink(url) || parseSettingAddress(url) || isFileLink(url))
+  key === "href" &&
+  (parseThreadLink(url) || parseSettingAddress(url) || parsePlaceAddress(url) || isFileLink(url))
     ? url
     : defaultUrlTransform(url);
 

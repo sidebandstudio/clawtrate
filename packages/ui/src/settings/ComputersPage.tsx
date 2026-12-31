@@ -175,6 +175,7 @@ export function AddComputer({ added, onAdd }: { added: boolean; onAdd: () => voi
     <button
       type="button"
       className="button mh-add"
+      data-testid="add-computer-button"
       data-variant="primary"
       autoFocus={added}
       onClick={onAdd}

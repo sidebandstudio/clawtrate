@@ -1482,6 +1482,8 @@ export type TranscriptItem = {
    */
   settingChange?: {
     changeId: string;
+    /** The program on an install line. Its result can arrive after the bot stopped. */
+    installAgent?: string;
     setting?: string;
     undone: boolean;
     replaced: boolean;

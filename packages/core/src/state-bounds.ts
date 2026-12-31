@@ -1591,6 +1591,7 @@ const item = flagged<TranscriptItem>()({
   settingChange: object<NonNullable<TranscriptItem["settingChange"]>>()({
     changeId: ID,
     setting: ENUM,
+    installAgent: ENUM,
     undone: FLAG,
     replaced: FLAG,
     yours: FLAG,
