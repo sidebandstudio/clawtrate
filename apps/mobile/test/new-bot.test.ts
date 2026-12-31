@@ -9,6 +9,7 @@ import {
   initialAccountsState,
   initialState,
   BOT_PROPOSAL_ANSWERED,
+  JOB_TOO_LONG,
   NEEDS_A_JOB,
   setupMessage,
   type AvatarChoice,
@@ -21,6 +22,7 @@ import {
   type EngineAgent,
 } from "@clawtrate/core";
 import { defaultModelName, OutcomeUnknownError } from "@clawtrate/engine-client";
+import * as Clipboard from "expo-clipboard";
 import { AccessibilityInfo } from "react-native";
 import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -50,6 +52,7 @@ import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
 import { Creature } from "../src/components/Creature.tsx";
+import { keepSheetMotion } from "../src/components/motion.ts";
 import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -58,7 +61,7 @@ const chooser = vi.hoisted(() => vi.fn());
 const dimensions = vi.hoisted(() => ({ scale: 3, fontScale: 1 }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock("react-native", () => ({
-  AppState: { currentState: "active" },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   Linking: { openURL: vi.fn(async () => {}) },
   ActionSheetIOS: { showActionSheetWithOptions: chooser, dismissActionSheet: vi.fn() },
   StyleSheet: { hairlineWidth: 1 },
@@ -204,11 +207,14 @@ async function sheet(
     nodes?: (node: ReactElement) => object | null;
     connection?: Partial<ClawtrateState["connection"]>;
     engineAgents?: ClawtrateState["engineAgents"];
+    bots?: Bot[];
+    accountsStatus?: ClawtrateState["accounts"]["status"];
   },
 ) {
   let state: ClawtrateState = {
     ...initialState,
     ...(options?.engineAgents && { engineAgents: options.engineAgents }),
+    ...(options?.bots && { bots: options.bots }),
     connection: {
       ...initialState.connection,
       ...stamp,
@@ -223,7 +229,7 @@ async function sheet(
     accounts: {
       ...initialAccountsState,
       readOn: stamp,
-      status: "ready",
+      status: options?.accountsStatus ?? "ready",
       modelsStatus: "ready",
       accounts: options?.accounts ?? [
         account,
@@ -310,10 +316,20 @@ async function sheet(
       renderer.root.findAll(
         (node) => typeof node.type === "string" && node.props.testID?.startsWith("creature-"),
       ),
-    job: (text = JOB) => act(async () => void host("new-bot-job").props.onChangeText(text)),
+    /** Fills the form as Next takes it: a name too, where none is there. */
+    job: (text = JOB) =>
+      act(async () => {
+        if (host("new-bot-name").props.value === "")
+          host("new-bot-name").props.onChangeText("Fern");
+        host("new-bot-job").props.onChangeText(text);
+      }),
     host,
     press: (id: string) => act(async () => host(id).props.onPress({ nativeEvent: {} })),
     text: () => JSON.stringify(renderer.toJSON()),
+    labelled: (label: string) =>
+      renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.accessibilityLabel === label,
+      ),
     radio: (label: string) =>
       renderer.root.find(
         (node) =>
@@ -346,11 +362,15 @@ async function sheet(
       state = { ...state, accounts: { ...state.accounts, creation: next } };
       return revise();
     },
-    setAccounts: (next: GatewayAccount[], engineAgents = state.engineAgents) => {
+    setAccounts: (
+      next: GatewayAccount[],
+      engineAgents = state.engineAgents,
+      status = state.accounts.status,
+    ) => {
       state = {
         ...state,
         ...(engineAgents && { engineAgents }),
-        accounts: { ...state.accounts, accounts: next },
+        accounts: { ...state.accounts, accounts: next, status },
       };
       return revise();
     },
@@ -812,6 +832,40 @@ describe("New bot on iPhone", () => {
     expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
 
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    "#8956: with Reduce Motion %s, the job field's focus sweeps the page to it %s",
+    async (reduce, animated) => {
+      vi.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(reduce);
+      const stop = keepSheetMotion();
+      const scrollTo = vi.fn();
+      const ui = await sheet("openai/model", true, {
+        nodes: (node) => {
+          if (node.type === "ScrollView")
+            return {
+              measureInWindow: (done: (...at: number[]) => void) => done(0, 100, 390, 300),
+              getInnerViewRef: () => ({}),
+              scrollTo,
+            };
+          return (node.props as { testID?: string }).testID === "new-bot-job"
+            ? {
+                isFocused: () => true,
+                measureInWindow: (done: (...at: number[]) => void) => done(0, 300, 390, 250),
+                measureLayout: (_content: object, done: (...at: number[]) => void) =>
+                  done(0, 200, 390, 250),
+              }
+            : null;
+        },
+      });
+      await act(async () => ui.host("new-bot-job").props.onFocus());
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ animated }));
+      stop();
+      vi.mocked(AccessibilityInfo.isReduceMotionEnabled).mockRestore();
+    },
+  );
+
   it("#7848: Change picture shows Color and gives VoiceOver the same group name", async () => {
     const ui = await sheet("openai/model");
     await ui.press("new-bot-picture");
@@ -906,6 +960,65 @@ describe("New bot on iPhone", () => {
     expect(ui.text()).not.toContain("new-bot-create");
     await ui.job();
     expect(ui.text()).not.toContain(NEEDS_A_JOB);
+  });
+
+  it("#8490: a long job stays whole on iPhone and is said, and Next waits until it fits", async () => {
+    const ui = await sheet("openai/model");
+    const long = "Sorts my mail. ".repeat(40);
+    await ui.job(long);
+    expect(ui.host("new-bot-job").props.maxLength).toBeUndefined();
+    expect(ui.host("new-bot-job").props.value).toBe(long);
+    expect(ui.host("new-bot-job-too-long").props.children).toBe(JOB_TOO_LONG);
+    await ui.press("new-bot-next");
+    expect(ui.focus).toHaveBeenCalledOnce();
+    expect(ui.text()).not.toContain("new-bot-create");
+    await ui.job();
+    expect(ui.text()).not.toContain(JOB_TOO_LONG);
+    await ui.press("new-bot-next");
+    expect(ui.text()).toContain("new-bot-create");
+  });
+
+  it("#8491: on iPhone, Next says that a bot needs a name, and that another bot has it, until the name is edited", async () => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [account],
+      bots: [plainBot("moss", "Moss")],
+    });
+    await ui.job();
+    for (const [name, problem] of [
+      [" ", "A bot needs a name."],
+      ["moss", "Another bot is already called Moss."],
+    ] as const) {
+      await ui.type(name);
+      expect(ui.text()).not.toContain("new-bot-name-error");
+      await ui.press("new-bot-next");
+      expect(ui.host("new-bot-name-error").props.children).toBe(problem);
+      expect(ui.text()).not.toContain("new-bot-create");
+    }
+    await ui.type("Fern");
+    expect(ui.text()).not.toContain("new-bot-name-error");
+    await ui.press("new-bot-next");
+    expect(ui.text()).toContain("new-bot-create");
+  });
+
+  it("#8492: on iPhone, New bot takes a ready account while another is still being checked, and keeps it", async () => {
+    const slow = { ...account, id: "openai:home", label: "Home", status: null } as GatewayAccount;
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [account, slow],
+      accountsStatus: "loading",
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    // Not chosen for the person: the one still being checked may be the one they want.
+    expect(ui.radio("OpenAI · Work").props.accessibilityState.checked).toBe(false);
+    expect(ui.radio("OpenAI · Home").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(ui.radio("OpenAI · Home").props.accessibilityLabel).toContain("Checking…");
+    await act(async () => ui.radio("OpenAI · Work").props.onPress({ nativeEvent: {} }));
+    expect(ui.host("new-bot-create").props.disabled).toBeFalsy();
+    await ui.setAccounts([account, { ...slow, status: "ok" }], undefined, "ready");
+    expect(ui.radio("OpenAI · Work").props.accessibilityState.checked).toBe(true);
+    expect(ui.radio("OpenAI · Home").props.accessibilityState.disabled).toBeFalsy();
   });
 
   it.each([true, false])(
@@ -1142,7 +1255,7 @@ describe("New bot on iPhone", () => {
     await ui.press("new-bot-create");
     expect(ui.send).toHaveBeenCalledWith({
       type: "createBot",
-      name: "",
+      name: "Fern",
       avatar: expect.stringMatching(/^data:image\/png;base64,/),
       job: JOB,
       account: account.id,
@@ -1410,8 +1523,8 @@ describe("New bot on iPhone", () => {
     ["a gateway", undefined],
     ["the engine", true],
   ] as const)("Create and set up's ask on %s", async (_, engine) => {
-    // A job past the most a bot's job keeps.
-    const long = `Keeps my reading list. ${"Notes every book. ".repeat(30)}`;
+    // Nearly the most a bot's job keeps.
+    const long = `Keeps my reading list. ${"Notes every book. ".repeat(20)}`.trim();
     const ui = await sheet("openai/model", true, engine ? { engine } : undefined);
     await ui.type("Test bot");
     await ui.job(long);
@@ -1426,9 +1539,7 @@ describe("New bot on iPhone", () => {
       expect(ask.text).not.toContain("Keeps my reading list.");
     } else {
       expect(ask.text).toBe(setupMessage(long));
-      const said = /^What you're for: (.*)\n\n/s.exec(ask.text)![1]!;
-      expect(Array.from(said)).toHaveLength(400);
-      expect(long.startsWith(said)).toBe(true);
+      expect(ask.text).toContain(long);
     }
     expect(ask).toMatchObject({
       botId: "test-bot",
@@ -1776,6 +1887,11 @@ it("F-627: the phone reads the job, and saves in place on the read's stamp", asy
   await press("bot-job-save");
   expect(JSON.stringify(renderer.toJSON())).toContain(NEEDS_A_JOB);
   expect(send).not.toHaveBeenCalled();
+  // #8490: never the first 400 characters of it.
+  await act(async () => field.props.onChangeText("Keeps my notes. ".repeat(40)));
+  await press("bot-job-save");
+  expect(find("bot-job-field-too-long")[0]!.props.children).toBe(JOB_TOO_LONG);
+  expect(send).not.toHaveBeenCalled();
   await act(async () => field.props.onChangeText("  Keeps my notes.  "));
   await press("bot-job-save");
   expect(send).toHaveBeenLastCalledWith({
@@ -2105,6 +2221,25 @@ describe("Setting up an agent in New bot", () => {
     expect(ui.send.mock.calls.filter(([cmd]) => cmd.type === "useFreeModels")).toHaveLength(1);
   });
 
+  it("#8931: free models that take one press come before the agents still to install", async () => {
+    const ui = await open([
+      missing,
+      { agent: "opencode", state: "unknown", freeModels: "offered" } as EngineAgent,
+    ]);
+    await ui.setAccounts([
+      {
+        ...codex,
+        provider: "opencode",
+        id: "opencode:opencode",
+        status: "unknown",
+        freeModels: "offered",
+      },
+    ]);
+    const text = ui.text();
+    expect(text).toContain("setup-install-codex");
+    expect(text.indexOf("setup-free-models")).toBeLessThan(text.indexOf("setup-install-codex"));
+  });
+
   it("#8262: manual setup names the computer, offers both commands and checks again, while a manager sees who can set it up", async () => {
     dimensions.fontScale = 3;
     const rows = [
@@ -2114,6 +2249,8 @@ describe("Setting up an agent in New bot", () => {
     const ui = await open(rows);
     expect(ui.text()).not.toContain("setup-install-codex");
     expect(ui.text()).not.toContain("setup-sign-in-kiro");
+    await ui.press("setup-other-ways-kiro");
+    await ui.press("setup-other-ways-codex");
     expect(ui.host("setup-copy-kiro").props.accessibilityLabel).toBe("Copy kiro-cli login");
     expect(ui.host("setup-copy-codex").props.accessibilityLabel).toBe("Copy install codex");
     await ui.press("setup-check");
@@ -2122,6 +2259,190 @@ describe("Setting up an agent in New bot", () => {
       const other = await open([missing], access);
       expect(other.text()).toContain("Only the owner can do this.");
       expect(other.text()).not.toContain("setup-install-codex");
+    }
+  });
+
+  it("#5684: setup on iPhone says that a PC's Codex can't be started, with the maker's command and Check again", async () => {
+    const row = { ...missing, canInstall: false };
+    const ui = await open([{ ...row, launcherRefused: true }]);
+    expect(ui.text()).toContain(
+      "Clawtrate found Codex on Garden Mac but can't start this copy. Install Codex from OpenAI, then press Check again.",
+    );
+    expect(ui.text()).not.toContain("can't install it on");
+    expect(ui.text()).not.toContain("setup-install-codex");
+    await ui.press("setup-other-ways-codex");
+    expect(ui.host("setup-copy-codex").props.accessibilityLabel).toBe("Copy install codex");
+    expect(ui.host("setup-check").props.disabled).toBeFalsy();
+    const without = await open([row]);
+    expect(without.text()).toContain("Clawtrate can't install it on Garden Mac.");
+  });
+
+  it("#8714: setting up an agent on iPhone leads with its button, and a command stands only under Other ways, closed", async () => {
+    const ui = await open([
+      { ...missing, installUnfinished: true },
+      { agent: "claude", state: "not-found", canInstall: false, installCommand: "install claude" },
+      { agent: "kiro", state: "not-signed-in", signInCommand: "kiro-cli login" },
+    ] as EngineAgent[]);
+    expect(ui.host("setup-install-codex").props.accessibilityLabel).toBe(
+      "Install Codex on Garden Mac",
+    );
+    expect(ui.text()).toContain("Clawtrate can't install it on Garden Mac.");
+    expect(ui.text()).toContain("Kiro isn't signed in on Garden Mac.");
+    for (const [agent, maker, command] of [
+      ["codex", "OpenAI", "install codex"],
+      ["claude", "Anthropic", "install claude"],
+      ["kiro", "Kiro", "kiro-cli login"],
+    ]) {
+      const line = `Run ${maker}'s command in Terminal, then press Check again.`;
+      const ways = () => ui.host(`setup-other-ways-${agent}`).props;
+      expect(ways().accessibilityState).toEqual({ expanded: false });
+      expect(ui.text()).not.toContain(line);
+      expect(ui.text()).not.toContain(`setup-copy-${agent}`);
+      await ui.press(`setup-other-ways-${agent}`);
+      expect(ways().accessibilityState).toEqual({ expanded: true });
+      expect(ui.text()).toContain(line);
+      expect(ui.host(`setup-copy-${agent}`).props.accessibilityLabel).toBe(`Copy ${command}`);
+    }
+  });
+
+  it("#8657: npm's command for a Windows computer names Node.js and PowerShell, and copies exactly", async () => {
+    const command = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
+    const ui = await open([
+      { agent: "opencode", state: "not-found", canInstall: false, installCommand: command },
+      { agent: "claude", state: "not-found", canInstall: false, installCommand: "install claude" },
+    ] as EngineAgent[]);
+    // OpenCode's row leads with it: nothing to open first.
+    expect(ui.text()).toContain("Install OpenCode");
+    expect(ui.text()).not.toContain("setup-other-ways-opencode");
+    expect(ui.text()).toContain(
+      "If you don't have Node.js, install it from nodejs.org first. Then run OpenCode's command in PowerShell and press Check again.",
+    );
+    expect(ui.host("setup-copy-opencode").props.accessibilityLabel).toBe(`Copy ${command}`);
+    await ui.press("setup-other-ways-claude");
+    expect(ui.text().match(/Node\.js/gu)).toHaveLength(1);
+  });
+
+  it("#8657: each command for a Windows computer names PowerShell, a sign-in's too, and Terminal for any other", async () => {
+    const says = async (installCommand: string, state: string) => {
+      const ui = await open([
+        { ...missing, state, canInstall: false, installCommand, signInCommand: "codex login" },
+      ] as EngineAgent[]);
+      await ui.press("setup-other-ways-codex");
+      return ui.text();
+    };
+    for (const state of ["not-found", "not-signed-in"]) {
+      expect(await says("irm https://chatgpt.com/codex/install.ps1 | iex", state)).toContain(
+        "Run OpenAI's command in PowerShell, then press Check again.",
+      );
+      expect(await says("curl -fsSL https://chatgpt.com/codex/install.sh | sh", state)).toContain(
+        "Run OpenAI's command in Terminal, then press Check again.",
+      );
+    }
+  });
+
+  it("#8657: Check again that finds nothing on a Windows computer names the Clawtrate to open again, and only then", async () => {
+    const command = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
+    const openCode = {
+      agent: "opencode",
+      state: "not-found",
+      canInstall: false,
+      installCommand: command,
+    } as EngineAgent;
+    const ui = await open([openCode, missing]);
+    const line = "If you just installed it, quit Clawtrate on Garden Mac and open it again.";
+    expect(ui.text()).not.toContain(line);
+    await ui.press("setup-check");
+    expect(ui.text()).toContain(line);
+    // One of them is there now: it isn't said of the other.
+    await ui.setAccounts([codex], [openCode, { ...missing, state: "not-signed-in" }]);
+    expect(ui.text()).not.toContain(line);
+    // An engine from before gave npm's line on a Mac too.
+    const older = { ...openCode, installCommand: "npm install -g opencode-ai@1" };
+    for (const rows of [[missing], [older, missing]]) {
+      const mac = await open(rows);
+      await mac.press("setup-check");
+      expect(mac.text()).not.toContain("If you just installed it");
+    }
+  });
+
+  it("#8657: npm's line from an older engine on a Mac leaves OpenCode's row on the iPhone as it was, and names Terminal", async () => {
+    const command = "npm install -g opencode-ai@1";
+    const ui = await open([
+      { agent: "opencode", state: "not-found", canInstall: false, installCommand: command },
+    ] as EngineAgent[]);
+    expect(ui.text()).not.toMatch(/Install OpenCode|Node\.js/u);
+    await ui.press("setup-other-ways-opencode");
+    expect(ui.text()).toContain("Run OpenCode's command in Terminal, then press Check again.");
+    expect(ui.host("setup-copy-opencode").props.accessibilityLabel).toBe(`Copy ${command}`);
+  });
+
+  describe("after Check again on a Windows computer", () => {
+    const LINE = "If you just installed it, quit Clawtrate on Garden Mac and open it again.";
+    const openCode = {
+      agent: "opencode",
+      state: "not-found",
+      canInstall: false,
+      installCommand: "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
+    } as EngineAgent;
+    const claude = { agent: "claude", state: "not-signed-in", canSignIn: true } as EngineAgent;
+    const looking = (row: EngineAgent): EngineAgent => ({ ...row, state: "looking" });
+
+    it("#8657: pressed while the agents were already being looked at, the first press says it, also with Claude Code there all along", async () => {
+      const ui = await open([claude, openCode]);
+      await ui.setAccounts([codex], [looking(claude), looking(openCode)]);
+      await ui.press("setup-check");
+      expect(ui.text()).not.toContain(LINE);
+      await ui.setAccounts([codex], [claude, openCode]);
+      expect(ui.text()).toContain(LINE);
+    });
+
+    it("#8657: a Check again that got no answer says nothing", async () => {
+      const ui = await open([openCode]);
+      ui.send.mockRejectedValueOnce(new Error("Connection lost"));
+      await ui.press("setup-check");
+      expect(ui.send).toHaveBeenLastCalledWith({ type: "refreshAccounts", fresh: true });
+      expect(ui.text()).not.toContain(LINE);
+      await ui.press("setup-check");
+      expect(ui.text()).toContain(LINE);
+    });
+
+    it("#8657: VoiceOver reads it once, as it comes", async () => {
+      const read = () =>
+        vi
+          .mocked(AccessibilityInfo.announceForAccessibilityWithOptions)
+          .mock.calls.filter(([words]) => words === LINE);
+      const before = read().length;
+      const ui = await open([openCode]);
+      expect(read()).toHaveLength(before);
+      await ui.press("setup-check");
+      await ui.setAccounts([codex], [{ ...openCode }]);
+      expect(read()).toHaveLength(before + 1);
+      expect(read().at(-1)).toEqual([LINE, { queue: true }]);
+    });
+  });
+
+  it("#8657: the long sign-in line wraps in full above Copy at the iPhone's largest text, and Copy takes it as one line", async () => {
+    dimensions.fontScale = 3.1;
+    for (const [agent, command] of [
+      ["opencode", 'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& opencode auth login"'],
+      ["copilot", 'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& copilot login"'],
+    ] as const) {
+      const ui = await open([
+        {
+          ...{ agent, state: "not-signed-in", canSignIn: false, signInCommand: command },
+          installCommand: "npm.cmd install -g made-up@1",
+        } as EngineAgent,
+      ]);
+      await ui.press(`setup-other-ways-${agent}`);
+      const drawn = ui.labelled(command);
+      expect(Object.assign({}, ...[drawn.props.style].flat(9))).toMatchObject({
+        alignSelf: "stretch",
+      });
+      for (const cut of ["numberOfLines", "ellipsizeMode", "maxFontSizeMultiplier"])
+        expect(drawn.props[cut], cut).toBeUndefined();
+      expect([drawn.props.children].flat().join("").replaceAll("\u2060", "")).toBe(command);
+      await ui.press(`setup-copy-${agent}`);
+      expect(vi.mocked(Clipboard.setStringAsync)).toHaveBeenLastCalledWith(command);
     }
   });
 
@@ -2148,6 +2469,7 @@ describe("Setting up an agent in New bot", () => {
     ui.send.mockResolvedValueOnce({ result: "failed", reason: "download-failed" });
     await ui.press("setup-install-codex");
     expect(ui.text()).toContain("The download didn't finish.");
+    await ui.press("setup-other-ways-codex");
     expect(ui.text()).toContain("Copy install codex");
     await ui.reconnect("other");
     ui.send.mockClear();

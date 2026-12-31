@@ -30,6 +30,12 @@ const LONG =
   "Should I move backups_2025_nightly_artifacts_linux_x86_64_release_candidates_from_the_old_build_server.tar.gz first?";
 const SECRET = "What is the key to the archive disk?";
 const STEERS = { logs: "Leave this week's logs.", backups: "Also look at the backups folder." };
+const SEVERAL = [
+  { id: "1", label: "Backups" },
+  { id: "2", label: "Old logs" },
+  { id: "3", label: "Images" },
+  { id: "decline", label: "Decline" },
+];
 const ANSWERS = { first: "Build cache", second: "Move them to the archive disk" };
 
 const task: Task = {
@@ -83,6 +89,7 @@ const asked = (
   prompt: string,
   options: { id: string; label: string }[],
   secret = false,
+  several = false,
 ) =>
   event("request.changed", {
     turnId: "u1",
@@ -92,6 +99,7 @@ const asked = (
     options,
     status: "open",
     ...(secret && { secret }),
+    ...(several && { several }),
   });
 /** The person's answer as the engine keeps it while the turn runs: answered, and their message. */
 const answered = (requestId: string, answer: object, messageId: string, words: string) => [
@@ -107,6 +115,7 @@ type Scene =
   | "asking"
   | "answered"
   | "path"
+  | "several"
   | "messaged"
   | "queued"
   | "stopped"
@@ -166,7 +175,9 @@ function folded(scene: Scene): Transcript {
       ? []
       : scene.startsWith("secret")
         ? [asked("q2", SECRET, [], true)]
-        : [asked("q2", scene === "path" ? LONG : SECOND, [])]),
+        : scene === "several"
+          ? [asked("q2", SECOND, SEVERAL, false, true)]
+          : [asked("q2", scene === "path" ? LONG : SECOND, [])]),
   ];
   if (scene === "answered" || scene === "path") {
     events.push(
@@ -463,6 +474,46 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await quote.click();
       await expect(quote).toHaveAttribute("aria-expanded", "false");
       expect(await height()).toBe(one);
+    });
+
+    test("#6256: a question that takes several answers takes them by mouse and by keyboard, and sends them together", async ({
+      page,
+    }) => {
+      await onScene(page, "several", "dark");
+      const answers = () =>
+        page.evaluate(() =>
+          (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent.flatMap(
+            (command) => (command.type === "answerQuestion" ? [command.answers] : []),
+          ),
+        );
+      const card = transcript(page).getByTestId("question-card");
+      await expect(card).toContainText("Choose all that apply.");
+      // The hint in the message box is read whole, at phone width too.
+      const hint = page.getByTestId("composer-input");
+      await expect(hint).toHaveAttribute("placeholder", "Type here, or choose above");
+      const [words, room] = await hint.evaluate((node: HTMLTextAreaElement) => {
+        const { font, paddingLeft, paddingRight } = getComputedStyle(node);
+        const drawn = document.createElement("canvas").getContext("2d")!;
+        drawn.font = font;
+        const { width } = drawn.measureText(node.placeholder);
+        return [width, node.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight)];
+      });
+      expect(words).toBeLessThanOrEqual(room!);
+      const boxes = card.getByRole("checkbox");
+      await expect(boxes).toHaveText([/Backups/, /Old logs/, /Images/]);
+      const send = card.getByRole("button", { name: "Send answer" });
+      await expect(send).toBeDisabled();
+      await boxes.nth(0).click();
+      await expect(card).toContainText("1 chosen");
+      await page.keyboard.press("End");
+      await page.keyboard.press("Space");
+      await expect(boxes.nth(0)).toBeChecked();
+      await expect(boxes.nth(2)).toBeChecked();
+      await expect(card).toContainText("2 chosen");
+      expect(await answers()).toEqual([]);
+      expect(await card.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+      await send.click();
+      await expect.poll(answers).toEqual([{ answer: [{ option: 0 }, { option: 2 }] }]);
     });
 
     test("F-119: while the turn works, a Messaged card stays where its call was made, above the answer given after it", async ({

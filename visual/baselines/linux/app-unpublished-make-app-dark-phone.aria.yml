@@ -1,0 +1,4 @@
+- group:
+  - img "Clawtrate"
+  - text: Couldn't make an app The app isn't published yet.
+- button "Try again"

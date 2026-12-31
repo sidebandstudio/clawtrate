@@ -118,6 +118,112 @@ test("#4791: a message taken back has its file again after the page is opened an
   await expect(page.getByRole("button", { name: "Stop Cicely" })).toHaveCount(0);
 });
 
+test("#6623: “And west”, taken back into an empty box, is there once wherever the app ended, and goes once with its files", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Alkanet");
+  const open = async (on: Page) => {
+    await on.goto(URL);
+    await on
+      .getByTestId("bot-list")
+      .getByRole("button", { name: /^Alkanet(,|$)/ })
+      .click();
+    await expect(field(on)).toBeVisible();
+  };
+  await open(page);
+  await field(page).fill("Please wait");
+  await field(page).press("Enter");
+  await expect(page.getByTestId("transcript").getByText("Working on it.")).toBeVisible();
+  await paste(page, "north.txt");
+  await paste(page, "south.txt");
+  await field(page).fill("And west");
+  await field(page).press("Alt+Enter");
+  const row = page.getByTestId("shelf-row");
+  await expect(row).toContainText("And west");
+  await expect(attached(page)).toHaveCount(0);
+
+  // What the browser keeps after each write of Edit: the app can end at any of them.
+  await page.evaluate(() => {
+    const ends: Record<string, string>[] = [];
+    Object.assign(window, { ends });
+    const kept = Storage.prototype;
+    const { setItem, removeItem } = kept;
+    kept.setItem = function (this: Storage, name: string, value: string) {
+      setItem.call(this, name, value);
+      if (this === localStorage) ends.push({ ...localStorage });
+    };
+    kept.removeItem = function (this: Storage, name: string) {
+      removeItem.call(this, name);
+      if (this === localStorage) ends.push({ ...localStorage });
+    };
+  });
+  await row.getByRole("button", { name: "Edit" }).click();
+  await expect(row).toHaveCount(0);
+  await expect(field(page)).toHaveValue("And west");
+  await expect(attached(page).locator(".chip")).toHaveText([/north\.txt/, /south\.txt/]);
+  const ends = await page.evaluate(
+    () => (window as unknown as { ends: Record<string, string>[] }).ends,
+  );
+  const isKept = (end: Record<string, string>) =>
+    Object.keys(end).some((name) => name.startsWith("clawtrate.draft-sending."));
+  const inDraft = (end: Record<string, string>) =>
+    Object.keys(end).some(
+      (name) => name.startsWith("clawtrate.draft-entry.") && end[name] === "null\nAnd west",
+    );
+  const before = ends.findLast((end) => isKept(end) && !inDraft(end));
+  const after = ends.find((end) => isKept(end) && inDraft(end));
+  if (!before || !after) throw new Error("Edit never kept a copy on both sides of its write");
+  const context = page.context();
+  await page.close();
+
+  const viewer = await openViewer(URL);
+  try {
+    const key = await openMain(viewer, botId);
+    const queued = () =>
+      viewer
+        .state()
+        .transcripts[key]?.outbox.map(({ text, attachments }) => [
+          text,
+          ...attachments.map((file) => file.fileName),
+        ]);
+    for (const end of [before, after]) {
+      // Started on that storage, and then once more on what that start left.
+      const next = await context.newPage();
+      await next.addInitScript((end) => {
+        if (location.protocol === "about:" || sessionStorage.getItem("started")) return;
+        sessionStorage.setItem("started", "1");
+        localStorage.clear();
+        for (const [name, value] of Object.entries(end)) localStorage.setItem(name, value);
+      }, end);
+      const opened = async (words: string) => {
+        await next.goto("about:blank");
+        await open(next);
+        await expect
+          .poll(() => next.evaluate(() => Object.keys(localStorage).join("\n")))
+          .not.toContain("draft-sending");
+        await expect(field(next)).toHaveValue(words);
+        await expect(attached(next).locator(".chip")).toHaveText([/north\.txt/, /south\.txt/]);
+        expect(queued()).toEqual([]);
+      };
+      await opened("And west");
+      await opened("And west");
+      if (end === after) {
+        // Typed again on purpose, the same words are the person's own.
+        await field(next).fill("And west\nAnd west");
+        await opened("And west\nAnd west");
+        await field(next).press("Alt+Enter");
+        await expect(field(next)).toHaveValue("");
+        await expect.poll(queued).toEqual([["And west\nAnd west", "north.txt", "south.txt"]]);
+        await next.getByRole("button", { name: "Stop Alkanet" }).click();
+        await expect(next.getByRole("button", { name: "Stop Alkanet" })).toHaveCount(0);
+      }
+      await next.close();
+    }
+  } finally {
+    viewer.close();
+  }
+});
+
 test("a reply in a thread queued from another window keeps the message it answers: its row offers no Edit", async ({
   page,
 }) => {

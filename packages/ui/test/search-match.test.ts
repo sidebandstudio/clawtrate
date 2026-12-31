@@ -25,8 +25,21 @@ describe("findIn", () => {
     expect(findIn("A\u{10400}Z", "\u{10428}")).toEqual([1, 3]);
   });
 
+  it("#7326: marks a letter with its accent when that is a character of its own", () => {
+    expect(findIn("Cafe\u0301 notes", "café")).toEqual([0, 5]);
+    expect(findIn("Cafe\u0301 notes", "notes")).toEqual([6, 11]);
+    // Not another letter of its script.
+    expect(findIn("がぎ", "か")).toBeNull();
+  });
+
   it("ignores case and accents", () => {
     expect(findIn("Café notes", "CAFE")).toEqual([0, 4]);
+  });
+
+  it("#8909: takes either kind of apostrophe, quote and hyphen", () => {
+    expect(findIn("Plan Ada’s day", "ada's")).toEqual([5, 10]);
+    expect(findIn("Ada's check-up", "check\u2011up")).toEqual([6, 14]);
+    expect(hasWords("Read “the plan” first", '"the plan"')).toBe(true);
   });
 });
 

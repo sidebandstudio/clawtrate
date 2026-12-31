@@ -41,7 +41,7 @@ const LIMITED =
   "Asking before changes doesn't work with OpenCode on Windows yet. This computer doesn't allow full access, so choose another agent for Ada.";
 /** The same as someone reads it who can't change the bot. */
 const FOR_A_MEMBER =
-  "Asking before changes doesn't work with OpenCode on Windows yet. Ask a Manager or the owner to choose another agent for Ada, or to give Ada full access.";
+  "Asking before changes doesn't work with OpenCode on Windows yet. A Manager or the owner can choose another agent for Ada or give Ada full access.";
 const capabilitiesOn = (platform: NodeJS.Platform) =>
   new AcpAdapter({
     ...{ agent: OPENCODE, version: "0.0.0-test" },

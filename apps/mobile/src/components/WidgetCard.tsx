@@ -5,11 +5,11 @@ import {
   type WidgetSummary,
 } from "@clawtrate/core";
 import { useEffect, useMemo, useState } from "react";
-import { Alert, ScrollView, View } from "react-native";
+import { Alert, ScrollView, useWindowDimensions, View } from "react-native";
 import { widgetPreview } from "../host/index.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, useTheme } from "../theme/index.ts";
+import { S, stacked, useTheme } from "../theme/index.ts";
 import { useInFront } from "./motion.ts";
 import { Button, Txt } from "./ui.tsx";
 
@@ -60,6 +60,7 @@ function Preview({
   readOnly: boolean;
 }) {
   const { c, scheme } = useTheme();
+  const stack = stacked(useWindowDimensions().fontScale);
   const { send, redact } = useRuntime();
   const [width, setWidth] = useState(364);
   const [placed, setPlaced] = useState(false);
@@ -125,8 +126,14 @@ function Preview({
         overflow: "hidden",
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
-        <Txt weight="medium" style={{ flex: 1 }}>
+      <View
+        style={{
+          flexDirection: stack ? "column" : "row",
+          alignItems: stack ? "flex-start" : "center",
+          gap: S["space-2"],
+        }}
+      >
+        <Txt weight="medium" style={!stack && { flex: 1 }}>
           {name}
         </Txt>
         {!readOnly && (

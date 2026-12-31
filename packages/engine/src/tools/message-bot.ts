@@ -128,6 +128,13 @@ const givenUpInRun = (context: ToolContext): boolean =>
     return turn?.status === "running" && !turn.stopRequested && !answersReply(state, turn);
   });
 
+/** Whether the call's own run answers a reply, so that one it doesn't wait for starts no turn. */
+const inAnswer = ({ record, turnId }: ToolContext): boolean =>
+  record.view((state) => {
+    const turn = turnId === undefined ? undefined : state.turn(turnId);
+    return turn !== undefined && answersReply(state, turn);
+  });
+
 /** Whether the reply of a started task came back to this one and started a turn here. */
 const hasItsTurn = (context: ToolContext, taskId: string): boolean =>
   context.record.view((state) => {
@@ -195,8 +202,8 @@ export const messageBot = defineTool({
     "id at once, says it did not wait, and the reply comes back the same way. A reply that comes " +
     "after a wait ended comes back to this task too: it starts a turn when your program gave the " +
     "call up and your turn went on, unless that turn answers a reply itself or none can start, and " +
-    "otherwise you see it on your next turn. A reply you do not wait for does not " +
-    "come back to a turn that is itself answering a reply: wait for it there. Counts " +
+    "otherwise you see it on your next turn. A reply you ask for in a turn that is itself " +
+    "answering a reply starts no turn: wait for it there. Counts " +
     `against the ${MAX_TASKS_PER_TURN} tasks one turn can start; tasks started from tasks go at ` +
     `most ${MAX_TASK_CHAIN} deep.`,
   input: {
@@ -311,6 +318,7 @@ export const messageBot = defineTool({
           (event) =>
             ((event.kind === "turn.ended" || event.kind === "turn.cancelled") &&
               event.payload.turnId === turnId) ||
+            (event.kind === "task.deleted" && event.taskId === id) ||
             (event.kind === "turn.stopping" &&
               event.payload.turnId === context.turnId &&
               context.record.view((state) => state.handoffOf(id)?.stop === null)) ||
@@ -329,10 +337,22 @@ export const messageBot = defineTool({
       // Found, its reply comes back here when it comes, as the wait it was asked with gave out.
       if (found) context.commit("handoff.late", { taskId });
       return naming(
-        wait && release === undefined
-          ? `${started} It did not wait for the reply: too many calls are waiting already.`
-          : started,
+        [
+          started,
+          ...(wait && release === undefined
+            ? ["It did not wait for the reply: too many calls are waiting already."]
+            : []),
+          ...(!found && inAnswer(context)
+            ? [
+                `As this turn answers a reply itself, ${target.name}'s reply will start no turn ` +
+                  "here: you see it on your next one.",
+              ]
+            : []),
+        ].join(" "),
       );
+    }
+    if (ended?.kind === "task.deleted") {
+      return naming(`${started} That task was deleted before it answered, so there is no reply.`);
     }
     const caller =
       context.elsewhere && context.turnId !== undefined
@@ -356,12 +376,13 @@ export const messageBot = defineTool({
     }
     const messages = context.record.view((state) => state.messageBotReply(context.taskId, taskId));
     const reply = messages.map((each) => each.text).join("\n\n");
-    if (reply.trim() !== "" && keptFromCall(context, [taskId]) !== undefined) {
+    if (reply.trim() === "") return naming(`${started} Its turn finished without a reply.`);
+    if (keptFromCall(context, [taskId]) !== undefined) {
       // Said in the chat too, as one that comes later is, for the person to see.
       context.commit("handoff.late", { taskId });
       return naming(cantPassOn(target.name));
     }
-    if (reply.trim() !== "") context.commit("handoff.replied", { taskId });
+    context.commit("handoff.replied", { taskId });
     const preview = cutAtWord(reply, MAX_REPLY_CHARS);
     const first = messages[0];
     const cut = preview !== reply || reply.length > MAX_TOOL_RESULT_CHARS;

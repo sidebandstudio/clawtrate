@@ -22,8 +22,7 @@ export const STOP_ASKING_WORDS = {
   /** The whole card in one text: an app from before it shows this with the two options. */
   prompt: (name: string) =>
     `Let ${name} work without asking you first? From its next run, ${name} changes things and ` +
-    "runs commands without asking you. This run still asks. You can turn Ask before changes back " +
-    `on in ${name}'s settings.`,
+    "runs commands without asking you. This run still asks. Ask before changes can be turned back on.",
   allow: "Allow",
   deny: "Don't allow",
   line: (name: string, by: Pick<AskingTurnedOff, "by" | "device">) => {

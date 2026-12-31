@@ -2,7 +2,9 @@
 // the update waits for bots at work or runs, and after one that failed, the person's own command behind Other ways, the line
 // for a copy from Homebrew, and who sees none of it; on the first-run page and on a failed run's card.
 import {
+  CONNECTION_CHANGED,
   emptyActivity,
+  helloStamp,
   initialAccountsState,
   initialState,
   newRun,
@@ -20,6 +22,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
+import { agentUpdate } from "../src/setup/agent-update.ts";
 import { AgentUpdate, FirstRun } from "../src/setup/FirstRun.tsx";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -28,9 +31,8 @@ setUpRailWorld();
 const COMMAND = "the person's own command";
 const UPDATING = "Updating OpenCode…";
 const FAILED = "OpenCode didn't update.";
-const BY_HAND = "Run this command in Terminal, then press Check again.";
-const HOMEBREW =
-  "Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.";
+const BY_HAND = "After the update, press Check again.";
+const HOMEBREW = "Homebrew offers OpenCode 2, but bots need OpenCode 1.";
 
 const old: EngineAgent = {
   ...{ agent: "opencode", state: "ready", programNeeds: "runs" },
@@ -43,8 +45,7 @@ const { canUpdate: _canUpdate, ...byHand } = old;
 const { updateCommand: _updateCommand, ...untold } = byHand;
 const ahead = { ...untold, homebrewAhead: true as const };
 const unknown = { ...untold, updateTo: "1.19.6" };
-const YOURSELF =
-  "Clawtrate can't update this copy of OpenCode. Update it to version 1.19.6 the way you installed it, then press Check again.";
+const YOURSELF = "Clawtrate can't update this copy of OpenCode to version 1.19.6.";
 
 const connection: ConnectionState = {
   ...initialState.connection,
@@ -106,6 +107,7 @@ async function drawn(
     sent,
     buttons: () => texts("button"),
     lines: () => texts("p"),
+    states: () => texts("span"),
     /** The blocks drawn with nothing in them. */
     empty: () =>
       tree.root.findAll(
@@ -126,7 +128,15 @@ async function drawn(
       }),
     end: (end: End) => act(async () => ends.shift()!.resolve(end)),
     /** The connection is gone before the update's answer. */
-    cutOff: () => act(async () => ends.shift()!.reject(new Error("not connected"))),
+    cutOff: (why = "not connected") => act(async () => ends.shift()!.reject(new Error(why))),
+    move: () =>
+      act(async () => {
+        state = {
+          ...state,
+          connection: { ...state.connection, gatewayId: "engine-b", target: 5, hello: 9 },
+        };
+        for (const listener of listeners) listener();
+      }),
     /** The engine says OpenCode's row is now `next`. */
     turns: (next: EngineAgent) =>
       act(async () => {
@@ -143,19 +153,33 @@ const page = (row: EngineAgent) =>
     ...{ agents: [row], accounts: [], computer: "this Mac", first: true },
     ...{ onStart: () => {}, onClose: () => {} },
   });
-const FIRST = "Update OpenCode on this Mac to use it.";
+const FIRST = "OpenCode on this Mac needs an update.";
 /** Of a version whose own chats the new one doesn't show. */
 const losing = { ...old, updateLosesChats: true as const };
 const losesOn = (computer: string) =>
   `Any chats you had in OpenCode itself won't show there after this update. Their files stay on ${computer}.`;
 
 describe("Update under the line of an old OpenCode", () => {
+  it("#7948: Update says nothing was sent and Try again uses the computer now shown", async () => {
+    const shown = await drawn(old, update);
+    await shown.press("Update");
+    await shown.move();
+    await shown.cutOff(CONNECTION_CHANGED);
+    expect(shown.lines()).toContain(CONNECTION_CHANGED);
+    await shown.press("Try again");
+    expect(shown.sent[1]).toMatchObject({ stamp: { gatewayId: "engine-b", target: 5, hello: 9 } });
+    await shown.end({ result: "installed" });
+    expect(shown.lines()).toEqual([]);
+  });
+
   it("#5658: one press updates it, says so while it runs, and leaves nothing once it worked", async () => {
     const shown = await drawn(old, update);
     expect(shown.buttons()).toEqual(["Update"]);
     expect(shown.commands()).toEqual([]);
     await shown.press("Update");
-    expect(shown.sent).toEqual([{ type: "updateAgent", agent: "opencode" }]);
+    expect(shown.sent).toEqual([
+      { type: "updateAgent", agent: "opencode", stamp: helloStamp(connection) },
+    ]);
     expect(shown.lines()).toEqual([UPDATING]);
     expect(shown.buttons()).toEqual([]);
     await shown.end({ result: "installed" });
@@ -264,34 +288,81 @@ describe("Update under the line of an old OpenCode", () => {
     expect(shown.lines()).toEqual([UPDATING]);
   });
 
-  it("#5658: where the engine can't, there is no button: the person's own command, then Check again", async () => {
+  it("#5658: where the engine can't, Get OpenCode and Check again stand above Other ways", async () => {
     const shown = await drawn(byHand, update);
-    expect(shown.buttons()).not.toContain("Update");
+    expect(shown.buttons().slice(0, 2)).toEqual(["Get OpenCode", "Check again"]);
     expect(shown.lines()).toEqual([BY_HAND]);
     expect(shown.commands()).toEqual([COMMAND]);
     await shown.press("Check again");
     expect(shown.sent).toEqual([{ type: "refreshAccounts", fresh: true }]);
   });
 
+  it("#5741: where any later version will do, the person's own update says so", async () => {
+    const { updateTo: _updateTo, ...none } = unknown;
+    const claude = { ...none, agent: "claude" as const, updateFrom: "2.1.331" };
+    const line = "Clawtrate can't update this copy of Claude Code to version 2.1.331 or later.";
+    expect((await drawn(claude, page(claude))).lines()).toContain(line);
+    const shown = await drawn(claude, createElement(AgentUpdate, { agent: "claude" }));
+    expect(shown.lines()).toEqual([line]);
+    expect(shown.buttons()).toEqual(["Get Claude Code", "Check again"]);
+  });
+
+  it("#5741: an agent no bot runs on says so on the first-run page, whichever it is", async () => {
+    const { programNeeds: _needs, ...current } = old;
+    for (const [row, line, button] of [
+      [{ ...old, agent: "claude" }, "Claude Code on this Mac needs an update.", "Update"],
+      [{ ...old, agent: "codex" }, "Codex on this Mac needs an update.", "Update"],
+      [
+        { ...old, agent: "codex", programNeeds: "asks", updateBroke: true },
+        "Codex didn't update, and now it doesn't start.",
+        "Try again",
+      ],
+      [
+        { ...current, agent: "codex", programUntried: 1 },
+        "Codex 1 doesn't work with Clawtrate yet.",
+        "Check again",
+      ],
+    ] as [EngineAgent, string, string][]) {
+      const first = await drawn(row, page(row));
+      expect(first.lines(), line).toContain(line);
+      expect(first.buttons(), line).toContain(button);
+      expect(first.states(), line).not.toContain("Ready");
+    }
+    // Too old only for a bot that asks first, it keeps its own row there.
+    const asks = { ...old, agent: "claude", programNeeds: "asks" } as const;
+    const first = await drawn(asks, page(asks));
+    expect(first.states()).toContain("Ready");
+    expect(first.buttons()).not.toContain("Update");
+  });
+
   it("#5658: a copy from Homebrew's own formula has a line that says why, and no command", async () => {
     const shown = await drawn(ahead, update);
     expect(shown.lines()).toEqual([HOMEBREW]);
     expect(shown.commands()).toEqual([]);
-    expect(shown.buttons()).toEqual([]);
+    expect(shown.buttons()).toEqual(["Get OpenCode", "Check again"]);
   });
 
-  it("#5658: a copy the engine can't tell the way of has a line with the version, and only Check again", async () => {
+  it("#8258: without Get, the update explains how to reach the required version before checking again", () => {
+    const row = { ...unknown, agent: "claude", updateTo: "3.1" } as const;
+    expect(agentUpdate(row, initialState, null).byHand).toEqual({
+      line: "Clawtrate can't update this copy of Claude Code. Update it to version 3.1 the way you installed it, then press Check again.",
+      check: true,
+    });
+  });
+
+  it("#5658: a copy the engine can't tell the way of has a line with the version, Get OpenCode and Check again", async () => {
     const shown = await drawn(unknown, update);
     expect(shown.lines()).toEqual([YOURSELF]);
     expect(shown.commands()).toEqual([]);
-    expect(shown.buttons()).toEqual(["Check again"]);
+    expect(shown.buttons()).toEqual(["Get OpenCode", "Check again"]);
     await shown.press("Check again");
     expect(shown.sent).toEqual([{ type: "refreshAccounts", fresh: true }]);
   });
 
-  it("#5658: an engine from before that says no more than it did", async () => {
+  it("#5658: an older engine with no update details still offers the maker’s page", async () => {
     const shown = await drawn(untold, update);
-    expect([shown.buttons(), shown.lines(), shown.commands()]).toEqual([[], [], []]);
+    expect(shown.buttons()).toEqual(["Get OpenCode", "Check again"]);
+    expect([shown.lines(), shown.commands()]).toEqual([[], []]);
     const first = await drawn(untold, page(untold));
     expect(first.lines()).toContain(FIRST);
     expect(first.lines()).not.toContain(YOURSELF);

@@ -22,7 +22,7 @@
     - listitem:
       - text: "Problem: This run reached the limit for free models."
       - button "About This run reached the limit for free models."
-      - text: Try again later or choose a model from another provider.
+      - button "Change model"
   - paragraph: Asking opens a new chat with Otto, without attaching the error. The message includes “That run reached the limit for free models.”
   - status
   - contentinfo:

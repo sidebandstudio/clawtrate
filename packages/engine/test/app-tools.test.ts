@@ -357,6 +357,20 @@ describe("#6634: a bot uses an app", () => {
     expect(e.rows(app)).toEqual([]);
   });
 
+  it("#7317: an update by a bot keeps the list it named", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.add(app, "s1", { weight: 185 });
+    const run = e.asked();
+    const edit = { op: "update", id: "s1", set: { weight: 190 }, was: { weight: 185 } };
+    const update = (collection: string) =>
+      e.call(run, changeAppRecords, { app, ops: [{ ...edit, collection }] });
+    expect((await update("other")).refused).toContain("That entry belongs to another list.");
+    expect(e.rows(app)[0]!.values.weight).toBe(185);
+    await update("sets");
+    expect(e.rows(app)[0]!.values.weight).toBe(190);
+  });
+
   it("#6634: a change over one the person made since is refused with the entry as it is now", async () => {
     const e = await tools();
     const app = e.make();
@@ -1146,9 +1160,11 @@ describe("#6966: what the row of a refused app says to the person", () => {
     const e = await tools();
     const why = "Could not capture the page in a temporary browser. Nothing was published.";
     check.fails = () => new NotLookedAt(why);
-    expect((await e.call(e.asked(), makeApp, WORKOUT)).row).toBe(why);
+    expect((await e.call(e.asked(), makeApp, WORKOUT)).row).toBe("The app isn't published yet.");
     const look = { app: e.make(), note: "x", jsx: `${JSX}\n` };
-    expect((await e.call(e.asked(), reviseApp, look)).row).toBe(why + STAYS);
+    expect((await e.call(e.asked(), reviseApp, look)).row).toBe(
+      "The update isn't published yet, so the old version stays.",
+    );
   });
 
   it("#6966: a refusal a person can read or act on has no other words for them", async () => {

@@ -7,6 +7,7 @@ import {
   type ClawtrateState,
   type MissedRun,
   type Routine,
+  type RoutineWhole,
   type Task,
 } from "@clawtrate/core";
 import { createElement } from "react";
@@ -57,7 +58,7 @@ const connection = {
   ...{ canOperate: true, canManage: true, gatewayId: "engine-a", target: 1, connectedAt: 10 },
   routineFiles: true,
 };
-type Detail = { [K in keyof Routine]?: Routine[K] | undefined } & { runGuard?: unknown };
+type Detail = { [K in keyof RoutineWhole]?: RoutineWhole[K] | undefined } & { runGuard?: unknown };
 type Sent = BridgeCommand & Record<string, unknown>;
 
 /** A click as the page gives it: the elements around it hear it first, and can stop it. */
@@ -254,7 +255,7 @@ it("#6571: the review names the files its run is given, and offers no run while 
   await view.detail({ files });
   expect(view.said("run-review-files")).toBe("Files: Delivery.xlsx, Shelves.csv");
   // Another file in its place is another review, though the list tells of no other change.
-  await view.list({ files: [file("Delivery.xlsx")] });
+  await view.list({ fileIds: ["Delivery.xlsx"] });
   expect(view.reads).toHaveLength(2);
   await view.detail({ files: [{ ...files[0]!, lost: true }], runGuard: B });
   expect(view.status()).toBe("blocked");

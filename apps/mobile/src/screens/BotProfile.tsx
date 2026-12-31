@@ -48,8 +48,11 @@ import {
 } from "../../../../packages/ui/src/bots/file-words.ts";
 import {
   ASK_FIRST_LABEL,
+  ASK_FIRST_NEXT_RUN,
+  ASK_FIRST_STOP,
   askFirstLine,
   EFFORT_LABEL,
+  inARun,
   levelWord,
   neverAsksLine,
   ruleAsksLine,
@@ -62,7 +65,7 @@ import {
   decidesThere,
 } from "../../../../packages/ui/src/bots/decides-itself.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
-import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
+import { useKeptRead, useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp, editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { nestingOf } from "../../../../packages/ui/src/work/markdown-nesting.ts";
 import { Markdown } from "../components/Markdown.tsx";
@@ -148,7 +151,6 @@ import { barBack } from "../presentation/vertical-bar.ts";
 const IDLE_EFFORT: EffortSave = { busy: false, problem: null };
 /** A queued read whose profile was hidden or left: it steps out, so the reads behind it go on. */
 const HIDDEN = new Error("The bot profile isn't shown.");
-const UPDATE_FOR_SKILLS = "Update Clawtrate on your bots' machine to change skills.";
 
 type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
@@ -584,16 +586,19 @@ export function BotProfile({
     ),
   );
   const instructionsKey = scope === null ? null : JSON.stringify([scope, bot.instructionsRev ?? 0]);
-  const [agents, retryAgents] = useKeyedRead(instructionsKey, () =>
+  const [readAgents, retryAgents] = useKeyedRead(instructionsKey, () =>
     ask(
       "agents",
       () => client.readProfileInstruction(bot.id, stamp, "AGENTS.md"),
       instructionsKey!,
     ),
   );
-  const [soul, retrySoul] = useKeyedRead(instructionsKey, () =>
+  const [readSoul, retrySoul] = useKeyedRead(instructionsKey, () =>
     ask("soul", () => client.readProfileInstruction(bot.id, stamp, "SOUL.md"), instructionsKey!),
   );
+  // An open file keeps its place while it is read again.
+  const agents = useKeptRead(readAgents, scope);
+  const soul = useKeptRead(readSoul, scope);
   const [memory, retryMemory] = useKeyedRead(scope, () =>
     ask("memory", () => send({ type: "listMemory", botId: bot.id })),
   );
@@ -631,7 +636,9 @@ export function BotProfile({
     ask("skill-library", () => send({ type: "listSharedSkills" }), libraryKey!),
   );
   const folderKey =
-    libraryKey === null ? skillsKey : JSON.stringify([libraryKey, bot.commandsRev, runs.ended]);
+    libraryKey === null
+      ? skillsKey
+      : JSON.stringify([libraryKey, bot.commandsRev, bot.filesRev, runs.ended]);
   const [readSkills, retryFolder] = useKeyedRead(folderKey, () =>
     ask(
       "skills",
@@ -691,8 +698,13 @@ export function BotProfile({
     asksFirst && unusedSeen.scope === scope && unusedSeen.read.status === "ready"
       ? unusedSeen.read.value.names
       : [];
-  // Read again after each change made here, so the page shows the engine's items and sources.
-  const memorySaves = useMemoryChanges(runtime);
+  // Read again after each change, made here, by a run or on another device, so the page shows the
+  // engine's items and sources.
+  const memorySaves = JSON.stringify([
+    useMemoryChanges(runtime),
+    bot.filesRev,
+    state.connection.profileRev,
+  ]);
   const itemsKey = engine && scope !== null ? JSON.stringify([scope, memorySaves]) : null;
   const [memoryItems, retryMemoryItems] = useKeyedRead(itemsKey, () =>
     ask(
@@ -859,13 +871,15 @@ export function BotProfile({
   const inMemories =
     detail?.kind === "context" || (detail?.kind === "memory" && detail.inMemories === true);
   const backFromSkill = useRef<() => void>(null);
+  const update = useEngineUpdate(connection);
+  const updateForSkills = `Update Clawtrate on ${update.computer} to change skills.`;
   const skillReason =
     at === null
       ? notConnected(machine)
       : !connection.canManage
         ? "This device has read-only access to this bot's skills."
         : !connection.library
-          ? UPDATE_FOR_SKILLS
+          ? updateForSkills
           : skills.status === "error" || (skills.status === "ready" && !listed)
             ? "Couldn't load this bot's skills."
             : null;
@@ -939,7 +953,6 @@ export function BotProfile({
     ),
     modifiers: [surface],
   });
-  const update = useEngineUpdate(connection);
   const whereItWorks = useWhereItWorks(bot, state, titled(WORKS_ON_WORDS.group));
   const fastRefusedNow =
     fastRefused?.scope === scope &&
@@ -1273,8 +1286,12 @@ export function BotProfile({
                         line={
                           notYet ??
                           ((on) => {
-                            if (on) return askFirstLine(name, agent);
-                            return hasAskRule(bot) ? ruleAsksLine(name) : neverAsksLine(name);
+                            const off = hasAskRule(bot) ? ruleAsksLine(name) : neverAsksLine(name);
+                            return [
+                              on ? askFirstLine(name, agent) : off,
+                              ASK_FIRST_NEXT_RUN,
+                              ...(inARun(state.tasksByBot[bot.id] ?? []) ? [ASK_FIRST_STOP] : []),
+                            ].join(" ");
                           })
                         }
                         off={notYet !== null && bot.permissions !== "ask"}
@@ -1451,7 +1468,7 @@ export function BotProfile({
                     {engine && skillReason && skills.status !== "error" && (
                       <Words color="text-muted">{skillReason}</Words>
                     )}
-                    {engine && skillReason === UPDATE_FOR_SKILLS && update.open && (
+                    {engine && skillReason === updateForSkills && update.open && (
                       <UIButton
                         testID="profile-skills-update"
                         label={FIRST_RUN_WORDS.update}
@@ -1735,11 +1752,13 @@ export function BotProfile({
                         away={at === null ? notConnected(machine) : null}
                         canManage={connection.canManage}
                         editingSkill={(name) => skillChanges.drafts.has(name)}
+                        // A run can change a given file too, or make a skill, which only its end says.
+                        revision={JSON.stringify([memorySaves, runs.ended])}
                         changed={(use) => {
                           if (use === "memory") noteMemoryChanged(runtime);
                           if (use === "steps" && current()) setSkillSaves((n) => n + 1);
                         }}
-                        update={update.button}
+                        update={update}
                       />
                     ) : at === null ? (
                       <Txt color="text-muted">{notConnected(machine)}</Txt>
@@ -1805,7 +1824,7 @@ export function BotProfile({
                             )}
                             {engine &&
                               skill.hasCard &&
-                              skillReason === UPDATE_FOR_SKILLS &&
+                              skillReason === updateForSkills &&
                               update.button}
                             {unusedNames.includes(skill.key) && (
                               <Txt color="text-muted" testID="profile-skill-unused">

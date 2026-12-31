@@ -481,6 +481,7 @@ test("F-035: a creature that can't be drawn is not sent: Create keeps the draft 
   });
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("radio", { name: "Shellfolk" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();
@@ -582,6 +583,7 @@ test("F-034: a New bot draft closed while its picture was being drawn is never c
   });
   await page.keyboard.press("ControlOrMeta+n");
   await page.getByRole("radio", { name: "Shellfolk" }).click();
+  await page.getByRole("textbox", { name: "Name" }).fill("Viral");
   await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
   await page.getByRole("button", { name: "Next" }).click();
   await page.getByRole("radio", { name: /^OpenAI · Work/ }).click();

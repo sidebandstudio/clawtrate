@@ -1,6 +1,6 @@
 // A sent message whose connection was lost before its answer, dark, at 1440 and at phone width: what
 // its row says while it waits and goes again, with Take back while it waits; the box, free for the
-// next message meanwhile; and the words back in the box with why.
+// next message meanwhile; and the original message kept apart until its engine answers.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, OutgoingMessage } from "../packages/core/src/index.ts";
 import { onEngine } from "./link-chips-helpers.ts";
@@ -56,7 +56,9 @@ async function unanswered(page: Page) {
     const { clawtrateFixture: fixture } = kept;
     const original = fixture.invoke.bind(fixture);
     fixture.invoke = (command) => {
-      if ((command as { type: string }).type !== "sendMessage") return original(command);
+      const { type } = command as { type: string };
+      if (type === "findSent") return Promise.resolve({ found: "unsure" });
+      if (type !== "sendMessage") return original(command);
       kept.asked.push((command as { text: string }).text);
       return new Promise((_resolve, reject) => kept.ends.push(reject));
     };
@@ -83,7 +85,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
       await onEngine(page, "reconnecting");
       await going(page, "waiting");
-      await expect(outgoing(page)).toContainText("Sends when reconnected");
+      await expect(outgoing(page)).toContainText("Send unconfirmed");
       const takeBack = outgoing(page).getByRole("button", { name: "Take back" });
       await expect(takeBack).toBeEnabled();
       await picture(page, `lost-send-waits-dark-${size.name}.png`);
@@ -95,7 +97,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `lost-send-again-dark-${size.name}.png`);
     });
 
-    test("#5864: its words come back with why, in front of what was typed since", async ({
+    test("#5864: an unconfirmed message stays separate from what was typed since", async ({
       page,
     }) => {
       await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
@@ -111,10 +113,12 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "It may have arrived. Look in the chat before you send it again.",
         "send-unsure",
       );
-      await expect(notices(page)).toContainText(
-        "Couldn't confirm this message. It may have arrived. Look in the chat before you send it again.",
-      );
-      await expect(field(page)).toHaveValue(/^Also keep anything from this month\.\s+Typed since$/);
+      const row = page.getByTestId("waiting-send");
+      await expect(row).toContainText(TEXT);
+      await expect(row).toContainText("Clawtrate is checking whether it arrived.");
+      await expect(row.getByRole("button", { name: "Copy" })).toBeEnabled();
+      await expect(notices(page)).toHaveCount(0);
+      await expect(field(page)).toHaveValue("Typed since");
       await picture(page, `lost-send-back-dark-${size.name}.png`);
     });
 

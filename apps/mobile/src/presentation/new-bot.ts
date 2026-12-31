@@ -34,6 +34,7 @@ import {
   setupAskFor,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import {
+  accountsForNewBot,
   engineCreateLine,
   engineState,
   defaultRef,
@@ -296,27 +297,34 @@ export function useRefreshAccounts(
 }
 
 export function botAccounts(
-  { connection, accounts, engineAgents }: ClawtrateState,
+  { connection, accounts: read, engineAgents }: ClawtrateState,
   stamp: GatewayStamp,
   settingUp: boolean,
 ) {
   const connected = sameStamp(stamp, connection) && connection.status === "connected";
   const { connectedAt } = connection;
+  const on = engineMachine(connection);
+  const accounts = on === undefined ? read : accountsForNewBot(read, on);
   const currentRead =
     connected && sameStamp(stamp, accounts.readOn) && accounts.readOn?.connectedAt === connectedAt;
   const failed = connected && accounts.status === "error";
   const ready = currentRead && accounts.status === "ready";
   const shared = ready ? sharedAccounts(accounts) : [];
-  const on = engineMachine(connection);
   // Another agent becoming ready mustn't take the place of a sign-in still on screen.
   const answering = settingUp
     ? []
     : shared.filter((a) => on !== undefined && engineState(a, on) === null);
   const setup =
     ready && on && !answering.length && engineAgents?.length
-      ? { rows: engineAgents, computer: on }
+      ? {
+          // Free models are one press away, so they come first, as on the Mac.
+          rows: engineAgents.toSorted(
+            (a, b) => Number(b.freeModels === "offered") - Number(a.freeModels === "offered"),
+          ),
+          computer: on,
+        }
       : null;
-  return { currentRead, failed, ready, shared, on, answering, setup };
+  return { accounts, currentRead, failed, ready, shared, on, answering, setup };
 }
 
 export function accountPlan(

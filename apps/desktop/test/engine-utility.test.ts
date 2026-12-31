@@ -17,6 +17,9 @@ import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   CLOSED_MS,
+  markOpened,
+  openedFor,
+  ATTEMPT_FILE,
   openForStart,
   readAttempt,
   writeAttempt,
@@ -29,6 +32,7 @@ import { ENGINE_PROTOCOL } from "../../../packages/engine/src/wire/frames.ts";
 import { EARLY_BUILD, googleFrom } from "../../../packages/engine/test/google-module.ts";
 import { connect } from "../../../packages/engine/test/socket.ts";
 import {
+  correct,
   fileNotRemovedTo,
   serveEngine,
   type EngineFileNotRemoved,
@@ -299,6 +303,38 @@ describe("the engine's process", () => {
       parent.emit("message", { data, ports });
       await expect(closed).rejects.toThrow("The engine was started without its start.");
     }
+  });
+});
+
+describe("#7237: the environment of the engine's programs", () => {
+  it("#7237: it is waited for with the engine's home, and the start is told once the engine is up", async () => {
+    const parent = new EventEmitter();
+    const main = new FakeMainPort();
+    const at = home();
+    const asked: string[] = [];
+    let up = 0;
+    const given = Promise.withResolvers<Record<string, string>>();
+    const closed = serveEngine(
+      parent as unknown as ParentPort,
+      agents,
+      (where) => (asked.push(where), given.promise),
+      () => ({}),
+      () => (up += 1),
+    );
+    parent.emit("message", { data: { home: at, secret: secret() }, ports: [main] });
+    expect(asked).toEqual([at]);
+    expect(existsSync(at)).toBe(false);
+    given.resolve({});
+    await main.ready();
+    expect(up).toBe(1);
+    main.emit("close");
+    await closed;
+  });
+
+  it("#7237: a correction is made in the one object the engine holds", () => {
+    const env = { PATH: "/a", JAVA_HOME: "/gone" };
+    correct(env, { PATH: "/b:/a", HOME: "/home" });
+    expect(env).toEqual({ PATH: "/b:/a", HOME: "/home" });
   });
 });
 
@@ -589,6 +625,37 @@ describe("the app's own engine after an app update that changes its record", () 
     await again.closed;
   });
 
+  it("#7167: a newer record already opened stays intact and only the reason reaches the app", async () => {
+    const where = home();
+    mkdirSync(where);
+    const record = join(where, "record.sqlite");
+    const db = openDatabase(record);
+    db.exec(`UPDATE meta SET value = '${SCHEMA_VERSION + 1}' WHERE key = 'schema_version';
+      INSERT INTO tasks (id, bot_id, title, status, created_at, updated_at, last_sequence)
+        VALUES ('task', 'bot', 'A question', 'open', 1, 1, 1);
+      INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+        VALUES ('message', 'task', 'user', 'Keep this message', 'sent', 1, 1);`);
+    const snapshot = (record: DatabaseSync) =>
+      ["meta", "tasks", "messages"].map((table) =>
+        record.prepare(`SELECT * FROM ${table} ORDER BY 1`).all(),
+      );
+    markOpened(db, SCHEMA_VERSION + 1);
+    const before = snapshot(db);
+    db.close();
+    const { main, closed } = serve({ home: where, secret: secret() });
+    const answer = await Promise.race([main.answer(), closed.catch(() => "closed")]);
+    main.emit("message", { data: { type: "stop" } });
+    await expect(closed).rejects.toMatchObject({ name: "RecordTooNewError" });
+    const after = new DatabaseSync(record, { readOnly: true });
+    try {
+      expect(openedFor(after)).toBe(SCHEMA_VERSION + 1);
+      expect(snapshot(after)).toEqual(before);
+    } finally {
+      after.close();
+    }
+    expect(answer).toEqual({ type: "failed", code: "HELD", why: "too-new" });
+  });
+
   it("#5907: sends both that there was no room and that the copy is gone", async () => {
     const where = home();
     const first = serve({ home: where, secret: secret() });
@@ -640,6 +707,71 @@ describe("the app's own engine after an app update that changes its record", () 
     const again = serve({ home: where, secret: secret() }, () => ({ clock }));
     expect(await movedUntilAnswered(again.main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
     await again.main.ready();
+    again.main.emit("close");
+    await again.closed;
+  });
+
+  it("#5672: sends which file keeps it closed, and opens at the next start once it is let go", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    await first.main.ready();
+    first.main.emit("close");
+    await first.closed;
+    fromBefore(where);
+    const note = join(where, ATTEMPT_FILE);
+    const { readFileSync } = fs;
+    const free = () => {
+      fs.readFileSync = readFileSync;
+      syncBuiltinESMExports();
+    };
+    onTestFinished(free);
+    fs.readFileSync = ((...args: Parameters<typeof readFileSync>) => {
+      if (args[0] !== note) return readFileSync(...args);
+      throw Object.assign(new Error("held"), { code: "EBUSY", syscall: "open", path: note });
+    }) as typeof readFileSync;
+    syncBuiltinESMExports();
+    const held = serve({ home: where, secret: secret() });
+    // An end with nothing sent fails here at once.
+    expect(await Promise.race([held.main.answer(), held.closed])).toMatchObject({
+      code: "HELD",
+      why: "blocked",
+      reason: `Another program is using ${note}.`,
+    });
+    held.main.emit("message", { data: { type: "stop" } });
+    await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "blocked" });
+    free();
+    const clock = handClock();
+    const again = serve({ home: where, secret: secret() }, () => ({ clock }));
+    expect(await movedUntilAnswered(again.main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
+    await again.main.ready();
+    again.main.emit("close");
+    await again.closed;
+  });
+
+  it("#8820: sends that another program has the record, with no update under way, and opens the same record once it lets go", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    const { engineId } = await first.main.ready();
+    first.main.emit("close");
+    await first.closed;
+    const record = join(where, "record.sqlite");
+    const other = new DatabaseSync(record);
+    onTestFinished(() => void (other.isOpen && other.close()));
+    other.exec("BEGIN EXCLUSIVE");
+    for (let press = 1; press <= 2; press += 1) {
+      const held = serve({ home: where, secret: secret() });
+      // An end with nothing sent fails here at once.
+      expect(await Promise.race([held.main.answer(), held.closed])).toEqual({
+        ...{ type: "failed", code: "HELD", why: "blocked", failures: 0 },
+        ...{ reason: `Another program is using ${record}.`, record: true },
+      });
+      held.main.emit("message", { data: { type: "stop" } });
+      await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "blocked" });
+    }
+    other.exec("ROLLBACK");
+    other.close();
+    const again = serve({ home: where, secret: secret() });
+    expect((await again.main.ready()).engineId).toBe(engineId);
     again.main.emit("close");
     await again.closed;
   });

@@ -2,7 +2,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChangedFile, ScriptStep } from "@clawtrate/agents";
-import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
+import { CHANGED_WHILE_CHOOSING, menuRowsOf } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { NotAvailable, OutcomeUnknownError } from "../src/errors.ts";
 import { chosenText, sentText } from "../../ui/src/menu-rows.ts";
@@ -89,9 +89,79 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
     expect(await atMenu(me, key, "notes")).toEqual([]);
   });
 
+  it("#8857: finds a file in a folder with many others before it, and one whose accents a Mac wrote apart", async () => {
+    const { me, folder, key } = await rosemary();
+    const put = (path: string) => {
+      mkdirSync(join(folder, path, ".."), { recursive: true });
+      writeFileSync(join(folder, path), "");
+    };
+    for (let n = 0; n < 30; n += 1) put(`node_modules/kit-${n}/lib/main.js`);
+    for (let n = 0; n < 12; n += 1) put(`app/part-${n}/main.ts`);
+    put("reports/2026/quarterly.md");
+    put(".cache/quarterly.md");
+    put("reports/re\u0301sume\u0301.md");
+
+    expect(await atMenu(me, key, "quarter")).toEqual([file("reports/2026/quarterly.md")]);
+    expect(await atMenu(me, key, "r\u00e9sum\u00e9")).toEqual([
+      file("reports/re\u0301sume\u0301.md"),
+    ]);
+  });
+
+  it("#8857: counts no file in a hidden folder, so 100 of them leave the one that is offered", async () => {
+    const { me, folder, key } = await rosemary();
+    mkdirSync(join(folder, ".cache"));
+    mkdirSync(join(folder, "src"));
+    for (let n = 0; n < 100; n += 1) writeFileSync(join(folder, `.cache/ledger-${n}.md`), "");
+    writeFileSync(join(folder, "src/ledger.md"), "");
+
+    expect(await atMenu(me, key, "ledger")).toEqual([file("src/ledger.md")]);
+
+    // An engine from before `mention` counts them: what it gave holds no more, and says so.
+    const read = me.client.read.bind(me.client);
+    me.client.read = (kind, { mention: _, ...payload }) => read(kind, payload);
+    expect(await atMenu(me, key, "ledger")).toEqual({ rows: [], partial: true });
+  });
+
+  it("#8857: says when not all of the folder was read, with something typed and with nothing", async () => {
+    const { me, folder, key } = await rosemary();
+    expect(await atMenu(me, key, "")).toBeInstanceOf(Array);
+    mkdirSync(join(folder, "deep/".repeat(33)), { recursive: true });
+    writeFileSync(join(folder, "deep/".repeat(33), "buried.md"), "");
+    writeFileSync(join(folder, "deep/buried-too.md"), "");
+
+    expect(await atMenu(me, key, "buried")).toEqual({
+      rows: [file("deep/buried-too.md")],
+      partial: true,
+    });
+    expect(await atMenu(me, key, "")).toMatchObject({ partial: true });
+  });
+
+  it("#8857: keeps the task's files and lists the first folders when the search is refused", async () => {
+    const { me, otherId, key } = await rosemary();
+    const read = me.client.read.bind(me.client);
+    me.client.read = (kind, payload) =>
+      kind === "bot.workspace.search" ? Promise.reject(new NotAvailable()) : read(kind, payload);
+    const roseanne = { kind: "bot", name: "Roseanne", description: null, insert: "@Roseanne" };
+    const changed = [file("rose-garden.txt"), file("notes/2026/rose-plan.md")];
+
+    expect(await atMenu(me, key, "rose")).toEqual([
+      { ...roseanne, botId: otherId },
+      ...changed,
+      file("rose-top.md"),
+      file("notes/rose-ideas.md"),
+    ]);
+
+    me.client.read = (kind, payload) =>
+      kind.startsWith("bot.workspace") ? Promise.reject(new NotAvailable()) : read(kind, payload);
+    expect(await atMenu(me, key, "rose")).toEqual({
+      rows: [{ ...roseanne, botId: otherId }, ...changed],
+      partial: true,
+    });
+  });
+
   it("puts the file's path in the bot's folder into the message, and the turn has it", async () => {
     const { me, key, agent, folder } = await rosemary([[SAY]]);
-    const rows = await atMenu(me, key, "plan");
+    const rows = menuRowsOf(await atMenu(me, key, "plan"));
     const row = rows.find((each) => each.kind === "file")!;
 
     const typed = "Read @plan";
@@ -118,7 +188,7 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
     const send = me.sockets[0]!.socket.send.bind(me.sockets[0]!.socket);
     me.sockets[0]!.socket.send = ((data: string) => {
       send(data);
-      if (moved || !data.includes('"bot.workspace"')) return;
+      if (moved || !data.includes('"bot.workspace.search"')) return;
       moved = true;
       // The folder's first read is on its way: the client goes to another engine before it answers.
       queueMicrotask(() => void me.client.connect({ url: second.address }));
@@ -164,7 +234,9 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
     await expect(tab).rejects.toThrow();
     await until(me.client, ({ connection }) => connection.status === "connected");
     await new Promise((resolve) => setImmediate(resolve));
-    expect(me.sockets[1]!.sent.filter((frame) => frame.kind === "bot.workspace")).toEqual([]);
+    expect(
+      me.sockets[1]!.sent.filter((frame) => String(frame.kind).startsWith("bot.workspace")),
+    ).toEqual([]);
   });
 
   it.each([new NotAvailable(), new OutcomeUnknownError()])(
@@ -175,9 +247,12 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
       me.client.read = (kind, payload) =>
         kind === "task.files" ? Promise.reject(failure) : read(kind, payload);
 
-      expect(await atMenu(me, key, "rose")).toEqual([
-        { kind: "bot", name: "Roseanne", description: null, insert: "@Roseanne", botId: otherId },
-      ]);
+      expect(await atMenu(me, key, "rose")).toEqual({
+        rows: [
+          { kind: "bot", name: "Roseanne", description: null, insert: "@Roseanne", botId: otherId },
+        ],
+        partial: true,
+      });
     },
   );
 });

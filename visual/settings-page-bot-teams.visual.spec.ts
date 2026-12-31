@@ -241,6 +241,27 @@ for (const [size, theme] of [
       await shot(page, "created");
     });
 
+    test("#7756: with one bot the page says a team needs two and opens New bot", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "one-bot");
+      await expect(settings.getByTestId("new-team")).toHaveCount(0);
+      await shot(page, "one-bot");
+      await settings.getByRole("button", { name: "New bot", exact: true }).click();
+      await expect(page.getByTestId("new-bot")).toBeVisible();
+    });
+
+    test("#7756: a team left with one bot says a team needs two and opens New bot", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "one-left");
+      await expect(settings.getByTestId("new-team")).toHaveCount(0);
+      await expect(settings.getByTestId("edit-team")).toHaveCount(0);
+      await shot(page, "one-left");
+      await settings.getByRole("button", { name: "New bot", exact: true }).click();
+      await expect(page.getByTestId("new-bot")).toBeVisible();
+    });
+
     for (const editing of [false, true]) {
       test(`#6471: Open chat stays put after ${editing ? "editing" : "creating"} a team`, async ({
         page,
@@ -467,12 +488,10 @@ test.describe("bot teams, one size", () => {
 
   test("#4322: the page says which bots the lead can't reach", async ({ page }) => {
     const settings = await open(page, "dark", "apart");
-    await expect(
-      settings.getByText(
-        "Otto doesn't take messages from Pip. Allow them in Otto's settings first.",
-      ),
-    ).toBeVisible();
+    await expect(settings.getByText("Otto doesn't take messages from Pip.")).toBeVisible();
     await picture(page, "settings-bot-teams-apart-dark-1440.png");
+    await settings.getByRole("button", { name: "Message permissions for Otto" }).click();
+    await expect(page.getByTestId("bot-messages").getByRole("button")).toBeFocused();
   });
 
   test("#4322: a lead that asks first is said on the page and where the lead is chosen", async ({

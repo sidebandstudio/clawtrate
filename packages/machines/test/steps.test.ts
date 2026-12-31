@@ -927,12 +927,12 @@ describe("remove", () => {
     expect(runs(transport)).toEqual([TUNNEL_OFF, UNINSTALL, STATUS, REMOVE]);
   });
 
-  it("says whether lingering is still on, with the line to turn it off only when it is", async () => {
+  it("#8543: removal reports lingering without offering to turn it off for other programs", async () => {
     const uninstalled = json({ installed: false, unit: "/x", removed: true });
     const cases: [Record<string, string>, unknown][] = [
       [
         { user: "sam", linger: "on" },
-        { lingering: "on", lingerOffCommand: "loginctl disable-linger sam" },
+        { lingering: "on", lingerOffCommand: null },
       ],
       [
         { user: "sam", linger: "off" },
@@ -946,7 +946,7 @@ describe("remove", () => {
         { user: "sam", linger: "yes" },
         { lingering: "unknown", lingerOffCommand: null },
       ],
-      // `on` with a user that fails its pattern: no line can be built, so it is not said.
+      // `on` with a user that fails its pattern: the account is unknown.
       [
         { user: "sam;reboot", linger: "on" },
         { lingering: "unknown", lingerOffCommand: null },

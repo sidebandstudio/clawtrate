@@ -107,6 +107,12 @@ export const choicesFor = (
     return needs !== null || fits(account, job, offer) ? [{ account, needs }] : [];
   });
 
+/** Settings' row that opens Connections on giving a bot the calendar, and the bot of such a row. */
+const CALENDAR_ROW = "calendar-for:";
+export const calendarRow = (botId: string) => CALENDAR_ROW + botId;
+export const calendarRowBot = (row: string | null): string | null =>
+  row?.startsWith(CALENDAR_ROW) ? row.slice(CALENDAR_ROW.length) : null;
+
 /** An access the job needs and the bot doesn't have: turned on here, or first `add`ed at Google. */
 export interface Missing {
   ability: GoogleAbility;

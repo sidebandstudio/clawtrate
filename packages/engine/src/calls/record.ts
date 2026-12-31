@@ -143,14 +143,17 @@ export function callView(db: DatabaseSync): CallView {
       );
     },
     turnCall(turnId) {
+      // Asked at each reply's first words. Only a task that had a call has its messages read.
       const row = db
         .prepare(
           `SELECT call_id FROM messages WHERE call_id IS NOT NULL
-             AND (id = (SELECT message_id FROM turns WHERE id = ?)
-               OR (turn_id = ? AND role = 'person' AND handed_at IS NOT NULL))
+             AND task_id = (SELECT task_id FROM turns WHERE id = ?1
+               AND EXISTS (SELECT 1 FROM calls WHERE calls.task_id = turns.task_id))
+             AND (id = (SELECT message_id FROM turns WHERE id = ?1)
+               OR (turn_id = ?1 AND role = 'person' AND handed_at IS NOT NULL))
            ORDER BY ordinal DESC LIMIT 1`,
         )
-        .get(turnId, turnId);
+        .get(turnId);
       return row === undefined ? undefined : String(row.call_id);
     },
     saidBy(taskId, messageIds, turnIds) {

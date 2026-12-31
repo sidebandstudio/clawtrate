@@ -364,6 +364,35 @@ describe("a turn the agent refused for one model choice", () => {
     ).not.toHaveProperty("rules");
   });
 
+  it("#7196: a failed run keeps the model window as well as the reason and reset", () => {
+    const limit = {
+      failureMessage: "Limit reached",
+      failureChoice: "seven_day_sonnet",
+      resetsAt: 1_000,
+    };
+    expect(ended({ failureKind: "usage-limit", ...limit })).toMatchObject({
+      message: limit.failureMessage,
+      kind: "usage-limit",
+      choice: limit.failureChoice,
+      resetsAt: 1_000,
+    });
+    expect(ended({ failureKind: "other", ...limit })).not.toHaveProperty("choice");
+    expect(
+      ended({ failureKind: "usage-limit", ...limit, failureChoice: "seven_day_unknown" }),
+    ).not.toHaveProperty("choice");
+  });
+
+  it("#7556: a limit on another computer keeps its reset without naming this computer’s plan", () => {
+    const limit = { failureKind: "usage-limit", failureMessage: "Limit reached.", resetsAt: 2_000 };
+    const error = {
+      message: limit.failureMessage,
+      kind: limit.failureKind,
+      resetsAt: limit.resetsAt,
+    };
+    expect(ended(limit, { worksOn: "m1" })).toEqual(error);
+    expect(ended(limit)).toEqual({ ...error, subscription: "codex" });
+  });
+
   it("#5467: marks a run its agent's own free models stopped, with the time they go on, and no other", () => {
     const line = "OpenCode's free models are used up for now.";
     const limit = { failureMessage: line, failureChoice: "free-models", resetsAt: 1_000 };
