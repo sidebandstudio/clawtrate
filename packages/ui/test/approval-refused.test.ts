@@ -5,6 +5,7 @@ import { expect, it, vi } from "vitest";
 import { initialState, type Bot } from "@clawtrate/core";
 import { approvalCard } from "../../engine-client/src/fold/cards.ts";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { setBotSettingsOpener } from "../src/bots/settings-request.ts";
 import { ApprovalCardView } from "../src/cards/ApprovalCard.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { act, create, setUpRailWorld, type Instance } from "./rail-harness.ts";
@@ -15,7 +16,7 @@ const FULL = "The computer that keeps this chat is full. Make some room there, t
 const ada = { id: "ada", name: "Ada" } as Bot;
 
 /** The open card of a request, whose presses go to `invoke`. */
-async function open(invoke: CardEnv["invoke"], engine = true) {
+async function open(invoke: CardEnv["invoke"], engine = true, search = false) {
   const task = { id: "t-ada", botId: "ada", title: "Tide", status: "waiting" };
   const empty = fromSnapshot({
     ...{ t: "task.snapshot", task, sequence: 0, messages: [], turns: [], requests: [], items: [] },
@@ -23,6 +24,7 @@ async function open(invoke: CardEnv["invoke"], engine = true) {
   } as never);
   const payload = {
     ...{ turnId: "a", requestId: "r", kind: "approval", prompt: "Water it?", status: "open" },
+    ...(search && { action: { kind: "tool", tool: "WebSearch", exact: true } }),
     options: [
       { id: "allow_once", label: "Allow" },
       { id: "decline", label: "Decline" },
@@ -94,3 +96,25 @@ it("#7094: an approval whose answer was lost doesn't say that it wasn't sent", a
     "The engine didn't confirm your decision. It may or may not have been applied.",
   ]);
 });
+
+it.each(["", " Remove one in Rules first."])(
+  "#8627: Rules opens the bot whose Always allow list is full without answering again (%s)",
+  async (suffix) => {
+    const full = "Ada's list of what it does without asking is full.";
+    const invoke = vi.fn(async () => {
+      throw new Error(full + suffix);
+    });
+    const opened: string[] = [];
+    const forget = setBotSettingsOpener((id) => opened.push(id));
+    try {
+      const card = await open(invoke as never, true, true);
+      await card.press("allow-always");
+      expect(card.alerts()).toEqual([`Couldn't send your decision. ${full} Rules`]);
+      await card.press("Rules");
+      expect(opened).toEqual(["ada"]);
+      expect(invoke).toHaveBeenCalledTimes(1);
+    } finally {
+      forget();
+    }
+  },
+);
