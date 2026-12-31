@@ -123,6 +123,9 @@ type QuitAsk = {
   edits?: PageEdits;
 };
 
+/** What was chosen; undefined where nothing had to be asked. */
+type QuitAnswer = "keep" | "stop" | "cancel" | undefined;
+
 export type { PageEdits };
 const none: PageEdits = { pages: 0, files: 0 };
 const moreEdits = (now = none, before = none) =>
@@ -304,13 +307,19 @@ export function quitAsker(app: {
     // Restart and Move already asked in the window. Only new work needs another answer.
     return quitAsk(own, background, update, lost, entries, update ? added : edits);
   };
-  const choose = (update = false, added?: PageEdits): "keep" | "stop" | "cancel" | undefined => {
+  const choose = (update = false, added?: PageEdits): QuitAnswer | Promise<QuitAnswer> => {
     if (agreed) return "stop";
     if (asking) return "cancel";
     const ask = current(update, added);
     if (ask === null) return undefined;
     asking = true;
     const shown = app.show(ask.dialog, update);
+    // On Windows a restart's question doesn't hold this process either. The restart waits for it.
+    if (update && typeof shown !== "number")
+      return shown.then((answer) => {
+        asking = false;
+        return named(ask, answer);
+      });
     if (
       typeof shown !== "number" ||
       // A restart for an update goes on by itself: held, it would be a plain quit.
@@ -337,7 +346,7 @@ export function quitAsker(app: {
  */
 export function restartQuestion(
   own: () => Engine,
-  ask: (edits?: PageEdits) => "keep" | "stop" | "cancel" | undefined,
+  ask: (edits?: PageEdits) => QuitAnswer | Promise<QuitAnswer>,
   losses: () => readonly string[] = () => [],
   edits: () => PageEdits = () => none,
 ) {
@@ -357,14 +366,17 @@ export function restartQuestion(
       loses.every((key) => covered.includes(key))
     )
       return;
+    const answered = (choice: QuitAnswer) => {
+      if (choice === "keep" || choice === "cancel") return choice;
+      // The first answer gets a second look at handoff. Every later yes needs a fresh pause too.
+      const renew = named !== undefined && choice === "stop";
+      named = stops;
+      covered = loses;
+      confirmed = now;
+      return renew ? ("again" as const) : undefined;
+    };
     const choice = ask(added ? now : undefined);
-    if (choice === "keep" || choice === "cancel") return choice;
-    // The first answer gets a second look at handoff. Every later yes needs a fresh pause too.
-    const renew = named !== undefined && choice === "stop";
-    named = stops;
-    covered = loses;
-    confirmed = now;
-    return renew ? ("again" as const) : undefined;
+    return choice instanceof Promise ? choice.then(answered) : answered(choice);
   };
 }
 

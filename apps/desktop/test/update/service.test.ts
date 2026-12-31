@@ -2059,6 +2059,97 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+describe("a Windows restart whose question doesn't hold the app", () => {
+  type Answer = "stop" | "cancel" | "again" | undefined;
+  /** A verified update on Windows; the restart's questions are answered by the test, in turn. */
+  async function asked() {
+    const installer = installStandIn();
+    const quitAfterLaunch = vi.fn();
+    const log: string[] = [];
+    vi.mocked(installer.launch).mockImplementation(async () => {
+      log.push("launch");
+      return null;
+    });
+    const pauseRuns = vi.fn(async (on: boolean, startsOnly?: boolean) => {
+      log.push(`pause ${on}${startsOnly ? " starts" : ""}`);
+    });
+    const service = await start({ installer, quitAfterLaunch, pauseRuns });
+    onTestFinished(() => service.shutdown());
+    const id = await offer(service);
+    await service.download(id);
+    const questions: ((answer: Answer) => void)[] = [];
+    const restarted = service.askRestart(id, service.get().revision, () => {
+      log.push("ask");
+      return new Promise<Answer>((resolve) => questions.push(resolve));
+    });
+    const question = (count: number) =>
+      vi.waitFor(() => expect(questions).toHaveLength(count), { interval: 5 });
+    await question(1);
+    return {
+      ...{ service, id, restarted, installer, quitAfterLaunch, log },
+      async answer(answer: Answer) {
+        const count = questions.length;
+        questions.at(-1)!(answer);
+        return () => question(count + 1);
+      },
+      ready: () =>
+        expect(service.get()).toMatchObject({
+          state: { kind: "verified", offerId: id },
+          install: { kind: "restart-available", offerId: id },
+        }),
+    };
+  }
+
+  it("#8609: nothing else begins behind the question, and Cancel leaves the update ready", async () => {
+    const { service, id, restarted, answer, installer, quitAfterLaunch, ready } = await asked();
+    ready();
+    for (const command of [
+      service.check("stable", service.get().revision),
+      service.chooseTrack("nightly"),
+      service.download(id),
+      service.restart(id),
+    ])
+      expect((await command).outcome).toBe("busy");
+    await answer("cancel");
+    expect((await restarted).outcome).toBe("accepted");
+    ready();
+    expect(installer.launch).not.toHaveBeenCalled();
+    expect(quitAfterLaunch).not.toHaveBeenCalled();
+  });
+
+  it("#8609: what came behind the question is asked about before the installer starts, and Cancel leaves the update ready and lets the runs start", async () => {
+    const { service, restarted, answer, installer, quitAfterLaunch, log, ready } = await asked();
+    await (
+      await answer("stop")
+    )();
+    expect(log).toEqual(["ask", "pause true starts", "ask"]);
+    await answer("cancel");
+    expect((await restarted).outcome).toBe("accepted");
+    ready();
+    expect(log.at(-1)).toBe("pause false");
+    expect(installer.launch).not.toHaveBeenCalled();
+    expect(quitAfterLaunch).not.toHaveBeenCalled();
+    expect(service.handedOff).toBe(false);
+  });
+
+  it("#8609: each later yes renews the pause and looks again, and the app then quits once for the installer", async () => {
+    const { restarted, answer, quitAfterLaunch, log } = await asked();
+    await (
+      await answer("stop")
+    )();
+    await (
+      await answer("again")
+    )();
+    await answer(undefined);
+    expect((await restarted).outcome).toBe("accepted");
+    expect(log).toEqual([
+      ...["ask", "pause true starts", "ask", "pause true starts", "ask"],
+      ...["pause true", "launch"],
+    ]);
+    expect(quitAfterLaunch).toHaveBeenCalledOnce();
+  });
+});
+
 it("a Restart whose inspection fails carries the installer's record of why", async () => {
   const failure = {
     stage: "running-signature",
