@@ -487,4 +487,17 @@ describe("#8989: Check again under a program that doesn't start", () => {
     await page.give(broken);
     expect(page.words()).not.toContain(STILL);
   });
+
+  it("#8989: a check that failed takes away the words to open Clawtrate again, which the one before it brought", async () => {
+    const { doesntStart: _, ...there } = broken;
+    let away = false;
+    const page = await mount(row({ ...there, state: "not-found" }), {
+      computer: "this PC",
+      look: () => (away ? Promise.reject(new Error("away")) : Promise.resolve()),
+    });
+    for (away of [true, false, true]) {
+      await page.press(W.checkAgain);
+      expect(page.words().includes("quit Clawtrate and open it again")).toBe(!away);
+    }
+  });
 });

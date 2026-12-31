@@ -3607,6 +3607,9 @@ describe("a look cut short", () => {
           if (payload.subscription === undefined) continue;
           const value = answer!.value as Frame;
           if (payload.fresh) expect(value).toMatchObject(says);
+          // The Member's look finds the very copy that the Owner's found.
+          if (payload.fresh && payload.subscription === "claude")
+            expect(value.sameCopy).toBe(peer === member ? true : undefined);
           expect(Object.keys(value).filter((each) => !TOLD.split(" ").includes(each))).toEqual([]);
         }
       member.send({ t: "follow", stream: "shell" });
