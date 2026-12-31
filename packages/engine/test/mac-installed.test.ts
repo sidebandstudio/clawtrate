@@ -77,7 +77,7 @@ process.stdin.on("data", data => {
   record(command);
   if (status() === "waiting" && command === "s") return;
   if (status() === "dialog" && command === "i") return console.log("dialog");
-  console.log(["holding", "dialog", "during", "confirmation", "failure", "front", "used"].includes(status()) ? "ready" : status());
+  console.log(["holding", "behind", "dialog", "during", "confirmation", "failure", "front", "used"].includes(status()) ? "ready" : status());
 });`,
   );
   stub(
@@ -107,7 +107,9 @@ if (args[0] === "serve") {
       record(params.name);
       if (status() === "holding" && ["drag", "click", "press_key", "type_text"].includes(params.name)) return;
       if (params.name === "get_screen_size" && status() === "during") fs.writeFileSync(state, "dialog");
-      if (params.name === "get_desktop_state" && ["failure","confirmation"].includes(status())) {
+      if (params.name === "click" && status() === "behind") {
+        result = {isError:true, content:[], structuredContent:{code:"background_unavailable"}};
+      } else if (params.name === "get_desktop_state" && ["failure","confirmation"].includes(status())) {
         const reason = status() === "confirmation" ? "direct_capture_consent_required: " : "";
         result = {isError:true, content:[{type:"text",text:reason + "private detail"}]};
       } else {
@@ -422,6 +424,21 @@ describe.runIf(process.platform !== "win32")(
       await doing;
       await host.perform({ action: "check" }, signal);
       expect(commands().filter((each) => each.startsWith("release"))).toEqual(["release 128"]);
+      expect(warn).not.toHaveBeenCalled();
+    }, 15000);
+
+    it("#7298: a click the driver refused, as another app is in front, leaves nothing to release", async () => {
+      const { host, change, commands, begin, warn } = desktop();
+      begin();
+      await host.perform(shot, signal);
+      change("behind");
+      expect(await host.perform(click, signal)).toEqual({ status: "behind" });
+      // Any release would be refused here, with a warning.
+      change("refused");
+      host.close();
+      await host.perform({ action: "check" }, signal);
+      expect(commands()).toContain("click");
+      expect(commands().some((each) => each.startsWith("release"))).toBe(false);
       expect(warn).not.toHaveBeenCalled();
     }, 15000);
 

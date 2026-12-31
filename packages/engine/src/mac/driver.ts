@@ -172,8 +172,10 @@ export async function startDriver(
       result.isError === true &&
       (result.structuredContent as { code?: unknown } | undefined)?.code ===
         "background_unavailable"
-    )
+    ) {
+      held = [];
       throw new NotInFront();
+    }
     if ((result.isError && !partly) || "toolResult" in result)
       throw new Error("Computer action refused.");
     if (!Array.isArray(result.content)) throw new Error("Invalid computer response.");
