@@ -64,6 +64,17 @@ const shellOf = (launch: ProgramLaunch | undefined) =>
   (JSON.parse(launch!.env!.OPENCODE_CONFIG_CONTENT!) as { shell?: string }).shell;
 const secretOf = (launch: ProgramLaunch | undefined) => launch!.env!.OPENCODE_SERVER_PASSWORD!;
 
+/** A program that reports `version` of itself as it starts. */
+const reporting = (version: string) => (acp: ScriptedAcp) =>
+  acp.on("initialize", (call) =>
+    call.answer({
+      protocolVersion: 1,
+      agentCapabilities: OPENCODE_CAPABILITIES,
+      agentInfo: { name: "OpenCode", version },
+      authMethods: [],
+    }),
+  );
+
 describe("#5467: each OpenCode run", () => {
   it("#5467: gets a start of its own", async () => {
     const { adapter, launches } = starts();
@@ -246,8 +257,10 @@ describe("#5591: the commands of an OpenCode bot with full access", () => {
   const BASE = { PATH: "/usr/bin:/bin" };
   /** What `script` prints in the shell such a bot's commands run in, for a person with `env`. */
   const commandSays = async (env: Record<string, string>, script: string, version?: string) => {
-    const { adapter, launches } = starts(OPENCODE, undefined, version ? () => version : undefined);
+    const { adapter, launches } =
+      version === undefined ? starts() : starts(OPENCODE, reporting(version), () => version);
     await adapter.openSession({ ...INPUT, env, permissionMode: "full-access" });
+    expect(launches).toHaveLength(1);
     const given = launches[0]!.env as Record<string, string>;
     // OpenCode's own `shell` setting stays the person's to choose.
     expect(shellOf(launches[0])).toBeUndefined();
@@ -309,6 +322,12 @@ describe("#5591: the commands of an OpenCode bot with full access", () => {
       );
     },
   );
+
+  it.runIf(onUnix)("#5591: have a shell that is there when OpenCode is started again", async () => {
+    const { adapter, launches } = starts(OPENCODE, reporting("1.19.6"), () => "1.4.11");
+    await adapter.openSession({ ...INPUT, permissionMode: "full-access" });
+    expect(launches.map(({ env }) => existsSync(env!.SHELL!))).toEqual([false, true]);
+  });
 
   it("#5591: go through sh where there is no bash, as those of a bot that asks do", () => {
     const first = (permissionMode: PermissionMode, exists: () => boolean) =>
@@ -487,16 +506,6 @@ describe("#5467: OpenCode's version, read before each start", () => {
     await adapter.openSession(input);
     expect(launches).toHaveLength(1);
   });
-
-  const reporting = (version: string) => (acp: ScriptedAcp) =>
-    acp.on("initialize", (call) =>
-      call.answer({
-        protocolVersion: 1,
-        agentCapabilities: OPENCODE_CAPABILITIES,
-        agentInfo: { name: "OpenCode", version },
-        authMethods: [],
-      }),
-    );
 
   it.each([
     ["1.4.11", "1.19.6", ["acp", "--hostname", "127.0.0.1", "--no-mdns", "--port", OWN], true],
