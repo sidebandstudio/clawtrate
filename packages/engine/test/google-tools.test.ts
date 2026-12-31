@@ -649,6 +649,103 @@ it("#8582: a bot reads what comes after a picture in a mail, not only what comes
   expect(await body(parts("alternative", plain(" \r\n"), html(after)))).toBe(after);
 });
 
+it("#8734: a bot reads mail written as a web page as the person sees it, and gets where its links go", async () => {
+  const { s, read, body } = await mail();
+  const html = (words: string) => body(textIn("text/html", words));
+  expect(
+    await html(`<!DOCTYPE html><html><head><title>Order</title><style>td{color:red}</style></head>
+<body><div style="display:none">On its way&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;</div>
+<!--[if mso]><table><tr><td>Only for Outlook > 2016</td></tr></table><![endif]-->
+<h1>Don&rsquo;t wait, Zo&eacute;</h1><p>Your order is
+on its way. It comes to <b>&#8364;20</b>, not &#x20AC;25&#133;</p>
+<table><tr><td>Tea</td><td>&pound;4</td></tr><tr><td>Cups &amp;lt;2&amp;gt;</td><td>&pound;9</td></tr></table>
+<a href="https://shop.example/track?id=7&amp;from=mail"><img alt="Track the parcel" src="x"></a>
+<a href='https://shop.example/track?id=7&amp;from=mail'>Track it</a> or see <a class="b"
+ href="https://shop.example/help/">shop.example/help</a>, <a href="https://shop.example/off">un<i>sub</i>scribe</a>.
+<a href="https://shop.example/pixel"><img src="y"></a><a href="javascript:go()">Go</a>
+<a href="https://shop.example/rate"><div>Rate us</div></a></body></html>`),
+  ).toBe(
+    [
+      "On its way",
+      "Don’t wait, Zoé",
+      "Your order is on its way. It comes to €20, not €25…",
+      "Tea £4",
+      "Cups &lt;2&gt; £9",
+      "Track the parcel [1] Track it [1] or see shop.example/help, unsubscribe [2]. Go",
+      "Rate us [3]",
+      "[1] https://shop.example/track?id=7&from=mail",
+      "[2] https://shop.example/off",
+      "[3] https://shop.example/rate",
+    ].join("\n"),
+  );
+  // Lines laid out by hand stay, and a code that isn't one is left as it is.
+  expect(
+    await html("One<br>two<br><br><br>three<pre>a  1\nb  2</pre>&nosuch; &#99999999; R&D"),
+  ).toBe("One\ntwo\n\nthree\na 1\nb 2\n&nosuch; &#99999999; R&D");
+  // The search list writes them too.
+  s.fake.messages = [{ id: "m1", snippet: "Don&#39;t wait &amp;amp; see", payload: {} }];
+  expect(await read({})).toMatchObject({ messages: [{ snippet: "Don't wait &amp; see" }] });
+});
+
+it("#8734: the long addresses of a newsletter never cost its words, and the bot hears that some are missing", async () => {
+  const { body } = await mail();
+  const items = Array.from(
+    { length: 60 },
+    (_, item) =>
+      `<p><a href="https://news.example/${item}/${"x".repeat(400)}">Item ${item}</a></p>`,
+  );
+  const read = (await body(textIn("text/html", `${items.join("")}<p>That is all.</p>`)))!;
+  expect(read).toContain("Item 59 [60]\nThat is all.\n[1] https://news.example/0/");
+  expect(read.length).toBeLessThanOrEqual(16_000);
+  const listed = read.split("\n").filter((line) => /^\[\d+\] /.test(line));
+  expect(listed.every((line) => line.endsWith("x".repeat(400)))).toBe(true);
+  expect(read.endsWith(`\n(${60 - listed.length} more link addresses don't fit here.)`)).toBe(true);
+});
+
+it("#8734: a mail built to be slow to read is read at once", async () => {
+  const { body } = await mail();
+  const slow = [
+    "<!--",
+    "<a href=",
+    "<div> ",
+    "&#",
+    "<img alt=' ",
+    "\u200b ",
+    "<a href='https://a.example/'>",
+  ];
+  for (const piece of slow) {
+    const began = performance.now();
+    await body(textIn("text/html", `Before${piece.repeat(1_000_000 / piece.length)}`));
+    expect(performance.now() - began, piece).toBeLessThan(3000);
+  }
+});
+
+it("#8735: a bot hears which files a mail has, also when it has no words", async () => {
+  const { s, read } = await mail();
+  const file = (filename: string, mimeType = "application/pdf") => ({
+    mimeType,
+    filename,
+    headers: [{ name: "Content-Disposition", value: "attachment" }],
+    body: { attachmentId: `file-${filename}`, size: 9 },
+  });
+  const message = async (...parts: object[]) => {
+    s.fake.messages = [{ id: "m1", payload: { mimeType: "multipart/mixed", headers: [], parts } }];
+    return (await read({ message_id: "m1" })).message;
+  };
+  expect(await message(file("Contract.pdf"))).toMatchObject({ body: "", files: ["Contract.pdf"] });
+  const inner = { mimeType: "multipart/mixed", parts: [file("", "message/rfc822"), file("b.csv")] };
+  expect(await message(textIn("text/plain", "Both here"), inner)).toMatchObject({
+    body: "Both here",
+    files: ["message/rfc822", "b.csv"],
+  });
+  expect(await message(textIn("text/plain", "No file"))).not.toHaveProperty("files");
+  const many = Array.from({ length: 50 }, (_, at) => file(`${at}.pdf`));
+  const most = await message({ mimeType: "multipart/mixed", parts: many }, file("last.pdf"));
+  expect(most.files).toHaveLength(50);
+  expect(most).toMatchObject({ files_left_out: 1 });
+  expect(s.fake.api.filter((path) => path.includes("/attachments/"))).toEqual([]);
+});
+
 it("#8583: a bot asked for today's mail finds what came since midnight here, not in California", async () => {
   const { s, read } = await mail();
   const asked: (string | null)[] = [];
@@ -784,7 +881,7 @@ it("#3634: HTML is read in one pass, a script or style dropped, an unclosed one 
         message: { body: string };
       }
     ).message.body;
-  expect(await read("m1")).toBe("Dock A\n Dock B & C");
+  expect(await read("m1")).toBe("Dock A\nDock B & C");
   expect((await read("m2")).trim()).toBe("Opens today");
   expect((await read("m3")).trim()).toBe("Before");
 });

@@ -58,7 +58,7 @@ On reconnect or a change to permissions, verify the same subject before replacin
 
 Start with reading mail, listing calendar events and saving drafts. Ask for each scope only when needed.
 
-- For [Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes), use `gmail.readonly` to search and read mail and `gmail.compose` to save a draft. Google also permits sending under `gmail.compose`. The engine must check Send separately. Draft never sends.
+- For [Gmail](https://developers.google.com/workspace/gmail/api/auth/scopes), use `gmail.readonly` to search and read mail and `gmail.compose` to save a draft. Google also permits sending under `gmail.compose`. The engine must check Send separately. Draft never sends. A bot reads a mail’s words, where its links go and the names of its files, and never opens a file.
 - For [Calendar](https://developers.google.com/workspace/calendar/api/auth), use `calendar.events.readonly` to list events. Changing events would need a separate grant and explicit approval for the wider scope.
 
 Send is Off or Ask, never Allow. Only the person who connected the account may approve a send from it, on their own paired device. Even an Owner cannot approve for someone else. The `operate` scope alone never permits approval. Before each send, show that person the exact recipients, subject and message and ask once. Approval covers only that message to those recipients from that account. If any of it changes, ask again.
