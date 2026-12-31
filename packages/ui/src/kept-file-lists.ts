@@ -34,6 +34,8 @@ export type Attached = {
   unkept?: "full" | "other" | undefined;
   /** Nothing is left of it to send: gone from where it was kept, or sent with another message. */
   missing?: "gone" | "sent";
+  /** It came back where the app can't tell whether the person had removed it, until they say. */
+  mayBeRemoved?: true;
   /** Up left a place for this sent file. Only its own message can supply a private name again. */
   recalled?: { message: string; index: number };
   /** It could not be read, so the host never got it: only the person can choose it again. */
@@ -98,10 +100,14 @@ function storedFileOf(value: unknown): StoredFile {
     ...(reading && (missing === "gone" || missing === "sent") && { missing }),
   };
 }
+/** The browser let this page read what it keeps: where it no longer does, a file may be kept there. */
+export let hasRead = false;
 /** The files kept in the browser under `name`; none it can't read as such. */
 export function storedAt(name: string): StoredFile[] {
   try {
-    const list: unknown = JSON.parse(localStorage.getItem(name) ?? "[]");
+    const value = localStorage.getItem(name);
+    hasRead = true;
+    const list: unknown = JSON.parse(value ?? "[]");
     return Array.isArray(list) ? list.map(storedFileOf) : [];
   } catch {
     return [];

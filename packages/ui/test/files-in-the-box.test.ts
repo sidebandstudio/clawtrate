@@ -375,6 +375,39 @@ it("#7449: a late picture read cannot replace a file chosen again", async () => 
   await at.close();
 });
 
+it("#8608: a picture Up reads late never replaces one the person removed where that couldn't be saved", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  const read = Promise.withResolvers<unknown>();
+  host.picture = () => read.promise;
+  const photo = { fileName: "bed.png", mimeType: "image/png", sizeBytes: 3 };
+  host.answer = async () => ({ messageId: "m1" });
+  const at = await box(engine, host, { text: "Look", attachments: [photo] });
+  await at.add(photo.fileName, "abc", photo.mimeType);
+  await at.press();
+  host.store.release(host.holds());
+  await at.press("ArrowUp");
+  const refuse = () => {
+    throw new Error("QuotaExceededError");
+  };
+  Object.assign(localStorage, { setItem: refuse, removeItem: refuse });
+  await at.takeOff("bed.png");
+  expect(at.said.at(-1)).toBe("bed.png couldn't be removed. Your message goes without it.");
+  await act(async () =>
+    read.resolve({
+      status: "content",
+      mimeType: photo.mimeType,
+      bytes: 3,
+      transfer: { data: "YWJj", chunks: 1, id: null },
+    }),
+  );
+  await settled();
+  expect(at.chips()[0]).toContain("Already sent.");
+  await at.press();
+  expect(host.messages()).toHaveLength(2);
+  expect(host.messages()[1]).toMatchObject({ text: "Look", attachmentIds: [] });
+  await at.close();
+});
+
 it("#7449: Up names a picture of unknown origin without reading or keeping it", async () => {
   const host = hostOf();
   const photo = { fileName: "older.png", mimeType: "image/png", sizeBytes: 3 };
