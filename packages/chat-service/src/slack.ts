@@ -2,7 +2,7 @@
 // takes from an event. A name, a text or an error of Slack's never leaves this file for a log.
 import type { ChatFace, ChatSendFailure } from "@clawtrate/core";
 import { CHAT_CARD_MAX, CHAT_PART_MAX, chatLength } from "@clawtrate/core";
-import { namesAnother } from "./links.ts";
+import { namesAnother, withoutPlaceLinks } from "./links.ts";
 import { within } from "./room.ts";
 
 export const SLACK_SCOPES = [
@@ -200,7 +200,7 @@ function styled(text: string): string {
   const links: string[] = [];
   const kept = (link: string) => `\u0000${links.push(link) - 1}\u0000`;
   return (
-    text
+    withoutPlaceLinks(text)
       .replaceAll("\u0000", "")
       .replace(
         /!?\[([^[\]\n]{0,1000})\]\((https?:\/\/[^\s()|]+(?:\([^\s()|]*\)[^\s()|]*)*)\)/g,
