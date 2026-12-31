@@ -334,12 +334,17 @@ export async function readArtifact(
   if (file.artifactId === null) return { status: "not-handed-over" };
   try {
     const stamp = await screenStamp(bridge, request.shown);
+    if (!current()) return null;
     const read = await bridge.invoke({
       type: "readChatFile",
       key: request.taskKey,
       artifactId: file.artifactId,
       stamp,
     });
+    // Only the engine's answer that the file isn't there makes it gone (#3880), and it is gone
+    // for the preview that took this one's place too.
+    if (read.status === "failed" && read.gone) markGone(file);
+    if (read.status !== "content" && !current()) return null;
     switch (read.status) {
       case "too-large":
         return { status: "too-large", size: file.sizeBytes };
@@ -348,11 +353,10 @@ export async function readArtifact(
       case "elsewhere":
         return { status: "elsewhere", url: read.url, host: read.host };
       case "failed":
-        // Only the engine's answer that the file isn't there makes it gone (#3880).
-        if (read.gone) markGone(file);
         return { status: "failed", message: read.message, ...(read.gone ? { gone: true } : {}) };
     }
-    const data = await collectBytes(bridge, read.transfer, read.bytes);
+    const data = await collectBytes(bridge, read.transfer, read.bytes, current);
+    if (data === null || !current()) return null;
     if (!(data instanceof Uint8Array)) return { status: "failed", message: data.message };
     const phase = contentPhase(file, read.mimeType || null, data);
     if (phase.status !== "content") return phase;
@@ -363,6 +367,7 @@ export async function readArtifact(
         : phase)
     );
   } catch (error) {
+    if (!current()) return null;
     return { status: "failed", message: error instanceof Error ? error.message : String(error) };
   }
 }

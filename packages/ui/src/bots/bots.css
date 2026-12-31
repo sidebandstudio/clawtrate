@@ -3305,6 +3305,18 @@ button.b-open > .icon {
   scroll-margin-block: 12px;
 }
 
+.memory-sharing {
+  display: grid;
+  flex: 1 1 100%;
+  min-width: 0;
+  gap: var(--space-2);
+}
+
+.memory-sharing .input {
+  width: 100%;
+  min-width: 0;
+}
+
 /* As tall as its text, from two lines to ten; a longer one scrolls. */
 .memory-item textarea.input {
   min-width: 0;
@@ -4050,4 +4062,35 @@ pre.instructions-text {
 /* The bots others deleted, at the foot of a page of settings: a group's distance from what is above. */
 .b-deleted-bots {
   margin-top: 28px;
+}
+
+.b-project {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  overflow-wrap: anywhere;
+}
+.b-project .b-field,
+.b-project .b-hint {
+  margin: 0;
+  min-width: 0;
+}
+.b-sheet .b-project .b-field textarea.input {
+  height: auto;
+  min-height: 5lh;
+  max-height: 30vh;
+  overflow-y: auto;
+  field-sizing: content;
+}
+
+.b-project-line {
+  text-wrap: balance;
+}
+.b-project-line > span {
+  display: inline-flex;
+  gap: var(--space-3);
+}
+.b-project-line .link-button {
+  font-size: inherit;
 }

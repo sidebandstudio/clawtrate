@@ -600,8 +600,12 @@ export type BridgeCommand =
    * With `failed`, the host reads only if the task is still in `error` with that error.
    */
   | { type: "reloadSession"; key: string; failed?: string }
-  /** Read the page before what an open task shows: its reader reached the top (#1670). */
-  | { type: "loadEarlier"; key: string }
+  /**
+   * Read the page before what an open task shows: its reader reached the top (#1670). With `way`,
+   * also once no more fits, and what is farthest from there is let go (`Transcript.gapBefore`):
+   * `up`, above all that is shown; `down`, below the older part; `newest`, above the newest one.
+   */
+  | { type: "loadEarlier"; key: string; way?: "up" | "down" | "newest" }
   /**
    * Where the reader is in an open task, on another machine's engine: the message at the reading
    * line and how far its top is from it, or null at the end. The desktop app keeps it with the
@@ -834,6 +838,8 @@ export type BridgeCommand =
       key: string;
       questionId: string;
       answers: Record<string, QuestionAnswer[]>;
+      /** For the run that waits alone: it starts no other if that one is over by then. */
+      liveOnly?: true;
       stamp?: GatewayStamp;
     }
   /** With `skip`, a `needs_` question is answered with the skip's words (`dismissQuestion`). */
@@ -938,6 +944,16 @@ export type BridgeCommand =
   | { type: "listMemory"; botId: string }
   /** On the engine: the bot's memory items in every scope, the person's profile among them. */
   | { type: "listMemoryItems"; botId: string }
+  | {
+      type: "shareMemoryItem";
+      botId: string;
+      id: string;
+      revision: string;
+      entryId: string;
+      teamId: string;
+      stamp: GatewayStamp;
+    }
+  | { type: "unshareMemoryItem"; entryId: string; teamId: string; stamp: GatewayStamp }
   /** On the engine: what the bot gets when its next turn starts in its main task. */
   | { type: "readTurnContext"; botId: string }
   /** On the engine: one memory item changed, or removed for null, saved as the person's. */
@@ -1533,6 +1549,7 @@ export type BridgeCommand =
    * folder the engine makes for it. `stamp` is where the page was read.
    */
   | { type: "addSubscription"; agent: "claude" | "codex"; name: string; stamp: GatewayStamp }
+  | { type: "previewBotFolder"; path: string; stamp: HelloStamp }
   /** New bot: its name and picture, and the account it runs on (null: the gateway chooses). */
   | {
       type: "createBot";
@@ -1545,6 +1562,7 @@ export type BridgeCommand =
       verifyAccountModel?: boolean;
       /** What the person said the bot is for: kept in its instructions (`bot-job.ts`). */
       job?: string;
+      instructions?: string;
       /** Whether it asks before changes; none is the engine's default, which asks. */
       permissions?: "full" | "ask";
       /** Where New bot was read (`GatewayStamp`); nothing is created anywhere else. */
@@ -2299,6 +2317,14 @@ export type BridgeCommand =
       proposal?: BotTeamPress;
       stamp: GatewayStamp;
     }
+  | {
+      type: "pauseBotTeamHelper";
+      teamId: string;
+      botId: string;
+      revision: number;
+      paused: boolean;
+      stamp: GatewayStamp;
+    }
   /** Removes one, kept for an hour for `restoreBotTeam`. Its bots and chats stay. */
   | { type: "removeBotTeam"; teamId: string; stamp: GatewayStamp }
   | { type: "restoreBotTeam"; teamId: string; stamp: GatewayStamp }
@@ -2676,6 +2702,8 @@ export type BridgeResultByType = {
   readTaskFile: FileRead;
   listMemory: MemoryList;
   listMemoryItems: MemoryItems;
+  shareMemoryItem: void;
+  unshareMemoryItem: void;
   readTurnContext: TurnContext;
   changeMemoryItem: void;
   readMemoryItemSource: MemoryItemSource;
@@ -2803,6 +2831,7 @@ export type BridgeResultByType = {
   confirmAccountHome: void;
   /** The account the new subscription is. */
   addSubscription: { profileId: string };
+  previewBotFolder: ProjectFolder;
   createBot: CreatedBot;
   dismissBotCreation: void;
   sendSetupMessage: { messageId: string; sent?: false };
@@ -2943,6 +2972,7 @@ export type BridgeResultByType = {
   decideServiceWait: void;
   createBotTeam: { teamId: string; unavailable?: true };
   updateBotTeam: void;
+  pauseBotTeamHelper: void;
   removeBotTeam: void;
   restoreBotTeam: void;
   /** `botId`: whose task it is, who leads the team now, whoever the window showed. */
@@ -3147,6 +3177,8 @@ export type ClawtrateBridge = {
    * receives none: the web preview. The fixture mode's come from its `openLink`.
    */
   onChatLink?(listener: (link: ChatLinkDelivery) => void): () => void;
+  /** The person chose Connect a device in this computer's native menu. */
+  onConnectDevice?(listener: () => void): () => void;
   /**
    * The host's system notifications (docs/design/notifications.md): each bot's switch, the
    * system's answer, and the task a chosen notification opens. Absent where the host shows none:
@@ -3155,6 +3187,8 @@ export type ClawtrateBridge = {
   notifications?: DesktopNotifications;
   /** Opens Tailscale's HTTPS certificate controls in the browser. Only the host knows the URL. */
   openTailscaleCertificates?(): Promise<boolean>;
+  /** Open the installed app on this computer. The host alone chooses its path. */
+  openTailscaleApp?(): Promise<boolean>;
   /**
    * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
    * only to the window in front and never in quick succession. Absent everywhere else.
@@ -3219,15 +3253,15 @@ const THERMAL_STATES: readonly ThermalState[] = [
 export const lowPowerOf = (raw: unknown): boolean => raw === true;
 
 export type MacPermission = "recording" | "accessibility";
-/** Whether macOS has given each. One the app can't tell now, or may not use, is left out. */
-export type MacPermissions = { [permission in MacPermission]?: boolean };
+/** A timed-out check is null. Older hosts omit an answer they couldn't get. */
+export type MacPermissions = { [permission in MacPermission]?: boolean | null };
 
-/** The permissions from the host, checked: anything but true or false is left out. */
+/** Only a boolean is a decision. An empty reply is also used where the Mac host is unavailable. */
 export function macPermissionsOf(raw: unknown): MacPermissions {
   const { recording, accessibility } = (raw ?? {}) as Record<string, unknown>;
   return {
-    ...(typeof recording === "boolean" && { recording }),
-    ...(typeof accessibility === "boolean" && { accessibility }),
+    ...((typeof recording === "boolean" || recording === null) && { recording }),
+    ...((typeof accessibility === "boolean" || accessibility === null) && { accessibility }),
   };
 }
 
@@ -4156,6 +4190,16 @@ function importPath(value: unknown): { path?: string } {
 /** The most bots one import may name, as the engine takes them. */
 export const MAX_IMPORT_BOTS = 500;
 
+/** Editable suggestions from one project. Only the words accepted at Create become the bot's. */
+export interface ProjectFolder {
+  path: string;
+  name: string;
+  job: string;
+  instructions: string;
+  sources: string[];
+  left: string[];
+}
+
 /** An agent kind the engine knows. Whether a bot can start on it is the engine's to say. */
 const isEngineAgent = (value: unknown): value is EngineAgentKind =>
   value === "claude" ||
@@ -4801,6 +4845,7 @@ function routineFields(value: Record<string, unknown>): RoutineFields {
     target: oneOf(value.target, ["isolated", "main", "other"] as const, "target"),
     delivery: oneOf(value.delivery, ["none", "announce", "webhook", "other"] as const, "delivery"),
     ...(value.files === undefined ? {} : { files: routineFiles(value.files) }),
+    ...(value.fileIds === undefined ? {} : { fileIds: routineFileIds(value.fileIds) }),
   };
 }
 
@@ -5976,6 +6021,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         name: shortText(command.name, 128, "name"),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "previewBotFolder":
+      return {
+        type: "previewBotFolder",
+        path: shortText(command.path, 4096, "folder"),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "createBot":
       return {
         type: "createBot",
@@ -5998,6 +6049,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.job === undefined
           ? {}
           : { job: shortText(command.job, MAX_BOT_JOB_CHARS * 4, "job") }),
+        ...(command.instructions === undefined
+          ? {}
+          : { instructions: shortText(command.instructions, 1024 * 1024, "instructions") }),
         ...(command.permissions === undefined
           ? {}
           : { permissions: oneOf(command.permissions, ["full", "ask"], "permissions") }),
@@ -6729,6 +6783,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         key: sessionKey(command.key),
         questionId: id(command.questionId, "question id"),
         answers: answers(command.answers),
+        ...(command.liveOnly === true && { liveOnly: true as const }),
         ...(command.stamp !== undefined ? { stamp: gatewayStampOf(command.stamp) } : {}),
       };
     case "dismissQuestion":
@@ -6871,7 +6926,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { failed: shortText(command.failed, MAX_MESSAGE_LINE_CHARS, "error") }),
       };
     case "loadEarlier":
-      return { type: "loadEarlier", key: sessionKey(command.key) };
+      if (
+        command.way !== undefined &&
+        command.way !== "up" &&
+        command.way !== "down" &&
+        command.way !== "newest"
+      )
+        throw new Error("invalid way");
+      return {
+        type: "loadEarlier",
+        key: sessionKey(command.key),
+        ...(command.way && { way: command.way }),
+      };
     case "keepPlace": {
       const { item, offset } = command;
       if (typeof offset !== "number" || !Number.isFinite(offset) || Math.abs(offset) > 1e6)
@@ -6973,6 +7039,23 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         text,
         stamp: gatewayStampOf(command.stamp),
       };
+    }
+    case "shareMemoryItem":
+    case "unshareMemoryItem": {
+      const target = {
+        teamId: id(command.teamId, "team"),
+        entryId: id(command.entryId, "memory entry"),
+        stamp: gatewayStampOf(command.stamp),
+      };
+      return command.type === "unshareMemoryItem"
+        ? { type: command.type, ...target }
+        : {
+            type: command.type,
+            ...target,
+            botId: botId(command.botId),
+            id: id(command.id, "memory id"),
+            revision: id(command.revision, "memory revision"),
+          };
     }
     case "removeMemoryItem":
     case "readMemoryItemSource":
@@ -7400,6 +7483,15 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "stopBotTeam":
       return { type: command.type, key: sessionKey(command.key) };
+    case "pauseBotTeamHelper":
+      return {
+        type: command.type,
+        teamId: id(command.teamId, "team"),
+        botId: botId(command.botId),
+        revision: count(command.revision, Number.MAX_SAFE_INTEGER, "revision"),
+        paused: flag(command.paused),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "removeBotTeam":
     case "restoreBotTeam":
     case "openBotTeamChat":

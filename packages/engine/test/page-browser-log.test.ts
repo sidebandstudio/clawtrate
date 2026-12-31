@@ -2,6 +2,7 @@
 // step, how the browser ended and where in its own source, and never a word of the page. The
 // browser is a stand-in that ends as each check says.
 import type * as ChildProcess from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import type * as Fs from "node:fs";
 import { join } from "node:path";
@@ -11,7 +12,11 @@ import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { WORKOUT_COLLECTIONS, workoutsHtml } from "../../../tools/sample-apps.ts";
 import { startEngine } from "../src/index.ts";
-import { previewInChrome } from "../src/tools/page-preview.ts";
+import { makeApp, reviseApp } from "../src/tools/apps.ts";
+import { createFileStore } from "../src/tools/files.ts";
+import { previewInChrome, previewsRunning } from "../src/tools/page-preview.ts";
+import type { ToolContext } from "../src/tools/tool.ts";
+import { appSetUp } from "./app-record.ts";
 import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 interface StandIn {
@@ -32,7 +37,9 @@ const ANSWERS: Record<string, object> = {
   "Target.createTarget": { targetId: "tab" },
   "Target.attachToTarget": { sessionId: "session" },
   "Runtime.evaluate": { result: { objectId: "global" } },
-  "Runtime.callFunctionOn": { result: { value: { height: 100, errors: [] } } },
+  "Runtime.callFunctionOn": {
+    result: { value: { height: 100, errors: [], logs: [], found: [], writes: [] } },
+  },
   "Page.captureScreenshot": { data: "iVBORw0KGgo=" },
 };
 
@@ -244,12 +251,180 @@ it("#6955: a helper that keeps a dead browser's output open doesn't hold up the 
   expect(stand.all[0]!.stderr.destroyed).toBe(true);
 });
 
-it("#6955: an app that can't be made leaves both browsers' ends in the log, tells the bot to try once more and the person only what went wrong", async () => {
-  stand.plays = [exits, exits];
-  const input = {
-    ...{ name: "Workouts", icon: "dumbbell", tint: "green" },
-    ...{ collections: WORKOUT_COLLECTIONS, html: workoutsHtml() },
-  };
+const input = {
+  ...{ name: "Workouts", icon: "dumbbell", tint: "green" },
+  ...{ collections: WORKOUT_COLLECTIONS, html: workoutsHtml() },
+};
+
+/** One real turn and app record. Only the browser and its clocks are stand-ins. */
+async function appTurn() {
+  const set = await appSetUp();
+  const record = set.record();
+  const taskId = set.taskId;
+  const message = set.ok("message.send", { taskId, text: "Make a workout tracker" });
+  const turnId = record.view((state) => state.turnOfMessage(message))!.id;
+  const begun = record.commit({
+    id: randomUUID(),
+    kind: "turn.begin",
+    payload: { turnId, subscriptionId: "codex", canSteer: true },
+    at: ++set.clock.now,
+  });
+  expect(begun.receipt.error).toBeNull();
+  const lines: string[] = [];
+  const context = {
+    botId: "pip",
+    taskId,
+    turnId,
+    record,
+    botsRoot: set.botsRoot,
+    signal: new AbortController().signal,
+    files: createFileStore(tempDir("app-check-")),
+    sweepFiles: () => {},
+    startedThisTurn: () => ({ count: 0 }),
+    log: (line: string) => lines.push(line),
+    commit: (kind, payload, id = `report:tool:${randomUUID()}`) =>
+      record.commit({ id, kind, payload, at: ++set.clock.now }),
+    refusal: (kind, payload) =>
+      record.refusal({ id: `report:tool:${randomUUID()}`, kind, payload, at: set.clock.now }),
+  } satisfies Partial<ToolContext>;
+  const apps = () => record.view((state) => state.appsFor("pip"));
+  const files = () => record.snapshot(taskId).messages.filter((message) => message.file);
+  return { set, context: context as unknown as ToolContext, lines, apps, files };
+}
+
+/** The command in flight. Return the answer only when the check says so. */
+function pending(method: string) {
+  const waiting = Promise.withResolvers<() => void>();
+  const play = at(method, (browser, id) =>
+    waiting.resolve(() => browser.answer(id, { result: ANSWERS[method] ?? {} })),
+  );
+  return { play, ready: waiting.promise };
+}
+
+const oneClosed = () => {
+  expect(stand.all).toHaveLength(1);
+  expect(stand.all[0]!.stderr.destroyed).toBe(true);
+  expect(previewsRunning()).toBe(0);
+};
+
+it("#8736: a slow first start keeps the same browser and a good app gets its full check and is published once", async () => {
+  const e = await appTurn();
+  const start = pending("Target.setDiscoverTargets");
+  const page = pending("Runtime.callFunctionOn");
+  stand.plays = [(browser, command) => start.play(browser, command) || page.play(browser, command)];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const made = makeApp.run(input, e.context);
+    const started = await start.ready;
+    await vi.advanceTimersByTimeAsync(45_000);
+    expect(stand.all).toHaveLength(1);
+    expect(stand.all[0]!.stderr.destroyed).toBe(false);
+    expect(e.apps()).toEqual([]);
+    started();
+    const checked = await page.ready;
+    await vi.advanceTimersByTimeAsync(13_999);
+    expect(e.files()).toEqual([]);
+    checked();
+    expect(await made).toMatchObject({ title: "Workouts", png: "iVBORw0KGgo=" });
+    expect(e.apps()).toHaveLength(1);
+    expect(e.files()).toMatchObject([{ file: { app: e.apps()[0]!.id } }]);
+    oneClosed();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#8736: a start too slow twice ends the check and keeps the old app and its entries", async () => {
+  const e = await appTurn();
+  const app = e.set.make();
+  e.set.add(app, "s1", { weight: 185 });
+  const before = [e.set.get(app), e.set.records(app)];
+  const start = pending("Target.createTarget");
+  stand.plays = [start.play];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const result = expect(
+      reviseApp.run({ app, note: "New view", html: input.html }, e.context),
+    ).rejects.toMatchObject({
+      forPerson: "The update isn't published yet, so the old version stays.",
+      cause: { message: "Target.createTarget: startup time limit" },
+    });
+    await start.ready;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(stand.all[0]!.stderr.destroyed).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    await result;
+    expect(told(e.lines)).toEqual([stopped("Target.createTarget: startup time limit")]);
+    expect([e.set.get(app), e.set.records(app)]).toEqual(before);
+    expect(e.files()).toEqual([]);
+    oneClosed();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#8736: a slow page still stops at fourteen seconds without a second browser or a publication", async () => {
+  const e = await appTurn();
+  const page = pending("Runtime.callFunctionOn");
+  stand.plays = [page.play];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const result = expect(makeApp.run(input, e.context)).rejects.toMatchObject({
+      forPerson: "The app isn't published yet.",
+      cause: { message: "Runtime.callFunctionOn: page time limit" },
+    });
+    await page.ready;
+    await vi.advanceTimersByTimeAsync(14_000);
+    await result;
+    expect(e.apps()).toEqual([]);
+    expect(e.files()).toEqual([]);
+    oneClosed();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#8736: Stop during the extra startup wait closes the browser even when the tool connection stays open", async () => {
+  const e = await appTurn();
+  const start = pending("Target.setDiscoverTargets");
+  stand.plays = [start.play];
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+  try {
+    const result = expect(makeApp.run(input, e.context)).rejects.toMatchObject({
+      forPerson: undefined,
+    });
+    await start.ready;
+    await vi.advanceTimersByTimeAsync(31_000);
+    e.set.ok("turn.stop", { turnId: e.context.turnId });
+    await result;
+    expect(e.context.signal.aborted).toBe(false);
+    expect(e.apps()).toEqual([]);
+    expect(e.files()).toEqual([]);
+    oneClosed();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#8736: a fault reported by the app is held back for a fix, without another look", async () => {
+  const e = await appTurn();
+  stand.plays = [
+    at("Runtime.callFunctionOn", (browser, id) =>
+      browser.answer(id, {
+        result: { result: { value: { errors: ["Broken control"], logs: [] } } },
+      }),
+    ),
+  ];
+  await expect(makeApp.run(input, e.context)).rejects.toMatchObject({
+    message: expect.stringContaining("Broken control"),
+    forPerson: "Clawtrate tried the app first and found something for the bot to put right.",
+  });
+  expect(e.apps()).toEqual([]);
+  expect(e.files()).toEqual([]);
+  oneClosed();
+});
+
+async function makingApp() {
   const agent = new ScriptedAgent({
     turns: [[{ type: "tool", id: "make", tool: "make_app", input, tell: true }]],
   });
@@ -281,6 +456,31 @@ it("#6955: an app that can't be made leaves both browsers' ends in the log, tell
     ...{ t: "command", id: "send", kind: "message.send" },
     payload: { taskId, text: "Make a workout tracker" },
   });
+  return { lines, peer, until, taskId };
+}
+
+it("#8736: the task reports its app check and Stop closes the browser in the middle of it", async () => {
+  const page = pending("Runtime.callFunctionOn");
+  stand.plays = [page.play];
+  const { peer, until, taskId } = await makingApp();
+  await page.ready;
+  peer.send({ t: "follow", stream: "shell" });
+  const taskIn = (frame: Frame) => (frame.tasks as Frame[]).find((task) => task.id === taskId);
+  const shell = await until((frame) => frame.t === "shell");
+  const task = taskIn(shell)!;
+  expect(task.checkingApp).toBe(true);
+  const { turnId } = task.running as Frame;
+  peer.send({ t: "command", id: "stop", kind: "turn.stop", payload: { turnId } });
+  await until((frame) => frame.t === "shell" && !taskIn(frame)?.checkingApp);
+  await vi.waitFor(oneClosed);
+  peer.send({ t: "follow", stream: "task", taskId });
+  const snapshot = await until((frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+  expect((snapshot.messages as Frame[]).filter((message) => message.file)).toEqual([]);
+});
+
+it("#6955: an app that can't be made leaves both browsers' ends in the log, tells the bot to try once more and the person only what went wrong", async () => {
+  stand.plays = [exits, exits];
+  const { lines, peer, until, taskId } = await makingApp();
   const browsers = () => lines.filter((line) => line.startsWith("A page's temporary browser"));
   await vi.waitFor(() => expect(browsers()).toHaveLength(2), { timeout: 10_000 });
   expect(told(browsers())).toEqual([EXITED, EXITED]);
@@ -300,6 +500,8 @@ it("#6955: an app that can't be made leaves both browsers' ends in the log, tell
     text: `${why} There is no app yet. Try once more. If it fails again, tell the person that the app couldn't be made.`,
   });
   // The row under "Couldn't make an app" is drawn from the call as recorded.
-  expect(shown.items).toMatchObject([{ id: "make", status: "failed", detail: why }]);
+  expect(shown.items).toMatchObject([
+    { id: "make", status: "failed", detail: "The app isn't published yet." },
+  ]);
   expect(messages.filter((message) => message.file)).toEqual([]);
 });

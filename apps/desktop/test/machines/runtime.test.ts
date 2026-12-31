@@ -638,10 +638,17 @@ describe("a machine reached over SSH", () => {
     ],
     [
       "a refused sign-in",
-      { proof: { code: 255, stderr: "Permission denied (publickey).\n" } },
+      { proof: { code: 255, stderr: "Permission denied.\n" } },
       "reach",
       "connected",
       { state: "sign-in-failed" },
+    ],
+    [
+      "a key-only refusal without a verified public key",
+      { proof: { code: 255, stderr: "Permission denied (publickey).\n" } },
+      "reach",
+      "connected",
+      { state: "sign-in-failed", why: "keys-only", identity: "unavailable" },
     ],
     [
       "a machine it can't reach",

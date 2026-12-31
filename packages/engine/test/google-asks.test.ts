@@ -1073,6 +1073,29 @@ it("#4249: a bot's rule against a Google tool wins over a switch that is on", as
 });
 
 it.each(ALL)(
+  "#8650: $tool without access leaves one bot card and no approval or Google call",
+  async ({ tool, input }) => {
+    const s = await setup();
+    const { taskId, call, cards } = await s.chat();
+    for (const address of [NOBODY, DESK])
+      expect((await call(tool, input, address)).refused).toBe(true);
+    const notices = s.record
+      .snapshot(taskId)
+      .messages.filter((m) => m.line?.kind === "google-access");
+    expect(notices.map((m) => m.line)).toEqual([
+      {
+        kind: "google-access",
+        botId: BOT,
+        botSequence: s.record.view((state) => state.bot(BOT)!.botSequence),
+      },
+    ]);
+    expect(notices[0]!.text).not.toContain("@");
+    expect(cards()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
+  },
+);
+
+it.each(ALL)(
   "#4249: $tool with no access is refused with no card, and says only where the bot may use it",
   async ({ tool, capability, what, input }) => {
     const s = await setup();
@@ -1082,7 +1105,7 @@ it.each(ALL)(
       const none = await call(tool, input, address);
       expect(none.refused).toBe(true);
       expect(none.text).toContain(`No Google account lets you ${what}.`);
-      expect(none.text).toContain("Settings › Connections");
+      expect(none.text).toContain("Only the owner can");
       for (const each of [DESK, CLUB, NOBODY]) expect(none.text).not.toContain(each);
     }
     s.grant(capability, capability === "send" ? "ask" : "allow", CLUB);
@@ -1104,6 +1127,24 @@ it.each(ALL)(
     expect(JSON.stringify(s.db.prepare("SELECT * FROM unknown_account_log").all())).not.toContain(
       NOBODY,
     );
+  },
+);
+
+it.each(ALL)(
+  "#8634: $tool names the permission boundary without sending the person to Settings",
+  async ({ tool, input, capability }) => {
+    const s = await setup();
+    const { call, cards } = await s.chat();
+    const result = await call(tool, input, DESK);
+    expect(result.refused).toBe(true);
+    expect(result.text).toContain(
+      capability === "send"
+        ? "Only the owner can let this bot ask to send. Each email needs approval."
+        : "Only the owner can give this bot access.",
+    );
+    expect(result.text).not.toContain("Settings");
+    expect(cards()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
   },
 );
 
@@ -1647,18 +1688,16 @@ it.each(ALL)(
   },
 );
 
-it("#4249: a bot hears that an account needs the owner to reconnect it only for a call it began with access", async () => {
+it("#4249: a bot hears which account lost its sign-in only for a call it began with access", async () => {
   const s = await setup();
   s.grant("read");
   const { call } = await s.chat();
   s.fake.apiStatus = 401;
   s.fake.refreshStatus = 400;
-  expect((await call("read_gmail")).text).toBe(
-    `${DESK} needs the owner to reconnect it before you can use it.`,
-  );
+  expect((await call("read_gmail")).text).toBe(`${DESK} is not connected.`);
   // Its access went with the sign-in.
   expect((await call("read_gmail")).text).toBe(
-    "No Google account lets you read Gmail. The owner can turn it on in Settings › Connections.",
+    "No Google account lets you read Gmail. Only the owner can give this bot access.",
   );
 });
 

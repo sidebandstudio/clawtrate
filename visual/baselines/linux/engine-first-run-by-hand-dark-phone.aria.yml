@@ -11,7 +11,7 @@
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Clawtrate can't install it on this PC.
+      - paragraph: Clawtrate can't install it on this Mac.
       - button "Get Claude Code"
       - button "Check again"
       - group: Other ways

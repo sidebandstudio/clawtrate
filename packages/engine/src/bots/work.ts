@@ -120,7 +120,9 @@ import {
   editItem,
   editProfileItem,
   itemSource,
-  listGiven,
+  memoryWithTeams,
+  teamNotes,
+  shareableItem,
   type Listed,
   listMemory,
   listProfile,
@@ -764,7 +766,10 @@ export function createBotResolver(options: {
       if (elsewhere && ever) remoteReferences = given;
       // A folder on another machine has no copy of it yet (#2531), so its program is given it.
       const agentsMd = elsewhere || !loadsOf(settings).includes("AGENTS.md");
+      const chat =
+        taskId === undefined ? undefined : record.view((state) => state.botTeamChat(taskId));
       parts = turnParts(botsRoot, botId, {
+        ...(chat && { teamNotes: teamNotes({ record, botsRoot }, chat.teamId, botId, look) }),
         agentsMd,
         ...(!elsewhere && {
           references: { files: referenceFiles(join(botsRoot, botId), given), ever },
@@ -1207,7 +1212,7 @@ export function botReaders(options: {
       }
     },
     "bot.memory": aboutReadyBot(record, (botId, _payload, caller) =>
-      listGiven(placeFor(options, caller), botId),
+      memoryWithTeams(placeFor(options, caller), botId, caller?.canManage ?? caller === undefined),
     ),
     // The person's profile alone, for the page about them in Settings (#4658).
     "profile.memory": aboutProfile(options, profileHidden, listProfile),
@@ -1646,6 +1651,38 @@ export function botCallers(options: {
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return left;
     }),
+    "bot.memory.share": aboutReadyBot(record, (botId, payload, caller) => {
+      const teamId = payloadText(payload, "teamId");
+      const entryId = payloadText(payload, "entryId");
+      shareableItem(
+        placeFor(options, caller),
+        botId,
+        payloadText(payload, "id"),
+        listedItem(payload),
+      );
+      const { receipt } = record.commit({
+        id: randomUUID(),
+        kind: "teamNote.share",
+        payload: { botId, teamId, entryId },
+        at: Date.now(),
+      });
+      if (receipt.status !== "accepted")
+        throw new BotError("invalid", receipt.error ?? "That note could not be shared.");
+      return {};
+    }),
+    "bot.memory.unshare": ({ teamId, entryId }: Payload) => {
+      if (typeof teamId !== "string" || typeof entryId !== "string")
+        return { refused: "Choose a note and team." };
+      const { receipt } = record.commit({
+        id: randomUUID(),
+        kind: "teamNote.unshare",
+        payload: { teamId, entryId },
+        at: Date.now(),
+      });
+      return receipt.status === "accepted"
+        ? { value: {} }
+        : { refused: receipt.error ?? "Could not stop sharing." };
+    },
     "bot.memory.item": aboutReadyBot(record, (botId, payload, caller) => {
       if (!isOffered(record.view((state) => state.bot(botId))?.agent)) {
         throw new BotError("invalid", asMessage(NOT_OFFERED_LINE));

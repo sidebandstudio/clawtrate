@@ -11,3 +11,6 @@ export function remember(key: string, value: unknown): void {
 export function recall<T>(key: string): T | null {
   return (kept.get(key) as T | undefined) ?? null;
 }
+
+/** A folder review belongs to one New bot form. Its text never goes in the saved form. */
+export const projectKey = (form: string) => "new-bot-project\n" + form;

@@ -6,6 +6,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { ABOVE_WAITS_MS } from "../src/held-order.ts";
 import { needsYouRows } from "../src/needs-you/fold.ts";
 import { NeedsYou } from "../src/needs-you/NeedsYou.tsx";
+import type { NeedsYouRow } from "../src/needs-you/words.ts";
 import { act, create, setUpRailWorld } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -36,7 +37,7 @@ async function list() {
     createElement(NeedsYou, {
       open: needsYouRows(BOTS, { moss, lark }),
       ...{ on: undefined, asked: false, ...at },
-      onOpen: (botId: string, key: string) => went.push(`${botId}/${key}`),
+      onOpen: ({ botId, taskKey }: NeedsYouRow) => went.push(`${botId}/${taskKey}`),
       onLeft: () => void (left += 1),
     });
   let tree!: ReturnType<typeof create>;

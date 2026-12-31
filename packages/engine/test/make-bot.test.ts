@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { makeBot } from "../src/tools/make-bot.ts";
 import { listMemory } from "../src/memory/index.ts";
 import {
   botCallers,
@@ -36,9 +37,7 @@ const HOLD: ScriptStep[] = [
 ];
 
 /** Ada's refusal outside its main chat, which its failed card shows the person too. */
-const NOT_MAIN =
-  "Ada makes new bots only from its main chat. To get there, choose Ada in the sidebar, " +
-  "above its tasks, or Ada's row on Home on the iPhone, then ask there.";
+const NOT_MAIN = "Ada makes new bots only from its main chat.";
 const NOT_ASKED =
   "You can make a bot only in a turn the person's own new message started. Tell them: " +
   '"Ask me again in a new message."';
@@ -828,4 +827,11 @@ describe("a record from before bots made bots", () => {
     });
     expect(after.prepare("SELECT COUNT(*) AS n FROM bot_makes").get()).toEqual({ n: 0 });
   });
+});
+
+it("#8638: a bot outside its main chat explains the limit without giving device directions", () => {
+  for (const words of [TOOLS_RULES, makeBot.description]) {
+    expect(words).toContain("only from your main chat.");
+    expect(words).not.toMatch(/choosing your name in the sidebar|your row on Home/);
+  }
 });

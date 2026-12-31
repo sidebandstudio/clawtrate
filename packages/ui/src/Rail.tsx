@@ -1234,6 +1234,7 @@ export const Rail = memo(function Rail({
   onOpen,
   onShowList,
   onShowWaiting,
+  onShowCard,
   onFold,
   top,
   aboveList,
@@ -1294,6 +1295,8 @@ export const Rail = memo(function Rail({
   onShowList: () => void;
   /** Show Needs you if the person can leave the current page. */
   onShowWaiting: () => boolean;
+  /** The chat about to open shows its open request `requestId`, not the place it was left at. */
+  onShowCard: (taskKey: string, requestId: string) => void;
   /** Fold the sidebar to its rail of pictures, or bring back its width, as ⌘B does. */
   onFold?: (() => void) | undefined;
   /** The one-pane layout's brand and update button, at the start of the top band (titlebar.md). */
@@ -2312,12 +2315,15 @@ export const Rail = memo(function Rail({
     action?: "create" | "rename" | "settle";
     /** A chat link's words, added to the task's draft once it is open. */
     words?: string;
+    /** The task's open request to go to, by id. */
+    card?: string;
     focus: "row" | "composer" | null;
   };
   const [visit, setVisit] = useState<Visit | null>(null);
   const request = (
     bot: Bot,
-    action: Pick<Visit, "task" | "menu" | "action" | "words"> & Partial<Pick<Visit, "focus">> = {},
+    action: Pick<Visit, "task" | "menu" | "action" | "words" | "card"> &
+      Partial<Pick<Visit, "focus">> = {},
   ) => {
     const home = homes.get(bot);
     if (!home) return false;
@@ -3484,6 +3490,10 @@ export const Rail = memo(function Rail({
       else if (task && visit.action === "rename") taskActions.onRename(task);
       else if (task) archive(bot, task, null, true);
     } else {
+      if (task && visit.card !== undefined) {
+        onShowCard(task.key, visit.card);
+        return openTask(bot.id, task.key);
+      }
       if (task?.isMain) openMain(bot);
       else if (task) openTask(bot.id, task.key);
       else resumeHere(bot, true);
@@ -4160,14 +4170,17 @@ export const Rail = memo(function Rail({
               asked={needsAsked}
               pointing={pointing}
               dragging={drag !== null}
-              onOpen={(id, key, home) => {
-                if (!home) return openTask(id, key);
+              onOpen={({ botId: id, taskKey: key, asking }, home) => {
+                if (!home) {
+                  onShowCard(key, asking.requestId);
+                  return openTask(id, key);
+                }
                 // By id: a row held in its place still has its computer as it was drawn (#7423).
                 const bot = [...homes].find(
                   ([each, at]) => at.id === home.id && each.id === id,
                 )?.[0];
                 const task = home.tasksByBot[id]?.find((each) => each.key === key);
-                if (bot && task) request(bot, { task });
+                if (bot && task) request(bot, { task, card: asking.requestId });
               }}
               onLeft={() => focusBot(selection.bot?.id ?? "")}
             />

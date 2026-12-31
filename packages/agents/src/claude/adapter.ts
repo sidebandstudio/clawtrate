@@ -25,8 +25,11 @@ import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import {
   CantAnswerOnlyError,
   CantAskEveryTimeError,
+  notingLauncher,
   ProgramNeedsError,
   programNeedsLine,
+  THESE_FILES,
+  type WindowsFiles,
 } from "../find.ts";
 import { MODELS_READ_MS } from "../models.ts";
 import {
@@ -109,6 +112,8 @@ export interface ClaudeAdapterOptions {
   readonly engineTickets?: boolean;
   /** The system the look's checks run on; tests give their own. */
   readonly platform?: NodeJS.Platform;
+  /** What the look reads of the files on Windows; tests give made-up ones. */
+  readonly files?: WindowsFiles;
 }
 
 /** Only content from the model counts. Setup, block headers and empty deltas do not. */
@@ -337,8 +342,13 @@ export class ClaudeAdapter implements AgentAdapter {
    * limits when `readLimits` says so. Signed out on macOS, the keychain list too.
    */
   async look(input: LookInput): Promise<AgentLook> {
-    const executable = await findClaude(input.env, this.#options.claudePath).catch(() => undefined);
-    if (executable === undefined) return { found: false };
+    const { claudePath, platform, files } = this.#options;
+    const noted = notingLauncher("claude", files ?? THESE_FILES);
+    const executable = await findClaude(input.env, claudePath, platform, noted.files).catch(
+      () => undefined,
+    );
+    if (executable === undefined)
+      return { found: false, ...(noted.met() && { launcherRefused: true }) };
     const start = this.#options.startProgram ?? spawnProgram;
     const env = claudeEnv(input.env, input.home);
     const stamp = stampOf(executable);

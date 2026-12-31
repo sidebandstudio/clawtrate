@@ -1,5 +1,5 @@
 // Like a bot's Settings drafts, with a separate key for each pairing and sheet.
-import { fieldsOf, sha256Hex, utf8Bytes } from "@clawtrate/core";
+import { fieldsOf, sha256Hex, utf8Bytes, withRoutineFiles } from "@clawtrate/core";
 import { keptDraft, letGoTyped, writeDraft } from "../kept-drafts.ts";
 import type { EditorTarget, Left } from "./Editor.tsx";
 import type { TeamPlace } from "../team-chat/schedule.ts";
@@ -81,7 +81,8 @@ export function readRoutineDraft(on: string, key: string, mode: EditorTarget): L
     }
     if (mode.mode === "edit") {
       if (!row.accepted || row.draft.botId !== mode.routine.botId) return null;
-      const { change: _change, files: _files, ...current } = mode.routine;
+      // Files added elsewhere belong to the live version alone.
+      const { change: _change, ...current } = withRoutineFiles(mode.routine, undefined);
       row.accepted = { ...current, ...row.accepted };
     }
     return { ...row, written: raw, mode, restored: true, save: { status: "idle" } };

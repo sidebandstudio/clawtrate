@@ -12,3 +12,5 @@
     - definition: keeper@example.com
     - heading "Disk report for the week" [level=3]
     - paragraph: Hi, The disks on the rack are at 71% after Tuesday's cleanup. The next check is on Monday. Otto
+  - link "Open Sent":
+    - /url: https://mail.google.com/mail/?authuser=desk%40example.com#sent

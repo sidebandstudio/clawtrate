@@ -541,6 +541,24 @@ describe("a bot's tools for Settings › Providers", () => {
     );
   });
 
+  it("#5684: set_bot_model and add_subscription say that Codex is there and can't be started, never that it is missing", async () => {
+    const s = await settings();
+    s.asked();
+    const context = s.context();
+    const programs = context.programs!;
+    const refused = { state: "not-found", launcherRefused: true } as const;
+    const list = () =>
+      programs.list().map((row) => (row.agent === "codex" ? { ...row, ...refused } : row));
+    const there = { ...context, programs: { ...programs, list } };
+    const cant = "Codex is on the bot's computer, but Clawtrate can't start that copy";
+    expect(await s.run(setBotModel, { subscription: "codex", model: "default" }, there)).toBe(
+      `Ada now runs on Codex, with the model Codex picks. Ada can't answer. ${cant}.`,
+    );
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" }, there)).toEqual({
+      refused: `${cant}, so a subscription can't be added for it.`,
+    });
+  });
+
   it("#5402: list_subscriptions says what to know of a free model before it is chosen", async () => {
     const s = await settings({ claude: true, codex: true, kiro: true }, { kiro: true });
     s.models.kiro = [

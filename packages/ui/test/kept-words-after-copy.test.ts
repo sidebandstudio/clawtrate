@@ -147,6 +147,32 @@ it("#6853: an old storage's notes on a page don't come back over the later ones"
     expect(notes(await launch(dir, store))).toEqual(["Bolder"]);
 });
 
+it("#6698: a restored draft keeps the original file list when a file was added elsewhere", async () => {
+  const dir = tempDir("routine-files-");
+  const first = await launch(dir);
+  const { daily } = await import("./schedule-harness.ts");
+  const { draftOf } = await import("../src/routines/draft.ts");
+  const { fieldsOf, changedFields } = await import("@clawtrate/core");
+  const accepted = daily();
+  const opening = draftOf(accepted, 0);
+  const key = JSON.stringify(["e1", accepted.botId, "routine", accepted.id]);
+  const left = {
+    mode: { mode: "edit", routine: accepted } as const,
+    opening,
+    draft: { ...opening, name: "Edited" },
+    original: fieldsOf(accepted),
+    accepted,
+    mine: null,
+    save: { status: "idle" } as const,
+  };
+  expect(first.storeRoutine("e1", key, left)).toBeTruthy();
+  await first.quit();
+  const routine = daily({ fileIds: ["added"], lostFiles: 1 });
+  const back = (await launch(dir)).readRoutineDraft("e1", key, { mode: "edit", routine });
+  expect(changedFields(fieldsOf(back!.accepted!), fieldsOf(routine))).toEqual(["files"]);
+  expect(back!.accepted!.lostFiles).toBeUndefined();
+});
+
 it("#7036: the second copy restores routine choices without a quit and drops the discarded form", async () => {
   const dir = tempDir("routine-copy-");
   const first = await launch(dir);

@@ -96,6 +96,8 @@ type RequestOf = Pick<
 type RequestNotice = RequestOf &
   Pick<HomeNotice, "card" | "endsWithRun"> & {
     event?: TaskNotice["event"];
+    /** A routine result keeps the pairing of its summary even after the press. */
+    resultPairing?: string | undefined;
   };
 
 const REQUEST_ID = "clawtrate-request:";
@@ -566,7 +568,14 @@ type WaitingRead = {
   missed: Set<string>;
 };
 
-type Several = { requests: RequestOf[]; routines: RequestOf[]; end: () => void };
+/** A summary keeps the outstanding requests and unread results on their original pairings. */
+type Several = {
+  requests: RequestOf[];
+  routines: RequestNotice[];
+  alone: boolean;
+  from: { notice: RequestOf; pairing: string | undefined }[];
+  end: () => void;
+};
 
 export function startNotifications(options: {
   system: SystemNotifier;
@@ -637,7 +646,12 @@ export function startNotifications(options: {
   let showing: string | null = null;
   let showingTask: string | null = null;
   let calling: string | null = null;
-  let pending: { target: NoticeTarget; homeId: string | undefined; earlier: boolean } | null = null;
+  let pending: {
+    target: NoticeTarget;
+    homeId: string | undefined;
+    earlier: boolean;
+    pairing: string | undefined;
+  } | null = null;
   let unread = true;
   let readySent = false;
   // The notifications shown and not yet chosen, closed or failed, the oldest first. Kept so each
@@ -923,15 +937,18 @@ export function startNotifications(options: {
   // The choice of a notification whose computer is reconnecting, or hasn't answered this launch yet:
   // the latest alone, opened once it can be, let go after `MAX_CHOICE_WAIT_MS`. `seen`: its computer
   // is one of the app's, which at launch may not be listed yet. Once the person `used` the window, or
-  // while they are `away` in another app, it moves nobody. `earlier`: a request from an earlier launch.
-  let waitingChoice: {
+  // while they are `away` in another app, it moves nobody. `rest`: fallbacks, preferred last.
+  // `earlier`: a request from an earlier launch.
+  type WaitingChoice = {
     notice: RequestNotice;
+    rest: RequestNotice[];
     timer: unknown;
     seen: boolean;
     used: boolean;
     away: boolean;
     earlier: boolean;
-  } | null = null;
+  };
+  let waitingChoice: WaitingChoice | null = null;
   const dropChoice = () => {
     if (waitingChoice) options.clearTimer(waitingChoice.timer);
     waitingChoice = null;
@@ -951,7 +968,7 @@ export function startNotifications(options: {
         return;
       homeId = id;
     }
-    pending = { target, homeId, earlier };
+    pending = { target, homeId, earlier, pairing: options.current().connection.pairingId };
     options.chosen(late);
   };
 
@@ -965,13 +982,22 @@ export function startNotifications(options: {
   });
   const stateOf = (notice: RequestOf): NoticeState | undefined =>
     options.homes ? options.homes.homeClients().get(notice.homeId ?? "")?.state : options.current();
+  const pairingOf = (notice: RequestOf) => stateOf(notice)?.connection.pairingId;
+  /** Whether a request waits no more, or its computer is no longer one of the app's. */
+  const settled = (each: RequestOf) => {
+    const state = stateOf(each);
+    if (!state) return !listed?.includes(each.homeId ?? "");
+    return requestSettled(each, state) || (mac && noticeRead(each, state));
+  };
+  const samePairing = (notice: RequestNotice) =>
+    !("resultPairing" in notice) || notice.resultPairing === pairingOf(notice);
   const canOpen = (notice: RequestNotice) => {
     const state = stateOf(notice);
-    return state !== undefined && noticeStillOpens(targetOf(notice), state);
+    return state !== undefined && samePairing(notice) && noticeStillOpens(targetOf(notice), state);
   };
   // A request from an earlier launch opens its chat only once known to be open. The window
   // comes with the click alone: a later list can still confirm a waiting choice.
-  const chooseOnceRead = (notice: RequestNotice, earlier: boolean) => {
+  const chooseOnceRead = (notice: RequestNotice, earlier: boolean, rest: RequestNotice[] = []) => {
     if (stopped) return;
     dropChoice();
     // The window that comes takes nothing chosen before this.
@@ -984,19 +1010,22 @@ export function startNotifications(options: {
       return;
     }
     const over = () => {
-      const seen = waitingChoice?.seen;
+      const waited = waitingChoice;
       dropChoice();
-      if (seen && notice.homeId) options.unreached?.(notice.homeId);
+      if (!waited) return;
+      const next = waited.used || waited.away ? undefined : waited.rest.findLast(canOpen);
+      if (next) choose(targetOf(next), next.homeId, true);
+      if (waited.seen && waited.notice.homeId) options.unreached?.(waited.notice.homeId);
     };
     const timer = options.setTimer(over, MAX_CHOICE_WAIT_MS);
     const seen = stateOf(notice) !== undefined;
-    waitingChoice = { notice, timer, seen, used: false, away: false, earlier };
+    waitingChoice = { notice, rest, timer, seen, used: false, away: false, earlier };
     options.comeForward?.();
   };
   /** Whether `notice`'s computer is one of the app's that hasn't listed its tasks since it was lost. */
   const reconnects = (notice: RequestNotice) => {
     const state = options.homes && stateOf(notice);
-    return state !== undefined && rowsReadOn(state) === null;
+    return state !== undefined && samePairing(notice) && rowsReadOn(state) === null;
   };
   /** Opens what `notice` is about, or waits a moment for its computer to be back. */
   const openNotice = (notice: RequestNotice) => {
@@ -1008,19 +1037,41 @@ export function startNotifications(options: {
     }
     choose(targetOf(notice), notice.homeId);
   };
+  /** The last of `results` whose chat isn't known to be gone, with those before it. */
+  const leftOf = (results: RequestNotice[]) => {
+    const at = results.findLastIndex((each) => canOpen(each) || reconnects(each));
+    return at < 0 ? null : { notice: results[at]!, rest: results.slice(0, at) };
+  };
+  /** Opens what is left of `results`, the last first; with none, brings the window forward. */
+  const openLeft = (results: RequestNotice[]) => {
+    const left = leftOf(results);
+    if (!left) return options.comeForward?.();
+    // A result names no request: it opens by its chat alone.
+    if (canOpen(left.notice)) return choose(targetOf(left.notice), left.notice.homeId);
+    chooseOnceRead(left.notice, false, left.rest);
+  };
+  /** What was waited for is gone: the next opens, or is waited for in what is left of the wait. */
+  const openNext = ({ rest, used, away }: WaitingChoice) => {
+    const left = used || away ? null : leftOf(rest);
+    if (!left) return dropChoice();
+    if (canOpen(left.notice)) return choose(targetOf(left.notice), left.notice.homeId, true);
+    Object.assign(waitingChoice!, left);
+  };
   /** What waits opens if it still asks, on the same engine; a computer removed ends the wait. */
   const openWaitingChoice = () => {
     if (!waitingChoice) return;
-    const { notice, seen, used, away, earlier } = waitingChoice;
+    const { notice, rest, seen, used, away, earlier } = waitingChoice;
     const state = stateOf(notice);
     if (!state) {
-      if (seen) dropChoice();
+      if (seen) openNext(waitingChoice);
       return;
     }
+    if (!samePairing(notice)) return openNext(waitingChoice);
     waitingChoice.seen = true;
     const { gatewayId } = state.connection;
-    if (gatewayId !== null && gatewayId !== notice.gatewayId) return dropChoice();
+    if (gatewayId !== null && gatewayId !== notice.gatewayId) return openNext(waitingChoice);
     if (rowsReadOn(state) === null) return;
+    if (rest.length > 0 && !canOpen(notice)) return openNext(waitingChoice);
     dropChoice();
     if (used || away) return;
     if (earlier ? !noticeRequestOpen(notice, state) : requestSettled(notice, state)) return;
@@ -1430,14 +1481,18 @@ export function startNotifications(options: {
     const [only, ...more] = news.flatMap(({ homeId, first }) =>
       first.map(({ notice }) => ({ ...notice, homeId })),
     );
-    const routines = ran.map((each) => each.notice);
+    // Open the latest failure first, then other failures, then the latest success.
+    const failed = ran.filter(({ notice }) => notice.event === "failed");
+    const routines = [...ran.filter(({ notice }) => notice.event !== "failed"), ...failed].map(
+      ({ notice }) => notice,
+    );
     if (only === undefined) {
-      const newest = ran.findLast(({ notice }) => notice.event === "failed") ?? ran.at(-1);
+      const newest = failed.at(-1) ?? ran.at(-1);
       if (newest === undefined) return;
       // A brief alone says so itself, by its name.
       if (ran.length === 1 && newest.brief && newest.notice.event === "finished")
         show(newest.notice);
-      else showSeveral([], news.length, routines, () => openNotice(newest.notice));
+      else showSeveral([], news.length, routines);
       return;
     }
     // Count requests on the computers that answered.
@@ -1456,41 +1511,41 @@ export function startNotifications(options: {
     }
     showSeveral(said, news.length, routines);
   };
-  const showSeveral = (
-    requests: RequestOf[],
-    computers: number,
-    routines: HomeNotice[] = [],
-    open = () => {
-      dropChoice();
-      options.showWaiting?.();
-    },
-  ) => {
+  const showSeveral = (requests: RequestOf[], computers: number, routines: HomeNotice[] = []) => {
     const failed = routines.filter((notice) => notice.event === "failed").length;
     const words = waitingWords(requests.length, computers, {
       failed,
       finished: routines.length - failed,
     });
+    const one: Several = {
+      requests,
+      routines: routines.map((notice) => ({ ...notice, resultPairing: pairingOf(notice) })),
+      alone: requests.length === 0,
+      from: [...requests, ...routines].map((notice) => ({ notice, pairing: pairingOf(notice) })),
+      end: () => {},
+    };
     const end = showOwn(words, () => {
-      several = several.filter((each) => each.requests !== requests);
-      open();
+      several = several.filter((each) => each !== one);
+      dropChoice();
+      // The window that comes takes nothing chosen before this.
+      pending = null;
+      if (routines.length === 0 || !one.requests.every(settled)) return options.showWaiting?.();
+      openLeft(one.routines);
     });
-    if (end === null || (!mac && !requests.length)) return;
-    several.push({ requests, routines, end });
+    if (end === null) return;
+    several.push(Object.assign(one, { end }));
     if (several.length > MAX_NOTICES_SHOWN) several.shift()!.end();
   };
   const endSeveral = (covered?: (each: RequestOf) => boolean) => {
-    const settled = (each: RequestOf) => {
-      const state = stateOf(each);
-      if (!state) return !listed?.includes(each.homeId ?? "");
-      return requestSettled(each, state) || (mac && noticeRead(each, state));
-    };
-    several = several.filter((group) => {
-      // Once read, a later reply in the same chat doesn't belong to this summary.
-      if (mac) group.routines = group.routines.filter((each) => !settled(each));
+    several = several.filter((one) => {
+      // An answer or a read already seen stays so through a disconnect or another reply.
+      one.requests = one.requests.filter((each) => !settled(each));
+      if (mac) one.routines = one.routines.filter((each) => !settled(each));
       const stays =
-        (group.routines.length > 0 && (mac || !covered)) ||
-        group.requests.some((each) => !covered?.(each) && !settled(each));
-      if (!stays) group.end();
+        !one.from.some(({ notice, pairing }) => stateOf(notice) && pairingOf(notice) !== pairing) &&
+        ((one.routines.length > 0 && (mac || !covered || one.alone)) ||
+          one.requests.some((each) => !covered?.(each)));
+      if (!stays) one.end();
       return stays;
     });
   };
@@ -2065,10 +2120,11 @@ export function startNotifications(options: {
     /** The notification the person chose, once, while it still names that very task. */
     take(): NoticeTarget | null {
       if (!pending) return null;
-      const { target, homeId, earlier } = pending;
+      const { target, homeId, earlier, pairing } = pending;
       pending = null;
       const state = options.current();
       if (homeId && state.botHomeId !== homeId) return null;
+      if (state.connection.pairingId !== pairing) return null;
       if (earlier ? !noticeRequestOpen(target, state) : mac && requestSettled(target, state))
         return null;
       return noticeStillOpens(target, state) ? target : null;

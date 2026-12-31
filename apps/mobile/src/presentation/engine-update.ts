@@ -12,6 +12,8 @@ import {
 import {
   MAKE_ROOM,
   UPDATE_REASONS,
+  UPDATE_THE_APP,
+  updatedByApp,
   updateDiskFull,
   updateInApp,
   updateNoRoom,
@@ -173,6 +175,30 @@ export function updateEnded(update: EngineUpdateState | undefined) {
       update!.phase === "rolled-back")
   );
 }
+
+type WithSession = { engineSession?: { withApp?: boolean } };
+
+/**
+ * The engine that the Clawtrate app on a computer runs is updated with that app: a check of it can
+ * only fail, so none is sent.
+ */
+export const updatesWithApp = ({ engineSession }: WithSession): boolean =>
+  engineSession?.withApp === true;
+
+/** What such an engine's update says in place of a check. Null for any other, or one too old to say. */
+export const appUpdatesIt = (
+  runtime: WithSession,
+  computer: () => string,
+  update: EngineUpdateState | undefined,
+): UpdateView | null =>
+  updatesWithApp(runtime) &&
+  (!update || (update.phase === "failed" && update.reason === "not-packaged" && !update.asked))
+    ? {
+        title: updatedByApp(` on ${computer()}`),
+        line: UPDATE_THE_APP,
+        secondary: [],
+      }
+    : null;
 
 const named = ([first, second, ...rest]: string[]) =>
   second === undefined

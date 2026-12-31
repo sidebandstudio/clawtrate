@@ -82,6 +82,11 @@ function script(text: string): ScriptStep[] {
       },
       { type: "say", pieces: [REPORTED] },
     ];
+  // An answer longer than any window is tall.
+  if (/\bcount the pots\b/i.test(text)) {
+    const pots = Array.from({ length: 120 }, (_, n) => `Pot ${n + 1} is watered.`);
+    return [{ type: "say", pieces: [pots.join("\n\n")] }];
+  }
   return scriptFor(text);
 }
 

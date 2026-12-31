@@ -389,8 +389,15 @@ export function LinkingDialog({
   }
 
   const name = chosen?.name ?? SERVICE_WORDS.aBot;
+  const committing = linking.step === "linking" || (linking.step === "confirm" && busy);
   const cancel = (
-    <button type="button" className="button" data-variant="quiet" onClick={onCancel}>
+    <button
+      type="button"
+      className="button"
+      data-variant="quiet"
+      disabled={committing}
+      onClick={onCancel}
+    >
       {SERVICE_WORDS.cancel}
     </button>
   );
@@ -484,7 +491,7 @@ export function LinkingDialog({
             : undefined
       }
       answer={answer}
-      onClose={onCancel}
+      onClose={committing ? () => {} : onCancel}
       testId="link-confirm"
       actions={
         <>

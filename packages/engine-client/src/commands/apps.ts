@@ -52,8 +52,12 @@ async function written(
   if (kind === "app.values.set" && !client.state.connection.pageEdits)
     return { outcome: "refused", why: PAGE_ENGINE_UPDATE };
   try {
-    await client.commandOnce(kind, payload, writeId);
-    return { outcome: "taken" };
+    const { made } = await client.commandOnce(kind, payload, writeId);
+    const revision = kind === "app.write" ? Number(made[0]) : NaN;
+    return {
+      outcome: "taken",
+      ...(Number.isSafeInteger(revision) && revision > 1 && { revision }),
+    };
   } catch (error) {
     // Taken, though the shell never caught up to it.
     if (error instanceof OutcomeUnknownError)

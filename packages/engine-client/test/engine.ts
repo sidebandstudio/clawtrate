@@ -260,9 +260,11 @@ export async function peer(
     showsWidgets?: boolean;
     showsWorkspaces?: boolean;
     showsPartList?: boolean;
+    readsRoutineFiles?: boolean;
     /** Its app has the people of a shared engine, whatever `PEOPLE` says. */
     people?: boolean;
     holdsQueued?: boolean;
+    readsBack?: boolean;
     liveness?: boolean;
     /** The host's starts for this viewer's window (`createStartRecovery`). */
     recovery?: StartRecovery;
@@ -297,8 +299,10 @@ export async function peer(
     ...(options.showsServiceWaits && { showsServiceWaits: true }),
     ...(options.showsWorkspaces && { showsWorkspaces: true }),
     ...(options.showsPartList && { showsPartList: true }),
+    readsRoutineFiles: options.readsRoutineFiles ?? true,
     ...(options.people === undefined ? {} : { people: options.people }),
     ...(options.holdsQueued && { holdsQueued: true }),
+    ...(options.readsBack && { readsBack: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
     open(url) {
       const socket = new WebSocket(url === address ? destination : url);

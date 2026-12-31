@@ -849,6 +849,15 @@ describe("parseBridgeCommand for the live conversation", () => {
         answers: { color: ["Blue"] },
       }),
     ).toEqual({ type: "answerQuestion", key, questionId: "ask_1", answers: { color: ["Blue"] } });
+    // #6447: for the run that waits alone, or not said at all.
+    for (const [liveOnly, kept] of [
+      [true, { liveOnly: true }],
+      ["yes", {}],
+    ] as const) {
+      const answers = { color: ["Blue"] };
+      const given = { type: "answerQuestion", key, questionId: "ask_1", answers };
+      expect(parseBridgeCommand({ ...given, liveOnly })).toEqual({ ...given, ...kept });
+    }
     expect(parseBridgeCommand({ type: "dismissQuestion", key, questionId: "ask_1" })).toEqual({
       type: "dismissQuestion",
       key,

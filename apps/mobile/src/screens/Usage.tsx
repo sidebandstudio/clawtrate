@@ -225,6 +225,7 @@ function PlanList({
           name,
           provider: account.provider,
           status: account.status,
+          refused: account.launcherRefused,
           windows: windows.map((each) =>
             each.readAt === undefined && read !== null ? { ...each, readAt: read } : each,
           ),

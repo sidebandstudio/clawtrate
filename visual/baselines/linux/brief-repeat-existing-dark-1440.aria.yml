@@ -1,0 +1,4 @@
+- alert:
+  - text: Couldn't turn it on. That chat already has a brief routine.
+  - button "Open in Routines"
+  - button "Dismiss notice"

@@ -51,7 +51,10 @@ export function TeamBand({
   const { needs, works, past } = atWorkWords(atWork, nameOf);
   const { members } = atWork;
   const out = members
-    .filter(({ botId, state }) => botId !== lead.id && (state === "working" || state === "needs"))
+    .filter(
+      ({ botId, state }) =>
+        botId !== lead.id && (state === "working" || state === "needs" || state === "paused"),
+    )
     .map(({ botId }) => nameOf(botId));
   const seen = current ? "" : W.lastSeen;
   const go = (member: TeamMember) => {

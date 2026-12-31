@@ -4,7 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
-import type { EngineRecord, HandoffStop } from "../src/index.ts";
+import type { EngineRecord, HandoffStop, StoredEvent } from "../src/index.ts";
 import { askedFrom } from "../src/tools/asked.ts";
 import { readTask } from "../src/tools/read-task.ts";
 import { ASKED_HERE, startBrief } from "../src/tools/start-brief.ts";
@@ -609,7 +609,6 @@ describe("what a message_bot call asked (#3844)", () => {
   for (const [name, status, words, replyBack, end] of [
     ["finished, its reply given to the call", "finished", "Here you go.", false, "replied"],
     ["finished, its reply given to no call", "finished", "Here you go.", false, undefined],
-    ["finished with nothing said", "finished", "", false, undefined],
     ["finished, its reply a message of its own", "finished", "Here you go.", true, undefined],
     ["failed", "failed", "", false, "failed"],
     ["failed, for a call that did not wait", "failed", "", true, "failed"],
@@ -646,6 +645,153 @@ describe("what a message_bot call asked (#3844)", () => {
         expect(items[0]).not.toHaveProperty("targetEnd");
       }
     });
+
+  /** What Ada's task is told in `events` of how a run its calls started ended. */
+  const toldAda = (events: readonly StoredEvent[], ada: { taskId: string }) =>
+    events
+      .filter((event) => event.kind === "handoff.target" && event.taskId === ada.taskId)
+      .map((event) => event.payload);
+  /** What the one call in Ada's task says of the run it started, read both ways and after a restart. */
+  const says = (e: ReturnType<typeof handoffs>, ada: { taskId: string }) => {
+    const now = () => reads(e, ada.taskId).map((items) => items[0]?.targetEnd);
+    const before = now();
+    e.restart();
+    expect(now()).toEqual(before);
+    expect(new Set(before).size).toBe(1);
+    return before[0];
+  };
+
+  /** A file with no caption, handed over by the run at work in `taskId`. */
+  const sendFile = (e: ReturnType<typeof handoffs>, taskId: string) =>
+    e.commit("file.send", {
+      taskId,
+      name: "flats.csv",
+      type: "text/csv",
+      size: 10,
+      hash: "a".repeat(64),
+    });
+
+  for (const [name, replyBack, words] of [
+    ["said nothing, for a call that waits", false, ""],
+    ["said nothing, for a call that didn't wait", true, ""],
+    ["said only blank lines, for a call that waits", false, " \n\u00a0\u3000"],
+    ["said only blank lines, for a call that didn't wait", true, " \n\u00a0\u3000"],
+  ] as const)
+    it(`#6331: the bot's run finished and ${name}: the call says no reply, as told live, read again and after a restart`, () => {
+      const e = handoffs();
+      const run = asked(e, replyBack);
+      const { ada, bo } = run;
+      expect(ends(e, run, "finished", words)).toEqual([
+        { taskId: bo.taskId, targetState: "open", targetEnd: "no-reply" },
+      ]);
+      const live = call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+      expect(live?.targetEnd).toBe("no-reply");
+      expect(says(e, ada)).toBe("no-reply");
+      // Nothing came back as a message either.
+      expect(e.record().snapshot(ada.taskId).messages).toHaveLength(1);
+      e.commit("task.delete", { taskId: bo.taskId });
+      for (const items of reads(e, ada.taskId)) {
+        expect(items[0]).toMatchObject({ targetState: "gone" });
+        expect(items[0]).not.toHaveProperty("targetEnd");
+      }
+    });
+
+  it("#6331: a call whose wait ended before the bot's run finished with nothing said says no reply", () => {
+    for (const back of [false, true]) {
+      const e = handoffs();
+      const run = asked(e);
+      e.commit("turn.begin", { turnId: run.bo.turnId });
+      e.commit("handoff.late", { taskId: run.bo.taskId, ...(back && { back }) });
+      expect(says(e, run.ada), "while it runs").toBeUndefined();
+    }
+    for (const back of [false, true]) {
+      const e = handoffs();
+      const { ada, bo } = asked(e);
+      e.commit("turn.begin", { turnId: bo.turnId });
+      e.commit("handoff.late", { taskId: bo.taskId, ...(back && { back }) });
+      const { events } = e.commit("turn.end", { turnId: bo.turnId, status: "finished" });
+      expect(toldAda(events, ada)).toEqual([
+        { taskId: bo.taskId, targetState: "open", targetEnd: "no-reply" },
+      ]);
+      expect(says(e, ada)).toBe("no-reply");
+    }
+  });
+
+  for (const [name, replyBack, late] of [
+    ["a call that waits", false, false],
+    ["a call that didn't wait", true, false],
+    ["a call whose wait ended before", false, true],
+  ] as const)
+    it(`#6331: the bot's run finished with only a file, for ${name}: the call says no end, as told live, read again and after a restart`, () => {
+      const e = handoffs();
+      const { ada, bo } = asked(e, replyBack);
+      e.commit("turn.begin", { turnId: bo.turnId });
+      if (late) e.commit("handoff.late", { taskId: bo.taskId });
+      sendFile(e, bo.taskId);
+      const { events } = e.commit("turn.end", { turnId: bo.turnId, status: "finished" });
+      expect(toldAda(events, ada)).toEqual([]);
+      const live = call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+      expect(live).not.toHaveProperty("targetEnd");
+      expect(says(e, ada)).toBeUndefined();
+    });
+
+  it("#6331: a file the bot sends in a later run is no reply of the run that finished with nothing said", () => {
+    const e = handoffs();
+    const run = asked(e);
+    const { ada, bo } = run;
+    ends(e, run, "finished");
+    const { events } = e.commit("message.send", { taskId: bo.taskId, text: "The list?" });
+    const turnId = String(
+      events.find((event) => event.kind === "message.sent")?.payload.startsTurn,
+    );
+    e.commit("turn.begin", { turnId });
+    sendFile(e, bo.taskId);
+    e.commit("turn.end", { turnId, status: "finished" });
+    const { messages, turns } = e.record().snapshot(bo.taskId);
+    expect(turns.map(({ id }) => id)).toEqual([bo.turnId, turnId]);
+    expect(messages.at(-1)).toMatchObject({ turnId, file: { name: "flats.csv" } });
+    expect(says(e, ada)).toBe("no-reply");
+  });
+
+  it("#6331: the bot's words that can't come back, as the chat that asked is archived, are not called no reply", () => {
+    const e = handoffs();
+    const run = asked(e, true);
+    e.commit("turn.end", { turnId: run.ada.turnId, status: "finished" });
+    e.commit("task.archive", { taskId: run.ada.taskId });
+    expect(ends(e, run, "finished", "Here you go.")).toEqual([]);
+    expect(says(e, run.ada)).toBeUndefined();
+  });
+
+  it("#6331: a call that waits is told no end while the bot's words are still to be given to it", () => {
+    const e = handoffs();
+    const run = asked(e);
+    expect(ends(e, run, "finished", "Here you go.")).toEqual([]);
+    expect(reads(e, run.ada.taskId).map((items) => items[0]?.targetEnd)).toEqual([
+      undefined,
+      undefined,
+    ]);
+    // A restart ended the wait: the reply is there to read, so it isn't said that none came.
+    expect(says(e, run.ada)).toBeUndefined();
+  });
+
+  it("#6331: a task the bot's own tool started says nothing of a run that ended with no words", () => {
+    const e = handoffs();
+    const ada = e.source();
+    const own = String(
+      e.commit("task.start", {
+        botId: "ada",
+        text: "Look into it",
+        replyBack: true,
+        startedBy: { botId: "ada", taskId: ada.taskId, turnId: ada.turnId, tool: "start_task" },
+      }).events[0]?.taskId,
+    );
+    call(e, ada.turnId, { status: "completed", engineTool: "start_task", startedTaskId: own });
+    const turnId = String(e.record().snapshot(own).turns[0]?.id);
+    e.commit("turn.begin", { turnId });
+    const { events } = e.commit("turn.end", { turnId, status: "finished" });
+    expect(toldAda(events, ada)).toEqual([]);
+    expect(says(e, ada)).toBeUndefined();
+  });
 
   it("#3844: a run of the bot's cancelled before it began, or ended by a restart, reads stopped", () => {
     const cancelled = handoffs();

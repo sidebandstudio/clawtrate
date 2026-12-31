@@ -101,6 +101,10 @@ export const QUESTION_WORDS = {
   /** The run that waited for a private answer is over: only another question takes one. */
   asksAgain: (bot: string, lost: boolean) =>
     `${lost ? `The answer didn't reach ${bot}.` : "This run ended."} ${bot} has to ask again before you can answer.`,
+  /** An earlier run's question: `busy` while another run goes, which the message waits for. */
+  runOver: (busy: boolean) =>
+    `This run ended. Your answer goes as a new message${busy ? " and waits until the current run is done" : ""}.`,
+  sendNew: "Send as new message",
   nothingSent: "State: pending. Nothing is sent for it from here.",
 } as const;
 

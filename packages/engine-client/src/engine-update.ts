@@ -102,7 +102,10 @@ export const chatsReadNow = ({ connection, discovery }: ClawtrateState): boolean
 /** Whether a bot is at work: a restart now would stop it. */
 export const botsAtWork = (state: ClawtrateState): boolean =>
   Object.values(state.tasksByBot).some((tasks) =>
-    tasks.some(({ status }) => status === "running" || status === "queued" || status === "waiting"),
+    tasks.some(
+      ({ status, teamHeld }) =>
+        !teamHeld && (status === "running" || status === "queued" || status === "waiting"),
+    ),
   );
 
 export function createEngineUpdates(options: {

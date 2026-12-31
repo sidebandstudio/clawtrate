@@ -255,10 +255,14 @@ export function useTeamHistory(
   transcript: Transcript | undefined,
   lead: string,
   read: TeamRead | null,
+  paused?: readonly string[],
 ) {
   const held = useRef(transcript);
   if (!read || !transcript || !held.current || !onlyWriting(held.current, transcript))
     held.current = transcript;
   const said = held.current;
-  return useMemo(() => (said && read ? openChat(said, lead, read) : null), [said, lead, read]);
+  return useMemo(
+    () => (said && read ? openChat(said, lead, read, paused) : null),
+    [said, lead, read, paused],
+  );
 }
