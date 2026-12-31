@@ -151,10 +151,11 @@ const write = (on: string, form: BotForm) => keepWords(keyOf(on, form.id), JSON.
 
 /**
  * Something of the person's: words, also of a job the field doesn't show now, or a choice: to be asked
- * first, of a subscription or a model, of starters. Never what was only suggested.
+ * first, of a picture, of a subscription or a model, of starters. Never what was only suggested.
  */
 const worth = (form: Omit<BotForm, "at">) =>
   form.permissions === "ask" ||
+  form.picture !== undefined ||
   form.firstOpenCodeModel !== undefined ||
   form.picked !== undefined ||
   (form.account !== undefined && form.preset !== true) ||
