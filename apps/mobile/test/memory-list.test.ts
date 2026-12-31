@@ -335,6 +335,19 @@ it("#8198: settled and deleted chats say so once, and only the same chat returni
   expect(m.send).not.toHaveBeenCalled();
 });
 
+it("#8767: a chat still to come isn't said to be settled or deleted", async () => {
+  const m = await memories();
+  const before = m.client.state;
+  m.client.store.set({
+    ...before,
+    discovery: { ...before.discovery, status: "loading", partial: true, tasksRead: null },
+    tasksByBot: { otto: before.tasksByBot.otto! },
+  });
+  await m.update({ state: m.client.state });
+  expect(m.text()).not.toContain("Its chat is settled or deleted");
+  expect(m.link()).toBeUndefined();
+});
+
 it("#8198: a chat gone during a read stays closed and releases its hold", async () => {
   const m = await memories();
   await m.press();

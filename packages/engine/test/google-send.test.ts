@@ -274,6 +274,7 @@ async function setup(
       botId,
       taskId,
       record,
+      botsRoot: root,
       signal: end.signal,
       commit,
       awaitAnswer: (_turn: string, _request: string, open: () => boolean, stop: AbortSignal) =>

@@ -14,7 +14,7 @@
     - list:
       - listitem:
         - paragraph: Otto
-        - paragraph: Otto takes messages from no other bot on office. You can change that in its settings.
+        - paragraph: Otto takes messages from no other bot on office.
         - text: Moved
       - listitem:
         - paragraph: Pip

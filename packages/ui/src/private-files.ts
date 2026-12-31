@@ -15,8 +15,11 @@ export const unnamed = (info: AttachmentInfo): AttachmentInfo => ({
   fileName: PRIVATE_FILE,
 });
 
-/** `files`: their places in the message. `ids`: the engine's for it, and for it sent again. */
-type Mark = { at: number; files: number[]; ids: string[] };
+/**
+ * `files`: their places in the message, or with `all` every one. `ids`: the engine's for it, and for
+ * it sent again.
+ */
+type Mark = { at: number; files: number[]; ids: string[]; all?: true };
 type Named = { name: string; sendId: string; mark: Mark };
 // Named as a draft's parts are, so it goes with its chat, its bot or its computer (`dropDrafts`).
 const START = "clawtrate.draft-private-files.";
@@ -114,7 +117,7 @@ export function filesBack(
   const unsaid =
     its.length === 0 && sendId === undefined && marks.some(({ mark }) => mark.ids.length === 0);
   return attachments.map((info, at) =>
-    unsaid || its.some(({ mark }) => mark.files.includes(at))
+    unsaid || its.some(({ mark }) => mark.all || mark.files.includes(at))
       ? { ...info, besideSecret: true as const }
       : info,
   );
@@ -155,6 +158,16 @@ export function endFinished(key: string, messageIds: readonly string[]): void {
 export function mayBePrivate(key: string, messageId: string): boolean {
   const marks = marksOf(key);
   return marks.length > 0 && !marks.some(({ mark }) => mark.ids.includes(messageId));
+}
+
+/**
+ * The message `messageId` goes again together with others of its run, whose files' places in the new
+ * one aren't known here: in a chat that has such a file, each file of that one counts as one.
+ */
+export function allPrivate(key: string, messageId: string): void {
+  if (marksOf(key).length === 0) return;
+  const name = `${START}${key}|${sendAgainPrefix(messageId)}`;
+  put(name, { at: Date.now(), files: [], ids: [messageId], all: true });
 }
 
 /** The message `messageId` went under `sendId`: where it has such a file, it is known by both. */

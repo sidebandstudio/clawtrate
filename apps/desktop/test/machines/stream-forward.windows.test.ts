@@ -2,7 +2,8 @@
 // a program, and what the app does when one ends first. Each program is this test's own Node or a
 // harmless one of Windows' own, copied; nothing here is `ssh`, and every dial ends at a server in
 // this process.
-import { spawn } from "node:child_process";
+import { RESUME_MS } from "@clawtrate/engine-client";
+import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
@@ -10,8 +11,9 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Duplex } from "node:stream";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { WebSocketServer } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 
+import { manualClock } from "../../../../packages/engine-client/test/engine.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughStream } from "../../src/host/machine-socket.ts";
 import { streamForward } from "../../src/main/machines/stream-forward.ts";
@@ -31,15 +33,17 @@ const runs = (pid: number) => {
 /**
  * The forward to `port` by a program of its own for each dial. Once there is a file at `gone`, each
  * ends cleanly before its output does, which one it started holds a moment longer.
+ * Once there is one at `quiet`, each that runs passes nothing on any more, says so in a file with its
+ * number, and stays. `started`: gets each.
  */
-const byProgram = (port: number, gone = "") =>
+const byProgram = (port: number, gone = "", quiet = "", started: ChildProcess[] = []) =>
   streamForward({
-    ssh: () =>
-      spawn(
+    ssh: () => {
+      const child = spawn(
         process.execPath,
         [
           "-e",
-          `const [port, gone] = process.argv.slice(1);
+          `const [port, gone, quiet] = process.argv.slice(1);
            const far = require("node:net").connect(Number(port), "127.0.0.1");
            process.stdin.pipe(far).pipe(process.stdout);
            far.on("end", () => process.exit(0));
@@ -49,12 +53,24 @@ const byProgram = (port: number, gone = "") =>
              require("node:child_process")
                .spawn(process.execPath, holds, { stdio: ["ignore", "inherit", "ignore"] })
                .once("spawn", () => process.exit(0));
+           }, 10);
+           const looks = quiet && setInterval(() => {
+             if (!require("node:fs").existsSync(quiet)) return;
+             clearInterval(looks);
+             process.stdin.unpipe(far).pause();
+             far.unpipe(process.stdout).pause();
+             require("node:fs").writeFileSync(quiet + process.pid, "");
+             setInterval(() => {}, 1000);
            }, 10);`,
           String(port),
           gone,
+          quiet,
         ],
         { stdio: "overlapped", windowsHide: true },
-      ),
+      );
+      started.push(child);
+      return child;
+    },
     end: (child) => endProgram(child, here),
     timeoutMs: 20_000,
     checkWaitMs: 20_000,
@@ -223,6 +239,61 @@ it("#2195: when `ssh` ends first, the app notices, says it is connecting again, 
   expect(await says).toBe("reconnecting");
   rmSync(gone);
   await connected();
+  expect(fake.codes).toHaveLength(1);
+  expect(await box.devices()).toHaveLength(1);
+});
+
+it("#6092: what a program brings is counted, and once it goes quiet without ending, its connection stays as it is until it is given up, which ends the program", async () => {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  onTestFinished(() => void server.close());
+  await once(server, "listening");
+  const { port } = server.address() as AddressInfo;
+  const quiet = join(tempDir("quiet-"), "quiet");
+  const started: ChildProcess[] = [];
+  const forward = byProgram(port, "", quiet, started);
+  onTestFinished(() => forward.close());
+  const joined = once(server, "connection");
+  const dial = (forward as { dial(): Duplex }).dial;
+  const socket = throughStream(dial, `ws://127.0.0.1:${port}/ws`, 20_000, () => {});
+  const [far] = (await joined) as [WebSocket];
+  far.send("x".repeat(100_000));
+  // A message this long has ten bytes before its text.
+  await vi.waitFor(() => expect(socket.received!()).toBe(100_010), 10_000);
+  const [child] = started;
+  writeFileSync(quiet, "");
+  await vi.waitFor(() => expect(existsSync(`${quiet}${child!.pid}`)).toBe(true), 10_000);
+  far.send("more");
+  await wait(200);
+  expect(socket.received!()).toBe(100_010);
+  expect(socket.readyState).toBe(WebSocket.OPEN);
+  expect(runs(child!.pid!)).toBe(true);
+  const ended = once(child!, "exit");
+  socket.close();
+  await forward.close();
+  await ended;
+});
+
+it("#6092: when `ssh` goes quiet without ending, as over a sleep, the app says so, ends it and connects again with no new code", async () => {
+  const quiet = join(tempDir("quiet-"), "quiet");
+  const started: ChildProcess[] = [];
+  const clock = manualClock();
+  const { box, fake, shows, connected } = await added(undefined, {
+    forward: async (_name, port) => byProgram(port, "", quiet, started),
+    clock,
+  });
+  const dead = started.at(-1)!;
+  writeFileSync(quiet, "");
+  await vi.waitFor(() => expect(existsSync(`${quiet}${dead.pid}`)).toBe(true), 10_000);
+  rmSync(quiet);
+  const before = started.length;
+  const ended = once(dead, "exit");
+  const says = shows(({ connection: { status } }) => status !== "connected" && status);
+  clock.advance(8 * 60 * 60_000);
+  clock.advance(RESUME_MS);
+  expect(await says).toBe("reconnecting");
+  await ended;
+  await connected();
+  expect(started.length).toBeGreaterThan(before);
   expect(fake.codes).toHaveLength(1);
   expect(await box.devices()).toHaveLength(1);
 });

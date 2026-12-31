@@ -381,6 +381,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...routineRunOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
     ...(task.loadsTools === true && { loadsTools: true as const }),
+    ...(task.limitIn !== undefined && { limitIn: task.limitIn }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.sawMac === true && { sawMac: true as const }),
     ...((task.macNeeds === "accessibility" || task.macNeeds === "recording") && {
@@ -526,7 +527,7 @@ function jobsOf(tasks: readonly ShellTask[]): Map<string, JobsOn[]> {
 
 export function foldShell(
   state: ClawtrateState,
-  shell: Shell & { changed?: ShellChanges },
+  shell: Shell & { changed?: ShellChanges; more?: boolean },
   read: ReadStamp,
   pictureOf: (bot: ShellBot) => string | null = () => null,
   /** The app shows what waits from Slack and Discord (`EngineClientOptions.showsServiceWaits`). */
@@ -595,11 +596,12 @@ export function foldShell(
     Object.keys(tasksByBot).length === Object.keys(state.tasksByBot).length &&
     Object.entries(tasksByBot).every(([botId, tasks]) => state.tasksByBot[botId] === tasks);
   const discovery: DiscoveryState = {
-    status: "ready",
+    // Not read until all of it came: a chat that isn't listed yet is no chat that is gone.
+    status: shell.more ? "loading" : "ready",
     error: null,
     detail: null,
-    partial: false,
-    tasksRead: read,
+    partial: shell.more === true,
+    tasksRead: shell.more ? null : read,
     botsRead: read,
   };
   const held = state.discovery;
@@ -691,6 +693,7 @@ export function foldShell(
   const runsHeld = shell.runsHeld === true;
   const reviews = shell.reviewsStarts === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
+  const checksTurnLimit = shell.checksTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
   const ownersAlone = shell.ownersAlone === true;
   // A device that is nobody's changes nothing that `manage` lets one change.
@@ -704,6 +707,7 @@ export function foldShell(
     savedAnswers === state.connection.savedAnswers &&
     profileRev === state.connection.profileRev &&
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
+    checksTurnLimit === (state.connection.checksTurnLimit === true) &&
     cantRunComputer === (state.connection.cantRunComputer === true) &&
     ownersAlone === (state.connection.ownersAlone === true) &&
     onlyReads === didOnlyRead &&
@@ -781,6 +785,7 @@ export function foldShell(
     savedAnswers: _saved,
     profileRev: _profile,
     cantSetTurnLimit: _limit,
+    checksTurnLimit: _checksLimit,
     cantRunComputer: _runs,
     ownersAlone: _alone,
     onlyReads: _reads,
@@ -825,6 +830,7 @@ export function foldShell(
             ...(savedAnswers !== undefined && { savedAnswers }),
             ...(profileRev !== undefined && { profileRev }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),
+            ...(checksTurnLimit && { checksTurnLimit }),
             ...(cantRunComputer && { cantRunComputer }),
             ...(ownersAlone && { ownersAlone }),
             ...(onlyReads && { onlyReads }),

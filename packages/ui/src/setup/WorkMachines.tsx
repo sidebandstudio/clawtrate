@@ -3,7 +3,7 @@
 // the engine last heard from it, or that two computers have connected as it; its page lists those
 // bots and ends in Remove, whose sheet says which bots need a subscription chosen on the engine's
 // computer. Add a computer makes the code another computer joins with.
-import type { WorkCode, WorkMachine } from "@clawtrate/core";
+import { workInvitation, type WorkCode, type WorkMachine } from "@clawtrate/core";
 import { useRef, useState } from "react";
 import { runsComputer } from "../access.ts";
 import { decidesItself } from "../bots/decides-itself.ts";
@@ -24,11 +24,10 @@ import {
 } from "../EngineKey.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { useExpired } from "../PhoneCodeSheet.tsx";
-import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { PAGE_TITLE } from "../settings/parts.tsx";
 import { ServerIcon } from "./machine-icons.tsx";
-import { ENGINE_PROGRAM, MACHINES_WORDS as W } from "./machine-words.ts";
+import { MACHINES_WORDS as W } from "./machine-words.ts";
 import { lastSeen } from "./paired-devices.ts";
 import { runWarning } from "./work-runs.ts";
 
@@ -307,16 +306,6 @@ export function WorkRemoveSheet({
 }
 
 /**
- * The command the joining computer runs, with what the code came with; null with no address. The
- * engine's key goes with the address, which an earlier `work join` reads without it; in quotes, as a
- * shell may read `#` as its own.
- */
-const joinCommand = ({ host, engineId, pin, key }: Extract<WorkCode, { kind: "made" }>) =>
-  host === null
-    ? null
-    : `${ENGINE_PROGRAM} work on && ${ENGINE_PROGRAM} work join --address ${key && !pin ? `'wss://${host}#key=${key}'` : `wss://${host}`} --engine ${engineId}${pin ? ` --pin ${pin}` : ""}`;
-
-/**
  * Add a computer: a code another computer joins with, good once for 5 minutes, and where to use
  * it there; then setting one up over SSH, as before. `homeAtStart` is `home` at the head of a sentence.
  */
@@ -350,7 +339,7 @@ export function AddPage({
   const issued = code?.kind === "made" ? code : null;
   const expired = useExpired(issued?.expiresAt ?? 0) && issued !== null;
   const made = expired ? null : issued;
-  const command = made && joinCommand(made);
+  const invitation = made && workInvitation(made);
   const noKey = code?.kind === "no-key" ? code : null;
   // Only the person at the engine's own computer makes its key again.
   const makesKey = noKey !== null && makesKeyHere(bridge.info, connection, botHomes);
@@ -372,13 +361,19 @@ export function AddPage({
               </small>
             ) : expired ? (
               <small role="status">{FIRST_RUN_WORDS.expired}</small>
+            ) : made && !invitation ? (
+              <small role="alert">
+                {made.host === null ? W.noAddress(homeAtStart) : W.codeFailed}
+              </small>
             ) : made ? (
               <small>{W.goodOnce(clockTime(made.expiresAt))}</small>
             ) : (
               <small>{W.workLine(home)}</small>
             )}
           </span>
-          {!made && (
+          {invitation ? (
+            <CopyWorkCode code={invitation} />
+          ) : (
             <button
               type="button"
               className="button"
@@ -404,21 +399,10 @@ export function AddPage({
             </button>
           </div>
         )}
-        {made && (
+        {invitation && (
           <div className="settings-card-row mh-work-code">
-            <div className="fr-code" data-face="code">
-              <code data-testid="work-code-text">{made.code}</code>
-              <CopyWorkCode code={made.code} />
-            </div>
-            {command === null ? (
-              <small>{W.noAddress(homeAtStart)}</small>
-            ) : (
-              <>
-                <small>{W.controls(home)}</small>
-                <small>{W.joinThere}</small>
-                <Code line={command} />
-              </>
-            )}
+            <small>{W.controls(home)}</small>
+            <small>{W.joinThere}</small>
           </div>
         )}
       </div>
@@ -445,9 +429,21 @@ export function AddPage({
 
 function CopyWorkCode({ code }: { code: string }) {
   const { copied, copy } = useCopied();
+  const [failed, setFailed] = useState(false);
+  const copyInvitation = async () => {
+    setFailed((await copy(code)) !== "copied");
+  };
   return (
-    <button type="button" className="button" data-variant="primary" onClick={() => void copy(code)}>
-      <CopyFace copied={copied}>{FIRST_RUN_WORDS.copy}</CopyFace>
-    </button>
+    <div>
+      <button
+        type="button"
+        className="button"
+        data-variant="primary"
+        onClick={() => void copyInvitation()}
+      >
+        <CopyFace copied={copied}>Copy code</CopyFace>
+      </button>
+      {failed && <small role="alert">Couldn’t copy the code. Try again.</small>}
+    </div>
   );
 }

@@ -200,10 +200,7 @@ test.describe("#2112: With Tailscale, when it can't turn on", () => {
     ],
     ["not-signed-in", "Tailscale on this PC isn't signed in. Sign in, then press Try again."],
     ["not-running", "Tailscale isn't running on this PC. Open it, then press Try again."],
-    [
-      "no-https",
-      "HTTPS certificates are off for your Tailscale network. Turn them on in Tailscale's admin console, then press Try again.",
-    ],
+    ["no-https", "HTTPS certificates are off for your Tailscale network."],
     ["version", "Tailscale on this PC is too old. Update it, then press Try again."],
     [
       "no-port",
@@ -224,6 +221,9 @@ test.describe("#2112: With Tailscale, when it can't turn on", () => {
           // A reason the engine's look already gives opens on it; any other comes with the press.
           if (!look.includes(reason)) await shown.getByRole("button", { name: "Turn on" }).click();
           await expect(shown.getByTestId("tailscale-problem")).toHaveText(line);
+          await expect(shown.getByRole("button", { name: "Open Tailscale" })).toHaveCount(
+            reason === "no-https" ? 1 : 0,
+          );
           await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
           await picture(page, `this-pc-tailscale-${reason}-dark-${size.name}.png`);
         });

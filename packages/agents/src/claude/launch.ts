@@ -113,7 +113,7 @@ import {
   windowsProgramOnPath,
   type WindowsFiles,
 } from "../find.ts";
-import { namePrompt, type ProgramCall } from "../name.ts";
+import { NAME_INSTRUCTIONS, namePrompt, type ProgramCall } from "../name.ts";
 import { ENGINE_TICKET_ARGUMENT, TOOL_CALL_LIMIT_MS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { heldByEngine, SHELL_TOOLS } from "../rules.ts";
 import { foldersAbove, KEPT_TOOLS, ownSkills } from "./asks.ts";
@@ -803,13 +803,22 @@ function claudePrintCall(
       "--settings",
       JSON.stringify({ disableAllHooks: true, fastMode: false }),
       "--disable-slash-commands",
+      ...(question ? [] : ["--system-prompt", NAME_INSTRUCTIONS]),
       ...(options.saveless ? [NO_SESSION_PERSISTENCE] : []),
       ...(options.managedToolServers ? [] : ["--strict-mcp-config"]),
       "--permission-mode",
       "dontAsk",
     ],
     cwd: input.cwd,
-    env: { ...claudeEnv(input.env, input.home), CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1" },
+    env: {
+      ...claudeEnv(input.env, input.home),
+      CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+      // A name comes from the conversation alone: these files would cost more than the rest of it.
+      ...(!question && {
+        CLAUDE_CODE_DISABLE_CLAUDE_MDS: "1",
+        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+      }),
+    },
     stdin,
   };
 }

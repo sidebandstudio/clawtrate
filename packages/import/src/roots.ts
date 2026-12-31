@@ -1,7 +1,7 @@
 // The folders a bot's files are read from, and the folders no setting can lead the reader into.
-import { readdirSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync, type Stats } from "node:fs";
 import { join } from "node:path";
-import { WHY, findInside, isDir, rootFolder, type SeenFolder } from "./files.ts";
+import { WHY, entriesOrNone, findInside, isDir, rootFolder, type SeenFolder } from "./files.ts";
 import { foldersOf, isOneOf, isWithin, type Folders } from "./same-folder.ts";
 
 /** A folder the reader may read, as it was when it was allowed: what is read there has to be in it. */
@@ -37,7 +37,7 @@ export function homePolicy(dir: string): HomePolicy {
   const home = realpathSync(dir);
   const agents = findInside(dir, "agents");
   const codexHomes = isDir(agents)
-    ? readdirSync(agents.path).map((name) => join(agents.path, name, "agent", "codex-home"))
+    ? entriesOrNone(agents.path).map(({ name }) => join(agents.path, name, "agent", "codex-home"))
     : [];
   const sealed = [join(dir, "credentials"), join(dir, "state"), ...codexHomes].flatMap((path) => [
     path.replace(dir, home),
@@ -55,7 +55,13 @@ export function homePolicy(dir: string): HomePolicy {
 
 /** `path` as a root, when it is a folder the reader may read. */
 export function checkRoot(policy: HomePolicy, path: string): Root {
-  if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) return { why: WHY.missing };
+  let stat: Stats | undefined;
+  try {
+    stat = statSync(path, { throwIfNoEntry: false });
+  } catch {
+    return { why: WHY.unreadable };
+  }
+  if (!stat?.isDirectory()) return { why: WHY.missing };
   const folders = rootFolder(path);
   const resolved = real(path);
   if (resolved === undefined) return { why: WHY.missing };

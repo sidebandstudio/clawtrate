@@ -88,7 +88,7 @@ const host = (frame: string, worker: string) => `(() => {
     else if (data.escape) tell({ escape: true });
     else if (Array.isArray(data.kept)) {
       kept = data.kept;
-      if (page.app) tell({ kept, sent: Date.now(), version: page.version });
+      if (page.app) tell({ kept, full: data.full === true, sent: Date.now(), version: page.version });
     }
     else if (data.started) {
       up = true;

@@ -261,10 +261,14 @@ export function withQuote(draft: string, words: string): string {
   return `${before === "" ? "" : `${before}\n\n`}${asQuote(words)}\n\n`;
 }
 
-/** The part of a message's text that is selected; all of it when nothing is. */
-export function selectedText(text: string, selection: { start: number; end: number } | null) {
-  if (!selection) return text;
+/** The part of a message's text that is selected, as `take` gives it; all of it when nothing is. */
+export function selectedText(
+  text: string,
+  selection: { start: number; end: number } | null,
+  take = (whole: string, start: number, end: number) => whole.slice(start, end),
+) {
+  if (!selection) return take(text, 0, text.length);
   const start = Math.max(0, Math.min(selection.start, selection.end));
   const end = Math.min(text.length, Math.max(selection.start, selection.end));
-  return end > start ? text.slice(start, end) : text;
+  return end > start ? take(text, start, end) : take(text, 0, text.length);
 }

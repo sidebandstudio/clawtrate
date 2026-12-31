@@ -107,8 +107,20 @@ export type HereEngine =
   | { state: "open"; engineId: string; port: number; version: string; sharing: boolean }
   /** Starting, or settling after an update: it opens by itself. */
   | { state: "starting"; version: string | null }
-  /** Closed to apps after an update that failed; `no-copy`: it couldn't copy its record first. */
-  | { state: "held"; version: string | null; why: "failing" | "no-copy" | null }
+  /**
+   * Closed to apps after an update that failed; `no-copy`: it couldn't copy its record first;
+   * `blocked`: it can't read or change a file it needs, which `reason` names; `retries`: its service
+   * has it try again. With `stays`, the version before can't open the record as it is, so there is no
+   * going back.
+   */
+  | {
+      state: "held";
+      version: string | null;
+      why: "failing" | "no-copy" | "blocked" | null;
+      stays?: true;
+      reason?: string;
+      retries?: true;
+    }
   /**
    * The app joined one before, and nothing listens now: installed, but stopped. `service`: whether
    * this Mac has the service that starts it at login. `launcher`: whether Start can work, with the
@@ -430,7 +442,10 @@ const unspokenAs = (version: string | null, app: string): HereEngine =>
     ? { state: "too-new", version }
     : { state: "too-old", version };
 
-/** What the windows are told of it: nothing of where it is, or of the app's session there. */
+/**
+ * What the windows are told of it: nothing of the app's session there, and of where it is only the
+ * file that keeps it closed.
+ */
 function shownOf(
   { engine, offer }: HereStatus,
   on: boolean,
@@ -442,7 +457,11 @@ function shownOf(
   if (engine.state === "none") return undefined;
   const shown: BackgroundEngine = { state: engine.state, app: on ? "on" : "beside" };
   if ("version" in engine && engine.version !== null) shown.version = engine.version;
-  if (engine.state === "held" && engine.why !== null) shown.why = engine.why;
+  if (engine.state === "held") {
+    if (engine.why !== null) shown.why = engine.why;
+    if (engine.reason !== undefined) shown.reason = engine.reason;
+    if (engine.retries) shown.retries = true;
+  }
   if (engine.state === "open") shown.sharing = engine.sharing;
   if (engine.state === "stopped") {
     shown.service = engine.service;
@@ -470,7 +489,18 @@ function closedAs(answer: ControlAnswer): Look {
     case "settling":
       return { state: "starting", version };
     case "held": {
-      const { why } = answer;
+      const { why, copyGone, detail, service } = answer;
+      // `failing` says the record was put back, which it can't be without its copy.
+      if (copyGone === true) return { state: "held", version, why: null, stays: true };
+      if (why === "blocked")
+        return {
+          state: "held",
+          version,
+          why,
+          stays: true,
+          ...(typeof detail === "string" && detail !== "" && { reason: detail.slice(0, 500) }),
+          ...(service === true && { retries: true }),
+        };
       return { state: "held", version, why: why === "failing" || why === "no-copy" ? why : null };
     }
     case "malformed":
@@ -736,6 +766,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     closed = true;
     quit.abort();
     await endings;
+    await written();
     await withinRemovalWait(REVOKE_WAIT_MS, () => removals.flush());
   };
   /** The app opens on it, with no engine of its own. */
@@ -767,6 +798,18 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     turn = done.catch(() => {});
     return done;
   };
+  /**
+   * Once every change to the list asked so far has landed or failed, those asked meanwhile too. A
+   * quit waits no longer than for a removal: secure storage can wait on the person.
+   */
+  const written = () =>
+    withinRemovalWait(REVOKE_WAIT_MS, async () => {
+      let tail: Promise<unknown>;
+      do {
+        tail = turn;
+        await tail;
+      } while (tail !== turn);
+    });
   const isHeld = ({ device }: KeptComputer) => device.id === held?.device.id;
   /** Sessions `keep` took out of the list since it was handed over: the rest may still have them. */
   const replaced = new Set<string>();
@@ -1082,7 +1125,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const found = await lookAt(home, platform, lookMs);
     const launcher = program.there();
     const service = program.service();
-    const updates = launcher && service === "own";
+    const installed = launcher && service === "own";
+    const updates = installed && !(found.state === "held" && found.stays === true);
     has = { updates, kept: updates && found.state === "held" ? program.kept() : null };
     const known = engineId ?? notes.latest()?.engineId ?? null;
     if (found.state === "none")
@@ -1114,7 +1158,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       if (failed && !NOT_LATER.has(failed.why!)) update = failed;
     }
     // One begun by an earlier start of Clawtrate, or by hand.
-    if (has.updates && !updating() && UPDATES_OVER.has(status.engine.state) && program.updating())
+    if (installed && !updating() && UPDATES_OVER.has(status.engine.state) && program.updating())
       follow(null);
     tell();
     return { found, known };
@@ -1933,6 +1977,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       showsNeedsPlan: true,
       showsWidgets: true,
       readsProgress: true,
+      showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
       liveness: true,
@@ -2035,6 +2080,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     async function stop() {
       end();
       void quitting();
+      // The session its engine ended may still be on its way out of the file.
+      await written();
     }
     function end() {
       ended = true;

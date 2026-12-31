@@ -68,7 +68,12 @@ function setUp(
     return null;
   };
   const pair = (engineId?: string, on = store) =>
-    createPush(host, { call, store: on, onShell: () => () => {} }, kept, engineId);
+    createPush(
+      host,
+      { bot: () => undefined, call, store: on, onShell: () => () => {} },
+      kept,
+      engineId,
+    );
   const push = pair();
   const lastSet = () => calls.findLast(({ kind }) => kind === "device.push.set")?.payload;
   return { push, kept, lastSet, pair, store };
