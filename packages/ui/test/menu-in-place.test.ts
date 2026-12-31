@@ -9,6 +9,7 @@ import {
   act,
   botRow,
   bridgeFor,
+  changingRail,
   create,
   drawRail,
   pressBot,
@@ -57,12 +58,20 @@ async function atWork() {
 }
 
 it("#7287: a run that ends under a chat's menu never puts Settle where Stop and settle… was", async () => {
-  const { me, key, run, tree, row } = await atWork();
+  const { me, ada, key, run, tree, row } = await atWork();
   await rightClick(row()!);
   const before = names(tree);
   const index = before.findIndex((name) => name.startsWith("Stop and settle…"));
   expect(index).toBeGreaterThan(-1);
-  await me.apply({ type: "stopRun", key, runId: run.id });
+  // The turn ends, but the unanswered question still keeps the task waiting.
+  await act(async () => {
+    await me.apply({ type: "stopRun", key, runId: run.id });
+    await until(me.client, (state) =>
+      state.tasksByBot[ada]?.some(
+        (each) => each.key === key && each.status === "waiting" && !each.running,
+      ),
+    );
+  });
   await waitUntil(() => over(menuRows(tree)[index]!), "the row over");
   expect(names(tree)).toEqual(before);
   // The rows that hold for the chat whatever it does still do.
@@ -71,6 +80,21 @@ it("#7287: a run that ends under a chat's menu never puts Settle where Stop and 
   expect(menuRows(tree)).toHaveLength(0);
   expect(row()).toBeDefined();
   expect(tree.root.findAllByProps({ "data-testid": "rail-notice" })).toHaveLength(0);
+  // The new menu reflects the outstanding question. Skip it while that menu is open.
+  await rightClick(row()!);
+  expect(names(tree)[index]).toMatch(/^Stop and settle…/);
+  expect(over(menuRows(tree)[index]!)).toBe(false);
+  await act(async () => {
+    await me.client.command("request.skip", { turnId: run.id, requestId: "q" });
+    await until(me.client, (state) =>
+      state.tasksByBot[ada]?.some((each) => each.key === key && each.status === "stopped"),
+    );
+  });
+  expect(names(tree)[index]).toMatch(/^Stop and settle…/);
+  expect(over(menuRows(tree)[index]!)).toBe(true);
+  await press(menuRows(tree)[index]!);
+  expect(menuRows(tree)).toHaveLength(0);
+  expect(row()).toBeDefined();
   // Opened again, it says what it does now.
   await rightClick(row()!);
   expect(names(tree)[index]).toMatch(/^Settle/);
@@ -79,23 +103,67 @@ it("#7287: a run that ends under a chat's menu never puts Settle where Stop and 
 });
 
 it("#7287: a bot's menu keeps each row in its place when its one chat becomes two", async () => {
-  const { me, ada, tree } = await atWork();
+  const { address } = await engine([]);
+  const me = await peer(address);
+  const ada = await bot(me, "Ada");
+  // Creating a bot already made its main chat. Give the rail just the ordinary chats here:
+  // the main chat itself can never be settled or deleted.
+  const ordinary = () => me.client.state.tasksByBot[ada]!.filter((each) => !each.isMain);
+  const first = await task(me, ada);
+  await until(me.client, () => ordinary().some((each) => each.key === first));
+  const { tree, change } = await changingRail(me, { tasksByBot: { [ada]: ordinary() } });
   await rightClick(botRow(tree, ada)!);
   const before = names(tree);
   // It has one chat, whose rows its menu shows.
   const its = ["Rename task…", "Settle task", "Delete task…"];
   expect(its.filter((name) => !before.some((each) => each.startsWith(name)))).toEqual([]);
-  const known = me.client.state.tasksByBot[ada]!.length;
   await act(async () => {
-    await task(me, ada);
-    await until(me.client, (state) => state.tasksByBot[ada]!.length > known);
+    const second = await task(me, ada);
+    await until(me.client, () => ordinary().some((each) => each.key === second));
   });
+  const both = ordinary();
+  expect(both).toHaveLength(2);
+  await change({ tasksByBot: { [ada]: both } });
   expect(names(tree)).toEqual(before);
   const isOver = (name: string) =>
     over(menuRows(tree)[before.findIndex((each) => each.startsWith(name))]!);
   // What was for its one chat is over, and what is for the bot isn't.
   expect(["Hide from sidebar", "Pin"].map(isOver)).toEqual([false, false]);
   expect(its.map(isOver)).toEqual([true, true, true]);
+  await press(menuRows(tree)[before.findIndex((name) => name.startsWith("Settle task"))]!);
+  expect(menuRows(tree)).toHaveLength(0);
+  await rightClick(botRow(tree, ada)!);
+  for (const name of its) expect(names(tree).some((each) => each.startsWith(name))).toBe(false);
+  await act(async () => tree.unmount());
+});
+
+it("#7287: a held Settle task cannot settle a different single chat with the same title", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address);
+  const ada = await bot(me, "Ada");
+  const first = await task(me, ada);
+  const next = await task(me, ada);
+  const listed = (key: string) => me.client.state.tasksByBot[ada]?.find((each) => each.key === key);
+  const one = await until(me.client, () => listed(first));
+  const other = await until(me.client, () => listed(next));
+  expect(other.key).not.toBe(one.key);
+  expect(other.title).toBe(one.title);
+  const { tree, change } = await changingRail(me, { tasksByBot: { [ada]: [one] } });
+  await rightClick(botRow(tree, ada)!);
+  const before = names(tree);
+  const index = before.findIndex((name) => name.startsWith("Settle task"));
+  expect(index).toBeGreaterThan(-1);
+  expect(over(menuRows(tree)[index]!)).toBe(false);
+  await change({ tasksByBot: { [ada]: [other] } });
+  expect(names(tree)).toEqual(before);
+  expect(over(menuRows(tree)[index]!)).toBe(true);
+  await press(menuRows(tree)[index]!);
+  expect(menuRows(tree)).toHaveLength(0);
+  expect(listed(first)).toBeDefined();
+  expect(listed(next)).toBeDefined();
+  await rightClick(botRow(tree, ada)!);
+  expect(names(tree)[index]).toMatch(/^Settle task/);
+  expect(over(menuRows(tree)[index]!)).toBe(false);
   await act(async () => tree.unmount());
 });
 
