@@ -267,13 +267,16 @@ function callsAmong(
   return pageCalls(db, taskId, { said, from, to, live: page.atWork });
 }
 
-/** The person's own messages before the place `before` that still wait for their turn. */
+/**
+ * The person's own messages before the place `before` that still wait for their turn. Found by those
+ * turns: `+` keeps SQLite from going through every message of the chat for them.
+ */
 const waitsAbove = (db: DatabaseSync, taskId: string, before: number): Message[] =>
   toMessages(
     db,
     stmt(
       db,
-      `SELECT * FROM messages WHERE task_id = ?1 AND ordinal < ?2 AND ${ownWords("messages")}
+      `SELECT * FROM messages WHERE +task_id = ?1 AND +ordinal < ?2 AND ${ownWords("messages")}
          AND id IN (SELECT message_id FROM turns WHERE task_id = ?1 AND status = 'queued')
        ORDER BY ordinal`,
     ).all(taskId, before),

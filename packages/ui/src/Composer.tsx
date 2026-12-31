@@ -253,6 +253,7 @@ import {
   folderExplains,
   folderWords,
   openQuestion,
+  ON_ITS_WAY_WORDS,
   mustChoose,
   secretAsked,
   sendName,
@@ -334,6 +335,7 @@ import { goneLinksNote, linkReach, showLinkBox, toldApart, tooManyLinks } from "
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { namedAfter, sentBy, takesChats } from "./whose.ts";
+import { isMac, shortcutKeys } from "./shortcut-keys.ts";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -982,8 +984,6 @@ const replacedIn = (home: string, draft: string, { start, end }: { start: number
 export type AddDraft = (words: string, keys: readonly string[]) => void;
 export type AttachFiles = (files: FileList | File[]) => void;
 
-/** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
-const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
 
@@ -2088,7 +2088,7 @@ export function Composer({
    * another bot, as either would then go where the other does.
    */
   const boxTaken = useCallback(
-    (to: HandTo | null, queuedOn: string | null) => {
+    (to: HandTo | null, queuedOn: string | null, apart = false) => {
       if (boxAnswers(queuedOn)) return true;
       const home = draftHome(draftNow.current);
       // A send empties this window's box. Another window may since have filled it for a
@@ -2102,7 +2102,7 @@ export function Composer({
       if (kept.words.trim() && (otherAnswer || otherBot)) return true;
       const words = readDraft(home).trim() !== "";
       const goes = readDraftHandTo(home);
-      if (goes?.botId === to?.botId) return false;
+      if (!apart && goes?.botId === to?.botId) return false;
       const at = home.indexOf("|");
       return (
         words ||
@@ -2183,7 +2183,7 @@ export function Composer({
         keptOut.current = true;
         return why;
       }
-      if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
+      if (!there && (behind || boxTaken(send.handTo, queuedOn, send.checking))) return why;
       if (!there) {
         returnDraftApp(home, send.app);
         setHandTo(send.handTo);
@@ -3612,6 +3612,15 @@ export function Composer({
         // The browser lost its host, which may have it: it is asked for once that is back.
         const cut = error instanceof HostReplyLost;
         if (cut && keptSend?.leaves()) return;
+        // Take back after a lost reply can end the call before the engine settles the
+        // original send id. Keep its files with it, outside the next draft.
+        if (unsureSend(error) && goingTo === null && how !== "new-task" && keptSend) {
+          const pending =
+            asking && asked
+              ? [...taken, { ...attachedAs(asked), reading: { key: asking.file.key, page } }]
+              : taken;
+          if (keptSend.leaves(true, pending.map(asKept))) return;
+        }
         if (!cut && !unsureSend(error)) neverWent();
         const week = refusedWeekLimit(error);
         const reader =
@@ -5079,7 +5088,7 @@ export function Composer({
     entry: {
       kind: "item",
       label: "Start as new task",
-      hint: "⇧⌘↵",
+      hint: shortcutKeys("⇧⌘↵"),
       onSelect: () => pick("new-task"),
     },
   };
@@ -5090,7 +5099,12 @@ export function Composer({
       ? [
           {
             id: "send",
-            entry: { kind: "item", label: "Send", hint: "↵", onSelect: () => pick("send") },
+            entry: {
+              kind: "item",
+              label: "Send",
+              hint: shortcutKeys("↵"),
+              onSelect: () => pick("send"),
+            },
           },
           ...(handTo !== null || !newTasks ? [] : [newTaskRow]),
         ]
@@ -5103,7 +5117,7 @@ export function Composer({
                   entry: {
                     kind: "radio" as const,
                     label: holdLabel,
-                    hint: view.mode === "hold" ? "↵" : "",
+                    hint: view.mode === "hold" ? shortcutKeys("↵") : "",
                     checked: view.mode === "hold",
                     onSelect: () => pick("hold"),
                   },
@@ -5118,7 +5132,7 @@ export function Composer({
                     entry: {
                       kind: "radio" as const,
                       label: sendName("steer"),
-                      hint: "↵",
+                      hint: shortcutKeys("↵"),
                       checked: view.mode === "steer",
                       onSelect: () => pick("steer"),
                     },
@@ -5133,7 +5147,7 @@ export function Composer({
                   entry: {
                     kind: "radio" as const,
                     label: view.asMessage ? "Send as message" : sendName("queue"),
-                    hint: queues && (asking || decided === "queue") ? "↵" : "⌥↵",
+                    hint: shortcutKeys(queues && (asking || decided === "queue") ? "↵" : "⌥↵"),
                     checked: queues,
                     onSelect: () => pick("queue"),
                   },
@@ -5829,7 +5843,7 @@ export function Composer({
                 className="icon-button stop-button"
                 data-all={stopsAll ? "" : undefined}
                 aria-label={stopName}
-                title={`${stopName} (⌘.)`}
+                title={`${stopName} (${shortcutKeys("⌘.")})`}
                 data-testid="stop"
                 onClick={() => act(stop)}
               >
@@ -6313,11 +6327,11 @@ export function ShelfRow({
   const going = message.onItsWay === true;
   const label = going
     ? message.unanswered
-      ? "Send unconfirmed"
+      ? ON_ITS_WAY_WORDS.unconfirmed
       : message.takingBack
         ? "Taking it back…"
         : message.carried === "waiting"
-          ? "Sends when reconnected"
+          ? ON_ITS_WAY_WORDS.unconfirmed
           : message.carried === "again"
             ? "Sending again…"
             : "Sending"
