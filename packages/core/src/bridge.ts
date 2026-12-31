@@ -159,7 +159,13 @@ import {
   type RemovedApp,
   MAX_APPS,
 } from "./apps.ts";
-import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
+import type {
+  WorkCode,
+  LocalWorkRequest,
+  LocalWorkResult,
+  WorkJoinResult,
+  WorkMachineRemoval,
+} from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { ComputerAskAnswer } from "./computer-asks.ts";
 import type { JoinAnswer } from "./joining.ts";
@@ -287,7 +293,7 @@ import {
   type SearchedTo,
   type RoutineSearch,
 } from "./search.ts";
-import { MAX_MENU_QUERY_CHARS, type MenuRow } from "./composer-menus.ts";
+import { MAX_MENU_QUERY_CHARS, type MenuAnswer } from "./composer-menus.ts";
 import type { UsageBusy, UsageReport } from "./usage-engine.ts";
 import {
   MAX_ROUTINE_NAME_CHARS,
@@ -2601,7 +2607,7 @@ export type BridgeResultByType = {
   undoSkillChange: { undone: boolean };
   setShowChannelChats: void;
   setShowGatewayBot: void;
-  readComposerMenu: MenuRow[];
+  readComposerMenu: MenuAnswer;
   linkTasks: LinkedThread[];
   attachLibrarySkill: { command: string | null };
   detachLibrarySkill: { detached: boolean };
@@ -3068,11 +3074,14 @@ export type ClawtrateBridge = {
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   saveAppExport?(file: AppExportFile): Promise<HandedSaveResult>;
   /**
-   * Paste in Connect to another computer: the setup link the clipboard holds, as the desktop host
+   * Paste in Connect to another computer: a work invitation or the setup link the clipboard holds, as the desktop host
    * writes it again, the start alone of one for a newer Clawtrate, or null for anything else.
    * Absent where the host has none.
    */
   pasteSetupLink?(): Promise<string | null>;
+  /** A local confirmation, never a command on the selected computer. */
+  joinWork?(text: string): Promise<WorkJoinResult>;
+  localWork?(request: LocalWorkRequest): Promise<LocalWorkResult>;
   /**
    * Choose folder in Bring your bots over: the system's folder picker, and the folder chosen, or
    * null when it was closed. Absent where the host has none, or isn't on the engine's computer.
@@ -3381,6 +3390,15 @@ export function refusedUndoBlocked(error: unknown): boolean {
   );
 }
 
+/** Undo of Ask again was refused because the bot's Always allow list is full. */
+export function refusedRulesFull(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { kind?: unknown }).kind === "undo-rules-full"
+  );
+}
+
 /**
  * An Undo of a bot's own setting or skill that failed in a way that may pass, or that may have gone
  * through (`refusedUndoUnknown`): pressing it again may work, so the line keeps its Undo. Said by
@@ -3465,6 +3483,7 @@ export type RefusedKind =
   | "active-run"
   | "new-messages"
   | "undo-blocked"
+  | "undo-rules-full"
   | "undo-unfinished"
   | "undo-unknown"
   | "own-skill"
@@ -3553,17 +3572,19 @@ export function refusalFields(error: unknown): {
       ? "new-messages"
       : refusedUndoBlocked(error)
         ? "undo-blocked"
-        : refusedUndoUnknown(error)
-          ? "undo-unknown"
-          : refusedUndoUnfinished(error)
-            ? "undo-unfinished"
-            : refusedOwnSkill(error)
-              ? "own-skill"
-              : unsureSend(error)
-                ? "send-unsure"
-                : takenBackSend(error)
-                  ? "send-taken-back"
-                  : null;
+        : refusedRulesFull(error)
+          ? "undo-rules-full"
+          : refusedUndoUnknown(error)
+            ? "undo-unknown"
+            : refusedUndoUnfinished(error)
+              ? "undo-unfinished"
+              : refusedOwnSkill(error)
+                ? "own-skill"
+                : unsureSend(error)
+                  ? "send-unsure"
+                  : takenBackSend(error)
+                    ? "send-taken-back"
+                    : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
@@ -3729,11 +3750,16 @@ const MAX_CALL_VOICE_CHARS = 100;
 
 /** The longest file path a command may name. */
 const MAX_FILE_PATH_CHARS = 4096;
+export const SKILL_NEEDS_CHECK =
+  "Update Clawtrate on your bots' machine to check this skill before removing it.";
+
 /** The engine's own bounds on a skill: its name, description and file (`skill-edits.ts`). */
 export const MAX_SKILL_DESCRIPTION_CHARS = 1024;
 export const MAX_SKILL_FILE_BYTES = 1024 * 1024;
 /** Bots one share may name at once. */
 const MAX_BOTS_SHARED_WITH = 200;
+
+export const REFERENCE_NEEDS_CHECK = "Update Clawtrate on your bots' machine before adding a file.";
 
 /** The longest file a person gives a bot to use (#3857), as the engine takes it. */
 export const MAX_REFERENCE_BYTES = 1024 * 1024;
@@ -4428,8 +4454,12 @@ function replyQuotes(value: unknown): ReplyQuote[] {
 }
 
 function messageText(value: unknown): string {
-  if (typeof value !== "string" || value.length > MAX_MESSAGE_CHARS)
-    throw new Error("invalid text");
+  if (typeof value !== "string") throw new Error("invalid text");
+  // The box shows this under the words it puts back.
+  if (value.length > MAX_MESSAGE_CHARS)
+    throw new Error(
+      `A message can have up to ${MAX_MESSAGE_CHARS.toLocaleString("en-US")} characters. Shorten it, or add the text as a file.`,
+    );
   return value;
 }
 
@@ -4437,7 +4467,13 @@ function messageText(value: unknown): string {
 const MAX_PROTOCOL_OPTIONS = 64;
 
 function answer(item: unknown): QuestionAnswer {
-  if (typeof item === "string" && item.length <= MAX_ANSWER_CHARS) return item;
+  if (typeof item === "string") {
+    if (item.length > MAX_ANSWER_CHARS)
+      throw new Error(
+        `An answer can have up to ${MAX_ANSWER_CHARS.toLocaleString("en-US")} characters. Shorten it.`,
+      );
+    return item;
+  }
   if (item !== null && typeof item === "object" && !Array.isArray(item)) {
     const entries = Object.entries(item as Record<string, unknown>);
     const option = (item as { option?: unknown }).option;

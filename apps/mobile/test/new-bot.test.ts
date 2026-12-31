@@ -51,6 +51,7 @@ import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
 import { Creature } from "../src/components/Creature.tsx";
+import { keepSheetMotion } from "../src/components/motion.ts";
 import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -59,7 +60,7 @@ const chooser = vi.hoisted(() => vi.fn());
 const dimensions = vi.hoisted(() => ({ scale: 3, fontScale: 1 }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn(async () => true) }));
 vi.mock("react-native", () => ({
-  AppState: { currentState: "active" },
+  AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
   Linking: { openURL: vi.fn(async () => {}) },
   ActionSheetIOS: { showActionSheetWithOptions: chooser, dismissActionSheet: vi.fn() },
   StyleSheet: { hairlineWidth: 1 },
@@ -825,6 +826,40 @@ describe("New bot on iPhone", () => {
     }
     expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    "#8956: with Reduce Motion %s, the job field's focus sweeps the page to it %s",
+    async (reduce, animated) => {
+      vi.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(reduce);
+      const stop = keepSheetMotion();
+      const scrollTo = vi.fn();
+      const ui = await sheet("openai/model", true, {
+        nodes: (node) => {
+          if (node.type === "ScrollView")
+            return {
+              measureInWindow: (done: (...at: number[]) => void) => done(0, 100, 390, 300),
+              getInnerViewRef: () => ({}),
+              scrollTo,
+            };
+          return (node.props as { testID?: string }).testID === "new-bot-job"
+            ? {
+                isFocused: () => true,
+                measureInWindow: (done: (...at: number[]) => void) => done(0, 300, 390, 250),
+                measureLayout: (_content: object, done: (...at: number[]) => void) =>
+                  done(0, 200, 390, 250),
+              }
+            : null;
+        },
+      });
+      await act(async () => ui.host("new-bot-job").props.onFocus());
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ animated }));
+      stop();
+      vi.mocked(AccessibilityInfo.isReduceMotionEnabled).mockRestore();
+    },
+  );
 
   it("#7848: Change picture shows Color and gives VoiceOver the same group name", async () => {
     const ui = await sheet("openai/model");
@@ -2190,6 +2225,8 @@ describe("Setting up an agent in New bot", () => {
     const ui = await open(rows);
     expect(ui.text()).not.toContain("setup-install-codex");
     expect(ui.text()).not.toContain("setup-sign-in-kiro");
+    await ui.press("setup-other-ways-kiro");
+    await ui.press("setup-other-ways-codex");
     expect(ui.host("setup-copy-kiro").props.accessibilityLabel).toBe("Copy kiro-cli login");
     expect(ui.host("setup-copy-codex").props.accessibilityLabel).toBe("Copy install codex");
     await ui.press("setup-check");
@@ -2198,6 +2235,34 @@ describe("Setting up an agent in New bot", () => {
       const other = await open([missing], access);
       expect(other.text()).toContain("Only the owner can do this.");
       expect(other.text()).not.toContain("setup-install-codex");
+    }
+  });
+
+  it("#8714: setting up an agent on iPhone leads with its button, and a command stands only under Other ways, closed", async () => {
+    const ui = await open([
+      { ...missing, installUnfinished: true },
+      { agent: "claude", state: "not-found", canInstall: false, installCommand: "install claude" },
+      { agent: "kiro", state: "not-signed-in", signInCommand: "kiro-cli login" },
+    ] as EngineAgent[]);
+    expect(ui.host("setup-install-codex").props.accessibilityLabel).toBe(
+      "Install Codex on Garden Mac",
+    );
+    expect(ui.text()).toContain("Clawtrate can't install it on Garden Mac.");
+    expect(ui.text()).toContain("Kiro isn't signed in on Garden Mac.");
+    for (const [agent, maker, command] of [
+      ["codex", "OpenAI", "install codex"],
+      ["claude", "Anthropic", "install claude"],
+      ["kiro", "Kiro", "kiro-cli login"],
+    ]) {
+      const line = `Run ${maker}'s command in Terminal, then press Check again.`;
+      const ways = () => ui.host(`setup-other-ways-${agent}`).props;
+      expect(ways().accessibilityState).toEqual({ expanded: false });
+      expect(ui.text()).not.toContain(line);
+      expect(ui.text()).not.toContain(`setup-copy-${agent}`);
+      await ui.press(`setup-other-ways-${agent}`);
+      expect(ways().accessibilityState).toEqual({ expanded: true });
+      expect(ui.text()).toContain(line);
+      expect(ui.host(`setup-copy-${agent}`).props.accessibilityLabel).toBe(`Copy ${command}`);
     }
   });
 
@@ -2224,6 +2289,7 @@ describe("Setting up an agent in New bot", () => {
     ui.send.mockResolvedValueOnce({ result: "failed", reason: "download-failed" });
     await ui.press("setup-install-codex");
     expect(ui.text()).toContain("The download didn't finish.");
+    await ui.press("setup-other-ways-codex");
     expect(ui.text()).toContain("Copy install codex");
     await ui.reconnect("other");
     ui.send.mockClear();

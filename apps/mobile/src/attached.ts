@@ -78,6 +78,13 @@ export type Attached = {
     files: readonly PickedFile[],
     since?: { generation: number; most: number },
   ): number;
+  /**
+   * Run a pick for a draft. `picking` is true until it ends, also once the chat was left: a picker
+   * closes before iOS has handed over its photos, which takes a while for many of them or for one
+   * still in iCloud.
+   */
+  pick<T>(draft: string, run: () => Promise<T>): Promise<T>;
+  picking(draft: string): boolean;
   /** Take one away; the app's copy goes with it. */
   remove(draft: string, key: string): void;
   /**
@@ -107,7 +114,7 @@ export type Attached = {
   forgetGateway(gatewayId: string): void;
   /** A deleted task's files where its draft was: as Forget, for that draft alone. */
   drop(draft: string): void;
-  /** Called after each change to what `get` gives. */
+  /** Called after each change to what `get` or `picking` gives. */
   subscribe(listener: () => void): () => void;
 };
 
@@ -186,6 +193,8 @@ export function createAttached(
   const drafts = new Map<string, readonly Chip[]>();
   /** Each send's files, by draft, until the engine has them or they are back in the box. */
   const going = new Set<{ draft: string; chips: readonly Chip[]; read: Promise<void> }>();
+  /** The draft of each pick under way. */
+  const picks: string[] = [];
   // Nothing is saved until the kept drafts are read, and what they kept is back (`restore`).
   let restored = false;
   const listeners = new Set<() => void>();
@@ -363,6 +372,17 @@ export function createAttached(
       options?.drafts.setNotice(draft, null);
       return fresh.length - kept.length;
     },
+    pick: async (draft, run) => {
+      picks.push(draft);
+      notify();
+      try {
+        return await run();
+      } finally {
+        picks.splice(picks.indexOf(draft), 1);
+        notify();
+      }
+    },
+    picking: (draft) => picks.includes(draft),
     remove: (draft, key) => {
       const chips = get(draft);
       const gone = chips.find((each) => each.key === key);

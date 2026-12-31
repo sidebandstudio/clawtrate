@@ -162,6 +162,23 @@ it("#3617: no build lets anyone manage people yet, and with it off the engine of
   expect(value).not.toHaveProperty("nobodys");
 });
 
+it("#6762: before any Google account is connected only the owner sees whether reads would ask", async () => {
+  const { me, joins } = await engine();
+  const sam = await joins("Sam", "member");
+  for (const peer of [me, sam.peer]) peer.send({ t: "follow", stream: "shell" });
+  expect(await until(me, (frame) => frame.t === "shell")).toMatchObject({
+    connections: [],
+    connectionReadsAsk: true,
+  });
+  expect(await until(sam.peer, (frame) => frame.t === "shell")).not.toHaveProperty(
+    "connectionReadsAsk",
+  );
+  me.send({ t: "command", id: "remove", kind: "person.remove", payload: { personId: sam.person } });
+  expect(
+    await until(me, (frame) => frame.t === "shell" && frame.connectionReadsAsk === false),
+  ).toMatchObject({ connections: [] });
+});
+
 it("#3617: an Owner invites someone by name and role, and the code brings in that one person, once", async () => {
   const { port, me, people, invite, record } = await engine();
   await ask(me, "command", "owner.name.set", { name: "Robin" });

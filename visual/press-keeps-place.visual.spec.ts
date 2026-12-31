@@ -166,4 +166,47 @@ test.describe("a press as the working line goes", () => {
     await expect(surface.locator("#left")).toHaveText(BUDGET.left.on);
     await followsEnd(page);
   });
+
+  test("#8912: Add edit stays under the pointer as a new version of the page grows, before a frame is drawn", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=page-budget&${OTTO_DISK}&access=admin&panel=closed`);
+    const sheet = page.getByTestId("interactive-page");
+    const surface = sheet.frameLocator("iframe");
+    await expect(surface.locator("#left")).toHaveText(BUDGET.left.off);
+    await sheet.getByRole("button", { name: "Mark an edit" }).click();
+    const note = sheet.getByRole("textbox", { name: /^Describe the edit: / });
+    const add = sheet.getByRole("button", { name: "Add edit" });
+    // With so many edits listed under it, the note is far from the edge it is kept in view at.
+    for (let n = 1; n <= 8; n++) {
+      await surface.locator("#title").click();
+      await note.fill(`Edit number ${n}`);
+      if (n < 8) await add.click();
+    }
+    await add.evaluate((button) => button.scrollIntoView({ block: "center" }));
+    await settle(page);
+    const box = (await add.boundingBox())!;
+    const at = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    // What is under the pointer as the page gets its new height. The browser tells of it a frame later.
+    await sheet.locator(".interactive-content").evaluate((content, { x, y }) => {
+      new MutationObserver(() => {
+        const under = document.elementFromPoint(x, y)?.textContent ?? "";
+        document.documentElement.dataset.under = `${under}, ${(content as HTMLElement).style.height}`;
+      }).observe(content, { attributes: true, attributeFilter: ["style"] });
+    }, at);
+    const { height } = (await sheet.locator(".interactive-content").boundingBox())!;
+    await surface.locator("body").evaluate((body) => {
+      const more = body.appendChild(document.createElement("div"));
+      more.style.height = "85px";
+    });
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-under",
+      `Add edit, ${Math.round(height) + 85}px`,
+    );
+    await page.mouse.up();
+    await expect(note).toHaveCount(0);
+    await expect(sheet.getByRole("region", { name: "Pending edits · 8" })).toBeVisible();
+  });
 });

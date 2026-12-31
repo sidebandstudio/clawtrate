@@ -15,7 +15,7 @@ import {
 import { cronWords, everyWords, zoneCity } from "../checkins/schedule-words.ts";
 import { soonAfterRun } from "../checkins/bot-changes.ts";
 import { NO_TEAM_FILES, teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
-import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
+import { BOT_CHECKINS_FULL, MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-models.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
@@ -23,7 +23,7 @@ import { chainFrom, chainOf, chainText, tidy } from "../tasks/chain.ts";
 import { LAST_SHOWN_AT } from "../tasks/shown.ts";
 import { personBegan, startPastLimit } from "../turns/run-limit.ts";
 import { startPastWeek } from "../turns/week-limit.ts";
-import { GAVE_UP, TASK_ONLY } from "../turns/task-result.ts";
+import { GAVE_UP, LATE, TASK_ONLY } from "../turns/task-result.ts";
 import {
   checkedMessage,
   lateReply,
@@ -110,13 +110,10 @@ export const answersReply = (state: StateView, turn: Turn): boolean => {
  */
 function carriedFiles(state: StateView, turn: Turn): { files: NamedFile[]; left: string[] } {
   const steers = state
-    .messages(turn.taskId)
+    .saidIn(turn)
     .filter(
       (message) =>
-        message.status === "steered" &&
-        message.turnId === turn.id &&
-        state.given(message.id) &&
-        state.sentByClient(message.id),
+        message.status === "steered" && state.given(message.id) && state.sentByClient(message.id),
     );
   const files: NamedFile[] = [];
   const left: string[] = [];
@@ -551,8 +548,8 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
    * task the call was made in when it comes, with no turn of its own. With `back`, its program gave
    * the call up while its run went on, and the reply starts a turn there, as one not waited for
    * does, unless that run then ends without finishing. One that came already, its task's first turn
-   * finished, comes back now, unless it is back there already. In a bot team's chat, one that ended
-   * without finishing before the call heard is told now, as its end tells a call that waits no more.
+   * finished, comes back now, unless it is back there already. One that ended without finishing
+   * before the call heard is told now, as its end tells a call that waits no more.
    */
   "handoff.late"(state, command, newId) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
@@ -568,11 +565,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     if (first?.status === "queued" || first?.status === "running") {
       return { events: [late], effects: [] };
     }
-    if (
-      first !== undefined &&
-      first.status !== "finished" &&
-      state.botTeamChat(handoff.sourceTaskId)
-    ) {
+    if (first !== undefined && first.status !== "finished") {
       const now = back ? { ...handoff, gaveUp: true } : { ...handoff, replyLate: true };
       const told = unfinishedBack(state, now, first, newId, first.failureKind);
       return told.events.length === 0 ? NONE : { ...told, events: [late, ...told.events] };
@@ -720,12 +713,11 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
       persons: handoff !== undefined,
     });
     if (pastWeek !== undefined) return { refused: pastWeek };
-    // A call that does not wait has the reply come back, unless the turn making it answers a reply
-    // that came back: two bots never answer each other's replies on and on.
+    // A call that does not wait has the reply come back, with no turn of its own when the turn
+    // making it answers a reply that came back: two bots never answer each other's on and on.
     const answering = source !== undefined && answersReply(state, source);
-    const replyBack =
-      handoff === "here" ||
-      (tool === "message_bot" && command.payload.replyBack === true && !answering);
+    const comesBack = tool === "message_bot" && command.payload.replyBack === true;
+    const replyBack = handoff === "here" || (comesBack && !answering);
     const taskId = newId();
     const named = words(title);
     // A handoff carries the files the person gave the turn so far, from the record alone. The
@@ -809,6 +801,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
                 firstMessageId,
                 ...(handoff && { handoff }),
                 ...(replyBack ? { replyBack } : {}),
+                ...(comesBack && answering && { replyLate: true }),
               }),
         },
       },
@@ -911,11 +904,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const depth = (task.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
     if (state.botMadeCheckIns(bot.id) >= MAX_BOT_CHECKINS) {
-      return {
-        refused:
-          `You already have ${MAX_BOT_CHECKINS} check-ins you scheduled, the most a bot may. ` +
-          "The person can remove one.",
-      };
+      return { refused: BOT_CHECKINS_FULL };
     }
     const given = { ...(command.payload.schedule as Payload) };
     if (given.kind === "every") given.anchor = command.at;
@@ -1178,7 +1167,7 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       );
     if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
     passGoogleRead(db, event.payload.checkInId ?? from, event.taskId);
-    const { turnId, tool, to, firstTurnId, replyBack } = event.payload;
+    const { turnId, tool, to, firstTurnId, replyBack, replyLate } = event.payload;
     if (typeof turnId !== "string") return;
     db.prepare(
       `INSERT INTO handoffs (task_id, source_task_id, source_turn_id, tool, bot_id, turn_id,
@@ -1191,7 +1180,13 @@ export const TOOL_PROJECTORS: Record<string, Projector> = {
       String(tool),
       String(to),
       typeof firstTurnId === "string" ? firstTurnId : null,
-      replyBack === true ? 1 : event.payload.handoff === "task" ? TASK_ONLY : 0,
+      replyBack === true
+        ? 1
+        : replyLate === true
+          ? LATE
+          : event.payload.handoff === "task"
+            ? TASK_ONLY
+            : 0,
     );
     const { firstMessageId } = event.payload;
     if (typeof firstMessageId !== "string") return;

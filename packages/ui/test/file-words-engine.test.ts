@@ -62,12 +62,8 @@ describe("a bot file's words on the engine", () => {
 
   it("#7411: the review names the selected agent or says how to get one ready", () => {
     const check: ImportModelCheck = { model: "none", effort: "none", defaultModel: null };
-    expect(importAgentLine(check, null)).toBe(
-      "Set up an agent in Subscriptions before adding this bot.",
-    );
-    expect(importAgentLine(check, "claude/example")).toBe(
-      "Set up Claude Code in Subscriptions before adding this bot.",
-    );
+    expect(importAgentLine(check, null)).toBe("This bot needs an agent.");
+    expect(importAgentLine(check, "claude/example")).toBe("Claude Code isn't ready for this bot.");
     const runsOn = { agent: "claude", model: null, effort: null };
     expect(importAgentLine({ ...check, runsOn }, null)).toBe(
       "This bot will run on Claude Code with its default model.",

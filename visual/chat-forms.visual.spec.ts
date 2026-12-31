@@ -39,7 +39,7 @@ async function openApp(page: Page, form = FORM, full = false) {
   if (full)
     await page.evaluate(() => {
       const { connection } = (window as unknown as FixtureWindow).clawtrateFixture.getState();
-      for (let n = 0; n < 100; n++) {
+      for (let n = 0; n < 200; n++) {
         const id = "waiting-" + n;
         const ops = [{ op: "add", collection: "sets", id, values: { reps: n } }];
         localStorage.setItem(

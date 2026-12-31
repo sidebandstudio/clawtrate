@@ -174,6 +174,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
     row.refused_kind === "new-messages" ||
     row.refused_kind === "bot-kept" ||
     row.refused_kind === "undo-blocked" ||
+    row.refused_kind === "undo-rules-full" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
     row.refused_kind === "week-limit" ||
@@ -212,6 +213,8 @@ export class EngineRecord {
       digest: string;
       connectionId: string;
       approvedBy?: "owner" | (() => boolean);
+      /** Looks whether the bot's settings file can't be opened now (`bots/look-at-folder.ts`). */
+      held?: () => boolean;
       /** Ends the call's wait once the record closed its card: see `googleAccounts`. */
       stop?: () => void;
     }
@@ -219,12 +222,14 @@ export class EngineRecord {
   /** The bot and account of each draft whose card a live call waits on, by its request's id. */
   readonly pendingDrafts = new Map<
     string,
-    { turnId: string; botId: string; connectionId: string }
+    { turnId: string; botId: string; connectionId: string; held?: () => boolean }
   >();
   /** The models an agent's program lists on another computer (`MachineHub.models`). */
   modelsThere: ModelsThere = () => undefined;
   /** The chat service checks current links, rights and expiry inside the archive decision. */
   serviceChoices?: StateView["serviceChoices"];
+  /** Set where computers can bring bots: only their open links know it. */
+  chatArriving?: StateView["chatArriving"];
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,
@@ -792,6 +797,25 @@ export class EngineRecord {
     this.#db.prepare("UPDATE turns SET files_before = ? WHERE id = ?").run(look, turnId);
   }
 
+  /** Up to `limit` of a task's changes whose check had no answer, before the row `before`, newest first. */
+  uncheckedChanges(taskId: string, before: number, limit: number): Record<string, unknown>[] {
+    return this.#db
+      .prepare(
+        `SELECT id, path, unchecked, (SELECT bot_id FROM tasks WHERE id = task_id) AS bot_id
+         FROM task_changes WHERE task_id = ? AND id < ? AND unchecked IS NOT NULL
+         ORDER BY id DESC LIMIT ?`,
+      )
+      .all(taskId, before, limit);
+  }
+
+  /** A check found the very files these rows of a task's changes were reported with. */
+  changesChecked(rows: readonly number[]): void {
+    const settle = this.#db.prepare("UPDATE task_changes SET unchecked = NULL WHERE id = ?");
+    transaction(this.#db, () => {
+      for (const id of rows) settle.run(id);
+    });
+  }
+
   /** The look at its bot's files kept with the turn. */
   lookOf(turnId: string): string | undefined {
     const row = this.#db.prepare("SELECT files_before FROM turns WHERE id = ?").get(turnId);
@@ -1255,6 +1279,7 @@ export class EngineRecord {
       this.movingBots,
     );
     if (this.serviceChoices) state.serviceChoices = this.serviceChoices;
+    if (this.chatArriving) state.chatArriving = this.chatArriving;
     return state;
   }
 

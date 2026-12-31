@@ -96,7 +96,7 @@ function sheet(state: ClawtrateState): string {
 it("#6495: the panel says the reason the engine recorded, and what to do next", () => {
   const rules = saidOf(stateOf([failed("r", { rules: true, detail: PRIVATE })]));
   expect(rules.line).toBe("The agent couldn't enforce the bot's rules for this run.");
-  expect(rules.instead).toBe("Review Rules in the bot's settings, then try again.");
+  expect(rules.instead).toBeUndefined();
   const free = (error: Partial<RunError>, manage = true) =>
     saidOf(stateOf([failed("r", { kind: "usage-limit", free: true, ...error })], "r", { manage }));
   expect(free({}).line).toBe("This run reached the limit for free models.");
@@ -109,6 +109,7 @@ it("#6495: the panel says the reason the engine recorded, and what to do next", 
   expect(free({ resetsAt: NOW }, false).instead).toBe("Try again later.");
   // Someone who can't change the bot is told who can.
   const theirs = stateOf([failed("r", { rules: true })], "r", { manage: false });
+  expect(sheet(theirs)).not.toContain(">Open Rules</button>");
   expect(saidOf(theirs).instead).toBe(
     "Someone who can change this bot's settings needs to review its rules.",
   );
@@ -167,6 +168,7 @@ it("#6495: the panel says that the reason goes along, and sends it in fixed word
     attemptOf(state).reason = PRIVATE;
     expect(send(state)).toBe(`${start} ${reason} ${end}`);
   }
+  expect(sheet(rules)).toContain(">Open Rules</button>");
   expect(sheet(rules)).toMatch(/aria-describedby="help-ask-opens"[^>]*>Ask Otto to fix this/);
 
   // With none to send, the message is as it was, and the panel says that nothing goes along.

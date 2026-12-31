@@ -15,6 +15,7 @@ import {
 } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { detailText } from "../../../../packages/ui/src/strip-detail.ts";
 import { SIZE_TOKENS as S } from "../theme/tokens.ts";
+import { tasksCurrent } from "./access.ts";
 import { CONVERSATION_WORDS } from "./conversation-words.ts";
 import { engineRestarting, restartingOn } from "./engine-update.ts";
 import { stripState } from "./gateway-state.ts";
@@ -95,8 +96,7 @@ export function taskSyncAfter(previous: TaskSync | null, state: ClawtrateState):
       : [...(before?.dropped ?? [])];
   const pending = dropped.filter(
     (key) =>
-      state.transcripts[key] !== undefined &&
-      (status !== "connected" || state.discovery.status !== "ready" || !taskInSync(state, key)),
+      state.transcripts[key] !== undefined && (!tasksCurrent(state) || !taskInSync(state, key)),
   );
   if (
     before &&
