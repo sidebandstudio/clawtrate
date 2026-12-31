@@ -27,12 +27,21 @@ export const CalendarMark = () => (
 /** How many faces a row shows before it counts the rest. */
 const FACES = 3;
 
-/** The bots that hold access on an account, overlapped, the rest counted; named for VoiceOver. */
-export function Faces({ bots }: { bots: readonly Bot[] }) {
+/**
+ * The bots that hold access on an account, overlapped, the rest counted; named for VoiceOver, but
+ * for the `paused`, which the row's line says.
+ */
+export function Faces({ bots, paused = [] }: { bots: readonly Bot[]; paused?: readonly Bot[] }) {
+  const named = bots.filter((bot) => !paused.includes(bot)).map((bot) => bot.name);
   const shown = bots.slice(0, FACES);
   const rest = bots.length - shown.length;
   return (
-    <span className="cx-faces" role="img" aria-label={haveAccess(bots.map((each) => each.name))}>
+    <span
+      className="cx-faces"
+      {...(named.length > 0
+        ? { role: "img", "aria-label": haveAccess(named) }
+        : { "aria-hidden": true })}
+    >
       {shown.map((bot) => (
         <span className="cx-face" key={bot.id}>
           <Avatar bot={bot} className="cx-avatar" />

@@ -66,7 +66,7 @@ export const ACCESS_WORDS = {
     `Access paused for ${names.length === 1 ? names[0] : `${names.length} bots`}`,
   /** Once on a page, over the bot's switches, which stay as they were set. */
   pausedLine: (bot: string) =>
-    `${bot}'s access is paused because Clawtrate couldn't open its settings file. Close any program using the file. The access comes back once the file can be opened.`,
+    `${bot}'s access is paused because Clawtrate couldn't open its settings file. Close any program using the file. Clawtrate looks again the next time ${bot} runs.`,
   startsOff: (bot: string) => `Everything here starts off. Choose only what ${bot} needs.`,
   remove: (bot: string) => `Remove ${bot}'s access`,
   removeTitle: (bot: string) => `Remove ${bot}'s access?`,

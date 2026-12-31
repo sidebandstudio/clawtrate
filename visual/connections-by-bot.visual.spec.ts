@@ -166,10 +166,11 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         // Said once for all of its accounts, and its choices stand as they were set.
         const why = page.getByTestId("access-paused");
         await expect(why).toHaveText(
-          "Pip's access is paused because Clawtrate couldn't open its settings file. Close any program using the file. The access comes back once the file can be opened.",
+          "Pip's access is paused because Clawtrate couldn't open its settings file. Close any program using the file. Clawtrate looks again the next time Pip runs.",
         );
         const gmail = card(page, "desk@example.com").getByRole("switch", { name: "Read Gmail" });
         await expect(gmail).toBeChecked();
+        await expect(gmail).toHaveAccessibleDescription(/Pip's access is paused because/);
         await expect(
           shown.getByRole("button", { name: "Remove all of Pip's access" }),
         ).toBeVisible();
@@ -183,6 +184,10 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           .getByRole("button")
           .filter({ hasText: "desk@" });
         await expect(desk).toContainText("Access paused for Pip");
+        // Read out, a paused bot isn't also one that has access.
+        await expect(desk).toHaveAccessibleName(/Access paused for Pip/);
+        await expect(desk).toHaveAccessibleName(/Otto has access/);
+        await expect(desk).not.toHaveAccessibleName(/Pip (and|has|have)/);
         await desk.click();
         await page.getByRole("tab", { name: "Pip", exact: true }).click();
         await expect(why).toBeVisible();

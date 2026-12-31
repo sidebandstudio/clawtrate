@@ -2,7 +2,7 @@
 - region "Pip":
   - button "Back to Connections": Connections
   - heading "Pip" [level=3]
-  - paragraph: Pip's access is paused because Clawtrate couldn't open its settings file. Close any program using the file. The access comes back once the file can be opened.
+  - paragraph: Pip's access is paused because Clawtrate couldn't open its settings file. Close any program using the file. Clawtrate looks again the next time Pip runs.
   - group "Google desk@example.com":
     - text: Google desk@example.com Read Gmail, Pip, desk@example.com Reads messages without asking each time.
     - switch "Read Gmail, Pip, desk@example.com" [checked]

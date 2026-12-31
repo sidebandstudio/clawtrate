@@ -98,10 +98,12 @@ export function GoogleRow({
   offer: GoogleOffer | undefined;
   onOpen: (id: string) => void;
 }) {
-  const paused = bots.filter((bot) => isPaused(account, bot.id)).map(({ name }) => name);
+  const own = accountNeeds(account, offer);
+  const paused = own ? [] : bots.filter((bot) => isPaused(account, bot.id));
   const needs =
-    accountNeeds(account, offer) ??
-    (paused.length > 0 ? { word: ACCESS_WORDS.pausedFor(paused), amber: true } : null);
+    paused.length > 0
+      ? { word: ACCESS_WORDS.pausedFor(paused.map(({ name }) => name)), amber: true }
+      : own;
   // Only from an engine that says whether each grant still works, and only those that do.
   const holding =
     account.grantsKnown && !googleOff(account, offer)
@@ -135,6 +137,7 @@ export function GoogleRow({
         </>
       }
       bots={holding}
+      paused={paused}
       onOpen={onOpen}
     />
   );
@@ -150,6 +153,7 @@ export function ConnectionRow({
   name,
   line,
   bots,
+  paused,
   onOpen,
 }: {
   id: string;
@@ -157,6 +161,8 @@ export function ConnectionRow({
   name: ReactNode;
   line: ReactNode;
   bots: readonly Bot[] | null;
+  /** Those of them its line says are paused. */
+  paused?: readonly Bot[] | undefined;
   onOpen: (id: string) => void;
 }) {
   return (
@@ -166,7 +172,12 @@ export function ConnectionRow({
       title={name}
       line={line}
       value={
-        bots && (bots.length > 0 ? <Faces bots={bots} /> : <span>{ACCESS_WORDS.noAccess}</span>)
+        bots &&
+        (bots.length > 0 ? (
+          <Faces bots={bots} {...(paused && { paused })} />
+        ) : (
+          <span>{ACCESS_WORDS.noAccess}</span>
+        ))
       }
       page={connectionPage(id)}
       onOpen={() => onOpen(id)}
