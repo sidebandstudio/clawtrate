@@ -94,6 +94,7 @@ vi.mock("react", async (load) => {
     useEffect: (effect: () => (() => void) | undefined) => {
       if (state.announceEffects) effect()?.();
     },
+    useEffectEvent: (callback: unknown) => callback,
     useCallback: (callback: unknown) => callback,
     useMemo: (factory: () => unknown) => factory(),
     useSyncExternalStore: (_subscribe: unknown, getSnapshot: () => unknown) => getSnapshot(),
@@ -128,6 +129,7 @@ vi.mock("react-native", async () => ({
   ScrollView: "ScrollView",
   useWindowDimensions: () => WINDOW,
 }));
+vi.mock("react-native-svg", () => ({ default: "Svg", SvgAst: "SvgAst", parse: () => null }));
 vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
   SafeAreaView: "SafeAreaView",

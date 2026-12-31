@@ -11,6 +11,7 @@ import {
   type ImportBotPreview,
   type ImportLeftItem,
   type ImportProduct,
+  type ImportRoutineWarning,
   type ReadStamp,
 } from "@clawtrate/core";
 import { CHAT_CHANGED, CHAT_WRITTEN_IN, NO_SUCH_TASK, settleIdOf } from "@clawtrate/engine/wire";
@@ -88,12 +89,14 @@ interface PreviewBot extends Omit<ImportBotPreview, "new"> {
   unfinished?: true;
 }
 interface PreviewPage {
+  routineWarning?: ImportRoutineWarning;
   product: ImportProduct;
   name: string;
   bots: PreviewBot[];
   next: number | null;
 }
 interface Result {
+  routineWarning?: ImportRoutineWarning;
   id: string;
   status: "running" | "done" | "failed" | "stopped";
   startedAt: number;
@@ -164,6 +167,7 @@ export const IMPORT_COMMANDS = {
   async importPreview({ home, path }, { client }) {
     const bots: ImportBotPreview[] = [];
     let product: ImportProduct = home.startsWith("hermes") ? "hermes" : "openclaw";
+    let routineWarning: ImportRoutineWarning | undefined;
     let after: number | null = 0;
     while (after !== null && bots.length < MAX_IMPORT_BOTS) {
       const page = (await client.read("import.preview", {
@@ -172,6 +176,7 @@ export const IMPORT_COMMANDS = {
         after,
       })) as PreviewPage;
       product = page.product;
+      if (after === 0) routineWarning = page.routineWarning;
       for (const bot of page.bots) {
         const { source, name, skills, schedules, chats, left, before } = bot;
         bots.push({
@@ -194,7 +199,11 @@ export const IMPORT_COMMANDS = {
       }
       after = page.next;
     }
-    return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
+    return {
+      product,
+      bots: bots.slice(0, MAX_IMPORT_BOTS),
+      ...(routineWarning && { routineWarning }),
+    };
   },
   async importStart(
     { home, path, bots, existing, agent, pictures, stamp, ref: requested },
@@ -285,6 +294,7 @@ export const IMPORT_COMMANDS = {
       id: result.id,
       status: result.status,
       ...(result.leavesRemoved === true && { leavesRemoved: true as const }),
+      ...(result.routineWarning && { routineWarning: result.routineWarning }),
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
       bots: result.bots.map(

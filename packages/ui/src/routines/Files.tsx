@@ -150,6 +150,9 @@ const leaveOut = (draft: Draft, name: string): Draft => ({
   without: [...(draft.without ?? []), nameKey(name)],
 });
 
+/** The editor keeps this even while the discard question takes the form's place. */
+export type Upload = { name: string } | { problem: string } | null;
+
 export function Files({
   draft,
   found,
@@ -162,7 +165,8 @@ export function Files({
   readOnly,
   error,
   onDraft,
-  onAdding,
+  upload,
+  onUpload,
 }: {
   draft: Draft;
   found: RoutineFilesNamed;
@@ -178,15 +182,15 @@ export function Files({
   readOnly: boolean;
   error: string | undefined;
   onDraft: (change: (draft: Draft) => Draft) => void;
-  /** Told while a file is on its way: a save would leave it out. */
-  onAdding: (adding: boolean) => void;
+  upload: Upload;
+  onUpload: (next: Upload) => void;
 }) {
   const bridge = useBridge();
   const picker = useRef<HTMLInputElement>(null);
   /** The lost file the next one chosen stands in for; null to add one. */
   const replaces = useRef<string | null>(null);
-  const [adding, setAdding] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const adding = upload && "name" in upload ? upload.name : null;
+  const problem = upload && "problem" in upload ? upload.problem : null;
   const { files, choose, held } = draftFiles(draft, found);
   const described = [held && "e-files-held", error && "e-files-error"].filter(Boolean).join(" ");
 
@@ -196,10 +200,8 @@ export function Files({
   };
   const add = async (file: File | undefined) => {
     const lost = replaces.current;
-    if (file === undefined || chat === null) return;
-    setProblem(null);
-    setAdding(file.name);
-    onAdding(true);
+    if (file === undefined || chat === null || adding !== null) return;
+    onUpload({ name: file.name });
     try {
       const type = file.type || "application/octet-stream";
       const data = await file.arrayBuffer();
@@ -222,11 +224,9 @@ export function Files({
             : [...own, added],
         };
       });
+      onUpload(null);
     } catch (cause) {
-      setProblem(cause instanceof Error ? cause.message : String(cause));
-    } finally {
-      setAdding(null);
-      onAdding(false);
+      onUpload({ problem: cause instanceof Error ? cause.message : String(cause) });
     }
   };
   const remove = (file: RoutineFile) =>

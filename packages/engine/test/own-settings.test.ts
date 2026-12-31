@@ -257,8 +257,7 @@ describe("#4094: a bot changes its own settings from its chat", () => {
 
     shown = await e.turn("Garden instead");
     expect(refusal(shown, "personality")).toBe(
-      "Your job is a longer personality, which only the person changes, in Personality in your " +
-        "settings. Nothing was changed.",
+      "Only the person can edit your full personality. Nothing was changed.",
     );
     expect(await e.file("SOUL.md")).toBe(personality);
   });

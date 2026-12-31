@@ -68,7 +68,7 @@ export const askFirstLine = (name: string, agent?: string | null, isNew = false)
   `${name} asks${isNew ? " you" : ""} before it changes anything or ${asksAboutCommands(agent ?? "", isNew || !agent)}.`;
 /** After it, where the bot's apps are and it changes their entries with no card. */
 export const APPS_UNASKED =
-  "It can change entries in its apps without asking. You can undo that under What changed.";
+  "It can change entries in its apps without asking. In a saved app, you can undo that under What changed.";
 /** The same line with the switch off. */
 export const neverAsksLine = (name: string): string =>
   `${name} can change or delete files and run commands without checking with you.`;
@@ -232,12 +232,17 @@ export const NOT_SET_UP = "Not set up";
 const needsSignIn = ({ status, ownSignIn }: GatewayAccount): boolean =>
   status === "missing" && ownSignIn !== "ready";
 
+/** On the engine, no look at its agent's program has ended yet: nothing is known of it. */
+export const stillLooking = (account: GatewayAccount): boolean => account.status === null;
+
 /**
- * On the engine, why a new bot can't start on an account: its agent's program isn't on `computer`
+ * On the engine, why a new bot can't start on an account: it is still being looked at, or its
+ * agent's program isn't on `computer`
  * (the one its bots run on), is too old or not tried yet there, isn't signed in, couldn't be
  * checked, or has only free models that nobody chose yet. Null for one it can.
  */
 export function engineState(account: GatewayAccount, computer: string): string | null {
+  if (stillLooking(account)) return "Checking…";
   if (account.status === "unchecked") return uncheckedLine(account);
   if (account.status === "not-found") return `Not on ${computer}`;
   if (account.programNeeds === "runs") return "Needs an update";
@@ -294,6 +299,17 @@ export const awaitsLook = (account: GatewayAccount | undefined, computer: string
 export const mayAnswer = (account: GatewayAccount, computer: string): boolean =>
   newBotState(account, computer) === null || awaitsLook(account, computer);
 
+/**
+ * The accounts a new bot is made from: ready once one of them can run it, while the first look at
+ * another agent still runs, which can take 20 seconds (#8492). That one says so, and can't be chosen.
+ */
+export const accountsForNewBot = (accounts: AccountsState, computer: string): AccountsState =>
+  accounts.status === "loading" &&
+  accounts.accounts.some(stillLooking) &&
+  accounts.accounts.some((each) => newBotState(each, computer) === null)
+    ? { ...accounts, status: "ready", modelsStatus: "ready" }
+    : accounts;
+
 /** The engine's agents, as a person reads them: the engine client's `AGENT_NAMES`. */
 export const ENGINE_AGENT_NAMES: Readonly<Record<string, string>> = {
   codex: "Codex",
@@ -319,6 +335,8 @@ export function engineCreateLine(
   if (chosen === null)
     return anyReady ? "Choose what this bot runs on." : `No agent is ready on ${computer} yet.`;
   const agent = ENGINE_AGENT_NAMES[chosen.provider] ?? providerName(chosen.provider);
+  if (stillLooking(chosen))
+    return `${named ?? agent} is still being checked, so it can't run this bot yet.`;
   if (chosen.programNeeds === "runs")
     return `${agent} on ${computer} needs an update, so it can't run this bot.`;
   if (chosen.programUntried !== undefined && chosen.status !== "not-found")
@@ -517,6 +535,8 @@ export function startingPlan(
 ): string | null {
   const answers = (each: GatewayAccount) => canAnswer(each, computer);
   const last = accounts.accounts.find((each) => each.id === accounts.bindings.at(-1)?.account);
+  // Another in its place would stay, once something is typed, after its look has ended.
+  if (last !== undefined && stillLooking(last)) return null;
   const plans = planNamedFirst(accounts.accounts).filter(
     (each) => readyPlan(each, computer) && answers(each),
   );

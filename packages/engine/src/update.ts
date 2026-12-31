@@ -1583,7 +1583,7 @@ async function goBackFrom(
         ? ""
         : ` The record ${to} changed is kept in ${pending.home} as ${aside.name} until ${readableDate(aside.until)}.`;
     throw new Refusal(
-      `${to} could not start, so the engine is back on ${from}, the version it ran before. Its record is as it was before the update.${record}`,
+      `${to} could not start, so the engine is back on ${from}, the version it ran before. Its record was put back.${record}`,
       "rolled-back",
     );
   }
@@ -2080,8 +2080,8 @@ function renewLock(root: string): void {
 
 /**
  * What `update --back` says of the copy kept in `home`, with a space before it. An `open` engine
- * needs none, whatever is left of a note: the copy goes at its date, and nothing is said once that
- * has passed. One an update not finished still needs stays until that ends.
+ * needs none. Mention a retained copy only until its date. A closed start still needs its copy
+ * until the update finishes.
  */
 function copyKept(home: string, open: boolean, now: number): string {
   const copy = latestCopy(home);

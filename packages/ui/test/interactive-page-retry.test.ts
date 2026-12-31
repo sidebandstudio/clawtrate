@@ -212,7 +212,7 @@ describe("a page still starting past its time, where it can't be seen", () => {
 
 describe("what was set on a page whose frame was removed", () => {
   /** A frame with the page of `result`, and what the app has said to it. */
-  async function open(result: string, onEdited = (_edited: boolean) => {}) {
+  async function open(result: string, onEdited = (_edited: boolean) => {}, more: object = {}) {
     loads.failing = 0;
     const { PageSurface } = await import("../src/work/InteractivePage.tsx");
     const told: { source?: string; kept?: unknown }[] = [];
@@ -226,6 +226,7 @@ describe("what was set on a page whose frame was removed", () => {
           onEdited,
           onClose: () => {},
           onHeight: () => {},
+          ...more,
         }),
         { createNodeMock: () => ({ contentWindow: frame }) },
       );
@@ -366,6 +367,38 @@ describe("what was set on a page whose frame was removed", () => {
       stop();
       await act(async () => prompt.unmount());
     }
+  });
+
+  it("#8196: a new start drops what was typed until the page itself has stored it", async () => {
+    let elsewhere: [string, string][] = [["music", "on"]];
+    const app = {
+      ...{ keepsValues: true, state: { connected: true }, values: () => elsewhere },
+      open: () => ({ receive() {}, close() {} }),
+    };
+    let drops: boolean | undefined;
+    const onTyped = (_typed: unknown, unstored: readonly unknown[] | null) =>
+      void (drops = unstored === null || unstored.length > 0);
+    const page = await open("", undefined, { result: undefined, app, onTyped });
+    expect(drops).toBe(false);
+    await page.say({ typed: [["Rain", "On", true]] });
+    expect(drops).toBe(true);
+    // The same choice made on another device isn't this page's own.
+    elsewhere = [...elsewhere, ["sun", "on"]];
+    await page.say({ typed: [["Rain", "On", true]] });
+    expect(drops).toBe(true);
+    await page.say({
+      kept: [
+        ["music", "on"],
+        ["rain", "on"],
+      ],
+    });
+    expect(drops).toBe(false);
+    await page.say({ typed: [["Note", "beans", false]] });
+    expect(drops).toBe(true);
+    await page.say({ typed: [] });
+    expect(drops).toBe(false);
+    await page.say({ typed: "more than can be told" });
+    expect(drops).toBe(true);
   });
 
   it("#3925 is given back when the page is met again, and the old frame never writes over it", async () => {
@@ -551,16 +584,83 @@ it.each([false, true])(
   },
 );
 
+function part(code: string, first: string, last: string) {
+  const start = code.indexOf(first);
+  const end = code.indexOf(last, start);
+  expect(start).toBeGreaterThan(0);
+  expect(end).toBeGreaterThan(start);
+  return code.slice(start, end);
+}
+
+it.each([
+  ["a promise beside them", "sets.add({ exercise: field.value, date: Promise.resolve('Monday') })"],
+  ["a promise that never ends", "sets.add({ exercise: field.value, date: new Promise(() => {}) })"],
+  ["a promise that fails", "sets.add({ exercise: field.value, date: Promise.reject(Error()) })"],
+  ["a promise of them", "sets.add({ exercise: Promise.resolve(field.value) })"],
+  ["a promise of the entry", "sets.add(Promise.resolve({ exercise: field.value }))"],
+  ["a function", "sets.add({ exercise: field.value, date: () => 1 })"],
+  ["the field itself", "sets.add({ exercise: field })"],
+  ["a list", "sets.add({ exercise: [field.value] })"],
+  ["an object", "sets.add({ exercise: { text: field.value } })"],
+  ["a map", "sets.add(new Map([['exercise', field.value]]))"],
+  ["the words alone", "sets.add(field.value)"],
+  ["a loop", "(() => { const all = [field.value]; all.push(all); return sets.add({ all }); })()"],
+  ["a change with a promise", "sets.update('row', { exercise: field.value, date: field.later })"],
+  ["a change of a missing entry", "sets.update(undefined, { exercise: field.value })"],
+])("#8221: an app that clears its form keeps the typed words of %s", async (_, save) => {
+  const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
+  const runtime = readFileSync(new URL("../../engine/pages/worker.js", import.meta.url), "utf8");
+  const told: { appRefusal?: string; appEntry?: { fields: unknown[] }; appWrite?: object }[] = [];
+  // The worker's records API on the display's refusal, with what a browser can copy between them.
+  const saving = runInNewContext(
+    [
+      "class Node {}",
+      part(display, "  const MAX_APP_OPS", "  const body ="),
+      part(display, "  const originalFields =", "  function draw("),
+      part(runtime, "let told =", "const rectOf ="),
+      "copyLimit = 1000000; let writes = 0;",
+      "const worker = { postMessage: (data) => told(data) };",
+      "function send(message) {",
+      "const msg = structuredClone(message);",
+      part(
+        display,
+        "      if (asApp && Number.isSafeInteger(msg.appWrite",
+        "      if (!resting && msg.focus)",
+      ),
+      "}",
+      "const field = Object.assign(new Node(), typedField, { later: Promise.resolve('Monday') });",
+      "observeField(field);",
+      "field.value = 'Sow beans';",
+      "editField({ isTrusted: true, type: 'input', target: field });",
+      "const sets = env.app.records('sets');",
+      `const saving = ${save};`,
+      "field.value = '';",
+      "saving",
+    ].join("\n"),
+    {
+      asApp: true,
+      typedField: { ...textField("note"), getAttribute: () => "Note" },
+      nodes: new Map(),
+      edits: new WeakMap(),
+      env: {},
+      invalidate() {},
+      structuredClone,
+      TextEncoder,
+      setTimeout: (done: () => void) => setTimeout(done, 0),
+      tell: (data: (typeof told)[number]) => told.push(data),
+    },
+  ) as Promise<unknown>;
+  await expect(saving).rejects.toMatchObject({ name: "TypeError" });
+  const refusals = () => told.filter((data) => data.appRefusal);
+  await vi.waitFor(() => expect(refusals()).toHaveLength(1));
+  expect(refusals()[0]!.appRefusal).toBe("invalid");
+  expect(refusals()[0]!.appEntry!.fields).toContainEqual(["Note", "Sow beans", false]);
+  expect(told.some((data) => data.appWrite)).toBe(false);
+});
+
 function pageFields(...fields: object[]) {
   const display = readFileSync(new URL("../../engine/pages/display.js", import.meta.url), "utf8");
   const runtime = readFileSync(new URL("../../engine/pages/worker.js", import.meta.url), "utf8");
-  const part = (code: string, first: string, last: string) => {
-    const start = code.indexOf(first);
-    const end = code.indexOf(last, start);
-    expect(start).toBeGreaterThan(0);
-    expect(end).toBeGreaterThan(start);
-    return code.slice(start, end);
-  };
   const flags: boolean[] = [];
   const writes: number[] = [];
   const edits = new WeakMap<object, number>();
@@ -615,6 +715,7 @@ function pageFields(...fields: object[]) {
     ].join("\n"),
     {
       asApp: true,
+      fills: true,
       synced: false,
       edit() {},
       sendGiven() {},

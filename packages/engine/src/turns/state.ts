@@ -1246,17 +1246,16 @@ export const beganOn = (db: DatabaseSync, turnId: string): SentFor | undefined =
 
 /** What the task's bot runs on now, the task's own choices over the bot's; `botId`: of a new task. */
 export const sendsFor = (db: DatabaseSync, taskId: string, botId?: string): SentFor | undefined => {
-  const row = db
-    .prepare(
-      `SELECT bots.agent, bots.subscription, bots.works_on, bots.permissions,
+  const row = stmt(
+    db,
+    `SELECT bots.agent, bots.subscription, bots.works_on, bots.permissions,
          CASE WHEN subscriptions.home IS NOT NULL THEN subscriptions.name END AS name,
          COALESCE(tasks.model, bots.model) AS model, COALESCE(tasks.effort, bots.effort) AS effort,
          COALESCE(tasks.fast, bots.fast) AS fast
        FROM bots LEFT JOIN tasks ON tasks.id = ?1
          LEFT JOIN subscriptions ON subscriptions.id = bots.subscription
        WHERE bots.id = COALESCE(?2, (SELECT bot_id FROM tasks WHERE id = ?1))`,
-    )
-    .get(taskId, botId ?? null);
+  ).get(taskId, botId ?? null);
   if (row === undefined) return undefined;
   return {
     agent: String(row.agent),

@@ -66,6 +66,20 @@ export const QUIET_CHECK_EVERY_MS = 60 * 60 * 1000;
 /** How often, while a downloaded update waits, a Mac looks whether it is idle enough to install it. */
 export const IDLE_CHECK_EVERY_MS = 60 * 1000;
 
+/** A paired device can start an upload while macOS prepares the update. Never hold
+ * runs waiting for a device list that may not come back. */
+async function stillIdle(ready: () => Promise<boolean>): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), 1000)));
+  try {
+    return await Promise.race([ready(), late]);
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function idleCapability(installer?: UpdateInstaller): DesktopUpdateSnapshot["install"] {
   const reason = installer ? (installer.unavailable ?? "no-verified-download") : "build-not-signed";
   return { kind: "unavailable-in-this-build", reason };
@@ -833,7 +847,7 @@ export class DesktopUpdateService {
 
   /**
    * Restart to Update with no press and no dialog, while a downloaded update waits that
-   * `installsByItself`, and `idle` holds: `idle` is read again just before the update goes to macOS.
+   * `installsByItself`, and `idle` holds: `idle` is read again before the update goes to macOS and before quitting.
    */
   async installIfIdle(
     idle: () => Promise<boolean>,
@@ -1102,7 +1116,7 @@ export class DesktopUpdateService {
     return answer;
   }
 
-  /** `ready`: read again just before the update goes to macOS; false leaves it as it was. */
+  /** `ready`: a failed check before staging leaves the offer intact, one after defers the quit. */
   async restart(
     id: unknown,
     confirmQuit?: RestartQuestion,
@@ -1243,7 +1257,12 @@ export class DesktopUpdateService {
             }
             if (this.closed) return "defer";
             const defer =
-              answer === "keep" || answer === "cancel" || !(await pause(false)) || this.closed;
+              answer === "keep" ||
+              answer === "cancel" ||
+              !(await pause(false)) ||
+              this.closed ||
+              (ready !== undefined && !(await stillIdle(ready)));
+            if (this.closed) return "defer";
             handed = true;
             this.handoff = { time, quitAskedAt: defer ? null : Date.now() };
             this.publish({ kind: "handed-to-system", version, offerId: id });

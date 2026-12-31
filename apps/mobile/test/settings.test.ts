@@ -12,12 +12,14 @@ import {
   longRestartLine,
   MAX_LIMIT_TEXT_CHARS,
   notBackLine,
+  DELETED_BOTS,
   parseLimits,
   QUIET_HOURS_DEFAULT,
   type BridgeCommand,
   type ClawtrateState,
   type ConnectionState,
   type EngineUpdateState,
+  type MemoryEntry,
   type AccountsState,
   type Bot,
   type BotBinding,
@@ -25,7 +27,9 @@ import {
   type GatewayAccount,
   type ProviderLimits,
   type UsageReport,
+  type UsageHistory,
 } from "@clawtrate/core";
+import { USAGE_REFUSED } from "../../../packages/ui/src/settings/usage-chart.ts";
 import {
   EngineRefusal,
   NotAvailable,
@@ -39,6 +43,10 @@ import {
   LIMITS_LOADING,
   readWhen,
 } from "../../../packages/ui/src/usage/words.ts";
+import {
+  noteMemoryChanged,
+  useMemoryChanges,
+} from "../../../packages/ui/src/memory/memory-changes.ts";
 import { NavigationStack } from "@expo/ui/swift-ui";
 import {
   Children,
@@ -82,6 +90,7 @@ import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.ts
 import type { Panes, WindowShape } from "../src/presentation/panes.ts";
 import type { Permission } from "../src/host/push.ts";
 import type { Push, PushChoices, PushKind } from "../src/push.ts";
+import { said as message, task, transcript } from "./fixtures/run-model.ts";
 import { modifierOf, type Modifier } from "./expo-ui-modifiers.ts";
 
 type AlertChoice = { text: string; style?: string; onPress?: (name?: string) => Promise<void> };
@@ -235,6 +244,7 @@ function settings(
     ? (more as Runtime)
     : ({
         ...(engine && { engine: true }),
+        client: { store: { get: () => ({ connection }) } },
         ...more,
         send,
         redact,
@@ -707,6 +717,7 @@ function pairedSettings(
       },
       send: vi.fn(async () => {}),
       redact: (s: string) => s,
+      redactExcerpt: (s: string) => s,
     } as unknown as Runtime;
     return { runtime, store };
   };
@@ -1371,6 +1382,7 @@ describe("Settings' access on iPhone", () => {
 
 /** The figures the usage list and Pip's detail get on a read-only connection. */
 function readUsage(command: BridgeCommand): unknown {
+  if (command.type === "readUsageHistory") return null;
   if (command.type === "readUsageLimits")
     return parseLimits({
       updatedAt: 1000,
@@ -1450,7 +1462,7 @@ async function usageSettings(
     send,
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
-    client: { store: { get: () => state } },
+    client: { store: { get: () => state, subscribe: () => () => {} } },
     saves: createSwitchSaves(send, secrets.redact),
     ...(engine && { engine: true }),
   } as unknown as Runtime;
@@ -1518,6 +1530,7 @@ async function usageSettings(
       now?: number;
       turnLimitMinutes?: number;
       bots?: ClawtrateState["bots"];
+      tasksByBot?: ClawtrateState["tasksByBot"];
       connection?: Partial<ClawtrateState["connection"]>;
       engineAgents?: EngineAgent[];
       accounts?: ClawtrateState["accounts"];
@@ -1531,6 +1544,7 @@ async function usageSettings(
         ...state,
         ...(next.turnLimitMinutes && { turnLimitMinutes: next.turnLimitMinutes }),
         bots: next.bots ?? state.bots,
+        tasksByBot: next.tasksByBot ?? state.tasksByBot,
         connection: { ...state.connection, ...next.connection },
         ...(next.engineAgents && { engineAgents: next.engineAgents }),
         ...(next.accounts && { accounts: next.accounts }),
@@ -1676,6 +1690,461 @@ it.each(["horizontal", "vertical"] as const)(
     }
   },
 );
+
+describe("#8257: About you on iPhone", () => {
+  const fact: MemoryEntry = {
+    scope: "personal",
+    id: "tea",
+    entryId: "first",
+    revision: "listed",
+    file: "USER.md",
+    text: "Likes tea.",
+    source: { by: "bot", botId: "pip", taskId: "plan", turnId: null },
+    updatedAt: 1,
+  };
+  const source = "Likes **tea**.";
+  const cut = { undo: "as-it-was", text: "- Likes **tea**.\n" };
+
+  async function profile(
+    answer: (command: BridgeCommand) => unknown,
+    canManage = true,
+    layout?: Panes,
+  ) {
+    const { renderer, one, two, second, open: onOpen } = pairedSettings(true, layout);
+    onTestFinished(() => {
+      act(() => renderer.unmount());
+    });
+    const send = vi.fn(async (command: BridgeCommand) => answer(command));
+    two.send = send as Runtime["send"];
+    second.update((state) => ({
+      ...state,
+      connection: { ...state.connection, engine: true, canManage, connectedAt: 2 },
+    }));
+    const choose = (id: number) =>
+      renderer.root.findByProps({ testID: "settings-computer" }).props.onSelectionChange(id);
+    await act(async () => choose(2));
+    const button = (name: string) => byRole(renderer, "button", name)[0]!;
+    const tap = async (name: string, twice = false) => {
+      const node = button(name);
+      await act(async () => {
+        node.props.onPress({ nativeEvent: {} });
+        if (twice) node.props.onPress({ nativeEvent: {} });
+      });
+    };
+    const field = () => renderer.root.findByProps({ testID: "memory-text" });
+    const type = (text: string) =>
+      act(() => {
+        field().props.text.set(text);
+        field().props.onTextChange(text);
+      });
+    return {
+      renderer,
+      one,
+      two,
+      second,
+      send,
+      button,
+      tap,
+      type,
+      choose,
+      field,
+      onOpen,
+      open: async () => act(async () => press(renderer, "about-you-open")),
+      words: () => shownText(renderer.root),
+      stamp: gatewayStamp(second.get().connection),
+    };
+  }
+
+  it("#8257: search finds only a profile the engine will list and a reader sees who saved each fact without edit controls", async () => {
+    for (const error of [new NotAvailable(), new Error("This profile isn't yours.")]) {
+      const page = await profile(() => {
+        throw error;
+      }, false);
+      searchSettings(page.renderer, "About you");
+      expect(page.send).toHaveBeenCalledWith({ type: "listProfileItems" });
+      expect(page.words()).toContain("No matching settings");
+    }
+    const page = await profile(() => ({ items: [fact], unread: [] }), false);
+    searchSettings(page.renderer, "profile memory");
+    expect(page.button("About you, What your bots remember across chats., 1 fact")).toBeDefined();
+    await page.open();
+    expect(titles(page.renderer)).toEqual(["About you"]);
+    expect(page.words()).toContain("Shared with every bot that uses your profile.");
+    expect(page.words()).toContain("Likes tea.Pip · ");
+    expect(page.words()).not.toContain("Pip remembers");
+    expect(page.renderer.root.findAllByProps({ testID: "memory-add-personal" })).toHaveLength(0);
+    expect(page.button("Edit")).toBeUndefined();
+    expect(page.button("Forget")).toBeUndefined();
+  });
+
+  it("#8257: About you opens the saved exchange on the selected computer, even with read access alone", async () => {
+    const chat = task({ key: "plan", botId: "pip", title: "Tea plans" });
+    const saved = { ...fact, source: { ...fact.source, turnId: "tea" } };
+    const page = await profile(() => ({ items: [saved], unread: [] }), false);
+    page.two.work = {
+      follow: vi.fn(),
+      unfollow: vi.fn(),
+      loadEarlier: vi.fn(),
+      bot: vi.fn(),
+      record: vi.fn(),
+      onShell: vi.fn(() => () => {}),
+    };
+    const release = vi.fn();
+    page.two.handOver = vi.fn(() => release);
+    const reply = message("assistant", "answer", "Saved.", { runId: "tea" });
+    act(() =>
+      page.second.update((state) => ({
+        ...state,
+        tasksByBot: { pip: [chat] },
+        transcripts: { plan: transcript("plan", [reply]) },
+      })),
+    );
+    await page.open();
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    await page.tap("Open chat Tea plans");
+    expect(page.send).toHaveBeenCalledWith({ type: "openSession", key: "plan" });
+    expect(page.two.handOver).toHaveBeenCalledWith("plan");
+    expect(release).not.toHaveBeenCalled();
+    vi.runOnlyPendingTimers();
+    expect(release).toHaveBeenCalledOnce();
+    expect(page.onOpen).toHaveBeenCalledWith(
+      page.two,
+      expect.objectContaining({
+        name: "task",
+        botId: "pip",
+        key: "plan",
+        at: { key: "plan", messageId: "answer", said: "Showing where Pip saved this." },
+      }),
+    );
+  });
+
+  it("#8257: an unread profile gives no count or Add, and a large fact explains why it has no Forget", async () => {
+    const page = await profile(() => ({
+      items: [],
+      unread: [{ scope: "personal", file: "USER.md", reason: "The file is unavailable." }],
+    }));
+    expect(page.button("About you, What your bots remember across chats.")).toBeDefined();
+    await page.open();
+    expect(page.words()).toContain("Couldn't read this. The file is unavailable.");
+    expect(page.words()).not.toContain("Nothing saved yet.");
+    expect(page.button("Add fact")).toBeUndefined();
+    page.send.mockResolvedValueOnce({ items: [{ ...fact, tooLarge: true }], unread: [] });
+    await page.tap("Try again");
+    expect(page.words()).toContain("This note is too large to forget here.");
+    expect(page.button("Edit")).toBeDefined();
+    expect(page.button("Forget")).toBeUndefined();
+  });
+
+  it("#8257: the empty profile takes one verbatim addition for two presses and keeps the field after a refusal or missing answer", async () => {
+    const text = "  Tea\nwith milk. ";
+    const save = Promise.withResolvers<void>();
+    let added = false;
+    const page = await profile((command) => {
+      if (command.type === "listProfileItems") return { items: added ? [fact] : [], unread: [] };
+      if (command.type === "addProfileItem") return save.promise;
+    });
+    await page.open();
+    expect(page.words()).toContain("Nothing saved yet.");
+    await page.tap("Add fact");
+    expect(nameOf(page.field())).toBe("Memory text");
+    page.type(text);
+    await page.tap("Save memory", true);
+    expect(page.send.mock.calls.filter(([c]) => c.type === "addProfileItem")).toEqual([
+      [{ type: "addProfileItem", text, typed: true, stamp: page.stamp }],
+    ]);
+    await act(async () => save.reject(new OutcomeUnknownError()));
+    expect(page.field().props.text.value).toBe(text);
+    expect(page.words()).toContain(new OutcomeUnknownError().message);
+    page.send.mockRejectedValueOnce(new Error("Couldn't save."));
+    await page.tap("Save memory");
+    expect(page.words()).toContain("Couldn't save.");
+    expect(page.field().props.text.value).toBe(text);
+    added = true;
+    page.send.mockResolvedValueOnce(undefined);
+    await page.tap("Save memory");
+    expect(page.words()).toContain(fact.text);
+    expect(page.renderer.root.findAllByProps({ testID: "memory-text" })).toHaveLength(0);
+  });
+
+  it("#8257: edits start from the source and keep the draft beside the current list if the fact changed or went away", async () => {
+    for (const next of [[{ ...fact, text: "Likes coffee.", revision: "later" }], []]) {
+      let items = [fact];
+      const page = await profile((command) => {
+        if (command.type === "listProfileItems") return { items, unread: [] };
+        if (command.type === "readMemoryItemSource")
+          return { text: source, revision: fact.revision };
+        if (command.type === "editMemoryItemSource") {
+          items = next;
+          throw new Error("This file changed since it was read.");
+        }
+      });
+      await page.open();
+      await page.tap("Edit", true);
+      const listed = {
+        botId: null,
+        id: fact.id,
+        entryId: fact.entryId,
+        revision: fact.revision,
+        stamp: page.stamp,
+      };
+      expect(page.send.mock.calls.filter(([c]) => c.type === "readMemoryItemSource")).toEqual([
+        [{ type: "readMemoryItemSource", ...listed }],
+      ]);
+      expect(page.field().props.text.value).toBe(source);
+      page.type("Prefers mint.");
+      await page.tap("Save memory");
+      expect(page.send).toHaveBeenCalledWith({
+        type: "editMemoryItemSource",
+        ...listed,
+        text: "Prefers mint.",
+      });
+      expect(page.words()).toContain(next.length ? "Likes coffee." : "Nothing saved yet.");
+      expect(page.words()).toContain(
+        "This changed while you were editing. Your text is kept here.",
+      );
+      expect(page.field().props.text.value).toBe("Prefers mint.");
+      expect(modifierOf(page.button("Save memory").props, "disabled")).toBe(true);
+    }
+  });
+
+  it("#8482: the open About you follows a fact another device adds, and the words being typed stay in place", async () => {
+    let items = [fact];
+    const page = await profile((command) => {
+      if (command.type === "listProfileItems") return { items, unread: [] };
+      if (command.type === "readMemoryItemSource") return { text: source, revision: fact.revision };
+    });
+    await page.open();
+    await page.tap("Edit");
+    page.type("Prefers mint.");
+    const field = page.field();
+    items = [fact, { ...fact, id: "jazz", entryId: "jazz", text: "Likes jazz." }];
+    await act(async () =>
+      page.second.update((state) => ({
+        ...state,
+        connection: { ...state.connection, profileRev: 1 },
+      })),
+    );
+    expect(page.words()).toContain("Likes jazz.");
+    expect(page.field()).toBe(field);
+    expect(field.props.text.value).toBe("Prefers mint.");
+  });
+
+  it("#8257: Forget and Undo use the listed revision and the engine's exact removal receipt on the open Duo", async () => {
+    let items = [fact];
+    const page = await profile(
+      (command) => {
+        if (command.type === "listProfileItems") return { items, unread: [] };
+        if (command.type === "removeMemoryItem") {
+          items = [];
+          return cut;
+        }
+        if (command.type === "putMemoryItemBack") items = [fact];
+      },
+      true,
+      openDuo("horizontal").layout,
+    );
+    await page.open();
+    expect(titles(page.renderer)).toEqual(["Settings", "About you"]);
+    expect(said("About you")).toBe(true);
+    await page.tap("Forget", true);
+    expect(page.send.mock.calls.filter(([c]) => c.type === "removeMemoryItem")).toEqual([
+      [
+        {
+          type: "removeMemoryItem",
+          botId: null,
+          id: fact.id,
+          revision: fact.revision,
+          entryId: fact.entryId,
+          stamp: page.stamp,
+        },
+      ],
+    ]);
+    expect(page.words()).toContain("Forgot “Likes tea.”");
+    await page.tap("Undo", true);
+    expect(page.send.mock.calls.filter(([c]) => c.type === "putMemoryItemBack")).toEqual([
+      [{ type: "putMemoryItemBack", botId: null, ...cut, stamp: page.stamp }],
+    ]);
+    expect(page.words()).toContain("Likes tea.Pip · ");
+  });
+
+  it("#8257: a save in About you refreshes other memory readers and a change there refreshes the open profile", async () => {
+    let items = [fact];
+    const page = await profile((command) => {
+      if (command.type === "listProfileItems") return { items, unread: [] };
+      if (command.type === "readMemoryItemSource") return { text: source, revision: fact.revision };
+      if (command.type === "editMemoryItemSource")
+        items = [{ ...fact, revision: "saved", text: command.text }];
+    });
+    function Reader() {
+      return String(useMemoryChanges(page.two));
+    }
+    let other!: ReactTestRenderer;
+    await act(async () => {
+      other = create(createElement(Reader));
+    });
+    onTestFinished(() => {
+      act(() => other.unmount());
+    });
+    await page.open();
+    await page.tap("Edit");
+    page.type("Likes mint.");
+    await page.tap("Save memory");
+    expect(other.toJSON()).toBe("1");
+    expect(page.words()).toContain("Likes mint.");
+    items = [fact];
+    await act(async () => noteMemoryChanged(page.two));
+    expect(page.words()).toContain(fact.text);
+    expect(page.words()).not.toContain("Likes mint.");
+  });
+
+  it("#8257: folding the Duo keeps a pending save and the words when it fails, with room for large text", async () => {
+    const save = Promise.withResolvers<void>();
+    const screen = await usageSettings(
+      async (command) => {
+        if (command.type === "listProfileItems") return { items: [], unread: [] };
+        if (command.type === "addProfileItem") return save.promise;
+      },
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      native.window.fontScale = 1;
+      screen.dispose();
+    });
+    native.window.fontScale = 2;
+    await screen.render({ ...openDuo("vertical"), connection: { engine: true, canManage: true } });
+    await screen.button("about-you-open");
+    const list = screen.byId("memory-list");
+    expect(modifierOf(list.props, "background")).toBe(themeFor("dark").c.bg);
+    expect(modifierOf(list.props, "ignoreSafeArea")).toMatchObject({ edges: "horizontal" });
+    await screen.button("memory-add-personal");
+    act(() => screen.byId("memory-text").props.onTextChange("Keep these words."));
+    expect(String(screen.byId("memory-save").parent?.type)).toBe("VStack");
+    await screen.button("memory-save");
+    await screen.render({
+      layout: { kind: "stack" },
+      shape: { ...openDuo("vertical").shape, width: 390, sizeClass: "compact" },
+    });
+    expect(modifierOf(screen.byId("memory-save").props, "disabled")).toBe(true);
+    await act(async () => save.reject(new Error("Couldn't save.")));
+    expect(screen.byId("memory-text").props.text.value).toBe("Keep these words.");
+    expect(screen.text()).toContain("Couldn't save.");
+  });
+
+  it("#8257: a fact with hidden words in its source never opens the unredacted text for editing", async () => {
+    const secrets = createSecrets();
+    const token = "private-fixture-token";
+    secrets.learn("connection", JSON.stringify({ token }));
+    const page = await profile((command) =>
+      command.type === "readMemoryItemSource"
+        ? { text: `Plan with ${token}`, revision: fact.revision }
+        : { items: [{ ...fact, text: `Plan with ${token}` }], unread: [] },
+    );
+    page.two.redact = secrets.redact;
+    await page.open();
+    expect(page.words()).toContain(REDACTED);
+    await page.tap("Edit");
+    expect(page.renderer.root.findAllByProps({ testID: "memory-text" })).toHaveLength(0);
+    expect(page.words()).toContain("This note contains hidden text");
+    expect(page.words()).not.toContain(token);
+  });
+
+  it("#8257: Undo after the same computer reconnects sends the original receipt", async () => {
+    let items = [fact];
+    const page = await profile((command) => {
+      if (command.type === "listProfileItems") return { items, unread: [] };
+      if (command.type === "removeMemoryItem") {
+        items = [];
+        return cut;
+      }
+    });
+    await page.open();
+    await page.tap("Forget");
+    await act(async () =>
+      page.second.update((state) => ({
+        ...state,
+        connection: { ...state.connection, connectedAt: 3 },
+      })),
+    );
+    await page.tap("Undo");
+    expect(page.send).toHaveBeenCalledWith({
+      type: "putMemoryItemBack",
+      botId: null,
+      ...cut,
+      stamp: page.stamp,
+    });
+  });
+
+  it("#8257: losing the connection and getting it back leaves the field, and its cursor, where they are", async () => {
+    const page = await profile((command) =>
+      command.type === "readMemoryItemSource"
+        ? { text: source, revision: fact.revision }
+        : { items: [fact], unread: [] },
+    );
+    await page.open();
+    for (const open of ["Edit", "Add fact"]) {
+      await page.tap(open);
+      page.type("Keep these words.");
+      const field = page.field().props.text;
+      for (const connection of [
+        { status: "connecting" as const },
+        { status: "connected" as const, connectedAt: open === "Edit" ? 3 : 4 },
+      ]) {
+        await act(async () =>
+          page.second.update((state) => ({
+            ...state,
+            connection: { ...state.connection, ...connection },
+          })),
+        );
+        expect(page.field().props.text).toBe(field);
+      }
+      expect(field.value).toBe("Keep these words.");
+      await page.tap("Cancel");
+    }
+  });
+
+  it("#8257: a save refused after Back keeps the draft on that computer until Cancel", async () => {
+    const save = Promise.withResolvers<void>();
+    const page = await profile((command) =>
+      command.type === "addProfileItem" ? save.promise : { items: [], unread: [] },
+    );
+    await page.open();
+    await page.tap("Add fact");
+    page.type("Keep these words.");
+    await page.tap("Save memory");
+    back(page.renderer);
+    await act(async () => save.reject(new Error("Couldn't save.")));
+    await page.open();
+    expect(page.field().props.text.value).toBe("Keep these words.");
+    expect(page.words()).toContain("Couldn't save.");
+    await page.tap("Cancel");
+    await act(async () => back(page.renderer));
+    await page.open();
+    expect(page.button("Add fact")).toBeDefined();
+  });
+
+  it("#8257: a late source cannot open an editor after Back or a switch to another computer", async () => {
+    for (const split of [false, true]) {
+      const read = Promise.withResolvers<unknown>();
+      const page = await profile(
+        (command) =>
+          command.type === "readMemoryItemSource" ? read.promise : { items: [fact], unread: [] },
+        true,
+        split ? openDuo("horizontal").layout : undefined,
+      );
+      await page.open();
+      await page.tap("Edit");
+      if (split) await act(async () => page.choose(1));
+      else back(page.renderer);
+      await act(async () => read.resolve({ text: source, revision: fact.revision }));
+      expect(titles(page.renderer)).toEqual(["Settings"]);
+      expect(page.renderer.root.findAllByProps({ testID: "memory-text" })).toHaveLength(0);
+      expect(page.one.send).toHaveBeenCalledExactlyOnceWith({ type: "checkEngineUpdate" });
+    }
+  });
+});
 
 it("#4632: folding the open iPhone Duo mid-way moves the chosen page and the one under it onto Settings' stack, VoiceOver reaching only the front one, and opening it again puts them back beside the list", async () => {
   const screen = await usageSettings(undefined, undefined, () => {}, true);
@@ -2459,6 +2928,35 @@ describe("Limits on iPhone", () => {
     expect(screen.writes()[0]).toMatchObject({ limit: { tokens: 1250 } });
   });
 
+  it("#8489: a time limit an older computer can't take offers Update there, only to who may update it", async () => {
+    const screen = await open();
+    await screen.button("turn-limit-open");
+    expect(screen.text()).toContain("Update Clawtrate on Orchard to change this limit.");
+    expect(screen.byId("engine-update-here").props.accessibilityLabel).toBe(
+      "Update Clawtrate on Orchard",
+    );
+    screen.send.mockClear();
+    await screen.button("engine-update-here");
+    expect(screen.byId("engine-update-title").props.children).toBe(
+      "Checking for updates on Orchard…",
+    );
+    expect(screen.send.mock.calls).toEqual([[{ type: "checkEngineUpdate" }]]);
+    await screen.button("engine-update-close");
+    expect(() => screen.byId("engine-update-sheet")).toThrow();
+    expect(screen.text()).toContain("Update Clawtrate on Orchard to change this limit.");
+    await screen.render({ connection: { cantRunComputer: true } });
+    expect(() => screen.byId("engine-update-here")).toThrow();
+    await screen.render({ connection: { cantRunComputer: undefined as never } });
+    await screen.back();
+    await screen.render({
+      bots: [{ id: "fern", name: "Fern" } as Bot],
+    });
+    await screen.weekly();
+    expect(screen.text()).toContain("to change this limit.");
+    await screen.button("engine-update-here");
+    expect(screen.byId("engine-update-sheet")).toBeDefined();
+  });
+
   it("#8203: a finished run leaves the same weekly field focused and blocks Save until the new count arrives", async () => {
     const next = Promise.withResolvers<typeof week>();
     const screen = await open({
@@ -2756,6 +3254,8 @@ describe("Limits on iPhone", () => {
     await screen.button("week-save");
     expect(screen.writes()[0]).toMatchObject({ createdAt: 42 });
     await screen.render({ bots: [{ ...fern(saved), createdAt: 43, botSequence: 2 }] });
+    expect(() => screen.byId("week-tokens")).toThrow();
+    await screen.button("usage-bot-fern");
     await screen.button("week-limit-open");
     native.announce.mockClear();
     await act(async () => pending.resolve());
@@ -2803,7 +3303,12 @@ describe("Limits on iPhone", () => {
     const screen = await open({
       bot: fern(saved),
       minutes: 23,
-      connection: { canManage: false, cantSetTurnLimit: true, cantRunComputer: true },
+      connection: {
+        canOperate: true,
+        canManage: false,
+        cantSetTurnLimit: true,
+        cantRunComputer: true,
+      },
     });
     await screen.button("turn-limit-open");
     expect(screen.text()).toContain("Only the owner can change this.");
@@ -2813,8 +3318,11 @@ describe("Limits on iPhone", () => {
     await screen.weekly();
     expect(screen.text()).toContain("2,000 tokens");
     expect(screen.text()).toContain("Only an Owner or a Manager");
+    expect(screen.text()).not.toContain("Usage is no longer available.");
     expect(() => screen.byId("week-limit-open")).toThrow();
-    expect(screen.send.mock.calls.map(([c]) => c.type)).toEqual(["readUsageLimits"]);
+    // Settings also reads what bots know about the person, which the engine keeps to them.
+    const asked = screen.send.mock.calls.map(([c]) => c.type);
+    expect(asked.filter((type) => type !== "listProfileItems")).toEqual(["readUsageLimits"]);
   });
 
   it("#8203: older engines and disconnected computers explain why neither limit can be edited", async () => {
@@ -3105,7 +3613,296 @@ describe("iPhone Settings on the engine", () => {
     expect(accessLine(engineReads, "admin").toJSON()).toBeNull();
   });
 
-  it("Usage reads only the limits, with no period or counts; a gateway still reads and shows its counts", async () => {
+  const bots = [
+    { id: "pip", name: "Pip", createdAt: 10, botSequence: 1 },
+    { id: "otto", name: "Otto" },
+  ] as Bot[];
+  const usage = (range: UsageHistory["range"], count = 42): UsageHistory => {
+    const starts = Array.from({ length: 5 }, (_, i) => USAGE_NOW + (i - 4) * 86_400_000);
+    const row = {
+      bucket: 3,
+      botId: "pip",
+      account: "codex:codex",
+      agent: "codex",
+      model: null,
+      runs: 1,
+      counted: 1,
+      partly: 0,
+      unreported: 0,
+      tokens: { read: count, written: 0, reread: 0 },
+    };
+    const zero = { ...row, tokens: { read: 0, written: 0, reread: 0 } };
+    return {
+      range,
+      starts,
+      countedFrom: starts[1]!,
+      rows: [
+        row,
+        { ...zero, bucket: 1, counted: 0, unreported: 1 },
+        { ...zero, bucket: 2 },
+        { ...row, botId: "otto", tokens: { read: 5, written: 0, reread: 0 } },
+      ],
+    };
+  };
+  async function trends(read: (range: UsageHistory["range"]) => Promise<UsageHistory | null>) {
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageHistory" ? read(command.range) : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      screen.dispose();
+    });
+    await screen.render({
+      connection: { engine: true, computer: "Garden Mac", scopes: ["read", "operate", "manage"] },
+      bots,
+      accounts: { ...initialState.accounts, accounts: [own("codex")] },
+    });
+    await screen.button("usage-open");
+    return screen;
+  }
+
+  it("#8279: one By bot list opens each bot's trend and weekly limit, with idle bots last", async () => {
+    const screen = await trends(async (range) => usage(range));
+    await screen.render({
+      bots: [
+        { ...bots[0]!, id: "early", name: "Early", weekLimit: null },
+        { ...bots[0]!, id: "late", name: "Late", weekLimit: null, createdAt: USAGE_NOW },
+        { ...bots[0]!, weekLimit: { tokens: 2000, pause: true, held: true } },
+        bots[1]!,
+      ],
+    });
+    const row = (id: string) => screen.byId(`usage-bot-${id}`);
+    expect(row("pip").props.accessibilityLabel).toMatch(/^Pip, Up to 2K tokens .*42$/);
+    expect(textOf(row("pip"))).toContain("Up to 2K tokens");
+    expect(row("early").props.accessibilityLabel).toBe("Early, No weekly limit, Not counted yet");
+    expect(row("late").props.accessibilityLabel).toBe("Late, No weekly limit, 0");
+    expect(screen.text()).toMatch(
+      /Limits.*By bot · Total tokens.*Pip.*Otto.*Early.*Late.*Recorded runs/,
+    );
+    await screen.button("usage-bot-pip");
+    expect(textOf(screen.byId("usage-history-total"))).toBe("42");
+    expect(screen.text()).toContain("2,000 tokens");
+    expect(() => row("pip")).toThrow();
+    await screen.back();
+    await screen.back();
+    for (const words of ["usage over time", "weekly limit", "history"]) {
+      searchSettings(screen.renderer, words);
+      expect(screen.byId("usage-open")).toBeDefined();
+    }
+  });
+
+  it("#8279: deleted bots open their history without weekly controls or a missing bot warning", async () => {
+    const screen = await trends(async (range) => {
+      if (range === "7d") throw new Error(USAGE_REFUSED);
+      const data = usage(range);
+      return { ...data, rows: data.rows.map((row) => ({ ...row, botId: null })) };
+    });
+    await screen.button(`usage-bot-${DELETED_BOTS}`);
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+    expect(screen.text()).not.toMatch(/no longer available|weekly limit/i);
+    expect(() => screen.byId("week-limit-open")).toThrow();
+    await act(async () => screen.byId("usage-range").props.onSelectionChange("7d"));
+    expect(screen.text().match(/no longer available/g)).toHaveLength(1);
+  });
+
+  it("#8279: the chart and VoiceOver distinguish missing hours or days from zero, by provider and by bot", async () => {
+    const screen = await trends(async (range) => usage(range));
+    const chart = () => screen.byId("usage-chart").props;
+    expect(screen.send).toHaveBeenCalledWith({
+      type: "readUsageHistory",
+      range: "30d",
+      timeZone: expect.any(String),
+      stamp: { gatewayId: "fixture", target: 1 },
+    });
+    expect(chart().accessibilityRole).toBe("adjustable");
+    expect(chart().accessibilityValue.text).toContain("Codex 47");
+    await act(async () => screen.byId("usage-grouping").props.onSelectionChange("bot"));
+    expect(chart().accessibilityValue.text).toContain("Pip 42, Otto 5");
+    for (const expected of ["Pip 0", "Pip not reported", "not counted yet"]) {
+      await act(async () =>
+        chart().onAccessibilityAction({ nativeEvent: { actionName: "decrement" } }),
+      );
+      expect(chart().accessibilityValue.text).toContain(expected);
+    }
+    await act(async () => chart().onLayout({ nativeEvent: { layout: { width: 230 } } }));
+    await act(async () => chart().onPress({ nativeEvent: { locationX: 230 } }));
+    expect(chart().accessibilityValue.text).toContain("Pip 42, Otto 5");
+    expect(screen.byId("usage-bot-pip").props.accessibilityLabel).toBe("Pip, 42");
+    await screen.button("usage-bot-pip");
+    expect(chart().accessibilityValue.text).toContain("Codex 42");
+    expect(() => screen.byId("usage-grouping")).toThrow();
+    onTestFinished(() => void (native.window.fontScale = 1));
+    native.window.fontScale = 3.1;
+    await screen.render(openDuo("vertical"));
+    expect(modifierOf(screen.byId("usage-range").props, "pickerStyle")).toBe("menu");
+    expect(chart().accessibilityValue.text).toContain("Codex 42");
+    await screen.back();
+    expect(chart().accessibilityValue.text).toContain("Pip 42, Otto 5");
+  });
+
+  it("#8279: an older engine and a refused role leave the plans and recorded runs alone", async () => {
+    for (const read of [
+      async () => null,
+      async () => {
+        throw new Error(USAGE_REFUSED);
+      },
+    ]) {
+      const screen = await trends(read);
+      expect(screen.byId("usage-runs-toggle")).toBeDefined();
+      expect(screen.byId("usage-plan-codex:codex")).toBeDefined();
+      expect(() => screen.byId("usage-range")).toThrow();
+      expect(screen.text()).not.toMatch(/Try again|Only a Manager|Reading what/);
+    }
+  });
+
+  it("#8279: the last range stays while a read is out, a failure offers Try again, and the current bot alone gets its figures", async () => {
+    const wait = Promise.withResolvers<UsageHistory>();
+    let calls = 0;
+    const screen = await trends(async (range) => {
+      if (range === "30d") return usage(range);
+      return ++calls === 1 ? wait.promise : usage(range, 88);
+    });
+    const total = () => textOf(screen.byId("usage-history-total"));
+    await act(async () => screen.byId("usage-range").props.onSelectionChange("7d"));
+    expect(total()).toBe("47");
+    expect(screen.text()).toContain("Showing 30d");
+    await screen.button("usage-bot-pip");
+    expect(total()).toBe("42");
+    await screen.back();
+    await screen.button("usage-bot-otto");
+    await act(async () => wait.reject(new Error("read failed")));
+    expect(screen.text()).toContain("Couldn't read what your bots used from Garden Mac.");
+    expect(total).toThrow();
+    expect(() => screen.byId("usage-chart")).toThrow();
+    await screen.button("usage-history-retry");
+    expect(total()).toBe("5");
+    await screen.back();
+    expect(total()).toBe("93");
+    await screen.button("usage-bot-pip");
+    expect(total()).toBe("88");
+  });
+
+  it("#8279: a replacement bot with the same id gets a new reading and leaves the old detail", async () => {
+    const wait = Promise.withResolvers<UsageHistory>();
+    let calls = 0;
+    const screen = await trends(async (range) => (++calls === 1 ? usage(range) : wait.promise));
+    await screen.button("usage-bot-pip");
+    expect(textOf(screen.byId("usage-history-total"))).toBe("42");
+    const replacement = { ...bots[0]!, name: "Cedar", botSequence: 2 };
+    await screen.render({ bots: [replacement, bots[1]!] });
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    expect(shownText(screen.byId("usage-screen"))).not.toContain("Pip");
+    await act(async () => wait.resolve(usage("30d", 8)));
+    expect(screen.byId("usage-bot-pip").props.accessibilityLabel).toBe("Cedar, 8");
+    await screen.button("usage-bot-pip");
+    await screen.render({ bots: [{ ...replacement, name: "Oak" }, bots[1]!] });
+    expect(shownText(screen.byId("usage-screen"))).toContain("Oak");
+    expect(calls).toBe(2);
+    await screen.render({ bots: [{ ...replacement, createdAt: 11 }, bots[1]!] });
+    expect(calls).toBe(3);
+    expect(screen.byId("usage-grouping")).toBeDefined();
+  });
+
+  it("#8279: finished runs refresh the open trend at most once a minute", async () => {
+    vi.useFakeTimers({ now: USAGE_NOW });
+    onTestFinished(() => void vi.useRealTimers());
+    let calls = 0;
+    const screen = await trends(async (range) => {
+      if (++calls === 3) throw new Error("Read failed");
+      return usage(range, calls);
+    });
+    await screen.button("usage-bot-pip");
+    const task = {
+      key: "garden",
+      botId: "pip",
+      sessionId: null,
+      title: "Garden",
+      preview: null,
+      updatedAt: null,
+      unread: false,
+    };
+    const finish = async () => {
+      await screen.render({ tasksByBot: { pip: [{ ...task, status: "running" }] } });
+      await screen.render({ tasksByBot: { pip: [{ ...task, status: "idle" }] } });
+    };
+    await finish();
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(59_999));
+    expect(calls).toBe(1);
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(textOf(screen.byId("usage-history-total"))).toBe("2");
+    await act(async () => void vi.advanceTimersByTime(120_000));
+    expect(calls).toBe(2);
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(0));
+    expect(calls).toBe(3);
+    expect(textOf(screen.byId("usage-history-total"))).toBe("2");
+    expect(screen.byId("usage-history-retry")).toBeDefined();
+    await finish();
+    await act(async () => void vi.advanceTimersByTime(59_999));
+    expect(calls).toBe(3);
+    await act(async () => void vi.advanceTimersByTime(1));
+    expect(textOf(screen.byId("usage-history-total"))).toBe("4");
+  });
+
+  it("#8279: Usage opened before identification reads history on the first computer to answer that target only", async () => {
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageHistory" ? usage(command.range) : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => {
+      screen.dispose();
+    });
+    await screen.render({
+      connection: { engine: true, gatewayId: null, status: "connecting" },
+      bots,
+    });
+    await screen.button("usage-open");
+    expect(screen.send).not.toHaveBeenCalled();
+    await screen.render({ connection: { gatewayId: "first", status: "connected" } });
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+    await screen.render({ connection: { gatewayId: "second" } });
+    expect(screen.send.mock.calls.filter(([c]) => c.type === "readUsageHistory")).toHaveLength(1);
+    expect(() => screen.byId("usage-history-total")).toThrow();
+  });
+
+  it("#8279: a refusal after opening a bot's trend explains why the figures went away", async () => {
+    const screen = await trends(async (range) => {
+      if (range === "7d") throw new Error(USAGE_REFUSED);
+      return usage(range);
+    });
+    await screen.button("usage-bot-pip");
+    await act(async () => screen.byId("usage-range").props.onSelectionChange("7d"));
+    expect(screen.text()).toContain("Usage is no longer available.");
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    expect(screen.text()).not.toContain("Try again");
+  });
+
+  it("#8279: reconnecting reads again and a late answer from another computer is discarded", async () => {
+    const wait = Promise.withResolvers<UsageHistory>();
+    let calls = 0;
+    const screen = await trends(async (range) => (++calls === 2 ? wait.promise : usage(range)));
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+    await screen.render({ connection: { connectedAt: 2 } });
+    expect(calls).toBe(2);
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    await screen.render({ connection: { gatewayId: "second", target: 2, connectedAt: 3 } });
+    await act(async () => wait.resolve(usage("30d", 97)));
+    expect(screen.text()).not.toContain("102");
+    expect(() => screen.byId("usage-history-total")).toThrow();
+    await screen.render({ visible: false });
+    await screen.render({ visible: true });
+    await screen.button("usage-open");
+    expect(textOf(screen.byId("usage-history-total"))).toBe("47");
+  });
+
+  it("Usage keeps the gateway's period and counts off the engine", async () => {
     const engine = await usageSettings(undefined, undefined, undefined, true);
     try {
       await engine.button("usage-open");
@@ -3413,8 +4210,12 @@ describe("iPhone Settings on the engine", () => {
         accounts: { ...initialState.accounts, accounts: [own("codex")] },
         usage: { ...initialState.usage!, limits },
       });
+      screen.send.mockClear();
       await screen.button("usage-open");
-      expect(screen.send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits"]);
+      expect(screen.send.mock.calls.map(([call]) => call.type).sort()).toEqual([
+        "readUsageHistory",
+        "readUsageLimits",
+      ]);
       expect(screen.text()).not.toContain(LIMITS_LOADING);
       expect(textOf(screen.byId("usage-plan-codex:codex"))).toMatch(/^Your ChatGPT plan42% used/);
     } finally {
@@ -3532,6 +4333,7 @@ describe("iPhone Settings on the engine", () => {
 describe("Providers in iPhone Settings on the engine", () => {
   const connected = {
     ...initialState.connection,
+    gatewayId: "garden",
     status: "connected" as const,
     computer: "Garden Mac",
     canManage: true,
@@ -3831,6 +4633,38 @@ describe("Providers in iPhone Settings on the engine", () => {
       expect(textOf(free("opencode:opencode")[0]!)).toBe("Not set up. Only the owner can do this.");
       expect(byRole(renderer, "button", "Use free models")).toEqual([]);
     });
+  });
+
+  it("#8262: Subscriptions tells a manager who can sign in to Kiro and offers no Sign in button", () => {
+    const { renderer } = settings(
+      vi.fn(async () => {}),
+      { ...connected, cantRunComputer: true },
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        accounts: {
+          ...accounts,
+          accounts: [account("kiro:kiro", { status: "missing" })],
+          bindings: [],
+        },
+        engineAgents: [
+          {
+            agent: "kiro",
+            state: "not-signed-in",
+            signsInBy: "code",
+            signInCommand: "kiro-cli login",
+          } as EngineAgent,
+        ],
+      },
+    );
+    press(renderer, "providers-open");
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-kiro" }))).toBe(
+      "Only the owner can do this.",
+    );
+    expect(byRole(renderer, "button", FIRST_RUN_WORDS.signIn)).toEqual([]);
   });
 
   it("#5615: a signed-out agent the engine signs in by a code has Sign in in place of its command, which asks how, sends the account chosen and shows the code; an engine from before keeps the command", async () => {
@@ -4156,6 +4990,128 @@ describe("Providers in iPhone Settings on the engine", () => {
     ).toEqual([]);
   });
 
+  const signedOutHere = {
+    ...extra,
+    accounts: {
+      ...accounts,
+      accounts: [
+        account("claude:claude", {}),
+        account("claude:work", { label: "Work", ownSignIn: "not-signed-in" }),
+        account("codex:codex", { status: "missing" }),
+      ],
+      bindings: [],
+    },
+    engineAgents: [
+      { agent: "claude", state: "ready", canSignIn: true, signInCommand: "claude auth login" },
+      { agent: "codex", state: "not-signed-in", canSignIn: true, signInCommand: "codex login" },
+    ] as EngineAgent[],
+  };
+  const host = (renderer: ReactTestRenderer, id: string) =>
+    renderer.root.find((node) => typeof node.type === "string" && node.props.testID === id);
+  const drawnIds = (renderer: ReactTestRenderer) =>
+    renderer.root
+      .findAll((node) => typeof node.type === "string" && !!node.props.testID && !hidden(node))
+      .map((node) => node.props.testID as string);
+
+  it("#8489: a signed-out subscription signs in on its own card from the phone, by paste or by code, and no other is signed in", async () => {
+    native.openURL.mockClear();
+    const page = "https://sign-in.example.invalid/start";
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
+      command.type === "signInAgent"
+        ? {
+            result: "started",
+            id: "s-1",
+            url: page,
+            expiresAt: Date.now() + 600_000,
+            ...(command.agent === "codex"
+              ? { way: "device", code: "CODE-1357" }
+              : { way: "paste" }),
+          }
+        : undefined,
+    );
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOutHere,
+    );
+    press(renderer, "providers-open");
+    expect(drawnIds(renderer)).not.toContain("providers-sign-in");
+    expect(drawnIds(renderer)).not.toContain("providers-sign-in-claude");
+    expect(
+      nameOf(host(renderer, "providers-sign-in-start-claude:work")).replaceAll("\u00a0", " "),
+    ).toBe("Sign in, Your Claude plan · Work on Garden Mac");
+    const field = () =>
+      renderer.root.find(
+        (node) => (node.type as unknown) === "TextInput" && node.props.testID === "setup-paste",
+      );
+    press(renderer, "providers-sign-in-start-claude:work");
+    await act(async () => {});
+    expect(native.openURL).toHaveBeenCalledExactlyOnceWith(page);
+    act(() => field().props.onChangeText(" pasted "));
+    press(renderer, "setup-send");
+    await act(async () => {});
+    const sent = send.mock.calls.map(([command]) => command);
+    expect(sent).toContainEqual({
+      type: "signInAgent",
+      agent: "claude",
+      profileId: "claude:work",
+      away: true,
+    });
+    expect(sent).toContainEqual({
+      type: "sendAgentSignInCode",
+      agent: "claude",
+      profileId: "claude:work",
+      code: "pasted",
+    });
+    press(renderer, "providers-sign-in-start-codex");
+    await act(async () => {});
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-code-codex" }))).toBe(
+      "CODE-1357",
+    );
+    // Codex has no Cancel beside its code on the Mac either.
+    expect(drawnIds(renderer)).not.toContain("providers-sign-in-cancel-codex");
+    act(() => renderer.unmount());
+  });
+
+  it("#8489: only who may sign an agent in there is offered it, and a program that is gone keeps the computer's line", () => {
+    const open = (connection: ConnectionState, engineAgents = signedOutHere.engineAgents) => {
+      const { renderer } = settings(
+        async () => {},
+        connection,
+        null,
+        () => {},
+        undefined,
+        true,
+        {},
+        {
+          ...signedOutHere,
+          engineAgents,
+        },
+      );
+      press(renderer, "providers-open");
+      const ids = drawnIds(renderer);
+      const text = textOf(renderer.root);
+      act(() => renderer.unmount());
+      return { ids, text };
+    };
+    const member = open({ ...connected, cantRunComputer: true });
+    expect(member.ids).not.toContain("providers-sign-in-start-codex");
+    expect(member.text).toContain("Only the owner can do this.");
+    const gone = open(
+      connected,
+      signedOutHere.engineAgents.map((row) =>
+        row.agent === "codex" ? { ...row, state: "not-found" } : row,
+      ),
+    );
+    expect(gone.ids).not.toContain("providers-sign-in-start-codex");
+    expect(gone.text).toContain(SIGN_IN_ON_COMPUTER);
+  });
+
   it("#8274: Done sends the last subscription name typed before redraw and keeps it on refusal", async () => {
     const { renderer, send } = open(
       vi.fn(async (command: BridgeCommand) => {
@@ -4439,6 +5395,56 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => waiting.set(false));
     expect(line()).not.toContain("Garden Mac 2");
     expect(line()).toContain("Off until ");
+    act(() => renderer.unmount());
+  });
+
+  it("#8489: Update beside the alerts updates the older computer named there, and says how it ended after that line is gone", async () => {
+    const push = {
+      device: createStore<boolean | number>(true),
+      waiting: createStore(false),
+      permission: createStore<Permission | null>("granted"),
+      choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
+      showWords: null,
+    } as unknown as Push;
+    const { renderer, machines, one, two, second } = pairedSettings(true, undefined, { push });
+    const change = (next: Partial<ClawtrateState>, connection: Partial<ConnectionState> = {}) =>
+      act(() => {
+        second.update((state) => ({
+          ...state,
+          ...next,
+          connection: { ...state.connection, ...connection },
+        }));
+        machines.set([one, two]);
+      });
+    change({}, { pushOffUntil: false });
+    press(renderer, "notifications");
+    const button = () => host(renderer, "alerts-update-2")[0]!;
+    expect(textOf(button()) || button().props.label).toBe("Update");
+    vi.mocked(one.send).mockClear();
+    press(renderer, "alerts-update-2");
+    expect(two.send).toHaveBeenCalledExactlyOnceWith({ type: "checkEngineUpdate" });
+    expect(one.send).not.toHaveBeenCalled();
+    change({ engineUpdate: { phase: "available", current: "1.2.0", newest: "2.0.0" } as never });
+    press(renderer, "engine-update-start");
+    expect(two.send).toHaveBeenLastCalledWith({ type: "updateEngine" });
+    change({ engineUpdate: { phase: "restarting" } as never }, { status: "disconnected" });
+    expect(host(renderer, "alerts-update-2")).toEqual([]);
+    expect(textOf(host(renderer, "engine-update-title")[0]!)).toBe(
+      "Garden Mac 2 is restarting Clawtrate…",
+    );
+    change(
+      { engineUpdate: { phase: "updated", to: "2.0.0" } as never },
+      { status: "connected", pushOffUntil: true },
+    );
+    expect(textOf(host(renderer, "engine-update-title")[0]!)).toBe(
+      "Clawtrate on Garden Mac 2 updated to 2.0.0.",
+    );
+    press(renderer, "engine-update-close");
+    expect(two.send).toHaveBeenLastCalledWith({ type: "dismissEngineUpdate" });
+    expect(host(renderer, "engine-update-sheet")).toEqual([]);
+    expect(ids(renderer)).toContain("device-notifications-pause");
+    change({}, { pushOffUntil: false, canManage: false });
+    expect(host(renderer, "alerts-update-2")).toEqual([]);
     act(() => renderer.unmount());
   });
 

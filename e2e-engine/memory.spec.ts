@@ -374,6 +374,28 @@ test("#6451: Add keeps line breaks, spacing and links in both places, for that b
   expect(profileFile()).toBe(`${kept}\n- ${monthly}\n`);
 });
 
+test("#8482: the open Memory page follows another device, with the words being typed and the scroll left", async ({
+  page,
+}) => {
+  const notes = Array.from({ length: 8 }, (_, n) => `- Bed ${n + 1} is planted.\n`).join("");
+  await seedWriteMemory(own.url, botId, "MEMORY.md", notes);
+  await page.setViewportSize({ width: 1280, height: 420 });
+  const memory = await openMemory(page);
+  await memory.getByRole("button", { name: "Add something Otto remembers" }).click();
+  const editor = memory.getByLabel("Memory text");
+  await editor.pressSequentially("Water the");
+  const top = () => editor.evaluate((node) => node.getBoundingClientRect().top);
+  const before = await top();
+  await seedWriteMemory(own.url, botId, "MEMORY.md", notes.replace("Bed 8", "Bed 9"));
+  await expect(memory.getByText("Bed 9 is planted.")).toBeAttached();
+  await expect(memory.getByText("Bed 8 is planted.")).toHaveCount(0);
+  await expect(editor).toBeFocused();
+  expect(await top()).toBe(before);
+  await page.keyboard.type(" beans.");
+  await expect(editor).toHaveValue("Water the beans.");
+  await memory.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
 test("F-211: a memory file too large to read says so in its own group, and the others stay usable", async ({
   page,
 }) => {

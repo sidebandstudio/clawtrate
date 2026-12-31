@@ -31,6 +31,7 @@ import { AppCard } from "./apps/AppCard.tsx";
 import { useBridge } from "./bridge.tsx";
 import { HandedCode, HandedPage, isCodeFile, isPageFile } from "./HandedPreview.tsx";
 import { ChevronIcon, DownloadIcon, FileIcon } from "./icons.tsx";
+import { messageFileDetail } from "./same-name-files.ts";
 import { screenStamp, shownStamp, type ShownStamp } from "./stamp.ts";
 import { kindOf, metaLine } from "./work/artifact.ts";
 import { collectBytes } from "./work/content.ts";
@@ -150,21 +151,23 @@ export const fileDetails = (file: Pick<ChatFile, "name" | "mimeType" | "sizeByte
   metaLine(file);
 
 /** The row's name for its open button: "reviews-draft.pdf, PDF, 861 B. Open in the Work pane." */
-export const openName = (file: ChatFile) =>
-  `${[file.name, ...(file.updates ? ["Updated"] : []), ...metaLine(file).split(" · ")].join(", ")}. Open in the Work pane.`;
+export const openName = (file: ChatFile, place?: string) =>
+  `${[file.name, ...(place ? [place] : []), ...(file.updates ? ["Updated"] : []), ...metaLine(file).split(" · ")].join(", ")}. Open in the Work pane.`;
 
-function BotFile({
+export function BotFile({
   taskKey,
   openTask,
   file,
   sender,
   sentAt,
+  sent,
 }: {
   taskKey: string;
   openTask: string;
   file: ChatFile;
   sender: FileSender | null | undefined;
   sentAt: number | null;
+  sent?: { place: string | undefined };
 }) {
   const bridge = useBridge();
   const links = useContext(WorkLinksContext);
@@ -220,7 +223,7 @@ function BotFile({
         <AppCard file={file} task={taskKey} />
       </div>
     );
-  if (interactivePage(file) || running)
+  if (!sent && (interactivePage(file) || running))
     return (
       <div className="inline-delivery" id={rowId} ref={row} tabIndex={-1}>
         <InteractivePage
@@ -233,7 +236,7 @@ function BotFile({
         />
       </div>
     );
-  const details = fileDetails(file);
+  const details = sent ? messageFileDetail(file.sizeBytes, sent.place) : fileDetails(file);
   const kind = kindOf(file.name, file.mimeType);
   // The reader draws neither a file of no known kind nor an archive: it opens to their facts.
   const preview =
@@ -260,7 +263,7 @@ function BotFile({
     <>
       <div
         className="bot-file artifact"
-        data-testid="bot-file"
+        data-testid={sent ? "sent-file" : "bot-file"}
         data-state={state}
         ref={row}
         tabIndex={-1}
@@ -270,7 +273,7 @@ function BotFile({
           <button
             type="button"
             className="bot-file-open"
-            aria-label={openName(file)}
+            aria-label={openName(file, sent?.place)}
             onClick={() => open({ taskKey: openTask, file, sender, sentAt, shown, rowId })}
           >
             {text}
@@ -288,6 +291,7 @@ function BotFile({
             className="button bot-file-save"
             data-size="sm"
             aria-label={`Save ${file.name}`}
+            aria-description={sent?.place}
             aria-disabled={phase.status === "saving" ? true : undefined}
             onClick={() => save(file)}
           >
@@ -300,7 +304,8 @@ function BotFile({
           {note}
         </span>
       </div>
-      {artifactId !== null &&
+      {!sent &&
+        artifactId !== null &&
         (isPageFile(file) ? (
           <>
             <HandedPage taskKey={taskKey} file={file} onRun={() => setRunning(true)} />

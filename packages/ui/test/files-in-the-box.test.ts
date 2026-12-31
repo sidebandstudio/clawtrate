@@ -8,6 +8,7 @@ import {
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type SentAttachment,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
@@ -18,7 +19,7 @@ import { Composer, type AttachFiles } from "../src/Composer.tsx";
 import { forgetWords, writeDraft } from "../src/kept-drafts.ts";
 import { followHeldFiles } from "../src/kept-files.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
-import { botRestored, taskDeleted } from "../src/unsent-here.ts";
+import { botRestored, followUnsent, taskDeleted } from "../src/unsent-here.ts";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -75,6 +76,7 @@ function hostOf(write?: Promise<void>) {
   const host = {
     store,
     sent,
+    picture: async (): Promise<unknown> => ({ status: "gone" }),
     /** How often a file was handed over. */
     handed: 0,
     /** The computer in front, and each file by the one it was handed over on, as the desktop keeps it. */
@@ -98,6 +100,7 @@ function hostOf(write?: Promise<void>) {
       return command.keys.map((key) => ({ link: { gateway: "", key }, title: "Beds" }));
     }
     sent.push(command);
+    if (command.type === "readSentPicture") return host.picture();
     if (command.type === "keepAttachments") return store.renew(command.attachmentIds);
     if (command.type === "storeAttachments") {
       if (!write) return null;
@@ -124,7 +127,11 @@ function hostOf(write?: Promise<void>) {
 /** The other chat a message may link. */
 const TASKS = [{ key: "t9", title: "Beds" }];
 /** The real composer of the chat `t1` of `engine`, on `host`. */
-async function box(engine: string, host: ReturnType<typeof hostOf>) {
+async function box(
+  engine: string,
+  host: ReturnType<typeof hostOf>,
+  last?: { text: string; attachments: SentAttachment[] },
+) {
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
   const states = new Map<string, ClawtrateState>();
@@ -141,8 +148,25 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
     ...{ invoke: host.invoke, send: host.invoke, attach: host.attach },
   } as unknown as ClawtrateBridge;
   const attachFiles: { current: AttachFiles | null } = { current: null };
-  const items = [{ id: "m1", messageId: "m1", role: "user", timestamp: 1, blocks: [] }];
-  const transcript = { items, runs: [], outbox: [], questions: [], pendingCards: [] };
+  const blocks = last?.text ? [{ kind: "text", text: last.text }] : [];
+  const items = [
+    {
+      id: "m1",
+      messageId: "m1",
+      role: "user",
+      timestamp: 1,
+      blocks,
+      attachments: last?.attachments,
+    },
+  ];
+  const transcript = {
+    items,
+    interSession: [],
+    runs: [],
+    outbox: [],
+    questions: [],
+    pendingCards: [],
+  };
   let tree!: ReturnType<typeof create>;
   const said: string[] = [];
   await act(
@@ -221,10 +245,10 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
       await until(() => host.holds().length > before, `${name} held`);
       await settled();
     },
-    async press() {
+    async press(key = "Enter") {
       const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
       const at = { preventDefault: none, stopPropagation: none, currentTarget };
-      await act(async () => field().onKeyDown({ ...at, key: "Enter", nativeEvent: {} }));
+      await act(async () => field().onKeyDown({ ...at, key, nativeEvent: {} }));
       await settled();
     },
     async takeOff(name: string) {
@@ -235,6 +259,96 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
     close: () => act(() => tree.unmount()),
   };
 }
+
+it("#7449: Up names every sent file and Return waits until each is added again or removed", async () => {
+  const host = hostOf();
+  const pdf = { fileName: "beds.pdf", mimeType: "application/pdf", sizeBytes: 8 };
+  const at = await box(engineId(), host, { text: "Read these", attachments: [pdf, pdf] });
+  await at.press("ArrowUp");
+  expect(at.typed()).toBe("Read these");
+  expect(at.chips()).toHaveLength(2);
+  for (const chip of at.chips()) {
+    expect(chip).toContain("beds.pdf");
+    expect(chip).toContain("Already sent. Add it again to send it twice.");
+  }
+  await at.press();
+  await at.add("beds.pdf", "new copy", "application/pdf");
+  await at.press();
+  expect(host.messages()).toEqual([]);
+  await at.takeOff("beds.pdf, 2 of 2");
+  await at.press();
+  expect(host.messages()).toMatchObject([{ text: "Read these", attachmentIds: host.holds() }]);
+  await at.close();
+});
+
+it("#7449: Up restores a picture-only message with its original bytes and sends nothing", async () => {
+  const host = hostOf();
+  const photo = { fileName: "bed.png", mimeType: "image/png", sizeBytes: 3 };
+  host.picture = async () => ({
+    status: "content",
+    mimeType: photo.mimeType,
+    bytes: 3,
+    transfer: { data: "YWJj", chunks: 1, id: null },
+  });
+  host.answer = async () => ({ messageId: "m1" });
+  const at = await box(engineId(), host, { text: "", attachments: [photo] });
+  await at.add(photo.fileName, "abc", photo.mimeType);
+  await at.press();
+  host.store.release(host.holds());
+  await at.press("ArrowUp");
+  await until(() => host.holds().length === 1, "the picture held again");
+  expect(host.store.get(host.holds())[0]!.content).toBe("YWJj");
+  expect(host.messages()).toHaveLength(1);
+  expect(host.sent).toContainEqual(
+    expect.objectContaining({
+      type: "readSentPicture",
+      key: "t1",
+      messageKey: "m1",
+      index: 0,
+    }),
+  );
+  await at.close();
+});
+
+it("#7449: a late picture read cannot replace a file chosen again", async () => {
+  const host = hostOf();
+  const read = Promise.withResolvers<unknown>();
+  host.picture = () => read.promise;
+  const photo = { fileName: "bed.png", mimeType: "image/png", sizeBytes: 3 };
+  host.answer = async () => ({ messageId: "m1" });
+  const at = await box(engineId(), host, { text: "Look", attachments: [photo] });
+  await at.add(photo.fileName, "abc", photo.mimeType);
+  await at.press();
+  host.store.release(host.holds());
+  await at.press("ArrowUp");
+  expect(host.sent.some(({ type }) => type === "readSentPicture")).toBe(true);
+  await at.add("bed.png", "new", photo.mimeType);
+  await act(async () =>
+    read.resolve({
+      status: "content",
+      mimeType: photo.mimeType,
+      bytes: 3,
+      transfer: { data: "YWJj", chunks: 1, id: null },
+    }),
+  );
+  await settled();
+  expect(host.handed).toBe(2);
+  expect(at.chips()).toHaveLength(1);
+  await at.close();
+});
+
+it("#7449: Up names a picture of unknown origin without reading or keeping it", async () => {
+  const host = hostOf();
+  const photo = { fileName: "older.png", mimeType: "image/png", sizeBytes: 3 };
+  const at = await box(engineId(), host, { text: "Look", attachments: [photo] });
+  await at.press("ArrowUp");
+  expect(at.chips()[0]).toContain(photo.fileName);
+  await at.press();
+  expect(host.messages()).toEqual([]);
+  expect(host.sent.some(({ type }) => type === "readSentPicture")).toBe(false);
+  expect(JSON.stringify([...kept])).not.toContain(photo.fileName);
+  await at.close();
+});
 
 const LOST = "Wasn't kept. Add it again.";
 const UNREAD = "Couldn't be read. It may have moved.";
@@ -424,6 +538,59 @@ it.each([
     const [file] = host.store.get(message!.attachmentIds);
     expect(Buffer.from(file!.content, "base64").toString()).toBe(left);
     await back.close();
+  },
+);
+
+it.each([
+  ["unavailable", "accepted"],
+  ["unavailable", "refused"],
+  ["pending", "accepted"],
+  ["pending", "refused"],
+  ["confirmed during upload", "accepted"],
+])(
+  "#8098: Quit counts the upload separately with a local copy %s until the message is %s",
+  async (disk, outcome) => {
+    const write = Promise.withResolvers<void>();
+    const host = hostOf(disk === "unavailable" ? undefined : write.promise);
+    const answer = Promise.withResolvers<unknown>();
+    host.answer = () => answer.promise;
+    const at = await box(engineId(), host);
+    onTestFinished(followHeldFiles(at.bridge));
+    let lost = 0;
+    onTestFinished(
+      followUnsent((_, _keys, _entries, edits) => {
+        lost = edits.files;
+      }),
+    );
+    const before = lost;
+    await at.add("note.txt");
+    expect(lost).toBe(before + 1);
+    expect(host.sent.some((command) => command.type === "storeAttachments")).toBe(true);
+    if (disk !== "unavailable") expect(at.chips()[0]).toContain("Saving");
+    await at.press();
+    expect(host.messages()).toHaveLength(1);
+    expect(at.chips()).toHaveLength(0);
+    expect(lost).toBe(before + 1);
+    const saved = disk === "confirmed during upload";
+    if (saved) {
+      await act(async () => write.resolve());
+      await settled();
+      expect(lost).toBe(before);
+    }
+    await at.add("next.txt");
+    expect(lost).toBe(before + (saved ? 0 : 2));
+    if (outcome === "accepted") await act(async () => answer.resolve({ messageId: "accepted" }));
+    else await act(async () => answer.reject(new Error("Upload interrupted.")));
+    await settled();
+    if (outcome === "refused") {
+      expect(lost).toBe(before + 2);
+      await at.takeOff("note.txt");
+    }
+    expect(lost).toBe(before + (saved ? 0 : 1));
+    await at.takeOff("next.txt");
+    expect(lost).toBe(before);
+    await act(async () => write.resolve());
+    await at.close();
   },
 );
 

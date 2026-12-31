@@ -12,7 +12,7 @@ import {
 } from "@clawtrate/core";
 import { isNotAvailable } from "../../../../packages/ui/src/not-available.ts";
 import { plainRefusal } from "../../../../packages/ui/src/refusal-words.ts";
-import type { DesktopHostApi } from "../preload/index.ts";
+import type { DesktopHostApi } from "../preload/host-api.ts";
 
 declare global {
   interface Window {
@@ -278,6 +278,7 @@ export async function createDesktopBridge(
     saveWorkFile: (file) => api.saveWorkFile(file),
     saveHandedFiles: (files) => api.saveHandedFiles(files),
     openPicture: (file) => api.openPicture(file),
+    showPicture: (id) => api.showPicture(id),
     pasteSetupLink: () => api.pasteSetupLink(),
     chooseFolder: () => api.chooseFolder(),
     gatewayWelcomeSeen: () => api.gatewayWelcomeSeen(),

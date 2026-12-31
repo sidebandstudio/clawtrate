@@ -143,7 +143,12 @@ export const SKILLS_WORDS = {
   edit: "Edit",
   when: "When to use it",
   whenHint: "What it does and when to use it",
+  description: "Description",
   instructions: "Instructions",
+  remove: "Remove",
+  removed: (skill: string, bot: string) => `Removed ${skill}. It's in ${bot}'s archive.`,
+  botOnly: (bot: string, agent: string) =>
+    `${bot} wrote this skill where ${agent} keeps skills, so only ${bot} changes it.`,
   file: (path: string, runs: boolean) => (runs ? `${path}, a script it can run` : path),
   follow: (names: string, count: number, kind: "own" | "shared" = "shared") =>
     `${one(names, count, "follows", "follow")} this ${fromNext(kind)}.`,

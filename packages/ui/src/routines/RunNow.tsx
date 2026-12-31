@@ -2,6 +2,7 @@
 // same words, how that went, with the way to the chat the new run is in. Who shows it says when it
 // is offered: on a missed run's line (`RunMissed.tsx`), and on a failed run (`failedRunOffer` in
 // `runnable.ts`).
+import { SignInButton } from "../setup/SignInButton.tsx";
 import type { ConnectionState, Routine, RoutineRun, RoutineRuns, Task } from "@clawtrate/core";
 import {
   type MouseEvent,
@@ -56,7 +57,7 @@ function useNewRun(
   runs: Read<RoutineRuns> | undefined,
   runId: string | null,
   announce: (text: string) => void,
-): { words: string; helper: string | undefined } | null {
+): { words: string; signIn: string | undefined; helper: string | undefined } | null {
   const { workMachines } = useClawtrateState();
   const [last, setLast] = useState<RoutineRun | null>(null);
   const found =
@@ -76,7 +77,7 @@ function useNewRun(
   }, [told, announce]);
   return words === null
     ? null
-    : { words, helper: run?.waiting ? run.waitingSessionKey : undefined };
+    : { words, signIn: run?.signIn, helper: run?.waiting ? run.waitingSessionKey : undefined };
 }
 
 /**
@@ -115,6 +116,7 @@ function StartedRun({
       data-testid="missed-run-started"
     >
       {said}
+      {recorded?.signIn && <SignInButton subscription={recorded.signIn} />}
       {onOpen && recorded?.helper ? (
         <WaitingChat botId={null} taskKey={recorded.helper} onOpenTask={onOpen} />
       ) : elsewhere ? (

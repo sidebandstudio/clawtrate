@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { useMachine } from "../machine.ts";
+import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { ChevronIcon } from "./icons.tsx";
@@ -25,11 +26,18 @@ type ScreenProps = {
   stamp: HelloStamp;
   mode: "watch" | "paired" | "unavailable";
   needs: "recording" | "accessibility" | undefined;
+  /** The open card that asks for it: its yes opens that page of System Settings on the Mac. */
+  settingsCard: string | undefined;
 };
 
 // The engine releases an unrefreshed view after four seconds (computer-view.ts).
 const leaseMs = 4000;
 const uncertain = "Couldn’t confirm the input. Check the Mac before trying again.";
+
+const RECORDING_OFF =
+  "Turn on Screen Recording for Clawtrate on the Mac in System Settings under Privacy & Security.";
+const ACCESSIBILITY_OFF =
+  "Turn on Accessibility for Clawtrate on the Mac in System Settings under Privacy & Security.";
 
 function screenStatus(
   view: Picture | null | undefined,
@@ -39,8 +47,7 @@ function screenStatus(
   if (view === undefined) return "Connecting…";
   if (view?.status === "locked") return "The Mac is locked. Unlock it there to continue.";
   if (view?.status === "display") return "No display. Wake or connect the display there.";
-  if (view?.status === "recording" || needs === "recording")
-    return "Turn on Screen Recording for Clawtrate on the Mac in System Settings under Privacy & Security.";
+  if (view?.status === "recording" || needs === "recording") return RECORDING_OFF;
   if (view?.status !== "frame")
     return "Screen unavailable. Check the connection and open Clawtrate on the computer.";
   if (!paired) return "View only";
@@ -50,15 +57,22 @@ function screenStatus(
       : "Another device took control.";
   if (view.occupied) return "Someone else has control. Bot input is paused.";
   if (view.mine) return "You have control. Bot input is paused.";
-  if (needs === "accessibility")
-    return "Turn on Accessibility for Clawtrate on the Mac in System Settings under Privacy & Security.";
+  if (needs === "accessibility") return ACCESSIBILITY_OFF;
   return "Watching";
 }
 
-function LivePicture({ taskKey, stamp, mode, needs, name }: ScreenProps & { name: string }) {
-  const { send } = useRuntime();
+function LivePicture({
+  taskKey,
+  stamp,
+  mode,
+  needs,
+  settingsCard,
+  name,
+}: ScreenProps & { name: string }) {
+  const { send, redact } = useRuntime();
   const [view, setView] = useState<Picture | null>();
   const [busy, setBusy] = useState(false);
+  const [opening, setOpening] = useState(false);
   const loadedRef = useRef<LoadedPicture | null>(null);
   const [notice, setNotice] = useState("");
   const actions = useRef<{
@@ -236,6 +250,21 @@ function LivePicture({ taskKey, stamp, mode, needs, name }: ScreenProps & { name
     );
   }, [status, notice]);
 
+  // Nothing to press after: the picture is read again each second, and the card stays until it is on.
+  const openSettings = (approvalId: string) => {
+    setOpening(true);
+    setNotice("");
+    void send({
+      type: "resolveApproval",
+      key: taskKey,
+      approvalId,
+      decision: "allow-once",
+      expiresInDays: null,
+      shownDigest: null,
+    })
+      .catch((error: unknown) => setNotice(refusalWords(error, redact)))
+      .finally(() => setOpening(false));
+  };
   const input = (frame: Picture, action: MacInput) => actions.current?.input(frame, action);
   const uri = view?.status === "frame" ? `data:image/jpeg;base64,${view.jpeg}` : null;
   return (
@@ -268,6 +297,17 @@ function LivePicture({ taskKey, stamp, mode, needs, name }: ScreenProps & { name
         }}
       >
         {status !== "Watching" && <Txt style={{ textAlign: "center" }}>{status}</Txt>}
+        {settingsCard !== undefined &&
+          (status === RECORDING_OFF || status === ACCESSIBILITY_OFF) && (
+            <Button
+              testID="virtual-screen-settings"
+              label={`Open Settings on ${name}`}
+              style={{ minHeight: TOUCH.taskRow, maxWidth: "100%", alignSelf: "center" }}
+              disabled={opening}
+              busy={opening}
+              onPress={() => openSettings(settingsCard)}
+            />
+          )}
         {!!notice && (
           <Txt color="text-muted" style={{ textAlign: "center" }}>
             {notice}

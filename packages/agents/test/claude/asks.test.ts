@@ -2312,6 +2312,36 @@ it("#7444: both of Claude Code's questions reach it even when their words repeat
   }
 });
 
+it("#8339: a question's choices keep what Claude Code says of each", async () => {
+  const events: AgentEvent[] = [];
+  const asks = new Asks((event) => events.push(event), true);
+  const questions = [
+    {
+      header: "Route",
+      question: "Which route?",
+      options: [
+        { label: "East", description: "Arrives at 6 pm.\nOne change." },
+        { label: "West", description: "" },
+      ],
+      multiSelect: false,
+    },
+  ];
+  const reply = asks.decide("turn-1", "AskUserQuestion", { questions }, options(1));
+  expect(events).toMatchObject([
+    {
+      options: [
+        { id: "1", label: "East", description: "Arrives at 6 pm. One change." },
+        { id: "2", label: "West" },
+        { id: "decline" },
+      ],
+    },
+  ]);
+  asks.answer("tool-1", { optionId: "1" });
+  expect(await reply).toMatchObject({
+    updatedInput: { questions, answers: { "Which route?": "East" } },
+  });
+});
+
 describe("a delete Claude Code itself stops at", () => {
   const input = { command: "a delete" };
   const says = (asks: Asks, decisionReason?: string) =>
