@@ -131,7 +131,7 @@ type Notice = {
   text: string;
   tone: "danger" | "info";
   /** The way back from a settle, offered once the list no longer has the task. */
-  restore?: { task: { key: string; title: string }; held: HeldTask; at: GatewayStamp };
+  restore?: { task: Pick<Task, "key" | "title" | "unread">; held: HeldTask; at: GatewayStamp };
   /** The list no longer has the task: Restore can be offered; listed again, the line goes. */
   left?: boolean;
   /** What Try again does, when the line offers it. */
@@ -589,7 +589,7 @@ export function useHostedTaskActions({
     });
 
   const visit = useContext(TaskVisit);
-  const mark = (task: Task, unread: boolean, at: GatewayStamp) =>
+  const mark = (task: Pick<Task, "key">, unread: boolean, at: GatewayStamp) =>
     void run(TASK_FAILED.mark(unread), async () => {
       const kept = visit?.key === task.key ? visit.keptUnread : null;
       const before = kept?.current;
@@ -693,7 +693,7 @@ export function useHostedTaskActions({
         text: stoppedRun ? TASK_SAID.stoppedByArchive : TASK_SAID.archived(task.title),
         tone: "info",
         restore: {
-          task: { key: task.key, title: task.title },
+          task: { key: task.key, title: task.title, unread: task.unread },
           held: { ...held, archived: true },
           at,
         },
@@ -804,7 +804,7 @@ export function useHostedTaskActions({
    * nothing against it; one that lists another session there does.
    */
   const restore = (
-    task: { key: string; title: string; archivedAt?: number | null },
+    task: { key: string; title: string; archivedAt?: number | null; unread?: boolean },
     held: HeldTask,
     at: GatewayStamp,
     archivedHere = false,
@@ -822,6 +822,8 @@ export function useHostedTaskActions({
       if (handing.current?.notice.restore?.task.key === task.key) handing.current = null;
       if (mounted.current) setNotice((was) => (was?.restore?.task.key === task.key ? null : was));
       say(TASK_SAID.restored(task.title));
+      // The engine reads a task it settles: Undo gives back the mark it had.
+      if (task.unread) mark(task, true, at);
       if (open && mounted.current) latest.current.onOpen?.(task.key);
     });
   };
