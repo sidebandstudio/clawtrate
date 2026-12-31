@@ -13,6 +13,7 @@ import {
   type MemoryUnread,
 } from "@clawtrate/core";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { seesProfile } from "../access.ts";
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { NextDraft } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -32,6 +33,7 @@ import {
   forgotLine,
   ABOUT_YOU,
   ABOUT_YOU_LINE,
+  ABOUT_YOU_OWNERS,
   botGroupLine,
   conversationLine,
   memoryGroups,
@@ -471,7 +473,12 @@ export function useMemoryItems({
           type="submit"
           className="button"
           data-variant="primary"
-          disabled={locked || !canSave(current) || !current.text.trim()}
+          disabled={
+            locked ||
+            !canSave(current) ||
+            !current.text.trim() ||
+            (isAboutYou(current) && !seesProfile(connection))
+          }
         >
           Save memory
         </button>
@@ -842,7 +849,10 @@ export function EngineMemory({
     if (document.activeElement !== noteRow.current) title.current?.focus();
   }, [note]);
 
-  const groups = useMemo(() => items && memoryGroups(items, usesProfile), [items, usesProfile]);
+  // About you is its owner's alone: anyone else sees it only over a text they typed there before.
+  const owner = seesProfile(connection);
+  const aboutYou = usesProfile && (owner || (draft !== null && isAboutYou(draft)));
+  const groups = useMemo(() => items && memoryGroups(items, aboutYou), [items, aboutYou]);
   const turns = useMemo(() => groups && readingTurns(groups), [groups]);
   if (previewing)
     return (
@@ -906,20 +916,20 @@ export function EngineMemory({
       {head}
       {groups && (
         <>
-          {groups.personal ? (
-            group(
-              "personal",
-              ABOUT_YOU,
-              ABOUT_YOU_LINE,
-              groups.personal,
-              { scope: "personal", label: "Add something about you" },
-              rowOf,
-            )
-          ) : (
-            <p className="b-hint" data-group="personal">
-              {profileOffLine(name)}
-            </p>
-          )}
+          {groups.personal
+            ? group(
+                "personal",
+                ABOUT_YOU,
+                owner ? ABOUT_YOU_LINE : ABOUT_YOU_OWNERS,
+                groups.personal,
+                { scope: "personal", label: "Add something about you" },
+                rowOf,
+              )
+            : owner && (
+                <p className="b-hint" data-group="personal">
+                  {profileOffLine(name)}
+                </p>
+              )}
           {group(
             "bot",
             remembersGroup(name),

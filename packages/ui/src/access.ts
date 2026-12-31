@@ -25,6 +25,13 @@ export const letsPhonesIn = (
 ): boolean => runsComputer(connection) && connection.ownersAlone !== true;
 
 /**
+ * Is About you this person's to see and change? With several people on the engine it is about its
+ * original owner, whose alone it is (`ownersAlone`).
+ */
+export const seesProfile = (connection: Pick<ConnectionState, "ownersAlone">): boolean =>
+  connection.ownersAlone !== true;
+
+/**
  * Is this a Member's app? An Owner adds another device for them, and no page of theirs lists the
  * people, so the computer's own says so.
  */
