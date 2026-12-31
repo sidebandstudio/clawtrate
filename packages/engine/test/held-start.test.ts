@@ -1876,7 +1876,7 @@ describe("a start after an update while another program holds a file it needs", 
  */
 function refuseRecord(
   record: string,
-  { errcode = 14, file = record, code = "EBUSY" as string | undefined, nth = 1, times = Infinity },
+  { errcode = 14, file = record, code = "EBUSY" as string | null, nth = 1, times = Infinity },
 ): { free: () => void; met: () => boolean } {
   const { openSync } = fs;
   const { exec } = DatabaseSync.prototype;
@@ -1897,7 +1897,7 @@ function refuseRecord(
     exec.call(this, sql);
   });
   fs.openSync = ((...args: Parameters<typeof openSync>) => {
-    if (args[0] !== file || code === undefined || !refuses()) return openSync(...args);
+    if (args[0] !== file || code === null || !refuses()) return openSync(...args);
     throw Object.assign(new Error(`${code}: open`), { code, syscall: "open", path: file });
   }) as typeof openSync;
   syncBuiltinESMExports();
@@ -1981,9 +1981,9 @@ describe("a start while another program has the record", () => {
   it.each([
     ["this user may not open it, on Windows", { code: "EPERM" }],
     ["this user may not open it", { code: "EACCES" }],
-    ["SQLite can't open it and the system can", { code: undefined }],
-    ["the disk is full", { errcode: 13, code: undefined }],
-    ["it is damaged", { errcode: 11, code: undefined }],
+    ["SQLite can't open it and the system can", { code: null }],
+    ["the disk is full", { errcode: 13, code: null }],
+    ["it is damaged", { errcode: 11, code: null }],
   ])("#8820: names no other program when that isn't why: %s", async (_why, how) => {
     const { home, record } = openHome();
     const before = files(home);
