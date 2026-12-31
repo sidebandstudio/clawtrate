@@ -402,7 +402,8 @@ export function ImportBot({
   const attach = async ({ bytes }: Chosen): Promise<string> => {
     const data = new ArrayBuffer(bytes.length);
     new Uint8Array(data).set(bytes);
-    return (await bridge.attach({ name: "bot.json", type: "application/json", data })).id;
+    const file = { name: "bot.json", type: "application/json", data };
+    return (await bridge.attach(file, () => live.current)).id;
   };
 
   /** The host takes the file as it answers: one it never came to is let go. */

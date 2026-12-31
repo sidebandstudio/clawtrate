@@ -469,6 +469,10 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
   return files;
 }
 
+/** Whether a draft of this window still has the file added under `key`. */
+export const holdsFile = (key: string): boolean =>
+  [...kept.values()].some((files) => files.some((file) => file.key === key));
+
 /** Keeps `files` for the draft of `taskKey` in `scope`, or lets them go when none are left. */
 export function keepFiles(
   scope: string | null | undefined,

@@ -507,6 +507,52 @@ it("#7110: a file still being read as another computer comes to the front stays 
   await back.close();
 });
 
+it("#7253: a file taken off while the host waits for a new connection is no longer wanted there", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  const { attach } = host;
+  const wanted: (() => boolean)[] = [];
+  const taking = Promise.withResolvers<void>();
+  host.wait = taking.promise;
+  type File = Parameters<typeof attach>[0];
+  host.attach = ((file: File, still: () => boolean) => {
+    wanted.push(still);
+    return attach(file);
+  }) as typeof attach;
+  const at = await box(engine, host);
+  await at.drop("plan.txt");
+  await at.drop("beds.txt");
+  await until(() => wanted.length === 2, "both files on their way");
+  expect(wanted.map((still) => still())).toEqual([true, true]);
+  await at.takeOff("plan.txt");
+  expect(wanted.map((still) => still())).toEqual([false, true]);
+  // Another chat on screen: the file waits with its draft, and is wanted still.
+  await at.close();
+  expect(wanted.map((still) => still())).toEqual([false, true]);
+  taking.resolve();
+  await settled();
+});
+
+it("#7253: a file the host didn't take before another computer came to the front waits with its chat, with nothing wrong", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  const { attach } = host;
+  const refused = Promise.withResolvers<never>();
+  host.attach = () => refused.promise;
+  const at = await box(engine, host);
+  await at.drop("plan.txt");
+  host.front = "studio";
+  await at.close();
+  await act(async () => refused.reject(new Error("The connection changed.")));
+  await settled();
+  host.front = "mac";
+  host.attach = attach;
+  const back = await box(engine, host);
+  await until(() => host.holds().length > 0, "the file held");
+  await settled();
+  expect(host.keptOn).toEqual([["plan.txt", "mac"]]);
+  expect(back.chips()).toEqual(["plan.txtSaving…"]);
+  await back.close();
+});
+
 it("#6052: a file the host lost says so on its chip, with no press of Send", async () => {
   const [engine, host] = [engineId(), hostOf()];
   const at = await box(engine, host);

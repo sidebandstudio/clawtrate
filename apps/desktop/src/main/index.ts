@@ -13,6 +13,8 @@ import {
   crossedRefusal,
   type ClawtrateState,
   type ClockStyle,
+  CONNECTION_CHANGED,
+  FILE_NOT_KEPT,
   type HandedFilesSaveResult,
   type HandedSaveResult,
   offersDeviceCode,
@@ -2001,7 +2003,7 @@ async function startInterface(): Promise<void> {
     ) {
       // A Google sign-in or removal always answers with a kind.
       if (isGoogleCommand(command)) return { kind: "failed" };
-      throw new NotAvailable();
+      throw new Error(CONNECTION_CHANGED);
     }
     const ids =
       "attachmentIds" in command
@@ -2012,8 +2014,9 @@ async function startInterface(): Promise<void> {
     // Those from before this start are read from the disk now, and stay with this page.
     if (store instanceof WindowFiles && command.type !== "releaseAttachments")
       store.bring(ids, event.sender.id);
+    // Files given to the bots of another computer don't go to this one's.
     if (ids.length && !policy.attachments?.belongTo(ids, client.state.botHomeId))
-      throw new NotAvailable();
+      throw new Error(FILE_NOT_KEPT);
     const contents = event.sender;
     let session = sessions.get(contents.id);
     if (!session) {
@@ -2084,7 +2087,7 @@ async function startInterface(): Promise<void> {
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
   ipcMain.handle("clawtrate:attach", (event, raw: unknown, origin: unknown) => {
-    if (origin !== originOf(client.state)) throw new NotAvailable();
+    if (origin !== originOf(client.state)) throw new Error(CONNECTION_CHANGED);
     const file = raw as { name?: unknown; type?: unknown; data?: unknown } | null;
     const data = file?.data;
     if (!(data instanceof ArrayBuffer)) throw new Error("invalid file");
