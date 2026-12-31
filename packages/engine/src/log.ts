@@ -197,8 +197,7 @@ export function page(
     steps?: boolean;
   },
 ): Page {
-  const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false, given = false } = options;
-  const { steps = true } = options;
+  const { limit, before = Number.MAX_SAFE_INTEGER, given = false } = options;
   // With `given`, only what a bot's agent program was given: no message of a person's (sent here,
   // not imported) that has no handover mark. With a part's name, of that only the part.
   const ungiven = typeof given === "string" ? `${GIVEN} ${PARTS[given]}` : given ? GIVEN : "";
@@ -209,6 +208,47 @@ export function page(
     )
     .all(taskId, before, limit + 1);
   const messages = toMessages(db, rows.slice(0, limit).reverse());
+  return pageOf(db, taskId, messages, { ...options, before, earlier: rows.length > limit });
+}
+
+/**
+ * The oldest `limit` messages of the task below the ordinal `below`, as `page` gives them: `later`
+ * when there are more below them, and `through`, the ordinal of the last one read.
+ */
+export function pageBelow(
+  db: DatabaseSync,
+  taskId: string,
+  options: { limit: number; below: number; steps?: boolean },
+): Page & { later: boolean; through: number } {
+  const { limit, below } = options;
+  const rows = db
+    .prepare("SELECT * FROM messages WHERE task_id = ? AND ordinal > ? ORDER BY ordinal LIMIT ?")
+    .all(taskId, below, limit + 1);
+  const later = rows.length > limit;
+  const messages = toMessages(db, rows.slice(0, limit));
+  const through = messages.at(-1)?.ordinal ?? below;
+  const earlier =
+    db
+      .prepare("SELECT 1 FROM messages WHERE task_id = ? AND ordinal <= ? LIMIT 1")
+      .get(taskId, below) !== undefined;
+  const before = later ? through + 1 : Number.MAX_SAFE_INTEGER;
+  return { ...pageOf(db, taskId, messages, { ...options, before, earlier }), later, through };
+}
+
+/** A page of `messages` with all that belongs to them. */
+function pageOf(
+  db: DatabaseSync,
+  taskId: string,
+  messages: Message[],
+  options: {
+    before: number;
+    earlier: boolean;
+    atWork?: boolean;
+    given?: boolean | keyof typeof PARTS;
+    steps?: boolean;
+  },
+): Page {
+  const { before, earlier, atWork = false, given = false, steps = true } = options;
   const ids = JSON.stringify(messages.map((message) => message.id));
   const turnIds = JSON.stringify(messages.map((message) => message.turnId));
   const turns = stmt(
@@ -225,7 +265,6 @@ export function page(
     stmt(db, `${rows} WHERE turn_id IN (SELECT value FROM json_each(?)) ORDER BY rowid`).all(
       JSON.stringify(turns.map((turn) => turn.id)),
     );
-  const earlier = rows.length > limit;
   const leftOut = new Set(
     steps ? [] : ofTurns("SELECT turn_id FROM items").map((row) => String(row.turn_id)),
   );
@@ -254,7 +293,9 @@ function callsAmong(
   page: { before: number; earlier: boolean; atWork: boolean },
 ) {
   const said = [...new Set(messages.flatMap((message) => (message.call ? [message.call.id] : [])))];
-  const from = page.earlier ? (messages[0]?.createdAt ?? 0) : Number.MIN_SAFE_INTEGER;
+  const from = page.earlier
+    ? (messages[0]?.createdAt ?? Number.MAX_SAFE_INTEGER)
+    : Number.MIN_SAFE_INTEGER;
   const next =
     page.before === Number.MAX_SAFE_INTEGER
       ? undefined

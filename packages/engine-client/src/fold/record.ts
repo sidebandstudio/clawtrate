@@ -14,7 +14,13 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { HELD_MARK, scrubHeld, storedRunPrefix, type ReplyQuote } from "@clawtrate/core";
+import {
+  HELD_MARK,
+  MAX_HISTORY_ITEMS,
+  scrubHeld,
+  storedRunPrefix,
+  type ReplyQuote,
+} from "@clawtrate/core";
 import { begin, commandIdOf, keptCalls, PROJECT } from "./events.ts";
 
 export { keptCalls };
@@ -28,6 +34,18 @@ export type ShownMessage = Message & {
 
 type Skipped = { below: string; from?: string; tooLarge?: true };
 
+/** The newest messages that stay while older ones are read, and the page read once no more fit. */
+export const PART = 50;
+/** The most that stay, where a run at work or what waits behind it began further up. */
+export const MOST_NEWEST = 2 * PART;
+
+/**
+ * Where messages between two held parts were let go: between the ordinals `after` and `before`,
+ * `before` being where the newest part begins. `passed`: the oldest message there that was too large
+ * to send, passed over on the way down.
+ */
+type Gap = { after: number; before: number; passed?: string };
+
 export interface TaskRecord {
   /** The last event sequence this record reflects. */
   sequence: number;
@@ -40,6 +58,12 @@ export interface TaskRecord {
   requests: readonly AgentRequest[];
   /** Older messages were left out of the snapshot. */
   earlier: boolean;
+  /** Set while the reader is far up: what is held is an older part and the newest messages. */
+  gap?: Gap;
+  /** This reader loaded a page above the snapshot, even if it all still fits. */
+  paged?: true;
+  /** The files of the messages let go last, at most `MAX_HISTORY_ITEMS`, each with its message's id. */
+  filesLetGo?: readonly { messageId: string; fileId: string }[];
   /**
    * The messages here that came apart from the pages, by id: the person's own that waited for their
    * turn above what was loaded. What stands between them and the pages is still to be read.
@@ -130,7 +154,234 @@ export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
     ...begun,
     ...calls,
   });
-  return frame.upToDate && held?.task && task ? withEarlier(now, held) : now;
+  if (!held?.task || !task) return now;
+  if (held.gap !== undefined) return withOlderPart(now, held);
+  if (!frame.upToDate) return now;
+  const joined = withEarlier(now, held);
+  return held.paged ? { ...joined, paged: true } : joined;
+}
+
+/** The messages held below the gap, up to the newest: all of them when there is no gap. */
+export const newestPart = ({ messages, gap }: TaskRecord): readonly ShownMessage[] =>
+  gap === undefined ? messages : messages.filter(({ ordinal }) => ordinal >= gap.before);
+export const olderPart = ({ messages, gap }: TaskRecord): readonly ShownMessage[] =>
+  gap === undefined ? [] : messages.filter(({ ordinal }) => ordinal <= gap.after);
+
+/**
+ * How many of `messages`, up to the newest, stay while older ones are read: from the first of a run
+ * at work or waiting on, so what waits can still be cancelled and a reply being written stays where
+ * it is, but at least `PART` and at most `MOST_NEWEST`.
+ */
+function staying({ turns }: TaskRecord, messages: readonly Message[]): number {
+  const going = new Set(
+    turns.flatMap(({ id, messageId, status }) =>
+      status === "queued" || status === "running" ? [id, messageId] : [],
+    ),
+  );
+  const first = messages.findIndex(
+    ({ id, turnId }) => going.has(id) || (turnId !== null && going.has(turnId)),
+  );
+  return first < 0 ? PART : Math.min(MOST_NEWEST, Math.max(PART, messages.length - first));
+}
+
+/**
+ * The record with only these messages, in their order, and what belongs to them. A run at work or
+ * with an open request stays whatever is let go, as a snapshot carries it, and so does the one whose
+ * question a message here answers: taken back, that answer leaves its question open again.
+ */
+function holding(
+  record: TaskRecord,
+  older: readonly ShownMessage[],
+  newest: readonly ShownMessage[],
+  gap: Gap | undefined,
+): TaskRecord {
+  const { gap: _, ...rest } = record;
+  const messages = [...older, ...newest];
+  const ids = new Set(messages.map(({ id }) => id));
+  const ofRuns = new Set(messages.map(({ turnId }) => turnId));
+  const asks = new Set([
+    ...record.requests.flatMap(({ status, turnId }) => (status === "open" ? [turnId] : [])),
+    ...messages.flatMap(({ answers }) => (answers ? [answers.turnId] : [])),
+  ]);
+  const turns = record.turns.filter(
+    ({ id, messageId, status }) =>
+      ids.has(messageId) ||
+      ofRuns.has(id) ||
+      asks.has(id) ||
+      status === "queued" ||
+      status === "running",
+  );
+  const runs = new Set(turns.map(({ id }) => id));
+  const said = new Set(messages.map(({ call }) => call?.id));
+  const top = older[0]?.createdAt ?? Infinity;
+  const end = older.at(-1)?.createdAt ?? -Infinity;
+  const newestFrom = newest[0]?.createdAt ?? Infinity;
+  const files = record.messages.flatMap(({ id, role, files }) =>
+    role !== "person" || ids.has(id)
+      ? []
+      : files.map((file) => ({ messageId: id, fileId: file.id })),
+  );
+  return {
+    ...rest,
+    messages,
+    turns,
+    items: record.items.filter(({ turnId }) => runs.has(turnId)),
+    requests: record.requests.filter(({ turnId }) => runs.has(turnId)),
+    ...(record.apart && { apart: record.apart.filter((id) => ids.has(id)) }),
+    ...(record.skipped && { skipped: record.skipped.filter(({ below }) => ids.has(below)) }),
+    ...(record.calls && {
+      calls: record.calls.filter(
+        ({ id, ended, startedAt }) =>
+          ended === null ||
+          said.has(id) ||
+          startedAt >= newestFrom ||
+          (startedAt >= top && startedAt <= end),
+      ),
+    }),
+    ...(files.length > 0 && {
+      filesLetGo: [...(record.filesLetGo ?? []), ...files].slice(-MAX_HISTORY_ITEMS),
+    }),
+    ...(gap !== undefined && older.length > 0 && { gap }),
+  };
+}
+
+/** The record with nothing above the newest messages it holds. */
+export const onlyNewest = (record: TaskRecord): TaskRecord =>
+  record.gap === undefined
+    ? record
+    : { ...holding(record, [], newestPart(record), undefined), earlier: true };
+
+/** Which way a reader goes on: above all that is held, below the older part, above the newest one. */
+export type Way = "up" | "down" | "newest";
+
+/** No more than a transcript keeps, without what is farthest from where the reader goes. */
+function fitted(record: TaskRecord, way: Way): TaskRecord {
+  const { messages, gap } = record;
+  if (messages.length <= MAX_HISTORY_ITEMS) return record;
+  const below = newestPart(record);
+  const stay = staying(record, below);
+  if (way === "up") {
+    const newest = below.slice(-stay);
+    const above = gap === undefined ? messages.slice(0, -stay) : olderPart(record);
+    const older = above.slice(0, MAX_HISTORY_ITEMS - newest.length);
+    const before = newest.length < below.length ? newest[0]!.ordinal : gap?.before;
+    const cut = gap === undefined || older.length < above.length;
+    return holding(record, older, newest, {
+      ...(cut ? { after: older.at(-1)!.ordinal } : gap),
+      before: before ?? newest[0]!.ordinal,
+    });
+  }
+  if (gap === undefined)
+    return { ...holding(record, [], messages.slice(-MAX_HISTORY_ITEMS), gap), earlier: true };
+  const newest = way === "down" ? below.slice(-stay) : below;
+  const above = olderPart(record);
+  const from = Math.max(0, above.length - Math.max(0, MAX_HISTORY_ITEMS - newest.length));
+  const before = newest.length < below.length ? newest[0]!.ordinal : gap.before;
+  const next = holding(record, above.slice(from), newest, { ...gap, before });
+  return from === 0 ? next : { ...next, earlier: true };
+}
+
+const byPlace = (a: Message, b: Message) => a.ordinal - b.ordinal;
+
+/** A page read above the newest part, or above all that is held, joined to the record. */
+export function withPageAbove(record: TaskRecord, page: EarlierPage, way: Way): TaskRecord {
+  const joined = withEarlier(record, page);
+  if (way === "up" || record.gap === undefined) return fitted(joined, "up");
+  const { gap, ...rest } = { ...joined, messages: [...joined.messages].sort(byPlace) };
+  // The page reached the older part, or the start of the chat: nothing is left between them.
+  const met = !page.earlier || page.messages.some(({ ordinal }) => ordinal <= record.gap!.after);
+  const before = page.messages[0]?.ordinal ?? record.gap.before;
+  return fitted(
+    { ...rest, earlier: record.earlier, ...(!met && gap && { gap: { ...gap, before } }) },
+    way,
+  );
+}
+
+/** What `task.history` answers for a page read with `below`. */
+export type PageBelow = EarlierPage & { later: boolean; through: number };
+
+/** The page after the older part joined to the record; where it meets the newest part, no gap. */
+export function withPageBelow(record: TaskRecord, page: PageBelow): TaskRecord {
+  const { gap } = record;
+  if (gap === undefined) return record;
+  const { gap: _, ...joined } = withEarlier(record, page);
+  const messages = [...joined.messages].sort(byPlace);
+  const met = !page.later || page.through >= gap.before - 1;
+  const below = messages.find(({ ordinal }) => ordinal > gap.after);
+  return fitted(
+    {
+      ...joined,
+      messages,
+      earlier: record.earlier,
+      ...(gap.passed !== undefined &&
+        below && {
+          skipped: [
+            ...(joined.skipped ?? []).filter((each) => each.below !== below.id),
+            { below: below.id, from: gap.passed, tooLarge: true as const },
+          ],
+        }),
+      ...(!met && { gap: { after: page.through, before: gap.before } }),
+    },
+    "down",
+  );
+}
+
+/** The record with its gap moved past a message too large to send. */
+export const passedBelow = (record: TaskRecord, through: number, from: string): TaskRecord =>
+  record.gap === undefined
+    ? record
+    : { ...record, gap: { ...record.gap, after: through, passed: record.gap.passed ?? from } };
+
+/**
+ * A snapshot taken while the reader is far up: their older part stays, as it was, over the newest
+ * page. Not sent every event since, the app reads that part again (`olderAgain`).
+ */
+function withOlderPart(now: TaskRecord, held: TaskRecord): TaskRecord {
+  const first = now.messages.find(({ id }) => !now.apart?.includes(id))?.ordinal ?? Infinity;
+  const older = olderPart(held).filter(({ ordinal }) => ordinal < first);
+  const { gap: _, ...joined } = withEarlier(now, holding(held, older, [], undefined));
+  const { after } = held.gap!;
+  const met = first <= after + 1 || !now.earlier;
+  return fitted(
+    {
+      ...joined,
+      earlier: older.length > 0 ? held.earlier : now.earlier,
+      ...(older.length > 0 && { paged: true as const }),
+      ...(!met && older.length > 0 && { gap: { ...held.gap!, before: first } }),
+    },
+    "up",
+  );
+}
+
+/** The messages from the ordinal `from` to `through` as `pages` have them now, for those held. */
+export function olderAgain(
+  record: TaskRecord,
+  { from, through }: { from: number; through: number },
+  pages: readonly PageBelow[],
+): TaskRecord {
+  const stays = ({ ordinal }: Message) => ordinal < from || ordinal > through;
+  const newest = newestPart(record).filter(stays);
+  const kept = holding(record, olderPart(record).filter(stays), newest, undefined);
+  let next: TaskRecord = kept;
+  for (const page of pages) next = withEarlier(next, page);
+  const messages = [...next.messages].sort(byPlace);
+  const read = pages.flatMap((page) => page.messages);
+  const ids = new Set(messages.map(({ id }) => id));
+  const skipped = record.skipped?.filter(({ below }) => ids.has(below));
+  const last = Math.max(...read.map(({ ordinal }) => ordinal));
+  // None of them is there any more, or can be read: what is below them is.
+  if (read.length === 0) return { ...kept, earlier: pages[0]?.earlier ?? true };
+  return fitted(
+    {
+      ...next,
+      messages,
+      ...(skipped && { skipped }),
+      earlier: pages[0]!.earlier,
+      ...(record.gap &&
+        last < record.gap.before - 1 && { gap: { after: last, before: record.gap.before } }),
+    },
+    "up",
+  );
 }
 
 /** The page before a record's oldest message, as the engine's `task.history` reads it. */
@@ -147,31 +398,34 @@ const oldestOf = ({ messages, apart }: TaskRecord): string | undefined =>
   messages.find(({ id }) => !apart?.includes(id))?.id;
 
 /**
- * The message the page before the record is read from: its oldest, or the oldest passed over above
- * it. Null when nothing above is reached, undefined for a record with no message.
+ * The message the page before the record, or before its message `first`, is read from: that one, or
+ * the oldest passed over above it. Null when nothing above is reached, undefined for a record with
+ * no message.
  */
-export function earlierFrom(record: TaskRecord): string | null | undefined {
-  const first = oldestOf(record);
-  const top = record.skipped?.[0];
-  return top !== undefined && top.below === first ? (top.from ?? null) : first;
+export function earlierFrom(
+  record: TaskRecord,
+  first = oldestOf(record),
+): string | null | undefined {
+  const top = record.skipped?.find(({ below }) => below === first);
+  return top === undefined ? first : (top.from ?? null);
 }
 
-/** The record with what is above it passed over, as far as the message `from`. */
+/** The record with what is above the message `below` passed over, as far as the message `from`. */
 export function withSkipped(
   record: TaskRecord,
   from: string | undefined,
   tooLarge: boolean,
+  below = oldestOf(record),
 ): TaskRecord {
-  const below = oldestOf(record);
   if (below === undefined) return record;
-  const [top, ...rest] = record.skipped ?? [];
-  const here = top?.below === below ? top : undefined;
+  const here = record.skipped?.find((each) => each.below === below);
+  const rest = (record.skipped ?? []).filter((each) => each !== here);
   const skipped: Skipped = {
     below,
     ...(from !== undefined && { from }),
     ...((tooLarge || here?.tooLarge) && { tooLarge: true }),
   };
-  return { ...record, skipped: [skipped, ...(top && !here ? [top] : []), ...rest] };
+  return { ...record, skipped: [skipped, ...rest] };
 }
 
 /**
@@ -271,7 +525,15 @@ export function applyEvents(record: TaskRecord, events: readonly StoredEvent[]):
     if (event.sequence <= next.sequence) continue;
     next = { ...(PROJECT[event.kind]?.(next, event) ?? next), sequence: event.sequence };
   }
-  return next === record ? record : settleLive(next);
+  return next === record ? record : settleLive(withoutGap(next));
+}
+
+/** Without a message an event brought back into the gap: it comes with its page, in its place. */
+function withoutGap(record: TaskRecord): TaskRecord {
+  const { gap, messages } = record;
+  if (gap === undefined) return record;
+  const outside = messages.filter(({ ordinal }) => ordinal <= gap.after || ordinal >= gap.before);
+  return outside.length === messages.length ? record : { ...record, messages: outside };
 }
 
 /** A resumed turn's replies have ids of their own, even if the agent reuses its message ids. */

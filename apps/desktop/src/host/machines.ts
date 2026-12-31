@@ -1663,6 +1663,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       readsProgress: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsBack: true,
     });
     dials.set(client, dial);
     return client;
@@ -2160,6 +2161,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         readsProgress: true,
         showsServiceWaits: true,
         showsWorkspaces: true,
+        readsBack: true,
       });
       const outcome = await joined(pairing, url, engineId, signal, watching, openMs, sendBy);
       if (outcome === "in" && paired !== null) {

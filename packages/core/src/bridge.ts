@@ -594,8 +594,12 @@ export type BridgeCommand =
    * With `failed`, the host reads only if the task is still in `error` with that error.
    */
   | { type: "reloadSession"; key: string; failed?: string }
-  /** Read the page before what an open task shows: its reader reached the top (#1670). */
-  | { type: "loadEarlier"; key: string }
+  /**
+   * Read the page before what an open task shows: its reader reached the top (#1670). With `way`,
+   * also once no more fits, and what is farthest from there is let go (`Transcript.gapBefore`):
+   * `up`, above all that is shown; `down`, below the older part; `newest`, above the newest one.
+   */
+  | { type: "loadEarlier"; key: string; way?: "up" | "down" | "newest" }
   /**
    * Where the reader is in an open task, on another machine's engine: the message at the reading
    * line and how far its top is from it, or null at the end. The desktop app keeps it with the
@@ -6819,7 +6823,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : { failed: shortText(command.failed, MAX_MESSAGE_LINE_CHARS, "error") }),
       };
     case "loadEarlier":
-      return { type: "loadEarlier", key: sessionKey(command.key) };
+      if (
+        command.way !== undefined &&
+        command.way !== "up" &&
+        command.way !== "down" &&
+        command.way !== "newest"
+      )
+        break;
+      return {
+        type: "loadEarlier",
+        key: sessionKey(command.key),
+        ...(command.way && { way: command.way }),
+      };
     case "keepPlace": {
       const { item, offset } = command;
       if (typeof offset !== "number" || !Number.isFinite(offset) || Math.abs(offset) > 1e6)

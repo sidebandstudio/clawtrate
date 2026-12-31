@@ -131,6 +131,7 @@ export async function startEngineRuntime(
     readsProgress: true,
     showsServiceWaits: true,
     showsWorkspaces: true,
+    readsBack: true,
     // The local owner's client notices an engine that stops answering on an open connection (#2576).
     liveness: true,
   });

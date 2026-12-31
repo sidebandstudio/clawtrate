@@ -807,6 +807,9 @@ export function openingOutcome(
   return notInPlace(transcript, open.timestamp);
 }
 
+/** Said of a message the conversation doesn't show, as one removed since. */
+export const MISSING = "This message isn't in the conversation's loaded messages.";
+
 /** The loaded history lacks the message: what its window establishes about why. */
 function notInPlace(
   transcript: Transcript,
@@ -819,7 +822,7 @@ function notInPlace(
     status: earlier ? "earlier" : "missing",
     line: earlier
       ? "This message is earlier than the 200 messages this conversation shows, so it can't be shown in place."
-      : "This message isn't in the conversation's loaded messages.",
+      : MISSING,
   };
 }
 

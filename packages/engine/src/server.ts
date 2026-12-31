@@ -581,6 +581,7 @@ type Answered =
       connectionId?: string;
       botIds?: string[];
       oldest?: string;
+      through?: number;
     };
 /** A call answered once its work ends; `signal` aborts when its socket closes first. */
 export type DirectCall = (
@@ -3552,6 +3553,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ...(answered.connectionId !== undefined && { connectionId: answered.connectionId }),
             ...(answered.botIds !== undefined && { botIds: answered.botIds }),
             ...(answered.oldest !== undefined && { oldest: answered.oldest }),
+            ...(answered.through !== undefined && { through: answered.through }),
           }
         : { t: "answer", id, ok: true, value: answered.value };
     try {
@@ -4732,6 +4734,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }),
       widgets: true as const,
       shellChanges: true,
+      historyBelow: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.
       ...(scopes.includes("work") && {
@@ -5064,10 +5067,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           );
           const deliver = readingPage ? writeText : sendText;
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return deliver(connection, text);
-          const messages =
+          const page =
             history && answer.t === "answer" && answer.ok
-              ? (answer.value as { messages: Message[] }).messages
+              ? (answer.value as { messages: Message[]; through?: number })
               : undefined;
+          const messages = page?.messages;
           // Escaping and the viewer's fields can put a page over the limit after its size check.
           if (messages && messages.length > 1) {
             const payload = { ...request.payload, limit: Math.floor(messages.length / 2) };
@@ -5082,6 +5086,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ok: false,
             reason: ANSWER_TOO_LARGE,
             ...(oldest !== undefined && { oldest }),
+            ...(page?.through !== undefined && { through: page.through }),
           };
           deliver(connection, JSON.stringify(tooLarge));
         };

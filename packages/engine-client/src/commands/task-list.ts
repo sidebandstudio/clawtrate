@@ -17,7 +17,7 @@ import {
   type PersonShown,
   type TaskNameOutcome,
 } from "@clawtrate/core";
-import type { Payload, Task } from "@clawtrate/engine/wire";
+import { ANSWER_TOO_LARGE, type Payload, type Task } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED, type Committed } from "../requests.ts";
@@ -33,6 +33,17 @@ import { heldTo, heldToHello } from "./bots.ts";
  * app can meet sends `kind`: https://github.com/sidebandstudio/clawtrate/issues/3097
  */
 const STILL_WORKING = new Set(["That task has a turn running.", "That task has a question open."]);
+
+/** Whether the task still has the message `id`: a page before it is refused only when it is gone. */
+export async function inTask(client: EngineClient, taskId: string, id: string): Promise<boolean> {
+  try {
+    await client.read("task.history", { taskId, before: id, limit: 1 });
+    return true;
+  } catch (error) {
+    if (!(error instanceof EngineRefusal)) throw error;
+    return error.reason === ANSWER_TOO_LARGE;
+  }
+}
 
 /** Reads one search makes at most before it says there may be more. */
 export const SEARCH_PAGES = 5;
@@ -456,6 +467,6 @@ export const TASK_LIST_COMMANDS = {
   },
 
   async loadEarlier(command, { client, mine }) {
-    await client.loadEarlier(mine(command.key));
+    await client.loadEarlier(mine(command.key), command.way);
   },
 } satisfies Handlers;

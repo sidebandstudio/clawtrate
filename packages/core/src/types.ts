@@ -2514,6 +2514,16 @@ export type Transcript = TaskActivity & {
    */
   earlierLimit?: true;
   /**
+   * With `earlierLimit`: the page before what is shown can be read all the same (`loadEarlier` with
+   * a `way`), and what is farthest from it is let go.
+   */
+  readsBack?: true;
+  /**
+   * Messages between two parts shown were let go: the first item below them, empty when none below
+   * is drawn. Above it is what the reader reads, from it on the newest messages, which always stay.
+   */
+  gapBefore?: string;
+  /**
    * Text of the task's active run, before it lands in history. Derived from
    * `runs`; kept for views that only draw one streaming bubble.
    */

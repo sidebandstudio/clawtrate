@@ -1935,6 +1935,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       readsProgress: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsBack: true,
       liveness: true,
     });
     let attempt = 0;
