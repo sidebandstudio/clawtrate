@@ -100,7 +100,7 @@ import { useChatCovered } from "./open-over-window.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
 import { ChatOrigin, useChatOrigin } from "./chat-origin.ts";
-import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
+import { canFocus, focusChat, focusUnmoved, tabStops } from "./chat-focus.ts";
 import { DraftReturn } from "./draft-return.ts";
 import { leaveDraft, messageBox, resumeDraft, takeCaret } from "./draft-caret.ts";
 import {
@@ -1457,11 +1457,7 @@ export function Shell({
       } else if (event.key === "Tab" && drawerKeys && !deletingOpen && panelRef.current) {
         // The drawer keeps focus inside itself, between the controls Tab can reach: a disabled one
         // (a select still loading) is never its first or last stop.
-        const items = [
-          ...panelRef.current.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
-        ].filter(
-          (element) => element.tabIndex >= 0 && !element.matches(":disabled") && canFocus(element),
-        );
+        const items = tabStops(panelRef.current);
         const first = items[0];
         const last = items.at(-1);
         const active = document.activeElement;

@@ -112,11 +112,20 @@ export function WaitsForReset({
 }
 
 /** By a Try again that sends more than one message: how many (`Run.sendsAgain`). */
-export function SendsAll({ count, className }: { count: number | undefined; className?: string }) {
+export function SendsAll({
+  count,
+  className,
+  press = "Try again",
+}: {
+  count: number | undefined;
+  className?: string;
+  /** What the button says. */
+  press?: string;
+}) {
   if (count === undefined) return null;
   return (
     <p className={className} data-testid="sends-all">
-      Try again sends {count === 2 ? "both" : `all ${count}`} messages from this run.
+      {press} sends {count === 2 ? "both" : `all ${count}`} messages from this run.
     </p>
   );
 }

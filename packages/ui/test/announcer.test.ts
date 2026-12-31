@@ -394,6 +394,17 @@ describe("the conversation's polite live region", () => {
       "## **Read** [the report](https://example.invalid)\n```js\nprocess.exit()\n```",
       "Read the report code",
     ],
+    [
+      "#8950: words that look like marks",
+      "Founded in 2025. Set `my_file_name` in ~/x: 5 > 3 - 1 and 2 * 3, or a_b_c.",
+      "Founded in 2025. Set my_file_name in ~/x: 5 > 3 - 1 and 2 * 3, or a_b_c.",
+    ],
+    ["#8950: a number alone", "2025.", "2025."],
+    [
+      "#8950: a table's cells apart",
+      "| File | Size |\n| --- | --- |\n| my_file_a | 5 > 3 |",
+      "File · Size · my_file_a · 5 > 3",
+    ],
   ])("F-740: speaks %s once, when the run finishes", async (_, reply, words) => {
     await show(view([otto], otto, false));
     await show(view([otto], otto, true));
