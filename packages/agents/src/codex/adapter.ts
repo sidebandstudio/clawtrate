@@ -27,7 +27,7 @@ import {
   withDeadline,
   type StartProgram,
 } from "../name.ts";
-import { hasRefusedLauncher } from "../find.ts";
+import { notingLauncher } from "../find.ts";
 import {
   codexAskCall,
   imageLaunch,
@@ -318,16 +318,14 @@ export class CodexAdapter implements AgentAdapter {
    * A Codex older than one a bot that asks before changes runs on is said to be (`needs`).
    */
   async look(input: LookInput): Promise<AgentLook> {
-    const codex = await this.#find(input.env, input.signal).catch(() => null);
+    const { codexPath, host = THIS_CODEX_HOST } = this.#options;
+    const noted = notingLauncher("codex", host.files);
+    const noting = { ...host, files: noted.files };
+    const codex = await findCodexProgram(input.env, codexPath, noting, input.signal).catch(
+      () => null,
+    );
     if (codex === null || input.signal.aborted) return COULD_NOT_LOOK;
-    if (codex === undefined) {
-      const { codexPath, host = THIS_CODEX_HOST } = this.#options;
-      const refused =
-        host.platform === "win32" &&
-        codexPath === undefined &&
-        (await hasRefusedLauncher("codex", input.env, host.files, input.signal));
-      return { found: false, ...(refused && { launcherRefused: true }) };
-    }
+    if (codex === undefined) return { found: false, ...(noted.met() && { launcherRefused: true }) };
     const start = this.#options.start ?? spawnCodex;
     let process: CodexProcess;
     try {

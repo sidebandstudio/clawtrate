@@ -445,20 +445,16 @@ export async function windowsProgramOnPath(
 }
 
 /**
- * Whether a folder of the PATH that names its drive or share holds `<name>.cmd` or `<name>.bat`:
- * asked only once no program was found, so it is a launcher Clawtrate doesn't start. Its name alone
- * is looked for. It is never opened or run to learn more.
+ * `files` for one search of the PATH for `name`, and whether that search met a `<name>.cmd`: where
+ * it found no program, that is a launcher Clawtrate doesn't start. Nothing is asked for it that the
+ * search doesn't ask anyway, so a slow PATH folder costs a look no more time.
  */
-export async function hasRefusedLauncher(
-  name: string,
-  env: Readonly<Record<string, string>>,
-  files: WindowsFiles,
-  signal?: AbortSignal,
-): Promise<boolean> {
-  for (const folder of windowsPathFolders(env))
-    for (const end of ["cmd", "bat"]) {
-      if (signal?.aborted) return false;
-      if (await files.isFile(win32.join(folder, `${name}.${end}`))) return true;
-    }
-  return false;
+export function notingLauncher(name: string, files: WindowsFiles) {
+  let met = false;
+  const isFile = async (path: string) => {
+    const there = await files.isFile(path);
+    met ||= there && win32.basename(path) === `${name}.cmd`;
+    return there;
+  };
+  return { files: { ...files, isFile }, met: () => met };
 }

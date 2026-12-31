@@ -30,6 +30,16 @@ const there = (agent: "claude" | "codex", refused = true): EngineAgent =>
     ...(refused && { launcherRefused: true }),
   });
 
+/** The next look at `agent` there runs: its row says so alone, and its account keeps what it had. */
+const looking = (page: Page, rows: EngineAgent[], agent: "claude" | "codex") =>
+  agents(
+    page,
+    rows.map((each) =>
+      each.agent === agent ? row(agent, "looking", { canInstall: false }) : each,
+    ),
+    PC,
+  );
+
 /** Settings, Providers on that PC, with each row's own subscription as the engine's client has it. */
 async function openProviders(page: Page, rows: EngineAgent[]) {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed`);
@@ -96,21 +106,31 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("#5684: Providers says it on the agent's own row, whose Set up opens setup there", async ({
       page,
     }) => {
-      const settings = await openProviders(page, [row("claude", "ready"), there("codex")]);
-      await expect(settings.locator(".sp-row").filter({ hasText: "ChatGPT plan" })).toContainText(
-        "Works with any ChatGPT plan, even the free one. Clawtrate can't start the copy on this PC.",
-      );
+      const rows = [row("claude", "ready"), there("codex")];
+      const settings = await openProviders(page, rows);
+      const codex = settings.locator(".sp-row").filter({ hasText: "ChatGPT plan" });
+      const line =
+        "Works with any ChatGPT plan, even the free one. Clawtrate can't start the copy on this PC.";
+      await expect(codex).toContainText(line);
+      await looking(page, rows, "codex");
+      await expect(codex).toContainText(line);
+      await agents(page, rows, PC);
       await picture(page, `cannot-start-providers-dark-${size.name}.png`);
       await settings.getByRole("button", { name: "Set up Codex" }).click();
       await expect(agentRow(page, "codex")).toContainText("can't start this copy");
     });
 
     test("#5684: Providers with no subscription says it too", async ({ page }) => {
-      const settings = await openProviders(page, [there("claude", false), there("codex")]);
-      await expect(settings.getByTestId("no-subscriptions").locator(".sp-line")).toHaveText([
+      const rows = [there("claude", false), there("codex")];
+      const settings = await openProviders(page, rows);
+      const lines = settings.getByTestId("no-subscriptions").locator(".sp-line");
+      const says = [
         "Needs a paid Claude plan. Not on this PC.",
         "Works with any ChatGPT plan, even the free one. Clawtrate can't start the copy on this PC.",
-      ]);
+      ];
+      await expect(lines).toHaveText(says);
+      await looking(page, rows, "codex");
+      await expect(lines).toHaveText(says);
     });
 
     test("#5684: the card of a run that found no program says it, and Set up opens setup there", async ({
@@ -127,10 +147,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(card.getByRole("button")).toHaveText(["Set up", "Get help"]);
       await picture(page, `cannot-start-card-dark-${size.name}.png`);
+      await looking(page, [there("claude")], "claude");
+      await expect(card.locator(".fr-line").first()).toHaveText(
+        "Clawtrate can't start Claude Code on this PC.",
+      );
+      await signedOutRun(page, [there("claude", false)], "not-found");
       await agents(page, [there("claude", false)], PC);
       await expect(card.locator(".fr-line").first()).toHaveText("Claude Code isn't on this PC.");
       // A program found since the run says nothing of a launcher.
-      await agents(page, [{ ...there("claude"), state: "not-signed-in" }], PC);
+      const found = row("claude", "not-signed-in", { canInstall: false });
+      await signedOutRun(page, [found], "not-found");
+      await agents(page, [found], PC);
       await expect(card.locator(".fr-line").first()).toHaveText("Claude Code isn't on this PC.");
     });
   });
