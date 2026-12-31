@@ -40,9 +40,9 @@ export function withReason(check: HelpCheck, state: Read): HelpCheck {
       return {
         ...check,
         line: "The agent couldn't enforce the bot's rules for this run.",
-        instead: canManage
-          ? "Review Rules in the bot's settings, then try again."
-          : "Someone who can change this bot's settings needs to review its rules.",
+        ...(!canManage || state.connection.onlyReads
+          ? { instead: "Someone who can change this bot's settings needs to review its rules." }
+          : {}),
       };
     case "free-models": {
       const now = state.help?.checkedAt ?? 0;

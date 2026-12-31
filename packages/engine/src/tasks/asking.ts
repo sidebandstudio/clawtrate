@@ -44,6 +44,8 @@ export const ASK_ANSWER_MAX_CHARS = 32_000;
 const MODEL_MAX_CHARS = 200;
 
 const ASK_FIELDS = new Set([
+  "skillSample",
+  "questionId",
   "subscription",
   "model",
   "prompt",
@@ -119,9 +121,9 @@ function duration(ms: number): string {
 /** The plain line for each way a subscription can't answer, naming it as a person knows it. */
 export const askLines = {
   cannotAnswer: (who: string) => `${who} can't answer a question here yet.`,
-  signedOut: (who: string) => `${who} is signed out. Sign in to it in Settings.`,
+  signedOut: (who: string) => `${who} is signed out.`,
   usedUp: (who: string) => `${who} has reached its usage limit. Try again once it resets.`,
-  noModels: (who: string) => `${who} has no models listed yet. Look again in Settings.`,
+  noModels: (who: string) => `${who} has no models listed yet.`,
   notOffered: (who: string) => `${who} doesn't offer that model.`,
   late: (who: string) => `${who} didn't answer in time.`,
   lateStart: (who: string, ms: number) => `${who} didn't start a reply within ${duration(ms)}.`,
@@ -231,7 +233,7 @@ export function createAsker(options: AskerOptions): Asker {
    * The question each connection has in hand, by the signal its server gives every call of that
    * connection, which aborts when it goes: one question at a time on a connection.
    */
-  const asking = new Map<AbortSignal, AbortController>();
+  const asking = new Map<AbortSignal, { stop: AbortController; questionId: string | undefined }>();
   /** Set once the engine closes: no question is begun, and none touches the record again. */
   let closed = false;
 
@@ -299,6 +301,11 @@ export function createAsker(options: AskerOptions): Asker {
     }
     if ("failure" in ended) {
       const { failure } = ended;
+      if (failure.kind === "other" && failure.notLimited)
+        return {
+          refused: "Claude Code didn’t confirm a protected start. Your sample wasn’t sent.",
+          kind: "unsupported",
+        };
       switch (failure.kind) {
         case "usage_limit":
           // Marked as a turn that stopped on its limit marks it.
@@ -356,7 +363,22 @@ export function createAsker(options: AskerOptions): Asker {
         kind: "engine-busy",
       };
     }
-    const { wait, images, illustration } = payload;
+    const { wait, images, illustration, skillSample, questionId } = payload;
+    if (
+      questionId !== undefined &&
+      (typeof questionId !== "string" || !questionId || questionId.length > 128)
+    )
+      return { refused: ASK_UNSUPPORTED, kind: "unsupported" };
+    if (
+      skillSample !== undefined &&
+      (skillSample !== true ||
+        !questionId ||
+        env.CLAWTRATE_SKILL_SAMPLES !== "1" ||
+        images !== undefined ||
+        illustration !== undefined ||
+        wait !== undefined)
+    )
+      return { refused: ASK_UNSUPPORTED, kind: "unsupported" };
     if (
       illustration !== undefined &&
       (illustration !== true ||
@@ -402,6 +424,8 @@ export function createAsker(options: AskerOptions): Asker {
         : undefined;
     if (subscription === undefined)
       return { refused: ASK_NO_SUBSCRIPTION, kind: "no-subscription" };
+    if (skillSample && subscription.agent !== "claude" && subscription.agent !== "codex")
+      return { refused: ASK_UNSUPPORTED, kind: "unsupported" };
     const why = whyNot(subscription, model, effort);
     if (why !== undefined) return why;
     // Never on a folder that moved or changed, as for a turn or a name.
@@ -428,7 +452,7 @@ export function createAsker(options: AskerOptions): Asker {
     gone.addEventListener("abort", end, { once: true });
     // Reserve the connection and its place in the engine before the first await. The same
     // finally releases both, including when the folder or the program could not be started.
-    asking.set(gone, stop);
+    asking.set(gone, { stop, questionId });
     const limits = waitFor(adapter, wait, options);
     const who = subscriptionName(subscription);
     let late: Refusal | undefined;
@@ -483,6 +507,7 @@ export function createAsker(options: AskerOptions): Asker {
       try {
         const input = {
           prompt,
+          ...(skillSample && { skillSample: true as const }),
           ...(images ? { images } : {}),
           ...(schema === undefined ? {} : { schema: schema as Record<string, unknown> }),
           model,
@@ -543,7 +568,7 @@ export function createAsker(options: AskerOptions): Asker {
       cancelFirst?.();
       cancelTotal();
       gone.removeEventListener("abort", end);
-      if (asking.get(gone) === stop) asking.delete(gone);
+      if (asking.get(gone)?.stop === stop) asking.delete(gone);
       // Only the folder made above, which the program had for this one call.
       if (folder !== undefined) await removeQuestionFolder(folder, options.log);
     }
@@ -552,10 +577,11 @@ export function createAsker(options: AskerOptions): Asker {
   return {
     callers: {
       "agent.ask": ask,
-      async "agent.ask.stop"(_payload, gone) {
+      async "agent.ask.stop"({ questionId }, gone) {
         const going = asking.get(gone);
-        if (going === undefined) return { value: { result: "none" } satisfies AgentAskStop };
-        going.abort();
+        if (!going || going.questionId !== questionId)
+          return { value: { result: "none" } satisfies AgentAskStop };
+        going.stop.abort();
         return { value: { result: "stopped" } satisfies AgentAskStop };
       },
       async "agent.ask.subscriptions"() {
@@ -586,7 +612,7 @@ export function createAsker(options: AskerOptions): Asker {
     },
     close() {
       closed = true;
-      for (const stop of asking.values()) stop.abort();
+      for (const { stop } of asking.values()) stop.abort();
     },
   };
 }

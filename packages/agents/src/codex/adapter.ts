@@ -345,6 +345,7 @@ export class CodexAdapter implements AgentAdapter {
       return {
         found: true,
         signedIn: account.signedIn,
+        ...(account.version === undefined ? {} : { version: account.version }),
         ...(plan === undefined ? {} : { plan }),
         ...(account.models === null ? {} : { models: account.models }),
         ...(limits === undefined ? {} : { limits }),
@@ -440,7 +441,7 @@ export class CodexAdapter implements AgentAdapter {
     const limits = { deadlineMs: input.deadlineMs ?? ASK_DEADLINE_MS, signal: input.signal };
     return withDeadline(program, limits, async (signal) => {
       const codex = await this.#codex(input.env, this.#options.startProgram, signal);
-      const toolServers = await this.#toolServers(input, codex, signal);
+      const toolServers = await this.#toolServers(input, codex, signal, input.skillSample === true);
       // Only Codex needs files. The engine owns cleanup, including after Stop or a restart.
       for (const [index, data] of (input.images ?? []).entries()) {
         await writeFile(join(input.cwd, previewName(index)), Buffer.from(data, "base64"), {
@@ -458,6 +459,17 @@ export class CodexAdapter implements AgentAdapter {
       const lines = questionLines(
         signal,
         (event) => {
+          const item = fieldsOf(event.item);
+          if (
+            input.skillSample &&
+            typeof event.type === "string" &&
+            event.type.startsWith("item.") &&
+            item.type !== "agent_message" &&
+            item.type !== "reasoning" &&
+            item.type !== "todo_list" &&
+            item.type !== "error"
+          )
+            failed = true;
           if (completed || failed) return;
           // Exec can stay silent from the start of the turn until the final answer.
           if (event.type === "turn.started") {
@@ -467,7 +479,6 @@ export class CodexAdapter implements AgentAdapter {
           if (event.type === "turn.completed") completed = true;
           if (event.type === "turn.failed") failed = true;
           if (event.type !== "item.completed") return;
-          const item = fieldsOf(event.item);
           if (item.type === "agent_message" && typeof item.text === "string") {
             // Older exec versions have no phase. A progress message alone is never a result.
             answer =
@@ -477,6 +488,8 @@ export class CodexAdapter implements AgentAdapter {
           }
         },
         () => {
+          // A skipped item could have reported a tool.
+          if (input.skillSample) failed = true;
           if (!completed) answer = { failure: { kind: "answer_too_long" } };
         },
       );
@@ -588,8 +601,8 @@ export class CodexAdapter implements AgentAdapter {
     const limits = { deadlineMs: CODEX_TOOL_SERVER_LIST_MS, signal };
     return withDeadline("Codex", limits, async (reading) => {
       refuseNul(call);
-      const { code, stdout } = await runProgram(start, call, "Codex", reading);
-      if (code !== 0) throw new Error("Could not read Codex's tool servers");
+      const { code, stdout, stdoutCut } = await runProgram(start, call, "Codex", reading);
+      if (code !== 0 || stdoutCut) throw new Error("Could not read Codex's tool servers");
       return stdout;
     });
   }

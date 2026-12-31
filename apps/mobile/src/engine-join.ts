@@ -105,6 +105,9 @@ export const JOIN_WAIT_MS = 20_000;
 /** How long Forget waits for the engine, to be let in and to take the revoke, before it lets go. */
 export const REVOKE_WAIT_MS = 5_000;
 
+/** What the welcome that let the phone in said of the computer: another may not come for long. */
+export type JoinSaid = { computer: string | null; withApp: boolean };
+
 export type EngineJoin = {
   open: (url: string, pin?: string) => EngineSocket;
   /** The model's machine identifier, as iOS gives it. */
@@ -117,7 +120,9 @@ export type EngineJoin = {
     device: PairedDevice,
     name: string,
     engineId: string,
-    pin?: string,
+    pin: string | undefined,
+    saved: () => void,
+    said: JoinSaid,
   ) => Promise<void>;
   /** A code read from a link, to be scrubbed wherever it could show. */
   learn: (code: string) => void;
@@ -181,9 +186,12 @@ export function engineCodes(join: EngineJoin): SetupCodes {
         done = true;
         clearTimeout(timer);
         stop();
-        client.stop();
         cancel = null;
-        resolve(outcome);
+        if (outcome instanceof Promise) resolve(outcome.finally(() => client.stop()));
+        else {
+          client.stop();
+          resolve(outcome);
+        }
       };
       cancel = () => {
         const went = sent;
@@ -192,14 +200,35 @@ export function engineCodes(join: EngineJoin): SetupCodes {
         return went;
       };
       const stop = client.store.subscribe(() => {
-        const { status, error, gatewayId, join: wait } = client.state.connection;
+        const { status, error, gatewayId, gatewayName, join: wait } = client.state.connection;
         if (status === "connected" && paired && gatewayId) {
           const device = paired;
+          // Once the session is saved, even a failure showing the next screen must leave it usable.
+          let saved = false;
           end(
-            join.joined(host, device, name, gatewayId, pin).then(
-              () => "paired" as const,
-              () => "failed" as const,
-            ),
+            join
+              .joined(
+                host,
+                device,
+                name,
+                gatewayId,
+                pin,
+                () => {
+                  saved = true;
+                },
+                { computer: gatewayName, withApp: client.withApp },
+              )
+              .then(
+                () => "paired" as const,
+                async () => {
+                  if (!saved) {
+                    timer = setTimeout(() => client.stop(), REVOKE_WAIT_MS);
+                    await client.call("device.revoke", { deviceId: device.id }).catch(() => {});
+                    clearTimeout(timer);
+                  }
+                  return "failed" as const;
+                },
+              ),
           );
         } else if (status === "error")
           end(

@@ -1,13 +1,15 @@
 // On the engine, where a reply would be when the bot's subscription's usage limit stopped it: which
 // subscription is used up and until when, from the record. Two presses, each one write: Move to
 // another of the agent's that isn't used up, then, once moved, the not-run card's own Try again.
+// With no other of the agent's but another program ready, "Use … instead" opens the Runs on sheet,
+// where the person chooses whether to move and retry the unanswered message.
 // Past the reset the not-run card shows as it is, with its Try again. Nothing moves or runs by
 // itself, but for the message the person asks to go again at the reset (`atReset`), which waits here
 // with Cancel. While it says the subscription is used up, View in Providers opens that
 // subscription's own page, the one the turn's record names: a way there, never a write.
 
 import type { AccountsState, BotBinding, ConnectionState, GatewayAccount } from "@clawtrate/core";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
@@ -15,10 +17,14 @@ import { useWeekOutlasts } from "../usage/WeekRetry.tsx";
 import type { RunNowParts } from "../routines/RunNow.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
 import { changedSince, leftOut, movedEffort, reviewedStart } from "./reviewed-start.ts";
-import { RunsOnSheet } from "./RunsOnSubscription.tsx";
+import { RunsOnSheet, type MoveRetry } from "./RunsOnSubscription.tsx";
 import {
+  agentName,
+  carryOnElsewhere,
   carryOnWith,
+  endsTriesLine,
   nextHereLine,
+  onOtherProvider,
   RUNS_ON_WORDS as W,
   providerName,
   untilWords,
@@ -26,66 +32,18 @@ import {
 } from "./runs-on-words.ts";
 import { EFFORT_LABEL, levelWord } from "./words.ts";
 
-/** The longest a timer can wait: past it, it fires at once. */
-export const MAX_WAIT_MS = 2 ** 31 - 1;
-
-/** The earliest of `resets` still after `now`; null with none, a limit given no time "for now". */
-export function nextReset(
-  resets: readonly (number | null | undefined)[],
-  now: number,
-): number | null {
-  const ahead = resets.filter((at): at is number => typeof at === "number" && at > now);
-  return ahead.length === 0 ? null : Math.min(...ahead);
-}
-
-/** A clock as `wakeAt` reads it: the time, and a wait that can be stopped. */
-export type WakeClock = { now(): number; after(ms: number, fn: () => void): () => void };
-
-const timers: WakeClock = {
-  now: () => Date.now(),
-  after: (ms, fn) => {
-    const timer = setTimeout(fn, ms);
-    return () => clearTimeout(timer);
-  },
-};
-
-/**
- * Calls `wake` once `at` has come, never before: each wait no longer than a timer can hold, and
- * the time read again whenever one ends, so a far reset or a timer that fires early waits on.
- * Returns the way to stop it.
- */
-export function wakeAt(at: number, wake: () => void, clock: WakeClock = timers): () => void {
-  let stop = () => {};
-  let stopped = false;
-  const arm = () => {
-    if (stopped) return;
-    const wait = at - clock.now();
-    if (wait <= 0) return wake();
-    stop = clock.after(Math.min(wait, MAX_WAIT_MS), arm);
-  };
-  arm();
-  return () => {
-    stopped = true;
-    stop();
-  };
-}
-
-/**
- * Now, as `useNow` ticks it, and again the moment the earliest of `resets` still ahead comes, so a
- * used-up card ends at its reset rather than at the next tick. A changed reset waits for the new
- * one; with none, nothing waits. Nothing is written when it wakes.
- */
-export function useNowUntil(resets: readonly (number | null | undefined)[]): number {
-  const ticked = useNow();
-  const [woke, setWoke] = useState(0);
-  const now = Math.max(ticked, woke);
-  const next = nextReset(resets, now);
-  useEffect(() => (next === null ? undefined : wakeAt(next, () => setWoke(Date.now()))), [next]);
-  return now;
-}
+export {
+  MAX_WAIT_MS,
+  nextReset,
+  useNowUntil,
+  wakeAt,
+  type WakeClock,
+} from "../usage/limit-clock.ts";
 
 /** The not-run card's Try again, as the card holds it: null where it has none. */
 export type Retry = {
+  /** Try again, or Try now after a promised try that didn't happen. */
+  word: string;
   send: () => void;
   busy: boolean;
   error: string | null;
@@ -118,10 +76,13 @@ export type AtReset = {
 export function WaitsForReset({
   atReset,
   now,
+  computer,
   className,
 }: {
   atReset: AtReset;
   now: number;
+  /** The one that has to be awake then. */
+  computer: string;
   className: string;
 }) {
   const { at, waiting } = atReset;
@@ -130,7 +91,9 @@ export function WaitsForReset({
       className={waiting ? `${className} reset-wait` : "visually-hidden"}
       data-testid={waiting ? "waits-for-reset" : undefined}
     >
-      <span role="status">{waiting && W.tryingAt(untilWords(at, Math.min(at, now)))}</span>
+      <span role="status">
+        {waiting && W.tryingAtIfAwake(untilWords(at, Math.min(at, now)), computer)}
+      </span>
       {waiting && (
         <button
           ref={atReset.button}
@@ -148,17 +111,33 @@ export function WaitsForReset({
   );
 }
 
+/** By a Try again that sends more than one message: how many (`Run.sendsAgain`). */
+export function SendsAll({ count, className }: { count: number | undefined; className?: string }) {
+  if (count === undefined) return null;
+  return (
+    <p className={className} data-testid="sends-all">
+      Try again sends {count === 2 ? "both" : `all ${count}`} messages from this run.
+    </p>
+  );
+}
+
 export function UsedUp({
   runId,
   chat,
   botName,
   used,
   binding,
+  model = binding.model,
   accounts,
   connection,
   help,
+  askThere,
   retry,
+  retryAfterMove,
+  retryUpdate,
   atReset = null,
+  notTried = null,
+  sendsAll,
   runNow,
   announce = () => {},
 }: {
@@ -168,12 +147,21 @@ export function UsedUp({
   botName: string;
   used: NonNullable<ReturnType<typeof usedUpOf>>;
   binding: BotBinding;
+  /** The model a message sent now goes on: the chat's own, or its bot's. */
+  model?: string | null;
   accounts: AccountsState;
   connection: ConnectionState;
   /** The card's Get help, while the subscription it names is still the bot's. */
   help?: ReactNode;
+  askThere?: string | undefined;
   retry: Retry | null;
+  retryAfterMove?: MoveRetry | undefined;
+  retryUpdate?: ReactNode;
   atReset?: AtReset | null;
+  /** The try promised for the reset that didn't happen, and why; null for none. */
+  notTried?: string | null;
+  /** How many messages either Try again sends, when more than one. */
+  sendsAll?: number | undefined;
   /** On a routine's run: Run now, where a person's message is sent again. */
   runNow?: RunNowParts | undefined;
   announce?: ((text: string) => void) | undefined;
@@ -182,9 +170,11 @@ export function UsedUp({
   const now = useNow();
   const [moving, setMoving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The subscription pressed whose list doesn't have the bot's model: the sheet asks about that.
+  // The subscription pressed that the sheet asks about first: another program's, or one whose list
+  // doesn't have the bot's model.
   const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const name = providerName(used.account, accounts.accounts);
+  const computer = connection.computer ?? "this computer";
   // Moved off it since: the bot's subscription is another now.
   const movedTo =
     binding.account === used.account.id
@@ -201,23 +191,39 @@ export function UsedUp({
   });
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
   const live = connection.status === "connected" && connection.canManage;
-  // Try again only where it wouldn't just stop again: moved. Past the reset, the not-run card shows.
-  const canRetry = live && retry !== null && movedTo !== undefined;
+  // Try again only where it wouldn't just stop again: moved, or off the free models that are used up.
+  // Past the reset, the not-run card shows.
+  const offFree = used.free === true && onOtherProvider(model);
+  const canRetry = live && retry !== null && (movedTo !== undefined || offFree);
   const other =
     live && movedTo === undefined ? carryOnWith(used.account, accounts.accounts, now) : undefined;
+  const bot = useClawtrateSelector((state) => state.bots.find((each) => each.id === binding.botId));
+  const elsewhere =
+    live && movedTo === undefined && other === undefined && bot
+      ? carryOnElsewhere(bot, used.account, accounts.accounts, now)
+      : undefined;
   // The level it moves with is said beside the press, which sends that one.
   const effort = other === undefined ? null : movedEffort(accounts, other, binding);
   const effortId = useId();
   // The selector caches by state. Use the same current destination as the button on each render.
   const transcripts = useClawtrateSelector((state) => state.transcripts);
   const here = other
-    ? nextHereLine({ transcripts, connection }, chat, providerName(other, accounts.accounts))
+    ? nextHereLine(
+        { transcripts, connection },
+        chat,
+        providerName(other, accounts.accounts),
+        "offer",
+      )
     : null;
   const hereId = useId();
+  const tasksByBot = useClawtrateSelector((state) => state.tasksByBot);
+  // This chat's own is said above, with Cancel.
+  const ends = other ? endsTriesLine(tasksByBot, [binding.botId], chat ?? "") : null;
+  const endsId = useId();
   // One write: the Runs on sheet's move, the bot's model kept.
   const move = async () => {
     if (other === undefined || moving) return;
-    if (leftOut(accounts, other, binding) === "ask") return setAsking(other);
+    if (leftOut(accounts, other, binding) !== undefined) return setAsking(other);
     setMoving(true);
     setError(null);
     const state = bridge.getState();
@@ -260,18 +266,40 @@ export function UsedUp({
         ? forNow(name)
         : until(name, untilWords(used.until, now));
   const runs = movedTo !== undefined && runNow?.button;
-  const refused = error ?? (canRetry ? retry.error : (atReset?.error ?? null));
+  const resetError = canRetry && movedTo !== undefined ? null : (atReset?.error ?? null);
+  const refused = error ?? (canRetry ? retry.error : null) ?? resetError;
   const again = movedTo === undefined && atReset !== null && !atReset.waiting ? atReset : null;
+  const atButton = again && (
+    <button
+      ref={again.button}
+      type="button"
+      className="button reset-try"
+      data-size="sm"
+      {...(!canRetry && outlasts.words === null && { "data-variant": "primary" })}
+      data-testid="try-at-reset"
+      aria-describedby={outlasts.words === null ? undefined : outlastsId}
+      disabled={again.busy}
+      onClick={() => again.set(false)}
+    >
+      {W.tryAtIfAwake(untilWords(again.at, now), computer)}
+    </button>
+  );
   return (
     <div className="card fr-notice" data-testid="used-up" data-run={runId}>
       <p className="fr-name">{line}</p>
+      {askThere && <p className="fr-line">{askThere}</p>}
       {refused && (
         <p className="fr-line" role="alert">
           {refused}
         </p>
       )}
       {movedTo === undefined && atReset && (
-        <WaitsForReset atReset={atReset} now={now} className="fr-line" />
+        <WaitsForReset atReset={atReset} now={now} computer={computer} className="fr-line" />
+      )}
+      {notTried && (
+        <p className="fr-line" data-testid="not-tried-at-reset">
+          {notTried}
+        </p>
       )}
       {outlasts.words && (
         <p id={outlastsId} className="fr-line" data-testid="week-outlasts">
@@ -290,58 +318,69 @@ export function UsedUp({
           {here}
         </p>
       )}
+      {ends && (
+        <p className="fr-line" id={endsId} data-testid="move-ends-tries">
+          {ends}
+        </p>
+      )}
+      {retryUpdate && (movedTo !== undefined || offFree) && (
+        <p className="fr-line">{retryUpdate}</p>
+      )}
+      {((canRetry && !retry.refusing) || again) && (
+        <SendsAll count={sendsAll} className="fr-line" />
+      )}
       {canRetry && retry.atLimit}
       {runNow?.under}
       {((canRetry && !retry.refusing) || runs || other || movedTo === undefined) && (
         <div className="fr-acts">
           {runs}
-          {outlasts.button}
-          {again && (
-            <button
-              ref={again.button}
-              type="button"
-              className="button"
-              data-size="sm"
-              {...(outlasts.words === null && { "data-variant": "primary" })}
-              data-testid="try-at-reset"
-              aria-describedby={outlasts.words === null ? undefined : outlastsId}
-              disabled={again.busy}
-              onClick={() => again.set(false)}
-            >
-              {W.tryAt(untilWords(again.at, now))}
-            </button>
-          )}
-          {canRetry ? (
+          {/* Refused at the bot's weekly limit, the refusal's own buttons are there instead. */}
+          {!(canRetry && retry.refusing) && outlasts.button}
+          {!canRetry && atButton}
+          {canRetry && !retry.refusing ? (
             <button
               ref={retry.button}
               type="button"
               className="button"
               data-size="sm"
-              data-variant="primary"
+              {...(outlasts.words === null && { "data-variant": "primary" })}
               data-testid="used-up-retry"
               disabled={retry.busy || retry.held === true}
               onClick={retry.send}
             >
-              Try again
+              {retry.word}
+            </button>
+          ) : other ? (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              {...(atReset === null && { "data-variant": "primary" })}
+              data-testid="move-to"
+              aria-describedby={
+                [effort && effortId, here && hereId, ends && endsId].filter(Boolean).join(" ") ||
+                undefined
+              }
+              disabled={moving}
+              onClick={() => void move()}
+            >
+              {W.moveTo(providerName(other, accounts.accounts))}
             </button>
           ) : (
-            other && (
+            elsewhere && (
               <button
                 type="button"
                 className="button"
                 data-size="sm"
                 {...(atReset === null && { "data-variant": "primary" })}
-                data-testid="move-to"
-                aria-describedby={
-                  [effort && effortId, here && hereId].filter(Boolean).join(" ") || undefined
-                }
-                disabled={moving}
-                onClick={() => void move()}
+                data-testid="use-instead"
+                onClick={() => setAsking(elsewhere)}
               >
-                {W.moveTo(providerName(other, accounts.accounts))}
+                {W.goOnWith(agentName(elsewhere))}
               </button>
             )
           )}
+          {canRetry && atButton}
           {movedTo === undefined && (
             <button
               type="button"
@@ -369,6 +408,7 @@ export function UsedUp({
           onClose={() => setAsking(null)}
           chat={chat}
           to={asking}
+          retryAfterMove={retryAfterMove}
         />
       )}
     </div>

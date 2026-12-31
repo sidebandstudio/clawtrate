@@ -5,7 +5,13 @@
 // opens the same sheet for the machine it works on. A bot back from a machine with none chosen here
 // says so in its chats, with Choose…. The iPhone is never one of these machines: Works on lists
 // only what the engine says works for it.
-import { gatewayStamp, withModelsOf, type Bot, type ClawtrateState } from "@clawtrate/core";
+import {
+  gatewayStamp,
+  modelsThere,
+  withModelsOf,
+  type Bot,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import {
   Button as UIButton,
   HStack,
@@ -32,9 +38,10 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import { useState, type ComponentProps } from "react";
-import { AccessibilityInfo, Modal, View } from "react-native";
+import { AccessibilityInfo, Modal } from "react-native";
 import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { computerLabel, machineName } from "../../../../packages/ui/src/format.ts";
+import { startInstead } from "../../../../packages/ui/src/bots/reviewed-start.ts";
 import { moveLine } from "../../../../packages/ui/src/bots/rule-words.ts";
 import { RUNS_ON_WORDS, subscriptionName } from "../../../../packages/ui/src/bots/runs-on-words.ts";
 import {
@@ -42,6 +49,7 @@ import {
   machineNote,
   machineRunsOnLine,
   moveSheet,
+  useWhatStays,
   WORKS_ON_WORDS as W,
 } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { firstModel } from "../../../../packages/ui/src/bots/words.ts";
@@ -49,12 +57,13 @@ import { useYesToChange } from "../decides-itself.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { readsEarlier, runsOnLead } from "../presentation/runs-on.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, useTheme } from "../theme/index.ts";
+import { useTheme } from "../theme/index.ts";
 import { Words } from "./FormWords.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { ComposerLine } from "./ComposerLine.tsx";
+import { Button, SHEET_TURNS } from "./ui.tsx";
 
 /** Works on's value for this engine's own computer: its menu's tags are machine ids. */
 const HOME = "";
@@ -261,6 +270,7 @@ export function MoveSheet({
     accounts: state.accounts,
     connection: state.connection,
     picked,
+    stays: useWhatStays(send, shown, to),
   });
   const { chosen } = sheet;
   const choice = sheet.choices.find((each) => each.account === chosen);
@@ -272,6 +282,12 @@ export function MoveSheet({
   const cantAsk = (agent: string) =>
     askOn && agent !== provider ? moveLine(shown, agent, askOn, shown.name) : null;
   const yesTo = useYesToChange();
+  const only = shown.google?.choice !== undefined;
+  const account = state.accounts.accounts.find((each) => each.id === chosen);
+  const instead =
+    canMove && to === null && sheet.same && account && binding
+      ? startInstead(state.accounts, account, binding, { bot: shown.name, held: only })
+      : null;
   const move = async (withoutAsking?: string) => {
     if (!canMove || choice === undefined) return;
     setBusy(true);
@@ -281,7 +297,6 @@ export function MoveSheet({
     // takes before it has looked at that sign-in; a move between computers is judged on what the
     // engine found signed in there.
     const offered = withModelsOf(state.accounts, choice.account);
-    const only = shown.google?.choice !== undefined;
     const keeps =
       binding !== undefined &&
       choice.agent === binding.provider &&
@@ -295,10 +310,11 @@ export function MoveSheet({
               account: choice.account,
               provider: choice.agent,
               model:
+                instead?.model ??
                 (keeps ? binding.model : null) ??
                 firstModel(offered, choice.agent, false, only) ??
                 "",
-              effort: keeps ? binding.effort : null,
+              effort: instead ? instead.effort : keeps ? binding.effort : null,
               ...yes,
               stamp,
             }
@@ -318,6 +334,16 @@ export function MoveSheet({
     sheet.same && choice && provider && choice.agent !== provider
       ? readsEarlier(agentWord(choice.agent))
       : null;
+  let chats = null;
+  if (canMove && choice && choice.agent !== provider && shown.ownModels) {
+    const noGoogle =
+      to === null
+        ? account?.noGoogle
+        : modelsThere(state.workMachines, to, choice.agent)?.every((each) => each.noGoogle);
+    const blocked =
+      shown.google?.agents?.[choice.agent] ?? (noGoogle ? shown.google?.choice : undefined);
+    if (blocked === undefined) chats = RUNS_ON_WORDS.chatsGoBack(shown.name, shown.ownModels);
+  }
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
@@ -371,12 +397,24 @@ export function MoveSheet({
               }
               footer={
                 reads !== null ||
+                chats !== null ||
+                instead !== null ||
                 sheet.states.length > 0 ||
                 (error !== null && sheet.away === null) ? (
                   <VStack alignment="leading" spacing={6}>
                     {reads !== null ? (
                       <Words color="text-muted" sub testID="move-bot-reads">
                         {redact(reads)}
+                      </Words>
+                    ) : null}
+                    {chats !== null ? (
+                      <Words color="text-muted" sub testID="move-bot-models">
+                        {redact(chats)}
+                      </Words>
+                    ) : null}
+                    {instead !== null ? (
+                      <Words color="text-muted" sub testID="move-bot-model">
+                        {redact(instead.line)}
                       </Words>
                     ) : null}
                     {sheet.states.map((line) => (
@@ -452,27 +490,12 @@ export function MoveSheet({
  */
 export function NeedsSubscriptionLine({ bot, state }: { bot: Bot; state: ClawtrateState }) {
   const { redact } = useRuntime();
-  const { c } = useTheme();
   const { connection } = state;
   const [choosing, setChoosing] = useState(false);
   if (bot.needsSubscription !== true) return null;
   const words = redact(W.needsSubscription(bot.name, machineName(connection)));
   return (
-    <View
-      testID="needs-subscription-line"
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: S["space-3"],
-        paddingHorizontal: S["space-4"],
-        paddingVertical: S["space-2"],
-        // The chat passes under the message box it stands on.
-        backgroundColor: c.bg,
-      }}
-    >
-      <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
-        {words}
-      </Txt>
+    <ComposerLine testID="needs-subscription-line" words={words}>
       {connection.canManage && runsComputer(connection) && (
         <Button
           testID="needs-subscription-choose"
@@ -484,6 +507,6 @@ export function NeedsSubscriptionLine({ bot, state }: { bot: Bot; state: Clawtra
       {choosing && (
         <MoveSheet bot={bot} to={null} state={state} onClose={() => setChoosing(false)} />
       )}
-    </View>
+    </ComposerLine>
   );
 }

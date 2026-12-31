@@ -27,7 +27,7 @@ function setUp() {
   // The first new id is the chat's.
   let record = testRecord(path, { newId: () => (ids++ === 0 ? TASK : `id-${ids}`) });
   const [botId, other] = ["Planner", "Packer"].map((name) => {
-    const { id } = createBot(botsRoot, { name, job: "Plans.", agent: "codex" });
+    const { id } = createBot(botsRoot, { name, job: "Plans.", agent: "codex", at: 0 });
     const db = new DatabaseSync(path);
     db.prepare(
       `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
@@ -209,6 +209,33 @@ describe("#6451: a new note keeps what the person typed", () => {
     expect(e.ask("bot.memory.add", { scope: "bot", text: "Left\n  side." })).toEqual({ value: {} });
     expect(e.file("bot")).toBe("- Oak shelf.\n\n- Left side.\n");
   });
+});
+
+it.each(["bot", "personal"] as const)(
+  "#7441: Remember this keeps a pasted address on two lines in %s, with its source",
+  (scope) => {
+    const e = setUp();
+    const text = "12 North Street\nFlat  4";
+    const from = { kind: "passage" };
+    const add = (text: string) => e.ask("bot.memory.add", { scope, text, from });
+    expect(add(text)).toEqual({ value: {} });
+    e.again();
+    expect(e.notes(scope)).toMatchObject([{ text, source: { by: "person", from } }]);
+    expect(e.source(e.notes(scope)[0]!)).toMatchObject({ value: { text } });
+    expect(add(text)).toEqual({ value: {} });
+    expect(add("First note.\n\nSecond note.")).toHaveProperty("refused");
+    expect(e.file(scope)).toBe(`- ${text}\n`);
+  },
+);
+
+it("#7441: a reference keeps its lines even beside an older one-line address", () => {
+  const e = setUp();
+  const text = "12 North Street\nFlat 4";
+  const from = { kind: "file", name: "address.txt" };
+  e.put("bot", "- 12 North Street Flat 4\n");
+  expect(e.ask("bot.memory.add", { scope: "bot", text, from })).toEqual({ value: {} });
+  expect(e.file("bot")).toBe(`- 12 North Street Flat 4\n\n- ${text}\n`);
+  expect(e.notes("bot")[1]?.source).toEqual({ by: "person", from });
 });
 
 describe("#6451: what can't be one note is refused, and nothing is written", () => {

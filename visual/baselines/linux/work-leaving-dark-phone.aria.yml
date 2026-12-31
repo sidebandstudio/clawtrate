@@ -1,0 +1,13 @@
+- status
+- region "Add a computer":
+  - button "Back to Computers": Computers
+  - heading "Add a computer" [level=3]
+  - text: Run your bots on another computer Your bots stay on this Mac. Make a code here, then use it on the other computer.
+  - button "Make a code"
+  - button "Set up over SSH Or connect one with a setup code. Its bots live there."
+  - status
+- status
+- dialog "Let bots from Studio work on this Mac?":
+  - heading "Let bots from Studio work on this Mac?" [level=2]
+  - paragraph: This Mac is still leaving another computer. Try again once that computer is on and connected.
+  - button "Done"

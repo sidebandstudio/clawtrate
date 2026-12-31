@@ -13,13 +13,16 @@ interface Attempt {
 }
 
 /** Written as the app quits after handing an update off: which attempt, and how long it took. */
-export interface UpdateQuit {
+export interface QuitRecord {
   attempt: string;
   /** From the handoff's request to quit; absent when nothing asked the app to quit for it. */
   ms?: number;
 }
 
-export function readQuit(value: unknown): UpdateQuit | null {
+/** What the next start finds: that record, or that it is there and can't be read. */
+export type UpdateQuit = QuitRecord | { unread: true };
+
+export function readQuit(value: unknown): QuitRecord | null {
   if (!value || typeof value !== "object" || !("attempt" in value)) return null;
   const { attempt } = value;
   const ms = "ms" in value ? value.ms : undefined;
@@ -77,8 +80,10 @@ export function attemptOutcome(
   const quitRecord =
     kind === "target-running" || !marksQuit
       ? {}
-      : quit?.attempt === time
-        ? { quit: "finished" as const, ...(quit.ms !== undefined && { quitMs: quit.ms }) }
-        : { quit: "not-finished" as const };
+      : quit && "unread" in quit
+        ? { quit: "not-read" as const }
+        : quit?.attempt === time
+          ? { quit: "finished" as const, ...(quit.ms !== undefined && { quitMs: quit.ms }) }
+          : { quit: "not-finished" as const };
   return { kind, target, from, track, running, ...quitRecord };
 }

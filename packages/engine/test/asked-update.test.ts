@@ -15,7 +15,7 @@ import {
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { askedUpdates, UPDATE_LOOK_MS } from "../src/asked-update.ts";
-import { SCHEMA_VERSION, startEngine } from "../src/index.ts";
+import { ENGINE_PROTOCOL, SCHEMA_VERSION, startEngine } from "../src/index.ts";
 import { retireSwitch, writeSwitch } from "../src/record-switch.ts";
 import { SETTING_CHANGE_NOTHING_TO_UNDO } from "../src/setting-changes.ts";
 import { CHANGED, DECLINED, NOT_ANSWERED, STOPPED } from "../src/tools/asking.ts";
@@ -30,7 +30,7 @@ import {
 import { processStartedAt, UPDATE_LOCK } from "../src/update.ts";
 import { updateCallers, type StartUpdate } from "../src/update-calls.ts";
 import { recordPath, testRecord } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const ALLOW: RequestAnswer = { optionId: "allow_once" };
 const DECLINE: RequestAnswer = { optionId: "decline" };
@@ -479,6 +479,27 @@ async function start(
   return { engine, peer: await owner(engine.port) };
 }
 
+it("#4280: the welcome says of the desktop app's own engine alone that it runs with the app", async () => {
+  const computer = { host: "mini-2", os: "macOS 26", arch: "arm64" };
+  const told = async (given: Partial<Parameters<typeof startEngine>[0]>) => {
+    const engine = await startEngine({
+      home: tempDir("clawtrate-with-app-"),
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+      ...given,
+    });
+    onTestFinished(() => engine.close());
+    const peer = await connect(engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    return (await peer.next()).computer;
+  };
+  expect(await told({ computer })).toEqual({ ...computer, withApp: true });
+  const update = () => Promise.reject(new Error("Not in this test."));
+  expect(await told({ computer, update })).toEqual(computer);
+  expect(await told({})).toBeUndefined();
+});
+
 let ids = 0;
 async function until(peer: Peer, found: (frame: Frame) => boolean): Promise<Frame> {
   for (;;) {
@@ -650,6 +671,16 @@ describe("#3873: a bot's update across the engine's restart", () => {
     expect(texts.filter((text) => String(text).startsWith("Clawtrate on"))).toHaveLength(1);
   });
 
+  it("#8540: an older computer names where to open Clawtrate without a command", async () => {
+    const s = engineRecord();
+    s.asked();
+    s.stand.offers.push('{"refused":"not-available"}\n');
+    expect(await s.update("idle")).toEqual({
+      refused:
+        "Clawtrate couldn't look for an update. Clawtrate on mini-2 is too old to update from here. Open it there: it offers the update.",
+    });
+  });
+
   it("#3873: why there is no update is said in the app's own words, by the reason", async () => {
     const s = engineRecord();
     s.asked();
@@ -680,7 +711,7 @@ describe("#3873: a bot's update across the engine's restart", () => {
       ["root", "Clawtrate runs as an administrator account on mini-2, so it can't update itself."],
       [
         "not-supported",
-        "mini-2 can't update Clawtrate from the app, so run clawtrate-engine update there.",
+        "Clawtrate on mini-2 can't start its updater. Update it the way it was installed.",
       ],
       [
         "not-packaged",
@@ -697,10 +728,9 @@ describe("#3873: a bot's update across the engine's restart", () => {
     expect(s.said()).toEqual([]);
   });
 
-  it("#5474: names the program with its folder where the engine knows it, in the answer and in the chat", async () => {
+  it("#5474: neither the answer nor the chat gives a command when the updater cannot start", async () => {
     const s = engineRecord();
-    const says =
-      "mini-2 can't update Clawtrate from the app, so run ~/.local/bin/clawtrate-engine update there.";
+    const says = "Clawtrate on mini-2 can't start its updater. Update it the way it was installed.";
     const engine = s.engineAt("1.0.0", false, "~/.local/bin/clawtrate-engine");
     expect(engine.why({ result: "failed", reason: "not-supported" })).toBe(says);
     const run = s.asked();

@@ -45,9 +45,8 @@ function settlingLabel(via: string): string {
 }
 
 /**
- * The records the gateway sent that settled a request and what this app
- * sent, each labelled; where the engine holds none for a settled request, a
- * line says so.
+ * The gateway lists what it sent and what this app sent separately. The engine puts the
+ * answer on the request itself, without a list of messages for this device.
  */
 export function settlingRaw(
   settled: boolean,
@@ -68,11 +67,10 @@ export function settlingRaw(
       notes.push(`What this app sent (${each.method}) was too long to keep.`);
     else events.push([`What this app sent (${each.method})`, each.params]);
   }
-  if (settled && settledBy.length === 0) {
-    notes.push(
-      `This app did not receive ${on === undefined ? "the gateway" : on}'s record of how it was settled.`,
-    );
+  if (settled && on === undefined) {
+    if (settledBy.length === 0)
+      notes.push("This app did not receive the gateway's record of how it was settled.");
+    if (sent.length === 0) notes.push("This app sent nothing to settle it.");
   }
-  if (settled && sent.length === 0) notes.push("This app sent nothing to settle it.");
   return { events, notes };
 }

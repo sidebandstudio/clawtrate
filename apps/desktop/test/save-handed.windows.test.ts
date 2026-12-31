@@ -2,12 +2,12 @@
 // file that is there, one another program has open, and names Windows takes to be one. The other
 // program is Windows PowerShell. Every name and text is invented.
 import { spawn } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { writeExactly, writeNew, writePieces } from "../src/main/save.ts";
+import { markDownloaded, writeExactly, writeNew, writePieces } from "../src/main/save.ts";
 
 /** The disk's own calls, as the main process gives them. */
 const disk = { readFile, writeFile, rename, rm, stat, open, link };
@@ -150,5 +150,39 @@ describe.runIf(process.platform === "win32")("saving a file a bot sent back on W
     expect(readdirSync(folder).sort()).toEqual(["PLAN.txt", name].sort());
     expect(readFileSync(join(folder, "PLAN.txt"), "utf8")).toBe("an older plan");
     expect(readFileSync(join(folder, name), "utf8")).toBe(TEXT);
+  }, 60_000);
+
+  it("a saved file carries Windows' mark of a download, under its own name", async () => {
+    const folder = tempDir("save-marked-");
+    const older = join(folder, "older.txt");
+    writeFileSync(older, "an older plan");
+    const data = Buffer.from(TEXT);
+    await writePieces(disk, older, TEXT.length, pieces(), markDownloaded);
+    await writeExactly(disk, join(folder, "exact.txt"), data, markDownloaded);
+    await writeNew(disk, folder, "new.txt", TEXT.length, pieces(), markDownloaded);
+    expect(readdirSync(folder).sort()).toEqual(["exact.txt", "new.txt", "older.txt"]);
+    for (const name of readdirSync(folder)) {
+      expect(readFileSync(join(folder, name), "utf8")).toBe(TEXT);
+      expect(readFileSync(join(folder, `${name}:Zone.Identifier`), "utf8")).toMatch(
+        /^\[ZoneTransfer\]\r\nZoneId=3\r\n$/u,
+      );
+    }
+  }, 60_000);
+
+  it("a save cut off leaves the older file as it was, unmarked, and nothing beside it", async () => {
+    const folder = tempDir("save-marked-");
+    const target = join(folder, "plan.txt");
+    writeFileSync(target, "an older plan");
+    async function* cutOff() {
+      yield Buffer.from(TEXT.slice(0, 9));
+      throw new Error("The disk went away.");
+    }
+    expect(await writePieces(disk, target, TEXT.length, cutOff(), markDownloaded)).toMatchObject({
+      status: "failed",
+      target: "unchanged",
+    });
+    expect(readdirSync(folder)).toEqual(["plan.txt"]);
+    expect(readFileSync(target, "utf8")).toBe("an older plan");
+    expect(existsSync(`${target}:Zone.Identifier`)).toBe(false);
   }, 60_000);
 });

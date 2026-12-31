@@ -3,7 +3,7 @@
 // field, and what a message with a chip sends. Core reads the rows (`composer-menus.ts`); the
 // desktop's composer and the iPhone's both draw them by these rules.
 
-import type { MenuRow } from "@clawtrate/core";
+import { trimTyped, type MenuRow } from "@clawtrate/core";
 
 /** The tag each kind of "/" or "@" row carries (F-071, F-070): whose a skill is, in words. */
 export const TAG: Record<MenuRow["kind"], string> = {
@@ -43,8 +43,12 @@ export const shown = (row: MenuRow) =>
     ? row.name
     : row.insert;
 
+// Not a comment: code pasted with one first is words.
+const commandStart = /^\s*\/[^\s/*]/;
+
 /** The words as a message sends them: each chosen chip's text in front, then what was typed. */
 export function sentText(chips: readonly MenuRow[], words: string): string {
+  if (chips.length === 0) return commandStart.test(words) ? words.trim() : trimTyped(words);
   return [...chips.map((chip) => chip.insert), words.trim()].filter(Boolean).join(" ");
 }
 
@@ -60,8 +64,8 @@ export function leadingCommand(
 ): { line: string; rest: string; kind: MenuRow["kind"] | "unknown" } | null {
   if (chips.length > 0)
     return { line: chips.map((chip) => chip.insert).join(" "), rest: words, kind: chips[0]!.kind };
+  if (!commandStart.test(words)) return null;
   const typed = words.trimStart();
-  if (!/^\/\S/.test(typed)) return null;
   const end = typed.indexOf("\n");
   const line = (end < 0 ? typed : typed.slice(0, end)).trimEnd();
   const [first = "", second] = line.split(/\s+/);
@@ -125,16 +129,19 @@ export function menuAt(
   return { trigger, query: found[3]!, start };
 }
 
+/** Words as they are searched: case aside, and an accent one with its letter, as a Mac may not save it. */
+export const folded = (words: string) => words.normalize("NFC").toLowerCase();
+
 /**
  * Whether a row matches what was typed after the trigger: by what it shows or inserts. A thread
  * only by its title: its link holds a session key no one sees. A file only by its name.
  */
 export function matches(row: MenuRow, query: string): boolean {
-  const typed = query.toLowerCase();
+  const typed = folded(query);
   return (
     !typed ||
-    row.name.toLowerCase().includes(typed) ||
-    (row.kind !== "thread" && row.kind !== "file" && row.insert.toLowerCase().includes(typed))
+    folded(row.name).includes(typed) ||
+    (row.kind !== "thread" && row.kind !== "file" && folded(row.insert).includes(typed))
   );
 }
 
@@ -173,4 +180,13 @@ export const MENU_WORDS = {
   added: (row: MenuRow) => `${shown(row)} added`,
   removed: (row: MenuRow) => `${row.name} removed`,
   remove: (row: MenuRow) => `Remove ${shown(row)}`,
+} as const;
+
+/** On the desktop a chat that a message links is called a chat (#7262); the iPhone says "task". */
+export const CHAT_COMMAND_REFUSED =
+  "This command doesn't take chats. Remove the command or the chats to send it.";
+export const DESKTOP_TAG: typeof TAG = { ...TAG, thread: "Chat" };
+export const DESKTOP_AT_WORDS = {
+  loading: "Loading bots, routines and chats…",
+  label: "Mention a bot, routine or chat",
 } as const;

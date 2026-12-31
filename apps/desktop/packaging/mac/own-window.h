@@ -50,13 +50,20 @@ static pid_t frontApp(void) {
 }
 
 // The app with the keyboard. A panel such as Spotlight can hold it while another app stays in front.
-static Owner focusOwner(void) {
+// 0 if macOS doesn't say: some browsers never answer.
+static pid_t focusedApp(void) {
     AXError error;
     pid_t pid;
     id app = valueOf(CFBridgingRelease(AXUIElementCreateSystemWide()), kAXFocusedApplicationAttribute, &error);
-    if (!error && app && CFGetTypeID((__bridge CFTypeRef)app) == AXUIElementGetTypeID() &&
-        !AXUIElementGetPid((__bridge AXUIElementRef)app, &pid)) return ownerOf(pid);
-    // Some browsers never answer that. The app in front can still say one of its windows has the keyboard.
+    return !error && app && CFGetTypeID((__bridge CFTypeRef)app) == AXUIElementGetTypeID() &&
+        !AXUIElementGetPid((__bridge AXUIElementRef)app, &pid) ? pid : 0;
+}
+
+static Owner focusOwner(void) {
+    AXError error;
+    pid_t pid = focusedApp();
+    if (pid) return ownerOf(pid);
+    // The app in front can still say one of its windows has the keyboard.
     pid = frontApp();
     Owner front = ownerOf(pid);
     if (front != OwnerOther) return front;
@@ -78,6 +85,9 @@ static BOOL number(NSDictionary *window, CFStringRef key, double *value) {
     return YES;
 }
 
+// Whether the app this helper is packaged in started it.
+static BOOL fromApp = NO;
+
 // Front to back. Empty unless every window can be placed.
 static NSMutableData *screenWindows(void) {
     NSArray *list = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID));
@@ -93,7 +103,7 @@ static NSMutableData *screenWindows(void) {
         if (number(item, kCGWindowOwnerPID, &pid))
             owner = owners[@(pid)] ?: (owners[@(pid)] = @(ownerOf(pid)));
         ScreenWindow window = {identifier, owner.intValue, layer,
-            place.origin.x, place.origin.y, place.size.width, place.size.height};
+            place.origin.x, place.origin.y, place.size.width, place.size.height, owner.intValue ? (int)pid : 0};
         [windows appendBytes:&window length:sizeof(window)];
     }
     return windows;
@@ -121,24 +131,31 @@ static BOOL addMenuBarItems(NSMutableData *windows) {
             if (error || !AXValueGetValue((__bridge AXValueRef)extent, kAXValueCGSizeType, &size)) return NO;
             // An item takes a press over the full height of the bar.
             ScreenWindow window = {0, OwnerClawtrate, MENU_BAR_ITEM_LAYER,
-                origin.x, 0, size.width, 2 * origin.y + size.height};
+                origin.x, 0, size.width, 2 * origin.y + size.height, pid.intValue};
             [windows replaceBytesInRange:NSMakeRange(0, 0) withBytes:&window length:sizeof(window)];
         }
     }
     return YES;
 }
 
-static const char *pressAt(double x, double y) {
+// The window macOS would give a press here, which can lie under others that let it through. 0 if none.
+static uint32_t hitAt(double x, double y) {
     // Without an application object AppKit finds no window at any point.
     [NSApplication sharedApplication].activationPolicy = NSApplicationActivationPolicyProhibited;
     // AppKit measures up from the bottom of the main display. The driver measures down from its top.
     NSPoint point = NSMakePoint(x, CGDisplayBounds(CGMainDisplayID()).size.height - y);
     NSInteger target = [NSWindow windowNumberAtPoint:point belowWindowWithWindowNumber:0];
+    return target > 0 && target <= UINT32_MAX ? (uint32_t)target : 0;
+}
+
+// `hit`: the window this is about.
+static const char *pressAt(double x, double y, uint32_t *hit) {
+    uint32_t target = *hit = hitAt(x, y);
     NSMutableData *windows = screenWindows();
-    if (target <= 0 || target > UINT32_MAX || !windows.length) return "unknown";
+    if (!target || !windows.length) return "unknown";
     BOOL menuBar = inMenuBar(windows.bytes, windows.length / sizeof(ScreenWindow), x, y);
     if (menuBar && !addMenuBarItems(windows)) return "unknown";
-    return mayPress(windows.bytes, windows.length / sizeof(ScreenWindow), x, y, (uint32_t)target,
+    return mayPress(windows.bytes, windows.length / sizeof(ScreenWindow), x, y, target,
         menuBar ? menuBarOwner() : OwnerOther) ? "clear" : "clawtrate";
 }
 
@@ -149,9 +166,9 @@ static const char *keyFocus(void) {
     return mayType(windows.bytes, windows.length / sizeof(ScreenWindow), focus) ? "clear" : "clawtrate";
 }
 
-// Whether the app in front is the driver packaged beside this helper.
-static BOOL driverInFront(void) {
-    NSString *app = ownApp(), *program = programOf(frontApp());
+// Whether this is the driver packaged beside this helper.
+static BOOL packagedDriver(pid_t pid) {
+    NSString *app = ownApp(), *program = programOf(pid);
     return app && [program hasPrefix:app] && [program.lastPathComponent isEqualToString:@"cua-driver"];
 }
 
@@ -173,24 +190,38 @@ static void inputUse(void) {
     printf("%u %.3f ", moved, CGEventSourceSecondsSinceLastEventType(all, kCGAnyInputEventType));
 }
 
+#import "front-window.h"
+#import "person-dialog.h"
+
 // `k` asks about a key. `p` and a point in screen points ask about a press. `f` asks whether the
 // driver is in front. `u` asks how much the keyboard and mouse were used, and how many screen
-// sharing sessions are open. NO for anything else.
+// sharing sessions are open. `w`, how many points and each of them is the last question before an
+// input: which windows are in front, which one macOS would give a press at each point, 0 unless `p`
+// says clear of it, and then the same as `u`, in one answer. Only Clawtrate itself may ask that. NO for
+// anything else.
 static BOOL answerInput(int command) {
     double x, y;
+    uint32_t hit;
     if (command == 'k') puts(keyFocus());
-    else if (command == 'p') puts(scanf("%lf %lf%*c", &x, &y) == 2 ? pressAt(x, y) : "unknown");
-    else if (command == 'f') puts(driverInFront() ? "driver" : "other");
+    else if (command == 'p') puts(scanf("%lf %lf%*c", &x, &y) == 2 ? pressAt(x, y, &hit) : "unknown");
+    else if (command == 'f') puts(packagedDriver(frontApp()) ? "driver" : "other");
+    else if (command == 'w') { if (!fromApp || !answerLast()) return NO; }
     else if (command == 'u') { inputUse(); sharingSessions(); }
     else return NO;
     fflush(stdout);
     return YES;
 }
 
+// The app's own way in. `i` asks before a bot's input whether a dialog waits for the person.
 static int answerInputs(void) {
     int command;
     while ((command = getchar()) != EOF) {
-        @autoreleasepool { if (!answerInput(command)) return 1; }
+        @autoreleasepool {
+            if (command == 'i') {
+                puts(personAnswer());
+                fflush(stdout);
+            } else if (!answerInput(command)) return 1;
+        }
     }
     return 0;
 }

@@ -11,6 +11,7 @@
 import type { MessageReaction, ReplyReference, Transcript } from "@clawtrate/core";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import {
+  BRANCH_TASK,
   messageOf,
   REACTIONS,
   replyQuoteWords,
@@ -19,6 +20,7 @@ import { quotedAs, quotedInside, type Sent } from "../../../../packages/ui/src/w
 import type { ChatMenuRow } from "./chat-menu.ts";
 
 export const MESSAGE_ACTION_WORDS = {
+  branch: BRANCH_TASK,
   reply: "Reply",
   react: "React",
   copy: "Copy",
@@ -40,7 +42,7 @@ export const MESSAGE_ACTION_WORDS = {
 } as const;
 
 /** One choice in a message's menu. */
-export type MessageAction = "reply" | "react" | "copy" | "select" | "routine";
+export type MessageAction = "branch" | "reply" | "react" | "copy" | "select" | "routine";
 
 /**
  * A message's menu, in its order: Reply and React only where the connection writes, Reply only
@@ -56,16 +58,19 @@ export function messageActions(can: {
   words?: boolean;
   /** Your plain message, where you may make a routine from it (`routineWords`). */
   routine?: boolean;
+  branch?: boolean;
 }): MessageAction[] {
   const actions: MessageAction[] = [];
   if (can.writes && can.replies !== false) actions.push("reply");
   if (can.writes && can.reacts) actions.push("react");
   if (can.words !== false) actions.push("copy", "select");
+  if (can.writes && can.words !== false && can.branch) actions.push("branch");
   if (can.routine) actions.push("routine");
   return actions;
 }
 
 const MESSAGE_SYMBOLS: Record<MessageAction, string> = {
+  branch: "arrow.triangle.branch",
   reply: "arrowshape.turn.up.left",
   react: "face.smiling",
   copy: "doc.on.doc",
@@ -256,10 +261,14 @@ export function withQuote(draft: string, words: string): string {
   return `${before === "" ? "" : `${before}\n\n`}${asQuote(words)}\n\n`;
 }
 
-/** The part of a message's text that is selected; all of it when nothing is. */
-export function selectedText(text: string, selection: { start: number; end: number } | null) {
-  if (!selection) return text;
+/** The part of a message's text that is selected, as `take` gives it; all of it when nothing is. */
+export function selectedText(
+  text: string,
+  selection: { start: number; end: number } | null,
+  take = (whole: string, start: number, end: number) => whole.slice(start, end),
+) {
+  if (!selection) return take(text, 0, text.length);
   const start = Math.max(0, Math.min(selection.start, selection.end));
   const end = Math.min(text.length, Math.max(selection.start, selection.end));
-  return end > start ? text.slice(start, end) : text;
+  return end > start ? take(text, start, end) : take(text, 0, text.length);
 }

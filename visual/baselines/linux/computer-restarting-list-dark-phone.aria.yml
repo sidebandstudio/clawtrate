@@ -1,0 +1,40 @@
+- status: Updating Clawtrate on mini…
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Updating mini…"
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - status: Restarting Clawtrate on mini…
+        - listitem:
+          - button "Otto's chats, mini, restarting…"
+          - button "Otto, home server operations, mini, restarting…" [disabled]: Otto home server operations mini · Restarting…
+        - listitem:
+          - button "Juniper's chats, mini, restarting…" [expanded]
+          - button "Juniper, research, mini, restarting…" [disabled]: Juniper research mini · Restarting…
+          - list "Juniper's tasks, mini":
+            - listitem:
+              - button "Main, mini, restarting…" [disabled]: Main
+        - listitem:
+          - button "Marlow's chats, mini, restarting…"
+          - button "Marlow, editing, mini, restarting…" [disabled]: Marlow editing mini · Restarting…
+        - listitem:
+          - button "Pip's chats, mini, restarting…"
+          - button "Pip, planning, mini, restarting…" [disabled]: Pip planning mini · Restarting…
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats, mini, restarting…"
+          - button "Quartermaster of the Family Calendar and Errands, household logistics, mini, restarting…" [disabled]: Quartermaster of the Family Calendar and Errands mini · Restarting…
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "mini, restarting."
+  - button "Settings"
+- status

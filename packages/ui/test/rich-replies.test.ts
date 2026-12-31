@@ -202,8 +202,11 @@ describe("Visuals in a reply", () => {
       "<mark><strong>report</strong></mark>",
     );
     const marked = draw('Read <mark title="private" onclick="run()">this</mark>.');
-    expect(marked).toContain("Read this.");
-    expect(marked).not.toMatch(/<mark|onclick|private/);
+    // Its attributes are words too (#6971), and it is no element.
+    expect(marked).toContain(
+      '&lt;mark title=&quot;private&quot; onclick=&quot;run()&quot;&gt;</span>this<span data-reply-tag="">&lt;/mark&gt;',
+    );
+    expect(marked).not.toContain("<mark");
     expect(draw("<section>Trail data</section>")).toContain(
       "&lt;section&gt;Trail data&lt;/section&gt;",
     );

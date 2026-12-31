@@ -27,7 +27,7 @@ function engine(kind: "codex" | "claude", reply: ScriptStep[] = done) {
   db.close();
   const turns = [reply, done, done, done];
   const agents = { codex: new ScriptedAgent({ turns }), claude: new ScriptedAgent({ turns }) };
-  const clock = { now: () => T0, after: () => () => {} };
+  const clock = { now: () => T0, after: () => () => {}, timeZone: "UTC" };
   const runner = createTurnRunner({
     record,
     agents: new Map(Object.entries(agents)),
@@ -177,6 +177,36 @@ describe.each(["codex", "claude"] as const)("a routine's run on %s", (kind) => {
     expect(briefRun!.split(said("brief"))).toHaveLength(2);
     expect(routineRunNote("check-in")).toContain(said("check-in"));
     expect(person).not.toContain("Nobody may be there");
+  });
+
+  it("#8840: a run that starts long after it was due is told when that was", async () => {
+    const e = engine(kind);
+    /** A reminder asked for on Sunday, whose time `before` now comes while the computer sleeps. */
+    const reminder = async (before: number) => {
+      const slot = T0 - before;
+      const payload = {
+        ...{ botId: "ada", name: "Pills", text: "Tell me to take my pills now." },
+        schedule: { kind: "once", at: slot },
+      };
+      const { events } = e.record.commit({
+        ...{ id: `reminder-${before}`, kind: "checkin.create", payload },
+        at: T0 - 24 * HOUR,
+      });
+      const { id } = events[0]!.payload.checkIn as CheckIn;
+      e.command("checkin.fire", { checkInId: id, slot });
+      await e.drain();
+      return id;
+    };
+    const id = await reminder(3 * HOUR);
+    await reminder(14 * HOUR);
+    await reminder(60_000);
+    // Started by hand, it is due as it starts.
+    await e.run(id);
+    const [morning, evening, onTime, byHand] = e.agent.started.map((turn) => turn.context ?? "");
+    expect(morning).toContain("\nThis run was due today at 6:00 AM and starts only now. ");
+    expect(evening).toContain("\nThis run was due yesterday at 7:00 PM and starts only now. ");
+    expect(onTime).toContain("a routine's run.");
+    for (const context of [onTime, byHand]) expect(context).not.toContain("was due");
   });
 
   it("#3733: a reply that comes as one paragraph is kept whole, in the chat and the run's preview", async () => {

@@ -27,6 +27,10 @@ import {
   sendableDecisions,
   whoAllows,
 } from "../../../../packages/ui/src/cards/model.ts";
+import {
+  macBlockedWords,
+  macBlockOf,
+} from "../../../../packages/ui/src/cards/mac-blocked-words.ts";
 import { macControlWords } from "../../../../packages/ui/src/cards/mac-control-words.ts";
 import {
   draftWords,
@@ -40,7 +44,12 @@ import {
   engineMachine,
   machineName,
 } from "../../../../packages/ui/src/format.ts";
-import { aboutItsMac, macAsk } from "../../../../packages/ui/src/needs-you/words.ts";
+import {
+  aboutItsMac,
+  macAllowedLine,
+  macAsk,
+  macScope,
+} from "../../../../packages/ui/src/needs-you/words.ts";
 import { refusalWords, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH } from "../theme/index.ts";
@@ -119,7 +128,26 @@ export function ApprovalCard({
   const prompt = aboutItsMac(card) ? macAsk(asked, allowedOn(connection)) : asked;
   // What a bot asks to change is one of its settings: only who may change that may allow it.
   const control = card.action?.macControl !== undefined;
-  const headline = card.action && !control ? approvalHeadline(card.action, prompt) : null;
+  // The engine's own words about a bot's Mac say what is asked: they are the title, not "Get more access".
+  const itsMac = card.action?.computer !== undefined || card.action?.macBlocked !== undefined;
+  const on = allowedOn(connection);
+  const machine = on === undefined ? machineName(connection) : macAsk("this Mac", on);
+  const block = macBlockOf(card.action);
+  const blocked = block && macBlockedWords(block, bot.name, machine, false);
+  const installs = card.action?.computer === "consent" && card.action.installClawtrate === true;
+  const again = installs ? card.action?.reinstallFor : undefined;
+  const setup = card.action?.computer !== undefined && card.action.computer !== "consent";
+  const macLine = blocked
+    ? blocked.line
+    : again !== undefined
+      ? `${again} can already ${macScope(card.action?.macLevel, on)}. Allow installs Clawtrate on it again.`
+      : installs
+        ? `Allow installs Clawtrate on ${machine}.`
+        : setup
+          ? `Use Screen Sharing if you’re away from ${machine}.`
+          : undefined;
+  const headline =
+    card.action && !control && !itsMac ? approvalHeadline(card.action, prompt) : null;
   const mac = control ? engineMachine(connection) : undefined;
   const asks = control
     ? macControlWords(bot.name, mac)
@@ -129,8 +157,8 @@ export function ApprovalCard({
   // A draft waits with its own words; once answered it reads as any approval, with the draft inside.
   const draft =
     card.draft && card.status === "pending" ? draftWords(card.draft.from, bot.name) : undefined;
-  const title = redact(draft?.title ?? asks?.title ?? headline?.words ?? prompt);
-  const reason = draft?.line ?? asks?.line ?? card.action?.reason;
+  const title = redact(draft?.title ?? asks?.title ?? blocked?.title ?? headline?.words ?? prompt);
+  const reason = draft?.line ?? asks?.line ?? macLine ?? card.action?.reason;
   // A credential is hidden before a long address is cut, so the cut leaves no part of one.
   const web = headline && webAsk(card.action, redact(prompt));
   // A command still to be allowed: what would not show is written as its code, here and in Details.
@@ -169,6 +197,8 @@ export function ApprovalCard({
       </View>
     );
   }
+  // Installing Clawtrate again for a bot that has its Mac gives the bot nothing new.
+  const consent = card.action?.computer === "consent" && again === undefined;
   if (card.status !== "pending") {
     // An email from someone else's account: how it ended, and that its person was asked.
     if (card.mailState)
@@ -182,23 +212,38 @@ export function ApprovalCard({
           </Txt>
         </RequestFrame>
       );
-    const { tag, sentence } = resolvedView(card, [bot], bot, undefined, mac);
-    const outcome = asks ? redact(sentence) : title;
+    const view = resolvedView(card, [bot], bot, undefined, mac);
+    // A yes is followed by the engine's own look at the Mac, which can still fail.
+    const checking = card.action?.macAccess === "checking";
+    const tag =
+      !itsMac || card.status !== "allowed"
+        ? view.tag
+        : checking
+          ? "Answered"
+          : blocked
+            ? "Checked again"
+            : "Allowed";
+    const outcome = blocked
+      ? redact(blocked.settled)
+      : consent && card.status === "allowed" && !checking
+        ? redact(macAllowedLine(card, bot.name, machine))
+        : asks
+          ? redact(view.sentence)
+          : title;
+    const what = webText ?? call;
     return (
       <RequestFrame
         testID="approval-folded"
         folded
         // A draft inside is read line by line, as on the waiting card, not in one breath.
-        {...(card.draft
-          ? {}
-          : { label: [`${tag}. ${outcome}`, webText ?? call].filter(Boolean).join(". ") })}
+        {...(card.draft ? {} : { label: [`${tag}. ${outcome}`, what].filter(Boolean).join(". ") })}
       >
         <Txt size={S["text-sm"]} weight="medium">
           {tag}
         </Txt>
         <Txt color="text-muted">{outcome}</Txt>
         <FileNames files={card.plugin?.files} />
-        {call && mono("approval-call", webText ?? call)}
+        {what && mono("approval-call", what)}
         {card.draft && <MailLetter mail={card.draft} />}
       </RequestFrame>
     );
@@ -239,6 +284,7 @@ export function ApprovalCard({
         type: "resolveApproval",
         key: taskKey,
         approvalId: card.id,
+        ...(installs && decision !== "deny" && { installClawtrate: true as const }),
         decision,
         expiresInDays: null,
         shownDigest: null,
@@ -257,6 +303,27 @@ export function ApprovalCard({
   };
   // A draft is saved once or not at all, as on the desktop.
   const always = !draft && mayAllow && decisions.has("allow-always");
+  // The engine's `allow-once` on its Mac's card lasts for the task, unless it offers no lasting yes.
+  const run = consent && decisions.has("allow-run");
+  const forTask = card.allowedDecisions.includes("allow-always");
+  const once = draft
+    ? "Save draft"
+    : consent
+      ? forTask
+        ? "Allow for this task"
+        : "Allow for this run"
+      : blocked
+        ? "Check again"
+        : setup
+          ? `Open Settings on ${machine}`
+          : allowLabel({ always });
+  const no = draft
+    ? "Don't save"
+    : blocked
+      ? "Not now"
+      : again !== undefined
+        ? "Stop"
+        : "Don't allow";
   const ends = accountsLine(card, bot.name);
   const answer = (decision: ApprovalDecision, label: string, testID: string, primary = false) => (
     <Button
@@ -341,17 +408,13 @@ export function ApprovalCard({
         </Txt>
       )}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: S["space-2"] }}>
+        {!cant && run && answer("allow-run", "Allow for this run", "approval-run", true)}
         {!cant &&
           decisions.has("allow-once") &&
-          answer(
-            "allow-once",
-            draft ? "Save draft" : allowLabel({ always }),
-            "approval-approve",
-            true,
-          )}
+          answer("allow-once", once, "approval-approve", !run)}
         {always &&
           answer("allow-always", web?.site ? ALWAYS_ANY_SITE : "Always allow", "approval-always")}
-        {mayDecline && answer("deny", draft ? "Don't save" : "Don't allow", "approval-deny")}
+        {mayDecline && answer("deny", no, "approval-deny")}
       </View>
       {error && (
         <Txt accessibilityRole="alert" size={S["text-sm"]} color="danger">

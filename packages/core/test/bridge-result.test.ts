@@ -32,7 +32,7 @@ import type {
   InstructionWrite,
   MemoryDocument,
   MemoryList,
-  MenuRow,
+  MenuAnswer,
   MessageSearch,
   ModelList,
   ModelRefresh,
@@ -220,7 +220,7 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
                                                                               : C extends {
                                                                                     type: "readComposerMenu";
                                                                                   }
-                                                                                ? MenuRow[]
+                                                                                ? MenuAnswer
                                                                                 : C extends {
                                                                                       type: "readUsage";
                                                                                     }
@@ -286,6 +286,7 @@ type TypeBefore =
   | "sendMessage"
   | "setReaction"
   | "setTurnLimit"
+  | "answerCopied"
   | "undoSkillChange"
   | "setShowChannelChats"
   | "setShowGatewayBot"

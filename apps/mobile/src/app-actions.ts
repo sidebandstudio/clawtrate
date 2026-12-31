@@ -3,6 +3,7 @@
 import { APP_NAME_MAX_CHARS, gatewayStamp, type AppSummary } from "@clawtrate/core";
 import { useState } from "react";
 import { AccessibilityInfo, Alert } from "react-native";
+import { deleteBody } from "../../../packages/ui/src/apps/words.ts";
 import { APPS_WORDS as W } from "./presentation/apps.ts";
 import { refusalWords } from "./presentation/composer.ts";
 import { useRuntime } from "./runtime.ts";
@@ -54,8 +55,7 @@ export function useAppActions(onDeleted: () => void): AppActions {
             onPress: (text?: string) => {
               const name = text?.trim().slice(0, APP_NAME_MAX_CHARS);
               if (!name || name === app.name) return;
-              const { id: appId, icon, tint } = app;
-              void send({ type: "renameApp", appId, name, icon, tint, stamp: at }).catch(
+              void send({ type: "renameApp", appId: app.id, name, stamp: at }).catch(
                 say("rename", app),
               );
             },
@@ -70,10 +70,10 @@ export function useAppActions(onDeleted: () => void): AppActions {
     remove: (app) =>
       void (async () => {
         const at = stamp();
-        const { recordCount } = await send({ type: "readApp", appId: app.id, stamp: at });
+        const { recordCount, values } = await send({ type: "readApp", appId: app.id, stamp: at });
         Alert.alert(
           W.deleteTitle(redact(app.name)),
-          W.deleteBody(recordCount),
+          values ? deleteBody("page") : W.deleteBody(recordCount),
           [
             { text: W.cancel, style: "cancel" },
             {
@@ -95,6 +95,7 @@ export function useAppActions(onDeleted: () => void): AppActions {
       })().catch(say("delete", app)),
     answerDesign: (app, use) =>
       void send({
+        ...(use && { proposalOnly: true as const }),
         type: use ? "useAppVersion" : "setAsideAppVersion",
         appId: app.id,
         n: app.proposed!,

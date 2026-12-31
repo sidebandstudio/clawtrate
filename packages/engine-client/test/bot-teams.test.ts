@@ -158,6 +158,74 @@ describe("a person's bot teams in the app", () => {
     expect(teams(me)).toEqual([changed]);
   });
 
+  it("#7082: an Owner, Member and Manager each return to their own writable chat with the same bot team", async () => {
+    const { address } = await engine([], { people: true });
+    const owner = await peer(address, { people: true });
+    const lead = await bot(owner, "Pip");
+    const helper = await bot(owner, "June");
+    const members = [lead, helper].map((botId) => ({ botId, role: "Reads" }));
+    const { teamId } = await owner.apply({
+      type: "createBotTeam",
+      team: settings({ members, example: "Compare two." }),
+      stamp: stamp(owner.client),
+    });
+    const join = async (name: string, role: "member" | "manager") => {
+      const { code } = (await owner.client.call("person.invite", { name, role })) as {
+        code: string;
+      };
+      const who = await peer(address, { pair: { code, name }, people: true });
+      await until(who.client, () => teams(who)?.[0]);
+      return who;
+    };
+    const member = await join("Sam", "member");
+    const manager = await join("Kit", "manager");
+    const open = (who: Peer) =>
+      who.apply({ type: "openBotTeamChat", teamId, stamp: stamp(who.client) });
+    const chats = (who: Peer) =>
+      who.client.state.tasksByBot[lead]?.filter((task) => task.teamChat?.teamId === teamId) ?? [];
+    const listed = (who: Peer, key: string) =>
+      until(who.client, () => chats(who).find((task) => task.key === key));
+
+    const first = await open(owner);
+    expect(await listed(member, first.key)).toMatchObject({ cantWrite: true });
+    const second = await open(member);
+    expect(second.key).not.toBe(first.key);
+    expect(await open(member)).toEqual(second);
+    await listed(manager, second.key);
+    const third = await open(manager);
+    expect(new Set([first.key, second.key, third.key]).size).toBe(3);
+    for (const [who, own] of [
+      [owner, first],
+      [member, second],
+      [manager, third],
+    ] as const) {
+      await listed(who, third.key);
+      expect(chats(who)).toHaveLength(3);
+      expect(teams(who)?.[0]?.chatKey).toBe(own.key);
+      expect(await open(who)).toEqual(own);
+      for (const task of chats(who)) {
+        if (task.key === own.key) expect(task.cantWrite).not.toBe(true);
+        else {
+          expect(task.cantWrite).toBe(true);
+          await expect(
+            who.client.command("message.send", { taskId: task.key, text: "Compare two." }),
+          ).rejects.toThrow(/can write here/);
+        }
+      }
+    }
+  });
+
+  it("#7390: a team put back after another window took its name is in the state with its new name", async () => {
+    const { me, members } = await setUp();
+    const make = () =>
+      me.apply({ type: "createBotTeam", team: settings({ members }), stamp: stamp(me.client) });
+    const { teamId } = await make();
+    await me.apply({ type: "removeBotTeam", teamId, stamp: stamp(me.client) });
+    await make();
+    await me.apply({ type: "restoreBotTeam", teamId, stamp: stamp(me.client) });
+    expect(teams(me)?.find(({ id }) => id === teamId)?.name).toBe("Homes 2");
+  });
+
   it("#4322: Open chat makes the team's chat once, a task of its lead, and goes back to it after", async () => {
     const { me, pip, members } = await setUp();
     const { teamId } = await me.apply({

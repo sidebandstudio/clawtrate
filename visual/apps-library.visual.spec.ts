@@ -158,6 +158,45 @@ for (const size of SIZES)
     test.describe(`${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
       const all = theme === "dark" && (size.name === "1440" || size.phone);
+      if (all)
+        test("#7316: a design chosen elsewhere leaves the unfinished entry focused", async ({
+          page,
+        }) => {
+          await openFixture(page, "apps=some", theme);
+          await open("Workouts")(page, size.phone === true);
+          const weight = surface(page)
+            .frameLocator("iframe")
+            .getByLabel("Weight, kg", { exact: true });
+          await expect(weight).toHaveValue("102.5");
+          await weight.fill("87,5");
+          await expect(weight).toBeFocused();
+          await setState(page, (state) => ({
+            ...state,
+            apps: state.apps!.map((app) =>
+              app.id === "app-workouts" ? { ...app, version: 3 } : app,
+            ),
+          }));
+          const change = view(page).getByRole("button", { name: "Switch design" });
+          await expect(change).toBeVisible();
+          await expect(weight).toBeFocused();
+          await expect(weight).toHaveValue("87,5");
+          await settle(page);
+          await expect(page).toHaveScreenshot(`apps-editing-design-${theme}-${size.name}.png`);
+          await change.click();
+          const question = page.getByRole("alertdialog");
+          await expect(question).toContainText("Switching will discard your unsaved changes.");
+          await question.getByRole("button", { name: "Keep editing" }).click();
+          await expect(weight).toHaveValue("87,5");
+
+          // Clearing the prefilled weight is another edit. The offer must stay.
+          await weight.clear();
+          await expect(weight).toHaveValue("");
+          await change.press("Enter");
+          await expect(question).toBeVisible();
+          await question.getByRole("button", { name: "Switch design" }).press("Enter");
+          await expect(change).toHaveCount(0);
+          await expect(view(page).getByRole("heading", { name: "Workouts" })).toBeFocused();
+        });
       for (const scene of SCENES.filter((each) => each.everywhere || all))
         test(`#6634: apps: ${scene.name}`, async ({ page }) => {
           await openFixture(page, scene.query, theme);
@@ -166,3 +205,32 @@ for (const size of SIZES)
           await expect(page).toHaveScreenshot(`apps-${scene.name}-${theme}-${size.name}.png`);
         });
     });
+
+for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
+  test.describe(`Apps without a bot ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+    test("#7785: a saved app keeps working without its bot or chat", async ({ page }) => {
+      await openFixture(page, "apps=some");
+      await open("Workouts")(page, size.phone === true);
+      await edit(page).click();
+      await setState(page, (state) => ({
+        ...state,
+        apps: state.apps!.map((app) => ({ ...app, botId: "", taskId: null })),
+        bots: [],
+      }));
+      await expect(page.getByText("The bot that made this app was deleted.")).toBeVisible();
+      await expect(edit(page)).toHaveCount(0);
+      await expect(page.locator("#app-chat")).toHaveCount(0);
+      const inside = surface(page).frameLocator("iframe");
+      const log = inside.getByRole("button", { name: "Log set" });
+      await expect(log).toBeEnabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`app-without-bot-dark-${size.name}.png`);
+      await inside.getByLabel("Reps", { exact: true }).fill("8");
+      await log.click();
+      await expect(inside.getByRole("button", { name: "Remove Squat 102.5 kg × 8" })).toBeVisible();
+      await page.getByRole("button", { name: "Back to apps" }).click();
+      await openMenu(page, "Workouts");
+      await expect(page.getByRole("menuitem", { name: "Open its chat" })).toHaveCount(0);
+    });
+  });

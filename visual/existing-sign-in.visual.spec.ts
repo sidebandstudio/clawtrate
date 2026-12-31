@@ -211,6 +211,9 @@ for (const size of [WIDE, PHONE])
       await picture(page, `existing-sign-in-waiting-dark-${size.name}.png`);
       await status.getByRole("button", { name: W.cancel }).click();
       await expect(status.getByRole("status")).toContainText(W.signInUnfinished);
+      await expect(status.getByRole("status")).toContainText(W.signInUnfinishedHint);
+      await expect(status.getByRole("button", { name: W.signIn, exact: true })).toBeVisible();
+      await expect(status.getByRole("button", { name: W.checkAgain })).toBeVisible();
       await picture(page, `existing-sign-in-unfinished-dark-${size.name}.png`);
     });
 
@@ -248,6 +251,17 @@ test.describe("use an existing sign-in, each answer", () => {
       // No field: nothing of a sign-in is ever asked for here.
       await expect(plan(page).getByRole("textbox")).toHaveCount(0);
     });
+
+  test("#8562: another Claude sign-in stays in place with help and Check again", async ({
+    page,
+  }) => {
+    await existing(page, "other");
+    const status = plan(page).getByTestId("claude-plan-status");
+    await expect(status).toContainText("Clawtrate leaves your current sign-in in place.");
+    await expect(status.getByRole("link", { name: W.offerSignInLink })).toBeVisible();
+    await expect(status.getByRole("button", { name: W.checkAgain })).toBeVisible();
+    await expect(status.getByRole("button", { name: W.signIn, exact: true })).toHaveCount(0);
+  });
 
   test("F-644: signed out, Sign in starts Claude Code's own sign-in with the stamp alone, and the page turns to the plan only by the check after it", async ({
     page,

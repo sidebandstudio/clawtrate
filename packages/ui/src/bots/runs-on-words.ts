@@ -20,12 +20,16 @@ import {
   type NamedSubscription,
   type NamePlace,
 } from "@clawtrate/engine/subscription-name";
-import { clockTime, fullDate } from "../format.ts";
+import { clockTime, daysAgo, fullDate } from "../format.ts";
+import { hasReset, percentLeft, tooOld } from "../usage/limit-reading.ts";
 import {
+  canAnswer,
+  cantAskLine,
   ENGINE_AGENT_NAMES,
   NOT_SET_UP,
   ownSignedOut,
   PLAN_SERVICES,
+  planUsedUp,
   PROVIDER_ROW_WORDS as R,
   stateWord,
   uncheckedLine,
@@ -42,9 +46,18 @@ export const RUNS_ON_WORDS = {
     kept
       ? `${bot} moves from your next message.${everyChat ? " In each chat, the conversation so far goes along." : ""} Messages you already sent finish where they started.`
       : `${bot} moves from its next run. A run that's going finishes where it started.`,
+  retryOnMove: "When you change plans, Clawtrate resends your unanswered message once.",
+  retrySeparately: "After you change plans, choose Try again to resend this message.",
+  retryHere: (name: string) =>
+    `Clawtrate resends your unanswered message once on ${name}. The conversation so far goes along.`,
   /** Before a switch, in a chat with something said in it. */
-  nextHere: (name: string) =>
-    `Your next message in this chat uses ${name}. The conversation so far goes along.`,
+  nextHere: (name: string, context?: "offer") =>
+    `${context === "offer" ? "If you move, your" : "Your"} next message in this chat uses ${name}. The conversation so far goes along.`,
+  /** Before a move, with `chats` whose message waits for the reset: it ends each of those tries. */
+  endsTries: (chats: number, other: boolean) =>
+    chats === 1
+      ? `${other ? "Another" : "One"} chat has a message waiting to be tried again. It won't be tried after this change.`
+      : `${chats}${other ? " other" : ""} chats have a message waiting to be tried again. They won't be tried after this change.`,
   changeTitle: (name: string) => `Change to ${name}?`,
   change: "Change",
   /** Above the model a bot starts on, where the agent's own pick waits for a yes. */
@@ -62,6 +75,9 @@ export const RUNS_ON_WORDS = {
   },
   /** Under a program that picks its own model, which that is now. */
   itsModel: (model: string) => `Model: ${model}`,
+  /** Before a move to a subscription that doesn't list the bot's model, where none is asked for. */
+  modelInstead: (subscription: string, model: string, bot: string, instead: string) =>
+    `${subscription} doesn't list ${model}, so ${bot} will use ${instead} there.`,
   /** Under a model to move with that the other subscription doesn't list. */
   modelGone: (agent: string) => `${agent} no longer lists this model. Choose another model.`,
   modelAsk: (agent: string) =>
@@ -106,6 +122,8 @@ export const RUNS_ON_WORDS = {
       `Subscription removed. Clawtrate couldn't confirm whether the folder on ${machine} was removed. You may still be signed in.`,
   },
   startsHere: "New bots start here",
+  /** Under it while it is on: it is turned off only by another one's. */
+  startsElsewhere: "To start them on another subscription, turn this on there.",
   homeChanged: "Its folder has moved or changed.",
   /** "Claude Code · Personal is used up until 4:20 PM." */
   usedUp: (subscription: string, until: string) => `${subscription} is used up until ${until}.`,
@@ -118,12 +136,22 @@ export const RUNS_ON_WORDS = {
   /** On the used-up card: the message goes again at the reset, once pressed for. */
   tryAt: (time: string) => `Try again at ${time}`,
   tryingAt: (time: string) => `Trying again at ${time}`,
+  /** The same with what it takes: a computer asleep then sends nothing. */
+  tryAtIfAwake: (time: string, computer: string) => `Try again at ${time}, if ${computer} is awake`,
+  tryingAtIfAwake: (time: string, computer: string) =>
+    `Trying again at ${time}, if ${computer} is awake`,
   /** Under the first of the two messages that then say the same. */
   triedAt: (time: string) => `Tried again at ${time}`,
-  /** `why`: the computer was away, as a routine's missed run says it, or the bot couldn't run. */
+  /** "Tried at 8:12 AM. Clawtrate wasn't running at 3:00 AM.": it went late, and why. */
+  triedLate: (went: string, time: string, why: string) => `Tried at ${went}. ${why} at ${time}.`,
+  /** `why`: Clawtrate wasn't running then (`notRunningWords`), or the bot couldn't run. */
   notTriedAt: (time: string, why: string) => `Not tried again: ${why} at ${time}.`,
   /** Before the sentence that says why, while that still holds the bot. */
   notTried: (time: string) => `Not tried again at ${time}.`,
+  /** Given up before that time, or by a move whenever it was. */
+  tryCancelled: (time: string, why: string) => `The try at ${time} was cancelled because ${why}.`,
+  /** On the card of a promised try that didn't happen, in Try again's place. */
+  tryNow: "Try now",
   /** On the used-up card: that subscription's own page under Providers. */
   viewInProviders: "View in Providers",
   /** A subscription its own look found signed in, as its row's dot says. */
@@ -134,6 +162,8 @@ export const RUNS_ON_WORDS = {
   reportedReset: (time: string) => `The reported reset time is ${time}.`,
   /** "Move to Codex · Work" */
   moveTo: (subscription: string) => `Move to ${subscription}`,
+  /** Where the bot's own program can't answer and another can: opens the sheet, and moves nothing. */
+  goOnWith: (program: string) => `Use ${program} instead`,
   /** "Otto now runs on Codex · Work." */
   nowRunsOn: (bot: string, subscription: string) => `${bot} now runs on ${subscription}.`,
   confirm: "Confirm",
@@ -143,6 +173,9 @@ export const RUNS_ON_WORDS = {
   /** The same while a job still runs on the one removed. */
   newWorkTo: (bots: readonly string[], to: string) =>
     `New work for ${namesInLine(bots)} goes to ${to}.`,
+  /** After either, where that one is signed out. `one`: one bot moves, or only new work does. */
+  waitsForSignIn: (to: string, one: boolean) =>
+    `${to} is signed out, so ${one ? "it waits" : "they wait"} until you sign in.`,
   /** "Moss's main task and task “Plan” keep running on Codex · Work until they end." */
   keepsRunning: (bot: string, tasks: readonly JobTask[], subscription: string) =>
     `${bot}'s ${namesInLine(tasks.map((task) => (task.isMain ? "main task" : `task “${task.title}”`)))} ${
@@ -333,13 +366,31 @@ export function nextHereLine(
   { transcripts, connection }: Pick<ClawtrateState, "transcripts" | "connection">,
   chat: string | undefined,
   name: string,
+  context?: "offer",
 ): string | null {
   const said = chat === undefined ? undefined : transcripts[chat];
   if (!said?.items.length) return null;
   const joins =
     connection.waitsAsSent !== true &&
     said.runs.some(({ state }) => ["running", "waiting", "stopping"].includes(state));
-  return joins ? null : RUNS_ON_WORDS.nextHere(name);
+  return joins ? null : RUNS_ON_WORDS.nextHere(name, context);
+}
+
+/**
+ * What a move of `bots` to another subscription does to the messages that wait in their chats for a
+ * reset, said before it. Null with none waiting. `besides`: a chat that says so itself.
+ */
+export function endsTriesLine(
+  tasksByBot: ClawtrateState["tasksByBot"],
+  bots: readonly string[],
+  besides?: string,
+): string | null {
+  const waiting = bots
+    .flatMap((id) => tasksByBot[id] ?? [])
+    .filter((task) => task.waitsForReset && task.key !== besides);
+  return waiting.length === 0
+    ? null
+    : RUNS_ON_WORDS.endsTries(waiting.length, besides !== undefined);
 }
 
 /** Its plan as a person pays for it ("ChatGPT Pro"); null while its agent reported none. */
@@ -395,12 +446,13 @@ export function movesTo(
 
 /**
  * The subscription a run ran on, as the record kept it when the run began: never the bot's
- * current one. Undefined when the run doesn't name one, or that one is gone.
+ * current one. Another computer's default can have the same id as an account here.
  */
 export const ranOn = (
-  run: { error: { subscription?: string } | null },
+  run: { failedOn?: string; error: { subscription?: string; worksOn?: string } | null },
   accounts: readonly GatewayAccount[],
 ): GatewayAccount | undefined => {
+  if (run.failedOn !== undefined || run.error?.worksOn !== undefined) return undefined;
   const named = run.error?.subscription;
   return named === undefined ? undefined : accounts.find((each) => each.subscription === named);
 };
@@ -415,7 +467,14 @@ export const ranOn = (
  */
 export function usedUpOf(
   run: {
-    error: { kind: string | null; resetsAt?: number; free?: true; subscription?: string } | null;
+    failedOn?: string;
+    error: {
+      kind: string | null;
+      resetsAt?: number;
+      free?: true;
+      subscription?: string;
+      worksOn?: string;
+    } | null;
   },
   accounts: readonly GatewayAccount[],
   now: number,
@@ -433,14 +492,25 @@ export function usedUpOf(
 }
 
 /**
+ * Whether OpenCode's `model` ("provider/model", by its id) is another provider's than its own, the
+ * one with its free models. False while none is chosen.
+ */
+export const onOtherProvider = (model: string | null | undefined): boolean =>
+  model != null && model.includes("/") && !model.startsWith("opencode/");
+
+/**
  * Whether nothing known keeps a run from starting on `account`: not used up (out with no reset
- * time, or one still after `now`), not signed out and no moved folder. An added one is signed out
+ * time, or one still after `now`, or a limit of its plan last read as full), not signed out and no moved folder. An added one is signed out
  * when its own look confirms it, or found its program missing.
  */
 export function canStartOn(account: GatewayAccount, now: number): boolean {
-  const usedUp =
-    account.out !== undefined && (account.out.until === null || account.out.until > now);
-  return !usedUp && !signedOut(account) && !ownSignedOut(account) && !account.homeChanged;
+  return (
+    !account.namesNoPaidPlan &&
+    !planUsedUp(account, now) &&
+    !signedOut(account) &&
+    !ownSignedOut(account) &&
+    !account.homeChanged
+  );
 }
 
 /**
@@ -458,6 +528,32 @@ export function carryOnWith(
   return others.find((each) => each.startsHere) ?? others[0];
 }
 
+/**
+ * Another program's subscription `bot` can go on with while the program of `account` can't answer:
+ * ready for a new bot, not used up, and nothing known keeps this bot off it. The first program that
+ * has one, and there the one new bots start on. Undefined when there is none, and for a bot that
+ * works on another computer: `accounts` says nothing of the programs there.
+ */
+export function carryOnElsewhere(
+  bot: Pick<Bot, "permissions" | "worksOn" | "google">,
+  account: GatewayAccount,
+  accounts: readonly GatewayAccount[],
+  now: number,
+): GatewayAccount | undefined {
+  if (bot.worksOn !== undefined) return undefined;
+  const takes = (each: GatewayAccount) =>
+    each.provider !== account.provider &&
+    canAnswer(each, "") &&
+    canStartOn(each, now) &&
+    !(bot.permissions === "ask" && cantAskLine(each, "") !== null) &&
+    !(each.noGoogle && (bot.google?.agents?.[each.provider] ?? bot.google?.choice) !== undefined);
+  for (const group of subscriptionGroups(accounts)) {
+    const ready = group.accounts.filter(takes);
+    if (ready.length > 0) return ready.find((each) => each.startsHere) ?? ready[0];
+  }
+  return undefined;
+}
+
 /** The bots the bindings put on `account`. */
 export const botsOn = (account: GatewayAccount, bindings: readonly BotBinding[]): string[] =>
   bindings.filter((each) => each.account === account.id).map((each) => each.botId);
@@ -472,12 +568,13 @@ export function tightest(
   now: number,
 ): { left: number; resetAt: number | null } | null {
   const windows = (limits?.find((each) => each.account === account.id)?.windows ?? []).filter(
-    (window) => window.resetAt === null || window.resetAt > now,
+    (window) => !hasReset(window, now),
   );
-  if (windows.length === 0) return null;
+  // As in Usage, a single old reading prevents a comparison across the plan's live windows.
+  if (windows.length === 0 || windows.some((window) => tooOld(window, now))) return null;
   const most = windows.reduce((a, b) => (b.usedPercent > a.usedPercent ? b : a));
   return {
-    left: Math.max(0, Math.min(100, Math.round(100 - most.usedPercent))),
+    left: percentLeft(most.usedPercent),
     resetAt: most.resetAt,
   };
 }
@@ -488,7 +585,10 @@ export const LOW_LEFT = 20;
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 
-/** "resets in 2 h 14 min", "resets in 38 min", "resets Thursday"; null once it has passed. */
+/**
+ * "resets in 2 h 14 min", "resets in 38 min", "resets Thursday", and from a week away, where the
+ * weekday alone would read as today, "resets Tue Jan 5"; null once it has passed.
+ */
 export function resetWords(resetAt: number, now: number): string | null {
   const ms = resetAt - now;
   if (ms <= 0) return null;
@@ -500,9 +600,11 @@ export function resetWords(resetAt: number, now: number): string | null {
   }
   const at = new Date(resetAt);
   const day =
-    ms < 7 * DAY
+    -daysAgo(resetAt, now) < 7
       ? at.toLocaleDateString("en-US", { weekday: "long" })
-      : at.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+      : at
+          .toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })
+          .replace(",", "");
   return `resets ${day}`;
 }
 
@@ -512,6 +614,11 @@ export function limitLine(
   limits: readonly ProviderLimit[] | undefined,
   now: number,
 ): { text: string; low: boolean } | null {
+  // A turn can hit the limit after the last percentage was read.
+  const out = account.out;
+  if (out?.until === null) return { text: R.usedUpForNow, low: true };
+  if (out && out.until > now)
+    return { text: `Used up, resets at ${untilWords(out.until, now)}`, low: true };
   const found = tightest(account, limits, now);
   if (found === null) return null;
   const reset = found.resetAt === null ? null : resetWords(found.resetAt, now);

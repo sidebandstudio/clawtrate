@@ -173,6 +173,6 @@
       - paragraph: Older messages
       - text: Searched back to November 6.
       - option "Search older messages"
-  - paragraph: ↑↓ Move · ↵ Open · Esc Close
+  - paragraph: ↑↓ Move · ↵ Open · Ctrl+↵ Link in this chat · Esc Close
   - status
 - status

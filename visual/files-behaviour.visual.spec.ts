@@ -655,6 +655,37 @@ test.describe("the Files tab", () => {
     await expect(filesPanel(page).locator('[data-row="folder:logs"]')).toBeFocused();
   });
 
+  test("#8700: a workspace folder's Sort menu closes with a press elsewhere, and gives the keyboard back to its button", async ({
+    page,
+  }) => {
+    await openFixture(page, `${FILES}&files=loaded`, "light");
+    await listed(page);
+    await filesPanel(page)
+      .getByRole("button", { name: "Otto's workspace, all files, by folder" })
+      .click();
+    const sort = page.getByRole("button", { name: /^Sort:/ });
+    const menu = page.getByRole("menu", { name: "Sort" });
+    await sort.click();
+    await expect(page.getByRole("menuitemradio", { name: "Name", exact: true })).toBeFocused();
+    await filesPanel(page)
+      .locator(".files-path")
+      .click({ position: { x: 4, y: 4 } });
+    await expect(menu).toHaveCount(0);
+    await sort.press("Enter");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveCount(0);
+    await expect(sort).toBeFocused();
+    await sort.press("Enter");
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveCount(0);
+    await expect(sort).toBeFocused();
+    await expect(sort).toHaveAccessibleName("Sort: Modified, newest first");
+    // Escape goes Back from the folder, as from any place in it.
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("heading", { name: "Otto's workspace" })).toHaveCount(0);
+  });
+
   test("F-152: rows move with Up, Down, Home and End; Enter opens; Escape goes Back while docked; ⌘[ goes Back", async ({
     page,
   }) => {

@@ -200,6 +200,23 @@ export async function afterFolderRequests<T>(read: () => T): Promise<T> {
   return read();
 }
 
+/**
+ * For a look nobody waits for: what `read` gives once the helper has just answered, so a slow one
+ * doesn't hold the engine up; undefined without an answer. One that failed is started once more,
+ * after its rest.
+ */
+export async function onceHelperAnswers<T>(read: () => T): Promise<T | undefined> {
+  if (process.platform !== "win32") return read();
+  const rest = pipe ? 0 : retryAt - Date.now();
+  if (rest > 0) await new Promise<void>((go) => setTimeout(go, rest).unref());
+  await afterFolderRequests(() => undefined);
+  // Not a path, so the helper opens nothing and says no.
+  const asked = request("check", "-", { dev: 0n, ino: 0n }, [], []);
+  if (!asked) return undefined;
+  await waitForReply(asked);
+  return asked.worker === pipe ? read() : undefined;
+}
+
 function stop(worker: Worker): void {
   if (pipe !== worker) return;
   clearTimeout(idle);
@@ -260,7 +277,10 @@ async function warm(): Promise<void> {
     const worker = (pipe = start());
     if (!worker) return;
     worker.ref();
-    const timer = setTimeout(() => unavailable(worker), START_MS);
+    // Its "ready" can have come while the engine was busy, as it is when it opens a large record: that
+    // is read first, and only one that hasn't come by then is too late.
+    const late = () => void (starting === ready && unavailable(worker));
+    const timer = setTimeout(() => setImmediate(late), START_MS);
     const ready = new Promise<void>((resolve) => {
       worker.once("message", () => resolve());
       worker.once("exit", () => resolve());
@@ -284,11 +304,16 @@ async function warmSoon(): Promise<void> {
   clearTimeout(timer);
 }
 
-/** A turn can report files at any time, including after a long wait for an answer. */
-export async function prepareReports(): Promise<() => void> {
+/**
+ * A turn can report files at any time, including after a long wait for an answer. `opening`: its own
+ * engine's `openingWait`.
+ */
+export async function prepareReports(opening?: Promise<void>): Promise<() => void> {
   clearTimeout(idle);
+  const first = reporting++ === 0;
+  if (opening) await opening;
   // A new turn gets a fresh attempt even if a previous batch failed. Never restart per row.
-  if (reporting++ === 0 && !pipe) retryAt = 0;
+  if (first && !pipe) retryAt = 0;
   await warmSoon();
   return () => {
     reporting--;
@@ -297,13 +322,25 @@ export async function prepareReports(): Promise<() => void> {
 }
 
 /**
- * Warm the shared helper on startup. The last engine waits for its child on shutdown: one that still
- * starts is stopped at once, so nothing waits for it, and any other once `rest` has ended.
+ * For an engine that has opened, while its helper still starts: a wait of `WAIT_MS` at most, which
+ * its own runs wait out before theirs (`prepareReports`). Without it a run that begins at once has
+ * less time for its check than before the engine opened without waiting, and a report without one
+ * can take another file for the run's.
  */
-export async function prepareFolderReads(): Promise<(rest?: Promise<unknown>) => Promise<void>> {
+export function openingWait(): Promise<void> | undefined {
+  return starting && warmSoon();
+}
+
+/**
+ * Warm the shared helper on startup, which doesn't wait for it: what reads a file or a folder waits
+ * itself (`warm`), as a run does for a while (`warmSoon`, `openingWait`). The last engine waits for
+ * its child on shutdown: one that still starts is stopped at once, so nothing waits for it, and any
+ * other once `rest` has ended.
+ */
+export function prepareFolderReads(): (rest?: Promise<unknown>) => Promise<void> {
   engines++;
   closed = false;
-  await warmSoon();
+  void warm();
   return async (rest) => {
     if (--engines !== 0) return;
     closed = true;
