@@ -276,19 +276,18 @@ describe("Update under the line of an old OpenCode", () => {
   it("#5741: where any later version will do, the person's own update says so", async () => {
     const { updateTo: _updateTo, ...none } = unknown;
     const claude = { ...none, agent: "claude" as const, updateFrom: "2.1.331" };
-    const line =
-      "Clawtrate can't update this copy of Claude Code. Update it to version 2.1.331 or later the way you installed it, then press Check again.";
+    const line = "Clawtrate can't update this copy of Claude Code to version 2.1.331 or later.";
     expect((await drawn(claude, page(claude))).lines()).toContain(line);
     const shown = await drawn(claude, createElement(AgentUpdate, { agent: "claude" }));
     expect(shown.lines()).toEqual([line]);
-    expect(shown.buttons()).toEqual(["Check again"]);
+    expect(shown.buttons()).toEqual(["Get Claude Code", "Check again"]);
   });
 
   it("#5741: an agent no bot runs on says so on the first-run page, whichever it is", async () => {
     const { programNeeds: _needs, ...current } = old;
     for (const [row, line, button] of [
-      [{ ...old, agent: "claude" }, "Update Claude Code on this Mac to use it.", "Update"],
-      [{ ...old, agent: "codex" }, "Update Codex on this Mac to use it.", "Update"],
+      [{ ...old, agent: "claude" }, "Claude Code on this Mac needs an update.", "Update"],
+      [{ ...old, agent: "codex" }, "Codex on this Mac needs an update.", "Update"],
       [
         { ...old, agent: "codex", programNeeds: "asks", updateBroke: true },
         "Codex didn't update, and now it doesn't start.",
