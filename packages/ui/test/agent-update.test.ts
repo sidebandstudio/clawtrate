@@ -106,6 +106,7 @@ async function drawn(
     buttons: () => texts("button"),
     lines: () => texts("p"),
     states: () => texts("span"),
+    folds: () => texts("summary"),
     /** The blocks drawn with nothing in them. */
     empty: () =>
       tree.root.findAll(
@@ -310,7 +311,7 @@ describe("Update under the line of an old OpenCode", () => {
     expect(setup.lines()).toContain(line);
     expect(setup.commands()).toEqual([COMMAND]);
     expect(setup.buttons()).not.toContain("Get Claude Code");
-    expect(setup.buttons()).not.toContain("Other ways");
+    expect([...bots.folds(), ...setup.folds()]).toEqual([]);
     // How it came can't be told: Get and Check again, and no command.
     const { updateCommand: _command, ...told } = claude;
     const without = await drawn(told, createElement(AgentUpdate, { agent: "claude" }));
@@ -337,6 +338,31 @@ describe("Update under the line of an old OpenCode", () => {
     await shown.cutOff();
     await shown.turns(same);
     expect(shown.lines()).not.toContain(OLD_COPY);
+  });
+
+  // Engines up to v0.2.243 gave npm's line for OpenCode there too.
+  it("#8992: an old engine on a Mac keeps today's words, for an OpenCode that is missing or too old", async () => {
+    const npm = "npm install -g opencode-ai@1";
+    const tooOld = { ...byHand, canInstall: false, installCommand: npm, updateCommand: npm };
+    const { programNeeds: _needs, updateCommand: _command, ...rest } = tooOld;
+    const missing = { ...rest, state: "not-found" as const };
+    // Opened at its row, which is folded away while it is missing.
+    const opened = createElement(FirstRun, {
+      ...{ agents: [missing], accounts: [], computer: "this Mac", first: false, machine: null },
+      ...{ opened: "opencode" as const, onStart: () => {}, onClose: () => {} },
+    });
+    for (const [row, drawnAs, line] of [
+      [tooOld, update, BY_HAND],
+      [tooOld, page(tooOld), BY_HAND],
+      [missing, opened, "Run OpenCode's command in Terminal, then press Check again."],
+    ] as const) {
+      const shown = await drawn(row, drawnAs);
+      expect(shown.lines()).toContain(line);
+      expect(shown.lines().join()).not.toMatch(/PowerShell|Node\.js/u);
+      expect(shown.commands()).toEqual([npm]);
+      expect(shown.buttons()).toEqual(expect.arrayContaining(["Get OpenCode", "Check again"]));
+      expect(shown.folds()).toEqual(["Other ways"]);
+    }
   });
 
   it("#5741: an agent no bot runs on says so on the first-run page, whichever it is", async () => {
