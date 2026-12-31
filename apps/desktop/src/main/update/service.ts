@@ -1245,7 +1245,15 @@ export class DesktopUpdateService {
       this.publish({ kind: "handoff-failed", version, reason, ...this.failureFor(reason) });
       return this.reply("accepted");
     };
-    const { lastFailure } = this.snapshot;
+    const { lastAttempt, lastFailure } = this.snapshot;
+    /** Nothing was tried: the update stays ready, and what an earlier try ended in shows again. */
+    const putBack = () => {
+      if (this.closed) return this.reply("superseded");
+      this.snapshot = { ...this.snapshot, lastAttempt, ...(lastFailure && { lastFailure }) };
+      this.pendingInstall = install;
+      this.publish(state);
+      return this.reply("accepted");
+    };
     this.triedAgain();
     this.publish({ kind: "preparing", version, offerId: id });
     const file = await engine.verifiedArtifact(id, selectedTrack, version);
@@ -1269,7 +1277,8 @@ export class DesktopUpdateService {
       if (!this.fileWatch?.current()) return fail("artifact-changed");
     }
     const room = await this.options.hasRoom?.(file).catch(() => true);
-    if (room === false || (ready && !(await ready()))) {
+    if (room === false) return putBack();
+    if (ready && !(await ready())) {
       if (this.closed) return this.reply("superseded");
       this.pendingInstall = install;
       this.publish(state);
@@ -1316,11 +1325,7 @@ export class DesktopUpdateService {
       if (answer === "cancel") {
         this.writes = this.writes.then(() => this.options.store.forgetAttempt?.()).catch(() => {});
         await this.writes;
-        if (this.closed) return this.reply("superseded");
-        if (lastFailure) this.snapshot = { ...this.snapshot, lastFailure };
-        this.pendingInstall = install;
-        this.publish(state);
-        return this.reply("accepted");
+        return putBack();
       }
     }
     if (this.closed) return this.reply("superseded");

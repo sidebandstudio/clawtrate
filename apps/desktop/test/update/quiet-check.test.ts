@@ -425,6 +425,84 @@ it("#8696: on Windows a failed hand-over stays, also once the app downloaded the
   expect(service.get().lastFailure).toBeUndefined();
 });
 
+/** What a Windows start finds of an update that didn't go in before it. */
+const attempt = {
+  target: "1.1.0",
+  from: "1.0.0",
+  track: "stable",
+  time: "2026-11-23T00:00:00.000Z",
+  phase: "handoff",
+};
+
+it("#8696: too little room for the update leaves the reason an earlier one failed", async () => {
+  const launch = vi.fn(async (): Promise<"installer-failed" | null> => "installer-failed");
+  const hasRoom = vi.fn(async () => true);
+  const service = await startWindows({
+    installer: { ...installer, launch },
+    quitAfterLaunch: () => {},
+    hasRoom,
+  });
+  await service.checkQuietly();
+  const first = (state(service) as Offered).offerId;
+  await service.download(first);
+  await service.restart(first, () => undefined);
+  const { lastFailure } = service.get();
+  expect(lastFailure).toMatchObject({ version: "1.1.0", state: { reason: "installer-failed" } });
+  await service.checkQuietly();
+  const { offerId } = state(service) as Offered;
+  // A download the app made by itself, so the reason still stands as Restart is pressed.
+  await service.download(offerId, true);
+  hasRoom.mockResolvedValue(false);
+  await service.restart(offerId, () => undefined);
+  expect(launch).toHaveBeenCalledOnce();
+  expect(service.get()).toMatchObject({
+    state: { kind: "verified", offerId },
+    install: { kind: "restart-available" },
+    lastFailure,
+  });
+  // Room was made, and the update goes to the installer.
+  hasRoom.mockResolvedValue(true);
+  launch.mockResolvedValue(null);
+  await service.restart(offerId, () => undefined);
+  expect(launch).toHaveBeenCalledTimes(2);
+  expect(service.get().lastFailure).toBeUndefined();
+});
+
+it.each(["too little room", "Cancel at the second question"])(
+  "#8696: %s leaves what the start said about an update that didn't go in",
+  async (stop) => {
+    const store = createUpdatePreferenceStore(join(dir.path, "preferences.json"));
+    await store.set("attempt", JSON.stringify(attempt));
+    const room = stop !== "too little room";
+    const service = await startWindows({
+      store,
+      quitAfterLaunch: () => {},
+      hasRoom: async () => room,
+    });
+    const { lastAttempt } = service.get();
+    expect(lastAttempt).toMatchObject({ kind: "old-version-running", target: "1.1.0" });
+    await service.checkQuietly();
+    const { offerId } = state(service) as Offered;
+    await service.download(offerId, true);
+    const answers = ["stop", "cancel"] as const;
+    let asked = 0;
+    await service.restart(offerId, () => answers[asked++]);
+    expect(asked).toBe(room ? 2 : 1);
+    expect(state(service).kind).toBe("verified");
+    expect(service.get().lastAttempt).toEqual(lastAttempt);
+  },
+);
+
+it("#8696: too little room is no failed try of its own", async () => {
+  const service = await startWindows({ quitAfterLaunch: () => {}, hasRoom: async () => false });
+  await service.checkQuietly();
+  const { offerId } = state(service) as Offered;
+  await service.download(offerId);
+  await service.restart(offerId, () => undefined);
+  expect(service.get()).toMatchObject({ state: { kind: "verified", offerId }, lastAttempt: null });
+  expect(service.get()).not.toHaveProperty("lastFailure");
+});
+
 it("#8696: on Windows a download that changed after its check stays under its version", async () => {
   const service = await startWindows();
   await service.checkQuietly();
