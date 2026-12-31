@@ -70,17 +70,10 @@ describe("reading a Hermes home", () => {
       size: 7,
       sha256: createHash("sha256").update("# Soul\n").digest("hex"),
     });
-    expect(
-      root?.skills.map(({ name, from, description, disabled }) => [
-        name,
-        from,
-        description,
-        disabled,
-      ]),
-    ).toEqual([
-      ["brew", "profile", "Makes coffee", undefined],
-      ["tidy", "profile", "Tidies up", true],
+    expect(root?.skills.map(({ name, from, description }) => [name, from, description])).toEqual([
+      ["brew", "profile", "Makes coffee"],
     ]);
+    expect(why(home, "skills/house/tidy")).toEqual(["turned off in Hermes"]);
     expect(why(home, "skills/_org")).toEqual(["an organisation's skills"]);
     expect(why(home, "skills/linked")).toEqual(["a link"]);
     expect(why(home, ".hermes/config.yaml")).toEqual(["outside the home"]);
@@ -97,7 +90,7 @@ describe("reading a Hermes home", () => {
     expect(writer?.picture).toBeUndefined();
 
     expect(summarizeHermesHome(home).bots).toEqual([
-      { id: "default", files: 4, skills: 2, schedules: 3, chats: 3 },
+      { id: "default", files: 4, skills: 1, schedules: 3, chats: 3 },
       { id: "coder", files: 1, skills: 0, schedules: 1, chats: 0 },
       { id: "writer", files: 1, skills: 0, schedules: 0, chats: 0 },
     ]);
@@ -381,7 +374,7 @@ describe("what a Hermes bot leaves behind", () => {
     rmSync(join(made.writer, "memories/MEMORY.md"));
     symlinkSync(notes, join(made.writer, "memories/MEMORY.md"));
     expect(leftOf(made.dir)).toEqual([
-      ["default", { scheduleKinds: 1, linkedFiles: 1 }],
+      ["default", { scheduleKinds: 1, linkedFiles: 1, skillsOff: 1, skillFolders: 1 }],
       ["coder", { linkedFiles: 1 }],
       ["writer", { linkedFiles: 1 }],
     ]);
@@ -392,7 +385,10 @@ describe("what a Hermes bot leaves behind", () => {
     const skills = join(made.dir, "skills");
     renameSync(skills, join(made.root, "skills"));
     symlinkSync(join(made.root, "skills"), skills);
-    expect(leftOf(made.dir)[0]).toEqual(["default", { scheduleKinds: 1, linkedFiles: 1 }]);
+    expect(leftOf(made.dir)[0]).toEqual([
+      "default",
+      { scheduleKinds: 1, linkedFiles: 1, skillFolders: 1 },
+    ]);
     expect(readHermesHome(made.dir).bots[0]?.skills).toEqual([]);
   });
 
@@ -403,7 +399,10 @@ describe("what a Hermes bot leaves behind", () => {
     write(join(made.coder, "state.db"), "not a database");
     write(join(made.coder, "cron/jobs.json"), '{"jobs": [');
     expect(leftOf(made.dir)).toEqual([
-      ["default", { storesFromNewer: 1, scheduleKinds: 1, linkedFiles: 1 }],
+      [
+        "default",
+        { storesFromNewer: 1, scheduleKinds: 1, linkedFiles: 1, skillsOff: 1, skillFolders: 1 },
+      ],
       ["coder", { unreadableStores: 1, linkedFiles: 1, unreadableSchedules: 1 }],
       ["writer", {}],
     ]);

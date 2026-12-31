@@ -281,8 +281,10 @@ describe("a skill's files when bots come over", () => {
     const e = await engine({ home: made.root, env: {} });
     const row = await e.bringOver();
     expect(left(row)).toEqual([
+      "skillFolders config.yaml",
       "skillSecretFiles skills/brew/cookies.txt",
       "skillSecretFiles skills/brew/data/export.txt",
+      "skillsOff skills/house/tidy",
     ]);
     const skills = join(e.home, "bots", String(row.bots[0]?.botId), "skills");
     expect(filesUnder(join(skills, "brew"))).toEqual(["SKILL.md"]);

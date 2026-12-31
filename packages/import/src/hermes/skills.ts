@@ -46,18 +46,20 @@ export function readHermesSkills(
   skipped: Skipped[],
 ): OpenClawSkill[] {
   const skills: OpenClawSkill[] = [];
-  const top = findInside(profile, "skills");
-  if (!isDir(top)) {
-    leaveSkills(skipped, join(profile, "skills"), top);
-    return skills;
-  }
   if (settings.externalDirs > 0) {
     const count = settings.externalDirs;
     skipped.push({
       what: `${count} skill ${count === 1 ? "folder" : "folders"}`,
       where: join(profile, "config.yaml"),
       why: HERMES_WHY.outsideHome,
+      left: "skillFolders",
+      count,
     });
+  }
+  const top = findInside(profile, "skills");
+  if (!isDir(top)) {
+    leaveSkills(skipped, join(profile, "skills"), top);
+    return skills;
   }
   /** The skills in the last of `folders`, which are the ones on the way to it. */
   const walk = (dir: string, folders: readonly SeenFolder[] | undefined) => {
@@ -95,6 +97,14 @@ export function readHermesSkills(
     }
     const front = frontMatter(body);
     const name = front.name ?? folder;
+    if (settings.disabled.has(name))
+      return void skipped.push({
+        what: "skill",
+        where: dir,
+        why: HERMES_WHY.off,
+        left: "skillsOff",
+        count: 1,
+      });
     if (skills.some((each) => each.name === name)) {
       skipped.push({ what: "skill", where: dir, why: "a skill of the same name comes first" });
       return;
@@ -105,7 +115,6 @@ export function readHermesSkills(
       id: own.at(-1)!.id,
       from: "profile",
       ...(front.description === undefined ? {} : { description: front.description }),
-      ...(settings.disabled.has(name) ? { disabled: true } : {}),
     });
   };
   walk(top.path, andFolder(above, top.path));
