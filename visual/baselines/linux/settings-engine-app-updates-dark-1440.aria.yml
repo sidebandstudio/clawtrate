@@ -47,7 +47,7 @@
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
   - text: Engine 0.1.0
-  - status: The Clawtrate app on Studio updates it. Update the app there.
+  - status: The Clawtrate app on Studio updates it.
   - button "View updates"
   - button "Details"
   - button "Remove Clawtrate from Studio…"
