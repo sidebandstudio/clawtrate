@@ -471,7 +471,7 @@ export interface BotSetup {
   /**
    * The bot's `AGENTS.md` where its program loads it itself, not in that text. It does so only as it
    * starts, or on Codex as a conversation begins, so the engine reads it too: a change here opens a
-   * new session (`keyOf`), and one on Codex is told of it.
+   * new session (`keyOf`), where Claude Code reads it again, and one on Codex is told of it.
    */
   readonly loadedInstructions?: string;
   /** The parts of its own text not known now (`givenText`): a file there could not be read. */
@@ -1265,8 +1265,10 @@ interface Held {
    * own: its limits are kept nowhere here, and its usage marks none here.
    */
   readonly machine: string | undefined;
-  /** The bot's own text as a conversation on Codex has it (`givenText`). */
+  /** The bot's own text as a conversation on Codex or Claude Code has it (`givenText`). */
   readonly text: GivenText | undefined;
+  /** The hashes of that in the start text its program was opened with. */
+  readonly startHash: string | undefined;
   /** The hashes of that its conversation has: older ones until a turn that told of new ones answers. */
   given?: string | undefined;
   /**
@@ -2547,8 +2549,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   /**
    * Runs `save`, a write of the bot's memory by a call of the task's session granted `calls`. A
-   * conversation on Codex that had the part as it was then has it as saved (`givenSaved`), so the
-   * bot isn't told its own save back (#4728).
+   * conversation that had the part as it was then has it as saved (`givenSaved`), so the bot isn't
+   * told its own save back (#4728).
    */
   const ownSave = (
     taskId: string,
@@ -3026,17 +3028,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // its first reply. One report a session carries a model, whichever process says it first, so
     // the record keeps one through resumes and restarts.
     const again = id === held.sessionId;
-    if (again && event.model === undefined) return;
+    // The summary may lack what it was told or saved since it opened: only its start text is sure.
+    const compacted = again && event.compacted === true;
+    if (again && event.model === undefined && (!compacted || held.given === held.startHash)) return;
     held.sessionId = id;
     // Another conversation than the one it asked for began with the start text of now.
-    if (!again) held.given = held.text?.hash;
+    if (!again || compacted) held.given = held.startHash;
     const isNew = !again && (held.gone || held.moved || (held.fresh && held.carries));
     // Kept before the conversation is the task's: a restart never goes on with it unaware.
     if (isNew && held.carries && !held.tookHistory) {
       commitAs(taskId, owedHistoryId(taskId, id), "turn.history.owed", { taskId });
     }
-    const key =
-      model === undefined
+    const key = compacted
+      ? `session-compacted:${randomUUID()}`
+      : model === undefined
         ? `session:${taskId}:${held.subscription}:${id}`
         : `session-model:${taskId}:${id}`;
     commitAs(taskId, key, "turn.session", {
@@ -3817,6 +3822,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           account,
           machine,
           text,
+          startHash: text?.hash,
           given,
           unconfirmed: 0,
           moved,

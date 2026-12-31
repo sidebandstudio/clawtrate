@@ -544,8 +544,8 @@ export interface StateView
    */
   agentHome(taskId: string): string | null;
   /**
-   * The hashes of the bot's own text as the task's saved conversation on Codex was last given it
-   * (`givenText`); null for any other.
+   * The hashes of the bot's own text as the task's saved conversation on Codex or Claude Code
+   * was last given it (`givenText`); null for any other.
    */
   agentGiven(taskId: string): string | null;
   /**

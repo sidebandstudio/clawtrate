@@ -650,7 +650,7 @@ const FIELDS: Record<string, readonly string[]> = {
   loading: ["loading"],
 };
 const FLAGS: Record<string, readonly string[]> = {
-  session: ["conversationGone", "retired"],
+  session: ["conversationGone", "retired", "compacted"],
   request: ["textCut", "ownerOnly", "ruleAsked", "secret", "optionsOnly", "unanswered"],
   failure: [
     "requestLimit",

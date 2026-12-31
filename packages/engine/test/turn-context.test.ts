@@ -34,6 +34,8 @@ import {
   TOOL_SERVER_TEXT,
   TRASH_TEXT,
 } from "../src/situation.ts";
+import { changedText, givenText } from "../src/turns/made-on.ts";
+import type { BotSetup } from "../src/turns/runner.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -485,8 +487,13 @@ describe("previewing a task's next turn", () => {
         taskId,
         write: (file: string, text: string) => writeFileSync(join(folder, file), text),
         update: (payload: Frame) => command(on.peer, "bot.update", { botId, ...payload }),
-        restart: async () => {
+        restart: async (change?: (db: DatabaseSync) => void) => {
           await on.engine.close();
+          if (change) {
+            const db = new DatabaseSync(join(home, "record.sqlite"));
+            change(db);
+            db.close();
+          }
           on = await engineOn(home, true, script);
         },
         /** The note of the next message, which its preview had, given ahead of the message as sent. */
@@ -647,13 +654,13 @@ describe("previewing a task's next turn", () => {
     });
 
     /**
-     * What the owner and a phone that isn't theirs are shown of a Codex bot's next turn once a team
-     * formed after `change`, which its conversation began before; the turn gets the owner's.
+     * What the owner and a phone that isn't theirs are shown of a bot's next turn once a team formed
+     * after `change`, which its conversation began before; the turn gets the owner's.
      */
-    async function seenAfter(change: (home: string, folder: string) => void) {
+    async function seenAfter(change: (home: string, folder: string) => void, kind = "codex") {
       const home = join(tempDir("turn-context-"), "home");
       const first = await engineOn(home, true, turns);
-      const { botId, taskId } = await botAndTask(first.peer, "Ada");
+      const { botId, taskId } = await botAndTask(first.peer, "Ada", kind);
       await turn(first.peer, taskId, "Hello");
       // The phone is from before the team.
       first.peer.send({ t: "call", id: "code", kind: "device.code.create", payload: {} });
@@ -682,16 +689,22 @@ describe("previewing a task's next turn", () => {
       return { mine: mine.note, theirs: theirs.note, contexts: { mine, theirs } };
     }
 
-    it("#4728: shows one who may not see the person's profile the changed memory without it", async () => {
-      const { mine, theirs } = await seenAfter((home, folder) => {
-        writeFileSync(join(home, "profile", "USER.md"), "- Lives in Lisbon.\n");
-        writeFileSync(join(folder, "MEMORY.md"), "- Likes tea.\n");
-      });
-      expect(mine).toContain("- Lives in Lisbon.");
-      expect(theirs).toContain("Your memory has changed.");
-      expect(theirs).toContain("- Likes tea.");
-      expect(theirs).not.toContain("Lisbon");
-    });
+    it.each([
+      ["#4728", "Codex", "codex"],
+      ["#8798", "Claude Code", "claude"],
+    ])(
+      "%s: on %s, shows one who may not see the person's profile the changed memory without it",
+      async (_issue, _name, kind) => {
+        const { mine, theirs } = await seenAfter((home, folder) => {
+          writeFileSync(join(home, "profile", "USER.md"), "- Lives in Lisbon.\n");
+          writeFileSync(join(folder, "MEMORY.md"), "- Likes tea.\n");
+        }, kind);
+        expect(mine).toContain("- Lives in Lisbon.");
+        expect(theirs).toContain("Your memory has changed.");
+        expect(theirs).toContain("- Likes tea.");
+        expect(theirs).not.toContain("Lisbon");
+      },
+    );
 
     it.each([
       ["", "- Lives in Lisbon.\n"],
@@ -720,14 +733,47 @@ describe("previewing a task's next turn", () => {
       expect(textOf(contexts.theirs)).not.toMatch(/Left out to fit|Lisbon/);
     });
 
-    it("#4728: a Claude bot's session opens again with the changed text, and its note tells none of it", async () => {
+    it("#8798: a conversation on Claude Code is told its changed job and memory once, and opens again with them for when it is compacted", async () => {
       const bot = await begun("claude");
+      expect(await bot.next()).not.toMatch(TOLD);
       bot.write("SOUL.md", "Answers in French.\n");
       bot.write("MEMORY.md", "- Likes tea.\n");
-      expect(await bot.next()).not.toMatch(TOLD);
+      expect(await bot.next()).toContain(`\n${JOB}\n${MEMORY}\n`);
       expect(bot.opened().resumeSessionId).toBe("conversation-1");
       expect(bot.opened().instructions).toContain("Answers in French.");
       expect(bot.opened().instructions).toContain("- Likes tea.");
+      expect(await bot.next()).not.toMatch(TOLD);
+      bot.write("MEMORY.md", "");
+      await bot.restart();
+      expect(await bot.next()).toContain("\nYour memory is now empty.\n");
+      await bot.restart();
+      expect(await bot.next()).not.toMatch(TOLD);
+    });
+
+    it("#8798: a conversation on Claude Code from before the engine kept what it has is told its job and memory once", async () => {
+      const bot = await begun("claude");
+      bot.write("SOUL.md", "Answers in French.\n");
+      bot.write("MEMORY.md", "- Likes tea.\n");
+      bot.write("AGENTS.md", "Sign every reply as Pip.\n");
+      await bot.restart((db) => db.exec("UPDATE tasks SET agent_subscription = 'claude'"));
+      const note = await bot.next();
+      expect(note).toContain(`\n${JOB}\n${MEMORY}\n`);
+      // Its program reads this file again as it starts.
+      expect(note).not.toContain("Pip");
+      expect(bot.opened().resumeSessionId).toBe("conversation-1");
+      await bot.restart();
+      expect(await bot.next()).not.toMatch(TOLD);
+    });
+
+    it("#8798: a conversation on Claude Code is told the instructions the engine gives it, on another computer", () => {
+      const bot = (instructions: string): BotSetup => ({
+        ...{ folder: "/srv/ada", agent: "claude", instructions },
+        parts: [{ kind: "instructions", text: instructions }],
+      });
+      const changed = (machine?: string) =>
+        changedText(givenText(bot("Sign as Ada."), machine)!.hash, givenText(bot(""), machine));
+      expect(changed("studio")).toEqual({ instructions: "" });
+      expect(changed()).toBeUndefined();
     });
 
     it("#8758: a Claude bot's changed instructions reach the next message of a chat that is open", async () => {
@@ -790,12 +836,30 @@ describe("previewing a task's next turn", () => {
       ],
     ];
 
-    it("#4728: a conversation on Codex isn't told back what its bot saved in its memory", async () => {
-      const bot = await begun("codex", saves);
+    it.each([
+      ["#4728", "Codex", "codex"],
+      ["#8798", "Claude Code", "claude"],
+    ])(
+      "%s: a conversation on %s isn't told back what its bot saved in its memory",
+      async (_issue, _name, agent) => {
+        const bot = await begun(agent, saves);
+        expect(await bot.next()).not.toMatch(TOLD);
+        expect(readFileSync(join(bot.folder, "MEMORY.md"), "utf8")).toContain("- Likes tea.");
+        expect(await bot.next()).not.toMatch(TOLD);
+        expect(bot.opened().resumeSessionId).toBe("conversation-1");
+      },
+    );
+
+    it("#8798: a conversation on Claude Code compacted after its bot's own save is told it once, as it starts over from the text before it", async () => {
+      const [first, save] = saves as [ScriptStep[], ScriptStep[]];
+      const bot = await begun("claude", [
+        first,
+        [save[0]!, { type: "compacted" }, ...say("Noted.")],
+        first,
+      ]);
       expect(await bot.next()).not.toMatch(TOLD);
-      expect(readFileSync(join(bot.folder, "MEMORY.md"), "utf8")).toContain("- Likes tea.");
+      expect(await bot.next()).toContain(`\n${MEMORY}\n`);
       expect(await bot.next()).not.toMatch(TOLD);
-      expect(bot.opened().resumeSessionId).toBe("conversation-1");
     });
 
     it.each([

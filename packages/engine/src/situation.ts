@@ -447,7 +447,7 @@ export function when(now: number, timeZone: string): string {
   );
 }
 
-/** The parts of the bot's own text a conversation on Codex has only as it was when it began. */
+/** The parts of the bot's own text a conversation on Codex or Claude Code has as it began (`givenText`). */
 export type GivenKind = "instructions" | "job" | "memory";
 /**
  * Each changed one as it is now, "" for none. `memoryParts` stands for `memory` when part of it

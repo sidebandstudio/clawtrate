@@ -1040,6 +1040,11 @@ export class ClaudeSession implements AgentSession {
       this.#offered();
       return;
     }
+    if (message.type === "system" && message.subtype === "compact_boundary") {
+      const agentSessionId = message.session_id;
+      this.#emit({ type: "session", status: "ready", agentSessionId, compacted: true });
+      return;
+    }
     if (message.type === "system" && this.#tracked(message)) return;
     const answers = this.#answering !== "ended" && !turn?.queued ? turn : null;
     if (message.type === "system" && message.subtype === "api_retry") {

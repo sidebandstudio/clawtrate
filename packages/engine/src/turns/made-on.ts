@@ -34,9 +34,12 @@ const LOADS = "loads";
 const hashOf = (text: string): string =>
   createHash("sha256").update(text).digest("hex").slice(0, 16);
 
-/** The bot's own text as a conversation on Codex has it (`givenText`). */
+/** The bot's own text as a conversation on Codex or Claude Code has it (`givenText`). */
 export interface GivenText {
-  /** Each of `PARTS`, "" for none; undefined for one not known now, which could not be read. */
+  /**
+   * Each of `PARTS`, "" for none; undefined for one it is told nothing of: one that could not be
+   * read, or that its program reads again itself.
+   */
   readonly parts: Readonly<Record<string, string | undefined>>;
   /** Memory files whose visible part stops before the end of the file. */
   readonly cut: ReadonlySet<string>;
@@ -58,19 +61,23 @@ const hashesOf = (given: string | undefined): string[] =>
   (given?.split(".") ?? []).filter((hash) => hash !== LOADS);
 
 /**
- * The bot's instructions, job and memory as a conversation on Codex has them; undefined for every
- * other program, which takes the start text again each time its session opens. Codex takes it only
- * as a conversation begins, its own load of the bot's `AGENTS.md` too, so what changed since goes
- * with the next turn's note (`changedText`). The engine gives the `AGENTS.md` on another machine,
- * and here where its program runs with the person's own settings alone (`ownSettingsOnly`);
- * neither kind of conversation goes on as the other.
+ * The bot's instructions, job and memory as a conversation on Codex or Claude Code has them;
+ * undefined for every other program, which takes the start text again each time its session opens.
+ * These two take it only as a conversation begins, and Claude Code once it is compacted, so what
+ * changed since goes with the next turn's note (`changedText`). So does the bot's `AGENTS.md` that
+ * Codex loads itself. Claude Code reads that file again each time it starts. The engine gives the
+ * `AGENTS.md` on another machine, and here where its program runs with the person's own settings
+ * alone (`ownSettingsOnly`); neither kind of conversation goes on as the other.
  */
 export function givenText(bot: BotSetup, machine: string | undefined): GivenText | undefined {
-  if (bot.agent !== "codex") return undefined;
+  if (bot.agent !== "codex" && bot.agent !== "claude") return undefined;
   const own: readonly ContextPart[] = bot.parts ?? [
     { kind: "instructions", text: bot.instructions },
   ];
+  const gives =
+    machine !== undefined || ownSettingsOnly(bot.agent, bot.botRules, bot.permissions === "ask");
   const unread = new Set(bot.unread);
+  if (bot.agent === "claude" && !gives) unread.add("instructions");
   // The line that says what was left out to fit can name the person's profile, so goes with it.
   const partOf = ({ kind, scope, file }: ContextPart): string =>
     kind === "left-out"
@@ -110,8 +117,6 @@ export function givenText(bot: BotSetup, machine: string | undefined): GivenText
     memory: memory(() => true),
   };
   const shared = memory((name) => name !== "personal");
-  const gives =
-    machine !== undefined || ownSettingsOnly(bot.agent, bot.botRules, bot.permissions === "ask");
   const hashes = PARTS.map((name) => hashOf(parts[name] ?? ""));
   return { parts, cut, texts, shared, gives, hash: kept(gives, hashes) };
 }

@@ -1009,6 +1009,23 @@ describe("the Claude Code adapter, against recordings", () => {
     expect(attempts(said)).toEqual([1, 2, 3, 6, 7, 8, 9, 10, null]);
   });
 
+  it("#8798: says that the conversation was compacted, with its id", async () => {
+    const boundary = {
+      ...{ type: "system", subtype: "compact_boundary" },
+      compact_metadata: { trigger: "auto", pre_tokens: 160_000 },
+    };
+    const { events } = await retried(
+      (frame) => frame,
+      (nth) => (nth === 4 ? [boundary] : []),
+    );
+    const sessions = of(events, "session").filter(({ status }) => status === "ready");
+    const { agentSessionId } = sessions.find((event) => event.agentSessionId !== undefined)!;
+    expect(sessions).toContainEqual({
+      ...{ type: "session", status: "ready" },
+      ...{ agentSessionId, compacted: true },
+    });
+  });
+
   it("reports each limit window it is told of, once a value in it changes", async () => {
     // Hand-made with made-up values: the recorded events name no window.
     const played = play("rate_limits/claude_transcript.ndjson");
