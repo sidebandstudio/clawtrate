@@ -473,3 +473,96 @@ describe("#1564: passages over a restart", () => {
     expect(texts(window, { ...at(0), sessionId: "s" })).toEqual(["p0"]);
   });
 });
+
+describe("#8676: a draft that moves to a chat with an unsent file and no words", () => {
+  const toBot = (name: string) =>
+    JSON.stringify({ botId: name.toLowerCase(), name, insert: `@${name}` });
+  /** A window with its own files, and hedge.txt of the listed chat in them. */
+  async function withFile(more: { onEngine?: true } = { onEngine: true }) {
+    const window = await openWindow();
+    const files = await import("../src/kept-files.ts");
+    const file = (id: string, fileName: string) =>
+      files.attachedAs({ id, fileName, mimeType: "text/plain", sizeBytes: 1 });
+    files.keepFiles(SCOPE, LISTED, [{ ...file("host-1", "hedge.txt"), ...more }]);
+    const names = () => files.keptFilesOf(SCOPE, LISTED).map(({ name }) => name);
+    return { ...window, ...files, file, names };
+  }
+
+  it.each([
+    ["the chat's own bot", null, "Bo", "Bo"],
+    ["Bo", "Bo", "the chat's own bot", null],
+    ["Bo", "Bo", "Cy", "Cy"],
+    ["the chat's own bot", null, "a bot still to choose", "?"],
+    ["a bot still to choose", "?", "one still to choose", "?"],
+  ])(
+    "#8676: a file for %s (%s) and words for %s (%s) aren't for one bot for certain, and the box stays as it was",
+    async (_there, thereTo, _here, hereTo) => {
+      const window = await withFile();
+      // A saved "null" is a bot still to choose.
+      const to = (bot: string | null) => (bot === "?" ? "null" : bot && toBot(bot));
+      window.changeChoices(TO, { to: to(thereTo) });
+      window.writeDraft(FROM, "Water the beds");
+      window.changeChoices(FROM, { to: to(hereTo) });
+      // The box stays as it is drawn, so nothing of the other bot's comes into it.
+      expect(arrive(window)).toBe(true);
+      expect(shown(window)).toBe("Water the beds");
+    },
+  );
+
+  it("#8676: a bot that another window left to choose isn't the one this window knows", async () => {
+    const window = await withFile();
+    window.changeChoices(TO, { to: toBot("Bo") });
+    window.writeDraft(FROM, "Water the beds");
+    window.changeChoices(FROM, { to: toBot("Bo") });
+    kept.set(`clawtrate.draft-hand-to.${FROM}`, "null");
+    expect(arrive(window)).toBe(true);
+  });
+
+  it.each([
+    ["the chat's own bot", null],
+    ["another", "Bo"],
+  ])("#8676: a file and words for one bot, %s, are drawn anew as one", async (_, bot) => {
+    const window = await withFile();
+    window.changeChoices(TO, { to: bot && toBot(bot) });
+    window.writeDraft(FROM, "Water the beds");
+    window.changeChoices(FROM, { to: bot && toBot(bot) });
+    expect(arrive(window)).toBe(false);
+    expect([shown(window), window.keptChoices(TO).to]).toEqual([
+      "Water the beds",
+      bot && toBot(bot),
+    ]);
+    expect(window.names()).toEqual(["hedge.txt"]);
+  });
+
+  it("#8676: a file that only this window has there stays beside one with the same name", async () => {
+    const window = await withFile({});
+    window.keepFiles(SCOPE, STAND_IN, [window.file("host-2", "hedge.txt")]);
+    window.writeDraft(FROM, "Water the beds");
+    // The same list of names at both reads as a copy that was begun.
+    for (const key of [FROM, TO]) kept.set(`clawtrate.draft-files.${key}`, '["hedge.txt"]');
+    expect(arrive(window)).toBe(false);
+    const ids = window.keptFilesOf(SCOPE, LISTED).map(({ info }) => info!.id);
+    expect(ids.toSorted()).toEqual(["host-1", "host-2"]);
+  });
+
+  it("#8676: one file at both, by its id, is there once and leaves the box as it is", async () => {
+    const window = await withFile();
+    const file = { ...window.file("host-1", "hedge.txt"), key: "chip-1", onEngine: true as const };
+    window.keepFiles(SCOPE, STAND_IN, [file]);
+    window.writeDraft(FROM, "Water the beds");
+    expect(arrive(window)).toBe(true);
+    expect(window.names()).toEqual(["hedge.txt"]);
+  });
+
+  it("#8676: a file that another window took off there isn't back with the draft that moves", async () => {
+    const window = await withFile();
+    const other = await openWindow();
+    const files = await import("../src/kept-files.ts");
+    expect(files.keptFilesOf(SCOPE, LISTED)).toHaveLength(1);
+    files.keepFiles(SCOPE, LISTED, []);
+    other.writeDraft(FROM, "Water the beds");
+    expect(arrive(window)).toBe(true);
+    expect([shown(window), window.names()]).toEqual(["Water the beds", []]);
+    expect(kept.has(`clawtrate.draft-engine-files.${TO}`)).toBe(false);
+  });
+});

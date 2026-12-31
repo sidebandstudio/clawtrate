@@ -119,9 +119,11 @@ import {
   draftAnew,
   draftArrived,
   draftChoices,
+  draftRecipient,
   drawnNoMore,
   isSecretDraft,
   keepHere,
+  keptChoices,
   keptAfterAll,
   keptDraft,
   keptEntry,
@@ -499,6 +501,9 @@ function joined(shown: string, other: string): string {
   }
 }
 
+/** A file's id, the same in each window. One no host has yet is known by its chip. */
+const fileIdOf = ({ info, key }: Attached): string => info?.id ?? key;
+
 /**
  * A bot's main conversation, drawn as a stand-in at the bot's own key until the engine lists it under
  * its own id (#3784): what the stand-in's draft holds follows it there, its words, the bot they go
@@ -570,6 +575,20 @@ export function followDraft(
   const mine = { text: answers === null ? joined(box.text, others) : box.text, handTo: box.handTo };
   // What all of it is for in one draft, read before any of it moves.
   const own = together(draftAnswers(was), ...(others.trim() === "" ? [] : [keptAnswers(was)]));
+  // Files that wait there with no words (#8676). Only where both drafts are for one bot for certain,
+  // by what this window and the storage say of each.
+  const goTo = [was, now].flatMap((key) => [draftRecipient(key), keptChoices(key).to]);
+  const isWaiting =
+    there.text === "" && goTo[0] !== "null" && goTo.every((each) => each === goTo[0]);
+  // One that another window took off there stays off.
+  if (isWaiting)
+    there.files = there.files.filter((file) => unsureFilesOf(now).get(fileIdOf(file)) !== false);
+  const isSame = (a: Attached, b: Attached) =>
+    isWaiting ? fileIdOf(a) === fileIdOf(b) : a.key === b.key;
+  /** Those that the box drawn for the stand-in doesn't show: its next change would take them off. */
+  const unseen = isWaiting
+    ? there.files.filter((file) => !box.files.some((each) => isSame(each, file)))
+    : [];
   const marks = privateCopies(was, now);
   // Storage can't speak for words it didn't take.
   const moved = unkeptDrafts().has(now)
@@ -639,11 +658,13 @@ export function followDraft(
   writeDraftChips(now, [...there.chips, ...added]);
   writeDraftTasks(now, [...new Set([...there.tasks, ...box.tasks])]);
   writeDraftList(`clawtrate.draft-files.${now}`, [...new Set([...there.names, ...box.names])]);
-  const files = box.files.filter((file) => !there.files.some((each) => each.key === file.key));
-  keepFiles(scope, to, [...there.files, ...files]);
+  const files = box.files.filter((file) => !there.files.some((each) => isSame(each, file)));
+  // An exact copy of the stand-in's draft leaves out what only this window has there.
+  const left = unseen.filter((file) => !there.files.includes(file));
+  keepFiles(scope, to, [...there.files, ...files, ...left]);
   moveWhy(was, now);
   moveQuotes(gatewayId, from, to);
-  return text === drawn;
+  return text === drawn && unseen.length === 0;
 }
 
 /** What Edit gives back of a waiting message. */
