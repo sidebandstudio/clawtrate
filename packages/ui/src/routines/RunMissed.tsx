@@ -1,6 +1,7 @@
 // Run now on the line of a routine's missed run, or of one its bot's plan was used up for, in its
 // chat (`RunNow.tsx`). It stands on the newest of those lines alone, until the routine has run
-// since, and only for who may run it.
+// since, and only for who may run it. The routine as it is now stands over the button, whole: the
+// line can be older than its last edit (#6501).
 import type { MissedRun } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import { useCardEnv } from "../cards/context.tsx";
@@ -32,12 +33,12 @@ export function RunMissed({
       onOpenTask={openTask ?? undefined}
       look="line"
     >
-      {({ button, under }) => (
+      {({ review, under }) => (
         <>
           <p className="event-line engine-line" data-side="center" data-testid="engine-line">
             {children}
-            {button}
           </p>
+          {review}
           {under}
         </>
       )}

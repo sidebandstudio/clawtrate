@@ -1,6 +1,7 @@
 // What the app asks about a routine held for its bot team's chat (#6496): whether that chat can be
-// used again now, what is different, and what Resume and Run now would do. It keeps nothing and
-// changes nothing. Resume and Run now are decided again when they are pressed.
+// used again now, what is different, and what Resume and Run now would do. Of one still on, whether
+// its next run will be held (#6762). It keeps nothing and changes nothing. Resume and Run now are
+// decided again when they are pressed.
 import { randomUUID } from "node:crypto";
 import type { Decision, Payload, StateView } from "../types.ts";
 import type { From } from "../turns/speaker.ts";
@@ -74,7 +75,8 @@ const jobs = ({ 7: bots }: Destination) =>
 
 /**
  * The check at `at`, for whoever `refusedTo` answers for: why a command of theirs is refused before
- * it is decided. Null for a routine that isn't held, undefined for one that isn't there.
+ * it is decided. Null for a routine that isn't held, undefined for one that isn't there. With `next`,
+ * one whose next run would be held is answered for too, by the decision that run goes by.
  */
 export function teamCheck(
   state: StateView,
@@ -82,17 +84,19 @@ export function teamCheck(
   at: number,
   refusedTo: (kind: string, payload: Payload) => string | undefined,
   from?: From,
+  next = false,
 ): TeamCheck | null | undefined {
   const routine = state.checkIn(checkInId);
   if (routine === undefined) return undefined;
   const { enabled, pausedReason, taskId } = routine;
+  const held = teamHold(state, routine, at);
   if (
-    enabled ||
-    (!routine.unconfirmedTeam && pausedReason !== "team" && pausedReason !== "team-lost")
+    (enabled ||
+      (!routine.unconfirmedTeam && pausedReason !== "team" && pausedReason !== "team-lost")) &&
+    !(next && held)
   )
     return null;
 
-  const held = teamHold(state, routine, at);
   const text = state.scheduledTeam(checkInId);
   const saved =
     text === undefined || text === "unconfirmed" ? undefined : (JSON.parse(text) as Destination);
@@ -113,7 +117,8 @@ export function teamCheck(
     const payload = { checkInId };
     const refused = refusedTo(kind, payload);
     if (refused !== undefined) return { refused };
-    return CHECKIN_DECIDERS[kind]!(state, { id: `look:${kind}`, kind, payload, at }, randomUUID);
+    const look = { ...{ id: `look:${kind}`, kind, payload, at }, ...(from && { from }) };
+    return CHECKIN_DECIDERS[kind]!(state, look, randomUUID);
   };
   const review =
     text === "unconfirmed" && !refusedTo("checkin.confirmTeam", { checkInId })
@@ -138,8 +143,10 @@ function resumeOf(decision: Decision): TeamCheck["resume"] {
 
 function runOf(decision: Decision): TeamCheck["run"] {
   if ("refused" in decision)
-    // At its bot's weekly limit the press asks whether to go past it.
-    return decision.refusedKind === "week-limit" ? {} : { refused: decision.refused };
+    // At its bot's weekly limit the press asks whoever may go past it whether to.
+    return decision.refusedKind === "week-limit" && decision.refusedDetail?.mayChange === true
+      ? {}
+      : { refused: decision.refused };
   const ran = decision.events.find(({ kind }) => kind === "checkin.ran")!.payload.run as CheckInRun;
   return ran.status === "sent" ? {} : { refused: ran.reason ?? "" };
 }

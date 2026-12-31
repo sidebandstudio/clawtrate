@@ -81,6 +81,25 @@ describe("apps on the wire", () => {
     expect(await read(other, "app.get", { appId })).toMatchObject({ ok: false, reason: APP_GONE });
   });
 
+  it("#7785: only clients that understand apps without a bot see them, even in Recently deleted", async () => {
+    const s = await served();
+    const appId = s.make();
+    s.ok("app.save", { appId });
+    await s.settled("bot.remove", { botId: "pip" });
+    const older = await owner(s.port);
+    const current = await owner(s.port);
+    older.send({ t: "follow", stream: "shell", apps: true });
+    current.send({ t: "follow", stream: "shell", apps: true, appsStay: true });
+    const kept = [{ id: appId, botId: "", taskId: null }];
+    expect(await nextOf(older, "shell")).toMatchObject({ apps: [] });
+    expect(await nextOf(current, "shell")).toMatchObject({ apps: kept });
+    expect(await read(older, "app.get", { appId })).toMatchObject({ ok: false, reason: APP_GONE });
+    expect(await read(current, "app.get", { appId })).toMatchObject({ value: kept[0] });
+    s.ok("app.remove", { appId });
+    expect(await read(older, "apps.removed", {})).toMatchObject({ value: { apps: [] } });
+    expect(await read(current, "apps.removed", {})).toMatchObject({ value: { apps: kept } });
+  });
+
   it("#6634: only followers asking for apps read summaries, without shapes or page values", async () => {
     const s = await served();
     const appId = s.make();
@@ -149,6 +168,7 @@ describe("apps on the wire", () => {
     expect(await writer.next()).toMatchObject({ t: "welcome" });
     for (const peer of [writer, await owner(s.port, ["claude"])]) {
       expect(await read(peer, "app.records", { appId })).toMatchObject({ ok: false });
+      expect(await read(peer, "app.activity", { appId })).toMatchObject({ ok: false });
       const ops = [{ op: "remove", id: "a", revision: 1 }];
       for (const result of [
         await command(peer, "app.write", { appId, ops }),
@@ -194,6 +214,10 @@ describe("apps on the wire", () => {
     expect(size()).toBe(MAX_APP_WRITE_BYTES);
     expect(await command(peer, "app.write", { appId, ops })).toMatchObject({ ok: true });
     expect(s.get(appId).changed).toBe(2 * MAX_APP_OPS);
+    const { changes, next } = s.activity(appId);
+    expect(changes.length).toBeLessThan(MAX_APP_OPS);
+    expect(next).toBe(changes.at(-1)!.change);
+    expect(s.activity(appId, { before: next }).changes[0]!.change).toBe(next! - 1);
   });
 
   it("#6634: no client makes or revises one, or writes as a bot or the engine", async () => {
@@ -267,7 +291,7 @@ describe("apps on the wire", () => {
       peer.send({ t: "follow", stream: "task", taskId });
       const { sequence } = await nextOf(peer, "task.snapshot");
       if (expire) s.ok("apps.expire", { before: s.clock.now });
-      else s.ok("app.purge", { appId });
+      else s.ok("app.purge", { appId, removedAt: s.clock.now });
       const cleared = { kind: "file.app", taskId, payload: { fileId, app: null } };
       expect(s.record().eventsAfter(Number(sequence), { taskId })).toMatchObject([cleared]);
       const live = await peer.next();
@@ -365,10 +389,10 @@ it("#6634: a bot moves only after its apps, including pages from chats, are dele
   expect(from.record.view((state) => state.bot(from.botId)?.status)).toBe("ready");
   const move = () => moveTo({ ...home, working: true }, from);
   const remove = async (appId: string) => {
-    from.commit("app.remove", { appId });
+    const removedAt = from.commit("app.remove", { appId }).events[0]!.occurredAt;
     await expect(move()).rejects.toThrow(HAS_APPS);
     expect(drop()).toBe(HAS_APPS);
-    from.commit("app.purge", { appId });
+    from.commit("app.purge", { appId, removedAt });
   };
   await remove(receipt.made[0]!);
   const { events } = from.commit("file.send", {

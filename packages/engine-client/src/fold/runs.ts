@@ -84,7 +84,10 @@ const detailArg = (item: WorkItem): string | null =>
 function callOf(item: WorkItem): { toolName: string | null; args: Record<string, unknown> } {
   switch (item.kind) {
     case "command":
-      return { toolName: "exec", args: commandArgs(item) ?? {} };
+      return {
+        toolName: "exec",
+        args: { ...commandArgs(item), ...(item.does && { does: item.does }) },
+      };
     case "file_change":
       return { toolName: "edit", args: { path: item.title } };
     case "search":
@@ -346,14 +349,42 @@ export type ReplyInfo = {
   first: boolean;
 } & Pick<Run, "textCall">;
 
-/** Its message to go again at its plan's reset; nothing once something else ended that wait. */
+/** Its message to go again at its plan's reset; nothing once a person ended that wait. */
 function atResetOf({ retry }: Turn): Pick<Run, "atReset"> {
   if (retry === undefined) return {};
-  const { at, state, why } = retry;
-  if (state !== "cancelled")
-    return { atReset: { at, state: state === "queued" ? "sent" : "waiting" } };
-  if (why === "missed") return { atReset: { at, state: "missed" } };
-  return why === "not-runnable" || why === "folder" ? { atReset: { at, state: "not-sent" } } : {};
+  const { at, state, why, week, triedAt } = retry;
+  if (state === "scheduled") return { atReset: { at, state: "waiting" } };
+  if (state === "queued")
+    return { atReset: { at, state: "sent", ...(triedAt !== undefined && { triedAt }) } };
+  if (why === "missed" || why === "moved") return { atReset: { at, state: why } };
+  return why === "not-runnable" || why === "folder"
+    ? { atReset: { at, state: "not-sent", ...(week && { week }) } }
+    : {};
+}
+
+/** Part of a model's id: a dot only before a digit, so no file or address. */
+const PART = String.raw`(?!\d+(?:\.\d+){3}(?:[/:]|$))[a-z0-9_-]+(?:\.\d[a-z0-9_-]*)*`;
+/** A plain id, `[1m]` after it too. */
+const PLAIN_ID = new RegExp(String.raw`^${PART}(?:\[\d+m\])?$`, "i");
+/** One with its maker, and `:free` or `:8b` after it, but no port. A folder can look the same. */
+const MAKERS_ID = new RegExp(
+  String.raw`^${PART}(?:/@?${PART}(?::(?!\d+(?:/|$))[\w-]+)?){1,3}$`,
+  "i",
+);
+
+/**
+ * The model the turn's attempt asked for, where that says more than the one it reported (#6788).
+ * What was typed as a model can be anything: nothing is said of what doesn't read as one, nor of
+ * one with a slash until a program took it.
+ */
+function askedOf(turn: Turn, reported: string | undefined): Pick<Run, "asked"> {
+  const { model, status } = turn;
+  // Put back to wait, it has asked for none: its next attempt says which.
+  if (model === undefined || status === "queued" || model === reported) return {};
+  const took = (turn.handed || status === "finished") && turn.failureKind !== "model-refused";
+  if (model.length > 100 || !(PLAIN_ID.test(model) || (took && MAKERS_ID.test(model)))) return {};
+  const unrecorded = took && status !== "running" && reported === undefined;
+  return { asked: { model, ...(unrecorded && { unrecorded: true as const }) } };
 }
 
 /**
@@ -369,7 +400,7 @@ export function runOf(
   messaged: (item: WorkItem) => Messaged | null = () => null,
   startedTask: (item: WorkItem) => string | null = () => null,
 ): Run {
-  const report = runReport(turn.ranModel, turn.ranEffort);
+  const report = runReport(turn.ranModel, turn.ranEffort, turn.subscriptionId !== undefined);
   const open = requests.filter((request) => request.status === "open");
   const approvals = new Map(
     requests.flatMap((r) => (r.itemId === undefined ? [] : [[r.itemId, r] as const])),
@@ -386,6 +417,7 @@ export function runOf(
     phase: null,
     model: report.ranModel ?? null,
     reportedEffort: report.ranEffort ?? null,
+    ...askedOf(turn, report.ranModel),
     text: text?.text ?? "",
     textSource: text === null ? null : "agent",
     textItemId: text?.messageId ?? null,
@@ -415,6 +447,7 @@ export function runOf(
     ...(turn.handed ? { startSaid: true as const } : {}),
     ...atResetOf(turn),
     endedAt: turn.endedAt,
+    ...(turn.status === "failed" && turn.worksOn !== undefined && { failedOn: turn.worksOn }),
     error:
       turn.status === "failed"
         ? {
@@ -462,6 +495,7 @@ export function runOf(
     stopRequestedAt: turn.stopRequested ? (turn.endedAt ?? turn.startedAt ?? turn.createdAt) : null,
     // What a message sent now does: steer this turn, or wait for one of its own.
     ...(turn.status === "running" ? { steerable: turn.canSteer && !turn.stopRequested } : {}),
+    ...(turn.status === "running" && turn.worksOn !== undefined && { filesWait: true as const }),
     // What that Stop did to the runs the turn's messages to other bots started, as the record says.
     ...(turn.handoffs?.length
       ? { handoffs: turn.handoffs.map(({ taskId, botId, stop }) => ({ taskId, botId, stop })) }

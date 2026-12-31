@@ -12,8 +12,9 @@ import {
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { forgetSheets } from "../src/kept-sheets.ts";
 import { BotTeamsSection } from "../src/settings/BotTeams.tsx";
 
 vi.mock("react-dom", async (original) => ({
@@ -62,6 +63,8 @@ beforeEach(() => {
 afterEach(async () => {
   if (tree) await act(() => tree!.unmount());
   tree = null;
+  // A sheet a check left open with changes would open again on them.
+  forgetSheets("engine-1");
   vi.unstubAllGlobals();
 });
 
@@ -211,6 +214,26 @@ it("#6490: a lead that works on its own is set to ask first, after its question"
 });
 
 it.each([
+  ["opencode", "runs a command."],
+  ["codex", "runs a command that changes something, unless that was already allowed."],
+  ["claude", "runs a command that changes something, unless that was already allowed."],
+  // Not known yet: only what every agent asks about.
+  [null, "runs a command that changes something."],
+])(
+  "#7001: the question whether a lead asks first says which commands it asks about on %s",
+  async (provider, commands) => {
+    const bindings = provider === null ? [] : [{ botId: "pip", provider, account: null }];
+    const page = await show([bot("pip", "Pip", { permissions: "full" }), JUNE], {
+      more: { accounts: { ...initialState.accounts, bindings } } as never,
+    });
+    await page.press(page.option(ASK));
+    expect(textOf(page.question()!)).toContain(
+      `Pip asks before it messages a bot, edits a file or ${commands}`,
+    );
+  },
+);
+
+it.each([
   [OWN, "ask", "full", ASK],
   [ASK, "full", "ask", OWN],
 ] as const)(
@@ -243,6 +266,7 @@ it.each([
 
     await page.button("Back");
     await page.button("Cancel");
+    await page.answer("Discard");
     expect(page.byId("bot-team-sheet")).toHaveLength(0);
     expect(page.control()).toBeUndefined();
     expect(page.sent).toEqual([change]);
@@ -447,6 +471,70 @@ it("#6490: an agent that can't ask yet can be let work on its own, never set to 
   expect(page.option(ASK).props.disabled).toBe(true);
   await page.now(setTo("pip", { permissions: "ask" }));
   expect(page.option(OWN).props.disabled).toBe(false);
+});
+
+describe("#6595: the choice that can be made is reachable by keyboard", () => {
+  const cantAsk = (asksNotYet: boolean) => ({
+    accounts: {
+      ...initialState.accounts,
+      accounts: [{ id: "a", provider: "claude", ...(asksNotYet && { asksNotYet }) }],
+      bindings: [{ botId: "pip", provider: "claude", account: "a" }],
+    } as never,
+  });
+  /** The choices that Tab stops at: a browser passes over a disabled one. */
+  const stops = (page: Shown) =>
+    page
+      .options()
+      .filter(({ props }) => props.tabIndex === 0 && !props.disabled)
+      .map(({ props }) => props["aria-label"]);
+  const key = (page: Shown, name: string) =>
+    act(() => {
+      const [group] = page.control()!.findAll((node) => node.props.role === "radiogroup");
+      (group!.props.onKeyDown as (event: object) => void)({ key: name, preventDefault() {} });
+    });
+
+  it("#6595: with the current choice turned off, Tab stops at the other one, which still asks first", async () => {
+    const page = await show([PIP, JUNE], { more: cantAsk(true) });
+    expect(page.option(ASK).props.disabled).toBe(true);
+    expect(stops(page)).toEqual([OWN]);
+    expect(page.chosen()).toBe(ASK);
+    // The arrows don't choose the one that is off.
+    for (const name of ["ArrowRight", "ArrowLeft", "ArrowDown", "ArrowUp", "End"]) {
+      await key(page, name);
+      expect(page.question(), name).toBeUndefined();
+    }
+    // Enter and Space press a button with no click of a mouse.
+    await page.press(page.option(OWN), 0);
+    expect(textOf(page.question()!)).toContain("Let Pip work on its own?");
+    await page.answer("Cancel", 0);
+    expect(page.question()).toBeUndefined();
+    expect(page.sent).toEqual([]);
+    expect(page.chosen()).toBe(ASK);
+    expect(stops(page)).toEqual([OWN]);
+
+    await page.press(page.option(OWN), 0);
+    await page.answer(OWN, 0);
+    expect(page.sent).toEqual([
+      { type: "setBotPermissions", botId: "pip", permissions: "full", stamp: STAMP },
+    ]);
+  });
+
+  it("#6595: with every choice turned off Tab stops at none, and at the current one once they are back", async () => {
+    const page = await show([PIP, JUNE], { more: cantAsk(true) });
+    await page.now((state) => ({
+      connection: { ...state.connection, status: "connecting", gatewayId: null } as never,
+    }));
+    expect(page.options().map(({ props }) => props.disabled)).toEqual([true, true]);
+    expect(stops(page)).toEqual([]);
+    expect(page.chosen()).toBe(ASK);
+    await page.now((state) => ({
+      connection: { ...state.connection, status: "connected", gatewayId: "engine-1" },
+    }));
+    expect(stops(page)).toEqual([OWN]);
+    await page.now(() => cantAsk(false));
+    expect(stops(page)).toEqual([ASK]);
+    expect(page.sent).toEqual([]);
+  });
 });
 
 it("#6490: an engine that doesn't say how the bot works shows nothing of it", async () => {

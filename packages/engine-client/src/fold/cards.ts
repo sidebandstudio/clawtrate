@@ -1,6 +1,5 @@
 // An agent's open requests as the cards a task shows: a question card, or an approval card.
 import {
-  allowedActionOf,
   type ApprovalAction,
   type ApprovalCard,
   type ApprovalDecision,
@@ -14,6 +13,9 @@ import {
 } from "@clawtrate/core";
 import {
   ALLOW_RUN,
+  allowedOf,
+  ruledOut,
+  type BotRules,
   CHECK_AGAIN,
   type AgentRequest,
   type AskedFile,
@@ -65,13 +67,13 @@ export function questionCard(request: AgentRequest): QuestionCard {
         options: request.options.map((option, index) => ({
           index,
           label: option.label,
-          description: null,
+          description: option.description ?? null,
           value: option.id,
         })),
         optionsOmitted: 0,
         multiSelect: false,
         // An approval drawn as a question is answered by its options alone.
-        allowsOther: request.kind === "question",
+        allowsOther: request.kind === "question" && request.optionsOnly !== true,
         ...(request.secret === true && { secret: true }),
       },
     ],
@@ -84,6 +86,8 @@ export function questionCard(request: AgentRequest): QuestionCard {
     ordinary: true,
     sent: null,
     settledBy: [],
+    ...(request.delivery !== undefined && { delivery: request.delivery }),
+    ...(request.answeredAt !== undefined && { answeredAt: request.answeredAt }),
     ...(request.you !== undefined && { you: request.you }),
     ...(request.canAnswer !== undefined && { canAnswer: request.canAnswer }),
   };
@@ -151,7 +155,11 @@ const settingOption = (request: AgentRequest): string | undefined =>
  * engine's own answer on an exact action (`RequestAction.exact`): its option is the one that allows
  * once, sent with `always`. Only a request for this Mac's consent offers its own.
  */
-export function optionFor(request: AgentRequest, decision: ApprovalDecision): string | undefined {
+export function optionFor(
+  request: AgentRequest,
+  decision: ApprovalDecision,
+  rules?: BotRules,
+): string | undefined {
   // An email: Send, or Don't send; never for good.
   if (request.action?.mail !== undefined) {
     const id = decision === "allow-once" ? "send" : decision === "deny" ? "decline" : undefined;
@@ -169,8 +177,14 @@ export function optionFor(request: AgentRequest, decision: ApprovalDecision): st
       ? request.options.find((option) => option.id === ALLOW_RUN)?.id
       : undefined;
   const engines = decision === "allow-always" && !request.action?.computer;
-  if (engines && !allowedActionOf(request.action && shownAction(request, request.action)))
+  // Shared cards, including the phone, never offer a generic Always on Read.
+  // The desktop can separately echo a scope that was displayed in full.
+  if (engines && request.action?.kind === "tool" && request.action.tool === "Read")
     return undefined;
+  if (engines) {
+    const allowed = allowedOf(request.action);
+    if (!allowed || request.ruleAsked || ruledOut(rules, allowed)) return undefined;
+  }
   const wanted = engines ? "allow-once" : decision;
   return request.options.find((option) => decisionOf(option.id) === wanted)?.id;
 }
@@ -180,7 +194,7 @@ export const answeredByStanding = (request: AgentRequest): boolean =>
   (request.answer as { standing?: unknown } | null)?.standing === true;
 
 /** The decision the option chosen made, a "Decline and stop" being a Deny. */
-function chosen(request: AgentRequest): ApprovalDecision | null {
+export function chosen(request: AgentRequest): ApprovalDecision | null {
   const answer = request.answer as { optionId?: unknown; always?: unknown } | null;
   const optionId = answer?.optionId;
   if (typeof optionId !== "string") return null;
@@ -258,7 +272,11 @@ function givenOn({ answer }: AgentRequest): { on?: string } {
   return typeof on === "string" ? { on } : {};
 }
 
-export function approvalCard(request: AgentRequest, botId: string | null): ApprovalCard {
+export function approvalCard(
+  request: AgentRequest,
+  botId: string | null,
+  rules?: BotRules,
+): ApprovalCard {
   const no = request.byOwner === true ? optionFor(request, "deny") : undefined;
   const asked = settingAsked(request.id);
   // An engine from before calls a setting's no "Decline"; every such card says it alike.
@@ -286,7 +304,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
     inferred: false,
     outcomeUnknown: false,
     applicationStatus: null,
-    allowedDecisions: ORDER.filter((decision) => optionFor(request, decision) !== undefined),
+    allowedDecisions: ORDER.filter((decision) => optionFor(request, decision, rules) !== undefined),
     unavailableDecisions: [],
     parentSessionKey: null,
     relation: null,
@@ -298,6 +316,7 @@ export function approvalCard(request: AgentRequest, botId: string | null): Appro
       detail: request.text ?? null,
       ...(request.textCut === true && { detailCut: true }),
       ...sentFilesOf(request.files),
+      ...(request.routineTarget && { routineTarget: request.routineTarget }),
       ...(request.toBot !== undefined && { toBot: request.toBot }),
       severity: null,
       pluginId: null,

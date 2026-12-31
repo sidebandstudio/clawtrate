@@ -46,6 +46,8 @@ export async function createGatewayStandIn() {
     heartbeatMs: 45_000,
     acks: true,
     resumes: true,
+    /** Whether a session that comes back is sent what it missed at once, or by `replay`. */
+    replays: true,
     /** Nobody answers any more where a session is to be resumed. */
     gone: false,
     /** Closes the next connection with this, at once after it said who it is. */
@@ -56,6 +58,12 @@ export async function createGatewayStandIn() {
   };
 
   const send = (frame: object) => socket?.send(JSON.stringify(frame));
+  let missed: typeof log = [];
+  /** Sends the first so many of what a session missed, or all that is left and that it was all. */
+  const replay = (count = Infinity) => {
+    for (const one of missed.splice(0, count)) send({ op: 0, ...one });
+    if (count === Infinity) send({ op: 0, t: "RESUMED", s: (seq += 1), d: {} });
+  };
   server.on("connection", (made, request) => {
     made.on("error", () => {});
     made.send(JSON.stringify({ op: 10, d: { heartbeat_interval: control.heartbeatMs } }));
@@ -79,9 +87,8 @@ export async function createGatewayStandIn() {
       }
       if (!control.resumes || given.session_id !== `session-${session}`)
         return made.send(JSON.stringify({ op: 9, d: false }));
-      for (const one of log)
-        if (one.s > Number(given.seq)) made.send(JSON.stringify({ op: 0, ...one }));
-      made.send(JSON.stringify({ op: 0, t: "RESUMED", s: (seq += 1), d: {} }));
+      missed = log.filter((one) => one.s > Number(given.seq));
+      if (control.replays) replay();
     });
   });
 
@@ -170,6 +177,7 @@ export async function createGatewayStandIn() {
     texts: (channel: string) =>
       [...shown.values()].filter((one) => one.channel === channel).map(({ body }) => body.content),
     send,
+    replay,
     /** Something happened there. It is kept for a session that comes back. */
     happen(t: string, d: object) {
       const one = { s: (seq += 1), t, d };

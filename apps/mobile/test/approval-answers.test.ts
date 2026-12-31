@@ -7,6 +7,7 @@ import {
   type BridgeCommand,
   type ClawtrateState,
 } from "@clawtrate/core";
+import { OutcomeUnknownError } from "@clawtrate/engine-client";
 import { describe, expect, it } from "vitest";
 import { APPROVAL_CATEGORY as SENT_CATEGORY } from "../../../packages/push-sender/src/handler.ts";
 import type { RequestAction } from "../../../packages/engine/src/wire/frames.ts";
@@ -29,11 +30,13 @@ function machine(
   options: {
     status?: string;
     action?: RequestAction;
+    text?: string;
     unread?: true;
     canApprove?: boolean;
     engineId?: string;
     connected?: boolean;
     refuse?: true;
+    lost?: true;
   } = {},
 ) {
   const { status = "open", canApprove = true, engineId = IDS.engineId, connected = true } = options;
@@ -48,7 +51,9 @@ function machine(
   });
   const sent: BridgeCommand[] = [];
   const { action = { kind: "command", command: "npm test" } } = options;
-  const record = { requests: [{ turnId: "turn-1", id: "call-1", status, action }] };
+  const record = {
+    requests: [{ turnId: "turn-1", id: "call-1", status, action, text: options.text }],
+  };
   const answering: Answering = {
     client: { store },
     work: {
@@ -59,9 +64,21 @@ function machine(
       sent.push(command);
       if (command.type === "resolveApproval" && options.refuse)
         throw new Error("That question is no longer open.");
+      if (command.type === "resolveApproval" && options.lost) {
+        store.set({
+          ...store.get(),
+          connection: { ...store.get().connection, status: "connecting" },
+        });
+        throw new OutcomeUnknownError();
+      }
     },
   };
-  return { answering, sent: () => sent.map((each) => each.type), commands: sent };
+  /** Connected again, with the request as the engine has it now. */
+  const back = (now: { status: string; answer?: unknown }) => {
+    Object.assign(record.requests[0]!, now);
+    store.set({ ...store.get(), connection: { ...store.get().connection, status: "connected" } });
+  };
+  return { answering, sent: () => sent.map((each) => each.type), commands: sent, back };
 }
 
 describe("#3754: an approval's notification", () => {
@@ -96,7 +113,7 @@ describe("#3754: an approval's notification", () => {
     const { answering, commands } = machine();
     expect(await answerApproval(answering, { ...NOTICE, decision: "allow-once" })).toBeNull();
     expect(commands).toEqual([
-      { type: "openSession", key: "task-1" },
+      { type: "openSession", key: "task-1", preview: true },
       {
         type: "resolveApproval",
         key: "task-1",
@@ -105,7 +122,7 @@ describe("#3754: an approval's notification", () => {
         expiresInDays: null,
         shownDigest: null,
       },
-      { type: "closeSession", key: "task-1" },
+      { type: "closeSession", key: "task-1", preview: true },
     ]);
   });
 
@@ -139,6 +156,24 @@ describe("#3754: an approval's notification", () => {
     expect(NOT_ANSWERED.unreachable).toMatch(/Open the task/);
   });
 
+  it("#8320: an answer the connection went silent under is looked up again before anything is said", async () => {
+    const answer = async (now?: { status: string; answer?: unknown }) => {
+      const { answering, sent, back } = machine({ lost: true });
+      const words = answerApproval(answering, { ...NOTICE, decision: "allow-once" }, 30);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (now) back(now);
+      const said = await words;
+      expect(sent()).toEqual(["openSession", "resolveApproval", "closeSession"]);
+      return said;
+    };
+    expect(await answer({ status: "answered", answer: { optionId: "approved" } })).toBeNull();
+    expect(await answer({ status: "answered", answer: { optionId: "denied" } })).toBe(
+      NOT_ANSWERED.gone,
+    );
+    expect(await answer({ status: "open" })).toBe(NOT_ANSWERED.unsure);
+    expect(await answer()).toBe(NOT_ANSWERED.unsure);
+  });
+
   it("never answers a connector call's approval its notification names, and says to review it in the app", async () => {
     // An engine before #3798 still names it with both ids, and a delivered notification keeps them.
     const connectors: RequestAction[] = [
@@ -168,6 +203,14 @@ describe("#3754: an approval's notification", () => {
     const { answering, sent } = machine({ unread: true });
     expect(await answerApproval(answering, { ...NOTICE, decision: "allow-once" }, 20)).toBe(
       NOT_ANSWERED.unreachable,
+    );
+    expect(sent()).toEqual(["openSession", "closeSession"]);
+  });
+
+  it("#7166: a delivered Allow with extra text to review directs the person to the card", async () => {
+    const { answering, sent } = machine({ text: "Count the ferns by the pond." });
+    expect(await answerApproval(answering, { ...NOTICE, decision: "allow-once" })).toBe(
+      NOT_ANSWERED.card,
     );
     expect(sent()).toEqual(["openSession", "closeSession"]);
   });

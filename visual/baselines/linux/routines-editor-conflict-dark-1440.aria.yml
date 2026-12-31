@@ -27,7 +27,7 @@
             - listitem:
               - button "Disk space watch, routine run": Disk space watch
             - listitem:
-              - button "Show 13 more"
+              - button "Show 13 more, unread": Show 13 more
             - listitem:
               - button "Settled"
         - listitem:
@@ -103,6 +103,9 @@
         - text: Morning digest, short
       - text: Bot
       - paragraph: Marlow
+      - text: Model
+      - paragraph: gpt-5.5
+      - button "Change model"
       - text: Instructions
       - textbox "Instructions":
         - /placeholder: What should Marlow do each time?
@@ -116,5 +119,8 @@
       - text: Time zone
       - 'button "Time zone: New York"': New York
       - group: More
+    - paragraph:
+      - text: The next answer will be in a new task under Marlow. The run may wait for approval.
+      - button "Bot settings"
     - button "Cancel"
 - status

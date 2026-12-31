@@ -23,8 +23,8 @@
             - listitem:
               - button "Main"
             - listitem:
-              - button "Pip, Otto and Marlow"
-              - button "Settle Pip, Otto and Marlow"
+              - button "Real estate"
+              - button "Settle Real estate"
             - listitem:
               - button "Trip to the coast in March, last run failed": Trip to the coast in March
               - button "Settle Trip to the coast in March"
@@ -77,13 +77,13 @@
         - strong: Thursday at 5:30 PM or Saturday at 10:00 AM.
         - text: Both are open for a tour of 30 minutes.
       - paragraph: Friday is taken all day.
-    - region "The team was stopped 5:38 PM":
-      - heading "The team was stopped 5:38 PM" [level=2]:
-        - text: The team was stopped
+    - region "Asked the team to stop 5:38 PM":
+      - heading "Asked the team to stop 5:38 PM" [level=2]:
+        - text: Asked the team to stop
         - time: 5:38 PM
       - list:
         - listitem: Pip Stopped after 30s
-        - listitem: Otto Stopped while it waited for you. Its request is closed
+        - listitem: Otto Stopped while waiting
         - listitem:
           - button "Marlow Had answered at 5:38 PM"
       - paragraph: Completed actions are not undone.
@@ -91,5 +91,6 @@
   - button "Attach files"
   - textbox "Message Pip"
   - button "Send to Pip" [disabled]
-  - status: Stopped. Nobody on the team is working.
+  - text: Runs on Claude Code
+  - status: Pip stopped. Otto stopped.
 - status

@@ -27,8 +27,8 @@ export function teamBotNames(
 }
 
 /**
- * The titles of one bot's `tasks`. A team's chat is called by the bots it began with, as the team
- * may have others by now, unless a person gave it a name of its own.
+ * The recorded titles of one bot's `tasks`, the same wherever a chat is named. Only team chats
+ * that would read alike also say which team, how it talks and the bots each began with.
  */
 export function railTaskTitles(
   tasks: readonly Task[],
@@ -48,8 +48,7 @@ export function railTaskTitles(
   );
   const named = chats.map(({ task, chat, team }) => {
     const beside = chats.filter((each) => each.task !== task && each.chat.teamId === chat.teamId);
-    const given =
-      task.title !== team?.name && !beside.some((each) => each.task.title === task.title);
+    const name = task.title.trim();
     // After the lead, the bots another chat of the team hasn't: a full row cuts a name's end.
     const [lead, ...rest] = chat.botIds;
     const everywhere = (id: string) => beside.every((each) => each.chat.botIds.includes(id));
@@ -57,19 +56,23 @@ export function railTaskTitles(
       ...(lead === undefined ? [] : [lead]),
       ...rest.toSorted((a, b) => Number(everywhere(a)) - Number(everywhere(b))),
     ];
-    return { task, chat, team, name: given ? task.title : teamBotNames(botIds, bots, team) };
+    return { task, chat, team, name, members: teamBotNames(botIds, bots, team) };
   });
   const titles = new Map(
-    named.map(({ task, chat, team, name }) => {
+    named.map(({ task, chat, team, name, members }) => {
       const alike = named.filter((each) => each.task !== task && each.name === name);
-      const here = alike.filter((each) => each.chat.teamId === chat.teamId);
+      const sameBots = alike.some(
+        (each) => each.members === members && each.chat.route !== chat.route,
+      );
       const parts = [
-        alike.length > here.length && team && team.name !== name && team.name,
-        here.some((each) => each.chat.route !== chat.route) && ROUTES[chat.route],
         name,
+        // Two teams' chats: a person can give one the other's name.
+        alike.some((each) => each.chat.teamId !== chat.teamId) && team?.name !== name && team?.name,
+        sameBots && ROUTES[chat.route],
+        (!name || alike.length > 0) && members,
       ];
-      return [task, parts.filter(Boolean).join(" · ")];
+      return [task.key, parts.filter(Boolean).join(" · ")];
     }),
   );
-  return (task: Task): string => titles.get(task) ?? railTaskTitle(task);
+  return (task: Task): string => titles.get(task.key) ?? railTaskTitle(task);
 }

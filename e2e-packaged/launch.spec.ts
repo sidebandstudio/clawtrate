@@ -8,10 +8,14 @@ import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_pr
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import {
+  closeSync,
+  constants,
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -24,7 +28,7 @@ import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
-import { appScripts, holdsLiteral } from "../apps/desktop/packaging/app-scripts.ts";
+import { appScripts, appsProblem, holdsLiteral } from "../apps/desktop/packaging/app-scripts.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
 import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
@@ -34,10 +38,12 @@ import { SLOW_START_MS, STARTING_TITLE } from "../apps/desktop/src/main/starting
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
+import { appsAskedOff } from "../packages/engine/src/apps/on.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
-import { CLOSED_MS } from "../packages/engine/src/record-switch.ts";
+import { ATTEMPT_FILE, CLOSED_MS } from "../packages/engine/src/record-switch.ts";
 import { migrateTo, SCHEMA_VERSION } from "../packages/engine/src/schema.ts";
+import { BUSY_MS, longestWait } from "./busy-frame.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort, ownWindow } from "./desktop-driver.ts";
@@ -45,6 +51,7 @@ import { firstTask } from "./first-task.ts";
 import { computerLinkIdle } from "./first-run/computer.ts";
 import { hostCheck, hostCheckProblem, type Answer } from "./computer-host.ts";
 import { quitWithin } from "./quit.ts";
+import { runsEnded } from "./runs-ended.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
   CHECKOUT,
@@ -57,6 +64,7 @@ import {
   askToClose,
   integrityLevels,
   mainWindowTitle,
+  openQuestion,
   taskbarOverlayDescription,
   windowsProcesses,
 } from "./windows.ts";
@@ -252,7 +260,10 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   expect(page_.process).toBe("undefined");
   // The whole bridge: `attach` hands a
   // file's bytes to the main process for a later message, `save` hands it the bytes of a file
-  // the Work pane holds to save where the person chooses, `openPicture` hands it a PNG the
+  // the Work pane holds to save where the person chooses, `saveWorkFile` names a file in a bot's
+  // folder, by its task or bot and its path, with the engine it was opened on: the main process
+  // checks those again, reads the file from that engine alone and asks the person where to save it,
+  // so the page gives no bytes and no place to write, `openPicture` hands it a PNG the
   // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
   // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
@@ -268,16 +279,23 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
-  // On both, `chatOnScreen` says which chat is on screen, by its id, or none.
-  // Only on a Mac, `haptic` asks for a tap on the trackpad, `setUnsent` says whether the window
-  // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
-  // screen, and opens the page of each in System Settings. Anything else here is a regression.
+  // On both, `chatOnScreen` says which chat is on screen, by its id, or none, and `setUnsent` says
+  // what the window holds that a quit would lose.
+  // Only on a Mac, `haptic` asks for a tap on the trackpad, and `macPermissions` reads whether macOS
+  // lets the app see and use the screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
+  // `draftsChanged` read and write the second copy of unsent messages, and `onDraftCopyState` hears
+  // whether it could be written (#6853). `copiedTheme` reads the theme in it for the first picture
+  // (#6863). Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
     "chatOnScreen",
     "chooseFolder",
     "computerKeys",
+    "copiedTheme",
     "desktopUpdates",
+    "draftCopy",
+    "draftsAre",
+    "draftsChanged",
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
@@ -286,6 +304,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onAppSetting",
     "onChatLink",
     "onDifferentiateColor",
+    "onDraftCopyState",
     "onFullScreen",
     "onLowPower",
     "onMenuShortcut",
@@ -295,15 +314,19 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onThermalState",
     "onWindowMenuKey",
     "openPicture",
+    "openTailscaleCertificates",
     "pasteSetupLink",
     "platform",
     "save",
+    "saveAppExport",
     "saveHanded",
     "saveHandedFiles",
+    "saveWorkFile",
     "send",
     "setBackground",
     "setBadge",
-    ...(process.platform === "darwin" ? ["setUnsent"] : []),
+    ...(process.platform === "linux" ? [] : ["setUnsent"]),
+    "showPicture",
     "storageWritten",
     "undoInPage",
     "windowMenu",
@@ -526,6 +549,44 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
   await expect(work).toBeHidden();
 });
 
+test("the window answers while the frame of a bot's page is busy", async () => {
+  const bot = (await hello()).state.bots.find((each) => each.name === "Juniper");
+  expect(bot, "the bot made above").toBeDefined();
+  const folder = join(USER_DATA, "engine", "bots", bot!.id, "out");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "ridge-loop.html"), "<h1>Ridge loop</h1>");
+  writeFileSync(
+    join(folder, "planets.tsx"),
+    "export default function Planets() { return <h1>Planets</h1>; }",
+  );
+  const transcript = page.getByTestId("transcript");
+  const composer = page.getByTestId("composer-input");
+  // Drawn under its message, where nothing of it runs, and one that runs in the chat.
+  const said = transcript.getByText(HANDED_OVER, { exact: true });
+  for (const [asked, drawn, heading] of [
+    ["Please hand over out/ridge-loop.html", "handed-page", "Ridge loop"],
+    ["publish page out/planets.tsx", "interactive-page", "Planets"],
+  ] as const) {
+    const before = await said.count();
+    await composer.fill(asked);
+    await composer.press("Enter");
+    await expect(said).toHaveCount(before + 1, { timeout: 30_000 });
+    const post = transcript.getByTestId(drawn);
+    const inside = post.frameLocator("iframe");
+    await expect(post).toHaveCount(1, { timeout: 30_000 });
+    await post.scrollIntoViewIfNeeded();
+    await expect(inside.getByRole("heading", { name: heading })).toBeVisible({ timeout: 30_000 });
+    // Both are measured before the test fails, so one run says it of each. A window on the frame's
+    // own thread would wait all of it; one that is covered takes a turn each second.
+    expect
+      .soft(
+        await longestWait(page, inside.locator("body")),
+        `${heading}: the window's longest wait`,
+      )
+      .toBeLessThan(BUSY_MS / 2);
+  }
+});
+
 test("F-735: Settings and New Task do the same thing once by menu or keyboard", async () => {
   // CDP reaches the window, not the native menu. Take each click's shortcut into the window.
   const shortcuts: MenuShortcut[] = [];
@@ -561,6 +622,19 @@ test("F-735: Settings and New Task do the same thing once by menu or keyboard", 
     await expect(page.getByTestId("composer-input")).toBeFocused();
     expect(await tasks()).toBe(before + 1);
   }
+});
+
+test("#8164: the packaged app exposes no chat update list, saves no versions and shows no batch controls", async () => {
+  expect(
+    await page.evaluate(() => {
+      const { desktopUpdates } = (
+        window as unknown as { clawtrateHost: { desktopUpdates: DesktopUpdates } }
+      ).clawtrateHost;
+      return "computers" in desktopUpdates;
+    }),
+  ).toBe(false);
+  expect(existsSync(join(USER_DATA, "computer-versions.json"))).toBe(false);
+  await expect(page.getByRole("button", { name: /^(Update all|Review updates)$/ })).toHaveCount(0);
 });
 
 test("starts with the update tracks compiled into the packaged app", async () => {
@@ -900,10 +974,14 @@ test("runs its renderer in the operating system's sandbox", () => {
     const renderers = helpers().filter(({ command }) => /\s--type=renderer(\s|$)/.test(command));
     expect(renderers.length, "the app's renderer processes").toBeGreaterThan(0);
     const levels = integrityLevels([APP_PID, ...renderers.map(({ pid }) => pid)]);
-    for (const { pid, command } of renderers) {
-      expect(command, `renderer ${pid}`).not.toMatch(/\s--no-sandbox(\s|$)/);
+    // One can end before its level is read, as the frame of a page that was closed does.
+    const now = new Set(helpers().map(({ pid }) => pid));
+    const read = renderers.filter(({ pid }) => levels.get(pid) !== undefined || now.has(pid));
+    expect(read.length, "renderers that still ran").toBeGreaterThan(0);
+    for (const { pid } of read)
       expect(levels.get(pid), `integrity level of renderer ${pid}`).toBe(0);
-    }
+    for (const { pid, command } of renderers)
+      expect(command, `renderer ${pid}`).not.toMatch(/\s--no-sandbox(\s|$)/);
     expect(levels.get(APP_PID), "integrity level of the main process").toBeGreaterThan(0);
     return;
   }
@@ -945,6 +1023,23 @@ test("#6292: the Mac app's own engine carries the sender its build was given, an
   const scripts = appScripts(join(realpathSync(APP), "Contents/Resources/app.asar"));
   expect(scripts.some((text) => holdsLiteral(text, sender!))).toBe(true);
   expect(scripts.filter((text) => text.includes("push.clawtrate.dev"))).toEqual([]);
+});
+
+test("a package made with CLAWTRATE_APPS=off has an engine without apps, and its window shows none", async () => {
+  test.skip(!appsAskedOff(process.env.CLAWTRATE_APPS), "Only for a package made with apps off");
+  const resources = WINDOWS ? "resources" : "Contents/Resources";
+  expect(appsProblem(join(realpathSync(APP), resources, "app.asar"), "off")).toBeUndefined();
+  const { state } = await hello();
+  expect(state.connection).toMatchObject({ status: "connected", apps: false });
+  expect(state.apps).toBeUndefined();
+  await expect(page.getByRole("button", { name: "Routines", exact: true })).toBeVisible();
+  await expect(page.getByRole("group", { name: "Apps", exact: true })).toHaveCount(0);
+  await expect(page.getByText("Apps", { exact: true })).toHaveCount(0);
+  // Search names what it looks through: no apps among it.
+  await page.keyboard.press("ControlOrMeta+k");
+  const search = "Search bots, tasks, messages, files, links and settings";
+  await expect(page.getByPlaceholder(search, { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
 });
 
 test("#3636: the Mac app includes its speech helper, and a setup sandbox has no Dictate and never starts it", async () => {
@@ -1273,6 +1368,18 @@ test("#5901: a long start shows the small window first, then a chat with every r
   const dir = realpathSync.native(
     mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "long-start-")),
   );
+  let pending: { path: string; fd: number } | undefined;
+  // Also release the reader if the copy never opens its debugging port.
+  const releaseMigration = () => {
+    if (!pending) return;
+    const { path, fd } = pending;
+    pending = undefined;
+    try {
+      rmSync(path);
+    } finally {
+      closeSync(fd);
+    }
+  };
   let port = 0;
   /** The titles of the app's pages, from Chromium itself: none of them is asked anything. */
   const titles = async () => {
@@ -1292,6 +1399,14 @@ test("#5901: a long start shows the small window first, then a chat with every r
         migrateTo(record, SCHEMA_VERSION - 1);
       } finally {
         record.close();
+      }
+      // On a busy Mac the small window can come and go between two looks at Chromium.
+      // Hold this copy at its read of the previous migration attempt until we see the window.
+      // Removing the pipe and closing the writer leaves it with no previous attempt.
+      if (!WINDOWS) {
+        const path = join(home, ATTEMPT_FILE);
+        execFileSync("/usr/bin/mkfifo", [path]);
+        pending = { path, fd: openSync(path, constants.O_RDWR | constants.O_NONBLOCK) };
       }
     },
     async (shown) => {
@@ -1316,12 +1431,16 @@ test("#5901: a long start shows the small window first, then a chat with every r
     },
     async (opened) => {
       port = opened;
-      await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+      try {
+        await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+      } finally {
+        releaseMigration();
+      }
     },
-  );
+  ).finally(releaseMigration);
 });
 
-test("#6134: files added to a message are there after a quit and after a forced end, and go with it", async () => {
+test("#6134: a message's words and files are there after a quit and after a forced end, and go with it", async () => {
   test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
   test.setTimeout(240_000);
   const dir = realpathSync.native(
@@ -1344,16 +1463,37 @@ test("#6134: files added to a message are there after a quit and after a forced 
       .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
       .click({ timeout: 30_000 });
   };
-  /** Opens the bot's chat, whose box holds the words and both files, none said to be lost. */
-  const whole = async (shown: Page) => {
+  const chips = (shown: Page) => shown.locator(".composer .attachments .chip");
+  /**
+   * What the page keeps, for a failure to say (#6853): how many entries there are, the name and
+   * length of each of a draft, and the file chips. Never the words.
+   */
+  const kept = async (shown: Page) => ({
+    ...(await shown.evaluate(() => {
+      const names = Array.from(
+        { length: localStorage.length },
+        (_, at) => localStorage.key(at) ?? "",
+      );
+      const drafts = names.filter((name) => name.startsWith("clawtrate.draft"));
+      const lengths = drafts.map((name) => [name, localStorage.getItem(name)?.length ?? null]);
+      return { entries: names.length, drafts: Object.fromEntries(lengths) as object };
+    })),
+    chips: await chips(shown).allTextContents(),
+  });
+  let before: object | undefined;
+  /** Opens the bot's chat, whose box holds `words` and both files, none said to be lost. */
+  const whole = async (shown: Page, words: string) => {
     await open(shown);
-    await expect(shown.getByTestId("composer-input")).toHaveValue("Both of these");
-    await expect(shown.locator(".composer .attachments .chip")).toHaveText([
-      /image\.png/,
-      /plan\.txt/,
-    ]);
-    await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
-    expect(onDisk()).toBe(2);
+    try {
+      await expect(shown.getByTestId("composer-input")).toHaveValue(words);
+      await expect(chips(shown)).toHaveText([/image\.png/, /plan\.txt/]);
+      await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
+      expect(onDisk()).toBe(2);
+    } catch (error) {
+      const now = await kept(shown).catch(String);
+      console.log(`#6853 kept: ${JSON.stringify({ before, now, filesOnDisk: onDisk() })}`);
+      throw error;
+    }
   };
   await withCopy(
     dir,
@@ -1368,7 +1508,8 @@ test("#6134: files added to a message are there after a quit and after a forced 
       await shown.getByTestId("composer-input").fill("Both of these");
       await shown.locator('.composer input[type="file"]').setInputFiles(files);
       await expect.poll(onDisk).toBe(2);
-      await whole(shown);
+      await whole(shown, "Both of these");
+      before = await kept(shown);
     },
   );
   await withCopy(
@@ -1376,7 +1517,9 @@ test("#6134: files added to a message are there after a quit and after a forced 
     [],
     () => {},
     async (shown) => {
-      await whole(shown);
+      await whole(shown, "Both of these");
+      await shown.getByTestId("composer-input").fill("Both of these, today");
+      before = await kept(shown);
       // What the page keeps is on the disk within seconds, with no quit to say so.
       await sleep(5_000);
     },
@@ -1388,15 +1531,128 @@ test("#6134: files added to a message are there after a quit and after a forced 
     [],
     () => {},
     async (shown) => {
-      await whole(shown);
+      await whole(shown, "Both of these, today");
       await shown.getByTestId("composer-input").press("Enter");
       const transcript = shown.getByTestId("transcript");
-      await expect(transcript.getByText("Both of these", { exact: true })).toHaveCount(1);
+      await expect(transcript.getByText("Both of these, today", { exact: true })).toHaveCount(1);
       await expect(transcript.getByText("plan.txt").first()).toBeVisible();
-      await expect(shown.locator(".composer .attachments .chip")).toHaveCount(0);
+      await expect(chips(shown)).toHaveCount(0);
       await expect.poll(onDisk).toBe(0);
+      // The chat shows the words before the engine has them. The reply says that their run began.
+      await expect(
+        transcript.getByText("Hello from the scripted bot.", { exact: true }),
+      ).toHaveCount(1, { timeout: 30_000 });
     },
   );
+});
+
+test("#6853: a message's words and file outlive the browser's storage, and a sent one doesn't return with it", async () => {
+  test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
+  test.setTimeout(240_000);
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "words-kept-")),
+  );
+  const storage = join(dir, "data", "Local Storage");
+  const before = join(dir, "storage-before");
+  const name = `Tansy ${randomBytes(4).toString("hex")}`;
+  const words = "Water the beds";
+  const plan = {
+    name: "plan.txt",
+    mimeType: "text/plain",
+    buffer: Buffer.from("Rows one to four"),
+  };
+  const open = async (shown: Page) => {
+    await shown
+      .getByTestId("bot-list")
+      .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+      .click({ timeout: 30_000 });
+  };
+  const chips = (shown: Page) => shown.locator(".composer .attachments .chip");
+  const thrownAway = () => {
+    expect(existsSync(storage), "the browser's storage").toBe(true);
+    cpSync(storage, before, { recursive: true });
+    rmSync(storage, { recursive: true });
+  };
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown) => {
+      await expect
+        .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+        .not.toBeNull();
+      await createBot(name, shown);
+      await open(shown);
+      await shown.locator('.composer input[type="file"]').setInputFiles([plan]);
+      await expect(chips(shown)).toHaveText([/plan\.txt/]);
+      await shown.getByTestId("composer-input").fill(words);
+    },
+  );
+  // As Chromium does with a storage it can't open.
+  await withCopy(dir, [], thrownAway, async (shown) => {
+    await open(shown);
+    await expect(shown.getByTestId("composer-input")).toHaveValue(words);
+    await expect(chips(shown)).toHaveText([/plan\.txt/]);
+    await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
+    // Nothing is left to show that it is the latest.
+    await expect(shown.getByText("This may be an older copy.")).toBeVisible();
+    await shown.getByTestId("composer-input").press("Enter");
+    const transcript = shown.getByTestId("transcript");
+    await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
+    await expect(shown.getByTestId("composer-input")).toHaveValue("");
+    await expect(chips(shown)).toHaveCount(0);
+    // The chat shows the words before the engine has them, and quitting then puts them back in the
+    // box. The reply says that they arrived.
+    await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toHaveCount(
+      1,
+      { timeout: 30_000 },
+    );
+  });
+  // The old storage is back, with the message still in its box.
+  const broughtBack = () => {
+    rmSync(storage, { recursive: true });
+    cpSync(before, storage, { recursive: true });
+  };
+  await withCopy(dir, [], broughtBack, async (shown) => {
+    await open(shown);
+    const transcript = shown.getByTestId("transcript");
+    await expect(transcript.getByText(words, { exact: true })).toHaveCount(1);
+    await expect(shown.getByTestId("composer-input")).toHaveValue("");
+    await expect(chips(shown)).toHaveCount(0);
+  });
+});
+
+test("#6863: the theme in use outlives the browser's storage", async () => {
+  test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "theme-kept-")),
+  );
+  const storage = join(dir, "data", "Local Storage");
+  const connected = (shown: Page) =>
+    expect
+      .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+      .not.toBeNull();
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown) => {
+      await connected(shown);
+      await shown.evaluate(() => localStorage.setItem("clawtrate.theme", "light"));
+    },
+  );
+  const thrownAway = () => {
+    expect(existsSync(storage), "the browser's storage").toBe(true);
+    rmSync(storage, { recursive: true });
+  };
+  await withCopy(dir, [], thrownAway, async (shown) => {
+    await connected(shown);
+    const theme = await shown.evaluate(() => ({
+      stored: localStorage.getItem("clawtrate.theme"),
+      attribute: document.documentElement.dataset.theme,
+    }));
+    expect(theme).toEqual({ stored: "light", attribute: "light" });
+  });
 });
 
 test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {
@@ -1522,6 +1778,7 @@ async function withCopy(
     await check(shown, copy.pid!);
     // With `forced` it is ended below, as a person's Force Quit does.
     if (!forced) {
+      if (WINDOWS) await runsEnded(async () => (await hello(shown)).state);
       const quit = await quitWithin(
         () => {
           if (WINDOWS) expect(askToClose(copy.pid!), "asking the copy to close").toBeNull();
@@ -1531,7 +1788,8 @@ async function withCopy(
         async () => view?.close(),
         15_000,
       );
-      expect(quit, "the copy quits within 15 seconds").toBe(true);
+      const why = quit || !WINDOWS ? "" : `: ${openQuestion(copy.pid!)}`;
+      expect(quit, `the copy quits within 15 seconds${why}`).toBe(true);
       expect(copy.exitCode, "the copy's exit code").toBe(0);
     }
   } finally {

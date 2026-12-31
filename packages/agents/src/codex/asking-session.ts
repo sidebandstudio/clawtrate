@@ -127,7 +127,10 @@ export class AskingSession implements AgentSession {
     else await this.#session.interruptTurn();
   }
 
-  respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void> {
+  respond(input: {
+    readonly requestId: string;
+    readonly answer: RequestAnswer;
+  }): Promise<readonly string[]> {
     return this.#session.respond(input);
   }
 

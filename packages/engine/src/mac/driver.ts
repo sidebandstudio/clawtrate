@@ -11,6 +11,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 /** Only the explicit direct-capture refusal has this meaning. Discard all driver text. */
 export class CaptureConfirmationRequired extends Error {}
 
+/** Nothing was sent, as the app there isn't in front. The driver's text names it, so discard that too. */
+export class NotInFront extends Error {}
+
 export interface Driver {
   call(
     name: string,
@@ -21,7 +24,12 @@ export interface Driver {
     png?: string;
   }>;
   close(): void;
+  /** Resolves once its process is gone. Until then a piece of input it was at may still go in. */
+  gone?: Promise<void>;
 }
+
+/** How long a closed driver has to end by itself. */
+const END_MS = 500;
 
 function listening(path: string): Promise<boolean> {
   return new Promise((resolve) => {
@@ -97,17 +105,26 @@ export async function startDriver(
   const client = new Client({ name: "clawtrate", version: "1" });
   const session = randomUUID();
   const ended = new AbortController();
+  const { promise: gone, resolve: left } = Promise.withResolvers<void>();
+  let force: NodeJS.Timeout | undefined;
   const close = () => {
     if (ended.signal.aborted) return;
     ended.abort();
     child.stdin.destroy();
     child.kill();
+    force = setTimeout(() => child.kill("SIGKILL"), END_MS).unref();
     void client.close().catch(() => {});
   };
   child.stdin.once("error", close);
-  child.once("error", close);
+  child.once("error", () => {
+    close();
+    // One that never started has no end to wait for.
+    if (child.pid === undefined) left();
+  });
   child.once("close", () => {
     close();
+    clearTimeout(force);
+    left();
     rmSync(home, { force: true, recursive: true, maxRetries: 2 });
   });
   client.onclose = close;
@@ -130,7 +147,18 @@ export async function startDriver(
       )
     )
       throw new CaptureConfirmationRequired();
-    if (result.isError || "toolResult" in result) throw new Error("Computer action refused.");
+    // A text that went in only partly comes as an error that says how much of it did.
+    const partly =
+      name === "type_text" &&
+      (result.structuredContent as { effect?: unknown } | undefined)?.effect === "partial";
+    if (
+      result.isError === true &&
+      (result.structuredContent as { code?: unknown } | undefined)?.code ===
+        "background_unavailable"
+    )
+      throw new NotInFront();
+    if ((result.isError && !partly) || "toolResult" in result)
+      throw new Error("Computer action refused.");
     if (!Array.isArray(result.content)) throw new Error("Invalid computer response.");
     const image = result.content.find(
       (part) => part.type === "image" && part.mimeType === "image/png",
@@ -159,7 +187,7 @@ export async function startDriver(
       { signal: startup },
     );
     await call("start_session", {}, startup);
-    return { call, close };
+    return { call, close, gone };
   } catch (error) {
     close();
     throw error;

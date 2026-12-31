@@ -4,6 +4,7 @@
 // Every name is made up.
 import {
   initialState,
+  type Bot,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -11,9 +12,11 @@ import {
 import { createElement, useSyncExternalStore } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import { BotSettings } from "../src/bots/BotSettings.tsx";
 import type { SelectRow } from "../src/bots/parts.tsx";
 import { REVIEW_AGAIN } from "../src/bots/reviewed-start.ts";
 import { RunsOnSheet } from "../src/bots/RunsOnSubscription.tsx";
+import { requestBotSettings } from "../src/bots/settings-request.ts";
 import { UsedUp } from "../src/bots/UsedUp.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
@@ -100,7 +103,9 @@ async function drawn(
     invoke: async (command: Sent) => {
       sent.push(command);
       if (command.type === "changeBotAccount" && refusal !== undefined) throw new Error(refusal);
-      if (command.type !== "useFreeModels") return;
+      if (command.type === "changeBotAccount") return;
+      // What a page reads as it is drawn waits.
+      if (command.type !== "useFreeModels") return new Promise(() => {});
       state = { ...state, freeModelChoice: "chosen" };
       for (const listener of listeners) listener();
     },
@@ -182,11 +187,11 @@ describe.each(MOVES)("#6462: a move from %s", (_name, open, target) => {
   });
 });
 
-it("#6462: a used-up card says why a model the other subscription no longer lists doesn't move", async () => {
+it("#6462: a used-up card says why a model dropped after the last look doesn't move", async () => {
   const said = `Codex no longer lists gpt-a. ${REVIEW_AGAIN}`;
   const bot = { agent: "codex", model: "gpt-a", effort: null };
   const at = await usedUp(
-    accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-b" }]),
+    accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-a" }]),
     `Error invoking remote method 'clawtrate:command': Error: ${said}`,
   );
   await at.press(at.find("data-testid", "move-to"));
@@ -282,6 +287,20 @@ describe("#6462: Runs on shows the model where it isn't simply the bot's own", (
     expect(paid.moves()).toMatchObject([{ model: "studio/standard" }]);
   });
 
+  it("#7554: Move to a plan without this model lets you choose one there before moving", async () => {
+    const bot = { agent: "codex", model: "gpt-a", effort: null };
+    const at = await usedUp(accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-b" }]));
+    await at.press(at.find("data-testid", "move-to"));
+    expect(at.moves()).toEqual([]);
+    expect(at.text()).toContain("Codex no longer lists this model. Choose another model.");
+    expect(at.button("Move").props.disabled).toBe(true);
+    await choose(at, "gpt-b");
+    await at.press(at.button("Move"));
+    expect(at.moves()).toMatchObject([
+      { account: "codex:work", model: "gpt-b", reviewed: { model: "gpt-b" } },
+    ]);
+  });
+
   it("#6462: a model the other subscription doesn't list isn't sent as one typed: another is chosen, or it is typed", async () => {
     const bot = { agent: "codex", model: "gpt-a", effort: null };
     const accounts = accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-b" }]);
@@ -317,16 +336,152 @@ describe("#6462: Runs on shows the model where it isn't simply the bot's own", (
     ]);
   });
 
+  const offer =
+    "If you move, your next message in this chat uses Codex\u00a0·\u00a0Work. The conversation so far goes along.";
+
+  it("#7946: a refused move still offers the other plan until the binding changes", async () => {
+    const bot = { agent: "codex", model: "gpt-a", effort: null };
+    const accounts = accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-a" }]);
+    const at = await usedUp(accounts, "Unable to move.", CHAT);
+    expect(at.text()).toContain(offer);
+    expect(at.moves()).toEqual([]);
+    await at.press(at.find("data-testid", "move-to"));
+    expect(at.text()).toContain("Unable to move.");
+    expect(at.text()).toContain("Codex is used up for now.");
+    expect(at.text()).toContain(offer);
+    const moved = await usedUp(
+      {
+        ...accounts,
+        bindings: [{ ...bindingOf(accounts), account: "codex:work" }],
+      },
+      undefined,
+      CHAT,
+    );
+    expect(moved.text()).toContain("Otto now runs on Codex\u00a0·\u00a0Work.");
+    expect(moved.text()).not.toContain("If you move");
+  });
+
   it("#6730: a used-up card's Move says first what the chat's next message uses, and only where something was said", async () => {
     const bot = { agent: "codex", model: "gpt-a", effort: null };
     const accounts = accountsWith(bot, [{ id: "gpt-a" }], [{ id: "gpt-a" }]);
     const at = await usedUp(accounts, undefined, CHAT);
-    expect(at.text()).toContain(goesAlong("Codex\u00a0·\u00a0Work"));
+    expect(at.text()).toContain(offer);
     await at.press(at.find("data-testid", "move-to"));
     expect(at.moves()).toMatchObject([{ account: "codex:work", model: "gpt-a" }]);
     expect((await usedUp(accounts, undefined, "agent:otto:empty")).text()).not.toContain(
       "goes along",
     );
     expect((await usedUp(accounts)).text()).not.toContain("goes along");
+  });
+});
+
+// Neither subscription lists the bot's model: it was typed, or it was listed once and is gone. The
+// record doesn't say which, so the app asks, and nothing moves until the person has said.
+describe("#6768: moving a bot whose model no list has", () => {
+  const TYPED = "vendor/gpt-typed-2026-12-01";
+  const ASKS =
+    "Codex doesn't list this model. Keep it if you typed its id yourself, or choose another.";
+  const typed = { agent: "codex", model: TYPED, effort: "high" };
+  const LISTS = [{ id: "gpt-b", efforts: LEVELS }];
+  const onTyped = (work: Listed[] = LISTS) => accountsWith(typed, LISTS, work);
+
+  /** Settings' own Change account page, with Work chosen there. */
+  const changeAccount = async (accounts: ClawtrateState["accounts"]) => {
+    const at = await drawn({ ...accounts, status: "ready" }, (state) =>
+      createElement(BotSettings, {
+        ...{ bot: { ...state.bots[0]!, emoji: null, avatarUrl: null, theme: null } as Bot },
+        ...{ accounts: state.accounts, bots: state.bots, tasks: [] },
+        ...{ transcripts: {}, connection, visible: true, announce: () => {} },
+      }),
+    );
+    await act(() => requestBotSettings("otto", "account"));
+    await at.press(at.find("data-bs", "change"));
+    const list = at.root.findAll((node) => typeof node.props.onChoose === "function");
+    await act(async () => (list[0]!.props.onChoose as (id: string) => void)("codex:work"));
+    return at;
+  };
+  const card = async (accounts: ClawtrateState["accounts"]) => {
+    const at = await usedUp(accounts);
+    await at.press(at.find("data-testid", "move-to"));
+    return at;
+  };
+  const runsOn = async (accounts: ClawtrateState["accounts"]) => {
+    const at = await sheet(accounts);
+    await at.press(at.find("data-account", "codex:work"));
+    return at;
+  };
+  const WAYS = [
+    ["a used-up card", card, "Move", "Back"],
+    ["Runs on", runsOn, "Move", "Back"],
+    ["Change account", changeAccount, "Save", "Cancel"],
+  ] as const;
+
+  describe.each(WAYS)("#6768: from %s", (_name, open, go, leave) => {
+    it("#6768: nothing is sent until the person keeps the model, then its whole id and effort go as typed", async () => {
+      const at = await open(onTyped());
+      expect(at.text()).toContain(ASKS);
+      expect(at.moves()).toEqual([]);
+      expect(at.button(go).props.disabled).toBe(true);
+      await at.press(at.button("Keep this model"));
+      expect(at.text()).not.toContain(ASKS);
+      expect(at.text()).toContain("High");
+      expect(at.moves()).toEqual([]);
+      await at.press(at.button(go));
+      expect(at.moves()).toMatchObject([
+        {
+          ...{ account: "codex:work", model: TYPED, effort: "high" },
+          reviewed: { subscription: "work", model: TYPED, effort: "high", unlisted: true },
+        },
+      ]);
+    });
+
+    it(`#6768: ${leave} sends nothing, also once the model was kept`, async () => {
+      const at = await open(onTyped());
+      await at.press(at.button("Keep this model"));
+      await at.press(at.button(leave));
+      expect(at.moves()).toEqual([]);
+      expect(at.text()).not.toContain("Keep this model");
+    });
+
+    it("#6768: one the other subscription lists moves with no question", async () => {
+      const at = await open(onTyped([{ id: TYPED, efforts: LEVELS }]));
+      expect(at.text()).not.toContain("Keep this model");
+      if (go === "Save") await at.press(at.button(go));
+      expect(at.moves()).toMatchObject([{ model: TYPED, effort: "high" }]);
+      expect(at.moves()[0]!.reviewed).not.toHaveProperty("unlisted");
+    });
+  });
+
+  it.each(WAYS.slice(1))(
+    "#6768: from %s, a model the bot's own subscription lists is never offered as one typed",
+    async (_name, open, go) => {
+      const listed = { agent: "codex", model: "gpt-a", effort: "high" };
+      const at = await open(accountsWith(listed, [{ id: "gpt-a", efforts: LEVELS }], LISTS));
+      expect(at.text()).toContain("Codex no longer lists this model. Choose another model.");
+      expect(at.text()).not.toContain("Keep this model");
+      expect(at.button(go).props.disabled).toBe(true);
+      expect(at.moves()).toEqual([]);
+    },
+  );
+
+  it("#6768: a model typed on Change account for another agent goes as typed", async () => {
+    const accounts = accountsWith(typed, LISTS, LISTS);
+    const claude = { ...accounts.accounts[0]!, id: "claude:claude", provider: "claude" };
+    const row = { ...accounts.models[0]!, provider: "claude", id: "opus", name: "opus" };
+    const at = await changeAccount({
+      ...accounts,
+      accounts: [...accounts.accounts, { ...claude, models: [row] }],
+      models: [...accounts.models, row],
+    });
+    const list = at.root.findAll((node) => typeof node.props.onChoose === "function");
+    await act(async () => (list[0]!.props.onChoose as (id: string) => void)("claude:claude"));
+    await act(async () => {
+      const [pair] = at.root.findAll((node) => typeof node.props.onModel === "function");
+      (pair!.props.onModel as (id: string, row: undefined) => void)("claude-typed", undefined);
+    });
+    await at.press(at.button("Save"));
+    expect(at.moves()).toMatchObject([
+      { account: "claude:claude", reviewed: { model: "claude-typed", unlisted: true } },
+    ]);
   });
 });

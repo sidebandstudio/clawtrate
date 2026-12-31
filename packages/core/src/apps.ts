@@ -3,6 +3,13 @@
 import { AVATAR_COLOR_NAMES } from "./avatar.ts";
 import { utf8Length } from "./encoding.ts";
 import { asRecord } from "./mapping.ts";
+import { pageValuesOf, type PageValues } from "./page-merge.ts";
+export {
+  pageValuesOf,
+  MAX_PAGE_VALUE_BYTES,
+  MAX_PAGE_VALUE_KEYS,
+  type PageValues,
+} from "./page-merge.ts";
 
 /** The most apps an engine keeps, removed ones included. */
 export const MAX_APPS = 100;
@@ -119,7 +126,7 @@ export type AppOp =
 /** An app as the state lists it. */
 export interface AppSummary {
   id: string;
-  /** The bot that made it, or that the page it was saved from is of. */
+  /** The bot that made it or its page. Empty while the bot is gone. */
   botId: string;
   name: string;
   icon: AppIcon;
@@ -169,6 +176,10 @@ export interface AppDetail extends AppSummary {
 /** A removed app, until it is put back or deleted for good. */
 export interface RemovedApp extends AppSummary {
   removedAt: number;
+  purgedAt: number;
+  page?: true;
+  readOnly?: true;
+  recordCount: number;
 }
 
 /** One change of its records, for its activity. */
@@ -177,10 +188,13 @@ export interface AppChange {
   at: number;
   by: AppActor;
   op: AppOp["op"];
+  restored?: true;
   recordId: string;
   collection: string;
   /** The record in a few words, as it was then. */
   title: string;
+  /** The other leading values, or each changed field with its previous value. */
+  fields: { label: string; type: AppFieldType; value: AppValue; before?: AppValue }[];
   undoable: boolean;
 }
 
@@ -216,6 +230,16 @@ export interface AppRecordsPage {
   changed: number;
 }
 
+export interface AppExport extends AppRecordsPage {
+  /** Only on the first page. */
+  app?: Pick<AppSummary, "name" | "icon" | "tint" | "version"> & {
+    collections: AppCollection[];
+    source: string;
+    kind: "jsx" | "html";
+    values?: PageValues;
+  };
+}
+
 /**
  * What changed after a change: the records as they are now, and those removed. `changed` is how far
  * it reads, which can be short of the app's newest. `reset`: the shape grew or the changes expired. Read all records again.
@@ -230,32 +254,20 @@ export interface AppActivity {
   next: number | null;
 }
 
-/** What a page sets in its `localStorage`: each a key and a value of text. */
-export type PageValues = [string, string][];
-/** The most a page keeps, keys and values together, in UTF-8 bytes. */
-export const MAX_PAGE_VALUE_BYTES = 32 * 1024;
-/** The most keys a page keeps, as its worker allows. */
-export const MAX_PAGE_VALUE_KEYS = 1000;
-
-/**
- * The check of a page's values (#3918): at most `MAX_PAGE_VALUE_KEYS` keys and
- * `MAX_PAGE_VALUE_BYTES` of UTF-8, keys and values together, each entry exactly a key and a value
- * of text. Anything else is null and changes nothing. It is written the same in the page's worker
- * and display (packages/engine/pages/), and packages/ui/test/page-values.test.ts holds the three
- * to one table of cases.
- */
-export function pageValuesOf(pairs: unknown): PageValues | null {
-  if (!Array.isArray(pairs) || pairs.length > MAX_PAGE_VALUE_KEYS) return null;
-  let bytes = 0;
-  const values: PageValues = [];
-  for (const pair of pairs as unknown[]) {
-    if (!Array.isArray(pair) || pair.length !== 2) return null;
-    if (typeof pair[0] !== "string" || typeof pair[1] !== "string") return null;
-    bytes += utf8Length(pair[0]) + utf8Length(pair[1]);
-    if (bytes > MAX_PAGE_VALUE_BYTES) return null;
-    values.push([pair[0], pair[1]]);
-  }
-  return values;
+/** A frame reports its whole storage. Only its edits belong on top of another frame's changes. */
+export function pageValueChanges(initial: PageValues) {
+  let before = new Map(initial);
+  return (current: PageValues, pairs: unknown): PageValues | null => {
+    const checked = pageValuesOf(pairs);
+    if (!checked) return null;
+    const next = new Map(checked);
+    const merged = new Map(current);
+    for (const key of before.keys()) if (!next.has(key)) merged.delete(key);
+    for (const [key, value] of next) if (before.get(key) !== value) merged.set(key, value);
+    const values = pageValuesOf([...merged]);
+    if (values) before = next;
+    return values;
+  };
 }
 
 const KEY = /^[a-z][a-zA-Z0-9]{0,39}$/;
@@ -276,14 +288,23 @@ const isAppValue = (value: unknown): value is AppValue =>
   (typeof value === "string" && value.length <= APP_TEXT_MAX_CHARS);
 
 /** A record's values by their shape and size alone: which fields there are is the engine's to say. */
-export function appValuesOf(value: unknown): AppValues | null {
+export function appValuesOf(
+  value: unknown,
+  refuse?: (reason: "long" | "total") => void,
+): AppValues | null {
   const given = asRecord(value);
   if (given === null) return null;
   const entries = Object.entries(given);
   if (entries.length > MAX_APP_FIELDS) return null;
-  if (!entries.every(([key, each]) => isAppFieldKey(key) && isAppValue(each))) return null;
+  if (!entries.every(([key, each]) => isAppFieldKey(key) && isAppValue(each))) {
+    if (entries.some(([, v]) => typeof v === "string" && v.length > APP_TEXT_MAX_CHARS))
+      refuse?.("long");
+    return null;
+  }
   const values = Object.fromEntries(entries) as AppValues;
-  return utf8Length(JSON.stringify(values)) <= MAX_APP_RECORD_BYTES ? values : null;
+  if (utf8Length(JSON.stringify(values)) <= MAX_APP_RECORD_BYTES) return values;
+  refuse?.("total");
+  return null;
 }
 
 /** A write's changes by their shape and size alone; null for anything else. */

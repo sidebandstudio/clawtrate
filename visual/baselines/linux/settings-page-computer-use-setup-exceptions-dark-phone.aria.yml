@@ -1,0 +1,90 @@
+- status
+- region "Computer use":
+  - button "Back to settings": Settings
+  - heading "Computer use" [level=3]
+  - region "Finish setup":
+    - heading "Finish setup" [level=4]
+    - paragraph: Give Clawtrate two macOS permissions, so your bots can ask to use this Mac. You stay in control of each session.
+    - button "Continue setup"
+    - button "How it works"
+  - group "Mac permissions":
+    - heading "Mac permissions" [level=4]
+    - button "How Mac permissions work"
+    - button "Screen Recording Off": Screen Recording See the main display while it’s awake and the Mac is unlocked. Off
+    - button "Accessibility On": Accessibility Move the pointer, click and type. On
+    - paragraph: Only you can approve a macOS permission. Choose one to open it in System Settings.
+  - group "Bots on this Mac":
+    - heading "Bots on this Mac" [level=4]
+    - text: main Ask every time
+    - radiogroup "What main may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "main"
+    - text: Juniper Ask every time
+    - radiogroup "What Juniper may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Juniper"
+    - text: Marlow Ask every time
+    - radiogroup "What Marlow may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Marlow"
+    - text: Otto Asks, except in 2 tasks
+    - radiogroup "What Otto may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Otto"
+    - text: Pip Allowed without asking
+    - radiogroup "What Pip may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Pip" [checked]
+    - text: Quartermaster of the Family Calendar and Errands Ask every time
+    - radiogroup "What Quartermaster of the Family Calendar and Errands may do on this Mac":
+      - radio "View and control" [checked]
+      - radio "View only"
+    - switch "Quartermaster of the Family Calendar and Errands"
+  - group "Tasks allowed without asking":
+    - heading "Tasks allowed without asking" [level=4]
+    - text: Rotate the logs on every machine in the rack before the disks fill up again Otto may use this Mac in this task.
+    - button "Remove access from Rotate the logs on every machine in the rack before the disks fill up again, Otto": Remove
+    - text: Disk almost full on the media box Otto may use this Mac in this task.
+    - button "Remove access from Disk almost full on the media box, Otto": Remove
+  - group "During a session":
+    - heading "During a session" [level=4]
+    - text: Watch, take over or stop Open Computer beside a bot’s chat to watch. Use Take control to pause a bot immediately. Stop computer use, in the menu bar, ends its session.
+  - dialog "Set up this Mac":
+    - heading "Set up this Mac" [level=2]
+    - button "Close"
+    - list:
+      - listitem:
+        - heading "Give two macOS permissions" [level=3]
+        - paragraph: The Mac app runs on Apple silicon and Intel Macs with macOS 13 or later.
+        - text: Screen Recording See the main display while it’s awake and the Mac is unlocked.
+        - button "Open System Settings for Screen Recording": Open System Settings
+        - text: Accessibility Move the pointer, click and type. On
+        - paragraph: Turn on Clawtrate in the list that opens. If macOS offers to quit and reopen Clawtrate, choose Later.
+      - listitem:
+        - heading "Try it" [level=3]
+        - paragraph: Opens Pip’s main chat with an example. Nothing is sent until you press Send.
+        - button "Try it" [disabled]
+      - listitem:
+        - text: Optional
+        - heading "Let a bot go ahead without asking" [level=3]
+        - paragraph: Bots with their switch off ask in each run, except in 2 tasks you allowed. Turn a bot on for all its tasks, or close this to review or remove the exceptions under “Tasks allowed without asking”.
+        - text: main Ask every time
+        - switch "main"
+        - text: Juniper Ask every time
+        - switch "Juniper"
+        - text: Marlow Ask every time
+        - switch "Marlow"
+        - text: Otto Asks, except in 2 tasks
+        - switch "Otto"
+        - text: Pip Allowed without asking
+        - switch "Pip" [checked]
+        - text: Quartermaster of the Family Calendar and Errands Ask every time
+        - switch "Quartermaster of the Family Calendar and Errands"
+    - status: Mac access on
+  - status
+- status

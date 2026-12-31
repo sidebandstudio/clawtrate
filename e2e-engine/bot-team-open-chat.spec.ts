@@ -173,7 +173,7 @@ test('#4322: a message to a bot by "@" goes to it alone, with what was said in t
   await expect(said(page, "Pip")).toHaveCount(1);
 });
 
-test('#6678: Through the lead, "@" marks a bot outside the team, and one chosen gets that message alone', async ({
+test('#6678 #6679: Through the lead, "@" marks a bot outside the team, and one chosen is named by the box and Send and gets that message alone', async ({
   page,
 }) => {
   await talk(page, "Outside", "lead");
@@ -181,6 +181,11 @@ test('#6678: Through the lead, "@" marks a bot outside the team, and one chosen 
   await expect(page.getByTestId("transcript")).toContainText("The rest is fine.");
   await expect(page.getByTestId("stop")).toHaveCount(0);
   const before = own.turns.length;
+  const goesTo = async (name: string) => {
+    await expect(box(page)).toHaveAccessibleName(`Message ${name}`);
+    await expect(page.getByTestId("send")).toHaveAccessibleName(`Send to ${name}`);
+  };
+  await goesTo("Pip");
   await box(page).focus();
   await page.keyboard.type("@");
   const row = (name: string) => page.getByTestId("composer-menu").locator(`[data-name="${name}"]`);
@@ -191,9 +196,12 @@ test('#6678: Through the lead, "@" marks a bot outside the team, and one chosen 
   await expect(row("Wren")).toContainText("Not in this team");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("hand-to")).toContainText("Wren isn't in this team.");
+  await goesTo("Wren");
   await page.keyboard.type("How many rooms?");
+  await goesTo("Wren");
   await page.keyboard.press("Enter");
   await expect(page.getByTestId("transcript")).toContainText("It has three rooms.");
+  await goesTo("Pip");
   expect(own.turns).toHaveLength(before + 1);
   expect(own.turns.at(-1)).toContain("How many rooms?");
   expect(own.contexts.at(-1) ?? "").not.toContain("The rest is fine.");
@@ -253,7 +261,7 @@ test("#4322: Stop all ends the lead and both helpers, and the card says how it f
   const card = page.getByTestId("team-stopped");
   await expect(card.getByRole("listitem")).toHaveText([
     /^PipStopped after /,
-    /^JuneStopped while it waited for you\. Its request is closed$/,
+    /^JuneStopped while waiting$/,
     /^OttoStopped after /,
   ]);
   await expect(page.locator("[data-decision]")).toHaveCount(0);

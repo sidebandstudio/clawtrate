@@ -56,7 +56,7 @@ const parts = (page: Page) => {
   const dialog = page.getByTestId("new-bot");
   return {
     dialog,
-    start: page.getByTestId("first-run").getByRole("button", { name: "Start" }),
+    start: page.getByTestId("first-run").getByRole("button", { name: "Set up your first bot" }),
     request: dialog.getByRole("textbox", { name: "First request" }),
     model: dialog.getByTestId("model-select"),
     create: dialog.getByRole("button", { name: "Create and ask" }),

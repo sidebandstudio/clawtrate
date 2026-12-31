@@ -5,9 +5,10 @@ import { tempDir } from "../../../../test/temp-dir.ts";
 import { COULD_NOT_LOOK, type LookInput, type OpenSessionInput } from "../../src/index.ts";
 import type { ProgramLaunch } from "../../src/adapter.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
-import { COPILOT, copilotModels } from "../../src/acp/copilot.ts";
+import { COPILOT, copilotFailure, copilotModels } from "../../src/acp/copilot.ts";
 import type { AcpAgent } from "../../src/acp/launch.ts";
 import { NO_CONVERSATION, ownCommandIn, type AcpSession } from "../../src/acp/session.ts";
+import { GONE, KEPT, otherFolder } from "../other-folder.ts";
 import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
 /** Copilot's handshake, as 1.0.86 gives it. */
@@ -184,14 +185,14 @@ describe("a Copilot session", () => {
         kind: "approval",
         options: [
           { id: "allow_once", label: "Allow once" },
-          { id: "reject_once", label: "Deny" },
+          { id: "decline", label: "Don't allow" },
         ],
       },
     ]);
     await expect(
       session.respond({ requestId: "acp:7", answer: { optionId: "allow_always" } }),
     ).rejects.toThrow("does not take that answer");
-    await session.respond({ requestId: "acp:7", answer: { optionId: "reject_once" } });
+    await session.respond({ requestId: "acp:7", answer: { optionId: "decline" } });
     expect((await answered).result).toEqual({
       outcome: { outcome: "selected", optionId: "reject_once" },
     });
@@ -236,6 +237,171 @@ describe("a Copilot session", () => {
     await expect(adapter.openSession(BASE)).rejects.toThrow(
       "This bot can't run on GitHub Copilot 2 yet. Let this bot run on something else.",
     );
+  });
+});
+
+/** Copilot's own event of an error, as 1.0.114 is reported to send it over ACP. */
+const QUOTA = "You have exceeded your monthly quota (Request ID: made-up)";
+const sessionError = (data: object, more: object = {}, sessionId = SESSION) => ({
+  jsonrpc: "2.0",
+  method: "github.com/copilot/sessionEvent",
+  params: { sessionId, type: "session.error", data, ...more },
+});
+const USED_UP = {
+  errorType: "quota",
+  errorCode: "quota_exceeded",
+  statusCode: 402,
+  message: QUOTA,
+};
+
+describe("a Copilot plan that is used up", () => {
+  const asked = async () => {
+    const all = await open();
+    await all.session.startTurn({ turnId: "t1", text: "Plan the menu", files: [] });
+    const prompt = await all.acp.next("session/prompt");
+    const said = () => all.heard.of("message").at(-1)?.text;
+    const end = (stopReason = "end_turn") => {
+      // At once, so that what a test sends right after it is read together with it.
+      all.acp.send({ jsonrpc: "2.0", id: prompt.id, result: { stopReason } });
+      return all.heard.ended("t1");
+    };
+    return { ...all, said, end, id: prompt.id };
+  };
+  const LIMIT = { outcome: "failed", failure: { kind: "usage_limit", message: QUOTA } };
+
+  it("#3061: the handshake asks for Copilot's own event of an error, and no other agent's does", async () => {
+    const asks = async (agent: AcpAgent) => {
+      const { acp } = await open({}, agent);
+      return acp.sentOf("initialize").map(({ params }) => params);
+    };
+    expect(await asks(COPILOT)).toMatchObject([
+      {
+        clientCapabilities: { _meta: { "github.com/copilot": { events: ["session.error"] } } },
+      },
+    ]);
+    const { failureEvent: _, ...without } = COPILOT;
+    const [params] = await asks(without);
+    expect(params).toHaveProperty("clientCapabilities");
+    expect(params).not.toHaveProperty("clientCapabilities._meta");
+  });
+
+  it("#3061: the run ends at a usage limit, and the refusal isn't the bot's reply", async () => {
+    const { acp, heard, end } = await asked();
+    acp.send(sessionError(USED_UP));
+    acp.say(`Error: ${QUOTA}`);
+    acp.update({ sessionUpdate: "usage_update", used: 1, size: 2 });
+    expect(await end()).toMatchObject(LIMIT);
+    expect(heard.of("message")).toEqual([]);
+  });
+
+  it("#3061: what the bot said before that stays", async () => {
+    const { acp, said, end } = await asked();
+    acp.say("Soup first.");
+    acp.send(sessionError(USED_UP));
+    acp.say(`Error: ${QUOTA}`);
+    expect(await end()).toMatchObject(LIMIT);
+    expect(said()).toBe("Soup first.");
+  });
+
+  it("#3061: a refusal with no words, or with none in the reply, is one too", async () => {
+    const { message: _, ...wordless } = USED_UP;
+    for (const data of [USED_UP, wordless]) {
+      const { acp, end } = await asked();
+      acp.send(sessionError(data));
+      expect(await end()).toMatchObject({ outcome: "failed", failure: { kind: "usage_limit" } });
+    }
+  });
+
+  it.each<[string, object[]]>([
+    ["the same words with no event", []],
+    ["another kind of error", [sessionError({ ...USED_UP, errorType: "query" })]],
+    ["a helper's error", [sessionError(USED_UP, { agentId: "helper" })]],
+    ["an error of another conversation", [sessionError(USED_UP, {}, "ses_other")]],
+    ["another event of Copilot's", [sessionError(USED_UP, { type: "session.warning" })]],
+  ])("#3061: %s is no usage limit, and the words are the reply", async (_, frames) => {
+    const { acp, said, end } = await asked();
+    for (const frame of frames) acp.send(frame);
+    acp.say(`Error: ${QUOTA}`);
+    expect(await end()).toMatchObject({ outcome: "finished" });
+    expect(said()).toBe(`Error: ${QUOTA}`);
+  });
+
+  it("#3061: a run that goes on after the error is no usage limit, and all its words stay", async () => {
+    const { acp, said, end } = await asked();
+    acp.send(sessionError(USED_UP));
+    acp.say(`Error: ${QUOTA}`);
+    acp.say(" Here is the menu.");
+    expect(await end()).toMatchObject({ outcome: "finished" });
+    expect(said()).toBe(`Error: ${QUOTA} Here is the menu.`);
+  });
+
+  it.each<[string, (acp: ScriptedAcp, id: number | string) => void]>([
+    [
+      "the stop reason refusal",
+      (acp, id) => acp.send({ jsonrpc: "2.0", id, result: { stopReason: "refusal" } }),
+    ],
+    [
+      "an error",
+      (acp, id) => acp.send({ jsonrpc: "2.0", id, error: { code: -32603, message: "broke" } }),
+    ],
+    ["the end of its program", (acp) => acp.exit({ status: "success" })],
+  ])("#3061: a run that ends with %s after it is at a usage limit too", async (_, ends) => {
+    const { acp, heard, id } = await asked();
+    acp.send(sessionError(USED_UP));
+    acp.say(`Error: ${QUOTA}`);
+    ends(acp, id);
+    expect(await heard.ended("t1")).toMatchObject(LIMIT);
+    expect(heard.of("message")).toEqual([]);
+  });
+
+  const refusal = { type: "text", text: `Error: ${QUOTA}` };
+  const REFUSED = { sessionUpdate: "agent_message_chunk", content: refusal };
+  it.each<[string, "event" | "words" | undefined]>([
+    ["the event and the refusal", "event"],
+    ["the refusal", "words"],
+    ["nothing", undefined],
+  ])(
+    "#3061: with %s read behind the answer, it is one too, whatever else comes there",
+    async (_, from) => {
+      const { acp, heard, said, end } = await asked();
+      const event = () => acp.send(sessionError(USED_UP));
+      if (from !== "event") event();
+      if (from === undefined) acp.update(REFUSED);
+      const ended = end();
+      if (from === "event") event();
+      if (from !== undefined) acp.update(REFUSED);
+      acp.update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm" } });
+      acp.update({ ...PERMISSION.toolCall, sessionUpdate: "tool_call" });
+      acp.say("Bye.");
+      expect(await ended).toMatchObject(LIMIT);
+      expect(said()).toBe("Bye.");
+      expect(heard.of("work_item")).toEqual([]);
+    },
+  );
+
+  it.each(["cancelled", "end_turn"])(
+    "#3061: a stopped run that ends with %s stays stopped, and the next one isn't at the limit",
+    async (reason) => {
+      const { acp, session, heard, end } = await asked();
+      acp.send(sessionError(USED_UP));
+      void session.interruptTurn();
+      expect(await end(reason)).toMatchObject({ outcome: "stopped" });
+      // Once more too late, while the next message is on its way out.
+      const next = session.startTurn({ turnId: "t2", text: "Again", files: [] });
+      acp.send(sessionError(USED_UP));
+      await next;
+      (await acp.next("session/prompt")).answer({ stopReason: "end_turn" });
+      expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
+    },
+  );
+
+  it("#3061: only an error of the kind Copilot calls quota is one", () => {
+    const read = (data: unknown) => copilotFailure({ type: "session.error", data });
+    expect(read(USED_UP)).toEqual({ failure: LIMIT.failure, echo: `Error: ${QUOTA}` });
+    for (const errorType of ["rate_limit", "authentication", "query", undefined])
+      expect(read({ ...USED_UP, errorType })).toBeUndefined();
+    expect(read(undefined)).toBeUndefined();
+    expect(read({ errorType: "quota" })).toEqual({ failure: { kind: "usage_limit" } });
   });
 });
 
@@ -322,3 +488,39 @@ describe("a look at Copilot", () => {
     expect(await adapter.look(lookOf())).toBe(COULD_NOT_LOOK);
   });
 });
+
+it.each([
+  ["with full access", "full-access", false],
+  ["asking before changes", "ask", true],
+] as const)(
+  "#6589: Copilot holds a command that deletes another folder until the person answers: %s",
+  async (_, permissionMode, holds) => {
+    const { command, deletes, there } = otherFolder();
+    // It can't be made to ask about commands alone.
+    await expect(open({ permissionMode, askFirst: ["shell"] })).rejects.toMatchObject({
+      name: "RulesNotHeldError",
+    });
+    const { session, heard, acp, launches } = await open({ permissionMode });
+    await session.startTurn({ turnId: "t1", text: "Tidy up", files: [] });
+    await acp.next("session/prompt");
+    const asksHere = !launches[0]!.args.includes("--allow-all");
+    expect(asksHere).toBe(holds);
+    if (!asksHere) {
+      deletes();
+      await flush();
+      expect([heard.of("request"), there()]).toEqual([[], GONE]);
+      return;
+    }
+    const toolCall = { ...PERMISSION.toolCall, title: command };
+    const answered = acp.ask("session/request_permission", { ...PERMISSION, toolCall }, 7);
+    await flush();
+    expect(heard.of("request")).toMatchObject([
+      { id: "acp:7", kind: "approval", status: "open", prompt: command },
+    ]);
+    expect([acp.answered(7), there()]).toEqual([false, KEPT]);
+    await session.respond({ requestId: "acp:7", answer: { optionId: "decline" } });
+    const { outcome } = (await answered).result as { outcome: { optionId?: string } };
+    if (outcome.optionId !== "reject_once") deletes();
+    expect([outcome.optionId, there()]).toEqual(["reject_once", KEPT]);
+  },
+);

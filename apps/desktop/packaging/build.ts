@@ -20,7 +20,9 @@ import { createRequire } from "node:module";
 import { isAbsolute, join } from "node:path";
 import { build, Platform } from "electron-builder";
 import { requireOrdinaryBuild } from "../../../packages/engine/scripts/computer-build.ts";
+import { appsAskedOff } from "../../../packages/engine/src/apps/on.ts";
 import { LOGO_PATH, MANIFEST_PATH, sha256 } from "../../../tools/brand/src/make-icons.ts";
+import { appsProblem } from "./app-scripts.ts";
 import {
   APP_ID,
   builderConfig,
@@ -38,6 +40,7 @@ import {
 import { bundleTrial, checkDesktopArtifact, trialOutput } from "./computer-desktop.ts";
 import { takeConnections } from "./connections.ts";
 import { checkHaptics, checkNotices } from "./haptics.ts";
+import { checkInstalledFiles } from "./installed-files.ts";
 import { checkMicrophone } from "./mac-sign.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
 import { checkMacSignature, signingPlan, signingProblems, signingSummary } from "./signing.ts";
@@ -150,6 +153,21 @@ export async function packageDesktop(
   });
   for (const artifact of artifacts) console.log(artifact);
 
+  /** The bundle was made before this, so it may not be the one `CLAWTRATE_APPS` asks for now. */
+  const requireApps = (archive: string, app: string) => {
+    const problem = appsProblem(archive, env.CLAWTRATE_APPS);
+    if (problem) throw new Error(`${app}: ${problem}. Bundle it again with the same setting.`);
+    console.log(`Apps are ${appsAskedOff(env.CLAWTRATE_APPS) ? "off" : "on"} in ${app}.`);
+  };
+  if (target === "win") {
+    const output = packageOutput(env, APP_DIR);
+    checkInstalledFiles(join(output.path, "win-unpacked"));
+    requireApps(
+      join(output.path, "win-unpacked", "resources", "app.asar"),
+      `${output.label}/win-unpacked`,
+    );
+  }
+
   // What the macOS apps' signatures are, read back from the bundles. electron-builder
   // skips signing in a pull request's CI run even with an identity set.
   if (target === "mac") {
@@ -160,6 +178,7 @@ export async function packageDesktop(
         : ["mac-arm64", "mac"];
     for (const folder of folders) {
       const app = join(output.path, folder, `${PRODUCT_NAME}.app`);
+      requireApps(join(app, "Contents/Resources/app.asar"), `${output.label}/${folder}`);
       const shown = spawnSync("codesign", ["--display", "--verbose=2", app], { encoding: "utf8" });
       const { kind, matches } = checkMacSignature(plan.mac, shown);
       console.log(`Signature of ${output.label}/${folder}/${PRODUCT_NAME}.app: ${kind}.`);

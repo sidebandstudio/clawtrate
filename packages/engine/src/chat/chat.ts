@@ -36,7 +36,15 @@ import type { ChatFiles } from "./service-files.ts";
 import { withoutMissing } from "./commands.ts";
 import type { FromChannel, NotRead } from "./reading.ts";
 import { broughtIn, forgetRemovedPeople } from "./tables.ts";
-import { ACCOUNT_CARD, ALLOW_REQUEST, ANSWER_FIRST, canAskFor, workLine } from "./work.ts";
+import {
+  ACCOUNT_CARD,
+  ALLOW_REQUEST,
+  ANSWER_FIRST,
+  canAskFor,
+  FILE_NOT_SENT,
+  fileHeldBack,
+  workLine,
+} from "./work.ts";
 
 /** An event leaves the record this long after it came, and a message this old is never taken. */
 export const EVENTS_KEPT_MS = 30 * 24 * 60 * 60_000;
@@ -62,11 +70,10 @@ export const LINK_HOUR_MAX = 60;
 /** At most this many bytes of a link's files in any day. */
 export const LINK_DAY_BYTES = 1024 ** 3;
 
-/**
- * A message whose reply has not been handed over. Only these can still end. In the words of the
- * index `chat_events_open`, which SQLite takes for nothing worded otherwise.
- */
-const OPEN = "state <> 'settled' AND state <> 'claimed'";
+// Use the exact condition of chat_events_open even when looking for only one state.
+const UNSETTLED = "state <> 'settled'";
+/** A message whose reply has not been handed over. Only these can still end. */
+const OPEN = `${UNSETTLED} AND state <> 'claimed'`;
 
 /** The id of the command that writes a request's line, by its turn: written once. */
 const LINE = "chat:line:";
@@ -268,6 +275,8 @@ const TOLD_MAX = 50;
  */
 export interface ChatNotice {
   what: "start" | "approval" | "here";
+  /** Only a phone with a key for sealed briefs receives these words. */
+  brief?: string;
   taskId: string;
   messageId: string;
 }
@@ -446,17 +455,22 @@ export class Chat {
     this.#state = stateView(db);
     this.#options = options;
     this.#on = on;
+    record.serviceChoices = this.#choices;
     this.#unsubscribe = record.subscribe((event) => this.#heard(event));
     const left = db
-      .prepare("SELECT seq, message_id FROM chat_events WHERE state = 'claimed' ORDER BY seq")
+      .prepare(
+        `SELECT seq, message_id, answer_digest FROM chat_events WHERE ${UNSETTLED} AND state = 'claimed' ORDER BY seq`,
+      )
       .all();
     for (const row of left) {
-      const outcome = options.left?.(Number(row.seq)) ?? "uncertain";
-      this.#posting(Number(row.seq), outcome);
-      if (outcome !== "posted") this.#tell("here", String(row.message_id));
+      const seq = Number(row.seq);
+      const digest = row.answer_digest === null ? null : String(row.answer_digest);
+      this.#delivered(seq, String(row.message_id), digest, options.left?.(seq) ?? "uncertain");
     }
     // A turn that ended as the process did, before its answer was dealt with.
-    const running = db.prepare("SELECT turn_id FROM chat_events WHERE state = 'running'").all();
+    const running = db
+      .prepare(`SELECT turn_id FROM chat_events WHERE ${UNSETTLED} AND state = 'running'`)
+      .all();
     for (const row of running) this.#ended(String(row.turn_id));
     const worked = db
       .prepare(
@@ -477,6 +491,7 @@ export class Chat {
   }
 
   close(): void {
+    if (this.#record.serviceChoices === this.#choices) delete this.#record.serviceChoices;
     this.#unsubscribe();
     this.#stop.abort();
     for (const stop of this.#waits) stop();
@@ -1071,6 +1086,15 @@ export class Chat {
       });
   }
 
+  // Once Post has been pressed, a delivery in progress no longer needs a decision.
+  readonly #choices = () => {
+    const choices = new Map<string, "start" | "post">();
+    for (const { taskId, stands } of this.waits()) {
+      if (stands !== "posting" && !choices.has(taskId)) choices.set(taskId, stands);
+    }
+    return choices;
+  };
+
   /** The events of a task that aren't running: all that are open and the last settled, by age. */
   #decided(taskId: string): number[] {
     return this.#db
@@ -1460,8 +1484,12 @@ export class Chat {
 
   /** What became of an event; undefined while it is open, and once it has left the record. */
   outcome(seq: number): ChatOutcome | undefined {
-    const row = this.#db.prepare("SELECT outcome FROM chat_events WHERE seq = ?").get(seq);
-    return (row?.outcome ?? undefined) as ChatOutcome | undefined;
+    const row = this.#db
+      .prepare("SELECT answer_digest, outcome FROM chat_events WHERE seq = ?")
+      .get(seq);
+    return row?.outcome
+      ? this.#became(row.answer_digest as string | null, seq, row.outcome as ChatOutcome)
+      : undefined;
   }
 
   /**
@@ -1559,7 +1587,7 @@ export class Chat {
       .map((row) => Number(row.seq));
   }
 
-  #tell(what: ChatNotice["what"], messageId: string): void {
+  #tell(what: ChatNotice["what"], messageId: string, brief?: string): void {
     const taskId = this.#state.message(messageId)?.taskId;
     if (taskId === undefined) return;
     const link = this.#db
@@ -1569,7 +1597,10 @@ export class Chat {
       )
       .get(messageId);
     try {
-      this.#options.notify({ what, taskId, messageId }, link && String(link.person_id));
+      this.#options.notify(
+        { what, taskId, messageId, ...(brief && { brief }) },
+        link && String(link.person_id),
+      );
     } catch {
       // What it was to tell of is kept, and shown in Clawtrate all the same.
     }
@@ -1652,10 +1683,11 @@ export class Chat {
     const turn = turnId === null ? undefined : this.#state.turn(turnId);
     if (turn?.status !== "finished") return undefined;
     const said = this.#state
-      .messages(turn.taskId)
-      .filter((each) => each.role === "bot" && each.turnId === turn.id && each.progress !== true);
+      .saidIn(turn)
+      .filter((each) => each.role === "bot" && each.progress !== true);
     const files = said.flatMap(({ file }) => file ?? []);
     const words = said.map((each) => each.text.trim()).filter((text) => text !== "");
+    if (fileHeldBack(this.#state, turn.id)) words.push(FILE_NOT_SENT);
     const text = words.join("\n\n") || files.map(({ name }) => name).join(", ");
     return text === "" ? undefined : { text, files };
   }
@@ -1883,9 +1915,25 @@ export class Chat {
     if (this.pressed(seq) !== press) return undefined;
     const outcome =
       sent === true ? "posted" : sent === false ? "failed" : sent === "ended" ? sent : "uncertain";
+    return this.#delivered(seq, claimed.messageId, claimed.digest, outcome);
+  }
+
+  // The notification and the card agree, even if only part of a long reply may be there.
+  #delivered(
+    seq: number,
+    messageId: string,
+    digest: string | null,
+    outcome: ChatOutcome,
+  ): ChatOutcome {
     this.#posting(seq, outcome);
-    if (outcome !== "posted") this.#tell("here", claimed.messageId);
-    return this.#became(claimed.digest, seq, outcome);
+    const result = this.#became(digest, seq, outcome);
+    if (result !== "posted") {
+      // Private replies have no approval card. One part may be there even if the rest failed.
+      const unsure =
+        result === "uncertain" || (digest === null && this.#options.there?.(seq) === "unsure");
+      this.#tell("here", messageId, unsure ? "Your reply may not have arrived." : undefined);
+    }
+    return result;
   }
 
   /** What the service answered to the post; undefined when it may have gone, or for no answer. */

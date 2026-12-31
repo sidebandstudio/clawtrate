@@ -1,18 +1,43 @@
 // The words of the engine's first-run page, "What your bots run on". `where` is the computer the
 // bots run on as the app says it: "this Mac", "this PC", or the computer's name.
-import type { AgentInstallEnd, EngineAgentKind, InstallStep, SignInAccount } from "@clawtrate/core";
+import {
+  DEFAULT_MODEL,
+  type CatalogModel,
+  type AgentInstallEnd,
+  type EngineAgent,
+  type EngineAgentKind,
+  type InstallStep,
+  type SignInAccount,
+} from "@clawtrate/core";
 import { atStart } from "../format.ts";
+
+/** Whether the engine can start the sign-in of `row`'s agent, in any way. */
+export const startsSignIn = (row: EngineAgent | undefined): boolean =>
+  row !== undefined && (row.canSignIn || row.signsInBy !== undefined);
+
+/**
+ * An agent whose version there runs no bot, too old or not tried yet, or that doesn't start since
+ * an update failed: nothing else of it counts.
+ */
+export const isOff = (row: EngineAgent): boolean =>
+  (row.programNeeds === "runs" || row.programUntried !== undefined || row.updateBroke === true) &&
+  row.state !== "not-found" &&
+  row.state !== "looking";
+
+/** The engine shows an install under way: its installer running, or its own step before or after. */
+export const installs = (row: EngineAgent): boolean =>
+  row.installing || row.installStep !== undefined;
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
 
 /**
- * What each agent is, as the page names it. `needs`: which plan it takes, as its maker says it,
- * for a person who hasn't set it up yet.
+ * What each agent is, as the page names it. `needs`: the account it takes and whether that can be
+ * free, as its maker says it, for a person who hasn't set it up yet.
  */
 export const AGENT_FACTS: Readonly<
   Record<
     EngineAgentKind,
-    { name: string; maker: string; plan: string; needs?: string; account: string }
+    { name: string; maker: string; plan: string; needs: string; account: string }
   >
 > = {
   claude: {
@@ -33,26 +58,26 @@ export const AGENT_FACTS: Readonly<
     name: "OpenCode",
     maker: "OpenCode",
     plan: "Your providers in OpenCode",
+    needs: "Use OpenCode without an account or with your own provider",
     account: "OpenCode sign-in",
   },
   kiro: {
     name: "Kiro",
     maker: "Kiro",
     plan: "Your Kiro plan",
+    needs: "Needs a Kiro account, free or paid",
     account: "Kiro sign-in",
   },
   copilot: {
     name: "GitHub Copilot",
     maker: "GitHub",
     plan: "Your Copilot plan",
+    needs: "Needs a GitHub account with Copilot, free or paid",
     account: "GitHub account",
   },
 };
 
-/**
- * The agents a person installs and signs in to in a terminal of their own where the engine can't:
- * their row shows the command to run and Check again.
- */
+/** Agents with a separate setup row when the engine cannot start the next step. */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
 /** Why there is no install yet, under its title. `during`: the last step its installer named. */
@@ -75,18 +100,33 @@ export const INSTALL_ENDS: Partial<
   busy: () => "Try again in a few minutes.",
 };
 
+/** An older engine sends only the line shown under the model. A new look with no prices
+ * overrides that line, which can still describe the last price the agent gave. */
+export const modelPrice = (model: CatalogModel) =>
+  model.price ?? (/^Free(?:\.|$)/u.test(model.note ?? "") ? "free" : "unknown");
+
+export function openCodePrice(models: readonly CatalogModel[]) {
+  const listed = models.filter((each) => each.provider === "opencode" && each.id !== DEFAULT_MODEL);
+  if (listed.some((each) => modelPrice(each) === "paid")) return "paid";
+  return listed.length > 0 && listed.every((each) => modelPrice(each) === "free")
+    ? "free"
+    : "unknown";
+}
+
 export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
-  lead: "Your bots run on an agent on your computer, with your own plan or free models.",
+  lead: "Your bots run on an agent on your computer.",
+  leadOpenCode: "Use your own plan or use OpenCode without an account.",
   /** While none of the programs is on the computer, and until the first one set up is ready. */
-  leadNone: (agents: readonly { agent: EngineAgentKind }[], folded: readonly EngineAgentKind[]) =>
-    agents.some(({ agent }) => agent === "opencode")
-      ? `Use your Claude or ChatGPT plan, or choose a free model${folded.includes("opencode") ? " under More agents" : ""}.`
+  leadNone: (openCode: boolean, folded: readonly EngineAgentKind[]) =>
+    openCode
+      ? `Use your Claude or ChatGPT plan, or choose OpenCode${folded.includes("opencode") ? " under More agents" : ""}.`
       : "Your bots run on your own Claude or ChatGPT plan. Set up the one you have.",
   part: "What your bots run on",
   /** The row the agents that aren't on the computer fold under. */
   moreAgents: "More agents",
   setUpBoth: "Set up both",
+  setUpPair: "Set up Claude Code and Codex",
   looking: (where: string) => `Looking on ${where}…`,
   notHere: (where: string) => `Not on ${where}.`,
   notYet: (where: string) =>
@@ -98,7 +138,7 @@ export const FIRST_RUN_WORDS = {
     `${atStart(where)} won't let Clawtrate reach ${name}'s sign-in.`,
   unchecked: (name: string) => `Couldn't check ${name}.`,
   untried: (name: string, version: number) => `${name} ${version} doesn't work with Clawtrate yet.`,
-  updateFirst: (name: string, computer: string) => `Update ${name} on ${computer} to use it.`,
+  updateFirst: (name: string, computer: string) => `${name} on ${computer} needs an update.`,
   update: "Update",
   /** Above Update, for a version whose chats the new one doesn't take over. */
   losesChats: (name: string, computer: string) =>
@@ -124,6 +164,7 @@ export const FIRST_RUN_WORDS = {
   updateYourself: (name: string, version: string) =>
     `Clawtrate can't update this copy of ${name}. Update it to version ${version} the way you installed it, then press Check again.`,
   ready: "Ready",
+  needsPlan: "Needs a paid plan",
   setUp: "Set up",
   signIn: "Sign in",
   checkAgain: "Check again",
@@ -149,8 +190,8 @@ export const FIRST_RUN_WORDS = {
   installingLong: "This can take a few minutes. It keeps going if you leave this page.",
   installed: "Installed",
   install: (name: string) => `Install ${name}`,
-  cantInstall: (where: string, maker: string) =>
-    `Clawtrate can't install it on ${where} yet. Other ways has ${maker}'s command.`,
+  get: (name: string) => `Get ${name}`,
+  cantInstall: (where: string, _maker: string) => `Clawtrate can't install it on ${where}.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
   /** Another copy of the app or another engine started it. */
   beingInstalled: (name: string) => `${name} is being installed already.`,
@@ -158,8 +199,7 @@ export const FIRST_RUN_WORDS = {
   runCommand: (maker: string, shell: string) =>
     `Run ${maker}'s command in ${shell}, then press Check again.`,
   /** OpenCode's own sign-in, which takes any provider. */
-  anotherProvider: (shell: string) =>
-    `To use another provider, run this command in ${shell}, then press Check again.`,
+  anotherProvider: (_shell: string) => "After signing in to another provider, press Check again.",
   slow: "Installing is taking longer than usual.",
   /** The engine stopped waiting. `during`: the last step its installer named. */
   slowLine: (during?: InstallStep) =>
@@ -183,18 +223,27 @@ export const FIRST_RUN_WORDS = {
   signingInFor: (subscription: string) =>
     `${subscription} is already signing in. Finish that first.`,
   waitingFor: (name: string) => `Waiting for ${name}`,
+  /** After Cancel on this computer, until the engine answers; then where no answer came. */
+  stoppingSignIn: "Stopping the sign-in…",
+  stopUnconfirmed: "Sign-in may still be running.",
+  stopUnconfirmedLine: "Couldn't confirm that it stopped, so check again or cancel it again.",
   signInDidnt: "Sign-in didn't finish.",
+  /** Under that, after the person's own Cancel. */
+  youCancelledIt: "You cancelled it.",
+  /** On home, after Skip for now: the same as the page says, by the program's name. */
+  stoppingFor: (name: string) => `Stopping ${name}'s sign-in…`,
+  mayStillRunFor: (name: string) => `${name}'s sign-in may still be running.`,
+  youCancelled: (name: string) => `You cancelled ${name}'s sign-in.`,
   /** One the page itself starts: Try again opens the sign-in for `account`. */
   signInDidntOpens: (account: string) =>
     `Try again. Your browser opens a page where you sign in with your ${account}.`,
   /** The same on the iPhone, where the page opens from the sign-in's `button`. */
   signInDidntPress: (button: string, account: string) =>
     `Try again, then press ${button} and sign in with your ${account}.`,
-  signInDidntLine: (name: string) =>
-    `Try again, or sign in inside ${name} itself, then press Check again.`,
+  signInDidntLine: (name: string) => `Try again to start a new sign-in with ${name}.`,
   /** A named subscription's: signing in inside the program itself signs in the agent's own. */
   signInDidntNamedLine: "Try again. If you did finish in the browser, press Check again.",
-  signInThere: (name: string) => `Sign in inside ${name} itself, then press Check again.`,
+  signInThere: (name: string) => `Clawtrate can't start ${name}'s sign-in here.`,
   // On another computer (a paired app): its name, and the sign-in by code.
   on: (where: string) => `On ${where}`,
   installedOn: (where: string) => `Installed on ${where}`,
@@ -211,13 +260,18 @@ export const FIRST_RUN_WORDS = {
   signInHow: (name: string) => `How do you sign in to ${name}?`,
   /** The program has no key store on the computer to keep a sign-in in. */
   noKeyStore: (name: string, where: string) =>
-    `${name} can't save its sign-in on ${where} by itself. Other ways has its command.`,
-  // OpenCode with no sign-in: its own free models, once the person says so.
+    `Clawtrate couldn't find a key store for ${name} on ${where}.`,
+  // OpenCode without an account: the same consent at any price.
+  priceUnknown: "No account needed. OpenCode doesn't say what these models cost.",
+  priced: "No account needed. Some models cost money.",
+  useOwnModels: "Use OpenCode's models",
+  usesOwnModels: "Uses OpenCode's own models",
+  freeNoAccount: "Free models, no account needed.",
   useFreeModels: "Use free models",
   freeModelsLine:
     "The companies behind these models may use your chats to improve them. " +
     "Don't send anything private.",
-  noFreeModels: "Couldn't load the free models.",
+  noFreeModels: "Couldn't load OpenCode's models.",
   usesFreeModels: "Uses OpenCode's free models",
   openThePage: "Open the page",
   waitingForEntry: "Waiting for you to enter the code",
@@ -233,18 +287,34 @@ export const FIRST_RUN_WORDS = {
   again: "What your bots run on",
   done: "Done",
   skip: "Skip for now",
-  set: "You're set. Start makes your first bot.",
-  start: "Start",
+  /** Home's button after Skip for now, while a sign-in waits. */
+  resume: "Resume",
+  set: "You're set.",
+  start: "Set up your first bot",
+};
+
+/** The Mac offers Get beside Check again. Other screens need the steps in words. */
+export const UPDATE_WITH_GET = {
+  updateByHand: "After the update, press Check again.",
+  homebrewAhead: "Homebrew offers OpenCode 2, but bots need OpenCode 1.",
+  updateYourself: (name: string, version: string) =>
+    `Clawtrate can't update this copy of ${name} to version ${version}.`,
 };
 
 /**
- * Under an agent to set up, on the first-run page and in Settings' Providers: the plan it takes
+ * Under an agent to set up, on the first-run page and in Settings' Providers: the account it takes
  * and, once the engine has looked (`where`), that it isn't on the computer.
  */
 export function toSetUp(agent: EngineAgentKind, where?: string): string {
-  const { needs, plan } = AGENT_FACTS[agent];
-  return `${needs ?? plan}.${where === undefined ? "" : ` ${FIRST_RUN_WORDS.notHere(where)}`}`;
+  return `${AGENT_FACTS[agent].needs}.${where === undefined ? "" : ` ${FIRST_RUN_WORDS.notHere(where)}`}`;
 }
+
+/** An open row's step, with what `toSetUp` said before for the one that needs a paid plan. */
+export const stepLine = (agent: EngineAgentKind, n: number): string =>
+  `${FIRST_RUN_WORDS.step(n)}${agent === "claude" ? ` · ${AGENT_FACTS.claude.needs}` : ""}`;
+
+/** Under Claude Code's sign-in that waits or didn't finish, beside Codex's row: the way without one. */
+export const NO_PAID_PLAN = `No paid Claude plan? Codex ${AGENT_FACTS.codex.needs.replace("Works", "works")}.`;
 
 /** Before the code of a sign-in that has one: whose page it goes in. */
 export const DEVICE_START: Partial<Record<EngineAgentKind, string>> = {

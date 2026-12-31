@@ -61,8 +61,7 @@ for (const [size, theme] of scenes) {
         await withLine(page, theme, { kind: "tools-shadowed", agent });
         const line = page.getByTestId("engine-line");
         await expect(line).toHaveText(
-          `Otto can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
-            `Rename or remove that server in ${program}'s settings.`,
+          `Otto can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in ${program}.`,
         );
         // At the end of the conversation, in view: the transcript has settled on it.
         await expect(line).toBeInViewport();
@@ -78,8 +77,8 @@ for (const [size, theme] of scenes) {
     test.use(contextFor(size, theme));
     test("#6641: says what Otto does by itself and when it asks", async ({ page }) => {
       const words =
-        "Otto can answer by itself and read most files on the computer it runs on. " +
-        "It asks before it changes files or runs a command.";
+        "With Ask before changes on, Otto can answer by itself and read most files on the " +
+        "computer it runs on, and asks before it changes files or runs a command.";
       await withLine(page, theme, words);
       await expect(page.getByText(words)).toBeInViewport();
       await page.mouse.move(0, 0);

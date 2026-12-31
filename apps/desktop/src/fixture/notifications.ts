@@ -95,6 +95,7 @@ export function fixtureNotifications(
   const listeners = new Set<(snapshot: NotificationsSnapshot) => void>();
   const openers = new Set<(target: NoticeTarget) => void>();
   const stand: FixtureNotifications = {
+    openSystem: async () => false,
     shownBot: null,
     callingTask: null,
     get: async () => snapshot,

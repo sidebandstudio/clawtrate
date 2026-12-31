@@ -1,0 +1,19 @@
+- status
+- main "Apps":
+  - button "Back to bots"
+  - heading "Apps" [level=1]
+  - heading "No apps yet" [level=2]
+  - paragraph: An app you make with a bot is kept here, with everything you both put in it.
+  - button "New app"
+  - button "Recently deleted"
+  - status
+  - dialog "Recently deleted":
+    - heading "Recently deleted" [level=2]
+    - button "Back"
+    - alert:
+      - paragraph: This app was restored and deleted again. Check its entries before deleting it for good.
+    - strong: Workouts
+    - text: Goes for good on Dec 16
+    - button "Restore"
+    - button "Delete for good…"
+- status

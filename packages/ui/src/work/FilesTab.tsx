@@ -24,6 +24,7 @@ import {
   type ReactNode,
 } from "react";
 import { clockTime } from "../format.ts";
+import { menuHasKeyboard } from "../window-keys.ts";
 import {
   BackIcon,
   FileIcon,
@@ -35,8 +36,10 @@ import {
   WarnIcon,
 } from "../icons.tsx";
 import { hostReadsSave } from "../BotFiles.tsx";
+import { Menu } from "../Menu.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-format.ts";
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
@@ -192,13 +195,16 @@ const NO_MARKS = new Map<string, FileMark>();
 /** The filter appears past this many files (section 3). */
 const FILTER_FROM = 12;
 
-/** Which form the task's list takes. */
+/** Which form the task's list takes. Only a list the engine answered with can be empty. */
 export function taskListForm(
   files: Pick<ListState, "list" | "loading" | "error">,
-): "list" | "loading" | "failed" {
+  online: boolean,
+): "list" | "loading" | "failed" | "away" {
   if (files.list) return "list";
   if (files.loading) return "loading";
-  return files.error ? "failed" : "list";
+  if (files.error) return "failed";
+  // Never asked: connected, it is about to be.
+  return online ? "loading" : "away";
 }
 
 export function FilesTab({
@@ -561,6 +567,7 @@ export function FilesTab({
 
   // Escape goes Back while docked; ⌘[ goes Back anywhere in Files.
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (menuHasKeyboard()) return;
     if ((event.metaKey || event.ctrlKey) && event.key === "[") {
       event.preventDefault();
       back();
@@ -783,6 +790,12 @@ export function FilesTab({
           wide={wide}
           onWide={onWide}
           creature={creature}
+          sentToCompare={
+            connection.engine === true
+              ? (request, kind) =>
+                  transcript ? filesToCompare(transcript, sent.rows, request, kind) : []
+              : undefined
+          }
         />
       )}
       {level.kind === "artifact" && (
@@ -1178,7 +1191,7 @@ function TaskLevel({
     </div>
   );
 
-  const form = taskListForm(files);
+  const form = taskListForm(files, online);
   // Until the task list arrives, only sent files and their pins are on screen.
   const searchable = form === "list" ? total : entries.length;
   const matches = form === "list" ? shown : sentRows.length + pinned.length;
@@ -1205,7 +1218,7 @@ function TaskLevel({
       </>
     );
   }
-  if (form === "failed") {
+  if (form === "failed" || form === "away") {
     return (
       <>
         {search}
@@ -1214,18 +1227,36 @@ function TaskLevel({
             {sentGroup}
           </div>
         )}
-        <div className="work-empty" data-tone="danger" data-testid="files-failed">
-          <span className="empty-mark" data-tone="danger">
-            <WarnIcon />
-          </span>
-          <h3>Couldn't load this task's files</h3>
-          <p>{error}</p>
-          {online && (
-            <button type="button" className="button" data-variant="default" onClick={files.refresh}>
-              Try again
-            </button>
-          )}
-        </div>
+        {form === "away" ? (
+          <div className="work-empty" data-testid="files-away">
+            <span className="empty-mark">
+              <FileIcon />
+            </span>
+            <h3>Files aren't available right now</h3>
+            <p>
+              Clawtrate isn't connected, so it can't tell which files this task has. They show here
+              once it connects.
+            </p>
+          </div>
+        ) : (
+          <div className="work-empty" data-tone="danger" data-testid="files-failed">
+            <span className="empty-mark" data-tone="danger">
+              <WarnIcon />
+            </span>
+            <h3>Couldn't load this task's files</h3>
+            <p>{error}</p>
+            {online && (
+              <button
+                type="button"
+                className="button"
+                data-variant="default"
+                onClick={files.refresh}
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        )}
         {workspaceRow}
       </>
     );
@@ -1435,11 +1466,7 @@ function FolderLevel({
     setSortState(next);
     writePreference(`workspaceSort.${botId}`, next);
   };
-  const [menu, setMenu] = useState(false);
-  const menuRef = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    if (menu) menuRef.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
-  }, [menu]);
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
   const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
   const [filter, setFilter] = useState("");
   const query = filter.trim().toLowerCase();
@@ -1460,7 +1487,7 @@ function FolderLevel({
           className="icon-button"
           data-variant="quiet"
           aria-label={backLabel}
-          title={`${backLabel} (⌘[)`}
+          title={`${backLabel} (${shortcutKeys("⌘[")})`}
           onClick={onBack}
         >
           <BackIcon />
@@ -1473,53 +1500,33 @@ function FolderLevel({
             type="button"
             className="sort-button"
             aria-haspopup="menu"
-            aria-expanded={menu}
+            aria-expanded={menu !== null}
             aria-label={`Sort: ${sort === "name" ? "Name" : "Modified, newest first"}`}
-            onClick={() => setMenu((open) => !open)}
+            onClick={(event) => setMenu(menu ? null : event.currentTarget)}
           >
             {sort === "name" ? "Name" : "Modified"}
             <SortIcon />
           </button>
           {menu && (
-            <ul
-              className="menu files-sort-menu"
-              role="menu"
-              aria-label="Sort"
-              ref={menuRef}
-              onKeyDown={(event) => {
-                const items = [
-                  ...event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
-                ];
-                const at = items.indexOf(document.activeElement as HTMLElement);
-                if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-                  event.preventDefault();
-                  items[
-                    (at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length
-                  ]?.focus();
-                } else if (event.key === "Escape") {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  setMenu(false);
-                }
+            <Menu
+              label="Sort"
+              className="files-sort-menu"
+              trigger={menu}
+              entries={(["name", "modified"] as const).map((each) => ({
+                kind: "radio",
+                label: each === "name" ? "Name" : "Modified, newest first",
+                checked: sort === each,
+                onSelect: () => {
+                  setSort(each);
+                  menu.focus();
+                  setMenu(null);
+                },
+              }))}
+              onClose={(refocus) => {
+                if (refocus) menu.focus();
+                setMenu(null);
               }}
-            >
-              {(["name", "modified"] as const).map((each) => (
-                <li role="none" key={each}>
-                  <button
-                    type="button"
-                    className="menu-item"
-                    role="menuitemradio"
-                    aria-checked={sort === each}
-                    onClick={() => {
-                      setSort(each);
-                      setMenu(false);
-                    }}
-                  >
-                    {each === "name" ? "Name" : "Modified, newest first"}
-                  </button>
-                </li>
-              ))}
-            </ul>
+            />
           )}
         </div>
       </div>

@@ -38,9 +38,18 @@ export function prepareHistoryJump(node: Node): void {
   );
 }
 
-export function scrollToMessage(target: Element, block: ScrollLogicalPosition): void {
+/** Centred while it takes up to two thirds of the chat; a taller one at its top. */
+const placeOf = (target: Element, scroller: Element | null): "center" | "start" =>
+  !scroller || target.getBoundingClientRect().height <= (scroller.clientHeight * 2) / 3
+    ? "center"
+    : "start";
+
+/** `block`: "fit" keeps the top of a tall message in view, where its line has the focus (#6626). */
+export function scrollToMessage(target: Element, block: ScrollLogicalPosition | "fit"): void {
   prepareHistoryJump(target);
-  target.scrollIntoView({ block });
+  target.scrollIntoView({
+    block: block === "fit" ? placeOf(target, target.closest(".transcript")) : block,
+  });
   keepShown(target);
 }
 
@@ -115,9 +124,7 @@ export function keepRevealed(scroller: Element): void {
 export function landOn(target: Element, words?: Range): void {
   prepareHistoryJump(target);
   const scroller = target.closest<HTMLElement>(".transcript");
-  const fits =
-    !scroller || target.getBoundingClientRect().height <= (scroller.clientHeight * 2) / 3;
-  target.scrollIntoView({ block: fits ? "center" : "start" });
+  target.scrollIntoView({ block: placeOf(target, scroller) });
   if (!scroller) return;
   if (words) showWords(words, scroller);
   const said = words?.startContainer.parentElement?.closest(TEXT_BLOCKS);

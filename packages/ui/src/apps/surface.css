@@ -6,6 +6,7 @@
   min-height: 0;
 }
 .app-surface-page {
+  grid-template-rows: minmax(0, 1fr);
   flex: 1 1 auto;
   min-height: 0;
 }
@@ -46,6 +47,27 @@
   min-width: 0;
   margin: 0;
   overflow-wrap: anywhere;
+}
+.app-surface-bar[data-review] {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-height: min(32vh, 12rem);
+  overflow-y: auto;
+}
+.app-surface-bar[data-review] p {
+  flex: 0 0 100%;
+}
+/* Keep Copy and Discard in reach even for a note thousands of letters long. */
+.app-surface-bar[data-refused] {
+  max-height: min(38vh, 14rem);
+}
+.app-surface-bar[data-refused] span + b {
+  margin-top: var(--space-2);
+}
+.app-surface-bar[data-refused] p {
+  max-height: min(23vh, 9rem);
+  overflow-y: auto;
+  user-select: text;
 }
 .app-surface-bar[data-quiet] p {
   flex: none;
@@ -103,8 +125,29 @@
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
+.app-card-who {
+  margin: 0;
+  padding: 0 12px 10px;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
 .app-card-head .button {
   flex: none;
+}
+.app-card[data-beside] {
+  --app-tile: 20px;
+  font-size: var(--text-sm);
+  width: fit-content;
+  max-width: 100%;
+  color: var(--text-muted);
+}
+.app-card[data-beside] .app-card-head {
+  min-height: 0;
+  padding: 6px 10px;
+  gap: 8px;
+}
+.app-card-page[hidden] {
+  display: none;
 }
 .app-card-page {
   display: grid;

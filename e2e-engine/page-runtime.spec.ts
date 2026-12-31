@@ -31,6 +31,10 @@ async function mount(
           document.body.dataset.controls = String(event.data.controls);
         if (event.data.error) document.body.dataset.error = event.data.error;
         if (event.data.log) document.body.dataset.log = event.data.log;
+        if (typeof event.data.editing === "boolean")
+          document.body.dataset.editing = String(event.data.editing);
+        if (typeof event.data.edited === "boolean")
+          document.body.dataset.edited = String(event.data.edited);
         if (event.data.appWrite) {
           const said = document.body.dataset.said ?? "[]";
           document.body.dataset.said = JSON.stringify([...JSON.parse(said), event.data]);
@@ -790,6 +794,231 @@ export default function App() {
   </main>;
 }`;
 
+for (const [change, before, after] of [
+  ["the same id", '<input id="note">', '<input><input id="note">'],
+  ["the same place", "<input>", "<input>"],
+  ["an unnamed input removed", "<input><input>", "<input>"],
+  ["swapped ids", '<input id="a"><input id="b">', '<input id="b"><input id="a">'],
+] as const) {
+  test(`#7032: redrawing the form with ${change} keeps the edit and its first value`, async ({
+    page,
+  }) => {
+    const html = `<form>${before}</form><button>Redraw</button>
+      <script>
+        const field = document.querySelector("form").lastElementChild;
+        field.value = "First";
+        document.querySelector("button").onclick = () => {
+          const form = document.createElement("form");
+          form.innerHTML = '${after}';
+          form.lastElementChild.value = field.value;
+          form.lastElementChild.setAttribute("aria-label", "Redrawn");
+          document.querySelector("form").replaceWith(form);
+        };
+      </script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true } });
+    const host = page.locator("body");
+    await app.getByRole("textbox").last().fill("Still typing");
+    await app.getByRole("button").click();
+    const next = app.getByLabel("Redrawn");
+    await expect(next).toHaveValue("Still typing");
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
+    await next.fill("First");
+    await expect(host).toHaveAttribute("data-edited", "false");
+  });
+}
+
+test("#7032: a checkbox with the same id as a removed text field does not inherit its edit", async ({
+  page,
+}) => {
+  const html = `<form><input id="note"></form><button>Redraw</button>
+    <script>document.querySelector("button").onclick = () => {
+      document.querySelector("form").innerHTML = '<input type="checkbox" id="note" value="Draft">';
+    }</script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true } });
+  const host = page.locator("body");
+  await app.getByRole("textbox").fill("Draft");
+  await expect(host).toHaveAttribute("data-edited", "true");
+  await app.getByRole("button").click();
+  await expect(app.getByRole("checkbox")).not.toBeChecked();
+  await expect(host).toHaveAttribute("data-edited", "false");
+});
+
+for (const control of ["checkbox", "radio", "switch"]) {
+  test(`#7032: a ${control} that saves itself on click is clean`, async ({ page }) => {
+    const toggle =
+      control === "switch"
+        ? '<button role="switch" aria-checked="false"><span>Pack</span></button>'
+        : `<input type="${control}">`;
+    const html = `${toggle}<script>
+      const field = document.querySelector("input,button");
+      field.onclick = () => {
+        if (field.localName === "button") field.setAttribute("aria-checked","true");
+        localStorage.setItem("packed", String(field.checked || field.getAttribute("aria-checked")));
+      };
+    </script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+    const host = page.locator("body");
+    await (control === "switch" ? app.locator("span") : app.locator("input")).click();
+    await expect(host).toHaveAttribute("data-kept", '[["packed","true"]]');
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "false");
+  });
+}
+
+for (const control of ["textarea", "select"]) {
+  test(`#7032: saving the same text in another field leaves the ${control} unsaved`, async ({
+    page,
+  }) => {
+    const html = `<input><textarea></textarea><select><option>A</option><option>B</option></select>
+      <script>
+        const note = document.querySelector("input");
+        note.oninput = () => {
+          localStorage.setItem("note", note.value);
+          note.value = "";
+        };
+      </script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+    const field = app.locator(control);
+    if (control === "select") {
+      await field.press("b");
+      await expect(field).toHaveValue("B");
+    } else await field.fill("a");
+    await app.locator("input").fill(control === "select" ? "B" : "a");
+    const host = page.locator("body");
+    await expect(host).toHaveAttribute("data-kept", /note/);
+    await expect(app.locator("input")).toHaveValue("");
+    await expect(host).toHaveAttribute("data-edited", "true");
+    if (control === "select") {
+      await field.press("a");
+      await expect(host).toHaveAttribute("data-edited", "false");
+    }
+  });
+}
+
+test("#7032: choosing the original radio option clears the edit", async ({ page }) => {
+  const html = `<input type="radio" name="choice" checked><input type="radio" name="choice">
+    <output></output><script>document.querySelectorAll("input")[1].onchange = () =>
+      document.querySelector("output").textContent = "Changed"</script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+  const host = page.locator("body");
+  await app.getByRole("radio").last().check();
+  await expect(app.locator("output")).toHaveText("Changed");
+  await expect(host).toHaveAttribute("data-edited", "true");
+  await app.getByRole("radio").first().check();
+  await expect(host).toHaveAttribute("data-edited", "false");
+});
+
+for (const control of ["text", "textarea", "checkbox"]) {
+  test(`#7032: an unrelated or unchanged write leaves a ${control} edit alone`, async ({
+    page,
+  }) => {
+    const toggle = control === "checkbox";
+    const field = control === "textarea" ? "<textarea></textarea>" : `<input type="${control}">`;
+    const html = `${field}<button>Save</button><script>
+      const note = document.querySelector("input,textarea");
+      note.oninput = () => localStorage.setItem("tab", "notes");
+      document.querySelector("button").onclick = () => localStorage.setItem("note", note.value);
+    </script>`;
+    const app = await mount(
+      page,
+      { html },
+      [
+        ["tab", control === "textarea" ? "home" : "notes"],
+        ["old", "Draft"],
+      ],
+      { app: { connected: true, keepsValues: true } },
+    );
+    const input = app.locator("input,textarea");
+    if (toggle) await input.check();
+    else await input.fill("Draft");
+    await input.blur();
+    const host = page.locator("body");
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
+  });
+}
+
+test("#7032: typing back the original text is clean only before a save", async ({ page }) => {
+  const html = `<input value="Pear"><button>Save</button><script>
+    const note = document.querySelector("input");
+    document.querySelector("button").onclick = () => localStorage.setItem("name", note.value);
+  </script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+  const host = page.locator("body");
+  const note = app.getByRole("textbox");
+  await note.fill("Plum");
+  await expect(host).toHaveAttribute("data-edited", "true");
+  await note.fill("Pear");
+  await expect(host).toHaveAttribute("data-edited", "false");
+  await note.fill("Plum");
+  await app.getByRole("button").click();
+  await expect(host).toHaveAttribute("data-kept", /Plum/);
+  await note.fill("Pear");
+  await note.blur();
+  await expect(host).toHaveAttribute("data-editing", "false");
+  await expect(host).toHaveAttribute("data-edited", "true");
+});
+
+test("#7032: an Add field the page empties is clean after every entry", async ({ page }) => {
+  const html = `<input><button>Add</button><script>
+    const note = document.querySelector("input");
+    document.querySelector("button").onclick = () => {
+      localStorage.setItem(note.value, "packed");
+      note.value = "";
+    };
+  </script>`;
+  const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+  const host = page.locator("body");
+  const note = app.getByRole("textbox");
+  for (const item of ["Pear", "Plum"]) {
+    await note.fill(item);
+    await expect(host).toHaveAttribute("data-edited", "true");
+    await app.getByRole("button").click();
+    await expect(host).toHaveAttribute("data-kept", new RegExp(item));
+    await expect(note).toHaveValue("");
+    await expect(host).toHaveAttribute("data-edited", "false");
+  }
+});
+
+for (const [type, before, after] of [
+  ["text", "Before", " a "],
+  ["number", "4", "42"],
+  ["date", "2025-10-10", "ArrowUp"],
+  ["textarea", "First", "Draft"],
+] as const) {
+  test(`#7032: a ${type} edit survives typing the original value after a storage write`, async ({
+    page,
+  }) => {
+    const field = type === "textarea" ? "<textarea></textarea>" : `<input type="${type}">`;
+    const html = `${field}<script>
+      const note = document.querySelector("input,textarea");
+      note.value = "${before}";
+      note.oninput = async () => {
+        if (note.localName === "textarea") await Promise.resolve();
+        localStorage.setItem("tab", "notes:" + note.value.trim());
+      };
+    </script>`;
+    const app = await mount(page, { html }, [], { app: { connected: true, keepsValues: true } });
+    const host = page.locator("body");
+    const note = app.locator("input,textarea");
+    // Playwright fills dates with a synthetic event. Only a trusted edit counts.
+    if (type === "date") await note.press(after);
+    else await note.fill(after);
+    await note.blur();
+    await expect(host).toHaveAttribute("data-kept", /notes:/);
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
+    if (type === "date") await note.press("ArrowDown");
+    else await note.fill(before);
+    await expect(note).toHaveValue(before);
+    await note.blur();
+    await expect(host).toHaveAttribute("data-kept", new RegExp("notes:" + before));
+    await expect(host).toHaveAttribute("data-editing", "false");
+    await expect(host).toHaveAttribute("data-edited", "true");
+  });
+}
+
 test("#6634: an app's page lists its records as they change, and a write resolves once it is in", async ({
   page,
 }) => {
@@ -909,6 +1138,103 @@ test("#6634: an older paint from another device leaves each new control edit in 
   await expect(frame.locator("output")).toHaveText("茶");
 });
 
+test("#6977: Return in a field of an app or a page does what its form's button does, once", async ({
+  page,
+}) => {
+  const form = (start: string, add: string) => `import { useState } from "react";
+import { useRecords, Stepper } from "clawtrate/app";
+export default function App() {
+  ${start}
+  const [name, setName] = useState("");
+  const [count, setCount] = useState(1);
+  const [day, setDay] = useState("2026-02-01");
+  const [note, setNote] = useState("");
+  const [keys, setKeys] = useState(0);
+  const save = (event) => {
+    event.preventDefault();
+    const values = { name, count, day, note };
+    ${add}
+    setName("");
+  };
+  return <main>
+    <form onSubmit={save}>
+      <label>Item<input value={name} onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => e.key === "Enter" && setKeys((n) => n + 1)}/></label>
+      <Stepper label="Count" value={count} onChange={setCount}/>
+      <label>Day<input type="date" value={day} onChange={(e) => setDay(e.target.value)}/></label>
+      <label>Note<textarea value={note} onChange={(e) => setNote(e.target.value)}/></label>
+      <label>Code<input onKeyDown={(e) => e.key === "Enter" && e.preventDefault()}/></label>
+      <button disabled={!name.trim() && count < 5}>Add</button>
+    </form>
+    <output>{keys}</output>
+    <ol>{typeof made === "undefined" ? null : made.map((each, n) => <li key={n}>{JSON.stringify(each)}</li>)}</ol>
+  </main>;
+}`;
+  const kinds = [
+    {
+      jsx: form('const items = useRecords("items");', "items.add(values);"),
+      more: { app: { connected: true } },
+      made: async () =>
+        (await said(page)).flatMap((each: { appWrite: { ops: { values: object }[] } }) =>
+          each.appWrite.ops.map((op) => op.values),
+        ),
+    },
+    {
+      jsx: form("const [made, setMade] = useState([]);", "setMade((all) => [...all, values]);"),
+      more: {},
+      made: async () =>
+        (await page.frameLocator("iframe").locator("li").allTextContents()).map((text) =>
+          JSON.parse(text),
+        ),
+    },
+  ];
+  for (const { jsx, more, made } of kinds) {
+    const frame = await mount(page, { jsx }, [], more);
+    const item = frame.getByLabel("Item");
+    const count = frame.getByRole("spinbutton");
+    const note = frame.getByLabel("Note");
+    const entry = { name: "", count: 1, day: "2026-02-01", note: "" };
+    const all: object[] = [];
+    const adds = async (values: object) => {
+      all.push({ ...entry, ...values });
+      await expect.poll(made).toEqual(all);
+    };
+    // Real keys in a field that has the focus, with nothing between the last letter and Return.
+    await item.click();
+    // The button is off while the field is empty.
+    await page.keyboard.press("Enter");
+    await expect(frame.locator("output")).toHaveText("1");
+    await page.keyboard.type("Milk");
+    await page.keyboard.press("Enter");
+    await adds({ name: "Milk" });
+    await expect(item).toHaveValue("");
+    await page.keyboard.type("Eggs");
+    // The Return that accepts a composed word, as Chrome and as Safari send it.
+    for (const composing of [{ isComposing: true }, { keyCode: 229 }])
+      await item.dispatchEvent("keydown", { key: "Enter", ...composing });
+    await expect(frame.locator("output")).toHaveText("4");
+    await expect(item).toHaveValue("Eggs");
+    await page.keyboard.press("Enter");
+    await adds({ name: "Eggs" });
+    // The words stay in these fields, so only the held key's first press may count.
+    await count.fill("7");
+    for (let n = 0; n < 4; n++) await page.keyboard.down("Enter");
+    await page.keyboard.up("Enter");
+    await adds({ count: 7 });
+    await note.click();
+    await page.keyboard.type("two");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("lines");
+    await expect(note).toHaveValue("two\nlines");
+    // The page cancels this field's Return.
+    await frame.getByLabel("Code").press("Enter");
+    await frame.getByLabel("Day").press("Enter");
+    await adds({ count: 7, note: "two\nlines" });
+    await expect(page.locator("body")).not.toHaveAttribute("data-log");
+    await expect(page.locator("body")).not.toHaveAttribute("data-error");
+  }
+});
+
 test("#6634: an old paint cannot uncheck the radio just chosen", async ({ page }) => {
   const frame = await mount(page, {
     html: `<input type="radio" name="lift" checked><input type="radio" name="lift">
@@ -1024,4 +1350,19 @@ test("#6634: an app given a place of one size fills it with its own background a
   expect(await sizes()).toMatchObject({ place, scrolls: true });
   await app.locator("p").last().scrollIntoViewIfNeeded();
   await expect(app.locator("p").last()).toBeInViewport();
+});
+
+test("#6634: a field stays visible when the keyboard takes the bottom of an app", async ({
+  page,
+}) => {
+  const app = await mount(
+    page,
+    { html: '<div style="height:400px"></div><input><div style="height:300px"></div>' },
+    [],
+    { app: { connected: true }, fills: true },
+  );
+  const field = app.locator("input");
+  await field.click();
+  await page.locator("iframe").evaluate((frame) => (frame.style.height = "200px"));
+  await expect(field).toBeInViewport({ ratio: 1 });
 });

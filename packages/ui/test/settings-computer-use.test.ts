@@ -499,6 +499,29 @@ describe("#4657: Settings › Computer use's Set up this Mac", () => {
       }
   });
 
+  it("#6668: with a bot on View only, setup and the page say that Accessibility is needed for it too, and Try it waits for both", async () => {
+    const VIEW = bot("june", "June", { canUseMac: false, macLevel: "view" });
+    const why = "Clawtrate needs it for View only bots too. They still can’t click or type.";
+    const mac = macOf([ONE, BOTH]);
+    const page = await mount(stateOf([PIP_OFF, VIEW]), mac, { openBot: () => {}, covered: "june" });
+    expect(said(page, "computer-use-accessibility")).toContain(`${W.accessibilityLine} ${why}`);
+    expect(said(page, "computer-use-recording")).not.toContain(why);
+    await page.press("computer-use-set-up");
+    expect(said(page, "computer-use-setup-accessibility")).toContain(
+      `${W.accessibilityLine} ${why}`,
+    );
+    expect(said(page, "computer-use-setup-recording")).not.toContain(why);
+    expect(canTry(page)).toBe(false);
+    await page.focus();
+    expect(canTry(page)).toBe(true);
+    // The sentence on commands stays, and no bot was changed.
+    expect(said(page, "computer-use")).toContain("A bot that may run commands without asking");
+    expect(page.calls).toEqual([]);
+    // It goes with the last bot on View only.
+    await page.set(stateOf([PIP_OFF, { ...VIEW, macLevel: "control" }]));
+    expect(said(page, "computer-use")).not.toContain(why);
+  });
+
   it("#4657: setup is offered only where the Mac permissions show", async () => {
     for (const [state, read] of [
       [stateOf([PIP_OFF]), {}],
@@ -866,6 +889,72 @@ describe("#4657: Try it and what that chat already allows", () => {
   });
 });
 
+describe("#6671: the setup card's last step says where a bot already goes ahead", () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const FINCH = bot("finch", "Finch", { canUseMac: false });
+  const LARK = bot("lark", "Lark", { canUseMac: false });
+  const task = (key: string, botId: string, more: Partial<Task> = { mayUseMac: true }) =>
+    ({ key, botId, title: key, ...more }) as Task;
+  /** What the step says above its bots. */
+  async function step(
+    tasks: Task[],
+    { bots = [FINCH, LARK], ...more }: { bots?: Bot[]; macTaskAccess?: boolean } = {},
+  ) {
+    const state = (next: Task[], now = bots): ClawtrateState => ({
+      ...stateOf(now, OWNER, more),
+      tasksByBot: Object.fromEntries(
+        now.map(({ id }) => [id, next.filter((each) => each.botId === id)]),
+      ),
+    });
+    const page = await mount(state(tasks), macOf([{ recording: false, accessibility: true }]));
+    await page.press("computer-use-set-up");
+    return {
+      says: () => page.text(page.find("computer-use-setup-bots")[0]!),
+      now: (next: Task[], bots?: Bot[]) => page.set(state(next, bots)),
+    };
+  }
+  const EVERY = "Bots ask before they use this Mac, unless you turn one on here.";
+
+  it("#6671: names how many tasks go ahead, over every bot, and where to review or remove them", async () => {
+    const plain = task("Plan", "lark", {});
+    const card = await step([task("Invoice", "finch"), plain]);
+    expect(card.says()).toContain(
+      "Bots with their switch off ask in each run, except in 1 task you allowed. Turn a bot on for all its tasks, or close this to review or remove the exceptions under “Tasks allowed without asking”.",
+    );
+    expect(card.says()).toContain("FinchAsks, except in 1 task");
+    expect(card.says()).toContain(`Lark${W.asks}`);
+    expect(card.says()).not.toContain(EVERY);
+    await card.now([task("Invoice", "finch"), task("Plan", "lark")]);
+    expect(card.says()).toContain("except in 2 tasks you allowed.");
+    // On everywhere, a bot has no exception. The last one gone, every bot asks.
+    await card.now([task("Invoice", "finch"), plain], [{ ...FINCH, canUseMac: true }, LARK]);
+    expect(card.says()).toContain(EVERY);
+    await card.now([plain]);
+    expect(card.says()).toContain(EVERY);
+  });
+
+  it("#6671: with one bot's task allowed and another bot on, the step speaks only of bots with their switch off", async () => {
+    const on = { ...LARK, canUseMac: true };
+    const card = await step([task("Invoice", "finch")], { bots: [FINCH, on] });
+    const says = "Bots with their switch off ask in each run, except in 1 task you allowed.";
+    expect(card.says()).toContain(says);
+    expect(card.says()).toContain("FinchAsks, except in 1 task");
+    expect(card.says()).toContain(`Lark${W.allowed}`);
+    // A task of the bot that is on is no exception: it goes ahead everywhere.
+    await card.now([task("Invoice", "finch"), task("Plan", "lark")]);
+    expect(card.says()).toContain(says);
+  });
+
+  it("#6671: an engine that can't end one task's access isn't said to, and one that says nothing of tasks isn't said to ask everywhere", async () => {
+    const card = await step([task("Invoice", "finch")], { macTaskAccess: false });
+    expect(card.says()).toContain("or close this to review the exceptions under");
+    await card.now([]);
+    expect(card.says()).toContain(
+      "Bots ask before they use this Mac, unless you allowed the task or turn one on here.",
+    );
+  });
+});
+
 describe("#6463: Settings › Computer use says where a task still has access", () => {
   const task = (id: string, more: Partial<Task> = {}) =>
     ({ key: id, botId: "june", title: id, ...more }) as Task;
@@ -947,6 +1036,28 @@ describe("#6463: Settings › Computer use says where a task still has access", 
       "June may see this Mac in this task.",
     );
     const everywhere = await page(withTasks([NOTE], {}, { canUseMac: true }));
+    expect(everywhere.find("computer-use-tasks")).toEqual([]);
+  });
+
+  it("#6608: a settled task with access is listed after the open ones and counted, with Remove alone", async () => {
+    const settledMac = [{ key: "Old", title: "Note", createdAt: 1_000 }];
+    const shown = await page(withTasks([NOTE], {}, { settledMac }));
+    expect(line(shown)).toContain("Asks, except in 2 tasks");
+    expect(shown.text(shown.find("computer-use-task-Old")[0]!)).toContain(
+      "June may use this Mac in this settled task, started ",
+    );
+    expect(remove(shown, "Old").map((each) => shown.text(each))).toEqual([W.remove]);
+    await act(async () => {
+      (remove(shown, "Old")[0]!.props.onClick as () => void)();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(shown.calls).toMatchObject([{ type: "endTaskMac", key: "Old" }]);
+    // Alone it is still found, and gone once its bot is allowed everywhere.
+    const only = await page(withTasks([PLAN], {}, { settledMac }));
+    expect(shown.text(only.find("computer-use-tasks")[0]!)).toBe(
+      "NoteJune may use this Mac in this settled task.Remove",
+    );
+    const everywhere = await page(withTasks([], {}, { settledMac, canUseMac: true }));
     expect(everywhere.find("computer-use-tasks")).toEqual([]);
   });
 

@@ -2,7 +2,7 @@
 // never asks which agent it is.
 
 import type { ProgramNeeds } from "./find.ts";
-import type { Blocked, BotRules } from "./rules.ts";
+import type { Blocked, BotRules, ReadScope } from "./rules.ts";
 import type { OwnSettings } from "./settings-files.ts";
 
 /** A permission mode the agent enforces itself. An adapter never fakes one by answering for the person. */
@@ -231,6 +231,8 @@ export type Illustration =
 
 /** One question asked of an agent's program outside any bot or task: `askOnce`'s input. */
 export interface AskOnceInput {
+  /** One text-only skill sample. Refuse if the program cannot be held to it. */
+  readonly skillSample?: true;
   /** Local diagnostics for an illustration only. Fixed check and field names, never program text. */
   readonly onIllustrationIssue?: (line: string) => void;
   /** Ordered base64 PNG previews checked by the engine, without file names. */
@@ -411,11 +413,12 @@ export type AgentLook =
    */
   | { readonly found: true; readonly couldNotLook: true }
   /**
-   * `plan` is the plan's short name, only when the program reports a known one. `models` is the
+   * `plan` is the plan's short name, only when the program reports a known one; `noPlanNamed` when it
+   * named no paid one for the account it is signed in with. `models` is the
    * program's own list, as it gave it, only when it gave one. `signedOutBecause`, only when signed
    * out: `unreachable` when this session cannot reach where the program keeps its sign-in.
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
-   * `onlyFree`, only then: it has no sign-in, and every model it can run is one of its own free ones.
+   * `onlyFree` means it offers only its own models without a sign-in. `AgentModel.free` gives the price.
    * `needs` is what a newer version of the program is needed for: any bot (`runs`), or one that
    * asks before changes (`asks`), and `tooOld` is then the version it said; `version` when it
    * should have said one and didn't. `untried` is the first number of a version too new to have been
@@ -430,6 +433,7 @@ export type AgentLook =
       readonly signedOutBecause?: "unreachable";
       readonly onlyFree?: true;
       readonly plan?: string;
+      readonly noPlanNamed?: true;
       readonly models?: readonly AgentModel[];
       /** Only when `readLimits` said to ask and the program answered. */
       readonly limits?: AgentLimits;
@@ -506,6 +510,11 @@ export interface SteerInput {
   readonly links?: readonly TurnLink[];
   /** Called once the program has the words, which it may take only later. */
   readonly written?: () => void;
+  /**
+   * Called as the program says it took the words, before any it says after that. Never by a program
+   * that doesn't say so, nor from another computer.
+   */
+  readonly taken?: () => void;
 }
 
 export interface TurnInput {
@@ -550,6 +559,14 @@ export class UnansweredError extends Error {
   }
 }
 
+/** An answer the program was handed nothing of: its request is open there still, for another. */
+export class NotTakenError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "NotTakenError";
+  }
+}
+
 export type RequestAnswer = { readonly optionId: string } | { readonly text: string };
 
 export interface AgentSession {
@@ -570,7 +587,16 @@ export interface AgentSession {
    */
   steerTurn(input: SteerInput): Promise<void>;
   interruptTurn(): Promise<void>;
-  respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;
+  /**
+   * Resolves once the program has been handed the answer. A program that takes the answers to what it
+   * asked together at once says which requests' it was handed by now: none while it still waits for
+   * another. One that says nothing was handed this one. Throws `NotTakenError` only where the
+   * request is known to wait still; after any other throw the program may have the answer.
+   */
+  respond(input: {
+    readonly requestId: string;
+    readonly answer: RequestAnswer;
+  }): Promise<readonly string[] | void>;
   close(): Promise<void>;
   /**
    * Asks the running program for its plan's limits, sending nothing to a model. Undefined when it
@@ -612,11 +638,15 @@ export interface TurnStartedEvent {
   readonly turnId: string;
 }
 
-/** Settings confirmed by the program at dispatch, after any per-turn changes. */
+/**
+ * Settings the program confirmed for this turn alone, after any per-turn changes: at dispatch, or
+ * later when another model answers. The last one said is the turn's.
+ */
 export interface TurnSettingsEvent {
   readonly type: "turn_settings";
   readonly turnId: string;
-  readonly model: string;
+  /** Left out when the program changed it without saying to which. */
+  readonly model?: string;
   readonly effort?: string;
 }
 
@@ -696,21 +726,44 @@ export interface WorkItemEvent {
 export interface RequestOption {
   readonly id: string;
   readonly label: string;
+  /** What the program says of a question's choice, for the person to choose by. */
+  readonly description?: string;
 }
 
 /** `dismissed`: the turn ended before the request was answered. */
 export type RequestStatus = "open" | "answered" | "dismissed";
 
 /**
+ * One place on the computer a call runs on: where it really is, links followed, when the call was
+ * asked about.
+ */
+export interface AskedPlace {
+  /** Its own name: "june.pdf". */
+  readonly name: string;
+  /** The folder it is in, whole, in short from the user's own folder: "~/Documents". */
+  readonly folder: string;
+  readonly search?: true;
+  /** The path the call gave is this place's own, whole: no link, and nothing left out of it. */
+  readonly asGiven?: true;
+}
+
+/**
  * What an approval asks to do, taken from the call itself: a command and its text, a change and
  * its files, a tool and its name, or more access. None where the call shows no such thing.
  */
 export interface RequestAction {
+  /** For Read in place of exact. "once" still honors an existing grant for every file. */
+  readonly readScope?: ReadScope | "once";
+  readonly externalDisk?: true;
+  /** Fresh folder identities, nearest first, stopping at the edge of the file's disk. */
+  readonly readFolders?: readonly string[];
   readonly kind: "command" | "file_change" | "tool" | "access";
   readonly command?: string;
   /** The files a change makes; for more access, every place it would let the program write. */
   readonly paths?: readonly string[];
   readonly tool?: string;
+  /** The server when the agent supplies it separately from the tool. */
+  readonly server?: string;
   /**
    * Why the program says it asks, in its own words: Codex gives one with a command or a change,
    * Claude Code a command's description. Or the engine's words in their place (`botReason`).
@@ -723,6 +776,11 @@ export interface RequestAction {
    * with a `botReason`. Left out where it starts elsewhere, or where that isn't known.
    */
   readonly folder?: string;
+  /**
+   * On a tool that reads: the one file it reads, or with `search` the one folder or file it
+   * searches. Left out where the call doesn't come down to one place, or not for sure.
+   */
+  readonly place?: AskedPlace;
   /**
    * Its command, its one path or its tool's name tells this call apart from every other, uncut: a
    * person may allow it for good (`allowedOf`). A path is the bot's folder's.
@@ -761,6 +819,8 @@ export interface RequestEvent {
   readonly ruleAsked?: true;
   /** A question the program says is answered with a secret, such as a key. */
   readonly secret?: true;
+  /** A question the program says takes one of its options alone, never words of the person's own. */
+  readonly optionsOnly?: true;
   /**
    * An approval its turn's end closed, so what it asked for never ran. None on one the program
    * took back itself: it may have settled that another way.
@@ -982,6 +1042,27 @@ export interface LoadingEvent {
   readonly loading: boolean;
 }
 
+/**
+ * The model didn't answer, and the program asks it again by itself: which attempt this is, and of
+ * how many. `reason` is one of these words and never the program's own; none when it is another.
+ */
+export interface TryingAgain {
+  readonly attempt: number;
+  readonly of: number;
+  readonly reason?: "rate_limit" | "busy" | "connection";
+}
+
+/**
+ * The turn's own model is asked again (`trying`), or answers again (null). Null comes before the
+ * first of what it answered, and only for that: what a helper says or a call gives back meanwhile
+ * ends nothing. The turn's end ends it with no null.
+ */
+export interface TryingAgainEvent {
+  readonly type: "trying_again";
+  readonly turnId: string;
+  readonly trying: TryingAgain | null;
+}
+
 /** What a bot can do without of its folder, in the order it is said. */
 export const FOLDER_PARTS = ["helpers", "commands", "tools", "plugins"] as const;
 export type FolderPart = (typeof FOLDER_PARTS)[number];
@@ -1041,6 +1122,7 @@ export type AgentEvent =
   | TurnEndedEvent
   | UsageEvent
   | LoadingEvent
+  | TryingAgainEvent
   | LimitsEvent
   | CommandsEvent
   | ToolsEvent

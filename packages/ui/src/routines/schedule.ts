@@ -1,9 +1,5 @@
-// A routine's schedule in words, its times in zones, and the calendar's
-// occurrences (automation.md sections 4 and 5). The gateway gives only a
-// routine's next run, so later occurrences are computed here from the
-// schedule. As the gateway's scheduler (OpenClaw 2026.10.6) does, a time the
-// clocks skip does not run that day, and a time the clock passes twice runs
-// once, the first time. What cannot be computed is drawn only at its next run.
+// Calendar keeps the recorded next run. For later dates the engine moves a missing
+// wall time across the gap, while the gateway skips it. Both run a repeated time once.
 
 import {
   validTimeZone,
@@ -13,6 +9,7 @@ import {
   type RoutineRun,
   type RoutineSchedule,
 } from "@clawtrate/core";
+import { nextRun } from "@clawtrate/engine/schedule";
 import {
   cronWords,
   everyWords,
@@ -38,6 +35,16 @@ export function wallMinutes(ms: number, tz: string): number {
 export function viewerZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
+
+/** The zone a routine's own times are in, where it isn't the viewer's: "London time". */
+export function otherZone({ schedule }: Routine): string | null {
+  const tz = schedule.kind === "cron" ? schedule.tz : null;
+  return tz === null ? null : awayZone(tz);
+}
+
+/** "London time" for a zone that isn't the viewer's, after a time said in it. */
+export const awayZone = (tz: string): string | null =>
+  tz === viewerZone() ? null : `${zoneCity(tz)} time`;
 
 type Parts = {
   year: number;
@@ -73,6 +80,11 @@ export function partsIn(ms: number, tz: string): Parts {
   };
 }
 
+export function offsetAt(at: number, tz: string): number {
+  const p = partsIn(at, tz);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(at / MINUTE) * MINUTE;
+}
+
 /** The instant a wall-clock time in `tz` names. */
 export function zonedTime(
   year: number,
@@ -83,12 +95,7 @@ export function zonedTime(
   tz: string,
 ): number {
   const wall = Date.UTC(year, month - 1, day, hour, minute);
-  const offset = (at: number) => {
-    const p = partsIn(at, tz);
-    return (
-      Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - Math.floor(at / MINUTE) * MINUTE
-    );
-  };
+  const offset = (at: number) => offsetAt(at, tz);
   const first = wall - offset(wall);
   const second = wall - offset(first);
   if (first === second) return second;
@@ -96,7 +103,7 @@ export function zonedTime(
   return wall - offset(second) === first ? Math.max(first, second) : second;
 }
 
-const clock = (ms: number, tz: string) =>
+export const clock = (ms: number, tz: string) =>
   new Intl.DateTimeFormat("en-US", { timeZone: tz, hour: "numeric", minute: "2-digit" }).format(ms);
 
 /** Calendar days in the schedule's zone, including days the clocks change. */
@@ -105,6 +112,18 @@ function daysBetween(at: Parts, today: Parts): number {
     (Date.UTC(at.year, at.month - 1, at.day) - Date.UTC(today.year, today.month - 1, today.day)) /
       DAY,
   );
+}
+
+/** Calendar days from today to a time, in `tz`: 1 for tomorrow, -1 for yesterday. */
+export const daysFromToday = (ms: number, now: number, tz: string): number =>
+  daysBetween(partsIn(ms, tz), partsIn(now, tz));
+
+/** "6:00 PM your time", and "Mon 6:00 PM your time" where the viewer's day isn't the one in `tz`. */
+export function yourTime(ms: number, tz: string): string {
+  const viewer = viewerZone();
+  const sameDay = daysBetween(partsIn(ms, viewer), partsIn(ms, tz)) === 0;
+  const day = new Intl.DateTimeFormat("en-US", { timeZone: viewer, weekday: "short" }).format(ms);
+  return `${sameDay ? "" : `${day} `}${clock(ms, viewer)} your time`;
 }
 
 /** The scheduled day in the routine's zone, even when the computer came back another day. */
@@ -137,9 +156,10 @@ export function missedRunWords(
   const at = wallAt ?? dueAt;
   if (clockZone === null || at == null || !Number.isFinite(new Date(at).getTime())) return null;
   const day = missedDay(at, clockZone, now, zone);
+  const elsewhere = zone && awayZone(zone);
   const why = usedUp
     ? `${usedUp.plan} ${usedUp.still ? "is" : "was"} used up until ${usedUp.until}.`
-    : `${away} at ${clock(at, clockZone)}.`;
+    : `${away} at ${clock(at, clockZone)}${elsewhere ? ` ${elsewhere}` : ""}.`;
   return `“${name}” didn't run ${day}: ${why}`;
 }
 
@@ -243,34 +263,34 @@ export function frequent(routine: Routine): boolean {
 
 /**
  * The scheduled times of a routine from `from` to `to`; empty for a paused one.
- * The gateway's next run is authoritative: nothing is drawn before it (a
- * top-of-the-hour run may be moved a few minutes later), and the times
- * computed after it follow the schedule.
+ * Nothing is drawn before the recorded next run, even when it was moved a few minutes later.
  */
-export function occurrences(routine: Routine, from: number, to: number): number[] {
+export function occurrences(routine: Routine, from: number, to: number, engine = false): number[] {
   const next = routine.nextRunAt;
-  if (!routine.enabled || next === null) return [];
-  const own = next >= from && next < to ? [next] : [];
+  if (!routine.enabled || next === null || next >= to) return [];
+  const own = next >= from && next !== routine.skipAt ? [next] : [];
   if (!computable(routine) || routine.schedule.kind === "at") return own;
-  return [...own, ...scheduled(routine.schedule, next, Math.max(from, next + 1), to)];
+  return [...own, ...scheduled(routine, next, Math.max(from, next + 1), to, engine)];
 }
 
-export function hasOccurrence(routine: Routine, from: number, to: number): boolean {
+export function hasOccurrence(routine: Routine, from: number, to: number, engine = false): boolean {
   const next = routine.nextRunAt;
   if (!routine.enabled || next === null || next >= to) return false;
-  if (next >= from) return true;
+  if (next >= from && next !== routine.skipAt) return true;
   return (
     computable(routine) &&
     routine.schedule.kind !== "at" &&
-    scheduled(routine.schedule, next, Math.max(from, next + 1), to, 1).length > 0
+    scheduled(routine, next, Math.max(from, next + 1), to, engine, 1).length > 0
   );
 }
 
+/** Without the skipped time, which can come after the next run once the engine's clock goes back. */
 function scheduled(
-  schedule: RoutineSchedule,
+  { schedule, skipAt }: Routine,
   next: number,
   from: number,
   to: number,
+  engine: boolean,
   limit = 2_000,
 ): number[] {
   if (schedule.kind === "every") {
@@ -278,13 +298,23 @@ function scheduled(
     const step = schedule.everyMs!;
     let at = next + Math.ceil((from - next) / step) * step;
     while (at < to && out.length < limit) {
-      out.push(at);
+      if (at !== skipAt) out.push(at);
       at += step;
     }
     return out;
   }
-  const cron = parseCron(schedule.expr!)!;
   const tz = schedule.tz!;
+  if (engine) {
+    const out: number[] = [];
+    const timed = { kind: "cron", expression: schedule.expr!, timeZone: tz } as const;
+    let at = nextRun(timed, from - 1, next);
+    while (at !== null && at < to && out.length < limit) {
+      if (at !== skipAt) out.push(at);
+      if (out.length < limit) at = nextRun(timed, at);
+    }
+    return out;
+  }
+  const cron = parseCron(schedule.expr!)!;
   const start = partsIn(from, tz);
   const times = new Set<number>();
   for (let offset = 0; offset * DAY <= to - from + DAY; offset += 1) {
@@ -310,7 +340,7 @@ function scheduled(
         const earlier = partsIn(at - HOUR, tz);
         if (earlier.hour === hour && earlier.minute === minute && earlier.day === wall.day)
           at -= HOUR;
-        if (at >= from && at < to) {
+        if (at >= from && at < to && at !== skipAt) {
           if (limit === 1) return [at];
           times.add(at);
         }

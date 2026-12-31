@@ -35,15 +35,20 @@ test("Ask before changes: on for a bot made with no choice sent, off from the re
   const row = await askFirst(page, "Heron");
   await expect(row).toBeChecked();
   await expect(page.getByTestId("bot-ask-first-line")).toHaveText(
-    "Heron asks you before it changes anything or runs a command that changes something.",
+    "Heron asks before it changes anything or runs a command that changes something, unless that was already allowed. A change here applies from the next run. It can change entries in its apps without asking. In a saved app, you can undo that under What changed.",
   );
 
   await row.click();
   await expect(row).not.toBeChecked();
   await expect(row).toBeEnabled();
+  const off =
+    "Heron can change or delete files and run commands without checking with you. A change here applies from the next run.";
+  await expect(page.getByTestId("bot-ask-first-line")).toHaveText(off);
 
-  const second = await askFirst(await context.newPage(), "Heron");
+  const other = await context.newPage();
+  const second = await askFirst(other, "Heron");
   await expect(second).not.toBeChecked();
+  await expect(other.getByTestId("bot-ask-first-line")).toHaveText(off);
 
   await row.click();
   await expect(row).toBeChecked();
@@ -78,6 +83,7 @@ function kept(home: string): Record<string, string> {
 // "this Mac" on a Mac; Linux isn't named, so neither is the computer.
 const FREE =
   /^It can change or delete files and run commands on (this Mac|the computer this bot runs on) without checking with you\.$/;
+const FIRST_FREE = "This bot can change or delete files and run commands without asking.";
 
 for (const first of [false, true])
   for (const asks of [false, true])
@@ -109,11 +115,13 @@ for (const first of [false, true])
         const free = asking.getByRole("radio", { name: "Let it work without asking" });
         await expect(free).toBeChecked();
         await expect(ask).not.toBeChecked();
-        await expect(dialog.getByText(FREE)).toBeVisible();
+        const line = dialog.getByText(first ? FIRST_FREE : FREE);
+        await expect(line).toBeVisible();
         if (asks) {
-          await ask.click();
+          if (first) await dialog.getByRole("button", { name: "Ask me first" }).click();
+          else await ask.click();
           await expect(ask).toBeChecked();
-          await expect(dialog.getByText(FREE)).toHaveCount(0);
+          await expect(line).toHaveCount(0);
         }
         if (first)
           await dialog
@@ -166,6 +174,67 @@ for (const first of [false, true])
         await own.stop();
       }
     });
+
+test("#6765: the second bot keeps the choice shown beside its job and the first still asks", async ({
+  page,
+}) => {
+  const own = await startScriptEngine();
+  try {
+    const sent = creates(page);
+    await page.goto(own.url);
+    await expect(page.getByTestId("plus")).toBeVisible();
+    const dialog = page.getByTestId("new-bot");
+    const line = dialog.getByTestId("permission-line");
+    const next = dialog.getByRole("button", { name: "Next" });
+    const back = dialog.getByRole("button", { name: "Back to the picture" });
+    const open = async (name: string) => {
+      await page.keyboard.press("ControlOrMeta+n");
+      await dialog.getByRole("textbox", { name: "Name" }).fill(name);
+      await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps the plan.");
+    };
+    const create = async () => {
+      await dialog.getByTestId("create").click();
+      await expect(dialog).toHaveCount(0);
+    };
+
+    await open("Wren");
+    await dialog
+      .getByRole("radiogroup", { name: "Subscription" })
+      .getByRole("radio")
+      .first()
+      .click();
+    await dialog.getByRole("radio", { name: "Ask me first" }).click();
+    await create();
+
+    await open("Heron");
+    await expect(line).toHaveText(FREE);
+    await next.click();
+    await expect(dialog.getByRole("radio", { name: "Let it work without asking" })).toBeChecked();
+    await dialog.getByRole("radio", { name: "Ask me first" }).click();
+    await back.click();
+    await expect(line).toHaveText(
+      "Heron asks you before it changes anything or runs a command that changes something.",
+    );
+    await next.click();
+    await expect(dialog.getByRole("radio", { name: "Ask me first" })).toBeChecked();
+    await create();
+
+    await open("Kestrel");
+    await expect(line).toHaveText(FREE);
+    await next.click();
+    await expect(line).toHaveText(FREE);
+    await create();
+    expect(sent.map(({ name, permissions }) => [name, permissions])).toEqual([
+      ["Wren", "ask"],
+      ["Heron", "ask"],
+      ["Kestrel", "full"],
+    ]);
+    await own.drop();
+    expect(kept(own.home)).toEqual({ Wren: "ask", Heron: "ask", Kestrel: "full" });
+  } finally {
+    await own.stop();
+  }
+});
 
 test("#6564: bots that are there keep their setting when the engine starts again and another bot is made", async ({
   page,

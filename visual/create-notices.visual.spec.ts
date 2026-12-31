@@ -4,11 +4,13 @@
 // engine's in one write; OpenCode's models are made up.
 import { test, type Locator, type Page } from "@playwright/test";
 import type { CatalogModel, ClawtrateState, GatewayAccount } from "../packages/core/src/index.ts";
-import { contextFor, expect, openFixture, OTTO_DISK } from "./fixture.ts";
+import { contextFor, expect, openFixture, OTTO_DISK, pictureOnly, settle } from "./fixture.ts";
 
 const MAKER = "Free. Its maker may use your chats.";
 const WORKS =
   "It can change or delete files and run commands on this Mac without checking with you.";
+const FIRST_WORKS = "This bot can change or delete files and run commands without asking.";
+const FIRST_ASKS = "This bot asks before it changes files or runs commands.";
 const [FREE, PAID] = ["opencode/demo-free", "studio/standard"];
 
 /**
@@ -103,6 +105,49 @@ for (const size of [
   test.describe(`what to know before Create, at ${size.name}`, () => {
     test.use(contextFor(size));
 
+    test("#6765: the permission beside the job is in sight before Next and follows changes on Back", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+      await onOpenCode(page);
+      await page.keyboard.press("ControlOrMeta+n");
+      const dialog = page.getByTestId("new-bot");
+      const job = dialog.getByRole("textbox", { name: "What is it for?" });
+      const line = dialog.getByTestId("permission-line");
+      const next = dialog.getByRole("button", { name: "Next" });
+      const back = dialog.getByRole("button", { name: "Back to the picture" });
+      const besideJob = async (text: string) => {
+        await expect(job).toHaveAccessibleDescription(text);
+        await expect(line).toHaveText(text);
+        await expect(next).toBeInViewport({ ratio: 1 });
+        const field = (await job.boundingBox())!;
+        const gap = (await line.boundingBox())!.y - field.y - field.height;
+        expect(gap).toBeGreaterThanOrEqual(0);
+        expect(gap).toBeLessThan(16);
+        await inSight(line, next);
+      };
+      await besideJob(WORKS);
+      await dialog.getByRole("textbox", { name: "Name" }).fill("Heron");
+      await job.fill("Keep the notes in order.\n".repeat(16));
+      await besideJob(WORKS);
+      await pictureOnly(page).toHaveScreenshot(`new-bot-before-next-${size.name}.png`);
+
+      await next.click();
+      await expect(line).toHaveText(WORKS);
+      await inSight(line, dialog.getByTestId("create"));
+      await dialog.getByRole("radio", { name: "Ask me first" }).click();
+      await expect(line).toHaveCount(0);
+      await back.click();
+      await besideJob(
+        "Heron asks you before it changes anything or runs a command that changes something.",
+      );
+      await pictureOnly(page).toHaveScreenshot(`new-bot-after-back-${size.name}.png`);
+      await next.click();
+      await dialog.getByRole("radio", { name: "Let it work without asking" }).click();
+      await back.click();
+      await besideJob(WORKS);
+    });
+
     for (const first of [true, false])
       test(`#6798: ${first ? "first setup" : "New bot's last step"} keeps both notices in sight over Create without scrolling, each while its choice is on`, async ({
         page,
@@ -112,7 +157,7 @@ for (const size of [
         const create = dialog.getByTestId("create");
         const buttons = dialog.locator(".b-create-pair");
         const maker = dialog.getByText(MAKER, { exact: true });
-        const works = dialog.getByText(WORKS, { exact: true });
+        const works = dialog.getByText(first ? FIRST_WORKS : WORKS, { exact: true });
         const choose = async (id: string) => {
           await dialog.getByTestId("model-select").click();
           await page
@@ -155,4 +200,187 @@ for (const size of [
         await dialog.getByRole("radio", { name: "Let it work without asking" }).click();
         await inSight(works, buttons);
       });
+
+    for (const first of [true, false])
+      test(`#6764: ${first ? "first setup" : "Runs on"} shows model, access and first request together before creating`, async ({
+        page,
+      }) => {
+        const dialog = await form(page, first);
+        const model = dialog.getByTestId("model-select");
+        const ask = dialog.getByRole("radio", { name: "Ask me first" });
+        const full = dialog.getByRole("radio", { name: "Let it work without asking" });
+        const request = dialog.getByTestId("first-request");
+        const create = dialog.getByTestId("create");
+        const only = dialog.getByTestId("create-only");
+        const job = dialog.getByRole("textbox", { name: "What is it for?" });
+        const body = dialog.locator(".b-body");
+        const plans = dialog.getByTestId("account-choices");
+        const check = async () => {
+          await settle(page);
+          // The chosen plan is whole in its list, with no slice of a plan or heading over it.
+          const seen = await plans.evaluate((list) => {
+            const box = list.getBoundingClientRect();
+            const rows = [...list.querySelectorAll('.b-group, [role="radio"]')].map((row) => {
+              const { top, bottom } = row.getBoundingClientRect();
+              return { top, bottom, chosen: row.getAttribute("aria-checked") === "true" };
+            });
+            return {
+              cut: rows.filter((row) => row.top < box.top - 1 && row.bottom > box.top + 1).length,
+              whole: rows.some(
+                (row) => row.chosen && row.top >= box.top - 1 && row.bottom <= box.bottom + 1,
+              ),
+            };
+          });
+          expect(seen).toEqual({ cut: 0, whole: true });
+          expect(await body.evaluate((node) => node.scrollTop)).toBe(0);
+          for (const field of [model, ask, full, request, create]) {
+            await expect(field).toBeInViewport({ ratio: 1 });
+          }
+          if (first) await expect(job).toBeInViewport({ ratio: 1 });
+        };
+        await expect(full).toBeChecked();
+        await expect(only).toHaveCount(0);
+        await check();
+        if (first) await job.fill("Keeps my notes in order.");
+        await model.click();
+        await page.getByRole("menuitemradio", { name: FREE!, exact: true }).click();
+        await request.fill("Which notes should I read first?");
+        await expect(create).toHaveText("Create and ask");
+        await expect(create).toHaveAttribute("data-variant", "primary");
+        await expect(only).toHaveText("Create only");
+        await expect(only).toHaveAttribute("data-variant", "quiet");
+        await expect(only).toBeInViewport({ ratio: 1 });
+        await check();
+        const works = dialog.getByTestId("permission-line");
+        await inSight(dialog.getByText(MAKER, { exact: true }), works);
+        await inSight(works, create);
+        const kind = first ? "first" : "second";
+        await pictureOnly(page).toHaveScreenshot(`bot-${kind}-create-question-${size.name}.png`);
+        await ask.click();
+        if (first) {
+          await expect(works).toHaveText(FIRST_ASKS);
+          await inSight(works, create);
+        } else await expect(works).toHaveCount(0);
+        await check();
+        await pictureOnly(page).toHaveScreenshot(`bot-${kind}-ask-first-${size.name}.png`);
+      });
   });
+
+// The smallest window the Mac app allows, what is left of it with text at 150%, and two phones.
+for (const size of [
+  { name: "900x560", width: 900, height: 560 },
+  { name: "900x560 with text at 150%", width: 600, height: 373 },
+  { name: "390 px", width: 390, height: 844, phone: true },
+  { name: "320 px", width: 320, height: 568, phone: true },
+])
+  test.describe(`first setup at ${size.name}`, () => {
+    test.use(contextFor({ ...size, height: 900 }));
+
+    test("#7459: what the bot does without asking is whole in sight over Create whenever Create can be pressed, also with a long job", async ({
+      page,
+    }) => {
+      const dialog = await form(page, true);
+      const create = dialog.getByTestId("create");
+      const line = dialog.getByText(FIRST_WORKS, { exact: true });
+      const shortcut = dialog.getByRole("button", { name: "Ask me first" });
+      const job = dialog.getByRole("textbox", { name: "What is it for?" });
+      await dialog.getByTestId("model-select").click();
+      await page.getByRole("menuitemradio", { name: FREE!, exact: true }).click();
+      await page.setViewportSize({ width: size.width, height: size.height });
+      const seen = async () => {
+        await settle(page);
+        await expect(create).toBeEnabled();
+        await expect(create).toBeInViewport({ ratio: 1 });
+        await expect(line).toHaveCount(1);
+        await expect(shortcut).toBeInViewport({ ratio: 1 });
+        await inSight(line, create);
+      };
+      const top = () => dialog.locator(".b-body").evaluate((body) => void (body.scrollTop = 0));
+      await top();
+      await seen();
+      await inSight(dialog.getByText(MAKER, { exact: true }), line);
+      await job.fill("Keeps my notes in order.\n".repeat(16));
+      await top();
+      await seen();
+      // Opened again with that job, as it opens.
+      await dialog.getByRole("button", { name: "Close" }).click();
+      await expect(dialog).toHaveCount(0);
+      await page.getByRole("button", { name: "Get started" }).click();
+      await expect(job).toHaveValue(/^Keeps my notes in order\./);
+      await seen();
+      await pictureOnly(page).toHaveScreenshot(`first-bot-warning-${size.width}.png`);
+      await create.focus();
+      await page.keyboard.press("Shift+Tab");
+      await expect(shortcut).toBeFocused();
+      await page.keyboard.press("Enter");
+      const status = dialog.getByRole("status").filter({ hasText: FIRST_ASKS });
+      await expect(status).toBeFocused();
+      await inSight(status, create);
+      await pictureOnly(page).toHaveScreenshot(`first-bot-confirmation-${size.width}.png`);
+      await expect(shortcut).toHaveCount(0);
+      await expect(dialog.getByRole("radio", { name: "Ask me first" })).toBeChecked();
+      await page.keyboard.press("Tab");
+      await expect(create).toBeFocused();
+      await dialog.getByRole("radio", { name: "Let it work without asking" }).click();
+      await seen();
+    });
+  });
+
+test.describe("the plan list in a narrow window", () => {
+  test.use(contextFor({ name: "wide", width: 1280, height: 720 }));
+
+  test("#6764: a chosen plan stays in view as the window narrows, also one taller than the list", async ({
+    page,
+  }) => {
+    const dialog = await form(page, true);
+    /** Codex with a long plan and one after it. Called again, it is the same plans read again. */
+    const read = () =>
+      page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => {
+          const [codex, ...rest] = state.accounts.accounts.filter(
+            ({ id }) => !["codex:long", "codex:next"].includes(id),
+          );
+          const plan = (id: string, title: string) => ({ ...codex!, id, title, label: title });
+          const long = plan("codex:long", "The plan for the spring catalogue ".repeat(8).trim());
+          const accounts = [codex!, long, plan("codex:next", "Next"), ...rest];
+          return { ...state, accounts: { ...state.accounts, accounts } };
+        });
+      });
+    await read();
+    const plans = dialog.getByTestId("account-choices");
+    const long = plans.locator('[data-value="codex:long"]');
+    const next = plans.locator('[data-value="codex:next"]');
+    /** How far the plan's top is from the list's, and whether all of it is in the list. */
+    const seen = async (plan: Locator) => {
+      const [list, row] = [(await plans.boundingBox())!, (await plan.boundingBox())!];
+      const top = row.y - list.y;
+      return {
+        atTop: Math.abs(top) <= 1,
+        whole: top >= -1 && top + row.height <= list.height + 1,
+        tall: row.height > list.height,
+      };
+    };
+    const narrow = { width: 480, height: 844 };
+    await long.click();
+    await expect(long).toBeChecked();
+    await page.setViewportSize(narrow);
+    await expect.poll(() => seen(long)).toEqual({ atTop: true, whole: false, tall: true });
+    await next.click();
+    await expect(next).toBeChecked();
+    await expect.poll(() => seen(next)).toMatchObject({ whole: true, tall: false });
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await expect.poll(() => plans.evaluate((list) => list.scrollTop)).toBe(0);
+    await page.setViewportSize(narrow);
+    await expect.poll(() => seen(next)).toMatchObject({ whole: true, tall: false });
+    // The plans read again leave the list where the person scrolled it.
+    await plans.evaluate((list) => void (list.scrollTop = 0));
+    await settle(page);
+    await read();
+    await settle(page);
+    expect(await plans.evaluate((list) => list.scrollTop)).toBe(0);
+    await expect(next).toBeChecked();
+  });
+});

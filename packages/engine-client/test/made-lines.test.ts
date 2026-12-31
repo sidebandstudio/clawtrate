@@ -203,7 +203,13 @@ describe("the line a bot made a bot, on the engine", () => {
     const asks: SetupAsk[] = [];
     const forget = setSetupAskHandler((ask) => asks.push(ask));
     try {
-      await openMadeBot({ invoke: (command) => me.apply(command) }, line.botId, "unused", null);
+      await openMadeBot(
+        { invoke: (command) => me.apply(command) },
+        line.botId,
+        "unused",
+        null,
+        () => true,
+      );
     } finally {
       forget();
     }
@@ -211,6 +217,31 @@ describe("the line a bot made a bot, on the engine", () => {
       { botId: line.botId, text: MADE_SETUP_ASK, stamp: null, state: "unasked", job: JOB },
     ]);
     expect(MADE_SETUP_ASK).toBe("Set yourself up for the job you were made for.");
+  });
+
+  it("#8383: leaving the chat while a new bot’s job is read opens neither its setup prompt nor its chat", async () => {
+    const job = Promise.withResolvers<{ job: string }>();
+    const bridge = { invoke: () => job.promise } as unknown as Pick<ClawtrateBridge, "invoke">;
+    const asks: SetupAsk[] = [];
+    const forget = setSetupAskHandler((ask) => asks.push(ask));
+    const opened: string[] = [];
+    try {
+      let here = true;
+      const opening = openMadeBot(
+        bridge,
+        "scout",
+        "main",
+        (bot) => opened.push(bot),
+        () => here,
+      );
+      here = false;
+      job.resolve({ job: JOB });
+      await opening;
+      expect(asks).toEqual([]);
+      expect(opened).toEqual([]);
+    } finally {
+      forget();
+    }
   });
 
   it("leaves a gateway's ask as it was: the job in it, cut to 400 characters", () => {

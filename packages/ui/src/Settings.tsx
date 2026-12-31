@@ -27,6 +27,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { focusUnmoved } from "./chat-focus.ts";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
+import { parseSettingAddress } from "@clawtrate/engine/wire";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { backgroundFoot, backgroundUpdating, notYetOf } from "./background-engine.ts";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
@@ -113,6 +114,7 @@ import {
 } from "./settings-meta.ts";
 import { runsBots } from "./whose.ts";
 import { OFFLINE_TRYING_AGAIN } from "./format.ts";
+import { isMac, shortcutKeys } from "./shortcut-keys.ts";
 export {
   sectionNameOn,
   SETTINGS_SECTIONS,
@@ -546,6 +548,7 @@ export function Settings({
   }, []);
 
   const dot = connectionDot(connection, useWait(connection).stage);
+  const botsPaused = connection.status === "connected" && known.engineCopied?.state !== undefined;
   const toNav = (
     <BackTo name="Settings" label="Back to settings" data-b="to-nav" onClick={backToList} />
   );
@@ -638,6 +641,7 @@ export function Settings({
     toNav,
     announce,
     shown: sectionShown && section === "skills",
+    initial: initialSection === "skills" && initialRow ? parseSettingAddress(initialRow) : null,
     onClose,
   });
   const [aboutYou, holdAboutYou] = useAboutYou(connection, section === "general" && page === null);
@@ -659,14 +663,20 @@ export function Settings({
     connection,
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
-        <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {hereWords(connection, dot)}
+        <span className="status-dot" data-status={botsPaused ? "idle" : dot} aria-hidden="true" />
+        {botsPaused ? "Paused" : hereWords(connection, dot)}
       </span>
     ),
     toNav,
     onClose,
     announce,
     initialMachine,
+    initialComputer:
+      initialRow === "machine-page" || initialRow === "connect-device"
+        ? { current: true }
+        : initialRow?.startsWith("saved-computer-")
+          ? { id: initialRow.slice("saved-computer-".length) }
+          : null,
     initialOwnMark: initialRow === OWN_MARK_ROW || initialRow === OWN_MARK_FROM_CONNECTIONS,
     initialDevices: initialRow === MARKED_DEVICES,
     // Its switch, once this device is marked; until then the button that led there.
@@ -801,6 +811,7 @@ export function Settings({
           foot: null,
           body: (
             <UpdatesPage
+              showAllChanges={initialRow === "update-changes"}
               waitingMessages={waitingMessages}
               onOpenSending={
                 stillSending &&
@@ -873,7 +884,6 @@ export function Settings({
   const onPane = slots?.onPane;
   useLayoutEffect(() => onPane?.(pane), [onPane, pane]);
 
-  const searchKeys = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "⌘K" : "Ctrl+K";
   const nav = (
     <nav className="b-nav" aria-label="Settings" ref={navRef}>
       <div className="b-nav-head">
@@ -884,12 +894,12 @@ export function Settings({
         <button
           type="button"
           className="b-nav-search"
-          aria-keyshortcuts={searchKeys === "⌘K" ? "Meta+K" : "Control+K"}
+          aria-keyshortcuts={isMac() ? "Meta+K" : "Control+K"}
           onClick={slots.openSearch}
         >
           <SearchIcon />
           <span>Search settings</span>
-          <kbd aria-hidden="true">{searchKeys}</kbd>
+          <kbd aria-hidden="true">{shortcutKeys("⌘K")}</kbd>
         </button>
       )}
       {settingsGroupsOn(engine, shown).map(([group, entries]) => (

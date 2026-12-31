@@ -33,6 +33,7 @@ import {
   RETRY_MAX_MS,
   type EngineClient,
   type EngineLink,
+  workFileForSave,
 } from "@clawtrate/engine-client";
 import {
   askControlWithin,
@@ -735,6 +736,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     closed = true;
     quit.abort();
     await endings;
+    await written();
     await withinRemovalWait(REVOKE_WAIT_MS, () => removals.flush());
   };
   /** The app opens on it, with no engine of its own. */
@@ -766,6 +768,18 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     turn = done.catch(() => {});
     return done;
   };
+  /**
+   * Once every change to the list asked so far has landed or failed, those asked meanwhile too. A
+   * quit waits no longer than for a removal: secure storage can wait on the person.
+   */
+  const written = () =>
+    withinRemovalWait(REVOKE_WAIT_MS, async () => {
+      let tail: Promise<unknown>;
+      do {
+        tail = turn;
+        await tail;
+      } while (tail !== turn);
+    });
   const isHeld = ({ device }: KeptComputer) => device.id === held?.device.id;
   /** Sessions `keep` took out of the list since it was handed over: the rest may still have them. */
   const replaced = new Set<string>();
@@ -1929,7 +1943,10 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       showsMailFiles: true,
       showsT3Code: true,
       showsDrafts: true,
+      showsNeedsPlan: true,
+      showsWidgets: true,
       readsProgress: true,
+      showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
       liveness: true,
@@ -2022,6 +2039,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
           recovery,
         ),
       handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
+      workFile: (stamp, file) => workFileForSave(client, stamp, file),
       // No process of the app's runs it, so nothing tells the client where it went but a look.
       reattach: async () => {},
       detach: () => {},
@@ -2031,6 +2049,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     async function stop() {
       end();
       void quitting();
+      // The session its engine ended may still be on its way out of the file.
+      await written();
     }
     function end() {
       ended = true;

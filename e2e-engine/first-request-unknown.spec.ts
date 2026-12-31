@@ -53,7 +53,10 @@ async function line(page: Page, at: { says: "unsure" | "repeats" | null; answers
 const unnamed = (key: string, value: unknown) => (key === "idempotencyKey" ? undefined : value);
 
 async function askFirst(page: Page) {
-  await page.getByTestId("first-run").getByRole("button", { name: "Start" }).click();
+  await page
+    .getByTestId("first-run")
+    .getByRole("button", { name: "Set up your first bot" })
+    .click();
   const dialog = page.getByTestId("new-bot");
   await dialog.getByRole("textbox", { name: "Name" }).fill("Wrenna");
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps the trays in order.");

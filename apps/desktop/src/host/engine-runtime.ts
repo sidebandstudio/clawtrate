@@ -18,6 +18,7 @@ import {
   NotAvailable,
   type EngineClient,
   type StartRecovery,
+  workFileForSave,
 } from "@clawtrate/engine-client";
 import { randomBytes, randomUUID } from "node:crypto";
 import { googleHost } from "./google.ts";
@@ -89,6 +90,8 @@ function welcomedBy(client: EngineClient, engineId: string): Promise<void> {
 
 const engineUrl = (port: number) => `ws://127.0.0.1:${port}/ws`;
 
+export { engineUrl as loopbackEngineUrl };
+
 export async function startEngineRuntime(
   options: EngineRuntimeOptions,
 ): Promise<EngineHostRuntime> {
@@ -96,7 +99,7 @@ export async function startEngineRuntime(
   // An engine the host started in a process of its own: the client follows it only as the host says.
   const attached = "port" in given ? given : null;
   let engine: Engine | null = null;
-  let listening: { port: number; ownerSecret: string; engineId: string };
+  let listening: { port: number; ownerSecret: string; engineId: string; copiedFrom?: string };
   if (attached !== null) listening = attached;
   else {
     // The owner's secret lives only in this process: the engine and its client are both here.
@@ -123,7 +126,10 @@ export async function startEngineRuntime(
     showsMailFiles: true,
     showsT3Code: true,
     showsDrafts: true,
+    showsNeedsPlan: true,
+    showsWidgets: true,
     readsProgress: true,
+    showsLimit: true,
     showsServiceWaits: true,
     showsWorkspaces: true,
     // The local owner's client notices an engine that stops answering on an open connection (#2576).
@@ -206,6 +212,7 @@ export async function startEngineRuntime(
   }
   return {
     client,
+    ...(listening.copiedFrom !== undefined && { copiedFrom: listening.copiedFrom }),
     ...(options.kind === "desktop" && { google: googleHost(client) }),
     info: {
       kind: options.kind,
@@ -226,6 +233,7 @@ export async function startEngineRuntime(
     session: (policy, recovery = createStartRecovery()) =>
       windowSession(client, policy, attached === null, attached?.retry, recovery),
     handedFile: (stamp, taskId, fileId) => handedForSave(client, stamp, taskId, fileId),
+    workFile: (stamp, file) => workFileForSave(client, stamp, file),
     reattach: attach,
     detach,
     async stop() {

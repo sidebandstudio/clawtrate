@@ -2,12 +2,7 @@
 // Queued, with no note, until its own turn starts; then Working, then Completed. Drawn from the
 // engine client's fold of the task's events. Every name and text is invented.
 
-import {
-  initialConnectionState,
-  type Bot,
-  type ClawtrateBridge,
-  type Transcript,
-} from "@clawtrate/core";
+import { initialConnectionState, initialState, type Bot, type Transcript } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
@@ -17,6 +12,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { ReceivedCardView } from "../src/cards/MessagedCard.tsx";
 import { routineMessage } from "../src/cards/model.ts";
+import { clockTime } from "../src/format.ts";
 
 // The "Show commands" switch reads the device's storage, which a markup render has none of.
 vi.mock("../src/preferences.ts", async (original) => ({
@@ -118,7 +114,7 @@ function folded(events: StoredEvent[]): Transcript {
 }
 
 /** m2's received row as the conversation draws it, and its words. */
-function row(transcript: Transcript, connected = true) {
+function row(transcript: Transcript, connected = true, dues = new Map<string, number>()) {
   const env: CardEnv = {
     taskKey: TASK,
     bot: otto,
@@ -131,6 +127,7 @@ function row(transcript: Transcript, connected = true) {
     runOf: (id) => transcript.runs.find((run) => run.id === id),
     transcripts: {},
     openTask: null,
+    dues,
   };
   const item = transcript.items.find((each) => each.id === "m2")!;
   const run = transcript.runs.find((each) => each.anchorItemId === "m2");
@@ -141,7 +138,7 @@ function row(transcript: Transcript, connected = true) {
       : createElement(ReceivedCardView, { message: incoming!, run });
   const markup = renderToStaticMarkup(
     createElement(BridgeProvider, {
-      bridge: {} as ClawtrateBridge,
+      bridge: { getState: () => initialState, subscribe: () => () => {} } as never,
       children: createElement(CardEnvContext.Provider, { value: env, children: card }),
     }),
   );
@@ -155,6 +152,34 @@ function row(transcript: Transcript, connected = true) {
     .trim();
   return { state, label, words };
 }
+
+it("#1326: a waiting run points only to a question or approval shown for that run", () => {
+  for (const from of [{ fromBot: "pip" }, { checkInId: "daily-disks" }]) {
+    const begin = [...queuedBehind(from), ...started()];
+    const waiting = (kind: string) =>
+      folded([
+        ...begin,
+        event("request.changed", {
+          turnId: "u2",
+          requestId: kind,
+          kind,
+          prompt: "Go on?",
+          options: [{ id: "decline", label: "Deny" }],
+          status: "open",
+        }),
+      ]);
+    const chat = waiting("question");
+    expect(row(chat).words).toContain("Show the question");
+    expect(row(waiting("approval")).words).toContain("Show the approval");
+
+    for (const questions of [[], chat.questions.map((card) => ({ ...card, runId: "u1" }))]) {
+      const missing = row({ ...chat, questions });
+      expect(missing.state).toBe("waiting");
+      expect(missing.label).toContain("Waiting.");
+      expect(missing.words).not.toMatch(/question|approval|Waiting for you/);
+    }
+  }
+});
 
 it("#6494: only a routine's own finished turn can say No brief posted in chat", () => {
   const begin = [...queuedBehind({ checkInId: "daily-disks" }), ...started()];
@@ -204,15 +229,41 @@ it("#6494: the opened card says why the last try was refused, without the source
 });
 
 describe("a message queued behind a turn still running", () => {
-  for (const [name, from, lead] of [
-    ["a routine's", { checkInId: "daily-disks" }, "Routine"],
-    ["another bot's", { fromBot: "pip" }, "Message from Pip"],
+  it("#6700: a routine's says what its run waits for: an answer, an approval, or only its turn", () => {
+    const behind = queuedBehind({ checkInId: "daily-disks" });
+    const asked = (kind: string) =>
+      event("request.changed", {
+        ...{ turnId: "u1", requestId: kind, kind, prompt: "Go on?" },
+        ...{ options: [{ id: "decline", label: "Deny" }], status: "open" },
+      });
+    expect(row(folded([...behind, asked("question")])).words).toContain("Waiting for your answer");
+    expect(row(folded([...behind, asked("approval")])).words).toContain(
+      "Waiting for your approval",
+    );
+    // After when it was due, by its own run's id, and only until that run starts.
+    const at = Date.now();
+    const due = `Due at ${clockTime(at)}. Waiting for earlier work`;
+    const dues = new Map([["u2", at]]);
+    expect(row(folded(behind), true, dues).label).toBe(`Routine: ${INSTRUCTION} ${due}.`);
+    expect(row(folded(behind), true, new Map([["u9", at]])).words).not.toContain("Due");
+    expect(row(folded([...behind, ...started()]), true, dues).label).toBe(
+      `Routine: ${INSTRUCTION} Working.`,
+    );
+    const over = event("turn.ended", { turnId: "u1", status: "finished" });
+    expect(row(folded([...behind, over])).label).toBe(
+      `Routine: ${INSTRUCTION} Waiting for its turn.`,
+    );
+  });
+
+  for (const [name, from, lead, waits] of [
+    ["a routine's", { checkInId: "daily-disks" }, "Routine", "Waiting for earlier work"],
+    ["another bot's", { fromBot: "pip" }, "Message from Pip", "Queued"],
   ] as const) {
-    it(`F-125: ${name} says Queued with no note until its turn starts, then Working, then Completed`, () => {
+    it(`F-125: ${name} says ${waits} with no note until its turn starts, then Working, then Completed`, () => {
       const queued = row(folded(queuedBehind(from)));
       expect(queued.state).toBe("queued");
-      expect(queued.label).toBe(`${lead}: ${INSTRUCTION} Queued.`);
-      expect(queued.words).toContain("Queued");
+      expect(queued.label).toBe(`${lead}: ${INSTRUCTION} ${waits}.`);
+      expect(queued.words).toContain(waits);
       expect(queued.words).not.toMatch(/Working|finished|ended|Otto/);
       // Not "Last seen working" when the connection is lost.
       expect(row(folded(queuedBehind(from)), false).words).not.toMatch(/Working|working/);

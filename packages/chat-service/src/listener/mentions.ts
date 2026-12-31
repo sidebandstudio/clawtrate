@@ -17,12 +17,13 @@ import {
 import { randomToken } from "../crypto.ts";
 import { cardText, discordTime, PRIVATE, toDiscordText } from "../discord.ts";
 import { cardId, isOver, outcome, pressOf, SAID, wait, type Link } from "../installation-room.ts";
-import { KEEP_MS, MINUTE } from "../room.ts";
+import { HOLD_MS, KEEP_MS, MINUTE } from "../room.ts";
 import type { Delivered, Parts, RoomHost } from "../room.ts";
 import { record, stableId, type CallAnswer } from "../slack.ts";
 import { failedLine, LINES } from "../words.ts";
 import {
   CONTENT_MAX,
+  madeAt,
   snowflake,
   type Button,
   type Deleted,
@@ -127,8 +128,6 @@ const lane = (linkId: string, thread: string) => `${linkId} ${thread}`;
 const untoldKey = (one: Posted) => `untold:${one.message ?? one.asked?.nonce}`;
 /** Discord writes the person's name there. No post of the app's notifies anyone. */
 const named = (user: string) => `<@${user}>`;
-/** Discord's ids say when each was made. */
-export const madeAt = (id: string): number => Number(BigInt(id) >> 22n) + 1_420_070_400_000;
 /** What Discord's clock and this one may be apart. */
 const APART_MS = 5_000;
 /** Whether a message is older than this link, so that a card on it belongs to one before. */
@@ -196,7 +195,13 @@ export class Mentions {
   /** One line an hour for someone with no link here. In a server everyone can read it. */
   async #stranger({ user, channel, server }: Heard): Promise<void> {
     const content = server === null ? LINES.notLinked() : LINES.serverNotLinked(named(user));
-    await this.#call({ call: "post", channel, content, hourly: user });
+    await this.#call({
+      call: "post",
+      channel,
+      content,
+      hourly: user,
+      button: { press: "open", linkBot: true },
+    });
   }
 
   async #take(link: Link, message: Heard, known?: Thread): Promise<void> {
@@ -206,6 +211,11 @@ export class Mentions {
     // A thread Discord opens under a message has that message's id.
     const thread = server === null || inThread ? channel : id;
     const bot = link.face.name;
+    // It was too long on its way. What else runs there keeps its line.
+    if (madeAt(id) + HOLD_MS <= this.#now()) {
+      const content = LINES.serverCouldnt();
+      return void (await this.#call({ call: "post", channel, content, hourly: user }));
+    }
     // Nothing is opened or written for it, and more of them get no other line for an hour.
     if (!this.#room.events(linkId)) {
       const content = server === null ? LINES.busy(bot) : LINES.serverCouldnt();

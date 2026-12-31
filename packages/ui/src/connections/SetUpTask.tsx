@@ -15,7 +15,7 @@ import {
   SettingsSwitchRow,
 } from "../settings/parts.tsx";
 import { ICONS, Sheet } from "./AccountPage.tsx";
-import { SignInDialog, type SignInFor } from "./ConnectGoogle.tsx";
+import { NO_OFFER, SignInDialog, type SignInFor } from "./ConnectGoogle.tsx";
 import { AddPermissionRow } from "./connect-parts.tsx";
 import { CalendarMark, GmailMark } from "./parts.tsx";
 import { firstTaskBot } from "./task-access.ts";
@@ -467,10 +467,10 @@ export function SetUpTaskDialog({
       <Sheet title={title} testId={CARD} onClose={onClose}>
         <div className="cx-task">{body}</div>
       </Sheet>
-      {adding && offer && (
+      {adding && (
         <SignInDialog
           of={adding}
-          offer={offer}
+          offer={offer ?? NO_OFFER}
           accounts={accounts}
           reviewed={reviewed}
           stamp={stamp}

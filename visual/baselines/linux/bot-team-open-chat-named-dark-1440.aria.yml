@@ -27,8 +27,8 @@
             - listitem:
               - button "Main"
             - listitem:
-              - button "Pip, Otto and Marlow"
-              - button "Settle Pip, Otto and Marlow"
+              - button "Real estate"
+              - button "Settle Real estate"
             - listitem:
               - button "Trip to the coast in March, last run failed": Trip to the coast in March
               - button "Settle Trip to the coast in March"
@@ -113,5 +113,6 @@
   - button "Attach files"
   - textbox "Message Otto": How many bathrooms does it have?
   - button "Send to Otto"
+  - text: Runs on Claude Code
   - status: Only Otto answers. Any bot on the team may see messages here.
 - status

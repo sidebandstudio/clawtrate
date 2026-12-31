@@ -143,6 +143,7 @@
         - radio "Claude Code, Not on this Mac" [disabled]: Claude Code Not on this Mac
       - listitem:
         - radio "Codex · Work, Not signed in" [disabled]: Codex · Work Not signed in
+        - button "Sign in to Codex · Work": Sign in
       - listitem:
         - radio "OpenCode" [checked]
   - heading "Model" [level=4]
@@ -157,11 +158,11 @@
   - textbox "First request":
     - /placeholder: Something for Viral to do now
     - text: Plan a walk.
-  - paragraph: Create and ask sends this to Viral once. Create doesn't.
+  - paragraph: Create and ask sends this to Viral once. Create only doesn't.
   - contentinfo:
     - paragraph: Free. Its maker may use your chats.
     - paragraph: It can change or delete files and run commands on this Mac without checking with you.
-    - button "Create" [disabled]
+    - button "Create only" [disabled]
     - button "Create and ask" [disabled]
   - status
 - status

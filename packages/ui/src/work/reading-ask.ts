@@ -3,7 +3,7 @@
 // remove, and how a send takes the file with it. The reader sets it while the view shows and clears
 // it as it goes; the composer of that conversation alone reads it.
 
-import type { AttachmentInfo } from "@clawtrate/core";
+import { trimTyped, type AttachmentInfo } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 
 export type ReadingAsk = {
@@ -19,6 +19,8 @@ export type ReadingAsk = {
    * file against what a message may carry by.
    */
   file: { key: string; name: string; type: string; bytes: number };
+  /** The person took this file off the message (#8608): it goes with none until it is opened again. */
+  isOff?: boolean;
   /** Hands the file to the host as the composer hands a chosen file: its attachment. */
   attach: () => Promise<AttachmentInfo>;
   /**
@@ -36,7 +38,12 @@ const changed = () => listeners.forEach((listener) => listener());
 
 /** The reader's file and page, while the reading view shows; null clears it. */
 export function setReadingAsk(next: ReadingAsk | null): void {
-  current = next;
+  const isSame =
+    current?.isOff === true &&
+    next?.file.key === current.file.key &&
+    next.taskKey === current.taskKey &&
+    next.gatewayId === current.gatewayId;
+  current = next && isSame ? { ...next, isOff: true } : next;
   changed();
 }
 
@@ -47,6 +54,13 @@ export const currentReadingAsk = (): ReadingAsk | null => current;
 export function dropReadingChip(): void {
   if (!current) return;
   current = { ...current, chip: false };
+  changed();
+}
+
+/** The file open there is off the message, or the person keeps it on it after all. */
+export function setReadingOff(isOff: boolean): void {
+  if (!current) return;
+  current = { ...current, isOff };
   changed();
 }
 
@@ -92,7 +106,7 @@ export function pagedText(
   const line = lead.line.trim();
   // Built with that line first; were it not, the page's line would go before the command.
   if (!composed.startsWith(line)) return composed;
-  return [line, page, composed.slice(line.length).trim()].filter(Boolean).join("\n\n");
+  return [line, page, trimTyped(composed.slice(line.length + 1))].filter(Boolean).join("\n\n");
 }
 
 /** The page's chip's words: "Page 3". */

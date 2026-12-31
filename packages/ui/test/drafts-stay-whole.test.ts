@@ -9,9 +9,11 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type Quote,
+  type Task,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ENTRY, entryOf, entryValue } from "../src/kept-drafts.ts";
 import type { Composer } from "../src/Composer.tsx";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
@@ -49,13 +51,16 @@ afterEach(() => vi.unstubAllGlobals());
 /** A window: the modules as it loads them, its memory its own. Also the same window started again. */
 async function openWindow() {
   vi.resetModules();
-  const [composer, drafts, quotes, forget] = [
+  const [composer, drafts, quotes, forget, unsent] = [
     await import("../src/Composer.tsx"),
     await import("../src/kept-drafts.ts"),
     await import("../src/quotes.ts"),
     await import("../src/bots/forget-typed.ts"),
+    await import("../src/unsent-message.ts"),
   ];
-  return { ...composer, ...drafts, ...quotes, ...forget };
+  // As its message box writes what is typed.
+  const writeDraft = (key: string, words: string) => drafts.writeEntry(key, words, false, "", null);
+  return { ...composer, ...drafts, ...quotes, ...forget, ...unsent, writeDraft };
 }
 
 const ENGINE = "e1";
@@ -69,6 +74,26 @@ const arrive = (window: Window) => window.followDraft(SCOPE, ENGINE, STAND_IN, L
 /** What the arrived chat's box shows as it is drawn. */
 const shown = (window: Window) => window.readDraft(window.draftHome(TO));
 
+it("#6634: settling two messages for different apps keeps the words without either tag", async () => {
+  const window = await openWindow();
+  const place = { gatewayId: ENGINE, taskKey: LISTED };
+  for (const app of ["garden", "workouts"])
+    window.keepTakenBack(SCOPE, place, { id: app }, { text: app, app, attachments: [] });
+  expect(shown(window)).toBe("workouts\n\ngarden");
+  expect(window.readDraftApp(TO)).toBe("");
+});
+
+it("#6634: an app tag kept only in memory follows the words to the listed chat", async () => {
+  const window = await openWindow();
+  window.writeDraft(FROM, "Add a chart");
+  room = used();
+  window.writeDraftApp(FROM, "garden");
+  room = Infinity;
+  arrive(window);
+  expect(shown(window)).toBe("Add a chart");
+  expect(window.readDraftApp(TO)).toBe("garden");
+});
+
 describe("#3877: a new bot's draft with two windows open", () => {
   it("#3877: the words of both windows are one draft, the shown one first, and clearing it brings neither back", async () => {
     const [a, b] = [await openWindow(), await openWindow()];
@@ -78,12 +103,40 @@ describe("#3877: a new bot's draft with two windows open", () => {
     expect(arrive(b)).toBe(false);
     for (const window of [a, b, await openWindow()])
       expect(shown(window)).toBe("Water the beds\n\nPick the beans");
-    expect(kept.has(`clawtrate.draft.${FROM}`)).toBe(false);
+    expect(kept.has(`clawtrate.draft-entry.${FROM}`)).toBe(false);
     b.writeDraft(TO, "");
     for (const window of [b, await openWindow()]) {
       // Empty at both, so the box stays as it is.
       expect(arrive(window)).toBe(true);
       expect(shown(window)).toBe("");
+    }
+  });
+
+  it("#6928: the words of both windows are there once each, wherever the app ends in the move", async () => {
+    const [a, b] = [await openWindow(), await openWindow()];
+    for (const window of [a, b]) window.drawnWith(FROM, "");
+    a.writeDraft(FROM, "Water the beds");
+    b.writeDraft(FROM, "Pick the beans");
+    const ends = [new Map(kept)];
+    const { setItem, removeItem } = globalThis.localStorage;
+    globalThis.localStorage.setItem = (key, value) => {
+      setItem(key, value);
+      ends.push(new Map(kept));
+    };
+    globalThis.localStorage.removeItem = (key) => {
+      removeItem(key);
+      ends.push(new Map(kept));
+    };
+    arrive(a);
+    Object.assign(globalThis.localStorage, { setItem, removeItem });
+    expect(ends.length).toBeGreaterThan(2);
+    for (const [at, end] of ends.entries()) {
+      kept.clear();
+      for (const [key, value] of end) kept.set(key, value);
+      const again = await openWindow();
+      arrive(again);
+      const lines = shown(again).split("\n").filter(Boolean);
+      expect(lines, `change ${at}`).toEqual(["Water the beds", "Pick the beans"]);
     }
   });
 
@@ -95,7 +148,7 @@ describe("#3877: a new bot's draft with two windows open", () => {
     b.writeDraft(FROM, "Water the beds on the left");
     expect(arrive(b)).toBe(true);
     expect(shown(b)).toBe("Water the beds on the left");
-    expect(kept.get(`clawtrate.draft.${TO}`)).toBe("Water the beds on the left");
+    expect(b.keptDraft(TO)).toBe("Water the beds on the left");
     // Shortened there later, the longer words don't come back.
     b.writeDraft(TO, "Water");
     expect(arrive(b)).toBe(false);
@@ -177,7 +230,7 @@ describe("#3877: a new bot's draft with storage full", () => {
     room = used();
     expect(arrive(window)).toBe(true);
     expect(shown(window)).toBe("Water the beds");
-    expect([...kept.values()]).toEqual(["Water the beds"]);
+    expect([...kept.values()]).toEqual([window.entryValue("Water the beds", null)]);
     // Shorter now, so storage takes it.
     window.writeDraft(window.draftHome(TO), "Water it");
     const later = await openWindow();
@@ -188,8 +241,8 @@ describe("#3877: a new bot's draft with storage full", () => {
     room = Infinity;
     const last = await openWindow();
     expect(arrive(last)).toBe(true);
-    expect(kept.get(`clawtrate.draft.${TO}`)).toBe("Water it");
-    expect(kept.has(`clawtrate.draft.${FROM}`)).toBe(false);
+    expect(last.keptDraft(TO)).toBe("Water it");
+    expect(kept.has(`clawtrate.draft-entry.${FROM}`)).toBe(false);
   });
 
   it("#3877: a draft left where it was stays shown over a restart with a passage quoted in the arrived chat", async () => {
@@ -210,14 +263,15 @@ describe("#3877: a new bot's draft with storage full", () => {
     }
   });
 
-  it("#3877: words storage neither moves nor takes back stay in their window, and count as not kept", async () => {
+  it("#3877: words stay saved at the stand-in when storage refuses every new write", async () => {
     const window = await openWindow();
     window.writeDraft(FROM, "Water the beds");
-    // Every write is refused from here on, one that puts back what stood there too.
+    // There is no room even to put the original back if the move deletes it.
     room = 0;
     expect(arrive(window)).toBe(true);
     expect(shown(window)).toBe("Water the beds");
-    expect(window.unkeptDrafts().get(FROM)).toBe(Infinity);
+    expect(window.unkeptDrafts().has(FROM)).toBe(false);
+    expect((await openWindow()).keptDraft(FROM)).toBe("Water the beds");
   });
 
   it("#3877: a draft kept in the arrived chat after storage refused a move has the other joined to it", async () => {
@@ -244,6 +298,56 @@ describe("#3877: a new bot's draft with storage full", () => {
     const later = await openWindow();
     expect(arrive(later)).toBe(true);
     expect(shown(later)).toBe("");
+  });
+});
+
+describe("#7819: a passage whose comment was changed in another window", () => {
+  const place = { gatewayId: ENGINE, taskKey: LISTED };
+  const chat = { gatewayId: ENGINE, task: { key: LISTED } as Task };
+  const comments = (window: Window) => window.quotesAt(place).map(({ reply }) => reply?.comment);
+  /** Two windows that show the same two passages, the comments on both changed in the other one. */
+  async function changedThere() {
+    const a = await openWindow();
+    for (const comment of ["one", "two"]) {
+      const reply = { at: 0, messageId: comment, comment };
+      a.addQuote(place, { title: "Sorrel", text: comment, where: null, cut: false, reply });
+    }
+    const b = await openWindow();
+    for (const { id, reply } of b.quotesAt(place)) b.editQuote(place, id, `${reply!.comment} more`);
+    expect(comments(a)).toEqual(["one", "two"]);
+    return a;
+  }
+  const NEWER = ["one more", "two more"];
+
+  it("Remove leaves it and shows the newer comment, and the next Remove takes it", async () => {
+    const a = await changedThere();
+    const [first] = a.quotesAt(place);
+    a.removeQuote(place, first!.id);
+    expect(comments(a)).toEqual(NEWER);
+    expect(comments(await openWindow())).toEqual(NEWER);
+    a.removeQuote(place, first!.id);
+    expect(comments(await openWindow())).toEqual(["two more"]);
+  });
+
+  it("Send takes it as it was shown, and the newer comment stays to be sent next", async () => {
+    const a = await changedThere();
+    const send = a.takeQuotes(place)!;
+    expect(send.quotes.map(({ reply }) => reply?.comment)).toEqual(["one", "two"]);
+    expect(comments(a)).toEqual(NEWER);
+    expect(comments(await openWindow())).toEqual(NEWER);
+    // It didn't go: each comes back as a passage of its own.
+    send.settle(false);
+    expect(comments(a)).toEqual(["one", "two", ...NEWER]);
+    expect(new Set(a.quotesAt(place).map(({ id }) => id)).size).toBe(4);
+  });
+
+  it("Discard leaves every one that was changed", async () => {
+    const a = await changedThere();
+    a.discard(chat, a.unsentOf(chat));
+    expect(comments(a)).toEqual(NEWER);
+    expect(comments(await openWindow())).toEqual(NEWER);
+    a.discard(chat, a.unsentOf(chat));
+    expect(comments(await openWindow())).toEqual([]);
   });
 });
 
@@ -391,7 +495,8 @@ describe("#1564: passages over a restart", () => {
 
 describe("#6623: a waiting message put back in its draft as the app ends", () => {
   setUpRailWorld();
-  const HOME = `clawtrate.draft.${SCOPE}|t1`;
+  const HOME = ENTRY + `${SCOPE}|t1`;
+  const boxWords = (entries: Map<string, string>) => entryOf(entries.get(HOME) ?? "").words;
   const file = (id: string) => ({
     ...{ id, fileName: "count.txt", mimeType: "text/plain", sizeBytes: 3 },
   });
@@ -588,7 +693,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
   ] as const)(
     "#6623: wherever the app ends in %s, over the draft %j, “And west” is in it once, also after a second start",
     async (how, draft) => {
-      if (draft) kept.set(HOME, draft);
+      if (draft) kept.set(HOME, entryValue(draft, null));
       const engine = { took: false };
       const app = await startApp(engine);
       const first = await endsOf(engine, () => app.takeBack(how));
@@ -599,7 +704,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
       expect(app.holds()).toEqual(WHOLE);
       await app.close();
       // Both sides of the write of its words are among them.
-      const written = first.map(({ storage }) => new Map(storage).get(HOME) ?? "");
+      const written = first.map(({ storage }) => boxWords(new Map(storage)));
       expect(written.some((words) => words === draft)).toBe(true);
       expect(written.some((words) => words.includes("And west"))).toBe(true);
 
@@ -672,13 +777,13 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
   const bot = { botId: "fern", name: "Fern", insert: "@Fern" };
   const recipient = `clawtrate.draft-hand-to.${box}`;
   async function interruptEdit(draft: string, written: boolean) {
-    if (draft) kept.set(HOME, draft);
+    if (draft) kept.set(HOME, entryValue(draft, null));
     const engine = { took: false };
     const app = await startApp(engine);
     const ends = await endsOf(engine, () => app.takeBack("Edit"));
     await app.close();
     const cut = ends.find(({ storage, took }) => {
-      const words = new Map(storage).get(HOME) ?? "";
+      const words = boxWords(new Map(storage));
       return (
         took &&
         (words !== draft) === written &&
@@ -728,10 +833,10 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
       const other = await openWindow();
       const engine = await interruptEdit(draft, written);
       const ends = await endsOf(engine, async () => other.writeDraft(box, typed));
-      expect(kept.get(HOME)).toBe(typed);
+      expect(boxWords(kept)).toBe(typed);
       for (const end of ends) {
         restore(end);
-        const old = new Map(end.storage).get(HOME) ?? "";
+        const old = boxWords(new Map(end.storage));
         const words = written ? old.split("\n\n") : ["And west", ...(old ? [old] : [])];
         for (let start = 0; start < 2; start++) {
           const next = await startApp(engine);
@@ -751,7 +856,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
   it("#6623: an older marker and a longer overlapping draft still need the edit", async () => {
     const common = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
     const edit = { ...common, id: "s2", at: 2, edit: "m2", into: 13, text: "And west" };
-    kept.set(HOME, "And west gate!");
+    kept.set(HOME, entryValue("And west gate!", null));
     kept.set(`clawtrate.draft-sending.${box}|s2`, JSON.stringify(edit));
     const app = await startApp({ took: true });
     await app.open();
@@ -763,7 +868,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
   it("#6623: a missing return keeps its place while the box is closed", async () => {
     const common = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
     const edit = { ...common, id: "s2", at: 2, edit: "m2", into: -1, text: "y" };
-    kept.set(HOME, "A\n ");
+    kept.set(HOME, entryValue("A\n ", null));
     kept.set(`clawtrate.draft-sending.${box}|s2`, JSON.stringify(edit));
     const engine = { took: true };
     const closed = await startApp(engine);
@@ -787,7 +892,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
       const common = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
       const first = { ...common, id: "s1", at: 1, edit: "m1", into: 0, text: earlier };
       const edit = { ...common, id: "s2", at: 2, edit: "m2", into: -1, text: "y" };
-      kept.set(HOME, `${earlier}\n${tail}`);
+      kept.set(HOME, entryValue(`${earlier}\n${tail}`, null));
       for (const send of [first, edit])
         kept.set(`clawtrate.draft-sending.${box}|${send.id}`, JSON.stringify(send));
       const engine = { took: true };
@@ -808,7 +913,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
   );
 
   it("#6623: replacing a blank of the same length with Edit survives a quit on either side of the write", async () => {
-    kept.set(HOME, " ");
+    kept.set(HOME, entryValue(" ", null));
     const engine = { took: false, text: "y" };
     const app = await startApp(engine);
     const ends = await endsOf(engine, () => app.takeBack("Edit"));
@@ -818,7 +923,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
         ([key, value]) => key.startsWith("clawtrate.draft-sending.") && value.includes('"into"'),
       ),
     );
-    expect(new Set(cuts.map(({ storage }) => new Map(storage).get(HOME)))).toEqual(
+    expect(new Set(cuts.map(({ storage }) => boxWords(new Map(storage))))).toEqual(
       new Set([" ", "y"]),
     );
     for (const end of cuts) {
@@ -856,7 +961,7 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
       const cuts = new Map<string, End>();
       for (const end of ends) {
         const saved = new Map(end.storage);
-        if (saved.get(key + edit.id)?.includes('"into"')) cuts.set(saved.get(HOME)!, end);
+        if (saved.get(key + edit.id)?.includes('"into"')) cuts.set(boxWords(saved), end);
       }
       expect([...cuts.keys()]).toEqual([before, after]);
       for (const end of cuts.values()) {

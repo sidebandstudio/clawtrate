@@ -76,7 +76,7 @@
   - dialog "Computer use":
     - heading "Computer use" [level=2]
     - button "Close"
-    - text: 1. Choose what a bot may do Let it only see the screen, or use the pointer and keyboard too. 2. Set up the Mac Screen Recording lets a bot see the screen. Accessibility lets it click and type. 3. Approve access Choose how long to allow access from the options shown. You can watch, take control or stop.
+    - text: 1. Choose what a bot may do Let it only see the screen, or use the pointer and keyboard too. 2. Set up the Mac Screen Recording lets a bot see the screen. Accessibility lets it click and type. Clawtrate needs both, even for a bot on View only. 3. Approve access Choose how long to allow access from the options shown. You can watch, take control or stop.
     - paragraph:
       - link "Read the guide":
         - /url: https://clawtrate.dev/docs/#watch-a-bot-s-computer

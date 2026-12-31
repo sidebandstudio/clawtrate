@@ -12,7 +12,7 @@ import {
 import { createElement } from "react";
 import { afterEach, expect, it } from "vitest";
 import { RunsOnSheet } from "../src/bots/RunsOnSubscription.tsx";
-import { nextHereLine } from "../src/bots/runs-on-words.ts";
+import { endsTriesLine, nextHereLine } from "../src/bots/runs-on-words.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
@@ -94,12 +94,47 @@ it("#6730: Cancel changes nothing", async () => {
   expect(sent).toEqual([]);
 });
 
-it("#6730: with nothing said in the chat, or no chat beside it, one press changes and nothing is said to go along", async () => {
+it("#6730: with nothing said in the chat, or no chat beside it, one press changes; nothing is said to go along in that chat", async () => {
   for (const chat of [FRESH, undefined]) {
     const { drawn, sent } = await pressed(chat);
-    expect(drawn()).not.toContain("goes along");
+    expect(drawn()).not.toContain("in this chat");
+    // Beside no chat it is said of each of them (#6769).
+    expect(drawn().includes("goes along")).toBe(chat === undefined);
     expect(sent).toMatchObject([{ type: "changeBotAccount", account: "codex:spare" }]);
   }
+});
+
+const waits = (...keys: string[]) => ({
+  ada: keys.map((key) => ({ key, botId: "ada", waitsForReset: true })),
+});
+const ONE =
+  "One chat has a message waiting to be tried again. It won't be tried after this change.";
+
+it("#7448: with a message waiting for the reset in any chat, a change asks first and says that its try ends", async () => {
+  const now = { ...state(), tasksByBot: waits("elsewhere") } as unknown as ClawtrateState;
+  // With no chat beside it, and in a fresh one, a press went at once before.
+  for (const chat of [undefined, FRESH, CHAT]) {
+    const { drawn, sent, press } = await pressed(chat, now);
+    expect(drawn()).toContain(ONE);
+    expect(drawn().includes(HERE)).toBe(chat === CHAT);
+    expect(sent).toEqual([]);
+    await press((node) => textOf(node as never) === "Change");
+    expect(sent).toMatchObject([{ type: "changeBotAccount", account: "codex:spare" }]);
+  }
+});
+
+it("#7448: counts the bot's waiting messages, never another bot's, nor the one a chat's own card says", () => {
+  const tasks = waits("a", "b") as unknown as ClawtrateState["tasksByBot"];
+  expect(endsTriesLine(tasks, ["ada"])).toBe(
+    "2 chats have a message waiting to be tried again. They won't be tried after this change.",
+  );
+  expect(endsTriesLine(tasks, ["ada"], "a")).toBe(
+    "Another chat has a message waiting to be tried again. It won't be tried after this change.",
+  );
+  expect(endsTriesLine(tasks, ["ada"], "c")).toMatch(/^2 other chats have/);
+  expect(endsTriesLine(tasks, ["otto"])).toBeNull();
+  const failed = { ada: [{ key: "a", botId: "ada", status: "failed" }] };
+  expect(endsTriesLine(failed as unknown as typeof tasks, ["ada"])).toBeNull();
 });
 
 it("#6730: beside a run an older engine would put the next message into, nothing is promised of it", () => {

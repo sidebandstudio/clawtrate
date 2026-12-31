@@ -18,9 +18,9 @@
   - button "View data"
   - group "Limits for Otto":
     - heading "Limits for Otto" [level=4]
-    - text: Weekly limit At least 1.64M of 4M tokens · Pause new work
+    - text: Weekly limit At least 1.64M of 4M tokens across all its subscriptions · Pause new work
     - button "Edit limit for Otto": Edit limit
-    - text: Current week Resets Mon, Nov 23, 12:00 AM · 2 runs weren't counted At least 1,640,000 tokens
+    - text: Current week Across all its subscriptions · Resets Mon, Nov 23, 12:00 AM · 2 runs weren't counted At least 1,640,000 tokens
   - group "What it went to":
     - heading "What it went to" [level=4]
     - radiogroup "Group its work by":
@@ -40,7 +40,7 @@
     - paragraph:
       - text: Otto can use up to
       - strong: 4,000,000 tokens
-      - text: .
+      - text: across all its subscriptions.
     - text: At least 1.64M used 4M
     - paragraph: At most 2,360,000 tokens left this week. 2 runs weren't counted.
     - text: Tokens a week

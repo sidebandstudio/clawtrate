@@ -22,6 +22,8 @@ export const PROVIDERS_NAME = "Providers";
 export const USAGE_NAME = "Usage";
 export const COMPUTER_USE_TITLE = "Computer use";
 export const TEAMS_NAME = "Bot teams";
+/** What a bot team's page calls the way its bots' answers reach the person. */
+export const TEAM_ROUTE_NAME = "Messages";
 export const SKILLS_TITLE = "Skills";
 export const CLAWTRATE_HELP = {
   title: "Clawtrate Help",

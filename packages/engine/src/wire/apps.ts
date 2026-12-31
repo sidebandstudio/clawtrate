@@ -129,7 +129,7 @@ export type AppOp =
 /** An app as the shell carries it to a client that follows it with `apps`. */
 export interface AppSummary {
   id: string;
-  /** The bot that made it, or that the page it was saved from is of. */
+  /** The bot that made it or its page. Empty while the bot is gone. */
   botId: string;
   name: string;
   icon: AppIcon;
@@ -214,11 +214,14 @@ export interface AppChange {
   at: number;
   by: AppActor;
   op: AppOp["op"];
+  restored?: true;
   recordId: string;
   collection: string;
   /** The record in a few words, as it was then. */
   title: string;
-  /** Nothing changed the record since and there is room to restore it if removed. */
+  /** The other leading values, or each changed field with its previous value. */
+  fields: { label: string; type: AppFieldType; value: AppValue; before?: AppValue }[];
+  /** The latest change, if Undo would change the entry and there is room to restore a removal. */
   undoable: boolean;
 }
 
@@ -243,4 +246,8 @@ export interface AppExport extends AppRecordsPage {
 /** A removed app, as `apps.removed` lists it: what `app.restore` and `app.purge` take. */
 export interface RemovedApp extends AppSummary {
   removedAt: number;
+  purgedAt: number;
+  page?: true;
+  readOnly?: true;
+  recordCount: number;
 }

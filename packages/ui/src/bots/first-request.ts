@@ -10,6 +10,7 @@
 
 import {
   CHANGED_WHILE_CHOOSING,
+  ENGINE_AWAY,
   HostReplyLost,
   MADE_THEN_REMOVED,
   MAX_MESSAGE_CHARS,
@@ -22,11 +23,12 @@ import {
   type ReviewedStart,
   type StarterBotId,
 } from "@clawtrate/core";
+import { sentText } from "../menu-rows.ts";
 import { modelsOf } from "./words.ts";
 
 export const FIRST_REQUEST = "First request";
 export const FILL_EXAMPLE = "Fill in an example";
-/** The one example a press fills in: useful whatever the bot's job is, and safe to send as is. */
+/** The example a press fills in for a job of the person's own: safe to send as is. */
 export const FIRST_REQUEST_EXAMPLE =
   "Tell me what you'll do first and what you need from me to start. Keep it short.";
 /** For a bot without a job, or whose job wasn't read. */
@@ -39,7 +41,7 @@ export const STARTER_EXAMPLES: Readonly<Record<StarterBotId, string>> = {
   patch: "How can you help with my code, and what do you need from me to start? Keep it short.",
   keeper: "How full is this computer's disk? Tell me in plain words, and don't change anything.",
 };
-/** The example a new bot's empty chat fills in, for the bot's job. */
+/** The example New bot and a new bot's empty chat fill in, for the bot's job. */
 export function chatExample(job: string | null | undefined): string {
   if (!job) return NO_JOB_EXAMPLE;
   const starter = STARTER_BOTS.find((each) => each.job === job);
@@ -47,13 +49,14 @@ export function chatExample(job: string | null | undefined): string {
 }
 export const CREATE = "Create";
 export const CREATE_AND_ASK = "Create and ask";
+export const CREATE_ONLY = "Create only";
 /** As long as a message the composer sends. */
 export const MAX_FIRST_REQUEST_CHARS = MAX_MESSAGE_CHARS;
 
 export const requestPlaceholder = (bot: string) => `Something for ${bot} to do now`;
 
 /**
- * The line under the field: what each button sends. `plain`: the button that sends nothing.
+ * The line under the field: what each button sends. `plain`: the button when the field is empty.
  * `count`: the bots this Create makes, first setup's starters with it; only `bot` is asked.
  */
 export const requestLine = (bot: string, request: string, plain = CREATE, count = 1) =>
@@ -62,7 +65,7 @@ export const requestLine = (bot: string, request: string, plain = CREATE, count 
       ? `Create ${count} and ask sends this to ${bot} once. The others get nothing.`
       : "Optional. Leave it empty and nothing is sent."
     : requestGiven(request)
-      ? `${CREATE_AND_ASK} sends this to ${bot} once. ${plain} doesn't.`
+      ? `${CREATE_AND_ASK} sends this to ${bot} once. ${CREATE_ONLY} doesn't.`
       : `Optional. Leave it empty and ${plain} just opens ${bot}'s chat.`;
 
 /** Create and ask, named for the bots it makes when first setup makes more than one. */
@@ -92,6 +95,9 @@ export const costChangedWords = (bot: string) =>
 /** Why a Create ended with no bot, or a starter wasn't made, for the same. */
 export const COST_CHANGED =
   "OpenCode changed what its model costs. Check the model, then try again.";
+/** Why a Create ended with no bot, when the look at its subscription ended with no result. */
+export const NOT_CHECKED =
+  "Its subscription couldn't be checked. Check it again, or choose another.";
 /** In short, by the shell once New bot is closed: New bot, opened from there, says the rest. */
 export const choiceGoneAwayWords = (bot: string) =>
   `Couldn't confirm ${bot} was made. Check your bots before you make it again.`;
@@ -101,14 +107,14 @@ export const requestNotSentWords = (bot: string) => `Your first request to ${bot
 export const sendRequestWords = (bot: string) => `Ask ${bot}`;
 
 /** What is sent: the request as the field shows it, without the blank lines around it. */
-export const requestText = (request: string) => request.trim();
-export const requestGiven = (request: string) => requestText(request) !== "";
+export const requestText = (request: string) => sentText([], request);
+export const requestGiven = (request: string) => request.trim() !== "";
 
 /**
  * What a failed Create says of the bot. `unconfirmed`: it may have been made (the answer was
  * lost, or the first Create still waits). `not-sent`: this Create never reached the engine.
- * `refused`: the engine answered, and made nothing by it. Electron passes only an error's words,
- * after its own prefix, so the words decide too.
+ * `refused`: the engine answered, and made nothing by it. The web host passes only an error's words,
+ * so the words decide too.
  */
 export function createOutcome(error: unknown): "unconfirmed" | "not-sent" | "refused" {
   const name = error instanceof Error ? error.name : "";
@@ -121,7 +127,8 @@ export function createOutcome(error: unknown): "unconfirmed" | "not-sent" | "ref
   )
     return "unconfirmed";
   if (
-    /Not connected to the (engine|preview host)/.test(words) ||
+    words.includes(ENGINE_AWAY) ||
+    words.includes("Not connected to the preview host") ||
     words.includes(CHANGED_WHILE_CHOOSING)
   )
     return "not-sent";
@@ -210,6 +217,8 @@ export type CreateAttempt = {
   again?: true;
   /** The shell said it can't go again (`choiceGoneAway`): it waits only for New bot to say why. */
   told?: true;
+  /** Why its engine was asked to close its id (`endLost`): it never goes again, and is only asked about. */
+  ending?: string;
   /** The bot its engine answered with, where nothing could finish it: no longer in doubt. */
   made?: CreatedBot;
   /** While no dialog holds it: New bot's draft, or first setup's, as it was left. */

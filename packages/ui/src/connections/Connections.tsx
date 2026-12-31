@@ -21,6 +21,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -55,7 +56,13 @@ import { botsToldApart, BY_WORDS, heldAccounts } from "./bot-words.ts";
 import { BotPage, RemoveAllConfirm } from "./BotPage.tsx";
 import { botPage, ByBot, ByChoice, type By } from "./ByBot.tsx";
 import { connectionPage, ConnectionsList, NoConnections } from "./ConnectionsList.tsx";
-import { AddAppDialog, DisconnectConfirm, SignInDialog, type SignInFor } from "./ConnectGoogle.tsx";
+import {
+  AddAppDialog,
+  DisconnectConfirm,
+  NO_OFFER,
+  SignInDialog,
+  type SignInFor,
+} from "./ConnectGoogle.tsx";
 import type { Said } from "./connect-parts.tsx";
 import { canDisconnect, canSignIn, CONNECT_WORDS, removalEnded } from "./connect-words.ts";
 import { GoogleMark } from "./parts.tsx";
@@ -94,7 +101,7 @@ type Page =
 type Over =
   | "accounts"
   | "more"
-  | { remove: { accountId: string; botId: string } }
+  | { remove: { accountId: string; botId: string; reviewed: number } }
   | { draftsOff: { accountId: string; botId: string; reviewed: number } }
   | { removeAll: { accountIds: readonly string[]; botId: string; reviewed: number } }
   | "add-app"
@@ -289,6 +296,11 @@ export function useConnectionsSection({
   // account, or with a new write for the two.
   const [notRemoved, setNotRemoved] = useState<readonly NotRemoved[]>([]);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const addApp = (event: React.MouseEvent<HTMLButtonElement>) => {
+    addButton.current = event.currentTarget;
+    setOver("add-app");
+  };
 
   // Each account's times leaving the list: a write whose account left while it was under way
   // drops its answer, even once the account is back.
@@ -571,9 +583,11 @@ export function useConnectionsSection({
       { accountId: connectionId, botId: to },
     );
   };
+  const askRemove = (accountId: string, botId: string) =>
+    setOver({ remove: { accountId, botId, reviewed } });
   const remove = () => {
     if (busy || !removeAsked) return;
-    const { accountId, botId: to } = removeAsked;
+    const { accountId, botId: to, reviewed: seen } = removeAsked;
     const address = accounts.find((each) => each.id === accountId)?.address ?? "";
     const name = bots.find((each) => each.id === to)?.name ?? ACCESS_WORDS.removedBot;
     setOver(null);
@@ -586,7 +600,7 @@ export function useConnectionsSection({
           type: "removeGoogleAccess",
           connectionId: accountId,
           botId: to,
-          reviewed,
+          reviewed: seen,
           stamp,
         }),
       BY_WORDS.removedFrom(name, [address]),
@@ -755,9 +769,28 @@ export function useConnectionsSection({
     if (kind !== "disconnected") setCame({ accountId: of.id, ...words });
     if (kind === "disconnected" || kind === "removed-here") setEnded(of);
   };
+  // A pending question belongs to this visit to the account. Opening another menu also
+  // leaves it behind, even if the person closes the menu before the question arrives.
+  const asking = useRef<symbol | null>(null);
+  const leaveQuestion = useCallback(() => {
+    if (asking.current === null) return;
+    asking.current = null;
+    setBusy(false);
+  }, []);
+  const onAccount = shown && !services.page && !notYet && account !== undefined;
+  useLayoutEffect(
+    () => leaveQuestion,
+    [leaveQuestion, bridge, gatewayId, target, hello, onAccount, page, account?.id],
+  );
+  useLayoutEffect(() => {
+    if (over !== null) leaveQuestion();
+  }, [leaveQuestion, over]);
+
   /** Asks the engine the question to show before Disconnect: nothing changes until it is answered. */
   const askDisconnect = async () => {
     if (busy || !account) return;
+    const request = Symbol();
+    asking.current = request;
     setOver(null);
     setCame(null);
     setEnded(null);
@@ -771,19 +804,27 @@ export function useConnectionsSection({
         reviewed,
       })
       .catch((): GoogleRemovalQuestion => ({ kind: "failed" }));
+    if (asking.current !== request) {
+      if (question.kind === "ask")
+        void bridge
+          .invoke({ type: "googleRemovalAnswer", id: question.id, yes: false })
+          .catch(() => {});
+      return;
+    }
+    asking.current = null;
     setBusy(false);
     if (question.kind === "ask") setOver({ disconnect: { account, question, reviewed, stamp } });
     else removalCame(account, "failed");
   };
-  const signInCard = over !== null && typeof over === "object" && "signIn" in over && offer && (
+  const signInCard = over !== null && typeof over === "object" && "signIn" in over && (
     <SignInDialog
       key={JSON.stringify(over.signIn)}
       of={over.signIn}
-      offer={offer}
+      offer={offer ?? NO_OFFER}
       accounts={accounts}
       reviewed={reviewed}
       stamp={stamp}
-      fallbackFocus={moreButton}
+      fallbackFocus={page.page === "list" ? addButton : moreButton}
       onDone={signedIn}
       onAgain={(accountId, asked) => {
         if (page.page !== "account" || account?.id !== accountId)
@@ -902,9 +943,7 @@ export function useConnectionsSection({
             onBot={setBotId}
             onToggle={(ability, on) => account && bot && toggle(account, bot, ability, on)}
             onSwitch={() => setOver("accounts")}
-            onRemove={() =>
-              account && bot && setOver({ remove: { accountId: account.id, botId: bot.id } })
-            }
+            onRemove={() => account && bot && askRemove(account.id, bot.id)}
             onSignIn={() => account && openSignIn({ kind: "reconnect", accountId: account.id })}
             onAdd={(group) => account && openSignIn({ kind: "add", accountId: account.id, group })}
             onDisconnect={() => void askDisconnect()}
@@ -929,7 +968,7 @@ export function useConnectionsSection({
               }
               onDisconnect={disconnects ? () => void askDisconnect() : undefined}
               onChoose={(id) => go({ page: "account", provider: "google", id })}
-              onRemove={() => bot && setOver({ remove: { accountId: account.id, botId: bot.id } })}
+              onRemove={() => bot && askRemove(account.id, bot.id)}
               onClose={() => setOver(null)}
             />
           )}
@@ -972,7 +1011,7 @@ export function useConnectionsSection({
             places={placesOf(pageBot.id)}
             onPlace={openService}
             onToggle={(of, ability, on) => toggle(of, pageBot, ability, on)}
-            onRemove={(of) => setOver({ remove: { accountId: of.id, botId: pageBot.id } })}
+            onRemove={(of) => askRemove(of.id, pageBot.id)}
             onSignInAgain={(of) => {
               // Back from there leads to the account's row, which the list by app has.
               setBy("app");
@@ -1068,7 +1107,7 @@ export function useConnectionsSection({
             className="button cx-add-button"
             data-variant="primary"
             aria-haspopup="dialog"
-            onClick={() => setOver("add-app")}
+            onClick={addApp}
           >
             <PlusIcon />
             {CONNECT_WORDS.addApp}
@@ -1082,7 +1121,7 @@ export function useConnectionsSection({
           <NoConnections
             told={state.connections !== undefined}
             notHere={notHere}
-            onAdd={member ? null : () => setOver("add-app")}
+            onAdd={member ? null : addApp}
           />
         ) : (
           <div className="cx-by">

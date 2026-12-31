@@ -63,7 +63,10 @@ const TYPE_WORDS: Record<AppFieldType, string> = {
   choice: "one of its choices",
 };
 
-const FITS: Record<AppFieldType, (value: unknown, field: Pick<AppField, "options">) => boolean> = {
+export const FITS: Record<
+  AppFieldType,
+  (value: unknown, field: Pick<AppField, "options">) => boolean
+> = {
   text: (value) =>
     typeof value === "string" &&
     value.length <= APP_TEXT_MAX_CHARS &&
@@ -189,11 +192,17 @@ export function grown(
 }
 
 /** A record's values as they are read: a field it was written without has its default, or null. */
-export const filled = ({ fields }: AppCollection, values: AppValues): AppValues =>
+export const filled = (
+  { fields }: AppCollection,
+  values: AppValues,
+  defaulted?: string[],
+): AppValues =>
   Object.fromEntries(
     fields.map((field): [string, AppValue] => {
       const kept = Object.hasOwn(values, field.key) ? values[field.key]! : undefined;
-      const absent = kept === undefined || (field.required && blank(kept));
+      const absent = defaulted
+        ? defaulted.includes(field.key)
+        : kept === undefined || (field.required && blank(kept));
       return [field.key, (absent ? field.default : kept) ?? null];
     }),
   );
@@ -202,6 +211,7 @@ export const filled = ({ fields }: AppCollection, values: AppValues): AppValues 
 export function fitting(
   collection: AppCollection,
   given: unknown,
+  op: "add" | "update",
 ): { values: AppValues } | { refused: string } {
   const { label, fields } = collection;
   const known = fields.map((field) => field.key);
@@ -211,6 +221,13 @@ export function fitting(
   for (const field of fields) {
     if (!Object.hasOwn(given, field.key)) continue;
     const value = given[field.key];
+    if (
+      op === "add" &&
+      value === "" &&
+      !field.required &&
+      (field.type === "number" || field.type === "date")
+    )
+      continue;
     const why = unfit(field, value);
     if (why !== undefined) return { refused: why };
     // JSON has no -0, so the value kept is the value compared later.

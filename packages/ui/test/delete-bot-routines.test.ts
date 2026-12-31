@@ -4,6 +4,7 @@ import {
   initialState,
   type BotDeleteOutcome,
   type BotDeleteRead,
+  type BotRestoreOutcome,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -14,6 +15,7 @@ import { beforeAll, expect, it, vi } from "vitest";
 import { backWords } from "../src/bots/delete-words.ts";
 import { DeleteBot } from "../src/bots/DeleteBot.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { isHeld, openedHere } from "../src/gone-chat.ts";
 import { Shell } from "../src/Shell.tsx";
 import {
   act,
@@ -148,17 +150,44 @@ it("#6708: one routine is said as one, a paused one stops nothing, and a time el
     expect((await opened(facts(routines && { routines }))).part("delete-routines")).toBeUndefined();
 });
 
+it("#6680: a bot waited for that also has routines is asked about with both, each read out", async () => {
+  const dialog = await opened(
+    facts({
+      waiting: [{ bot: "Lark", by: "bot", team: "Shop" }],
+      leads: [{ team: "Flats", chats: 0 }],
+      routines: { on: [{ ...report("Call the vet", morning(1)), schedule: ONCE }], paused: 0 },
+    }),
+  );
+  const teams = [
+    "Lark is waiting for Moss's answer in the team Shop, and won't get it.",
+    "Moss leads the team Flats. The team stays and needs a new lead.",
+  ];
+  const stops = "Call the vet, due tomorrow at 8:15 AM";
+  expect(dialog.lines("delete-teams")).toEqual(teams);
+  expect(dialog.lines("delete-routines")).toEqual([
+    stops,
+    "Undo puts it back on schedule and skips any run due before that. A one-time routine whose time has passed by then stays off.",
+  ]);
+  expect(dialog.describedBy().split(" ")).toEqual([
+    ...["b-delete-lead", "b-delete-teams", "b-delete-routines", "b-delete-stops"],
+  ]);
+  // With the folder gone too, both still stop, and nothing is said of Undo.
+  await dialog.tick();
+  expect(dialog.lines("delete-teams")).toEqual(teams);
+  expect(dialog.lines("delete-routines")).toEqual([stops]);
+});
+
 it("#6708: after Undo the bot is said to be back with the routine that comes next, and when", () => {
   const now = Date.now();
   const on = [report("Morning report", morning(1)), report("Weekly report", morning(3))];
-  expect(backWords("Moss", { on, paused: 0 }, now)).toBe(
+  expect(backWords("Moss is back", { on, paused: 0 }, now)).toBe(
     "Moss is back. Its next routine is Morning report, due tomorrow at 8:15 AM.",
   );
   for (const routines of [
     { on: [], paused: 1 },
     { on: [report("Once", null)], paused: 0 },
   ])
-    expect(backWords("Moss", routines, now)).toBeNull();
+    expect(backWords("Moss is back", routines, now)).toBeNull();
 });
 
 const READ = { gatewayId: "engine-a", target: 1, connectedAt: 9 };
@@ -170,7 +199,10 @@ const WREN = bot("wren", "Wren", true);
 const RESTORED = { kind: "restored" } as const;
 
 /** Moss deleted in the window with its routine listed, then Undo pressed; `after` is read then. */
-async function undone(after: () => BotDeleteRead) {
+async function undone(
+  after: () => BotDeleteRead,
+  answer: Extract<BotRestoreOutcome, { kind: "restored" }> = RESTORED,
+) {
   storage.clear();
   let now: ClawtrateState = {
     ...state,
@@ -197,7 +229,8 @@ async function undone(after: () => BotDeleteRead) {
         return new Promise(() => {});
       sent.push(type);
       if (type === "deleteBot") return show([WREN], gone);
-      if (type === "restoreBot") return show([WREN, bot("moss", "Moss", false)], RESTORED);
+      if (type === "restoreBot")
+        return show([WREN, bot("moss", answer.name ?? "Moss", false)], answer);
       if (sent.includes("restoreBot")) return after();
       return facts({ routines: { on: [report("Morning report", morning(0))], paused: 0 } });
     },
@@ -277,3 +310,90 @@ it("#6708: Undo of a bot with no routine to run, or whose routines can't be read
   for (const after of [none, lost])
     expect(await undone(after)).toEqual({ notices: [], chat: "Moss is back" });
 });
+
+it("#7389: Undo of a bot whose name another one took says what it is called now", async () => {
+  const as = { kind: "restored", name: "Moss 2" } as const;
+  const back = "Moss is back as Moss 2.";
+  expect(await undone(() => facts({ routines: { on: [], paused: 0 } }), as)).toEqual({
+    notices: [back],
+    chat: back,
+  });
+  const on = [report("Morning report", morning(1))];
+  expect((await undone(() => facts({ routines: { on, paused: 0 } }), as)).notices).toEqual([
+    `${back} Its next routine is Morning report, due tomorrow at 8:15 AM.`,
+  ]);
+});
+
+it("#6783: the delete dialog names the lead, explains the team check and describes Undo only when offered", async () => {
+  const team = { ...report("Totals", morning(1)), lead: "Pip" };
+  const routines = { on: [team, report("Stock", morning(2))], paused: 1 };
+  const dialog = await opened(facts({ routines }));
+  const lines = dialog.lines("delete-routines");
+  expect(lines[0]).toBe("Pip’s team routine Totals, due tomorrow at 8:15 AM");
+  expect(lines[1]).toMatch(/^Stock, due /);
+  expect(lines.join(" ")).toContain("Team routines pause until you check the team.");
+  expect(lines.join(" ")).toContain("Undo");
+  expect(lines.join(" ")).toContain("original team and chat");
+  expect(dialog.describedBy().split(" ")).toContain("b-delete-routines");
+  await dialog.tick();
+  expect(dialog.lines("delete-routines").join(" ")).toContain(
+    "Team routines pause until you check the team.",
+  );
+  expect(dialog.lines("delete-routines").join(" ")).not.toContain("Undo");
+  expect(backWords("Moss is back", routines, Date.now())).toBe(
+    "Moss is back. Pip’s team routine Totals is due tomorrow at 8:15 AM.",
+  );
+});
+
+it.each([
+  ["left the list, and only its folder was refused", true],
+  ["is still there", false],
+])(
+  "#7342: the open chat of a bot that %s goes by this press, never as deleted on another device",
+  async (_, left) => {
+    const moss = bot("moss", "Moss", false);
+    let now = { ...state, bots: [moss] } as ClawtrateState;
+    const bridge = {
+      getState: () => now,
+      subscribe: () => () => {},
+      invoke: async ({ type }: BridgeCommand) => {
+        if (type !== "deleteBot") return facts();
+        if (left) now = { ...now, bots: [] };
+        return {
+          kind: "not-sent",
+          message: "This would delete 1 unsaved app and its entries. Saved apps stay in Apps.",
+        };
+      },
+    } as unknown as ClawtrateBridge;
+    let tree!: Renderer;
+    await act(async () => {
+      tree = create(
+        createElement(
+          BridgeProvider,
+          { bridge } as never,
+          createElement(DeleteBot, {
+            bot: { id: "moss", name: "Moss", isDefault: false },
+            ...{ connection: state.connection, onClose: () => {} },
+          }),
+        ),
+        { createNodeMock: () => ({ focus() {}, querySelector: () => null }) },
+      );
+    });
+    const field = tree.root.findAllByProps({ "data-testid": "delete-type" })[0]!;
+    await act(async () =>
+      (field.props.onChange as (event: unknown) => void)({ target: { value: "Moss" } }),
+    );
+    const button = tree.root.findAll(
+      (node) => node.type === "button" && textOf(node) === "Delete Moss",
+    )[0]!;
+    await act(async () => (button.props.onClick as () => void)());
+    const chat = {
+      ...{ gatewayId: "engine-a", bot: moss, task: { key: "t1", title: "Beds" } },
+      ...{ listed: true, on: 9, read: true },
+    } as unknown as Parameters<typeof isHeld>[0];
+    // Held is what #7283 says to be deleted elsewhere.
+    expect(isHeld(chat, { ...now, bots: [] })).toBe(!left);
+    openedHere("engine-a", ["moss"]);
+    await act(async () => tree.unmount());
+  },
+);

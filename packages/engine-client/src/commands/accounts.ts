@@ -88,8 +88,8 @@ const passes = new WeakMap<
 
 /**
  * Each added subscription looked at on its own folder, so its row on Providers says its own
- * sign-in: an agent's own is looked at with the agents. Only Providers asks (`named`), so no other
- * screen starts a look of every folder.
+ * sign-in: an agent's own is looked at with the agents. Only Providers, New bot and a Create that
+ * waits ask (`named`), so no other screen starts a look of every folder.
  * - A pass takes `NAMED_LOOKS_MAX` at most, `NAMED_LOOKS_AT_ONCE` at a time, least recently sent
  *   first. A look counts once sent, refused or not: a refusal holds up none of the rest.
  * - A pass is bound to the connection it began on: once another welcome comes, nothing left is
@@ -178,6 +178,7 @@ async function lookAtOne(client: EngineClient, subscription: string, stamp: Gate
     answer.signingIn === true ||
     answer.updating === true ||
     (answer.state !== "ready" &&
+      answer.state !== "needs-plan" &&
       answer.state !== "not-signed-in" &&
       answer.state !== "not-found" &&
       answer.state !== "unknown")

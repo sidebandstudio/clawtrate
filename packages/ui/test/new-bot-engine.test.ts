@@ -122,18 +122,20 @@ const bridgeOf = (state: ClawtrateState) =>
 const oldRow = (programNeeds: "runs" | "asks") =>
   ({ agent: "opencode", state: "ready", programNeeds, canUpdate: true }) as EngineAgent;
 
-/** The dialog as drawn first: New bot on its Runs on step with `chosen`, or first-bot setup. */
+/** The dialog as drawn first: either step of New bot, or first-bot setup. */
 function draw(
   {
     engine,
     first = false,
     chosen = null,
     permissions,
+    step = "account",
   }: {
     engine: boolean;
     first?: boolean;
     chosen?: string | null;
     permissions?: "ask" | "full" | undefined;
+    step?: "look" | "account";
   },
   list: GatewayAccount[] = [CODEX, CLAUDE, WORK],
   more: {
@@ -171,7 +173,7 @@ function draw(
         effort: null,
         ...(permissions && { permissions }),
       },
-      step: "account",
+      step,
     });
   const accounts = accountsOf(list, more.accounts);
   const connection = connectionOf(engine, more.connection);
@@ -219,8 +221,9 @@ const create = (html: string) => /<button[^>]*data-testid="create"[^>]*>/.exec(h
 
 /** The line under Create, said as it changes. */
 const createLine = (html: string) =>
-  /<p class="b-hint" role="status"[^>]*>([^<]*)<\/p>/.exec(html)?.[1]?.replaceAll("&#x27;", "'") ??
-  null;
+  /<p class="b-hint" role="status"[^>]*>([^<]*)<\/p>/
+    .exec(html.slice(html.indexOf('data-testid="create"')))?.[1]
+    ?.replaceAll("&#x27;", "'") ?? null;
 
 /** The rows that take the tab stop. */
 const tabStops = (html: string) =>
@@ -402,6 +405,54 @@ describe("New bot on the engine", () => {
     expect(create(held)).toContain("disabled");
   });
 
+  describe("New bot before Next", () => {
+    const look = { engine: true, step: "look", chosen: "codex:codex" } as const;
+    const free =
+      "It can change or delete files and run commands on this Mac without checking with you.";
+    const besideJob = (html: string) => {
+      expect(html).toContain(">Next</button>");
+      expect(html.match(/data-testid="permission-line"/g) ?? []).toHaveLength(1);
+      return /id="b-job"[^>]*>.*?<\/textarea><p[^>]*data-testid="permission-line"[^>]*>([^<]*)/s.exec(
+        html,
+      )?.[1];
+    };
+
+    it("#6765: the job shows this bot's own permission before Next, also after Back", () => {
+      expect(besideJob(draw(look))).toBe(free);
+      expect(besideJob(draw({ ...look, permissions: "full" }))).toBe(free);
+      expect(besideJob(draw({ ...look, permissions: "ask" }))).toBe(
+        "Ada asks you before it changes anything or runs a command that changes something.",
+      );
+      expect(besideJob(draw({ ...look, chosen: null }, []))).toBe(free);
+      expect(draw({ ...look, engine: false })).not.toContain('data-testid="permission-line"');
+    });
+
+    it("#6994: on OpenCode the job says that every command is asked about", () => {
+      const list = [account("opencode:opencode", { title: "OpenCode", status: "ok" })];
+      const more = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+      const asks = { ...look, chosen: "opencode:opencode", permissions: "ask" } as const;
+      expect(besideJob(draw(asks, list, more))).toBe(
+        "Ada asks you before it changes anything or runs a command.",
+      );
+    });
+
+    it("#6765: the job names the computer and explains when an agent decides or needs an update", () => {
+      const remote = draw(look, [CODEX], { connection: { computer: "Studio" } });
+      expect(besideJob(remote)).toBe(free.replace("this Mac", "Studio"));
+      const asks = { ...look, permissions: "ask" } as const;
+      const decides = draw(asks, [CODEX], {
+        engineAgents: [{ agent: "codex", canAskFirst: false } as EngineAgent],
+      });
+      expect(besideJob(decides)).toBe("Codex decides by itself when it asks.");
+      const old = draw(
+        { ...asks, chosen: "opencode:opencode" },
+        [account("opencode:opencode", { title: "OpenCode", programNeeds: "asks" })],
+        { accounts: { models: picksOf("opencode", "OpenCode picks") } },
+      );
+      expect(besideJob(old)).toBe("Update OpenCode on this Mac to use Ask before changes.");
+    });
+  });
+
   describe("with an OpenCode whose bots can't ask before changes on its computer yet", () => {
     const list = [
       CODEX,
@@ -413,6 +464,7 @@ describe("New bot on the engine", () => {
     const models = { accounts: { models: picksOf("opencode", "OpenCode picks") } };
     const FREE =
       "It can change or delete files and run commands on this Mac without checking with you.";
+    const FIRST_FREE = "This bot can change or delete files and run commands without asking.";
     const FACT = "Asking before changes doesn&#x27;t work with OpenCode on Windows yet.";
     const choices = (html: string) =>
       [...html.matchAll(/<button[^>]*role="radio"[^>]*>/g)]
@@ -456,61 +508,63 @@ describe("New bot on the engine", () => {
     it("#6564: first setup has the same choice, there and on an agent that can ask", () => {
       const html = draw({ engine: true, first: true }, [list[1]!], models);
       expect(html).toContain(FACT);
-      expect(html).toContain(FREE);
+      // Nothing to choose there, so it isn't offered.
+      expect(html).toContain(
+        ">This bot can change or delete files and run commands without asking.<",
+      );
+      expect(html.split("<footer")[1]).not.toContain("Ask me first");
       expect(choices(html).map(({ checked, off }) => [checked, off])).toEqual([
         [false, true],
         [true, false],
       ]);
       expect(create(html)).not.toContain("disabled");
       const other = draw({ engine: true, first: true });
-      expect(other).toContain(FREE);
+      expect(other).toContain(FIRST_FREE);
       expect(choices(other)).toEqual([
         { name: "Ask me first", checked: false, off: false },
         { name: "Let it work without asking", checked: true, off: false },
       ]);
     });
 
-    it("#6564: both screens name the computer the bot runs on, and none where that isn't known", () => {
+    it("#6564: New bot names the computer the bot runs on, and none where that isn't known", () => {
       const at = (name: string, more: Partial<BotHome> = {}): BotHome => ({
         ...{ id: "h1", name, current: true, connected: true, gatewayId: READ.gatewayId },
         ...{ bots: [], tasksByBot: {}, ...more },
       });
       const UNKNOWN = "the computer this bot runs on";
       const unnamed = { computer: undefined } as unknown as Partial<ConnectionState>;
-      for (const first of [false, true]) {
-        const on = (
-          computer: string | undefined,
-          homes?: BotHome[],
-          botHomeId = homes?.[0]?.id,
-        ): string | undefined => {
-          const html = draw({ engine: true, first, chosen: "codex:codex" }, [CODEX], {
-            connection: computer === undefined ? unnamed : { computer },
-            ...(homes && { botHomes: homes }),
-            ...(botHomeId && { botHomeId }),
-          });
-          return /run commands on (.*?) without checking with you\./.exec(html)?.[1];
-        };
-        // No list of machines: the one the window is on, as its engine says it.
-        expect(["this Mac", "this PC", "Studio"].map((each) => on(each))).toEqual([
-          ...["this Mac", "this PC", "Studio"],
-        ]);
-        expect(on("this computer")).toBe(UNKNOWN);
-        expect(on(undefined)).toBe(UNKNOWN);
-        // The machine chosen, whatever the window says of its own.
-        expect(on("this Mac", [at("Studio", { kind: "ssh" })])).toBe("Studio");
-        expect(on(undefined, [at("Studio", { kind: "code" })])).toBe("Studio");
-        expect(on("Studio", [at("This Mac, while Clawtrate is open", { kind: "here" })])).toBe(
-          "this Mac",
-        );
-        expect(on("this computer", [at("this computer", { kind: "here" })])).toBe(UNKNOWN);
-      }
+      const on = (
+        computer: string | undefined,
+        homes?: BotHome[],
+        botHomeId = homes?.[0]?.id,
+      ): string | undefined => {
+        const html = draw({ engine: true, chosen: "codex:codex" }, [CODEX], {
+          connection: computer === undefined ? unnamed : { computer },
+          ...(homes && { botHomes: homes }),
+          ...(botHomeId && { botHomeId }),
+        });
+        return /run commands on (.*?) without checking with you\./.exec(html)?.[1];
+      };
+      // No list of machines: the one the window is on, as its engine says it.
+      expect(["this Mac", "this PC", "Studio"].map((each) => on(each))).toEqual([
+        ...["this Mac", "this PC", "Studio"],
+      ]);
+      expect(on("this computer")).toBe(UNKNOWN);
+      expect(on(undefined)).toBe(UNKNOWN);
+      // The machine chosen, whatever the window says of its own.
+      expect(on("this Mac", [at("Studio", { kind: "ssh" })])).toBe("Studio");
+      expect(on(undefined, [at("Studio", { kind: "code" })])).toBe("Studio");
+      expect(on("Studio", [at("This Mac, while Clawtrate is open", { kind: "here" })])).toBe(
+        "this Mac",
+      );
+      expect(on("this computer", [at("this computer", { kind: "here" })])).toBe(UNKNOWN);
     });
 
     it("#6564: a choice to be asked first is still chosen when either screen opens again", () => {
       for (const first of [false, true]) {
         const html = draw({ engine: true, first, chosen: "codex:codex", permissions: "ask" });
         expect(choices(html).map(({ checked }) => checked)).toEqual([true, false]);
-        expect(html).not.toContain(FREE);
+        expect(html).not.toContain(first ? "run commands without asking" : FREE);
         expect(create(html)).not.toContain("disabled");
       }
     });
@@ -555,11 +609,23 @@ describe("New bot on the engine", () => {
               },
             );
             const asks = permissions === "ask";
+            if (first && windows && asks) {
+              expect(
+                radios(html).some((row) => row.checked),
+                at,
+              ).toBe(false);
+              expect(html, at).toContain("Choose what this bot runs on.");
+              expect(create(html), at).toContain("disabled");
+              continue;
+            }
             expect(choices(html), at).toEqual([
               { name: "Ask me first", checked: asks && !windows, off: windows },
               { name: "Let it work without asking", checked: !asks, off: false },
             ]);
-            expect(html.includes("without checking with you"), at).toBe(!asks);
+            const free = first
+              ? "This bot can change or delete files and run commands without asking."
+              : "without checking with you";
+            expect(html.includes(free), at).toBe(!asks);
             expect(html.includes(FACT), at).toBe(windows);
             expect(create(html)!.includes("disabled"), at).toBe(asks && windows);
           }
@@ -573,9 +639,32 @@ describe("New bot on the engine", () => {
         });
         expect(html).toContain('data-testid="bot-decides-itself"');
         expect(choices(html)).toEqual([]);
-        expect(html).not.toContain(FREE);
+        expect(html).not.toContain(first ? "run commands without asking" : FREE);
       }
     });
+  });
+
+  it("#6764 #7459: first setup describes the chosen permission once over Create", () => {
+    const setup = { engine: true, first: true, chosen: "codex:codex" };
+    const beside = (html: string) =>
+      /id="b-job".*?<\/textarea>(.*?)role="radiogroup"/s.exec(html)?.[1];
+    const line = "This bot can change or delete files and run commands without asking.";
+    const full = draw(setup);
+    expect(full).toContain('data-testid="model-plain">Codex picks');
+    expect(full.split("<footer")[1]).toContain(line);
+    expect(full.split("change or delete files")).toHaveLength(2);
+    const asks = draw({ ...setup, permissions: "ask" });
+    expect(asks.split("<footer")[1]).toContain(
+      "This bot asks before it changes files or runs commands.",
+    );
+    expect(asks.split("asks before it changes files")).toHaveLength(2);
+    expect(asks.split("<footer")[1]).not.toContain("Ask me first");
+    expect(asks).not.toContain("run commands without asking");
+    const own = draw(setup, [CODEX], {
+      engineAgents: [{ agent: "codex", canAskFirst: false } as EngineAgent],
+    });
+    expect(beside(own)).toContain("Codex decides by itself when it asks.");
+    expect(own).not.toContain("run commands without asking");
   });
 
   describe("with an OpenCode too old", () => {
@@ -621,9 +710,11 @@ describe("New bot on the engine", () => {
           [old("asks")],
           models,
         );
+      expect(first("ask")).not.toContain("This bot asks before");
       expect(first("ask").split(ASKS)).toHaveLength(2);
       expect(create(first("ask"))).toContain("disabled");
       expect(first()).not.toContain(ASKS);
+      expect(first().split("<footer")[1]).not.toContain("Ask me first");
       expect(create(first())).not.toContain("disabled");
     });
 
@@ -666,7 +757,12 @@ describe("New bot on the engine", () => {
         const engineAgents = [{ ...oldRow(needs), ...broke }];
         const on = { engine: true, chosen: "opencode:opencode", permissions: "ask" as const };
         const html = draw(on, [old(needs)], { ...models, engineAgents });
-        for (const each of ["now it doesn", "Try again", "Other ways", "Run this command in"])
+        for (const each of [
+          "now it doesn",
+          "Try again",
+          "Other ways",
+          "After the update, press Check again.",
+        ])
           expect(html).toContain(each);
       }
     });
@@ -735,6 +831,27 @@ describe("New bot on the engine", () => {
     expect(createLine(html)).toBeNull();
   });
 
+  it("#6567: first setup and New bot name the model, and today's where the agent picks", () => {
+    const models = [{ ...model("codex", "Codex picks"), today: "Loam" }];
+    for (const first of [true, false]) {
+      const html = draw({ engine: true, first, chosen: "codex:codex" }, [CODEX], {
+        accounts: { models },
+      });
+      expect(html).toContain(
+        '<p class="b-model-plain" data-testid="model-plain">Codex picks · Loam today</p>',
+      );
+    }
+    const listed = [...models, { ...model("codex", "Loam"), id: "loam" }];
+    const more = { accounts: { models: listed } };
+    const picks = draw({ engine: true, chosen: "codex:codex" }, [CODEX], more);
+    expect(picks).toContain('data-testid="model-today">Loam today</p>');
+    const chosen = draw({ engine: true, chosen: "codex:codex" }, [CODEX], {
+      ...more,
+      model: "loam",
+    });
+    expect(chosen).not.toContain('data-testid="model-today"');
+  });
+
   it("#4656: each row's second line is its plan, seen and heard, and none where its agent reported none", () => {
     const list = [
       { ...CODEX, plan: "plus" },
@@ -762,7 +879,7 @@ describe("New bot on the engine", () => {
     );
     expect(create(signedOut)).toContain("disabled");
     expect(createLine(signedOut)).toBe(
-      "Codex isn't signed in on this Mac, so it can't run this bot.",
+      "Codex\u00a0·\u00a0Work isn't signed in on this Mac, so it can't run this bot.",
     );
     const missing = draw({ engine: true, chosen: "claude:claude" });
     expect(create(missing)).toContain("disabled");

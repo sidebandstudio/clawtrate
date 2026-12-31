@@ -372,6 +372,8 @@ export async function startAccountsEngine(
       /** The sequence of the last shell the owner was sent, as a grant's `reviewed`. */
       shellSequence: () => shellSequence,
       signed,
+      /** The named subscriptions' folders found signed in, where `namedSignedIn` is false. */
+      namedIn,
       opened,
       asked,
       /** Each session opened, as it was given, in order. */

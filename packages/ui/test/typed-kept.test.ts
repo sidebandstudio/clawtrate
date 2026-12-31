@@ -88,6 +88,64 @@ it("#6564: a choice to be asked first comes back after a restart, with words or 
   expect((await start(forms)).takeForm("e1")).not.toHaveProperty("permissions");
 });
 
+it("#7101: a job the person wrote, a subscription they chose and starters they ticked come back with every field empty", async () => {
+  const { chooseJob } = await import("../src/bots/job-ideas.ts");
+  const research = chooseJob({ job: "" }, "Research");
+  const wrote = chooseJob({ ...research, job: "Look up seed prices." }, "");
+  expect(wrote.job).toBe("");
+  for (const has of [
+    wrote,
+    { account: "codex:work", model: "default", effort: null },
+    {
+      account: "codex:codex",
+      preset: true,
+      picked: { provider: "codex", model: "m", effort: null },
+    },
+    { starters: ["sol"] },
+  ]) {
+    storage.clear();
+    const at = await start(forms);
+    const form = { id: "a", name: "", job: "", ...has };
+    expect(at.isBlank(form)).toBe(false);
+    at.saveForm("e1", form);
+    const next = await start(forms);
+    const back = next.takeForm("e1");
+    expect(back).toMatchObject(has);
+    // As it came back, so it stays, and with that taken away nothing is left.
+    next.saveForm("e1", back!);
+    expect(storage.size).toBe(1);
+    next.saveForm("e1", { id: "a", name: "", job: "", starters: [] });
+    expect(storage.size).toBe(0);
+  }
+});
+
+it("#7101: a form nobody touched, or that was only filled in with suggestions, keeps nothing", async () => {
+  const { chooseJob } = await import("../src/bots/job-ideas.ts");
+  const looked = chooseJob(chooseJob(chooseJob({ job: "" }, "Research"), "Daily brief"), "");
+  for (const has of [
+    {},
+    looked,
+    // What the field shows counts, not what stood there before.
+    { jobs: { selected: "Research", saved: { Research: "Look up seed prices." } } },
+    { account: "codex:codex", preset: true, model: "default", effort: null },
+    { start: "codex:codex", named: "Your ChatGPT plan", account: null },
+    { starters: [] },
+  ]) {
+    const at = await start(forms);
+    const form = { id: "a", name: "", job: "", ...has };
+    at.saveForm("e1", form);
+    expect([at.isBlank(form), storage.size]).toEqual([true, 0]);
+  }
+  // Beside words of the person's it is kept as the suggestion it was.
+  (await start(forms)).saveForm("e1", {
+    id: "a",
+    name: "Moss",
+    account: "codex:codex",
+    preset: true,
+  });
+  expect((await start(forms)).takeForm("e1")).toMatchObject({ preset: true });
+});
+
 it("#4124: a new bot's form goes with it to another computer under its own id", async () => {
   const at = await start(forms);
   const typed = { id: "a", name: "Moss", job: "Waters the beds", request: "" };
@@ -104,6 +162,7 @@ it("#6638: a form is whole after every start: its words, picture, permission, su
   const whole = {
     ...{ id: "a", name: "Moss", job: "Waters the beds", request: "Start with bed 3" },
     ...{ permissions: "ask", account: "opencode:opencode", model: "opencode/fern-free" },
+    ...{ start: "codex:work", named: "OpenCode" },
     ...{ firstOpenCodeModel: "opencode/fern-free", firstOpenCodeEffort: "low" },
     ...{ effort: "low", starters: ["sol"], jobs: { selected: "Gardener", saved: { "": "Beds" } } },
     picked: { provider: "opencode", model: "opencode/fern-free", effort: "low", typed: true },
@@ -192,6 +251,27 @@ it("#4124: a message that answers a secret question stays in memory until its fi
   at.writeDraft("engine:e1|beds", "Which bed?");
   expect([...storage.values()]).toEqual(["Which bed?"]);
 });
+
+it.each(["Changed", ""])(
+  "#8008: opening and marking another chat's page leaves the latest note '%s' after restart",
+  async (latest) => {
+    const load = () => import("../src/work/page-edits.ts");
+    const part = { id: 1, kind: "heading", label: "Beds" } as const;
+    const first = await start(load);
+    first.pickPart("v1", part, "engine:e1|beds");
+    first.writeDraft("v1", "Shorter");
+    const second = await start(load);
+    expect(second.draftOf("v1")?.text).toBe("Shorter");
+    if (latest) first.writeDraft("v1", latest);
+    else first.dropDraft("v1");
+    second.startVersion("v2");
+    second.pickPart("v2", part, "engine:e2|beds");
+    second.writeDraft("v2", "Move up");
+    const back = await start(load);
+    expect(back.draftOf("v1")?.text ?? "").toBe(latest);
+    expect(back.draftOf("v2")?.text).toBe("Move up");
+  },
+);
 
 it("#4124: notes on a page, sent or being written, are there after a restart", async () => {
   const load = () => import("../src/work/page-edits.ts");
@@ -387,6 +467,42 @@ it("#4124: removing a computer takes along all that was typed for it, and nothin
   expect(engineToForget("f", [...homes, ended, { id: "g", gatewayId: "e3" }], null)).toBeNull();
 });
 
+it("#7086: a message counts as unsent for its own engine alone, with words, with only a file, a quoted passage, a chip or a linked chat, or on its way, and no other typed words do", async () => {
+  const load = async () => ({
+    ...(await import("../src/kept-drafts.ts")),
+    ...(await import("../src/bots/forget-typed.ts")),
+  });
+  const kept: [string, string][] = [
+    ["clawtrate.draft.engine:e1|beds", "Water"],
+    ["clawtrate.draft-entry.engine:e1|beds", "null\nWater"],
+    [`clawtrate.draft.${JSON.stringify(["engine:e1", "moss", "beds", "m1"])}`, "And the roses"],
+    ["clawtrate.draft-files.engine:e1|beds", '["plan.pdf"]'],
+    ["clawtrate.draft-quotes.engine:e1|beds", '{"quotes":[{}]}'],
+    ["clawtrate.draft-chips.engine:e1|beds", "[{}]"],
+    ["clawtrate.draft-tasks.engine:e1|beds", '["t2"]'],
+    ["clawtrate.draft-sending.engine:e1|beds|s1", "{}"],
+  ];
+  for (const [name, value] of kept) {
+    storage.clear();
+    storage.set(name, value);
+    const at = await start(load);
+    expect([name, at.unsentAt("e1"), at.unsentAt("e10"), at.unsentAt("e")]).toEqual([
+      ...[name, true, false, false],
+    ]);
+    // It is among what goes with the computer.
+    at.forgetComputer("e1");
+    expect([storage.size, at.unsentAt("e1")]).toEqual([0, false]);
+  }
+  const at = await start(load);
+  at.writeDraft("engine:e1|knowledge:moss", '{"text":"Bed 3"}');
+  at.writeDraft("engine:e1|gone:moss", "[]");
+  at.keepWords("engine:e1|beds|q1|question", "At dawn");
+  expect([at.unsentAt("e1"), at.unsentAt(null)]).toEqual([false, false]);
+  // Typed and not in the browser's storage, it is this window's own.
+  at.writeDraft("engine:e1|beds", "Water", true);
+  expect(at.unsentAt("e1")).toBe(true);
+});
+
 it("#4124: a deleted bot takes along what was typed for it and its tasks, at the next start while Undo can bring it back", async () => {
   const load = () => import("../src/bots/forget-typed.ts");
   let at = await start(load);
@@ -449,9 +565,9 @@ it("#4124: a deleted task takes along its own draft, answers and notes only, and
   expect(left("skill-edit")).toEqual([]);
 });
 
-it("#4124: the change typed over a removed skill is never shown over another of its name, and goes with a skill no longer there", async () => {
+it("#4124: a skill made since under the same name is told from the one a change was typed over", async () => {
   await start(async () => {});
-  const { anotherSkill, forgetSkillEdits } = await import("../src/bots/page-drafts.ts");
+  const { anotherSkill } = await import("../src/bots/page-drafts.ts");
   const began = { made: "100", revision: "a" };
   // The same skill, changed since or put back by Undo.
   expect(anotherSkill(began, { made: "100", revision: "b" })).toBe(false);
@@ -459,12 +575,6 @@ it("#4124: the change typed over a removed skill is never shown over another of 
   // An engine from before says no `made`.
   expect(anotherSkill(began, { revision: "b" })).toBe(false);
   expect(anotherSkill({ revision: "a" }, { made: "200", revision: "b" })).toBe(false);
-  const { writeDraft } = await import("../src/kept-drafts.ts");
-  for (const of of ["moss/tides", "moss/tide", "/shared-1"])
-    for (const engine of ["e1", "e2"]) writeDraft(`engine:${engine}|skill-edit:${of}`, "{}");
-  forgetSkillEdits("e1", (of) => of !== "moss/tides");
-  expect(left("moss/tides")).toEqual(["clawtrate.draft.engine:e2|skill-edit:moss/tides"]);
-  expect(storage.size).toBe(5);
 });
 
 it("#4124: the answer to a question its program marks secret stays in memory, and goes as any answer does", async () => {
@@ -505,4 +615,26 @@ it("#4124: a note on a page takes no id that a request still on its way carries"
   expect(run.notes.has(newest!.id)).toBe(true);
   expect(ids).toHaveLength(2);
   expect(ids).not.toContain(newest!.id);
+});
+
+it("#8000: Add to draft leaves another window's newer comment on the same passage", async () => {
+  const quotes = () => import("../src/quotes.ts");
+  const place = { gatewayId: "e1", taskKey: "t1", sessionId: "s1" };
+  const part = { messageId: "m1", at: 4, text: "the seeds", cut: false };
+  const first = await start(quotes);
+  first.keepQuoteComment(place, part, "How many?");
+  const second = await start(quotes);
+  expect(second.quoteComment(place, part)).toBe("How many?");
+  second.keepQuoteComment(place, part, "When should I plant them?");
+  const quote = {
+    title: "Garden",
+    where: null,
+    text: part.text,
+    cut: part.cut,
+    reply: { messageId: part.messageId, at: part.at, comment: "How many?" },
+  };
+  expect(first.addQuote(place, quote)).toBe("added");
+  expect(first.quotesAt(place)[0]?.reply?.comment).toBe("How many?");
+  const back = await start(quotes);
+  expect(back.quoteComment(place, part)).toBe("When should I plant them?");
 });

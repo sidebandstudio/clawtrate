@@ -8,21 +8,31 @@ import {
   gatewayStamp,
   sameStamp,
   sameSchedule,
-  type ConnectionState,
+  type BridgeCommand,
   type Routine,
   type RoutineRunNow,
   type RoutineSchedule,
 } from "@clawtrate/core";
-import { useCallback, useEffect, useRef, useState } from "react";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { Dialog } from "../bots/Dialog.tsx";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
+import { Dialog, DialogsWait } from "../bots/Dialog.tsx";
+import { ChatCovered } from "../settings-close.ts";
 import { Note, Select } from "../bots/parts.tsx";
+import { awayWait } from "../bots/works-on-words.ts";
 import { type MenuEntry } from "../Menu.tsx";
 import { screenStamp, type ShownStamp } from "../stamp.ts";
-import { draftOf } from "./draft.ts";
+import { draftOf, skipGuard } from "./draft.ts";
 import { WEEK_LIMIT_WORDS } from "../usage/week-limit-words.ts";
 import { WeekLimitRefusal } from "../usage/WeekLimitRefusal.tsx";
-import { notSentDelete, notSentNote, runNoteWords, switchNote, type RunNote } from "./refusals.ts";
+import {
+  CHANGED_ELSEWHERE,
+  skipNote,
+  notSentDelete,
+  notSentNote,
+  runNoteWords,
+  switchNote,
+  type RunNote,
+} from "./refusals.ts";
 import { ownerOf, viewerZone, zoneCity } from "./schedule.ts";
 import { DELETE_CHANGED, deleteGuard, deleteLastRunLine } from "./words.ts";
 import { atStart, machineName } from "../format.ts";
@@ -30,17 +40,12 @@ import { haptic } from "../haptics.ts";
 import type { RailNotice } from "../RailActions.tsx";
 import { ofBot, ROUTINE_SAID, UNDO } from "./words.ts";
 
-/**
- * Whether Delete goes at once, said with Undo: only on an engine that said, as it welcomed this
- * connection, that it keeps a deleted routine to put back. Anywhere else Delete asks first.
- */
-export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore">): boolean {
-  return connection.routineRestore === true;
-}
-
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export type { RunNote };
+
+/** A run Run now started, as the engine answered. */
+type RunStarted = Extract<RoutineRunNow, { status: "started" }>;
 
 function assign<T>(all: Record<string, T>, id: string, value: T | null): Record<string, T> {
   const next = { ...all };
@@ -152,7 +157,12 @@ export function useRoutineActions(
           // Put back: the trackpad says so only once the engine has.
           haptic("return");
           announce(ROUTINE_SAID.putBack(routine.name, bot));
-        } else
+        } else if (result.change === null)
+          tell({
+            tone: "info",
+            text: `${ofBot(routine.name, bot)} is already ${result.routine.enabled ? "on" : "paused"}.`,
+          });
+        else
           tell({
             tone: "info",
             text: enabled
@@ -176,9 +186,31 @@ export function useRoutineActions(
     [bridge, bots, announce, tell, listedOn, gatewayId, target, connectedAt],
   );
 
-  /** Whether the run started. */
+  const [skipping, setSkipping] = useState<Record<string, boolean>>({});
+  const setSkip = async (command: Extract<BridgeCommand, { type: "setRoutineSkip" }>) => {
+    const { id, skip } = command;
+    if (skipping[id]) return;
+    setSkipping((all) => assign(all, id, true));
+    putNote(id, null);
+    try {
+      const result = await bridge.invoke(command);
+      putNote(id, skipNote(skip, result));
+      if (result.status === "refused") void bridge.invoke({ type: "refreshRoutines" });
+    } catch (error) {
+      putNote(id, `Not confirmed. ${errorText(error)}`);
+    } finally {
+      setSkipping((all) => assign(all, id, null));
+    }
+  };
+
+  /** The run it started, or null when none did. */
   const runNow = useCallback(
-    async (routine: Routine, pastWeek = false): Promise<boolean> => {
+    async (
+      routine: Routine,
+      pastWeek = false,
+      /** The engine's guard for the routine as its review showed it: it runs only as that. */
+      runGuard?: string,
+    ): Promise<RunStarted | null> => {
       const press = (presses.current.get(routine.id) ?? 0) + 1;
       presses.current.set(routine.id, press);
       clearTimeout(timers.current.get(routine.id));
@@ -191,17 +223,18 @@ export function useRoutineActions(
           listedOn,
           stamp: await screenStamp(bridge, { gatewayId, target, connectedAt }),
           ...(pastWeek && { pastWeekLimit: true as const }),
+          ...(runGuard !== undefined && { runGuard }),
         });
       } catch (error) {
         result = { status: "unknown", error: errorText(error) };
       }
       // A press from the menu can come while an earlier one waits: that one's answer says nothing.
-      if (presses.current.get(routine.id) !== press) return false;
+      if (presses.current.get(routine.id) !== press) return null;
       if (result.status === "started") {
         putRun(routine.id, null);
         queued.current.add(routine.id);
         announce(`Queued ${routine.name} for ${ownerOf(bots, routine.botId).name}`);
-        return true;
+        return result;
       }
       putRun(
         routine.id,
@@ -212,7 +245,8 @@ export function useRoutineActions(
             : {
                 status: "failed",
                 error: result.status === "not-sent" ? notSentNote(result.reason) : result.error,
-                ...(result.status === "refused" && result.weekLimit && { week: result.weekLimit }),
+                ...(result.status === "refused" &&
+                  result.weekLimit && { week: result.weekLimit, ...(runGuard && { runGuard }) }),
               },
       );
       if (result.status === "already-running") {
@@ -222,14 +256,14 @@ export function useRoutineActions(
           setTimeout(() => putRun(routine.id, null), 4000),
         );
       }
-      return false;
+      return null;
     },
     [bridge, bots, announce, listedOn, gatewayId, target, connectedAt],
   );
 
   const clearRun = useCallback((id: string) => putRun(id, null), []);
 
-  return { pending, notes, runs, setEnabled, runNow, clearRun };
+  return { pending, notes, runs, setEnabled, runNow, clearRun, skipping, setSkip };
 }
 
 export type RoutineActions = ReturnType<typeof useRoutineActions>;
@@ -293,7 +327,7 @@ export function routineEntries(
       label: routine.enabled ? "Pause" : "Resume",
       onSelect: () => {
         close();
-        void actions.setEnabled(routine, !routine.enabled);
+        void actions.setEnabled(routine, !routine.enabled, false, routine.change);
       },
     });
   if (want("run") && !routine.cantReword)
@@ -336,14 +370,23 @@ export function RunAtLimit({ routine, actions }: { routine: Routine; actions: Ro
       at={{ refused: note.week, reason: note.error }}
       title="Couldn't start a run."
       once={WEEK_LIMIT_WORDS.runOnce}
-      onSend={() => void actions.runNow(routine, true)}
+      onSend={() => void actions.runNow(routine, true, note.runGuard)}
       onOver={() => actions.clearRun(routine.id)}
     />
   );
 }
 
 /** Under the page's header: how the last Run now went (section 10). */
-export function RunNoteLine({ note, paused }: { note: RunNote | undefined; paused: boolean }) {
+export function RunNoteLine({
+  note,
+  routine,
+  paused = !routine.enabled,
+}: {
+  note: RunNote | undefined;
+  routine: Routine;
+  paused?: boolean;
+}) {
+  const machines = useClawtrateSelector((state) => state.workMachines);
   if (!note || (note.status === "failed" && note.week)) return null;
   return (
     <p
@@ -352,16 +395,24 @@ export function RunNoteLine({ note, paused }: { note: RunNote | undefined; pause
       data-testid="run-note"
       data-tone={note.status === "failed" ? "danger" : undefined}
     >
-      {runNoteWords(note, paused)}
+      {runNoteWords(note, paused, awayWait(machines, routine))}
     </p>
   );
 }
+
+export const noteTone = (note: string | undefined) =>
+  note === CHANGED_ELSEWHERE ? "plain" : "danger";
 
 /** Under the page's header: why a pause or resume failed, as its row says it. */
 export function SwitchNoteLine({ note }: { note: string | undefined }) {
   if (note === undefined) return null;
   return (
-    <p className="r-hint r-run-note" role="alert" data-testid="switch-note" data-tone="danger">
+    <p
+      className="r-hint r-run-note"
+      role="alert"
+      data-testid="switch-note"
+      data-tone={noteTone(note)}
+    >
       {note}
     </p>
   );
@@ -453,14 +504,18 @@ export function DeleteRoutine({
       setStatus("unknown");
     }
   };
-  return (
+  // Only a reply is pending while both buttons are disabled. If a new question comes back
+  // under Settings, keep it there until the person returns.
+  const covered = useContext(ChatCovered);
+  const pending = status === "deleting" || status === "checking";
+  const question = (
     <Dialog
       kind="confirm"
       labelledBy="r-delete-title"
       describedBy="r-delete-text"
       // An uncertain delete can be left: closing claims nothing, and the list says what the gateway has.
       onClose={() => {
-        if (status !== "checking" && status !== "deleting") onCancel();
+        if (!pending) onCancel();
       }}
       role="alertdialog"
       testId="routine-delete"
@@ -548,6 +603,11 @@ export function DeleteRoutine({
         </div>
       </div>
     </Dialog>
+  );
+  return (
+    <DialogsWait.Provider value={covered || pending ? covered : null}>
+      {question}
+    </DialogsWait.Provider>
   );
 }
 
@@ -659,6 +719,8 @@ function ZoneDialog({
   const tz = zone === "auto" ? viewerZone() : zone;
   const willChange = (routine: Routine) => zoned(routine) && routine.schedule.tz !== tz;
   const changes = shown.filter(willChange);
+  const skipping = changes.filter((each) => each.skipAction === "undo");
+  const undoFirst = skipping.some((each) => !skipGuard(connection, each));
   const left = shown.filter((each) => !zoned(each));
   const settle = async (previous: ZoneResult) => {
     const { pending, changed: alreadyChanged, notes: existingNotes } = previous;
@@ -735,7 +797,16 @@ function ZoneDialog({
     // One changed since it was listed is checked again too: each write is held to the one shown.
     if (
       next.length !== changes.length ||
-      next.some((job) => !changes.some((each) => each.id === job.id && each.change === job.change))
+      next.some(
+        (job) =>
+          !changes.some(
+            (each) =>
+              each.id === job.id &&
+              each.skipAt === job.skipAt &&
+              each.skipAction === job.skipAction &&
+              job.change === each.change,
+          ),
+      )
     ) {
       setShown(fresh);
       setReconfirm(true);
@@ -756,6 +827,7 @@ function ZoneDialog({
           original,
           edit: { ...original, schedule },
           expected: { ...original, updatedAt: routine.updatedAt },
+          ...skipGuard(connection, routine),
           stamp,
         });
         if (answer.status === "saved") outcome.changed.push(routine.name);
@@ -836,6 +908,13 @@ function ZoneDialog({
               onChoose={setZone}
             />
           </div>
+          {skipping.length > 0 && (
+            <p className="r-hint">
+              {undoFirst
+                ? "Undo the skips before changing the time zone of these routines."
+                : "Changing the time zone clears any skips on these routines."}
+            </p>
+          )}
           <p className="r-hint">
             {changes.length > 0
               ? `Changes ${changes.map((each) => each.name).join(", ")}.`
@@ -888,7 +967,7 @@ function ZoneDialog({
                 className="button"
                 data-variant="primary"
                 // Only on the gateway the dialog opened on, confirmed: its routines are named in the write.
-                disabled={busy || changes.length === 0 || !here}
+                disabled={busy || changes.length === 0 || undoFirst || !here}
                 onClick={() => void save()}
               >
                 {busy ? "Saving…" : "Save"}

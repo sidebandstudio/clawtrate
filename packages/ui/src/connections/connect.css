@@ -94,6 +94,10 @@
   margin-bottom: 14px;
 }
 
+.cx-changed {
+  color: var(--warn);
+}
+
 .cx-choices + :is(.cx-card-line, [role="status"]) {
   margin-top: 14px;
 }

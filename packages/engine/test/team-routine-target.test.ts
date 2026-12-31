@@ -19,7 +19,7 @@ const other = { botId: "other", role: "Compare" };
 const changed =
   "The team or its chat changed. Check the original team chat before running this routine again.";
 
-function scheduled() {
+function scheduled(twoHelpers = false) {
   const path = recordPath();
   let record = testRecord(path, { newId: randomUUID });
   let at = Date.UTC(2026, 11, 27, 15);
@@ -42,7 +42,7 @@ function scheduled() {
     name: "Review",
     route: "open",
     leadBotId: botId,
-    members: [lead, checker],
+    members: twoHelpers ? [lead, checker, other] : [lead, checker],
   });
   const taskId = ok("botTeam.chat", { teamId });
   const second = ok("botTeam.chat", { teamId });
@@ -89,6 +89,20 @@ function scheduled() {
     second,
     checkInId,
     schedule,
+    removeHelper: () =>
+      ok("bot.settle", { botId: checker.botId, work: "remove", ok: true, entry: "checker-1" }),
+    restoreHelper: () => ok("bot.settle", { botId: checker.botId, work: "restore", ok: true }),
+    tick,
+    advanceTo: (time: number) => {
+      at = time;
+    },
+    deleting: (page = {}) =>
+      record.readers()["checkins.list"]!({
+        botId: checker.botId,
+        forDelete: true,
+        limit: 10,
+        ...page,
+      }),
     saved: (id: string) => record.view((state) => state.checkIn(id)!),
     decideAgain: (slot: number) =>
       record.commit({
@@ -526,4 +540,142 @@ it("#6496: restoring an opening role after scheduling leaves Run now blocked on 
   p.restart(true);
   expect(p.send("checkin.run", { checkInId }).error).toBe(unconfirmed);
   expect(p.db.prepare("SELECT count(*) AS n FROM turns").get()).toEqual({ n: 0 });
+});
+
+it("#6783: a helper's return after restart schedules only the next run in the original team chat and never revives waiting work", () => {
+  const p = scheduled();
+  const due = p.get().nextRunAt;
+  p.ok("checkin.run", { checkInId: p.checkInId });
+  expect(p.last()?.status).toBe("queued");
+  p.removeHelper();
+  expect(p.get()).toMatchObject({ enabled: false, pausedReason: "team", nextRunAt: null });
+  expect(p.last()?.status).toBe("failed");
+  p.restart();
+  p.restoreHelper();
+  expect(p.get()).toMatchObject({ enabled: true, pausedReason: null, nextRunAt: due });
+  expect(p.last()?.status).toBe("failed");
+  expect(p.due()).toEqual([1, 0]);
+  expect(p.get().taskId).toBe(p.taskId);
+  expect(p.last()?.status).toBe("queued");
+});
+
+it.each(["gone", "archived", "on a different team"])(
+  "#6783: Undo after the original chat is %s leaves the report off",
+  (change) => {
+    const p = scheduled();
+    p.removeHelper();
+    if (change === "on a different team") p.update({ members: [lead, other] });
+    else p.ok(change === "gone" ? "task.delete" : "task.archive", { taskId: p.taskId });
+    p.restart();
+    p.restoreHelper();
+    expect(p.get()).toMatchObject({
+      enabled: false,
+      pausedReason: change === "gone" ? "team-lost" : "team",
+      nextRunAt: null,
+    });
+    if (change === "gone") expect(p.run("checkin.run").status).toBe("refused");
+    expect(p.count()).toBe(change === "gone" ? 1 : 2);
+  },
+);
+
+it.each(["paused", "held", "unconfirmed", "missing"])(
+  "#6783: a report already %s stays out of the helper's deletion and Undo",
+  (why) => {
+    const p = scheduled();
+    if (why === "paused") p.ok("checkin.disable", { checkInId: p.checkInId });
+    if (why === "held") {
+      p.ok("task.archive", { taskId: p.taskId });
+      p.due();
+      p.ok("task.restore", { taskId: p.taskId });
+    }
+    if (why === "unconfirmed")
+      p.db.prepare("UPDATE check_ins SET team_target = 'unconfirmed'").run();
+    if (why === "missing") p.ok("task.delete", { taskId: p.taskId });
+    const before = p.get();
+    expect(p.deleting()).toMatchObject({ value: { checkIns: [] } });
+    p.removeHelper();
+    expect(p.get()).toEqual(before);
+    p.restoreHelper();
+    expect(p.get()).toEqual(before);
+  },
+);
+
+it("#6783: Pause pressed while the helper is gone lasts through every Undo, until the person resumes", () => {
+  const p = scheduled();
+  const due = p.get().nextRunAt;
+  const off = { enabled: false, pausedReason: "team", nextRunAt: null };
+  p.removeHelper();
+  // From a window that still shows it on.
+  expect(p.run("checkin.disable")).toMatchObject({ status: "accepted", error: null });
+  expect(p.get()).toMatchObject(off);
+  p.restart();
+  p.restoreHelper();
+  expect(p.get()).toMatchObject(off);
+  p.removeHelper();
+  p.restoreHelper();
+  expect(p.get()).toMatchObject(off);
+  expect(p.last()).toBeUndefined();
+  expect(p.run("checkin.enable").status).toBe("accepted");
+  expect(p.get()).toMatchObject({ enabled: true, pausedReason: null, nextRunAt: due });
+});
+
+it("#6783: Pause leaves an unrelated team hold and its change id alone", () => {
+  const p = scheduled();
+  p.ok("task.archive", { taskId: p.taskId });
+  expect(p.due()).toEqual([0, 0]);
+  const held = p.get();
+  expect(held.pausedReason).toBe("team");
+  expect(p.run("checkin.disable").made).toEqual([]);
+  expect(p.get()).toEqual(held);
+});
+
+it.each(["Pause", "an outdated Undo"])(
+  "#6783: with two helpers gone, %s determines whether the next slot runs after both return",
+  (action) => {
+    const p = scheduled(true);
+    const due = p.get().nextRunAt!;
+    p.removeHelper();
+    p.ok("bot.settle", { botId: other.botId, work: "remove", ok: true, entry: "other-1" });
+    const pause = action === "Pause";
+    const result = p.run("checkin.disable", pause ? {} : { ifChange: "old-resume" });
+    expect(result.status).toBe("accepted");
+    p.restart();
+    p.ok("bot.settle", { botId: other.botId, work: "restore", ok: true });
+    expect(p.get()).toMatchObject({ enabled: false, nextRunAt: null });
+    p.restoreHelper();
+    p.advanceTo(due);
+    expect(p.tick()).toBe(pause ? 0 : 1);
+    expect(p.tick()).toBe(0);
+    if (pause) {
+      expect(p.get()).toMatchObject({ enabled: false, nextRunAt: null });
+      expect(p.read("checkin.runs")).toMatchObject({ value: { runs: [] } });
+      expect(p.last()).toBeUndefined();
+    } else {
+      expect(p.last()?.status).toBe("queued");
+    }
+  },
+);
+
+it("#6783: a one-time team report due during the deletion stays off after Undo", () => {
+  const p = scheduled();
+  const at = p.get().nextRunAt!;
+  p.ok("checkin.update", { checkInId: p.checkInId, schedule: { kind: "once", at } });
+  p.removeHelper();
+  p.advanceTo(at);
+  p.restoreHelper();
+  expect(p.get()).toMatchObject({ enabled: false, nextRunAt: null, pausedReason: null });
+  expect(p.read("checkin.runs")).toMatchObject({ value: { runs: [] } });
+});
+
+it("#6783: a page of blocked chats still leads to the next report that will pause", () => {
+  const p = scheduled();
+  p.ok("task.archive", { taskId: p.taskId });
+  p.ok("checkin.schedule", { ...p.schedule, taskId: p.second });
+  const page = p.deleting({ limit: 1 });
+  expect(page).toMatchObject({ value: { checkIns: [], next: { id: p.checkInId } } });
+  if (!("value" in page)) throw new Error(page.refused);
+  const { next } = page.value as { next: unknown };
+  expect(p.deleting({ limit: 1, after: next })).toMatchObject({
+    value: { checkIns: [{ taskId: p.second }], next: null },
+  });
 });

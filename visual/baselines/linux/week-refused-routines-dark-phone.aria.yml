@@ -18,14 +18,13 @@
           - text: Morning digest Otto · Weekdays · Skipped at its weekly limit
         - switch "Morning digest, Otto, runs on schedule" [checked]
         - button "More for Morning digest, Otto"
-  - region "Paused":
-    - heading "Paused" [level=2]
+  - region "No next run":
+    - heading "No next run" [level=2]
     - list:
       - listitem:
-        - button "Plan the week, Otto, paused, Once, Nov 16, 2026, didn't run at its bot's weekly limit":
+        - button "Plan the week, Otto, Once, Nov 16, 2026 at 4:40 PM, no next run, didn't run at its bot's weekly limit":
           - time: 4:40 PM
           - text: Plan the week Otto · Once, Nov 16, 2026
-        - switch "Plan the week, Otto, runs on schedule"
         - button "More for Plan the week, Otto"
         - status:
           - text: "Didn't run: its bot had reached its weekly limit."

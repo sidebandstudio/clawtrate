@@ -10,6 +10,7 @@ import type { BotTeam } from "@clawtrate/core";
 import { bot, engine, peer, stamp, until } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
 import { Composer } from "../src/Composer.tsx";
+import { teamSendName } from "../src/team-chat/at-team.ts";
 import { teamReceives } from "../src/team-chat/TeamStart.tsx";
 import { TeamHeading } from "../src/TeamChat.tsx";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
@@ -87,13 +88,19 @@ async function shop(route: Route) {
     ...{ type: "sendMessage", key, text: EARLIER, mode: "auto", attachmentIds: [] },
   });
   await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
-  /** The team with these bots from now on; the chat keeps the ones it began with. */
-  const now = (botIds: string[]) => {
+  /** The team with these bots from now on, the first its lead; the chat keeps the ones it began with. */
+  const now = async (botIds: string[]) => {
     const { revision } = me.client.state.botTeams!.find((each) => each.id === teamId)!;
-    return me.apply({
+    await me.apply({
       ...{ type: "updateBotTeam", teamId, revision, stamp: stamp(me.client) },
-      team: { ...team, members: botIds.map((botId) => ({ botId, role: "" })) },
+      team: {
+        ...{ ...team, leadBotId: botIds[0]! },
+        members: botIds.map((botId) => ({ botId, role: "" })),
+      },
     });
+    await until(me.client, (state) =>
+      state.botTeams!.some((each) => each.id === teamId && each.revision > revision),
+    );
   };
   return { me, key, teamId, lark, moss, reed, given, now };
 }
@@ -337,5 +344,208 @@ describe("who may see a Team chat whose helper was replaced (#6676)", () => {
     expect(world.given[world.moss]![0]).toContain("QX-7731");
     expect(world.given[world.reed]).toBeUndefined();
     await box.leave();
+  });
+});
+
+const names = (name: string) => [
+  ...[`Message ${name}`, `Message ${name}`, `Send to ${name}`, `Send to ${name}`],
+];
+
+describe("the message box and Send name who gets the message (#6679)", () => {
+  it("#6679: both name the bot chosen with @, then the lead again once it is cleared, either way the team shares", async () => {
+    for (const route of ROUTES) {
+      const box = boxOf(await shop(route));
+      await box.open();
+      expect(box.names()).toEqual(names("Lark"));
+      await box.choose("Moss");
+      expect(box.names()).toEqual(names("Moss"));
+      await box.type(WORDS);
+      expect(box.names()).toEqual(names("Moss"));
+      await box.clear();
+      expect(box.names()).toEqual(names("Lark"));
+      // Through the lead, the lead reads whom it was for; its Team chat shows that itself.
+      expect(box.text()).toBe(route === "open" ? WORDS : `@Moss ${WORDS}`);
+      await box.type("");
+      await box.choose("Moss");
+      await box.press("Backspace");
+      expect(box.names()).toEqual(names("Lark"));
+      await box.leave();
+    }
+  });
+
+  it("#6679: a draft that comes back names its bot, also under a new name and while Send waits for the chat", async () => {
+    for (const route of ROUTES) {
+      const world = await shop(route);
+      const box = boxOf(world);
+      await box.open();
+      await box.choose("Moss");
+      await box.type(WORDS);
+      await box.leave();
+      await world.me.apply({
+        ...{ type: "renameBot", botId: world.moss, name: "Fern", seen: "Moss" },
+        stamp: stamp(world.me.client),
+      });
+      await until(world.me.client, (state) => state.bots.some((each) => each.name === "Fern"));
+      await box.open();
+      expect(box.text()).toBe(WORDS);
+      expect(box.names()).toEqual(names("Fern"));
+      expect(box.line()).toContain("Fern");
+      expect(box.line()).not.toContain("Moss");
+      await box.as({ connected: false, holding: "Reading the chat." });
+      expect(box.names().slice(0, 3)).toEqual(names("Fern").slice(0, 3));
+      await box.as({ connected: true, holding: null });
+      await box.press("Enter");
+      await waitUntil(() => world.given[world.moss] !== undefined, "the chosen bot's run");
+      await box.leave();
+    }
+  });
+
+  it("#6679: one press of Enter reaches the named bot once and nobody else, and the names are the lead's again", async () => {
+    for (const route of ROUTES) {
+      const world = await shop(route);
+      const box = boxOf(world);
+      await box.open();
+      await box.choose("Moss");
+      await box.type(WORDS);
+      expect(box.names()).toEqual(names("Moss"));
+      await box.press("Enter");
+      await waitUntil(() => world.given[world.moss] !== undefined, "Moss's run");
+      await until(
+        world.me.client,
+        (state) => state.transcripts[world.key]?.items.at(-1)?.handedTo?.botId === world.moss,
+      );
+      const { given, lark, moss, reed } = world;
+      expect([given[lark]!.length, given[moss]!.length, given[reed]]).toEqual([1, 1, undefined]);
+      expect(given[moss]![0]).toContain(WORDS);
+      // Only a Team chat passes on what was said there before.
+      expect(given[moss]![0]!.includes("QX-7731")).toBe(route === "open");
+      expect([box.text(), ...box.names()]).toEqual(["", ...names("Lark")]);
+      // The next message is the lead's.
+      await box.type("Thanks.");
+      await box.press("Enter");
+      await waitUntil(() => given[lark]!.length === 2, "Lark's run");
+      expect([given[lark]![1]!.includes("Thanks."), given[moss]!.length]).toEqual([true, 1]);
+      await box.leave();
+    }
+  });
+
+  it("#6679: a chat of no team keeps its own names while a bot is chosen", async () => {
+    const box = boxOf(await shop("lead"), { inTeam: false });
+    await box.open();
+    await box.choose("Moss");
+    await box.type(WORDS);
+    expect(box.names()).toEqual(["Message Lark", "Message Lark", "Send", "Send"]);
+    await box.leave();
+  });
+
+  it("#6679: while the lead works, Send still names who it tells, and how", () => {
+    expect(teamSendName("Lark", "steer", false)).toBe("Tell Lark now");
+    expect(teamSendName("Lark", "queue", false)).toBe("Send to Lark when it's done");
+    expect(teamSendName("Lark", "hold", true)).toBe("Send answer to Lark");
+    expect(teamSendName("Lark", "hold", false)).toBe("Wait, then send to Lark");
+  });
+});
+
+describe("the earlier chat and the team's own, side by side after a change (#6675 to #6679)", () => {
+  /** The team's chat of now, opened as its bot's, and what each bot was given since. */
+  async function current(world: Shop) {
+    const { me, teamId, given } = world;
+    const { key } = await me.apply({ type: "openBotTeamChat", teamId, stamp: stamp(me.client) });
+    expect(key).not.toBe(world.key);
+    await me.apply({ type: "openSession", key });
+    await until(me.client, (state) => state.transcripts[key]?.status === "ready");
+    const before = Object.fromEntries(
+      Object.entries(given).map(([id, turns]) => [id, turns.length]),
+    );
+    const since = () =>
+      [world.lark, world.moss, world.reed].map((id) => (given[id] ?? []).slice(before[id] ?? 0));
+    return { chat: { ...world, key }, since };
+  }
+  const got = (since: string[][], words: string) =>
+    since.map((turns) => turns.filter((each) => each.includes(words)).length);
+  const THERE = "Which box is short?";
+
+  it("#6676 #6679: each chat keeps its own draft and chosen bot, and sends it to that bot alone", async () => {
+    for (const route of ROUTES) {
+      const world = await shop(route);
+      await world.now([world.lark, world.reed]);
+      const { chat, since } = await current(world);
+      const earlier = boxOf(world);
+      await earlier.open();
+      await earlier.choose("Moss");
+      await earlier.type(WORDS);
+      await earlier.leave();
+      // Nothing of it is in the team's own chat, where the new helper is a teammate.
+      const now = boxOf(chat);
+      await now.open();
+      expect([now.text(), now.line(), now.receives()]).toEqual(["", null, null]);
+      expect(now.names()).toEqual(names("Lark"));
+      await now.choose("Reed");
+      expect(now.names()).toEqual(names("Reed"));
+      expect(now.line()).not.toContain("in this team");
+      expect(now.line()).toContain(
+        route === "open"
+          ? "Only Reed answers. Any bot on the team may see messages here."
+          : "Only this message goes to Reed.",
+      );
+      await now.type(THERE);
+      await now.leave();
+
+      await earlier.open();
+      expect(earlier.text()).toBe(WORDS);
+      expect(earlier.names()).toEqual(names("Moss"));
+      expect(earlier.line()).toContain("Moss isn't in this team. ");
+      await earlier.press("Enter");
+      await waitUntil(() => got(since(), WORDS)[1] === 1, "Moss's run");
+      expect(earlier.names()).toEqual(names("Lark"));
+      await earlier.leave();
+      expect(since().map((turns) => turns.length)).toEqual([0, 1, 0]);
+
+      await now.open();
+      expect(now.text()).toBe(THERE);
+      expect(now.names()).toEqual(names("Reed"));
+      await now.press("Enter");
+      await waitUntil(() => got(since(), THERE)[2] === 1, "Reed's run");
+      await now.leave();
+      expect(since().map((turns) => turns.length)).toEqual([0, 1, 1]);
+      // What was said in the earlier chat stays with its bots.
+      expect(got(since(), "QX-7731")).toEqual([0, route === "open" ? 1 : 0, 0]);
+    }
+  });
+
+  it("#6676 #6678 #6679: after the lead left, the earlier chat still names and reaches it, and the team's own the new lead", async () => {
+    for (const route of ROUTES) {
+      const world = await shop(route);
+      await world.now([world.moss, world.reed]);
+      const { chat, since } = await current(world);
+      const earlier = boxOf(world);
+      await earlier.open();
+      expect(earlier.receives()).toBe(
+        route === "open"
+          ? "Messages here go to Lark, or the bot you name with @. Moss may still see them."
+          : "Messages here go to Lark, who may still ask Moss.",
+      );
+      expect(earlier.names()).toEqual(names("Lark"));
+      if (route === "open")
+        expect(await earlier.listed("", "Lark")).toEqual([
+          `@Lark${NOT_HERE}. Still leads here, and answers when nobody is namedBot`,
+          "@MossOnly Moss answersBot",
+        ]);
+      await earlier.type(WORDS);
+      await earlier.press("Enter");
+      await waitUntil(() => got(since(), WORDS)[0] === 1, "Lark's run");
+      await earlier.leave();
+
+      const now = boxOf(chat);
+      await now.open();
+      expect(now.receives()).toBeNull();
+      expect(now.names()).toEqual(names("Moss"));
+      await now.type(THERE);
+      await now.press("Enter");
+      await waitUntil(() => got(since(), THERE)[1] === 1, "Moss's run");
+      await now.leave();
+      expect(since().map((turns) => turns.length)).toEqual([1, 1, 0]);
+      expect(got(since(), "QX-7731")[1]).toBe(0);
+    }
   });
 });

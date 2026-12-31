@@ -68,7 +68,7 @@
         - text: I will remove it in a week unless you say otherwise. The size check (
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
-    - paragraph: Otto can answer by itself and read most files on the computer it runs on. It asks before it changes files or runs a command.
+    - paragraph: With Ask before changes on, Otto can answer by itself and read most files on the computer it runs on, and asks before it changes files or runs a command.
     - status
   - button "Attach files"
   - textbox "Message Otto"

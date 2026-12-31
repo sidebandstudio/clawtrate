@@ -180,6 +180,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
   [
     "#3369: on the engine: Home", // 11
     "#3369: on the engine: open Duo", // open on iPhone Duo: not timed
+    "#6634:", // only unfolded
     "on the engine: F-046:", // 10
     "on the engine: issue 3216:", // 9
     "on the engine: #3602:", // 7
@@ -212,6 +213,7 @@ export const DUO_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-622:", // 8
     "on the engine: #3602:", // 5
     "#3369: on the engine: open Duo", // only unfolded
+    "#6634:", // only unfolded
     "on the engine: F-666:", // only unfolded
     "#3383:", // only unfolded
     "on the engine: F-667:", // only unfolded

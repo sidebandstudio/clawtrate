@@ -1,24 +1,33 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { Cron } from "croner";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { CHECKIN_READERS } from "../src/checkins/reads.ts";
+import { stateView } from "../src/state.ts";
 import {
+  botEffectHandlers,
   BOT_MIN_EVERY_MS,
   createCheckInScheduler,
   createTurnRunner,
   ENGINE_PROTOCOL,
   EVENT_RETENTION_MS,
   Live,
+  MAX_LANES,
   type CheckIn,
   type CheckInRun,
   type EngineRecord,
   type HistoryRun,
   type ListedCheckIn,
+  type ListedRun,
   type ShownCheckIn,
   type Message,
 } from "../src/index.ts";
+import { lastRun, nextRun } from "../src/checkins/schedule.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { moveTo, removeUnfinished } from "./moved.ts";
 import { BEFORE_BRIEFS, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
-import { connect, serve, SECRET } from "./socket.ts";
+import { connect, manualClock, owner, serve, SECRET } from "./socket.ts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -39,19 +48,21 @@ function handClock(start = T0) {
   };
 }
 
-function engine(path = recordPath()) {
+function engine(path = recordPath(), botsRoot?: string) {
   const record = testRecord(path, { newId: randomUUID });
   const clock = handClock();
   const reply = [{ type: "say", pieces: ["Done."] }] as const;
+  const agent = new ScriptedAgent({ turns: Array(500).fill(reply) });
   const runner = createTurnRunner({
     record,
-    agents: new Map([["scripted", new ScriptedAgent({ turns: Array(500).fill(reply) })]]),
+    agents: new Map([["scripted", agent]]),
     resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "" }),
     live: new Live(),
     clock: { now: clock.now, after: () => () => {} },
   });
   onTestFinished(() => runner.close());
-  const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+  const handlers = { ...runner.handlers, ...(botsRoot && botEffectHandlers(record, botsRoot)) };
+  const worker = record.startWorker({ handlers, now: clock.now });
   const scheduler = createCheckInScheduler({ record, clock });
   let commands = 0;
   const command = (kind: string, payload: Record<string, unknown>) =>
@@ -64,7 +75,7 @@ function engine(path = recordPath()) {
       payload: { botId: "bot-1", work, ok: true, entry: "bot-1" },
       at: clock.now(),
     });
-  return { record, clock, worker, scheduler, command, bot };
+  return { record, clock, worker, scheduler, command, bot, agent };
 }
 
 type Engine = ReturnType<typeof engine>;
@@ -135,6 +146,251 @@ const sent = (record: EngineRecord, checkInId: string) =>
   messagesOf(record, checkInId).filter((message) => message.role === "person");
 
 describe("check-ins", () => {
+  it("#7206: listing routines checks for missing files in one indexed query without reading each file list", () => {
+    const path = recordPath();
+    const e = engine(path);
+    const every = { kind: "every", ms: HOUR, anchor: T0 };
+    const plain = create(e, every);
+    const kept = create(e, every);
+    const lost = create(e, every);
+    const db = new DatabaseSync(path);
+    const prepare = vi.spyOn(db, "prepare");
+    try {
+      const add = db.prepare(
+        `INSERT INTO check_in_files (id, check_in_id, ordinal, name, type, size, hash, lost_at)
+         VALUES (?, ?, ?, 'note.txt', 'text/plain', 1, 'hash', ?)`,
+      );
+      add.run("a", kept, 0, null);
+      add.run("b", lost, 0, null);
+      add.run("c", lost, 1, T0);
+      const state = stateView(db);
+      prepare.mockClear();
+      const result = CHECKIN_READERS["checkins.list"]!(db, {}, state);
+      if ("refused" in result) throw new Error(result.refused);
+      const { checkIns } = result.value as { checkIns: ListedCheckIn[] };
+      expect(checkIns.map((row) => row.id).sort()).toEqual([plain, kept, lost].sort());
+      expect(checkIns.filter((row) => row.lostFile).map((row) => row.id)).toEqual([lost]);
+      for (const row of checkIns) expect(row).not.toHaveProperty("files");
+      const queries = prepare.mock.calls.filter(([sql]) => sql.includes("check_in_files"));
+      expect(queries).toHaveLength(1);
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${queries[0]![0]}`).all();
+      expect(plan.map((step) => step.detail).join("\n")).toContain(
+        "SEARCH check_in_files USING INDEX check_in_files_by_check_in",
+      );
+    } finally {
+      prepare.mockRestore();
+      db.close();
+    }
+  });
+
+  it("#8337: waking during a file check sends one late interval run without a second catch-up", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    const scan = Promise.withResolvers<string[]>();
+    const scheduler = createCheckInScheduler({ ...e, lostFiles: () => scan.promise });
+    e.clock.set(T0 + HOUR);
+    scheduler.tick();
+    const awake = T0 + 3 * HOUR + MINUTE;
+    e.clock.set(awake);
+    scan.resolve([]);
+    await scan.promise;
+    await e.worker.drain();
+    scheduler.tick();
+    await scan.promise;
+    expect(sent(e.record, id)).toHaveLength(1);
+    expect(runs(e.record, id)).toMatchObject([{ slot: T0 + HOUR, firedAt: awake }]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 4 * HOUR);
+  });
+
+  it("#8337: a missed hour does not hide one that came due during the file check", async () => {
+    const e = engine();
+    const id = create(e, { kind: "cron", expression: "0 * * * *", timeZone: "UTC" });
+    const scan = Promise.withResolvers<string[]>();
+    const scheduler = createCheckInScheduler({ ...e, lostFiles: () => scan.promise });
+    e.clock.set(T0 + HOUR + GRACE + 1);
+    scheduler.tick();
+    e.clock.set(T0 + 2 * HOUR);
+    scan.resolve([]);
+    await scan.promise;
+    expect(runs(e.record, id)).toMatchObject([{ slot: T0 + 2 * HOUR, status: "sent" }]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 3 * HOUR);
+  });
+
+  it("#8337: a file check begun within the ten minutes keeps the scheduled run even if it finishes later", async () => {
+    const e = engine();
+    const id = create(e, { kind: "cron", expression: "0 10 * * *", timeZone: "UTC" });
+    const scan = Promise.withResolvers<string[]>();
+    const scheduler = createCheckInScheduler({ ...e, lostFiles: () => scan.promise });
+    const due = T0 + HOUR;
+    e.clock.set(due + GRACE);
+    scheduler.tick();
+    e.clock.set(due + GRACE + 1);
+    scan.resolve([]);
+    await scan.promise;
+    expect(runs(e.record, id)).toMatchObject([
+      { slot: due, firedAt: due + GRACE + 1, status: "sent" },
+    ]);
+  });
+
+  it.each(["immediate", "shared"] as const)(
+    "#8323: answers a read between due routines and respects edits, pauses and removals with a %s folder check",
+    async (folder) => {
+      const e = engine();
+      await e.worker.stop();
+      const ids = Array.from({ length: 20 }, () =>
+        create(e, { kind: "once", at: T0 + HOUR }),
+      ).sort();
+      const [edit, pause, remove, move] = ids.slice(-5);
+      const ran: string[] = [];
+      const peer = await owner((await serve(e.record)).port);
+      e.record.subscribe((event) => {
+        if (event.kind !== "checkin.ran") return;
+        ran.push(String(event.payload.checkInId));
+        if (ran.length === 1)
+          peer.send({ t: "read", id: "read", kind: "checkin.get", payload: { checkInId: edit } });
+      });
+      const clock = manualClock();
+      clock.jump(T0);
+      const recheckBot = vi.fn(() => (folder === "shared" ? Promise.resolve() : undefined));
+      const scheduler = createCheckInScheduler({ record: e.record, clock, recheckBot });
+      onTestFinished(() => scheduler.stop());
+      scheduler.start();
+      clock.advance(HOUR);
+      expect(await peer.next()).toMatchObject({ t: "answer", id: "read", ok: true });
+      expect(ran.length).toBeGreaterThan(0);
+      expect(ran.length).toBeLessThan(ids.length - 5);
+      e.clock.set(clock.now());
+      e.command("checkin.update", { checkInId: edit, text: "New plan." });
+      e.command("checkin.disable", { checkInId: pause });
+      e.command("checkin.remove", { checkInId: remove });
+      e.command("checkin.update", {
+        checkInId: move,
+        schedule: { kind: "once", at: T0 + 2 * HOUR },
+      });
+      clock.advance(MINUTE);
+      await vi.waitFor(() =>
+        expect(ran).toEqual(ids.filter((id) => ![pause, remove, move].includes(id))),
+      );
+      expect(sent(e.record, edit!)[0]?.text).toBe("New plan.");
+      expect(checkIn(e.record, move!)?.nextRunAt).toBe(T0 + 2 * HOUR);
+      expect(scheduler.lastError).toBeUndefined();
+      if (folder === "shared") expect(recheckBot).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("#8323: a clock rollback between sends leaves the later cron slot due", async () => {
+    const e = engine();
+    await e.worker.stop();
+    const hourly = { kind: "cron", expression: "0 * * * *", timeZone: "UTC" };
+    const ids = [create(e, hourly), create(e, hourly)].sort();
+    e.scheduler.start();
+    onTestFinished(() => e.scheduler.stop());
+    e.clock.set(T0 + 2 * HOUR);
+    e.scheduler.tick();
+    e.clock.set(T0 + HOUR);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(runs(e.record, ids[0]!)).toMatchObject([{ slot: T0 + 2 * HOUR }]);
+    expect(runs(e.record, ids[1]!)).toMatchObject([{ slot: T0 + HOUR, firedAt: T0 + HOUR }]);
+    expect(checkIn(e.record, ids[1]!)?.nextRunAt).toBe(T0 + 2 * HOUR);
+  });
+
+  it("#8323: a file replaced after its scan is checked again before the routine runs", async () => {
+    const e = engine();
+    await e.worker.stop();
+    const taskId = e.command("task.create", { botId: "bot-1" }).receipt.made[0]!;
+    const put = (name: string) =>
+      e.command("file.put", {
+        taskId,
+        name,
+        type: "text/plain",
+        size: 1,
+        hash: name[0]!.repeat(64),
+        forRoutine: true,
+      }).receipt.made[0]!;
+    const id = create(e, { kind: "once", at: T0 + HOUR }, { files: [put("a.txt")] });
+    const lostFiles = async () => {
+      const file = e.record.view((s) => s.keptFiles(id)[0]!);
+      return file.name === "b.txt" ? [file.id] : [];
+    };
+    const scheduler = createCheckInScheduler({ ...e, lostFiles });
+    scheduler.start();
+    onTestFinished(() => scheduler.stop());
+    e.clock.set(T0 + HOUR);
+    scheduler.tick();
+    await Promise.resolve();
+    const edit = e.command("checkin.update", { checkInId: id, files: [put("b.txt")] });
+    expect(edit.receipt.error).toBeNull();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(runs(e.record, id)).toEqual([]);
+    scheduler.tick();
+    await vi.waitFor(() =>
+      expect(runs(e.record, id)).toMatchObject([
+        { status: "failed", reason: "b.txt is missing. Choose it again." },
+      ]),
+    );
+  });
+
+  it("#8323: a second sleep between sends leaves both missed runs attributed to the first sleep", async () => {
+    const e = engine();
+    const daily = { kind: "cron", expression: "0 10 * * *", timeZone: "UTC" };
+    const ids = [create(e, daily), create(e, daily)];
+    const clock = manualClock();
+    clock.jump(T0);
+    const scheduler = createCheckInScheduler({ record: e.record, clock });
+    scheduler.start();
+    onTestFinished(() => scheduler.stop());
+    clock.advance(HOUR + 20 * MINUTE);
+    clock.advance(HOUR);
+    await new Promise((resolve) => setImmediate(resolve));
+    for (const id of ids)
+      expect(runs(e.record, id)).toMatchObject([
+        { status: "skipped-missed", reason: "The computer was asleep when it was due." },
+      ]);
+  });
+
+  it("#8323: closing mid-tick leaves only the remaining slots due on restart", async () => {
+    const path = recordPath();
+    const e = engine(path);
+    await e.worker.stop();
+    const ids = Array.from({ length: 8 }, () => create(e, { kind: "once", at: T0 + HOUR })).sort();
+    e.clock.set(T0 + HOUR);
+    e.scheduler.start();
+    e.scheduler.tick();
+    await new Promise((resolve) => setImmediate(resolve));
+    e.scheduler.stop();
+    const fired = ids.filter((id) => runs(e.record, id).length);
+    expect(fired.length).toBeGreaterThan(0);
+    expect(fired.length).toBeLessThan(ids.length);
+    expect(fired).toEqual(ids.slice(0, fired.length));
+    e.record.close();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(e.scheduler.lastError).toBeUndefined();
+    const again = engine(path);
+    again.clock.set(T0 + HOUR);
+    expect(again.scheduler.tick()).toBe(ids.length - fired.length);
+    expect(again.scheduler.tick()).toBe(0);
+    for (const id of ids) expect(runs(again.record, id)).toHaveLength(1);
+    await again.worker.drain();
+  });
+
+  it("#7940: repeated ticks share a pending file check and Stop prevents it from firing", async () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });
+    const scan = Promise.withResolvers<string[]>();
+    const lostFiles = vi.fn((_id: string, _stop: AbortSignal) => scan.promise);
+    const scheduler = createCheckInScheduler({ ...e, lostFiles });
+    e.clock.set(T0 + HOUR);
+    scheduler.tick();
+    scheduler.tick();
+    expect(lostFiles).toHaveBeenCalledTimes(1);
+    scheduler.stop();
+    expect(lostFiles.mock.calls[0]![1].aborted).toBe(true);
+    scan.resolve([]);
+    await scan.promise;
+    expect(runs(e.record, id)).toEqual([]);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + HOUR);
+  });
+
   it("an every whose anchor is past fires at the next multiple and moves on by its interval", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 - 3.5 * HOUR });
@@ -754,6 +1010,122 @@ describe("check-ins", () => {
     ]);
   });
 
+  it("#6700: a run that hasn't begun says what it waits for, in its routine's runs and in History", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    e.command("checkin.run", { checkInId: id });
+    const first = runs(e.record, id)[0]!;
+    const begin = (turnId: unknown) => e.command("turn.begin", { turnId, canSteer: false });
+    begin(first.turnId);
+    e.command("turn.end", { turnId: first.turnId, status: "finished" });
+    /** What the person asks for in a chat, begun. */
+    const work = (kind: string, payload: Record<string, unknown>) => {
+      const { events } = e.command(kind, { text: "Count the shelves.", ...payload });
+      const sent = events.find((event) => event.kind === "message.sent");
+      const turnId = sent!.payload.startsTurn;
+      begin(turnId);
+      return turnId;
+    };
+    const waitsOn = () => {
+      const turn = { ...(runs(e.record, id)[0] as HistoryRun).turn };
+      const all = page<{ runs: HistoryRun[] }>(e.record, "checkins.runs", {}).runs;
+      expect(all.find((run) => run.checkInId === id)?.turn).toEqual(turn);
+      // An app from before reads its state alone.
+      expect(turn.state).toBe("running");
+      return turn.waitsOn;
+    };
+    const shelves = work("message.send", { taskId: first.taskId });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    expect(waitsOn()).toBe("work");
+    const ask = (kind: string) =>
+      e.command("turn.request", {
+        ...{ turnId: shelves, requestId: kind, kind, prompt: "Go on?" },
+        ...{ options: [], status: "open" },
+      });
+    ask("question");
+    expect(waitsOn()).toBe("answer");
+    ask("approval");
+    expect(waitsOn()).toBe("approval");
+    e.command("turn.end", { turnId: shelves, status: "stopped" });
+    expect(waitsOn()).toBe("start");
+    // As many chats as work at once already do.
+    for (let n = 0; n < MAX_LANES; n++) work("task.create", { botId: "bot-1" });
+    expect(waitsOn()).toBe("place");
+    begin(runs(e.record, id)[0]!.turnId);
+    expect(waitsOn()).toBeUndefined();
+  });
+
+  it("#6700: a routine's runs say how many starts and ends are still to come, one less at each", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    const other = create(e, { kind: "every", ms: HOUR, anchor: T0 + 9 * HOUR });
+    const toCome = () =>
+      page<{ toCome?: number }>(e.record, "checkin.runs", {
+        checkInId: id,
+        sentOnly: true,
+        limit: 1,
+      }).toCome;
+    expect(toCome()).toBeUndefined();
+    e.command("checkin.run", { checkInId: id });
+    e.command("checkin.run", { checkInId: other });
+    expect(toCome()).toBe(2);
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    const [planned, byHand] = runs(e.record, id);
+    expect(toCome()).toBe(4);
+    const left: (number | undefined)[] = [];
+    for (const { turnId } of [byHand!, planned!]) {
+      e.command("turn.begin", { turnId, canSteer: false });
+      left.push(toCome());
+      e.command("turn.end", { turnId, status: "finished" });
+      left.push(toCome());
+    }
+    expect(left).toEqual([3, 2, 1, undefined]);
+  });
+
+  it("#6700: a message held until the person says where it goes isn't earlier work, and one that isn't held is", () => {
+    const e = engine();
+    const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR }, { target: "one-task" });
+    e.command("checkin.run", { checkInId: id });
+    const { taskId, turnId: first } = runs(e.record, id)[0]!;
+    const begin = (turnId: unknown) => e.command("turn.begin", { turnId, canSteer: false });
+    begin(first);
+    e.command("turn.end", { turnId: first, status: "finished" });
+    const sent = (kind: string, payload: Record<string, unknown>) =>
+      e
+        .command(kind, { text: "Count the shelves.", ...payload })
+        .events.find((event) => event.kind === "message.sent")!.payload.startsTurn;
+    const waitsOn = () => (runs(e.record, id)[0] as HistoryRun).turn?.waitsOn;
+
+    const held = sent("message.send", { taskId });
+    e.clock.set(T0 + HOUR);
+    e.scheduler.tick();
+    const run = runs(e.record, id)[0]!.turnId;
+    // Still to go, before the run.
+    expect(waitsOn()).toBe("work");
+    e.command("bot.update", { botId: "bot-1", agent: "claude", subscription: "claude" });
+    e.command("turn.hold", { turnId: held });
+    expect(e.record.view((state) => state.turn(String(held)))?.meantFor).toBeDefined();
+    expect(waitsOn()).toBe("start");
+    // As many chats as work at once already do.
+    const others = Array.from({ length: MAX_LANES }, () => sent("task.create", { botId: "bot-1" }));
+    others.forEach(begin);
+    expect(waitsOn()).toBe("place");
+    e.command("turn.end", { turnId: others[0], status: "finished" });
+    expect(waitsOn()).toBe("start");
+    // Answered, it goes ahead of the run again.
+    const { messageId } = e.record.view((state) => state.turn(String(held)))!;
+    e.command("queued.send-with", { messageId, subscriptionId: "claude" });
+    expect(waitsOn()).toBe("work");
+    begin(held);
+    expect(waitsOn()).toBe("work");
+    e.command("turn.end", { turnId: held, status: "finished" });
+    expect(waitsOn()).toBe("start");
+    begin(run);
+    expect(waitsOn()).toBeUndefined();
+  });
+
   it("new-task makes a task each run", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
@@ -907,6 +1279,39 @@ describe("check-ins", () => {
     expect(ran.receipt.status).toBe("accepted");
     expect(sent(e.record, id)).toHaveLength(1);
     expect(checkIn(e.record, id)).toMatchObject({ nextRunAt: T0 + HOUR, enabled: true });
+  });
+
+  it("#7249: purging an unfinished bot releases only its own expired routine deletion", () => {
+    const path = recordPath();
+    const e = engine(path);
+    const botId = "bot-1";
+    const landing = "machine:office:wren:1";
+    const source = `${landing}:routine:morning`;
+    const older = `${landing}:routine:evening`;
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE bots SET source = ? WHERE id = ?").run(landing, botId);
+      db.prepare("INSERT INTO removed_check_in_sources (source_id) VALUES (?)").run(older);
+    } finally {
+      db.close();
+    }
+    const schedule = { kind: "every", ms: HOUR, anchor: T0 };
+    const made = e.record.commit({
+      id: "effect:move:morning",
+      kind: "checkin.create",
+      payload: { botId, name: "Morning", text: "Plan.", schedule, target: "new-task", source },
+      at: T0,
+    });
+    const checkInId = (made.events[0]?.payload.checkIn as CheckIn).id;
+    e.command("checkin.remove", { checkInId });
+    e.clock.set(T0 + HOUR + 1);
+    e.scheduler.tick();
+    expect(e.record.view((state) => state.removedCheckIn(checkInId))).toBeUndefined();
+    expect(e.record.view((state) => state.checkInSourceRemoved(source))).toBe(true);
+    e.bot("remove");
+    e.bot("purge");
+    expect(e.record.view((state) => state.checkInSourceRemoved(source))).toBe(false);
+    expect(e.record.view((state) => state.checkInSourceRemoved(older))).toBe(true);
   });
 
   it("a removed bot's check-ins stop and come back on restore with a run from then; purged, they go", () => {
@@ -1149,6 +1554,12 @@ async function live(e: Engine, from: number, to: number, asleep?: [number, numbe
   }
 }
 
+function skipSlot(e: Engine, checkInId: string, at: number, skip = true) {
+  const ifChange = checkIn(e.record, checkInId)!.changeId;
+  const payload = { checkInId, slot: at, skip, ifChange };
+  expect(e.command("checkin.skip", payload).receipt.error).toBeNull();
+}
+
 const utc = (iso: string) => Date.parse(`${iso}Z`);
 /** The check-in's runs, oldest first, as [slot, status] with the slot in UTC. */
 const timeline = (e: Engine, id: string) =>
@@ -1247,6 +1658,118 @@ describe("check-ins across daylight-saving changes", () => {
     }
   });
 
+  it("#6513: Undo while paused keeps the first run shifted by the spring jump", async () => {
+    const e = engine();
+    const shifted = utc("2026-03-08T07:30");
+    e.clock.set(utc("2026-03-08T06:50"));
+    const checkInId = create(e, cron("30 2 * * *", "America/New_York"));
+    skipSlot(e, checkInId, shifted);
+    e.command("checkin.disable", { checkInId });
+    skipSlot(e, checkInId, shifted, false);
+    e.clock.set(utc("2026-03-08T07:10"));
+    expect(e.command("checkin.enable", { checkInId }).receipt.error).toBeNull();
+    expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(shifted);
+    e.clock.set(shifted);
+    expect(e.scheduler.tick()).toBe(1);
+    await e.worker.drain();
+    expect(e.agent.started).toHaveLength(1);
+    expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(utc("2026-03-09T06:30"));
+  });
+
+  it.each(["07:10", "07:35"])(
+    "#6513: waking at %s UTC after the spring jump still runs the daily 02:30 shifted to 03:30",
+    async (wake) => {
+      const e = engine();
+      const start = utc("2026-03-07T00:00");
+      e.clock.set(start);
+      const checkInId = create(e, cron("30 2 * * *", "America/New_York"));
+      await live(e, start, utc("2026-03-08T08:00"), [start, utc(`2026-03-08T${wake}`)]);
+      expect(timeline(e, checkInId).at(-1)).toEqual(["2026-03-08T07:30", "sent"]);
+      expect(e.agent.started).toHaveLength(1);
+      expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(utc("2026-03-09T06:30"));
+    },
+  );
+
+  it.each([false, true])(
+    "#6513: resuming after the spring jump keeps the shifted run after a skip (undo Sunday: %s)",
+    async (undo) => {
+      const skipped = utc("2026-03-07T07:30");
+      const shifted = utc("2026-03-08T07:30");
+      const monday = utc("2026-03-09T06:30");
+      for (const resume of [shifted - 31 * MINUTE, shifted - 20 * MINUTE, shifted - 1, shifted]) {
+        const e = engine();
+        e.clock.set(skipped - MINUTE);
+        const checkInId = create(e, cron("30 2 * * *", "America/New_York"));
+        skipSlot(e, checkInId, skipped);
+        expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(shifted);
+        e.clock.set(skipped);
+        expect(e.scheduler.tick()).toBe(0);
+        e.clock.set(utc("2026-03-08T06:50"));
+        if (undo) {
+          skipSlot(e, checkInId, shifted);
+          skipSlot(e, checkInId, shifted, false);
+        }
+        e.command("checkin.disable", { checkInId });
+        e.clock.set(resume);
+        expect(e.command("checkin.enable", { checkInId }).receipt.error).toBeNull();
+        expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(resume < shifted ? shifted : monday);
+        expect(e.scheduler.tick()).toBe(0);
+        e.clock.set(shifted);
+        expect(e.scheduler.tick()).toBe(resume < shifted ? 1 : 0);
+        await e.worker.drain();
+        expect(e.agent.started).toHaveLength(resume < shifted ? 1 : 0);
+        expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(monday);
+      }
+    },
+  );
+
+  it("#7398: after sleeping through Saturday, Sunday still runs at the time the clock moved it to", async () => {
+    for (const [zone, expression, wake, shifted, following] of [
+      [
+        "America/New_York",
+        "30 2 * * *",
+        "2027-03-14T07:05",
+        "2027-03-14T07:30",
+        "2027-03-15T06:30",
+      ],
+      // Lord Howe advances by half an hour. Its 02:15 moves to 02:45.
+      [
+        "Australia/Lord_Howe",
+        "15 2 * * *",
+        "2027-10-02T15:35",
+        "2027-10-02T15:45",
+        "2027-10-03T15:15",
+      ],
+    ] as const) {
+      const e = engine();
+      e.clock.set(utc(wake) - 36 * HOUR);
+      const id = create(e, cron(expression, zone));
+      e.clock.set(utc(wake));
+      expect(e.scheduler.tick()).toBe(0);
+      expect(checkIn(e.record, id)?.nextRunAt).toBe(utc(shifted));
+      e.clock.set(utc(shifted));
+      expect(e.scheduler.tick()).toBe(1);
+      await e.worker.drain();
+      expect(e.scheduler.tick()).toBe(0);
+      expect(timeline(e, id).at(-1)).toEqual([shifted, "sent"]);
+      expect(checkIn(e.record, id)?.nextRunAt).toBe(utc(following));
+    }
+  });
+
+  it("#7398: Sunday's shifted run catches up only through the last instant of its grace", () => {
+    for (const late of [4 * MINUTE, GRACE, GRACE + 1]) {
+      const e = engine();
+      e.clock.set(utc("2027-03-12T17:00"));
+      const id = create(e, cron("30 2 * * *", "America/New_York"));
+      e.clock.set(utc("2027-03-14T07:30") + late);
+      expect(e.scheduler.tick()).toBe(late <= GRACE ? 1 : 0);
+      expect(timeline(e, id)).toEqual([
+        late <= GRACE ? ["2027-03-14T07:30", "sent"] : ["2027-03-13T07:30", "skipped-missed"],
+      ]);
+      expect(checkIn(e.record, id)?.nextRunAt).toBe(utc("2027-03-15T06:30"));
+    }
+  });
+
   it("a quarter-hourly run across the hour New York skips fires at each time the clock shows", async () => {
     const e = engine();
     e.clock.set(utc("2026-03-08T06:20"));
@@ -1296,7 +1819,7 @@ describe("a check-in's next run, its limits and its pages", () => {
     expect(messagesOf(e.record, id)).toEqual([]);
   });
 
-  it("a slot that comes back after the clock went back is stepped over, not replayed for ever", async () => {
+  it("#6513: after the clock goes back, resume offers the next undecided slot and never replays a run", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 + HOUR });
     e.clock.set(T0 + HOUR);
@@ -1306,7 +1829,7 @@ describe("a check-in's next run, its limits and its pages", () => {
     e.clock.set(T0 + 0.5 * HOUR);
     e.command("checkin.disable", { checkInId: id });
     e.command("checkin.enable", { checkInId: id });
-    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + HOUR);
+    expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 2 * HOUR);
     e.clock.set(T0 + HOUR);
     expect(e.scheduler.tick()).toBe(0);
     expect(checkIn(e.record, id)?.nextRunAt).toBe(T0 + 2 * HOUR);
@@ -1534,6 +2057,22 @@ describe("check-ins a bot made, and cron's fields", () => {
       },
     );
 
+    it("#7427: Run now leaves a new time free, but a planned run counts even after Once turns off", () => {
+      const { e, id, pressed, end, due, begin } = report("bot");
+      const change = (at: number) =>
+        e.command("checkin.update", { checkInId: id, schedule: { kind: "once", at } }).receipt;
+      pressed();
+      end(finished);
+      expect(change(DUE).error).toBeNull();
+      due();
+      begin();
+      end(finished);
+      expect(checkIn(e.record, id)?.enabled).toBe(false);
+      expect(change(DUE + MINUTE).error).toContain("at least 10 minutes");
+      expect(change(DUE + 10 * MINUTE).error).toBeNull();
+      expect(checkIn(e.record, id)?.nextRunAt).toBeNull();
+    });
+
     it("#6701: a bot's planned runs keep their ten minutes apart, whatever was run by hand between", () => {
       const schedule = { ...DAILY, expression: "15,20 8 * * *" };
       const { e, id, begin, end, pressed, due } = report("bot", {}, schedule);
@@ -1563,6 +2102,51 @@ describe("check-ins a bot made, and cron's fields", () => {
       expect(e.command("task.delete", { taskId }).receipt.error).toBeNull();
       due();
       expect(runs(e.record, id)[0]).toMatchObject({ slot: DUE, status: "sent" });
+    });
+
+    it("#6705: a run by hand says so by its own id, also skipped, in the planned run's very instant and with the events gone", async () => {
+      const path = recordPath();
+      const e = engine(path);
+      e.clock.set(DUE - 15 * MINUTE);
+      // Every five minutes: a later look runs the newest time that passed, not the one it was due.
+      const id = create(e, { kind: "every", ms: 5 * MINUTE, anchor: DUE }, { target: "one-task" });
+      const press = () => {
+        const { receipt, events } = e.command("checkin.run", { checkInId: id });
+        expect(receipt.error).toBeNull();
+        const ran = events.find((event) => event.kind === "checkin.ran");
+        return (ran!.payload.run as CheckInRun).id;
+      };
+      const hand = [press()];
+      await e.worker.drain();
+      // The computer was busy over 8:05 and 8:10, and looks again at 8:15 exactly.
+      e.clock.set(DUE);
+      expect(e.scheduler.tick()).toBe(1);
+      const planned = runs(e.record, id)[0]!;
+      expect(planned).toMatchObject({ slot: DUE, firedAt: DUE, status: "sent" });
+      hand.push(press());
+      await e.worker.drain();
+      hand.push(press());
+      await e.worker.drain();
+      const told = (record: EngineRecord) => {
+        for (const kind of ["checkin.runs", "checkins.runs"]) {
+          const { runs: all } = page<{ runs: ListedRun[] }>(
+            ...[record, kind, kind === "checkin.runs" ? { checkInId: id } : {}],
+          );
+          expect(all).toHaveLength(4);
+          expect(new Set(all.filter((run) => run.manual).map((run) => run.id))).toEqual(
+            new Set(hand),
+          );
+          expect(all.find((run) => run.id === planned.id)).not.toHaveProperty("manual");
+          expect(all.find((run) => run.id === hand[1])).toMatchObject({ status: "skipped-busy" });
+        }
+      };
+      told(e.record);
+      e.record.prune(DUE + EVENT_RETENTION_MS + MINUTE);
+      e.record.close();
+      const db = new DatabaseSync(path);
+      expect(db.prepare("SELECT 1 FROM events WHERE kind = 'checkin.ran'").get()).toBeUndefined();
+      db.close();
+      told(engine(path).record);
     });
   });
 
@@ -1720,6 +2304,684 @@ describe("a deleted routine, kept for an hour so Undo can put it back", () => {
     e.command("checkin.enable", { checkInId: id });
     e.command("checkin.disable", { checkInId: id, pausedReason: "bot-removed" });
     expect(checkIn(e.record, id)).toMatchObject({ enabled: false, pausedReason: "person" });
+  });
+});
+
+describe("skipping one run of a repeating routine", () => {
+  const schedule = { kind: "every", ms: HOUR, anchor: T0 };
+  const slot = T0 + HOUR;
+  const brief = {
+    purpose: "brief",
+    reads: [{ kind: "questions" }],
+    deliver: { chat: true, phone: false },
+  };
+
+  it("#6513: a scheduled cron catch-up exactly on the quarter hour still counts as planned", () => {
+    const e = engine();
+    e.clock.set(slot - MINUTE);
+    const checkInId = create(e, { kind: "cron", expression: "*/15 * * * *", timeZone: "UTC" });
+    skipSlot(e, checkInId, slot);
+    e.clock.set(slot + HALF_HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    const [caught] = runs(e.record, checkInId);
+    expect(caught).toMatchObject({
+      slot: slot + HALF_HOUR,
+      firedAt: slot + HALF_HOUR,
+      status: "sent",
+    });
+    expect(caught).not.toHaveProperty("manual");
+    expect(e.record.view((state) => state.lastPlannedRun(checkInId))?.id).toBe(caught!.id);
+    e.clock.set(slot + 45 * MINUTE);
+    e.scheduler.tick();
+    expect(runs(e.record, checkInId)[0]?.status).toBe("skipped-busy");
+  });
+
+  it("#6513: shows Sunday's local time across DST and keeps Saturday skipped through pruning, restart and Run now", async () => {
+    const path = recordPath();
+    const first = engine(path);
+    const saturday = Date.UTC(2026, 2, 7, 14);
+    const sunday = Date.UTC(2026, 2, 8, 13);
+    first.clock.set(saturday - 48 * HOUR);
+    const checkInId = create(first, {
+      kind: "cron",
+      expression: "0 9 * * 0,6",
+      timeZone: "America/New_York",
+    });
+    const payload = { checkInId, slot: saturday, skip: true, ifChange: checkInId };
+    const [ifChange] = first.command("checkin.skip", payload).receipt.made;
+    expect(list(first.record)[0]).toMatchObject({ skipAt: saturday, nextRunAt: sunday });
+    expect(first.record.shell().bots[0]?.nextCheckInAt).toBe(sunday);
+    expect(first.record.prune(saturday - HOUR)).toBeGreaterThan(0);
+    first.record.close();
+
+    const { record, clock, scheduler, worker, agent } = engine(path);
+    const manual = saturday - MINUTE;
+    clock.set(manual);
+    record.commit({ id: "now", kind: "checkin.run", payload: { checkInId }, at: manual });
+    await worker.drain();
+    expect(checkIn(record, checkInId)).toMatchObject({ nextRunAt: sunday, skipAt: saturday });
+    clock.set(saturday);
+    const undo = { ...payload, ifChange, skip: false };
+    expect(
+      record.commit({ id: "undo", kind: "checkin.skip", payload: undo, at: saturday }).receipt
+        .status,
+    ).toBe("refused");
+    expect(scheduler.tick()).toBe(0);
+    expect(agent.started).toHaveLength(1);
+    clock.set(sunday);
+    expect(scheduler.tick()).toBe(1);
+    expect(scheduler.tick()).toBe(0);
+    await worker.drain();
+    expect(agent.started).toHaveLength(2);
+    expect(runs(record, checkInId).map((run) => run.slot)).toEqual([sunday, manual]);
+    expect(checkIn(record, checkInId)?.skipAt).toBeUndefined();
+  });
+
+  it("#6513: keeps the skip through an unchanged save, pause, edit, resume and either restoration", () => {
+    const e = engine();
+    const checkInId = create(e, schedule);
+    const id = { checkInId };
+    const skip = { ...id, slot, ifChange: checkInId, skip: true };
+    const [ifChange] = e.command("checkin.skip", skip).receipt.made;
+    const kept = () =>
+      expect(checkIn(e.record, checkInId)).toMatchObject({ skipAt: slot, nextRunAt: slot + HOUR });
+    e.command("checkin.update", { ...id, name: "Renamed", schedule });
+    kept();
+    e.command("checkin.disable", id);
+    e.command("checkin.update", { ...id, text: "New message.", schedule });
+    expect(checkIn(e.record, checkInId)).toMatchObject({
+      enabled: false,
+      nextRunAt: null,
+      skipAt: slot,
+    });
+    e.command("checkin.enable", id);
+    kept();
+    e.command("checkin.remove", id);
+    e.command("checkin.restore", id);
+    kept();
+    e.bot("remove");
+    e.bot("restore");
+    kept();
+    expect(e.command("checkin.skip", { ...skip, skip: false, ifChange }).receipt.status).toBe(
+      "refused",
+    );
+    e.clock.set(slot);
+    expect(e.scheduler.tick()).toBe(0);
+    e.clock.set(slot + HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+  });
+
+  it("#6513: saving the same schedule keeps a due run, including a time the spring clock skipped", () => {
+    const spring = Date.UTC(2026, 2, 8, 7, 30);
+    const gap = { kind: "cron", expression: "30 2 * * *", timeZone: "America/New_York" };
+    for (const [when, skipped, due] of [
+      [schedule, slot, slot + HOUR],
+      [gap, spring - 24 * HOUR, spring],
+    ] as const) {
+      const e = engine();
+      e.clock.set(skipped - MINUTE);
+      const checkInId = create(e, when);
+      e.command("checkin.skip", { checkInId, slot: skipped, ifChange: checkInId });
+      expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(due);
+      e.clock.set(due + 1000);
+      expect(e.command("checkin.update", { checkInId, schedule: when }).receipt.error).toBeNull();
+      expect(e.scheduler.tick()).toBe(1);
+      expect(runs(e.record, checkInId).map((run) => run.slot)).toEqual([due]);
+    }
+  });
+
+  it("#6513: after a clock rollback Undo keeps the earlier run and catch-up respects a skip", () => {
+    for (const undo of [true, false]) {
+      const e = engine();
+      e.clock.set(slot - MINUTE);
+      const checkInId = create(e, { kind: "cron", expression: "*/5 * * * *", timeZone: "UTC" });
+      const skip = { checkInId, slot, ifChange: checkInId };
+      e.command("checkin.skip", skip);
+      e.command("checkin.disable", { checkInId });
+      e.clock.set(slot - 6 * MINUTE);
+      const [ifChange] = e.command("checkin.enable", { checkInId }).receipt.made;
+      if (undo) {
+        expect(
+          e.command("checkin.skip", { ...skip, skip: false, ifChange }).receipt.error,
+        ).toBeNull();
+        expect(checkIn(e.record, checkInId)?.skipAt).toBeUndefined();
+      }
+      expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(slot - 5 * MINUTE);
+      e.clock.set(slot + 6 * MINUTE);
+      expect(e.scheduler.tick()).toBe(1);
+      expect(runs(e.record, checkInId)[0]?.slot).toBe(undo ? slot : slot + 5 * MINUTE);
+    }
+  });
+
+  it.each(["run", "replacement"] as const)(
+    "#6513: a clock rollback after a %s never starts or counts the elapsed skip as missed",
+    async (after) => {
+      const e = engine();
+      e.clock.set(slot - 1000);
+      const checkInId = create(e, { kind: "every", ms: MINUTE, anchor: slot });
+      const id = { checkInId };
+      const following = slot + MINUTE;
+      const [ifChange] = e.command("checkin.skip", { ...id, slot, ifChange: checkInId }).receipt
+        .made;
+      if (after === "run") {
+        e.clock.set(following);
+        expect(e.scheduler.tick()).toBe(1);
+        await e.worker.drain();
+      } else {
+        e.clock.set(slot + 1000);
+        expect(
+          e.command("checkin.skip", { ...id, slot: following, ifChange }).receipt.error,
+        ).toBeNull();
+      }
+      e.command("checkin.disable", id);
+      e.clock.set(slot - 1000);
+      e.command("checkin.enable", id);
+      for (const at of [slot, following, following + MINUTE]) {
+        e.clock.set(at);
+        e.scheduler.tick();
+        await e.worker.drain();
+      }
+      const expected = after === "run" ? [following + MINUTE, following] : [following + MINUTE];
+      expect(e.agent.started).toHaveLength(expected.length);
+      expect(runs(e.record, checkInId).map((run) => run.slot)).toEqual(expected);
+      expect(messagesOf(e.record, checkInId).filter((message) => message.missedRun)).toEqual([]);
+    },
+  );
+
+  const five = 5 * MINUTE;
+  const everyFive = { kind: "every", ms: five, anchor: slot };
+
+  it.each([false, true])(
+    "#6513: a late tick after rollback keeps the first run after Skip (Undo %s)",
+    async (undo) => {
+      for (const schedule of [
+        everyFive,
+        { kind: "cron", expression: "*/5 * * * *", timeZone: "UTC" },
+      ]) {
+        const e = engine();
+        e.clock.set(slot - MINUTE);
+        const checkInId = create(e, schedule);
+        e.clock.set(slot);
+        e.scheduler.tick();
+        await e.worker.drain();
+        skipSlot(e, checkInId, slot + five);
+        if (undo) skipSlot(e, checkInId, slot + five, false);
+        const next = slot + (undo ? five : 2 * five);
+        e.clock.set(slot - MINUTE);
+        e.command("checkin.disable", { checkInId });
+        e.command("checkin.enable", { checkInId });
+        e.clock.set(next);
+        e.scheduler.tick();
+        await e.worker.drain();
+        expect(e.agent.started).toHaveLength(2);
+        expect(runs(e.record, checkInId).map((run) => run.slot)).toEqual([next, slot]);
+      }
+    },
+  );
+
+  it("#6513: the first tick after rollback runs the restored slot past a skip and a completed run", async () => {
+    const e = engine();
+    e.clock.set(slot - MINUTE);
+    const checkInId = create(e, everyFive);
+    skipSlot(e, checkInId, slot);
+    e.clock.set(slot + five);
+    e.scheduler.tick();
+    await e.worker.drain();
+    const restored = slot + 2 * five;
+    skipSlot(e, checkInId, restored);
+    skipSlot(e, checkInId, restored, false);
+    e.clock.set(slot - MINUTE);
+    e.command("checkin.disable", { checkInId });
+    e.command("checkin.enable", { checkInId });
+    expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(restored);
+    e.clock.set(restored);
+    e.scheduler.tick();
+    await e.worker.drain();
+    expect(e.agent.started).toHaveLength(2);
+    expect(runs(e.record, checkInId).map((run) => run.slot)).toEqual([restored, slot + five]);
+  });
+
+  it.each([false, true])(
+    "#6513: a late cron run cannot fire again after rollback (skip first %s)",
+    async (first) => {
+      const e = engine();
+      e.clock.set(slot - MINUTE);
+      const checkInId = create(e, { kind: "cron", expression: "*/5 * * * *", timeZone: "UTC" });
+      if (first) skipSlot(e, checkInId, slot);
+      const due = first ? slot + five : slot;
+      e.clock.set(due + 13 * MINUTE);
+      e.scheduler.tick();
+      await e.worker.drain();
+      const caught = due + five;
+      if (!first) skipSlot(e, checkInId, due + 3 * five);
+      e.clock.set(caught - MINUTE);
+      e.command("checkin.disable", { checkInId });
+      e.command("checkin.enable", { checkInId });
+      e.clock.set(caught);
+      e.scheduler.tick();
+      await e.worker.drain();
+      expect(e.agent.started).toHaveLength(1);
+      expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(slot + 4 * five);
+      expect(runs(e.record, checkInId).map((run) => run.slot)).toEqual([caught]);
+    },
+  );
+
+  it("#6513: a new schedule cannot offer a time already skipped before a clock change", async () => {
+    const e = engine();
+    e.clock.set(slot - MINUTE);
+    const checkInId = create(e, everyFive);
+    skipSlot(e, checkInId, slot);
+    e.clock.set(slot + five);
+    expect(e.scheduler.tick()).toBe(1);
+    await e.worker.drain();
+    e.clock.set(slot - MINUTE);
+    const edit = (schedule: object) => e.command("checkin.update", { checkInId, schedule }).receipt;
+    expect(edit({ kind: "once", at: slot })).toMatchObject({
+      status: "refused",
+      error: expect.stringContaining("Choose another time"),
+    });
+    e.command("checkin.disable", { checkInId });
+    expect(edit({ kind: "once", at: slot }).status).toBe("refused");
+    e.command("checkin.enable", { checkInId });
+    expect(edit({ kind: "every", anchor: slot, ms: HOUR }).status).toBe("accepted");
+    expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(slot + HOUR);
+    e.clock.set(slot + HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    await e.worker.drain();
+    expect(e.agent.started).toHaveLength(2);
+  });
+
+  it("#6513: the last run months back is found without walking a month of runs", () => {
+    const asked = vi.spyOn(Cron.prototype, "nextRun");
+    onTestFinished(() => asked.mockRestore());
+    const january = { kind: "cron", expression: "* * * 1 *", timeZone: "UTC" } as const;
+    expect(lastRun(january, Date.UTC(2026, 5, 15))).toBe(Date.UTC(2026, 0, 31, 23, 59));
+    expect(asked.mock.calls.length).toBeLessThan(100);
+  });
+
+  it.each([
+    ["30 1 * * *", 30],
+    ["30 2 * * *", 30],
+    ["*/15 * * * *", 2],
+  ])(
+    "#6513: the last run of %s is the one before the next, across both clock changes",
+    (expression, hours) => {
+      const schedule = { kind: "cron", expression, timeZone: "America/New_York" } as const;
+      for (const change of [Date.UTC(2026, 2, 8, 7), Date.UTC(2026, 10, 1, 6)]) {
+        const runs = [nextRun(schedule, change - hours * HOUR)!];
+        while (runs.at(-1)! < change + hours * HOUR) runs.push(nextRun(schedule, runs.at(-1)!)!);
+        const around = runs.slice(1).flatMap((run) => [run - 1, run, run + 1]);
+        for (const at of [...around, change - 1, change, change + HOUR])
+          expect(lastRun(schedule, at)).toBe(runs.findLast((run) => run <= at));
+      }
+    },
+  );
+
+  it.each([
+    { count: 0, after: "run", first: 0 },
+    { count: 1, after: "run", first: 2 },
+    { count: 2, after: "run", first: 3 },
+    { count: 2, after: "undo", first: 2 },
+    { count: 1, after: "late run", first: 4 },
+    { count: 1, after: "pause through a run", first: 3 },
+    { count: 1, after: "edit", first: 2 },
+    { count: 1, after: "edit to other times", first: 2 / 5 },
+    { count: 1, after: "edit at home", first: 2 },
+    { count: 1, after: "equal edit at home", first: 2 },
+    { count: 1, after: "retry edited", first: 12 },
+    { count: 1, after: "retry", first: 1 },
+  ])(
+    "#6513: moving back to 09:59 after $after with $count skipped slots",
+    async ({ count, after, first }) => {
+      const botsRoot = tempDir("from-");
+      const from = engine(recordPath(), botsRoot);
+      const [botId] = from.command("bot.create", { name: "Fern", job: "Helps.", agent: "codex" })
+        .receipt.made;
+      await from.worker.drain();
+      from.clock.set(slot - MINUTE);
+      const checkInId = create(from, everyFive, { botId });
+      const root = tempDir("to-");
+      const home = engine(recordPath(), root);
+      home.clock.set(slot - MINUTE);
+      const move = () =>
+        moveTo(
+          { record: home.record, botsRoot: root, now: home.clock.now, working: true },
+          { record: from.record, botsRoot, botId: botId!, now: from.clock.now },
+        );
+      if (after === "retry") {
+        const stop = home.record.subscribe(({ kind }) => {
+          if (kind === "checkin.created") skipSlot(from, checkInId, slot);
+        });
+        await expect(move()).rejects.toThrow(/Undo the skip/);
+        stop();
+        expect(list(home.record)).toMatchObject([{ enabled: false }]);
+        await removeUnfinished(home.record, home.clock.now());
+      }
+      const due = slot + count * five;
+      for (let at = slot; at < due; at += five) {
+        if (after !== "retry") skipSlot(from, checkInId, at);
+        from.clock.set(at + MINUTE);
+      }
+      if (after === "pause through a run") {
+        from.command("checkin.disable", { checkInId });
+        from.clock.set(due + five - MINUTE);
+        from.command("checkin.enable", { checkInId });
+        from.clock.set(due + five);
+        expect(from.scheduler.tick()).toBe(1);
+        await from.worker.drain();
+        from.clock.set(due - MINUTE);
+        home.clock.set(due - MINUTE);
+        from.command("checkin.disable", { checkInId });
+        await expect(move()).rejects.toThrow(/run.*move/);
+        from.command("checkin.enable", { checkInId });
+        expect(checkIn(from.record, checkInId)?.nextRunAt).toBe(due);
+        await expect(move()).rejects.toThrow(/run.*move/);
+        expect(list(home.record)).toHaveLength(0);
+        from.clock.set(due);
+        expect(from.scheduler.tick()).toBe(1);
+      } else if (after === "undo") {
+        skipSlot(from, checkInId, due);
+        skipSlot(from, checkInId, due, false);
+        expect(from.command("checkin.run", { checkInId }).receipt.error).toBeNull();
+      } else if (after !== "retry") {
+        from.clock.set(after === "late run" ? due + 2 * five : due);
+        expect(from.scheduler.tick()).toBe(1);
+      }
+      await from.worker.drain();
+      expect(from.agent.started).toHaveLength(
+        after === "retry" ? 0 : after === "pause through a run" ? 2 : 1,
+      );
+      if (after === "retry edited") {
+        const stop = home.record.subscribe(({ kind }) => {
+          if (kind === "checkin.created") {
+            const schedule = { kind: "every", ms: HOUR, anchor: slot };
+            expect(
+              from.command("checkin.update", { checkInId, schedule }).receipt.error,
+            ).toBeNull();
+          }
+        });
+        await expect(move()).rejects.toThrow();
+        stop();
+        expect(list(home.record)).toMatchObject([{ enabled: false }]);
+        await removeUnfinished(home.record, home.clock.now());
+      }
+      const cron = (expression: string) => ({ kind: "cron", expression, timeZone: "UTC" });
+      if (after === "edit" || after === "edit to other times") {
+        const schedule = cron(after === "edit" ? "*/5 * * * *" : "2-59/5 * * * *");
+        expect(from.command("checkin.update", { checkInId, schedule }).receipt.error).toBeNull();
+      }
+      const moved = await move();
+      const relocate = {
+        botId: moved.botId,
+        worksOn: null,
+        subscription: "codex",
+        there: { ready: ["codex"] },
+      };
+      expect(home.command("bot.relocate", relocate).receipt.error).toBeNull();
+      await home.worker.drain();
+      const id = list(home.record, moved.botId)[0]!.id;
+      if (after === "edit at home") {
+        const schedule = { kind: "once", at: slot };
+        expect(home.command("checkin.update", { checkInId: id, schedule }).receipt.status).toBe(
+          "refused",
+        );
+      }
+      if (after === "equal edit at home") {
+        home.clock.set(due + MINUTE);
+        const schedule = cron("*/5 * * * *");
+        expect(
+          home.command("checkin.update", { checkInId: id, schedule }).receipt.error,
+        ).toBeNull();
+        home.command("checkin.disable", { checkInId: id });
+        home.clock.set(slot - MINUTE);
+        home.command("checkin.enable", { checkInId: id });
+      }
+      if (after === "retry edited")
+        expect(checkIn(home.record, id)?.schedule).toEqual({
+          kind: "every",
+          ms: HOUR,
+          anchor: slot,
+        });
+      const expected = slot + first * five;
+      expect(checkIn(home.record, id)?.nextRunAt).toBe(expected);
+      expect(checkIn(home.record, id)?.skipAt).toBeUndefined();
+      for (let at = slot; at < expected + five; at += five) {
+        home.clock.set(Math.min(at, expected));
+        home.scheduler.tick();
+        await home.worker.drain();
+      }
+      expect(messagesOf(home.record, id).filter((message) => message.missedRun)).toEqual([]);
+      expect(runs(home.record, id)).toMatchObject([{ slot: expected, status: "sent" }]);
+      expect(home.agent.started).toHaveLength(1);
+    },
+  );
+
+  it.each([0, 1, 2])(
+    "#6513: after undoing the next skip, a late tick passes %i earlier skips",
+    async (count) => {
+      const e = engine();
+      e.clock.set(slot - MINUTE);
+      const checkInId = create(e, everyFive);
+      const due = slot + count * five;
+      for (let at = slot; at <= due; at += five) {
+        skipSlot(e, checkInId, at);
+        if (at < due) e.clock.set(at + MINUTE);
+      }
+      skipSlot(e, checkInId, due, false);
+      e.command("checkin.disable", { checkInId });
+      e.clock.set(slot - MINUTE);
+      e.command("checkin.enable", { checkInId });
+      expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(due);
+      e.clock.set(due);
+      e.scheduler.tick();
+      await e.worker.drain();
+      expect(messagesOf(e.record, checkInId).filter((message) => message.missedRun)).toEqual([]);
+      expect(e.agent.started).toHaveLength(1);
+      expect(runs(e.record, checkInId)).toMatchObject([{ slot: due, status: "sent" }]);
+      expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(due + five);
+    },
+  );
+
+  it("#6513: cron catch-up after a rollback records only the earlier miss, never the replaced skip", async () => {
+    const e = engine();
+    e.clock.set(slot - 1000);
+    const checkInId = create(e, { kind: "cron", expression: "*/15 * * * *", timeZone: "UTC" });
+    const id = { checkInId };
+    const [ifChange] = e.command("checkin.skip", { ...id, slot, ifChange: checkInId }).receipt.made;
+    e.clock.set(slot + 1000);
+    expect(
+      e.command("checkin.skip", { ...id, slot: slot + 15 * MINUTE, ifChange }).receipt.error,
+    ).toBeNull();
+    e.command("checkin.disable", id);
+    e.clock.set(slot - 16 * MINUTE);
+    e.command("checkin.enable", id);
+    e.clock.set(slot + MINUTE);
+    e.scheduler.tick();
+    await e.worker.drain();
+    expect(e.agent.started).toHaveLength(0);
+    expect(runs(e.record, checkInId)).toMatchObject([
+      { slot: slot - 15 * MINUTE, status: "skipped-missed" },
+    ]);
+    expect(messagesOf(e.record, checkInId).map((message) => message.missedRun?.dueAt)).toEqual([
+      slot - 15 * MINUTE,
+    ]);
+    expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(slot + 30 * MINUTE);
+  });
+
+  it("#6513: asleep over the skipped time, the computer wakes without work or a missed run", async () => {
+    const e = engine();
+    const checkInId = create(e, schedule);
+    skipSlot(e, checkInId, slot);
+    e.clock.set(slot - MINUTE);
+    expect(e.scheduler.tick()).toBe(0);
+    e.clock.set(slot + 30 * MINUTE);
+    expect(e.scheduler.tick()).toBe(0);
+    await e.worker.drain();
+    expect(runs(e.record, checkInId)).toEqual([]);
+    expect(messagesOf(e.record, checkInId)).toEqual([]);
+    expect(e.agent.started).toHaveLength(0);
+    expect(checkIn(e.record, checkInId)).toMatchObject({ schedule, nextRunAt: slot + HOUR });
+    e.clock.set(slot + HOUR);
+    expect(e.scheduler.tick()).toBe(1);
+    await e.worker.drain();
+    expect(e.agent.started).toHaveLength(1);
+    expect(runs(e.record, checkInId)).toMatchObject([{ slot: slot + HOUR, status: "sent" }]);
+  });
+
+  it("#6513: a fresh Undo while paused clears only the skip", () => {
+    const e = engine();
+    const checkInId = create(e, schedule);
+    const [first] = e.command("checkin.skip", { checkInId, slot, ifChange: checkInId }).receipt
+      .made;
+    const [ifChange] = e.command("checkin.disable", { checkInId }).receipt.made;
+    const undo = { checkInId, slot, skip: false, ifChange };
+    expect(e.command("checkin.skip", { ...undo, ifChange: first }).receipt.status).toBe("refused");
+    expect(e.command("checkin.skip", undo).receipt.error).toBeNull();
+    expect(checkIn(e.record, checkInId)).toMatchObject({ enabled: false, nextRunAt: null });
+    e.command("checkin.enable", { checkInId });
+    expect(checkIn(e.record, checkInId)?.nextRunAt).toBe(slot);
+  });
+
+  it("#6513: a bot cannot clear a live skip by rewriting weekdays or choosing a new time", () => {
+    const e = engine();
+    e.clock.set(T0 - MINUTE);
+    const botId = "bot-1";
+    const taskId = e.command("task.create", { botId }).events[0]!.taskId;
+    const weekdays = { kind: "cron", expression: "0 9 * * 1,2,3,4,5", timeZone: "UTC" };
+    const checkInId = create(e, weekdays);
+    const [ifChange] = e.command("checkin.skip", { checkInId, slot: T0, ifChange: checkInId })
+      .receipt.made;
+    const change = (expression: string) =>
+      e.command("checkin.bot.change", {
+        botId,
+        taskId,
+        checkInId,
+        change: "schedule",
+        schedule: { ...weekdays, expression },
+        ifChange,
+      }).receipt;
+    expect(change("0 9 * * 1-5").status).toBe("refused");
+    expect(change("0 11 * * 1-5").status).toBe("refused");
+    expect(checkIn(e.record, checkInId)).toMatchObject({ skipAt: T0, nextRunAt: T0 + 24 * HOUR });
+    e.clock.set(T0);
+    expect(e.scheduler.tick()).toBe(0);
+    expect(change("0 11 * * 1-5").error).toBeNull();
+  });
+
+  it.each([
+    ["before", T0 - MINUTE],
+    ["after", T0 - MINUTE],
+    ["before", T0],
+  ] as const)(
+    "#6513: a folder check that finishes %s Undo at %i after a rollback leaves the run due once",
+    async (when, finishedAt) => {
+      const e = engine();
+      e.clock.set(T0 - MINUTE);
+      const checkInId = create(e, schedule);
+      const scan = Promise.withResolvers<void>();
+      const scheduler = createCheckInScheduler({ ...e, recheckBot: () => scan.promise });
+      e.clock.set(T0);
+      scheduler.tick();
+      e.clock.set(T0 - MINUTE);
+      const skip = { checkInId, slot: T0, ifChange: checkInId };
+      const [ifChange] = e.command("checkin.skip", skip).receipt.made;
+      const finish = async () => {
+        e.clock.set(finishedAt);
+        scan.resolve();
+        await scan.promise;
+        e.clock.set(T0 - MINUTE);
+      };
+      if (when === "before") await finish();
+      expect(
+        e.command("checkin.skip", { ...skip, skip: false, ifChange }).receipt.error,
+      ).toBeNull();
+      if (when === "after") await finish();
+      expect(runs(e.record, checkInId)).toEqual([]);
+      e.clock.set(T0);
+      expect(e.scheduler.tick()).toBe(1);
+      expect(e.scheduler.tick()).toBe(0);
+    },
+  );
+
+  it("#6513: an older app can edit the words during a skip and the time once it passes", () => {
+    const e = engine();
+    const checkInId = create(e, schedule);
+    e.command("checkin.skip", { checkInId, slot, ifChange: checkInId });
+    const update = (ms: number) =>
+      e.command("checkin.update", { checkInId, name: "Evening", schedule: { ...schedule, ms } });
+    expect(update(HOUR).receipt.error).toBeNull();
+    expect(checkIn(e.record, checkInId)).toMatchObject({ skipAt: slot, name: "Evening" });
+    expect(update(2 * HOUR).receipt.status).toBe("refused");
+    e.clock.set(slot);
+    expect(update(2 * HOUR).receipt.error).toBeNull();
+    expect(checkIn(e.record, checkInId)?.skipAt).toBeUndefined();
+  });
+
+  it("#6513: a new schedule even while paused, or a change to a brief, retires the skip", () => {
+    const e = engine();
+    for (const pause of [true, false]) {
+      const checkInId = create(e, schedule);
+      const id = { checkInId };
+      const skip = { ...id, slot, ifChange: checkInId, skip: true };
+      expect(e.command("checkin.skip", skip).receipt.error).toBeNull();
+      if (pause) e.command("checkin.disable", id);
+      const fields = pause ? { schedule: { ...schedule, ms: 2 * HOUR, anchor: slot } } : brief;
+      const ifChange = checkIn(e.record, checkInId)!.changeId;
+      expect(e.command("checkin.update", { ...id, ...fields }).receipt.status).toBe("refused");
+      const edit = (owner: boolean, clearSkipAt?: number) =>
+        e.record.commit({
+          id: randomUUID(),
+          kind: "checkin.update",
+          from: { allowed: "manage", owner },
+          payload: { ...id, ...fields, ifChange, clearSkipAt },
+          at: e.clock.now(),
+        }).receipt;
+      expect(edit(false, slot).status).toBe("refused");
+      expect(edit(true).status).toBe("refused");
+      expect(edit(true, slot + HOUR).status).toBe("refused");
+      expect(checkIn(e.record, checkInId)).toMatchObject({ skipAt: slot, changeId: ifChange });
+      expect(edit(true, slot).error).toBeNull();
+      if (pause) e.command("checkin.enable", id);
+      const changed = checkIn(e.record, checkInId)!;
+      expect(changed.skipAt).toBeUndefined();
+      expect(changed.nextRunAt).toBe(slot);
+    }
+  });
+
+  it("#6513: requires the current slot and change for skip and Undo, and holds only one exception", () => {
+    const e = engine();
+    const checkInId = create(e, schedule);
+    const set = (skip: boolean, ifChange?: string, time = slot) =>
+      e.command("checkin.skip", { checkInId, slot: time, skip, ifChange }).receipt;
+    expect(set(true).status).toBe("refused");
+    expect(set(true, checkInId, slot + HOUR).status).toBe("refused");
+    const [mine] = set(true, checkInId).made;
+    expect(set(true, mine, slot + HOUR).status).toBe("refused");
+    expect(set(false, mine, slot + HOUR).status).toBe("refused");
+    const [back] = set(false, mine).made;
+    expect(set(true, checkInId).status).toBe("refused");
+    const [theirs] = set(true, back).made;
+    expect(set(false, mine).status).toBe("refused");
+    expect(set(false, theirs).status).toBe("accepted");
+    e.clock.set(slot);
+    expect(e.scheduler.tick()).toBe(1);
+  });
+
+  it("#6513: refuses a one-time routine, a brief, a pause and a run already due", () => {
+    const e = engine();
+    const refuse = (checkInId: string) => {
+      const ifChange = checkIn(e.record, checkInId)?.changeId;
+      const payload = { checkInId, slot, ifChange, skip: true };
+      expect(e.command("checkin.skip", payload).receipt.status).toBe("refused");
+    };
+    refuse(create(e, { kind: "once", at: slot }));
+    refuse(create(e, schedule, brief));
+    const checkInId = create(e, schedule);
+    e.command("checkin.disable", { checkInId });
+    refuse(checkInId);
+    e.command("checkin.enable", { checkInId });
+    e.clock.set(slot);
+    refuse(checkInId);
   });
 });
 

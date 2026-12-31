@@ -63,7 +63,7 @@ export function imageFailure(end: Extract<AgentAskEnd, { refused: string }>) {
       return SETUP;
     case "signed-out":
     case "no-subscription":
-      return "Sign in to Codex with a ChatGPT plan under Providers or set Use GPT Image Gen to No. Your draft is here.";
+      return "GPT Image needs a paid ChatGPT plan. Your draft is here.";
     case "image-limit":
     case "usage-limit":
       return LIMIT;
@@ -84,7 +84,7 @@ export async function illustrateTheme(
   previews: string[],
   active: () => boolean,
   progress: (at: ArtworkProgress) => void,
-): Promise<{ theme: DesignedTheme } | { refused: string }> {
+): Promise<{ theme: DesignedTheme } | { refused: string; signIn?: string }> {
   const design = readArtwork(answer, request.edit ? "revise" : "paint");
   if (!design || !host.prepareArtwork) return { refused: INVALID_LAYOUT };
   const { change, scene, look, layout, imageBrief } = design;
@@ -115,7 +115,13 @@ export async function illustrateTheme(
       ...(request.effort ? { effort: request.effort } : {}),
       ...(images.length ? { images } : {}),
     });
-    if ("refused" in end) return { refused: imageFailure(end) };
+    if ("refused" in end)
+      return {
+        refused: imageFailure(end),
+        ...((end.kind === "signed-out" || end.kind === "no-subscription") && {
+          signIn: request.subscription,
+        }),
+      };
     if (!active()) return { refused: FAILED };
     stage("Checking artwork");
     const url = await normalizeArtwork(end.answer);

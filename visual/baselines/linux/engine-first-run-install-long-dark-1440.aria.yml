@@ -27,19 +27,18 @@
     - listitem:
       - paragraph: Claude Code
       - paragraph: Needs a paid Claude plan. Not on this Mac.
-      - button "Set up"
+      - button "Set up Claude Code": Set up
     - listitem:
       - paragraph: Codex
       - paragraph: Step 1 of 2
       - list:
         - listitem:
           - paragraph: Downloading Codex (187 MB)…
-          - paragraph:
-            - text: This can take a few minutes. It keeps going if you leave this page.
-            - button "Show command"
+          - paragraph: This can take a few minutes. It keeps going if you leave this page.
+          - group: Other ways
         - listitem:
           - paragraph: Sign in
           - paragraph: With your ChatGPT account, in your browser.
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

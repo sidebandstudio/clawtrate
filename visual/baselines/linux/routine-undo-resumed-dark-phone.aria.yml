@@ -45,9 +45,9 @@
         - switch "Inbox tidy-up, Pip, runs on schedule" [checked]
         - button "More for Inbox tidy-up, Pip"
       - listitem:
-        - button "Morning digest, Marlow, Weekdays, next run tomorrow 5:40 PM, last today, done":
+        - button "Morning digest, Marlow, Weekdays, next run tomorrow 5:40 PM, done today at 8:00 AM":
           - time: 5:40 PM
-          - text: Morning digest Marlow · Weekdays
+          - text: Morning digest Marlow · Weekdays · Done today at 8:00 AM
         - switch "Morning digest, Marlow, runs on schedule" [checked]
         - button "More for Morning digest, Marlow"
   - region "Wed, Nov 18":
@@ -63,9 +63,9 @@
     - heading "Sun, Nov 22" [level=2]
     - list:
       - listitem:
-        - button "Plan the week, Pip, Sundays, next run Sun 12:00 PM, last nov 13, done":
-          - time: 12:00 PM
-          - text: Plan the week Pip · Sundays
+        - button "Plan the week, Pip, Sundays, next run Sun 5:00 PM London time, Sun 12:00 PM your time, last nov 13, done":
+          - time: 5:00 PM
+          - text: Plan the week Pip · Sundays London time · 12:00 PM your time
         - switch "Plan the week, Pip, runs on schedule" [checked]
         - button "More for Plan the week, Pip"
   - region "Tue, Dec 1":

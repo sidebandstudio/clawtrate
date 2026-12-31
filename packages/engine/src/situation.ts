@@ -11,11 +11,12 @@ import {
   joinParts,
   readBotFile,
 } from "./bots/index.ts";
+import { asksEveryCommand } from "./bots/ask-words.ts";
 import { workRules } from "./chat/work.ts";
 import type { EngineRecord } from "./record.ts";
 import { readTask } from "./tools/read-task.ts";
 import type { BotSetup, TurnClock } from "./turns/runner.ts";
-import type { Message, Task, UntoldUnlink } from "./types.ts";
+import type { Task, UntoldUnlink } from "./types.ts";
 import { reachesComputer, type ContextPart } from "./wire/frames.ts";
 import {
   guardMarks,
@@ -114,14 +115,15 @@ export interface SituationFacts extends Told {
   readonly saying?: string;
 }
 
-/**
- * What a bot in `ask` is told of its mode: each program's sandbox in it lets the bot read, only a
- * change or a command is put to the person, and a change to its own settings files is refused.
- */
+/** The bot already has its start text. A shell command can need approval even for a look. */
+const READ_GUIDANCE =
+  "Use the instructions and notes supplied here. Skip shell commands to reread them. " +
+  "For other files, use your read tool if available. ";
 export const ASKS_FIRST_TEXT =
-  "In asks-first mode you don't need to ask before reading anything, outside your folder too. " +
-  "Before you change anything or run a command that changes something, the person is asked " +
-  `first. ${OWN_SETTINGS_RULE}`;
+  READ_GUIDANCE + `Commands and changes may require approval. ${OWN_SETTINGS_RULE}`;
+/** The same on an agent that asks before every command (`asksEveryCommand`). */
+export const ASKS_EVERY_COMMAND_TEXT =
+  READ_GUIDANCE + `Treat every command and change as requiring approval. ${OWN_SETTINGS_RULE}`;
 
 /** And, on Codex, of a call of the engine's tools it says was declined: its reply has no reason. */
 export const CODEX_DECLINED_TEXT =
@@ -195,10 +197,10 @@ export const TRASH_TEXT =
 export const COPY_TEXT = "Copy codes and names exactly as they are written.";
 /** What a bot is told of figures, its own and another bot's. Nothing checks an answer against it. */
 export const FIGURES_TEXT =
-  "When an answer needs arithmetic, work it out with a command, never in your head: every line " +
-  `and the total. Show the lines with the answer. ${COPY_TEXT} When another bot gives you numbers ` +
-  "from a file you have, run the calculation yourself before you pass them on, and say so if they " +
-  "differ.";
+  "Work out small sums yourself. Use a command only for long calculations or many numbers, and " +
+  "then for every line and the total, never in your head. Show the lines with the answer. " +
+  `${COPY_TEXT} When another bot gives you numbers from a file you have, run the calculation ` +
+  "yourself before you pass them on, and say so if they differ.";
 /** Claude Code and bots that cannot run commands get just the reminder about codes and names. */
 const figuresText = ({
   agent,
@@ -212,6 +214,13 @@ export const LEARN_TEXT =
 /** And of writing a skill, when it may write its `skills/`. */
 export const SKILL_TEXT =
   "Write a multi-step job you repeat, or one the person asks for, as a skill in skills/<name>/SKILL.md.";
+
+/**
+ * And of a tool server it adds: its program looks for them as it starts, and one that runs goes on
+ * with the chat until that was quiet for `SESSION_IDLE_MS` (`turns/runner.ts`).
+ */
+export const TOOL_SERVER_TEXT =
+  "Tell the person new tool servers work in new chats at once and here after ten quiet minutes.";
 
 /** The situation text and the engine's rules stay under this many bytes; a tools text has its own size. */
 export const SITUATION_MAX_BYTES = 6000;
@@ -401,7 +410,7 @@ export function buildSituation(facts: SituationFacts): string {
       "person: it gives the date and time and what has changed. Use it silently.",
   );
   if (facts.permissions === "ask") {
-    lines.push(ASKS_FIRST_TEXT);
+    lines.push(asksEveryCommand(facts.agent) ? ASKS_EVERY_COMMAND_TEXT : ASKS_FIRST_TEXT);
     if (facts.agent === "codex") lines.push(CODEX_DECLINED_TEXT);
   }
   if (facts.askFirst !== undefined) lines.push(askFirstText(facts.askFirst));
@@ -409,6 +418,7 @@ export function buildSituation(facts: SituationFacts): string {
   if (!facts.resumed) lines.push(NAMED_FILE_TEXT, TRASH_TEXT, figuresText(facts));
   lines.push(LEARN_TEXT);
   if (facts.writesSkills !== false) lines.push(SKILL_TEXT);
+  if (facts.runsCommands !== false) lines.push(TOOL_SERVER_TEXT);
   if (facts.rules !== "") lines.push(facts.rules);
   if (facts.tools !== undefined && facts.tools !== "") lines.push(facts.tools);
   return lines.join("\n");
@@ -470,8 +480,11 @@ export function buildTurnNote(input: {
   readonly timeZone: string;
   readonly current: Told;
   readonly told: Told | undefined;
-  /** The names of the threads the person unlinked since a note last told of an unlink. */
-  readonly unlinked?: readonly string[];
+  /**
+   * The threads the person unlinked since a note last told of an unlink. `unread`: the bot has no
+   * other way to read it.
+   */
+  readonly unlinked?: readonly { readonly name: string; readonly unread: boolean }[];
   /** What of the bot's own text is no longer what its conversation was given. */
   readonly changed?: ChangedText;
   /** As its start text has it (`SituationFacts.saying`). */
@@ -507,8 +520,9 @@ export function buildTurnNote(input: {
     }
     lines.push(team === "" ? "This task is no longer for a bot team." : team);
   }
-  for (const name of input.unlinked ?? []) {
-    lines.push(`The person unlinked the thread "${value(name)}": you can no longer read it.`);
+  for (const { name, unread } of input.unlinked ?? []) {
+    const what = `The person unlinked the thread "${value(name)}"`;
+    lines.push(unread ? `${what}: you can no longer read it.` : `${what} from a message.`);
   }
   for (const [kind, [removed, now]] of Object.entries(CHANGED_WORDS)) {
     const text = input.changed?.[kind as GivenKind];
@@ -621,7 +635,6 @@ export interface Situation {
    */
   start(
     task: Task,
-    messages: readonly Message[],
     bot: BotSetup,
     machine?: string,
     resumed?: boolean,
@@ -710,13 +723,13 @@ export function createSituation(options: {
       ...(team && { team }),
     };
   };
-  const startedBy = (task: Task, messages: readonly Message[]): StartedBy => {
+  const startedBy = (task: Task): StartedBy => {
     const starter = task.startedBy?.botId;
     if (starter) {
       const name = record.view((state) => state.bot(starter)?.name);
       return { by: "bot", name: name ?? "since removed" };
     }
-    const checkInId = messages.find((message) => message.role === "person")?.checkInId ?? null;
+    const checkInId = record.view((state) => state.beganWith(task.id));
     if (checkInId === null) return { by: "person" };
     const read = record.readers()["checkin.get"]?.({ checkInId });
     const name =
@@ -724,16 +737,23 @@ export function createSituation(options: {
     return { by: "check-in", name };
   };
   /** What a bot is told of what to say while it works on `task`: by who reads along. */
-  const sayingFor = (task: Task, messages: readonly Message[]): { saying?: string } => {
+  const sayingFor = (task: Task): { saying?: string } => {
     // A routine's run, also of one the bot scheduled itself.
-    const first = messages.find((message) => message.role === "person");
-    if (first !== undefined && first.checkInId !== null) return {};
+    if (record.view((state) => state.beganWith(task.id)) !== null) return {};
     // A task a bot started for itself is the person's.
     const asked = (task.startedBy?.botId ?? task.botId) !== task.botId;
     return { saying: asked ? LAST_MESSAGE_TEXT : MOVED_ON_TEXT };
   };
+  /** Whether `read_task` refuses the task's bot an unlinked task: not its own, nor one it started. */
+  const unreadBy = (task: Task, linkedId: string): boolean =>
+    record.view((state) => {
+      const linked = state.task(linkedId);
+      if (linked?.botId === task.botId || linked?.startedBy?.botId === task.botId) return false;
+      // Another message may still link it.
+      return state.linkReach(task.botId, task.id, linkedId) === "unlinked";
+    });
   return {
-    start(task, messages, bot, machine, resumed = false) {
+    start(task, bot, machine, resumed = false) {
       const elsewhere = machine !== undefined;
       const work = bot.forWork;
       const facts = told(task, machine, work !== undefined);
@@ -746,8 +766,8 @@ export function createSituation(options: {
         ...(!elsewhere && { folder: bot.folder }),
         ...(computer === undefined || elsewhere || work ? {} : { computer }),
         timeZone: zone,
-        startedBy: startedBy(task, messages),
-        ...sayingFor(task, messages),
+        startedBy: startedBy(task),
+        ...sayingFor(task),
         // What it may do from there is told in full by its own rules, how it asks included.
         rules: work === undefined ? (bot.rules ?? "") : workRules(work),
         ...(bot.permissions === undefined || work ? {} : { permissions: bot.permissions }),
@@ -790,15 +810,11 @@ export function createSituation(options: {
         timeZone: zone,
         current,
         told: last,
-        unlinked: unlinked.map((link) => link.name),
+        unlinked: unlinked.map(({ name, taskId }) => ({ name, unread: unreadBy(task, taskId) })),
         ...(changed !== undefined && { changed }),
         ...(bot && { agent: bot.agent }),
         runsCommands: mayRunCommands(bot?.rules),
-        ...(last === undefined &&
-          sayingFor(
-            task,
-            record.view((state) => state.messages(task.id)),
-          )),
+        ...(last === undefined && sayingFor(task)),
       });
       return { context, told: current, unlinked };
     },

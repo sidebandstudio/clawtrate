@@ -27,8 +27,8 @@
             - listitem:
               - button "Main"
             - listitem:
-              - button "Pip, Otto and Marlow, working": Pip, Otto and Marlow
-              - button "Settle Pip, Otto and Marlow" [disabled]
+              - button "Real estate, working": Real estate
+              - button "Settle Real estate" [disabled]
             - listitem:
               - button "Trip to the coast in March, last run failed": Trip to the coast in March
               - button "Settle Trip to the coast in March"
@@ -81,11 +81,11 @@
         - button "Open in Marlow"
       - 'region "Marlow asks: Which day suits you for the tour?"':
         - heading "Which day suits you for the tour?" [level=2]
-        - radiogroup "Which day suits you for the tour?":
+        - group "Which day suits you for the tour?":
           - listitem:
-            - radio "Thursday at 5:30 PM"
+            - button "Thursday at 5:30 PM"
           - listitem:
-            - radio "Saturday at 10:00 AM"
+            - button "Saturday at 10:00 AM"
         - textbox "Type your own answer"
         - button "Send this answer" [disabled]
     - button "Marlow needs you. Otto is working. Show the team.": Marlow needs you. Otto is working
@@ -93,5 +93,6 @@
   - button "Attach files"
   - textbox "Message Pip"
   - button "Stop everyone in Real estate": Stop all
+  - text: Runs on Claude Code
   - status
 - status

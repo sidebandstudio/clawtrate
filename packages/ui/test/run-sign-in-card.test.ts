@@ -39,7 +39,7 @@ setUpRailWorld();
 const ENDED = 100;
 const OWNER = ["read", "operate", "manage", "owner"];
 type Facts = {
-  plan: "codex" | "work";
+  plan: "codex" | "work" | "claude";
   scopes: string[];
   /** The computer the bot works on now; none: the engine's own. */
   worksOn?: string | undefined;
@@ -49,6 +49,7 @@ type Facts = {
   connection?: object;
   /** Of the run: what the record says of it beside its plan. */
   run?: object;
+  app?: string;
 };
 
 function stateOf({
@@ -77,12 +78,13 @@ function stateOf({
     ...{ models: [], modelsListed: false, modelsAt: null, homeChanged: false },
     ...more,
   });
+  const program = plan === "claude" ? "claude" : "codex";
   const shell = {
     ...{ t: "shell", sequence: 1, tasks: [], botsElsewhere: true },
     bots: [
       {
         ...{ id: "pip", name: "Pip", label: null, createdAt: 1, checkIns: 0, nextCheckInAt: null },
-        ...{ picture: null, agent: "codex", model: null, effort: null, fast: false },
+        ...{ picture: null, agent: program, model: null, effort: null, fast: false },
         ...{ permissions: "ask", subscription: plan, status: "ready", failure: null, nameBy: null },
         ...{ previousName: null, renameId: null, commandsRev: 0, pictureRev: 0 },
         ...(worksOn && { worksOn }),
@@ -91,11 +93,14 @@ function stateOf({
     machines: [{ id: "air", name: "MacBook Air", createdAt: 1, lastSeenAt: 1, connected: true }],
     subscriptions: [
       sub("codex", "Codex", { startsHere: true }),
+      ...(plan === "claude"
+        ? [sub("claude", "Claude Code", { agent: "claude", isDefault: true })]
+        : []),
       sub("work", "Work", { state: "ready", signingIn: false, lastSignIn: null, ...work }),
     ],
     agents: [
       {
-        ...{ agent: "codex", state: "ready", canInstall: true, canSignIn: true, lookedAt: 90 },
+        ...{ agent: program, state: "ready", canInstall: true, canSignIn: true, lookedAt: 90 },
         ...{ installCommand: null, installing: false, installUnfinished: false, signingIn: false },
         ...{ lastSignIn: null, modelsListed: true, models: [] },
         ...agent,
@@ -142,7 +147,11 @@ async function mount(first: Facts, answers: Record<string, unknown> = {}) {
   } as Run;
   const transcript = {
     ...{ ...emptyActivity, sessionKey: "t1", status: "ready", outbox: [], error: null },
-    ...{ items: [{ id: "m1", role: "user", blocks: [] }], runs: [run], hasMore: false },
+    ...{
+      items: [{ id: "m1", role: "user", blocks: [], app: first.app }],
+      runs: [run],
+      hasMore: false,
+    },
     ...{ live: null, loadedAt: 9 },
   } as unknown as Transcript;
   function Card() {
@@ -178,6 +187,39 @@ const press = (name: string, nth = 0) =>
     )[nth];
     (found!.props.onClick as (event: object) => void)({});
   });
+
+it("#7352: a missing app is named before a press sends the message without it", async () => {
+  const over = Object.assign(new Error("Pip has used its 1,000 tokens."), {
+    weekLimit: {
+      botId: "pip",
+      botName: "Pip",
+      tokens: 1000,
+      resetsAt: Date.now() + 3600000,
+      mayChange: true,
+    },
+  });
+  const at = await mount(
+    {
+      plan: "codex",
+      scopes: OWNER,
+      app: "lifts",
+      told: { apps: [] },
+      connection: { apps: true, retryTargets: true },
+      run: { error: { kind: "other", message: "That app is no longer available." } },
+    },
+    { retryNotRun: over, sendAgain: over },
+  );
+  expect(text()).toContain("That app is no longer available.");
+  expect(at.asked).toEqual([]);
+  await press("Send without app");
+  await press("Send once anyway");
+  // Without the app, still only on the plan and computer shown.
+  const retryOn = { subscription: "codex", worksOn: null };
+  expect(at.asked).toMatchObject([
+    { withoutApp: "lifts", retryOn },
+    { withoutApp: "lifts", retryOn, pastWeekLimit: true },
+  ]);
+});
 
 const signedOut = { state: "not-signed-in", lookedAt: ENDED + 1 };
 const signedIn = { state: "ready", lookedAt: ENDED + 2 };
@@ -275,6 +317,24 @@ it.each(["work", "codex"] as const)(
   },
 );
 
+it("#7395: moving the bot keeps the missing program on the old card and leaves the new one for the next message", async () => {
+  const at = await mount({
+    plan: "codex",
+    scopes: OWNER,
+    agent: { state: "not-found" },
+    run: { error: { kind: "not-found", subscription: "codex", message: "" } },
+  });
+  expect(buttons()).toEqual(["Set up"]);
+  await at.becomes({ plan: "claude" });
+  expect(text()).toContain("Codex was missing on studio");
+  expect(text()).toContain("Your next message uses Claude Code.");
+  expect(buttons()).toEqual([]);
+  await at.becomes({ agent: signedIn });
+  expect(buttons()).toEqual([]);
+  await at.becomes({ plan: "codex" });
+  expect(buttons()).toEqual(["Try again"]);
+});
+
 const kinds = ["not-signed-in", "not-found", "auth-required"].flatMap((kind) =>
   (["retryNotRun", "sendAgain"] as const).map((type) => [kind, type] as const),
 );
@@ -331,7 +391,7 @@ it("#6507: a plan found signed out where the engine can't start its sign-in says
   const own = await mount({ plan: "codex", scopes: OWNER }, { refreshAccounts: undefined });
   await press("Sign in");
   await own.becomes({ agent: { ...signedOut, canSignIn: false } });
-  expect(text()).toContain("Sign in inside Codex itself, then press Check again.");
+  expect(text()).toContain("Clawtrate can't start Codex's sign-in here.");
   expect(text()).not.toContain("Couldn't check");
   await press("Check again");
   expect(own.types()).toEqual(["refreshAccounts", "refreshAccounts"]);

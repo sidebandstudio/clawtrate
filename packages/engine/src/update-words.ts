@@ -4,6 +4,9 @@
 // calls the engine Clawtrate, so it has its own for those that name it. `status` is read later, so
 // what may be otherwise by then it says in the past (`…Then`).
 
+/** How long the engine waits for runs to finish before restarting for an update. */
+export const UPDATE_BOT_WAIT_MINUTES = 10;
+
 export const UPDATE_REASONS = {
   "no-feed": "Couldn't reach the update server.",
   "bad-signature":
@@ -23,6 +26,13 @@ export const UPDATE_REASONS_THEN = {
   "no-file": "There was no engine release for this kind of computer yet.",
   "not-newer": "The newest release was older than this engine.",
 } as const;
+
+/** Older engines have no update call. An engine unable to start its updater may be current. */
+export const updateTooOld = (on: string) =>
+  `Clawtrate ${on} is too old to update from here. Open it there: it offers the update.`;
+
+export const updateUnsupported = (on: string) =>
+  `Clawtrate ${on} can't start its updater. Update it the way it was installed.`;
 
 /** `on`: "on mini-2". */
 export const updateFileKept = (on: string): string =>

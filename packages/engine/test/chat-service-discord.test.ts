@@ -380,7 +380,7 @@ it('#4187: "See it" shows the waiting answer at the address the press brought, e
     })),
   );
   expect(service.texts()).toEqual([]);
-  // Settled, each copy goes, and so does the line everyone sees.
+  // Only the private copies get the result.
   press("post");
   await soon(() => expect(sent("card-gone")).toHaveLength(3));
   expect(sent("card-gone").map(({ reply }) => reply)).toEqual([
@@ -388,8 +388,13 @@ it('#4187: "See it" shows the waiting answer at the address the press brought, e
     one.reply.token,
     two.reply.token,
   ]);
-  for (const { what } of sent("card-gone"))
-    expect(what).toEqual({ as: "card-gone", card, posted: true });
+  for (const { reply, what } of sent("card-gone"))
+    expect(what).toEqual({
+      as: "card-gone",
+      card,
+      posted: true,
+      ...(reply && { text: "Posted in this channel." }),
+    });
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));
   const late = press("see");
   expect(await service.got(late.eventId)).toBe("duplicate");

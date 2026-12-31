@@ -33,7 +33,7 @@ const tides = {
 } as unknown as Routine;
 
 /** The routine's page and its row over one set of actions, each Run now answered by the test. */
-async function drawn() {
+async function drawn(routine = tides) {
   const said: string[] = [];
   const answers: ((result: RoutineRunNow) => void)[] = [];
   const bridge = {
@@ -44,10 +44,10 @@ async function drawn() {
         ? new Promise((resolve) => answers.push(resolve))
         : Promise.resolve(null),
   } as unknown as ClawtrateBridge;
-  let runNow!: (routine: Routine) => Promise<boolean>;
+  let runNow!: ReturnType<typeof useRoutineActions>["runNow"];
   const nothing = () => {};
   function Routines() {
-    const actions = useRoutineActions((text) => void said.push(text), [tides], 1, {
+    const actions = useRoutineActions((text) => void said.push(text), [routine], 1, {
       gatewayId: "engine-1",
       target: 1,
       connectedAt: 1,
@@ -56,9 +56,9 @@ async function drawn() {
     return createElement(
       "div",
       null,
-      createElement(RunNoteLine, { note: actions.runs[tides.id], paused: false }),
+      createElement(RunNoteLine, { note: actions.runs[routine.id], routine }),
       createElement(ScheduleList, {
-        routines: [tides],
+        routines: [routine],
         bot: null,
         ownerOf: () => ({ id: "otto", name: "Otto" }) as Bot,
         now,
@@ -79,16 +79,38 @@ async function drawn() {
   return {
     said,
     /** The page's button and the row's menu both press this. */
-    press: () => act(async () => void runNow(tides)),
+    press: () => act(async () => void runNow(routine)),
     answer: (result: RoutineRunNow, which = 0) =>
       act(async () => answers.splice(which, 1)[0]!(result)),
     page: () => shown("run-note"),
     row: () => shown("routine-run-note"),
+    label: () => tree.root.findAllByProps({ title: routine.name })[0]!.props["aria-label"],
     wait: (ms: number) => act(async () => void vi.advanceTimersByTime(ms)),
   };
 }
 
-const UNCONFIRMED = { status: "unknown", error: "The engine didn't confirm it." } as const;
+const UNCONFIRMED = {
+  status: "unknown",
+  error: "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+} as const;
+
+it("#6700: Run now shows the same wait on the page, row and schedule label", async () => {
+  const view = await drawn({
+    ...tides,
+    lastStatus: "skipped",
+    lastSkip: "busy",
+    lastTurn: "running",
+    waitsOn: "work",
+    waitsIn: "Shelf counts",
+  });
+  await view.press();
+  await view.answer({ status: "already-running" });
+  const wait = "Waiting for earlier work in “Shelf counts”";
+  expect(view.label()).toContain(wait.toLowerCase());
+  expect(view.page()).toEqual([wait]);
+  expect(view.row()).toEqual([wait]);
+  expect(view.said).toEqual([]);
+});
 
 it("#6426: a start is said aloud; a press that finds it running says so on its page and its row, silently", async () => {
   const view = await drawn();
@@ -102,8 +124,12 @@ it("#6426: a start is said aloud; a press that finds it running says so on its p
   expect(view.row()).toEqual(["Already running"]);
   await view.press();
   await view.answer(UNCONFIRMED);
-  expect(view.page()).toEqual(["Not confirmed. The engine didn't confirm it."]);
-  expect(view.row()).toEqual(["Not confirmed. The engine didn't confirm it."]);
+  expect(view.page()).toEqual([
+    "Not confirmed. Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  ]);
+  expect(view.row()).toEqual([
+    "Not confirmed. Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  ]);
   expect(view.said).toEqual(["Queued Tide check for otto"]);
 });
 
@@ -129,7 +155,9 @@ it("#6426: an earlier press's note never clears or stands over a later one's", a
   await view.press();
   await view.answer(UNCONFIRMED);
   await view.wait(2_000);
-  expect(view.page()).toEqual(["Not confirmed. The engine didn't confirm it."]);
+  expect(view.page()).toEqual([
+    "Not confirmed. Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  ]);
   // Two presses from the row's menu, the first answered after the second began.
   await view.press();
   await view.press();
@@ -137,11 +165,15 @@ it("#6426: an earlier press's note never clears or stands over a later one's", a
   expect(view.row()).toEqual([]);
   await view.answer(UNCONFIRMED);
   await view.wait(5_000);
-  expect(view.row()).toEqual(["Not confirmed. The engine didn't confirm it."]);
+  expect(view.row()).toEqual([
+    "Not confirmed. Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  ]);
   // Answered the other way round, the later press still has the last word.
   await view.press();
   await view.press();
   await view.answer(UNCONFIRMED, 1);
   await view.answer({ status: "already-running" });
-  expect(view.page()).toEqual(["Not confirmed. The engine didn't confirm it."]);
+  expect(view.page()).toEqual([
+    "Not confirmed. Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+  ]);
 });

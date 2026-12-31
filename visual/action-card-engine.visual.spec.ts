@@ -9,6 +9,7 @@
 // make_bot outside Otto's main chat offers to open it (packages/core/src/main-conversation.ts).
 import { pairedMac } from "./paired-mac.ts";
 import { test, type Locator, type Page } from "@playwright/test";
+import { commandDoes } from "../packages/core/src/command-title.ts";
 import type { ClawtrateState, StepRead, Transcript } from "../packages/core/src/index.ts";
 import type { Message, RequestAction, Turn, WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
@@ -231,6 +232,39 @@ function services(): TaskRecord {
   return { ...held, items, messages: [asked!, { ...replied!, callsBefore: 5, ordinal: 6 }] };
 }
 
+const FOLDER = "/srv/clawtrate/bots/otto";
+const SHEET = "Read the sheet in Delivery.xlsx";
+/** Commands Otto ran, each with the bot's own words for it, if any. */
+const COMMANDS: readonly (readonly [command: string, description?: string])[] = [
+  [`unzip -p "${FOLDER}/Delivery.xlsx" xl/worksheets/sheet1.xml | head -c 400`, SHEET],
+  [`cat -n "${FOLDER}/north/list.md"`],
+  [`cat -n "${FOLDER}/south/list.md"`],
+  ["cat -n /srv/old/list.md", "Read the list"],
+  [`cd "${FOLDER}" && cat north/list.md && rm -f south/list.md`, "Read the list"],
+];
+
+/** Otto's turn with `COMMANDS`, as an engine that says what each does sends it, or one before it. */
+function commandRows(says: boolean): TaskRecord {
+  const held = record(true);
+  const items = COMMANDS.map(([title, said], at) => {
+    const does = says && commandDoes(title, { folder: FOLDER, ...(said && { said }) });
+    return {
+      ...held.items[0]!,
+      id: `command-${at}`,
+      title,
+      detail: "ok",
+      ordinal: at + 1,
+      ...(does && { does }),
+    };
+  });
+  const [asked, replied] = held.messages;
+  return {
+    ...held,
+    items,
+    messages: [asked!, { ...replied!, callsBefore: 5, ordinal: 6 }],
+  };
+}
+
 const transcript = (page: Page) => page.getByTestId("transcript");
 
 /** The command's card, opened in its run's block, on Readable. */
@@ -358,6 +392,46 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await card.getByRole("tab", { name: "Raw" }).click();
       await expect(card).toContainText("ListMcpResourcesTool");
     });
+
+    for (const says of [true, false]) {
+      const engine = says ? "says what a command does" : "doesn't say what a command does yet";
+      test(`#6643: commands in a row from an engine that ${engine}, each row whole in its details`, async ({
+        page,
+      }) => {
+        await onTurn(page, commandRows(says));
+        await openRunActions(page);
+        const fold = transcript(page).locator("details.card.action[data-fold]");
+        await fold.locator(":scope > summary").click();
+        const rows = fold.getByTestId("tool-call");
+        await expect(rows).toHaveCount(COMMANDS.length);
+        const names = await rows
+          .locator(":scope > summary")
+          .evaluateAll((all) => all.map((row) => row.getAttribute("aria-label")));
+        expect(names).toEqual(
+          says
+            ? [
+                "Read the sheet in Delivery.xlsx, done",
+                "Ran cat north/list.md, done",
+                "Ran cat south/list.md, done",
+                "Ran cat /srv/old/list.md, done",
+                "Ran: Delete south/list.md, done",
+              ]
+            : [
+                `Ran unzip -p "${FOLDER}/Delivery.xlsx" xl/worksheets/sheet1.xml | head -c 400, done`,
+                `Ran cat -n "${FOLDER}/north/list.md", done`,
+                `Ran cat -n "${FOLDER}/south/list.md", done`,
+                "Ran cat -n /srv/old/list.md, done",
+                "Ran cat north/list.md && rm -f south/list.md, done",
+              ],
+        );
+        const beyond = await transcript(page).evaluate((el) => el.scrollWidth - el.clientWidth);
+        expect(beyond).toBeLessThanOrEqual(0);
+        const scene = says ? "command-rows" : "command-rows-earlier-engine";
+        await picture(transcript(page), `${scene}-dark-${size.name}.png`);
+        await rows.last().locator(":scope > summary").click();
+        await expect(rows.last()).toContainText(COMMANDS.at(-1)![0]);
+      });
+    }
 
     test("#1903: a failed service tool has a readable summary and keeps its error in Readable and Raw", async ({
       page,
@@ -555,8 +629,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await info.click();
         await expect(card.getByRole("note")).toHaveText(
           "Clawtrate runs without opening a window. Allow for this run ends when Otto is done. " +
-            "Allow for this task and Always allow last until you turn them off in " +
-            "Settings › Computer use.",
+            "Allow for this task and Always allow last until you turn them off.",
         );
         await picture(card, `mac-${where}-install-info-dark-${size.name}.png`);
         await page.keyboard.press("Escape");
@@ -659,6 +732,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           command.type === "resolveApproval" ? new Promise(() => {}) : invoke(command);
       });
       const allow = transcript(page).getByRole("button", { name: "Allow for this task" });
+      await expect(allow).toBeEnabled();
       await allow.focus();
       await page.keyboard.press("Enter");
       await expect(allow).toBeDisabled();
@@ -729,7 +803,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await page.keyboard.press("Escape");
         const allowed = { status: "answered", answer: { optionId: "allow_once" } };
         const done = transcript(page).getByText(
-          `Clawtrate is installed on ${mac}. Otto can still use it in every task.`,
+          `Clawtrate was installed on ${mac} again. Otto could already use it in every task.`,
           { exact: true },
         );
         for (const status of ["skipped", "closed", "answered"]) {
@@ -766,6 +840,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           ),
         )
         .toMatchObject({ approvalId: "turn-1:reinstall", decision: "deny" });
+      // The fixture resolves Stop after sending it. Let it finish before reusing the request id.
+      await expect(
+        transcript(page).getByText("Computer use stopped.", { exact: true }),
+      ).toBeVisible();
       // #3617: a Manager, whose no the engine takes and whose yes it doesn't.
       await pairedMac(page);
       await show({
@@ -874,7 +952,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             },
           }));
         });
-        await card.locator(".request-actions button").first().press("Enter");
+        const decision = card.locator(".request-actions button").first();
+        await expect(decision).toBeEnabled();
+        await decision.press("Enter");
         await expect
           .poll(() =>
             page.evaluate(() =>
@@ -1750,6 +1830,21 @@ for (const [size, theme] of [
       await expect(card).toContainText(`Otto couldn't finish this turn`);
       await expect(card.getByRole("button", { name: "Details" })).toBeVisible();
       await expect(card).not.toContainText("The reason is under Details.");
+    });
+
+    test("#7397: the tool and the run each say why they failed when the reasons differ", async ({
+      page,
+    }) => {
+      const held = titledTools("failed");
+      const reason = "The connection closed.";
+      await onTurn(
+        page,
+        { ...held, turns: [{ ...held.turns[0]!, failureMessage: reason }] },
+        "show",
+        theme,
+      );
+      await expect(cardsInView(page).locator(":scope > summary")).toContainText(FAILED_RENDER);
+      await expect(transcript(page).getByTestId("turn-error")).toContainText(reason);
     });
 
     test("#3339: the failed call with nothing said under it: the card says the reason", async ({

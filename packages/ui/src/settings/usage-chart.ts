@@ -8,12 +8,16 @@ import {
   usageView,
   type AvatarColor,
   type Bot,
+  type GatewayAccount,
   type UsageGrouping,
   type UsageHistory,
   type UsageHistoryRow,
   type UsageLine,
   type UsageView,
 } from "@clawtrate/core";
+import { providerName, REMOVED, removedName } from "../bots/runs-on-words.ts";
+import { isNotAvailable } from "../not-available.ts";
+import { readWhen } from "../usage/words.ts";
 import { apiEquivalent, equivalentOf } from "../usage/prices.ts";
 
 /** What the large figures choose to chart. */
@@ -170,9 +174,22 @@ export const MISSING_WORDS: Record<Missing, string> = {
   unpriced: "No published price",
 };
 
+/** A bot created after counting began is known to have used nothing in an idle range. */
+export function idleBotMissing(
+  bot: Pick<Bot, "createdAt">,
+  history: UsageHistory,
+  known: boolean,
+): Missing | null {
+  const created = bot.createdAt ?? 0;
+  if (known || created >= Math.max(history.countedFrom ?? 0, history.cut ?? 0)) return null;
+  return history.cut !== undefined && created < history.cut ? "omitted" : "uncounted";
+}
+
 /** A line of the chart, or a bot's: `missing` says why each value that is null isn't known. */
 export type ChartLine = Omit<UsageLine, "total"> & {
   missing: (Missing | null)[];
+  /** Whether each bucket had at least one reported/valued run (distinguishes reported 0 from idle). */
+  valued?: boolean[];
   total: number | null;
   /** Why the total isn't known; null when it is. */
   none: Missing | null;
@@ -255,6 +272,7 @@ export function usageReport(
       ...line,
       values: line.values.map((value, i) => (missing[i] ? null : value)),
       missing,
+      valued: line.values.map((_, i) => (tally[i]?.valued ?? 0) > 0),
       total: none ? null : line.total,
       none,
     };
@@ -311,21 +329,41 @@ export function drawnLines(
     })),
     ...(rest.length === 0
       ? []
-      : [
-          {
-            key: OTHERS,
-            name: `${rest.length} others`,
-            values: rest[0]!.values.map((_, i) =>
-              rest.every((line) => line.values[i] === null)
-                ? null
-                : rest.reduce((sum, line) => sum + (line.values[i] ?? 0), 0),
-            ),
-            missing: rest[0]!.missing.map((_, i) =>
-              rest.every((line) => line.values[i] === null) ? rest[0]!.missing[i]! : null,
-            ),
-            tone: 0,
-          },
-        ]),
+      : (() => {
+          const grouped = rest[0]!.values.map((_, i) => {
+            const missingReasons = rest
+              .map((line) => line.missing[i])
+              .filter((reason): reason is Missing => reason !== null);
+            const hasKnown = rest.some(
+              (line) =>
+                line.values[i] !== null &&
+                (line.valued !== undefined ? line.valued[i] : line.values[i]! > 0),
+            );
+            if (missingReasons.length > 0 && !hasKnown) {
+              const reason: Missing = missingReasons.includes("uncounted")
+                ? "uncounted"
+                : missingReasons.includes("omitted")
+                  ? "omitted"
+                  : missingReasons.includes("unpriced")
+                    ? "unpriced"
+                    : "unreported";
+              return { value: null, missing: reason };
+            }
+            return {
+              value: rest.reduce((sum, line) => sum + (line.values[i] ?? 0), 0),
+              missing: null,
+            };
+          });
+          return [
+            {
+              key: OTHERS,
+              name: `${rest.length} others`,
+              values: grouped.map((entry) => entry.value),
+              missing: grouped.map((entry) => entry.missing),
+              tone: 0,
+            },
+          ];
+        })()),
   ];
 }
 
@@ -395,4 +433,151 @@ export function windowTitle(title: string): string {
 export function limitColumns(titles: readonly string[]): string[] {
   const main = ["5 hours", "Weekly"].filter((each) => titles.includes(each));
   return main.length > 0 ? main : [...new Set(titles)].slice(0, 2);
+}
+
+export const HISTORY_LOADING = "Reading what your bots used…";
+export const historyFailed = (machine: string) =>
+  `Couldn't read what your bots used from ${machine}.`;
+
+export const GROUPINGS: ReadonlyArray<readonly [UsageGrouping, string]> = [
+  ["account", "Providers"],
+  ["bot", "Bots"],
+];
+export const FIGURES: readonly UsageFigureKind[] = ["total", "cost", "cached"];
+/** A reading older than this says so where it is shown, not only behind the "i". */
+export const OLD_READING_MS = 15 * 60_000;
+/** The engine's refusal of what its runs used, to who may not see it (its `USAGE_REFUSED`). */
+export const USAGE_REFUSED = "Only a Manager or the owner can see this.";
+/**
+ * What a read of it that wasn't answered comes to: null from an engine that doesn't keep it, a
+ * refusal by the engine's own sentence, which arrives inside the message over the desktop's IPC,
+ * else a failure, which can be tried again.
+ */
+export function unread(error: unknown): null | "refused" | "failed" {
+  if (isNotAvailable(error)) return null;
+  return error instanceof Error && error.message.includes(USAGE_REFUSED) ? "refused" : "failed";
+}
+export type Names = {
+  account: (key: string, removed?: { agent: string; name?: string | undefined }) => string;
+  bot: (key: string) => string;
+};
+
+/**
+ * What a subscription is called: its agent's program, and the name a person gave it; a removed one
+ * by its last name, marked, as a new one can have the same; one not recorded.
+ */
+export function accountNamer(accounts: readonly GatewayAccount[]): Names["account"] {
+  return (key, removed) => {
+    const account = accounts.find((each) => each.id === key);
+    if (account) return providerName(account, accounts);
+    if (key === UNKNOWN_ACCOUNT) return "Provider not recorded";
+    if (!removed?.agent) return "A removed provider";
+    const { agent, name } = removed;
+    // An agent's own can't be removed: it isn't listed while its program isn't there.
+    const own = key === agent || key === `${agent}:${agent}`;
+    return `${removedName(agent, name)}${own ? "" : REMOVED}`;
+  };
+}
+
+export const botNamer = (bots: readonly Bot[]) => (key: string) =>
+  key === DELETED_BOTS
+    ? "Deleted bots"
+    : (bots.find((bot) => bot.id === key)?.name ?? "A removed bot");
+
+/** A value, or in its place why there is none. */
+const saidValue = (kind: UsageFigureKind, value: number | null, missing: Missing | null) =>
+  value === null && missing ? MISSING_WORDS[missing].toLowerCase() : valueText(kind, value, true);
+
+export function chartReading(
+  lines: readonly Drawn[],
+  view: UsageView,
+  kind: UsageFigureKind,
+  zone: string,
+) {
+  const peak = Math.max(0, ...lines.flatMap((line) => line.values.map((v) => v ?? 0)));
+  const top = scaleTop(peak);
+  const when = (i: number) => bucketName(view.starts[i]!, view.every, zone, true);
+  // A gap in the whole range has the same reason on every line.
+  const gap = (i: number) => MISSING_WORDS[lines[0]?.missing[i] ?? "uncounted"];
+  const shown = (line: Drawn, i: number) =>
+    line.values[i] === null && line.missing[i]
+      ? MISSING_WORDS[line.missing[i]]
+      : valueText(kind, line.values[i]!, true);
+  const spoken = (i: number) =>
+    [
+      when(i),
+      ...(view.known[i]
+        ? lines.map((line) => `${line.name} ${saidValue(kind, line.values[i]!, line.missing[i]!)}`)
+        : [gap(i).toLowerCase()]),
+    ].join(", ");
+  return { top, when, gap, shown, spoken };
+}
+
+/** A cut is a boundary in the requested range, even when no rows fit. */
+export function cutLine({ starts, cut, range }: UsageHistory) {
+  if (cut === undefined) return null;
+  const unit = range === "24h" ? "hour" : "day";
+  const count = starts.indexOf(cut);
+  if (count === starts.length - 1) return `Even the latest ${unit} has too much data to show.`;
+  return count === 1
+    ? `The first ${unit} is missing from this range.`
+    : `The first ${count} ${unit}s are missing from this range.`;
+}
+
+/** Under the API equivalent: that nobody owes it, and how much of the use it covers, unless all. */
+export const costNote = (covered: number) =>
+  covered < 1
+    ? `Not a bill · Prices cover ${Math.min(99, Math.max(covered > 0 ? 1 : 0, Math.floor(covered * 100)))}% of tokens`
+    : "Not a bill";
+
+export function reportWords(
+  report: ReturnType<typeof usageReport>,
+  history: UsageHistory,
+  figure: UsageFigureKind,
+  zone: string,
+  at: number,
+  now: number,
+) {
+  const { view, tokens, cost, none } = report;
+  const empty = tokens.totals.runs === 0;
+  const value: Record<UsageFigureKind, number | null> = {
+    total: tokens.totals.total,
+    cost: cost?.usd ?? (empty ? 0 : null),
+    cached: tokens.totals.cached,
+  };
+  const note = (kind: UsageFigureKind) =>
+    none[kind]
+      ? MISSING_WORDS[none[kind]]
+      : kind === "cost" && cost
+        ? costNote(cost.covered)
+        : undefined;
+  const bucket = (start: number) => bucketName(start, view.every, zone, view.every === "hour");
+  const counted = history.countedFrom;
+  const foot = [
+    view.every === "hour" ? "Hourly" : "Daily",
+    `${bucket(view.starts[0]!)} – ${bucket(view.starts.at(-1)! - 1)}`,
+    // The whole sentence is behind the "i".
+    counted !== null && counted > view.starts[0]!
+      ? `Counted from ${bucketName(counted, "day", zone)}`
+      : null,
+    now - at > OLD_READING_MS ? `Read ${readWhen(at, now)}` : null,
+  ].filter((each) => each !== null);
+  const cut = cutLine(history);
+  const nothing = empty
+    ? cut
+      ? (["Usage unavailable", cut] as const)
+      : history.ran === false
+        ? (["Nothing used yet", "What your bots use shows here after their first reply."] as const)
+        : (["No recorded usage", "Try a different account or date range."] as const)
+    : none[figure] === "unreported"
+      ? ([
+          "Not reported",
+          tokens.totals.costOnly
+            ? "The work in this range didn't report its tokens."
+            : "The work in this range didn't report what it used.",
+        ] as const)
+      : none[figure] === "unpriced"
+        ? (["No published price", "The models used in this range have none."] as const)
+        : null;
+  return { empty, value, note, foot, cut, nothing };
 }

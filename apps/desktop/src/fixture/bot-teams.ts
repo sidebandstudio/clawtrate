@@ -166,6 +166,24 @@ function answer(
   throw new Error("Nothing changed. That proposal was saved already.");
 }
 
+/** As the engine renames a team: its chats that still have the old name take the new one. */
+function renamedChats(
+  tasksByBot: ClawtrateState["tasksByBot"],
+  teamId: string,
+  teams: BotTeam[],
+  name: string,
+): ClawtrateState["tasksByBot"] {
+  const was = teams.find((team) => team.id === teamId)?.name;
+  return Object.fromEntries(
+    Object.entries(tasksByBot).map(([botId, tasks]) => [
+      botId,
+      tasks!.map((task) =>
+        task.teamChat?.teamId === teamId && task.title === was ? { ...task, title: name } : task,
+      ),
+    ]),
+  );
+}
+
 /** What the page's commands do here; undefined for any other command. */
 export function botTeamsCommand(
   command: BridgeCommand,
@@ -177,9 +195,14 @@ export function botTeamsCommand(
     unconfirmed = false;
     // The app hears of the save only after its answer was given up.
     const kept = botTeamsCommand(command, get, (state) => setTimeout(() => set(state)))!;
-    const lost = Object.assign(new Error("The engine didn't confirm it."), {
-      name: "OutcomeUnknownError",
-    });
+    const lost = Object.assign(
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+      {
+        name: "OutcomeUnknownError",
+      },
+    );
     return kept.then(() => Promise.reject(lost));
   }
   const put = (botTeams: BotTeam[]) => set({ ...get(), botTeams });
@@ -187,9 +210,10 @@ export function botTeamsCommand(
     { team, proposal }: { team: BotTeamSettings; proposal?: BotTeamPress },
     receipt: BotTeamReceipt,
     now: BotTeam[],
+    tasksByBot = get().tasksByBot,
   ) => {
     try {
-      set({ ...answer(get(), proposal, receipt, team), botTeams: now });
+      set({ ...answer(get(), proposal, receipt, team), botTeams: now, tasksByBot });
       return Promise.resolve();
     } catch (error) {
       return Promise.reject(error as Error);
@@ -220,6 +244,7 @@ export function botTeamsCommand(
         teams.map((team) =>
           team.id === command.teamId ? made(team.id, command.team, team) : team,
         ),
+        renamedChats(get().tasksByBot, command.teamId, teams, command.team.name),
       );
     case "removeBotTeam": {
       const at = teams.findIndex((team) => team.id === command.teamId);

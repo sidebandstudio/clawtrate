@@ -12,6 +12,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "message.send": "operate",
   // Settles a message.send whose answer never came, by its own id.
   "message.settle": "operate",
+  "task.branch": "operate",
   "task.handTo": "operate",
   "turn.stop": "operate",
   // Scheduling a retry and moving to try again are the engine's own until clients can show a
@@ -29,6 +30,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "request.answer": "operate",
   "request.skip": "operate",
   "task.rename": "operate",
+  "task.suggestions.dismiss": "operate",
   "task.pin": "operate",
   "task.mark": "operate",
   "task.archive": "operate",
@@ -73,6 +75,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "app.save-page": "manage",
   "app.rename": "manage",
   "app.remove": "manage",
+  "widget.remove": "manage",
   "app.restore": "manage",
   "app.purge": "manage",
   "app.version.use": "manage",
@@ -80,6 +83,7 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "app.access.set": "manage",
   "import.start": "manage",
   "import.stop": "manage",
+  "import.undo.bot": "manage",
   "import.undo.task": "manage",
   "subscription.add": "manage",
   "subscription.rename": "manage",
@@ -90,15 +94,18 @@ export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   // It lets a program run on a folder again: the owner's own press, never a paired device's.
   "subscription.home.confirm": "owner",
   "checkin.create": "manage",
+  "checkin.team.create": "manage",
   "checkin.update": "manage",
   "checkin.enable": "manage",
   "checkin.confirmTeam": "manage",
   "checkin.disable": "manage",
+  "checkin.skip": "manage",
   "checkin.keep": "manage",
   "checkin.remove": "manage",
   "checkin.restore": "manage",
   "checkin.line.undo": "manage",
   "checkin.run": "operate",
+  "checkin.run.reviewed": "operate",
   // A call is the task's messages, said instead of typed: what sends a message starts and ends one.
   "call.start": "operate",
   "call.settle": "operate",
@@ -151,6 +158,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // What a bot gets when its next turn starts in a task: its memory and instructions among it.
   "task.context": "read",
   "bot.picture": "read",
+  "tasks.missing": "read",
   "tasks.archived": "read",
   "messages.search": "read",
   "task.waiting": "read",
@@ -172,6 +180,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.list": "read",
   "checkin.get": "read",
   "checkin.created": "manage",
+  "checkin.files": "manage",
+  "checkin.team": "manage",
   // What became of a bot.create or a bot.duplicate, by its command's exact id.
   "bot.created": "manage",
   "checkin.removed": "read",
@@ -181,6 +191,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "checkins.unread": "read",
   // Whether the team chat a held routine was made for can be used again, and what may be done.
   "checkin.teamRecovery": "read",
+  // The same of any routine whose next run would be held for its team.
+  "checkin.nextTeam": "read",
   // How many runs started since a time, by bot, routine and source: counts, never a share.
   "work.counts": "read",
   // What runs used by hour or day, by bot, subscription and model: as their programs reported it.
@@ -332,6 +344,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   // A skill of the bot's own made, or archived, from its settings.
   "bot.skill.add": "manage",
   "bot.skill.remove": "manage",
+  "bot.skill.remove-checked": "manage",
   // A skill a bot made or changed in a turn, archived, or put back as it was; or one removed, put back.
   "bot.skill.undo": "manage",
   // A skill shared and switched on for bots, edited, renamed, switched, deleted or brought back: what
@@ -341,6 +354,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "library.rename": "manage",
   "library.switch": "manage",
   "library.delete": "manage",
+  "library.delete-checked": "manage",
   "library.restore": "manage",
   "library.undo": "manage",
   // A change a bot made to its own job, instructions or Ask before changes, put back as it was.
@@ -406,6 +420,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "bots.move": "manage",
   // A device's own push address, set or cleared by that device's socket alone.
   "device.push.set": "read",
+  "device.activity.set": "read",
   "device.push.clear": "read",
   // It turns every device out, and only the owner's own app can let one in again.
   "sharing.off": "owner",
@@ -419,6 +434,8 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "lan.off": "owner",
   // It makes a new key for the engine, which no device paired before knows: as for the network.
   "key.renew": "owner",
+  // Whether the bots of a copied engine work here (`copied.ts`).
+  "copied.answer": "manage",
   // The engine's own update from its signed feed, which names nothing else: a paired app, a phone
   // among them, may ask for it, as it may install an agent's program. Only the update itself runs
   // anything, and it stops the bots' running turns only when asked to (`now`). Only while the

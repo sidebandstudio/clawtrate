@@ -33,7 +33,8 @@ async function line(page: Page) {
         at.lose = null;
         at.lost += 1;
         if (lose === "unsent") {
-          const error = "Not connected to the engine.";
+          const error =
+            "Clawtrate isn't connected to your bots' computer right now. Try again once it is.";
           return ws.send(JSON.stringify({ type: "result", id, ok: false, error }));
         }
         gone.add(id);
@@ -77,7 +78,10 @@ const bots = (page: Page, name: RegExp) =>
 
 /** A bot there already, so New bot isn't first setup. */
 async function firstBot(page: Page) {
-  await page.getByTestId("first-run").getByRole("button", { name: "Start" }).click();
+  await page
+    .getByTestId("first-run")
+    .getByRole("button", { name: "Set up your first bot" })
+    .click();
   const { dialog, name, job } = parts(page);
   await name.fill("Ostrel");
   await job.fill("Keeps the other notes.");
@@ -281,7 +285,9 @@ for (const [says, mossAsks, fernAsks] of [
       at.lose = "unsent";
       await create.click();
       await expect.poll(() => at.lost).toBe(1);
-      await expect(dialog).toContainText("Not connected to the engine.");
+      await expect(dialog).toContainText(
+        "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+      );
       await dialog.getByRole("button", { name: "Close", exact: true }).click();
 
       await card.getByRole("button", { name: "Set it up" }).click();

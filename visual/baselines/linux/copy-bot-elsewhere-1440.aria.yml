@@ -1,0 +1,11 @@
+- dialog "Duplicate Pip":
+  - banner:
+    - heading "Duplicate Pip" [level=2]
+    - button "Close"
+  - paragraph: Clawtrate is now connected to another computer. What you typed stays here. Go back to this Mac to finish.
+  - text: Name of the copy
+  - textbox "Name of the copy": Pip for work
+  - contentinfo:
+    - button "Cancel"
+    - button "Duplicate" [disabled]
+  - status

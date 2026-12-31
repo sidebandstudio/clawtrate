@@ -70,7 +70,7 @@ async function line(page: Page, holds: Held) {
 async function filled(page: Page) {
   const firstRun = page.getByTestId("first-run");
   await expect(firstRun.locator('[data-agent="claude"]')).toHaveAttribute("data-state", "ready");
-  await firstRun.getByRole("button", { name: "Start" }).click();
+  await firstRun.getByRole("button", { name: "Set up your first bot" }).click();
   const dialog = page.getByTestId("new-bot");
   await dialog.getByRole("textbox", { name: "Name" }).fill("Wrenna");
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps the trays in order.");
@@ -183,7 +183,12 @@ test("#6638: a bot of the same name made elsewhere never gets the request, and N
     await expect(field(next)).toHaveValue("");
     await next.keyboard.press("ControlOrMeta+n");
     const dialog = next.getByTestId("new-bot");
-    await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue("Wrenna");
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    await expect(name).toHaveValue("Wrenna");
+    await dialog.getByRole("button", { name: "Next" }).click();
+    await expect(dialog.getByText("Another bot is already called Wrenna.")).toBeVisible();
+    await expect(name).toBeFocused();
+    await name.fill("Wrenna two");
     await dialog.getByRole("button", { name: "Next" }).click();
     await expect(dialog.getByRole("textbox", { name: "First request" })).toHaveValue(ASKED);
     // As pressed: on its plan, not the engine's usual one, and asking first.

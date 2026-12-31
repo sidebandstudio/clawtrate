@@ -1,26 +1,8 @@
-import type { BridgeCommand, Transcript, TranscriptItem } from "@clawtrate/core";
+import type { BridgeCommand } from "@clawtrate/core";
+import { codeExcerpt } from "./work/code-lines.ts";
+import { foldCase } from "./work/fold-case.ts";
 
-type Page = Pick<
-  Transcript,
-  "sessionKey" | "status" | "hasMore" | "earlierLimit" | "startsInRun"
-> & {
-  items: readonly Pick<TranscriptItem, "id" | "role">[];
-};
-
-/** A negative result is conclusive only once the start of this chat has arrived. */
-export function findHistory(key: string, page: Page | undefined, current: boolean) {
-  if (!current || !page || page.sessionKey !== key || page.status !== "ready") return "unavailable";
-  if (page.startsInRun || page.earlierLimit) return "limited";
-  if (page.hasMore) return "searching";
-  // #5905 can page past a large message or run. Its system line stays between the two pages.
-  return page.items.some(
-    ({ role, id }) =>
-      role === "system" &&
-      (id.startsWith("too-large-messages:") || id.startsWith("too-large-steps:")),
-  )
-    ? "limited"
-    : "complete";
-}
+export { findHistory } from "./history-page.ts";
 
 /** Scrolling, following a quote and Find can all reach the same page together. */
 export function earlierReader(key: string | null, send: (command: BridgeCommand) => Promise<void>) {
@@ -55,6 +37,18 @@ export function searchEarlier(read: () => Promise<void>, failed: () => void) {
     cancelled = true;
     clearTimeout(timer);
   };
+}
+
+/** How often `needle` is in the lines of a block of code that are still behind Show all. */
+export function foldedMatches(text: string, needle: string): number {
+  const query = foldCase(needle);
+  if (!query) return 0;
+  // The cut is between two lines, and no match runs from one into the next.
+  const hidden = foldCase(text.slice(codeExcerpt(text, false).source.length));
+  let count = 0;
+  for (let at = hidden.indexOf(query); at >= 0; at = hidden.indexOf(query, at + query.length))
+    count++;
+  return count;
 }
 
 /** Keep the same occurrence in the same message when older matches are inserted ahead of it. */

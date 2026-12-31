@@ -4,34 +4,38 @@
 // any device leaves the list at once: its task's chat keeps the record of it. The keyboard on it then
 // goes to the row in its place, or to a bot where none is left.
 
-import type { Bot, Task } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { BotHome } from "@clawtrate/core";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useHeldAbove } from "../held-order.ts";
 import { ComputerRow, useComputerQuestion } from "../joining/ComputerQuestion.tsx";
 import { useJoinQuestion } from "../joining/JoinQuestion.tsx";
 import { JoinRow } from "../joining/JoinRow.tsx";
-import { foldNeedsYou, needsYouRows } from "./fold.ts";
-import { moreLine, NEEDS_YOU, needsYouWords } from "./words.ts";
+import { homeLabel } from "../format.ts";
+import { foldNeedsYou } from "./fold.ts";
+import { moreLine, NEEDS_YOU, needsYouWords, type NeedsYouRow } from "./words.ts";
 import "./needs-you.css";
 
 export function NeedsYou({
-  bots,
-  tasksByBot,
+  open,
   on,
   asked,
+  pointing,
+  dragging,
   onOpen,
   onLeft,
 }: {
-  bots: readonly Bot[];
-  tasksByBot: Readonly<Record<string, readonly Task[] | undefined>>;
+  open: readonly (NeedsYouRow & { home?: BotHome })[];
   /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
   on: string | undefined;
   /** A link asks for the list: all of it shows, with the keyboard on a bot's first request. */
   asked: boolean;
-  onOpen: (botId: string, key: string) => void;
+  /** The person points at the list, or drags a bot in it: the bots under it stay where they are. */
+  pointing: boolean;
+  dragging: boolean;
+  onOpen: (botId: string, key: string, home?: BotHome) => void;
   /** The last row went with the keyboard on it. */
   onLeft: () => void;
 }) {
-  const open = useMemo(() => needsYouRows(bots, tasksByBot), [bots, tasksByBot]);
   const [unfolded, setUnfolded] = useState(false);
   if (asked && !unfolded) setUnfolded(true);
   const listRef = useRef<HTMLUListElement>(null);
@@ -60,9 +64,20 @@ export function NeedsYou({
     if (rows.length > 0) rows[Math.min(at, rows.length - 1)]!.focus();
     else onLeft();
   });
-  if (open.length === 0 && above === 0) return null;
   const waiting = above + open.length;
-  const { shown, hidden, folds } = foldNeedsYou(open, unfolded);
+  const drawn = useHeldAbove(
+    { open, requests, computer: computer.ask },
+    JSON.stringify([
+      requests.map(({ id }) => id),
+      computer.ask !== null,
+      open.map(({ home, taskKey, asking }) => [home?.id, taskKey, asking.requestId]),
+    ]),
+    pointing && !asked,
+    dragging && !asked,
+  );
+  if (drawn.open.length === 0 && drawn.requests.length === 0 && drawn.computer === null)
+    return null;
+  const { shown, hidden, folds } = foldNeedsYou(drawn.open, unfolded);
   return (
     <li className="rail-needs" data-testid="rail-needs-you">
       <div className="rail-head">
@@ -74,16 +89,26 @@ export function NeedsYou({
         )}
       </div>
       <ul className="rail-needs-list" aria-labelledby="rail-needs-head" ref={listRef}>
-        {requests.map((request) => (
-          <JoinRow key={request.id} request={request} onAsk={ask} />
+        {drawn.requests.map((request) => (
+          <JoinRow
+            key={request.id}
+            request={request}
+            // One that is over, still drawn under the pointer, asks nothing.
+            onAsk={(each) => requests.some(({ id }) => id === each.id) && ask(each)}
+          />
         ))}
-        {computer.ask !== null && <ComputerRow ask={computer.ask} onOpen={computer.open} />}
+        {drawn.computer !== null && (
+          <ComputerRow
+            ask={drawn.computer}
+            onOpen={() => computer.ask !== null && computer.open(computer.ask)}
+          />
+        )}
         {shown.map((row, at) => (
           <NeedRow
-            key={row.asking.requestId}
-            words={needsYouWords(row, false, on, true)}
+            key={JSON.stringify([row.home?.id, row.taskKey, row.asking.requestId])}
+            words={needsYouWords(row, false, row.home ? homeLabel(row.home) : on, true)}
             kind={row.asking.kind}
-            onOpen={() => onOpen(row.botId, row.taskKey)}
+            onOpen={() => onOpen(row.botId, row.taskKey, row.home)}
             onGone={() => (gone.current = above + at)}
           />
         ))}
@@ -104,7 +129,7 @@ export function NeedsYou({
 
 /** A request that waits. `onGone`: it leaves the list with the keyboard on it. */
 function NeedRow({
-  words,
+  words: { place, ...usual },
   kind,
   onOpen,
   onGone,
@@ -114,6 +139,7 @@ function NeedRow({
   onOpen: () => void;
   onGone: () => void;
 }) {
+  const words = { ...usual, ...place };
   const button = useRef<HTMLButtonElement>(null);
   const latest = useRef(onGone);
   useLayoutEffect(() => {

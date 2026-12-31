@@ -12,12 +12,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { roleRefusal } from "../../engine/src/devices/roles.ts";
 import { ENGINE_NOT_AVAILABLE } from "../src/NotAvailable.tsx";
-import { costNote, Report, Status, unread, USAGE_REFUSED } from "../src/settings/UsagePage.tsx";
+import { Report, Status } from "../src/settings/UsagePage.tsx";
 import {
   bucketName,
+  chartReading,
+  accountNamer,
+  botNamer,
   costOnlyLine,
+  costNote,
+  unread,
+  USAGE_REFUSED,
   countedFromLine,
   drawnLines,
+  idleBotMissing,
   limitColumns,
   linePath,
   money,
@@ -135,6 +142,25 @@ const history = (rows: UsageHistoryRow[], more: Partial<UsageHistory> = {}): Usa
 });
 const all = { figure: "total", grouping: "account", accounts: null } as const;
 
+it("#8279: the shared chart names removed providers and deleted bots and speaks gaps, silence and zero", () => {
+  const used = history(
+    [row({ ...silent, bucket: 1, botId: null, account: "old", accountName: "Work" })],
+    { countedFrom: 1000 },
+  );
+  const report = usageReport(used, all);
+  const name = accountNamer([]);
+  const lines = drawnLines(
+    report.lines,
+    (line) => name(line.key, line),
+    () => 1,
+  );
+  expect(botNamer([])(report.bots[0]!.key)).toBe("Deleted bots");
+  const { spoken } = chartReading(lines, report.view, "total", "UTC");
+  expect(spoken(0)).toMatch(/, not counted yet$/);
+  expect(spoken(1)).toMatch(/Codex.*Work \(removed\) not reported$/);
+  expect(spoken(2)).toMatch(/Codex.*Work \(removed\) 0$/);
+});
+
 describe("#4655: what isn't known is never 0", () => {
   function shown(used: UsageHistory, input: UsageReportInput = all) {
     const report = usageReport(used, input);
@@ -225,6 +251,14 @@ describe("#4655: what isn't known is never 0", () => {
   it("#4655: a day that reported only in part keeps what it reported", () => {
     const { lines } = usageReport(history([row({}), row(silent)]), all);
     expect(lines[0]!.values[0]).toBe(1_000_000);
+  });
+
+  it("#8279: only a fully counted idle span or a bot made after the gap has a known zero", () => {
+    const partial = history([], { countedFrom: 1000, cut: 2000 });
+    expect(idleBotMissing({}, partial, false)).toBe("omitted");
+    expect(idleBotMissing({}, history([], { countedFrom: 1000 }), false)).toBe("uncounted");
+    expect(idleBotMissing({ createdAt: 2000 }, partial, false)).toBeNull();
+    expect(idleBotMissing({}, partial, true)).toBeNull();
   });
 
   it("#4655: a day before counting began is unknown for every line", () => {
@@ -487,5 +521,126 @@ describe("#3617: a person who may not see what the bots used", () => {
     for (const message of [USAGE_REFUSED, overIpc]) expect(shown(new Error(message))).toBe(LINE);
     expect(shown(new Error("No answer."))).toContain("Try again");
     expect(unread(new Error(ENGINE_NOT_AVAILABLE))).toBeNull();
+  });
+});
+
+describe("#6598: grouped others line distinguishes unreported runs from idle zeros", () => {
+  const row = (
+    bucket: number,
+    botId: string,
+    {
+      account = "acc-1",
+      read = 0,
+      counted = 1,
+      unreported = 0,
+    }: { account?: string; read?: number; counted?: number; unreported?: number } = {},
+  ): UsageHistoryRow => ({
+    bucket,
+    account,
+    botId,
+    agent: "claude",
+    model: "claude-sonnet-5-6",
+    tokens: { read, reread: 0, written: 0 },
+    runs: counted + unreported,
+    counted,
+    unreported,
+    partly: 0,
+  });
+
+  const baseHistory = (rows: UsageHistoryRow[], cut?: number): UsageHistory => ({
+    range: "24h",
+    starts: [0, 3600_000, 7200_000, 10800_000],
+    countedFrom: 0,
+    ...(cut !== undefined && { cut }),
+    rows,
+  });
+
+  it("marks both hours unreported when all active bots in 2 others omitted token counts", () => {
+    const rows: UsageHistoryRow[] = [
+      row(0, "bot-1", { read: 500 }),
+      row(0, "bot-2", { read: 400 }),
+      row(0, "bot-3", { read: 300 }),
+      row(0, "bot-4", { read: 200 }),
+      row(0, "bot-5", { read: 100 }),
+      row(0, "bot-6", { account: "acc-u", counted: 0, unreported: 1 }),
+      row(1, "bot-7", { account: "acc-u", counted: 0, unreported: 1 }),
+    ];
+    const byBot = usageReport(baseHistory(rows), {
+      figure: "total",
+      grouping: "bot",
+      accounts: null,
+    });
+    const drawn = drawnLines(
+      byBot.lines,
+      (line) => line.key,
+      () => 1,
+    );
+    const others = drawn.find((line) => line.key === OTHERS)!;
+    expect(others.name).toBe("2 others");
+    expect(others.values).toEqual([null, null, 0]);
+    expect(others.missing).toEqual(["unreported", "unreported", null]);
+
+    const byAccount = usageReport(baseHistory(rows), {
+      figure: "total",
+      grouping: "account",
+      accounts: null,
+    });
+    const unreportedAcc = byAccount.lines.find((line) => line.key === "acc-u")!;
+    expect(unreportedAcc.values).toEqual([null, null, 0]);
+    expect(unreportedAcc.missing).toEqual(["unreported", "unreported", null]);
+  });
+
+  it("preserves a reported zero and known positive contributions inside others", () => {
+    const rows: UsageHistoryRow[] = [
+      row(0, "bot-1", { read: 500 }),
+      row(0, "bot-2", { read: 400 }),
+      row(0, "bot-3", { read: 300 }),
+      row(0, "bot-4", { read: 200 }),
+      row(0, "bot-5", { read: 100 }),
+      // Hour 0: bot-6 unreported, bot-7 reported 0 -> preserve reported 0
+      row(0, "bot-6", { counted: 0, unreported: 1 }),
+      row(0, "bot-7", { read: 0, counted: 1, unreported: 0 }),
+      // Hour 1: bot-6 unreported, bot-7 reported 25 -> preserve 25
+      row(1, "bot-6", { counted: 0, unreported: 1 }),
+      row(1, "bot-7", { read: 25, counted: 1, unreported: 0 }),
+    ];
+    const report = usageReport(baseHistory(rows), {
+      figure: "total",
+      grouping: "bot",
+      accounts: null,
+    });
+    const others = drawnLines(
+      report.lines,
+      (line) => line.key,
+      () => 1,
+    ).find((line) => line.key === OTHERS)!;
+    expect(others.values).toEqual([0, 25, 0]);
+    expect(others.missing).toEqual([null, null, null]);
+  });
+
+  it("keeps omitted buckets omitted for grouped others when the first two buckets lie before cut", () => {
+    const rows: UsageHistoryRow[] = [
+      row(2, "bot-1", { read: 500 }),
+      row(2, "bot-2", { read: 400 }),
+      row(2, "bot-3", { read: 300 }),
+      row(2, "bot-4", { read: 200 }),
+      row(2, "bot-5", { read: 100 }),
+      row(2, "bot-6", { read: 50 }),
+      row(2, "bot-7", { read: 25 }),
+    ];
+    const report = usageReport(baseHistory(rows, 7200_000), {
+      figure: "total",
+      grouping: "bot",
+      accounts: null,
+    });
+    const drawn = drawnLines(
+      report.lines,
+      (line) => line.key,
+      () => 1,
+    );
+    const others = drawn.find((line) => line.key === OTHERS)!;
+    expect(others.name).toBe("2 others");
+    expect(others.values).toEqual([null, null, 75]);
+    expect(others.missing).toEqual(["omitted", "omitted", null]);
   });
 });

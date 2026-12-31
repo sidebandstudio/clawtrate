@@ -27,8 +27,8 @@
             - listitem:
               - button "Main"
             - listitem:
-              - button "Pip the Coordinator, Otto of Nearby Home Prices, Marlow, Tours and Calendars, Ada for Mortgages and Rates, Basil, Inspections and Repairs and Cleo Reads Every Contract Twice"
-              - button "Settle Pip the Coordinator, Otto of Nearby Home Prices, Marlow, Tours and Calendars, Ada for Mortgages and Rates, Basil, Inspections and Repairs and Cleo Reads Every Contract Twice"
+              - button "Real estate"
+              - button "Settle Real estate"
             - listitem:
               - button "Trip to the coast in March, last run failed": Trip to the coast in March
               - button "Settle Trip to the coast in March"
@@ -143,5 +143,6 @@
   - button "Attach files"
   - textbox "Message Pip the Coordinator"
   - button "Send to Pip the Coordinator" [disabled]
+  - text: Runs on Claude Code
   - status: Pip the Coordinator has answered, after Marlow, Tours and Calendars.
 - status

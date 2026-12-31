@@ -7,7 +7,13 @@
 // by the wall clock, none is shown. A task's own setting takes precedence over its bot's switch.
 
 import { lastRunFailed, openServiceWaits, serviceWaitId } from "./service-waits.ts";
-import type { ClockStyle, OffFor, OffForAWhile, OffWhat } from "./off-for-a-while.ts";
+import {
+  timeWords,
+  type ClockStyle,
+  type OffFor,
+  type OffForAWhile,
+  type OffWhat,
+} from "./off-for-a-while.ts";
 import type { ClawtrateState, ReadStamp, Task } from "./types.ts";
 
 /** The longest title or task name a notification carries, in characters; a longer one is cut with "…". */
@@ -42,8 +48,8 @@ const HOME_PREFIX_BYTES = 33;
  * `MAX_NOTIFICATIONS_OFF` bot ids with their home prefixes, quotes and commas, quiet
  * hours, and `MAX_TASK_NOTIFY_CHOICES` tasks' own settings with their ids at their longest (plain
  * characters only, so nothing in an id is escaped), and the brackets and names around them. The ends
- * of what is off for a while (#5081) take room it doesn't count: raised, an app from before would
- * leave the whole file out, so a change past it is refused instead.
+ * of what is off for a while (#5081) and bots' creation times (#7391) count towards the same limit.
+ * A change past it is refused so that an older app can still read the file.
  */
 export const MAX_NOTIFICATION_FILE_BYTES =
   ENABLED_BYTES +
@@ -53,8 +59,8 @@ export const MAX_NOTIFICATION_FILE_BYTES =
     (MAX_NOTIFY_GATEWAY_ID_CHARS + 2 * MAX_NOTIFY_TASK_ID_CHARS + TASK_CHOICE_BYTES) +
   32;
 /**
- * How long the desktop host waits for the saved switches at start, in milliseconds; past it the
- * defaults stand for this launch (every bot on).
+ * How long the desktop host waits for the saved switches at start, in milliseconds.
+ * After that the window can open, but notifications still wait for the switches.
  */
 export const MAX_NOTIFICATION_READ_MS = 3_000;
 /**
@@ -87,6 +93,9 @@ export type NoticeTarget = {
 };
 
 export type TaskNotice = NoticeTarget & {
+  endsWithRun?: true;
+  /** A failure can leave nothing unread. Only a read reaching this event clears the notice. */
+  unreadThrough?: number;
   event: NoticeEvent;
   title: string;
   body: string;
@@ -120,6 +129,8 @@ export type NoticeView = {
   enabled?: boolean;
   /** The bot whose conversation is on screen, or null. */
   onScreenBot: string | null;
+  /** The task that conversation is, by its key; absent or null while it isn't known. */
+  onScreenTask?: string | null;
   /** The app's window has the keyboard. */
   focused: boolean;
   /** Bots whose Notifications switch is off on this device. */
@@ -130,12 +141,21 @@ export type NoticeView = {
   quiet?: boolean;
   /** The task the app has a call on, by its key: its replies are heard, so none is shown. */
   calling?: string | null;
+  /** How this device writes a time of day. */
+  clock?: ClockStyle;
+  /** This device's clock, in milliseconds. */
+  now?: number;
 };
 
 /** A failed Windows notification says nothing about the system's notification setting. */
 export type SystemNotifications = "unknown" | "on" | "off" | "failed";
 
+export const NOTIFICATIONS_UNREAD =
+  "The notification settings saved on this device couldn't be read.";
+
 export type NotificationsSnapshot = {
+  /** The host is ready but the saved switches are unknown. Nothing is shown or changed. */
+  unread?: true;
   /** Notifications on this device as a whole: on by default; false silences every event here. */
   enabled: boolean;
   off: string[];
@@ -150,6 +170,12 @@ export type NotificationsSnapshot = {
    * Absent when nothing is.
    */
   forAWhile?: OffForAWhile;
+  /**
+   * The bots of the other computers that are off, by their `BotHome` id: until a moment, or until
+   * turned on (null). One kept before computers were told apart names none (null) and is of every
+   * computer, as its notifications are. Absent when none is.
+   */
+  elsewhere?: { homeId: string | null; id: string; until: number | null }[];
   /** How this device writes a time of day; absent, as the page's own language does. */
   clock?: ClockStyle;
 };
@@ -159,7 +185,10 @@ export type NotificationsSnapshot = {
  * Absent where the host shows none: the web preview and the iPhone app.
  */
 export type DesktopNotifications = {
-  get(): Promise<NotificationsSnapshot>;
+  /** Open the system's notification controls, without changing a switch. */
+  openSystem?(): Promise<boolean>;
+  /** Try again asks for another read if the saved switches are still unknown. */
+  get(retry?: boolean): Promise<NotificationsSnapshot>;
   setEnabled(on: boolean): Promise<NotificationsSnapshot>;
   setBot(botId: string, on: boolean): Promise<NotificationsSnapshot>;
   setQuiet(quiet: QuietHours): Promise<NotificationsSnapshot>;
@@ -168,12 +197,14 @@ export type DesktopNotifications = {
   /** Turns one off for a while (#5081). Any choice above for it ends that. */
   setOffFor(what: OffWhat, offFor: OffFor): Promise<NotificationsSnapshot>;
   subscribe(listener: (snapshot: NotificationsSnapshot) => void): () => void;
-  /** The bot whose conversation is on screen, or null. */
-  showing(botId: string | null): void;
+  /** The bot whose conversation is on screen, and that conversation's task by its key, or null. */
+  showing(botId: string | null, taskKey: string | null): void;
   /** The task the window has a call on, by its key, or null: its completion stays quiet. */
   calling?(taskKey: string | null): void;
   /** Each notification the person chose, once. */
   onOpen(listener: (target: NoticeTarget) => void): () => void;
+  /** Each computer, by its `BotHome` id, that a chosen notification waited for in vain. */
+  onUnreached?(listener: (homeId: string) => void): () => void;
 };
 
 export const NOTICE_WORDS = {
@@ -189,10 +220,34 @@ export const NOTICE_WORDS = {
  */
 export const CUT_OFF_NOTICE = "Disconnected. We couldn't confirm how this run ended.";
 
+/** In place of `failed`'s, for a run the engine stopped at the time limit (`Task.endedAs`). */
+export const TIME_LIMIT_NOTICE = "Stopped at the time limit.";
+
+/**
+ * For a try the engine had promised and gave up (`Task.notTriedAgain`), by its time, with the day
+ * where that isn't today. One given up before its time, as when its subscription's folder is found
+ * moved, was cancelled. The chat's card says why.
+ */
+export function notTriedNotice(at: number, now = at, clock?: ClockStyle): string {
+  const time = new Date(at);
+  const day =
+    time.toDateString() === new Date(now).toDateString()
+      ? ""
+      : `${time.toLocaleDateString(clock?.locale, { month: "short", day: "numeric" })}, `;
+  const when = `${day}${timeWords(time, clock, true)}`;
+  return now < at ? `The try at ${when} was cancelled.` : `Not tried again at ${when}.`;
+}
+
 export type NoticeState = Pick<
   ClawtrateState,
-  "connection" | "discovery" | "bots" | "tasksByBot" | "taskNews"
+  "connection" | "discovery" | "bots" | "tasksByBot" | "taskNews" | "engineCopied"
 >;
+
+/**
+ * An engine copied from another computer whose bots don't work there (#7319): what it has is what
+ * they did on the other one, so none of it is news here.
+ */
+const isHeldCopy = (state: NoticeState): boolean => state.engineCopied?.state !== undefined;
 
 /** The minute of the day a time is. */
 const minuteOf = (time: ClockTime) => time.hour * 60 + time.minute;
@@ -250,6 +305,8 @@ export function noticeName(text: string, max = MAX_NOTICE_LINE_CHARS): string | 
  * In another person's chat only what waits for this one is (`waitingFor`), never how a run ended.
  * A run that ends while an earlier one's request still waits is told by its id (`lastRun`), and not
  * again as that request closes: a question that closes after its own run was over ends no run.
+ * A run the time limit stopped is told as one that failed, since nobody asked for that; one that
+ * only handed its work on to another task isn't told, as that task's own end is (`Task.endedAs`).
  */
 export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   const ended = after.lastRun;
@@ -257,7 +314,7 @@ export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
   if (after.status === "waiting" && !after.asking?.live && !after.cantWrite)
     if (ended && atWork && ended.id !== before.lastRun?.id) {
       if (ended.status === "failed") return "failed";
-      if (!ended.asks) return "finished";
+      if (!ended.asks && after.endedAs !== "handed-on") return "finished";
     }
   if (after.status === "waiting") {
     if (!after.waitingFor) return null;
@@ -277,7 +334,9 @@ export function noticeEvent(before: Task, after: Task): NoticeEvent | null {
     return lastRunFailed(before) || (over && before.lastRun?.status === "failed") ? null : "failed";
   const told = before.lastRun && !before.lastRun.asks;
   if (over && (told || before.asking?.kind === "question")) return null;
-  if (after.status === "done")
+  if (after.status === "stopped")
+    return after.endedAs === "time-limit" && atWork && !over ? "failed" : null;
+  if (after.status === "done" && after.endedAs !== "handed-on")
     return before.status === "running" || before.status === "waiting" ? "finished" : null;
   return null;
 }
@@ -303,7 +362,7 @@ function readNow(state: NoticeState, read: ReadStamp | null | undefined): boolea
  * The gateway whose task rows `state` shows, read on its connection as it is now; null when the
  * rows were kept from an earlier connection, or the app isn't connected to a gateway it knows.
  */
-function rowsReadOn(state: NoticeState): string | null {
+export function rowsReadOn(state: NoticeState): string | null {
   const { connection } = state;
   return connection.status === "connected" &&
     connection.gatewayId !== null &&
@@ -326,28 +385,72 @@ export function noticeStillOpens(target: NoticeTarget, state: NoticeState): bool
   );
 }
 
-/**
- * Whether the request a question's or an approval's notice is about is settled in `state`: its
- * task's rows read on the connection open now of the gateway it came from, and that very task
- * neither waiting, running nor queued, or gone. On the engine's record a task waits, runs or is
- * queued while any request of it is open, so one at work settles it only when its row lists every
- * open request (`openRequests`) and this one isn't among them. A row without that list, from an
- * engine before it or with too many to list, may still have this one open. False for a notice with
- * no request, and while the rows aren't read on the connection open now. What waits from Slack or
- * Discord goes by its own list, whatever its task does.
- */
-export function requestSettled(
-  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId">,
+/** A notice's very task in `state`'s rows; the caller asks that they are read (`rowsReadOn`). */
+const taskIn = (
+  notice: Pick<TaskNotice, "botId" | "taskKey" | "sessionId">,
   state: NoticeState,
-): boolean {
-  if (notice.requestId === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
-  const task = state.tasksByBot[notice.botId]?.find(
+): Task | undefined =>
+  state.tasksByBot[notice.botId]?.find(
     (each) => each.key === notice.taskKey && each.sessionId === notice.sessionId,
   );
-  if (notice.requestId.startsWith(serviceWaitId("")))
-    return !openServiceWaits(task ?? {}).some(({ seq }) => serviceWaitId(seq) === notice.requestId);
-  if (task === undefined || !["waiting", "running", "queued"].includes(task.status)) return true;
-  return task.openRequests !== undefined && !task.openRequests.includes(notice.requestId);
+
+export function noticeRead(
+  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId" | "unreadThrough">,
+  state: NoticeState,
+): boolean {
+  if (notice.unreadThrough === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
+  const task = state.tasksByBot[notice.botId]?.find((each) => each.key === notice.taskKey);
+  if (!task) return !state.discovery.partial;
+  return (
+    task.sessionId === notice.sessionId &&
+    !task.unread &&
+    (task.readThrough ?? 0) >= notice.unreadThrough
+  );
+}
+
+/** On the engine's record a task waits, runs or is queued while any request of it is open. */
+const mayAsk = (task: Task | undefined): task is Task =>
+  task !== undefined && ["waiting", "running", "queued"].includes(task.status);
+
+/**
+ * Whether a notice's very task is over in `state`, or gone, so nothing it asked is open: all that
+ * tells a request without an id, from an engine before it named them (`asking`), has ended. False
+ * while the rows aren't read on the connection open now of the gateway it came from.
+ */
+export function noticeTaskOver(
+  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId">,
+  state: NoticeState,
+): boolean {
+  return rowsReadOn(state) === notice.gatewayId && !mayAsk(taskIn(notice, state));
+}
+
+type NotifiedRequest = Pick<
+  TaskNotice,
+  "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId"
+>;
+
+/**
+ * True when the engine confirms this request is open, false when it has ended, undefined when
+ * neither is known. An older engine can name the current question without listing all requests.
+ * Another question in its place can't tell us whether this one is still open.
+ */
+export function noticeRequestOpen(
+  notice: NotifiedRequest,
+  state: NoticeState,
+): boolean | undefined {
+  const id = notice.requestId;
+  if (id === undefined || rowsReadOn(state) !== notice.gatewayId) return undefined;
+  const task = taskIn(notice, state);
+  if (id.startsWith(serviceWaitId("")))
+    return openServiceWaits(task ?? {}).some(({ seq }) => serviceWaitId(seq) === id);
+  if (!mayAsk(task)) return false;
+  if (task.openRequests !== undefined) return task.openRequests.includes(id);
+  return task.asking?.requestId === id ? true : undefined;
+}
+
+/** Leave a notification in place until its request is known to have ended. */
+export function requestSettled(notice: NotifiedRequest, state: NoticeState): boolean {
+  return noticeRequestOpen(notice, state) === false;
 }
 
 /** The notification of `event` in `task`, one of `botId`'s in rows read on the connection open now. */
@@ -358,8 +461,15 @@ function taskNotice(
   task: Task & { sessionId: string },
   event: NoticeEvent,
   requestId: string | undefined,
+  /** In place of the event's own sentence. */
+  said?: string,
 ): TaskNotice {
-  const sentence = event === "failed" && task.cutOff ? CUT_OFF_NOTICE : NOTICE_WORDS[event];
+  const failed = task.cutOff
+    ? CUT_OFF_NOTICE
+    : task.endedAs === "time-limit"
+      ? TIME_LIMIT_NOTICE
+      : NOTICE_WORDS.failed;
+  const sentence = said ?? (event === "failed" ? failed : NOTICE_WORDS[event]);
   const name = task.isMain
     ? null
     : noticeName(
@@ -381,7 +491,15 @@ function taskNotice(
         "Clawtrate")
       : "Clawtrate",
     body: name ? `${name}\n${sentence}` : sentence,
+    ...(task.unread &&
+      (event === "finished" || event === "failed") && {
+        unreadThrough: task.readThrough ?? 0,
+      }),
     ...(requestId === undefined ? {} : { requestId }),
+    ...(event === "question" &&
+      requestId !== undefined &&
+      task.asking?.requestId === requestId &&
+      task.asking.endsWithRun && { endsWithRun: true }),
   };
 }
 
@@ -391,11 +509,13 @@ export type WaitingNotice = { notice: TaskNotice; at: number };
 /**
  * Everything that waits for the person in `state`, the longest first, as Needs you lists it: each
  * bot's open questions and approvals, and what waits from Slack or Discord. Null while the tasks
- * aren't read on the connection open now: what waits isn't known then.
+ * aren't read on the connection open now: what waits isn't known then. None on a copied engine whose
+ * bots don't work there.
  */
 export function waitingNotices(state: NoticeState): WaitingNotice[] | null {
   const gatewayId = rowsReadOn(state);
   if (gatewayId === null) return null;
+  if (isHeldCopy(state)) return [];
   return state.bots
     .flatMap(({ id }) =>
       (state.tasksByBot[id] ?? []).flatMap((task) => {
@@ -428,7 +548,7 @@ export type RoutineEnd = { notice: TaskNotice; at: number; brief: boolean };
  */
 export function routinesEnded(state: NoticeState, quiet: readonly QuietSpan[]): RoutineEnd[] {
   const gatewayId = rowsReadOn(state);
-  if (gatewayId === null) return [];
+  if (gatewayId === null || isHeldCopy(state)) return [];
   return Object.entries(state.tasksByBot).flatMap(([botId, tasks]) =>
     tasks.flatMap((task) => {
       const { sessionId, routineRun: run, unread, cantWrite } = task;
@@ -470,14 +590,16 @@ export function waitingWords(
  * (`taskNews`), while both show task rows read on the same connection of the same gateway;
  * none for any other task first seen (but one that a late message from Slack or Discord made, which
  * waits for the person), a task without a session, a task switched off (its own setting, else
- * its bot's switch, `taskNotifies`), or the bot on screen while the window is focused.
+ * its bot's switch, `taskNotifies`), or the task on screen while the window is focused. In another
+ * task of the bot on screen then, a question, an approval and a failure notify, and a run that
+ * finished doesn't: its mark is in the list beside the person.
  */
 export function noticesBetween(
   before: NoticeState,
   after: NoticeState,
   view: NoticeView,
 ): TaskNotice[] {
-  if (view.enabled === false) return [];
+  if (view.enabled === false || isHeldCopy(before) || isHeldCopy(after)) return [];
   const gatewayId = rowsReadOn(after);
   const read = after.discovery.tasksRead;
   const readBefore = before.discovery.tasksRead;
@@ -491,11 +613,12 @@ export function noticesBetween(
   const notices: TaskNotice[] = [];
   const news = new Set(after.taskNews === before.taskNews ? [] : after.taskNews);
   for (const [botId, tasks] of Object.entries(after.tasksByBot)) {
-    if (view.focused && view.onScreenBot === botId) continue;
+    const withBot = view.focused && view.onScreenBot === botId;
     const earlier = before.tasksByBot[botId] ?? [];
     for (const task of tasks) {
       // Without its session's id, choosing it couldn't prove it opens this very task.
       if (task.sessionId === null) continue;
+      if (withBot && view.onScreenTask === task.key) continue;
       if (!taskNotifies(view, gatewayId, botId, task)) continue;
       const was = earlier.find((each) => each.key === task.key);
       if (was && was.sessionId !== task.sessionId) continue;
@@ -510,7 +633,7 @@ export function noticesBetween(
         taskNotice(after, gatewayId, botId, { ...task, sessionId }, event, requestId);
       // The reply is heard on this window's call. A question, approval or failure still matters. A
       // run that ended with its reply waiting says that alone.
-      if (event && !(event === "finished" && (wait || view.calling === task.key)))
+      if (event && !(event === "finished" && (wait || withBot || view.calling === task.key)))
         notices.push(
           notice(
             event,
@@ -518,6 +641,13 @@ export function noticesBetween(
           ),
         );
       if (wait) notices.push(notice("approval", serviceWaitId(wait.seq)));
+      // A person who moved its bot was told of it then: that chat is only unread.
+      const untried = task.notTriedAgain?.moved ? undefined : task.notTriedAgain;
+      if (untried && was && !task.cantWrite && was.notTriedAgain?.turnId !== untried.turnId) {
+        const said = notTriedNotice(untried.at, view.now, view.clock);
+        const own = { ...task, sessionId };
+        notices.push(taskNotice(after, gatewayId, botId, own, "failed", undefined, said));
+      }
     }
   }
   return notices;

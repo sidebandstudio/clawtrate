@@ -1,9 +1,10 @@
 // The words of a bot's rules (`Bot.rules`), for any screen: the Mac's and the iPhone's Permissions
 // section, and the chat's row for a call they blocked. Plain text, no React and no DOM, so the phone
-// takes them too. What a rule is about is read from its pattern as the engine reads it
-// (`packages/agents/src/rules.ts`), which an app does not import.
+// takes them too. The same rule check decides which saved answers the engine blocks.
 import {
+  ENGINE_AWAY,
   fileName,
+  shownExactly,
   toolUse,
   toolWords,
   type AllowedAction,
@@ -25,6 +26,7 @@ import {
   tooOldToAskLine,
   updateFirst,
 } from "@clawtrate/engine/ask-words";
+import { ruledOut } from "@clawtrate/engine/wire";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
 
 type Rules = NonNullable<Bot["rules"]>;
@@ -42,6 +44,18 @@ export const RULES_APART = "Instructions only ask. Each rule says how well it ho
 export const toolsLater = (name: string) => `${name}'s tool servers show here after its next run.`;
 /** Under "Only these files". */
 export const ONLY_FILES_LINE = "A folder covers what's in it. Nothing chosen: no file changes.";
+/** Why a folder couldn't be read, where the app or the engine says it in words for a person. */
+const UNREAD_WHY = [ENGINE_AWAY, "Another folder is still being read."];
+/**
+ * In place of the files to choose from, where the bot's folder couldn't be read. Any other reason
+ * is left out: the engine's can be "Bot moss: EACCES.", which names a folder and the system's code.
+ */
+export const folderUnread = (name: string, reason: string): string => {
+  const why = UNREAD_WHY.find((each) => reason.endsWith(each));
+  return `Couldn't read ${name}'s folder, so there is nothing to choose from.${why ? ` ${why}` : ""}`;
+};
+export const folderEmpty = (name: string): string =>
+  `${name}'s folder has nothing in it to choose from.`;
 
 const kindOf = (pattern: string): Kind => {
   if (pattern === "shell" || pattern === "web") return pattern;
@@ -292,26 +306,58 @@ export function rulesSummary(rules: Rules | undefined): string {
 
 /** Under the rules, what the bot does without asking. */
 export const ALLOWED_LABEL = "Allowed without asking";
-export const allowedLead = (name: string, asks = true, decides?: string) =>
-  `You answered Always allow for these. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name)}`;
-/** Said once one is removed. */
-export const allowedRemoved = (name: string, asks: boolean, decides?: string) =>
-  decides !== undefined
+/** Removing one read permission can leave another, and a blocking rule still applies. */
+export const mayNotAskAgain = (action: AllowedAction, rules: Bot["rules"]) =>
+  ruledOut(rules, action) ||
+  action.kind === "read_file" ||
+  action.kind === "read_folder" ||
+  (action.kind === "tool" && action.tool === "Read");
+
+export const allowedLead = (
+  name: string,
+  asks = true,
+  decides?: string,
+  ruled = false,
+  uncertain = false,
+) =>
+  uncertain && asks && decides === undefined
+    ? "Answered with Always allow. Each permission can be removed separately."
+    : `Answered with Always allow. ${decides !== undefined ? allowedDecides(decides) : asks ? `Remove one and ${name} asks again.` : neverAsks(name, ruled)}`;
+/** Said once one is removed. `ruled`: the bot has a rule to ask (`hasAskRule`). */
+export const allowedRemoved = (
+  name: string,
+  asks: boolean,
+  decides?: string,
+  ruled = false,
+  action?: AllowedAction,
+  rules?: Bot["rules"],
+) =>
+  decides !== undefined || (action && mayNotAskAgain(action, rules))
     ? "Removed"
     : asks
       ? `${name} asks again next time`
-      : `Removed. ${neverAsks(name)}`;
+      : `Removed. ${neverAsks(name, ruled)}`;
 /** For a bot on `agent`, which decides by itself when it asks: what is allowed here doesn't count there. */
 export const allowedDecides = (agent: string) =>
   `${programOf(agent)} decides by itself when it asks, whatever is on this list.`;
-/** A bot with Ask before changes off, whatever is on its list. */
-const neverAsks = (name: string) => `${name} never asks: Ask before changes is off.`;
+/** A bot with Ask before changes off, whatever is on its list. With a rule to ask, it may still ask. */
+const neverAsks = (name: string, ruled: boolean) =>
+  ruled
+    ? `Ask before changes is off for ${name}. A rule can still make it ask.`
+    : `${name} never asks: Ask before changes is off.`;
+/** Whether the bot asks before each use of something, also with Ask before changes off. */
+export const hasAskRule = ({ askFirst }: Pick<Bot, "askFirst">): boolean =>
+  askFirst !== undefined && askFirst.length > 0;
 
 /** Characters of a command a sentence names; Details and Rules show the whole. */
 const SAID_COMMAND_CHARS = 60;
 
 /** What an allowed action has the bot do, after its name: "runs git status", "changes notes.md". */
 export function allowedDoes(action: AllowedAction): string {
+  if (action.kind === "read_folder")
+    return `reads files in ${shownExactly(action.path)} and its subfolders`;
+  if (action.kind === "read_file") return `reads ${shownExactly(action.path)}`;
+  if (action.kind === "tool" && action.tool === "Read") return "reads any file";
   if (action.kind === "file_change") return `changes ${fileName(action.path)}`;
   if (action.kind === "tool") return toolUse(action.tool).does;
   return `runs ${saidCommand(action.command)}`;
@@ -319,6 +365,10 @@ export function allowedDoes(action: AllowedAction): string {
 
 /** The same after "to": "run git status", "change notes.md". */
 function allowedTo(action: AllowedAction): string {
+  if (action.kind === "read_folder")
+    return `read files in ${shownExactly(action.path)} and its subfolders`;
+  if (action.kind === "read_file") return `read ${shownExactly(action.path)}`;
+  if (action.kind === "tool" && action.tool === "Read") return "read any file";
   if (action.kind === "file_change") return `change ${fileName(action.path)}`;
   if (action.kind === "tool") return toolUse(action.tool).always;
   return `run ${saidCommand(action.command)}`;
@@ -344,6 +394,14 @@ export function allowedRow(action: AllowedAction): { title: string; detail: stri
   if (action.kind === "command") return { title: "Run a command", detail: action.command };
   if (action.kind === "file_change")
     return { title: `Change ${fileName(action.path)}`, detail: action.path };
+  if (action.kind === "read_file")
+    return { title: "Read this file only", detail: shownExactly(action.path) };
+  if (action.kind === "read_folder")
+    return {
+      title: "Read files in this folder and its subfolders",
+      detail: shownExactly(action.path),
+    };
+  if (action.tool === "Read") return { title: "Read any file", detail: "Every file." };
   const { always } = toolUse(action.tool);
   return {
     title: `${always.charAt(0).toUpperCase()}${always.slice(1)}`,
@@ -351,20 +409,32 @@ export function allowedRow(action: AllowedAction): { title: string; detail: stri
   };
 }
 
-/** Under each action of a bot allowed something on another computer: each counts only where it was. */
+export function allowedFileNote(rules: Bot["rules"], action: AllowedAction): string | null {
+  if (action.kind !== "file_change" || !ruledOut(rules, action)) return null;
+  return rules?.writeOnly !== undefined
+    ? "This answer doesn’t apply while Only these files is on."
+    : "This answer doesn’t apply while a file tool is turned off.";
+}
+
+/** A saved answer counts only on its original computer, even after the bot moves. */
 export const allowedOnlyOn = (computer: string | undefined): string =>
   `Only on ${computer ?? "another computer"}`;
 
 /**
  * Settings › Allowed without asking, over every bot's: with several computers, of which one, and
  * what Remove does where a row has it. With `kept`, the page also lists what a program kept, where
- * another rule may still allow the same, so it says which ones it is about.
+ * another rule may still allow the same, so it says which ones it is about. `ruled`: a bot listed has
+ * Ask before changes off and a rule to ask, so whether it asks again isn't said.
  */
 export const allowedPageLead = (
   computer: string | undefined,
-  { kept = false, removes = true }: { kept?: boolean; removes?: boolean } = {},
+  {
+    kept = false,
+    removes = true,
+    ruled = false,
+  }: { kept?: boolean; removes?: boolean; ruled?: boolean } = {},
 ): string =>
-  `${computer === undefined ? "" : `On ${computer}: `}Answered with Always allow${kept ? " in Clawtrate" : ""}.${removes ? " Remove one and that bot asks again." : ""}`;
+  `${computer === undefined ? "" : `On ${computer}: `}Answered with Always allow${kept ? " in Clawtrate" : ""}.${removes ? (ruled ? " Remove one to take back that answer." : " Remove one and that bot asks again.") : ""}`;
 export const ALLOWED_NONE = "Nothing yet. When you answer Always allow, it shows here.";
 
 /** Under a bot's rows, for an agent program that may keep an "always" of its own from before. */
@@ -409,14 +479,18 @@ export const macRowTitle = (computer: string, level?: "control" | "view"): strin
 /**
  * The line for bots with Ask before changes off, whose names a screen draws as links: how many are
  * named, what stands before each, and what follows the last. "Pip and Otto never ask: Ask before
- * changes is off for them."
+ * changes is off for them." `ruled`: they have a rule to ask, which is never said away.
  */
-export function neverAskWords(names: readonly string[]): {
+export function neverAskWords(
+  names: readonly string[],
+  ruled = false,
+): {
   named: number;
   between: string[];
   after: string;
 } {
-  if (names.length === 1)
+  const one = names.length === 1;
+  if (one && !ruled)
     return { named: 1, between: [""], after: " never asks: Ask before changes is off." };
   const named = names.length > 3 ? 2 : names.length;
   const more = names.length - named;
@@ -424,8 +498,16 @@ export function neverAskWords(names: readonly string[]): {
     named,
     between: names
       .slice(0, named)
-      .map((_, at) => (at === 0 ? "" : at === names.length - 1 ? " and " : ", ")),
-    after: `${more > 0 ? ` and ${more} more` : ""} never ask: Ask before changes is off for them.`,
+      .map((_, at) =>
+        at === 0
+          ? ruled
+            ? "Ask before changes is off for "
+            : ""
+          : at === names.length - 1
+            ? " and "
+            : ", ",
+      ),
+    after: `${more > 0 ? ` and ${more} more` : ""}${ruled ? `. A rule can still make ${one ? "it" : "them"} ask.` : " never ask: Ask before changes is off for them."}`,
   };
 }
 
@@ -459,8 +541,10 @@ export const RULE_KINDS = {
 } as const;
 export type RuleChoiceKind = keyof typeof RULE_KINDS;
 
+/** Where a bot asks the person something, for one that has routines. */
+export const ROUTINE_WAITS = "A routine waits until you answer.";
 export const askFirstLead = (name: string): string =>
-  `${name} asks each time, and your yes is for that one use. A routine waits until you answer.`;
+  `${name} asks each time, and your yes is for that one use. ${ROUTINE_WAITS}`;
 /**
  * Behind the group's "i": that only the person answers on Claude Code, where its own hooks don't
  * run while the bot asks first about a tool it asks about, and what asking doesn't cover. Null for
@@ -563,6 +647,10 @@ export const messagingRule = ({ rules, askFirst }: Pick<Bot, "rules" | "askFirst
   if (covers(rules?.deny ?? [], message)) return "off";
   return covers(askFirst ?? [], message) ? "asks" : null;
 };
+
+/** Whether the bot changes its apps' entries with no card, however it asks: no rule says otherwise. */
+export const changesAppsUnasked = ({ rules, askFirst }: Pick<Bot, "rules" | "askFirst">): boolean =>
+  !covers([...(rules?.deny ?? []), ...(askFirst ?? [])], `${OWN}change_app_records`);
 
 /** A tool by what it does: "Message another bot", "Use mail to send"; `deny` is what is off. */
 function toolLine(pattern: string, deny: readonly string[]): Omit<ToolLine, "patterns" | "asks"> {

@@ -3,9 +3,11 @@
 // the open app (`app-session.ts`) decides whether it goes again.
 import {
   APP_RECORDS_PAGE,
+  PAGE_ENGINE_UPDATE,
   type AppActivity,
   type AppChangesRead,
   type AppDetail,
+  type AppExport,
   type AppRecordsPage,
   type AppSource,
   type AppWriteOutcome,
@@ -41,9 +43,14 @@ async function written(
   kind: string,
   payload: Payload,
   writeId: string,
+  pairingId: string | null | undefined,
 ): Promise<AppWriteOutcome> {
   keepsApps(client, stamp);
+  if (pairingId !== undefined && pairingId !== (client.state.connection.pairingId ?? null))
+    return { outcome: "unsent" };
   if (!client.sendsNow()) return { outcome: "unsent" };
+  if (kind === "app.values.set" && !client.state.connection.pageEdits)
+    return { outcome: "refused", why: PAGE_ENGINE_UPDATE };
   try {
     await client.commandOnce(kind, payload, writeId);
     return { outcome: "taken" };
@@ -84,17 +91,17 @@ export const APP_COMMANDS = {
     keepsApps(client, stamp);
     await client.command("app.remove", { appId });
   },
-  async restoreApp({ appId, stamp }, { client }) {
+  async restoreApp({ appId, removedAt, stamp }, { client }) {
     keepsApps(client, stamp);
-    await client.command("app.restore", { appId });
+    await client.command("app.restore", { appId, ...(removedAt !== undefined && { removedAt }) });
   },
-  async purgeApp({ appId, stamp }, { client }) {
+  async purgeApp({ appId, removedAt, stamp }, { client }) {
     keepsApps(client, stamp);
-    await client.command("app.purge", { appId });
+    await client.command("app.purge", { appId, removedAt });
   },
-  async useAppVersion({ appId, n, stamp }, { client }) {
+  async useAppVersion({ appId, n, proposalOnly, stamp }, { client }) {
     keepsApps(client, stamp);
-    await client.command("app.version.use", { appId, n });
+    await client.command("app.version.use", { appId, n, proposalOnly });
   },
   async setAsideAppVersion({ appId, n, stamp }, { client }) {
     keepsApps(client, stamp);
@@ -108,15 +115,17 @@ export const APP_COMMANDS = {
     keepsApps(client, stamp);
     await client.command("app.undo", { appId, change });
   },
-  writeApp: ({ appId, writeId, ops, stamp }, { client }) =>
-    written(client, stamp, "app.write", { appId, ops }, writeId),
-  setAppValues: ({ appId, writeId, values, stamp }, { client }) =>
-    written(client, stamp, "app.values.set", { appId, values }, writeId),
+  writeApp: ({ appId, writeId, ops, stamp, pairingId }, { client }) =>
+    written(client, stamp, "app.write", { appId, ops }, writeId, pairingId),
+  setAppValues: ({ appId, writeId, was, set, stamp, pairingId }, { client }) =>
+    written(client, stamp, "app.values.set", { appId, was, set }, writeId, pairingId),
   listRemovedApps: async ({ stamp }, { client }) =>
     (await read<{ apps: RemovedApp[] }>(client, stamp, "apps.removed", {})).apps,
   readApp: ({ appId, stamp }, { client }) => read<AppDetail>(client, stamp, "app.get", { appId }),
   readAppSource: ({ appId, n, stamp }, { client }) =>
     read<AppSource>(client, stamp, "app.source", { appId, ...(n !== undefined && { n }) }),
+  exportApp: ({ appId, after, stamp }, { client }) =>
+    read<AppExport>(client, stamp, "app.export", { appId, ...(after !== undefined && { after }) }),
   readAppRecords: ({ appId, after, stamp }, { client }) =>
     read<AppRecordsPage>(client, stamp, "app.records", {
       ...{ appId, limit: APP_RECORDS_PAGE },

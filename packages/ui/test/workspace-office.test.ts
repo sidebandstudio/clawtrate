@@ -102,7 +102,7 @@ const sent = (path: string, bytes: Uint8Array, updatedAt = 1): FileRead => ({
 let tasks = 0;
 
 /** The pane open on the bot's workspace, which holds `files`. */
-async function workspace(files: Record<string, FileRead>) {
+async function workspace(files: Record<string, FileRead>, host: Partial<ClawtrateBridge> = {}) {
   tasks += 1;
   const taskKey = `main-${tasks}`;
   const asked: { type: string }[] = [];
@@ -120,6 +120,7 @@ async function workspace(files: Record<string, FileRead>) {
       saved.push({ name, data: new Uint8Array(data) });
       return { status: "saved", name };
     },
+    ...host,
     invoke: async (command: { type: string; path?: string }) => {
       if (command.type === "listWorkspace") {
         const entries = Object.keys(files).map((name) => ({
@@ -288,6 +289,79 @@ it("#6502: a refused, missing or too large Office file, and any other kind, say 
   await pane.close();
 });
 
+it("#6742: a file too large to show has Save, which asks for the whole file by where it is, and else says where the whole file is", async () => {
+  const facts = { name: "counts.csv", path: "counts.csv", size: 2e7, updatedAt: 1, mimeType: null };
+  const large = (savable: boolean): FileRead => ({
+    status: "cannot-show",
+    facts,
+    limit: {
+      code: "text-too-large",
+      size: 2e7,
+      limit: 5_242_880,
+      ...(savable && { savable: true as const }),
+    },
+  });
+  const asked: unknown[] = [];
+  const saveWorkFile: NonNullable<ClawtrateBridge["saveWorkFile"]> = async (file) => {
+    asked.push(file);
+    return { status: "saved", name: "counts.csv" };
+  };
+  const pane = await workspace({ "counts.csv": large(true) }, { saveWorkFile });
+  await pane.open("counts.csv");
+  expect(pane.words()).toContain("Files up to 5 MB are shown here.");
+  await pane.press(/^Save counts\.csv$/);
+  expect(asked).toEqual([
+    {
+      file: { kind: "workspace", botId: "parcel", path: "counts.csv" },
+      name: "counts.csv",
+      stamp: { gatewayId: "engine-a", target: 1 },
+    },
+  ]);
+  expect(pane.saved).toEqual([]);
+  await pane.close();
+  // Past what the engine reads, or where the app can't save one: where to find it.
+  for (const [savable, host] of [
+    [false, { saveWorkFile }],
+    [true, {}],
+  ] as const) {
+    const without = await workspace({ "counts.csv": large(savable) }, host);
+    await without.open("counts.csv");
+    expect(without.words()).not.toContain("Save counts.csv");
+    expect(without.words()).toContain("The whole file is in Parcel's workspace on your computer.");
+    await without.close();
+  }
+});
+
+it("#6742: a file that grew past what is shown since it was opened saves as it is now, never the bytes shown before", async () => {
+  const facts = { name: "log.txt", path: "log.txt", size: 2e7, updatedAt: 2, mimeType: null };
+  const files: Record<string, FileRead> = {
+    "log.txt": sent("log.txt", new TextEncoder().encode("first lines")),
+  };
+  const asked: unknown[] = [];
+  const pane = await workspace(files, {
+    saveWorkFile: async ({ file }) => {
+      asked.push(file);
+      return { status: "saved", name: "log.txt" };
+    },
+  });
+  await pane.open("log.txt");
+  await pane.press(/^Save log\.txt$/);
+  expect(pane.saved.map(({ data }) => new TextDecoder().decode(data))).toEqual(["first lines"]);
+  files["log.txt"] = {
+    status: "cannot-show",
+    facts,
+    limit: { code: "text-too-large", size: 2e7, limit: 5_242_880, savable: true },
+  };
+  // The tab left and come back to: the file is read again.
+  await pane.show(false);
+  await pane.show(true);
+  expect(pane.words()).toContain("Files up to 5 MB are shown here.");
+  await pane.press(/^Save log\.txt$/);
+  expect(asked).toEqual([{ kind: "workspace", botId: "parcel", path: "log.txt" }]);
+  expect(pane.saved).toHaveLength(1);
+  await pane.close();
+});
+
 it("#6502: a file left while it is read never paints the one open now, and opened again it is read afresh", async () => {
   const pane = await workspace({
     "amber.docx": sent("amber.docx", word("Amber words")),
@@ -365,5 +439,36 @@ it("#6502: an Office file handed over in the chat still opens, and one left mean
     expect(phase).toMatchObject({ status: "content", body: kind });
     expect(phase && kind in phase).toBe(true);
     expect(await readArtifact(bridge, request(kind), () => false)).toBeNull();
+  }
+});
+
+it.each<[string, string, boolean]>([
+  ["an empty file", "", false],
+  ["a byte order mark alone", "\uFEFF", false],
+  ["one character", "a", true],
+])("#7138: Save stays and Copy needs text with %s", async (_, text, copy) => {
+  const path = "notes.txt";
+  const bytes = Buffer.from(text);
+  const mimeType = "text/plain";
+  const pane = await workspace({
+    [path]: {
+      status: "content",
+      facts: { name: path, path, size: bytes.length, updatedAt: 1, mimeType },
+      reader: "agents.workspace.get",
+      kind: "text",
+      mimeType,
+      bytes: bytes.length,
+      hash: "notes",
+      transfer: { id: null, chunks: 1, data: bytes.toString("base64") },
+    },
+  });
+  try {
+    await pane.open(path);
+    expect(pane.words()).toContain("Save notes.txt");
+    expect(pane.words().includes("Copy the text of notes.txt")).toBe(copy);
+    await pane.press(/^Save notes/);
+    expect(pane.saved).toEqual([{ name: path, data: new Uint8Array(bytes) }]);
+  } finally {
+    await pane.close();
   }
 });

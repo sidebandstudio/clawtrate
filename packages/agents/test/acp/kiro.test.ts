@@ -19,6 +19,7 @@ import { KIRO, kiroModels, kiroSignedIn } from "../../src/acp/kiro.ts";
 import { acpLaunch, findAcpProgram } from "../../src/acp/launch.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
 import { spawnProgram } from "../../src/name.ts";
+import { GONE, KEPT, otherFolder } from "../other-folder.ts";
 import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-kiro.mjs", import.meta.url));
@@ -265,8 +266,8 @@ describe("a Kiro session", () => {
         kind: "approval",
         prompt: "npm run test",
         options: [
-          { id: "accept", label: "Allow" },
-          { id: "reject", label: "Deny" },
+          { id: "allow_once", label: "Allow once" },
+          { id: "decline", label: "Don't allow" },
         ],
         status: "open",
         itemId: "t1:tool:c1",
@@ -275,7 +276,7 @@ describe("a Kiro session", () => {
     await expect(
       session.respond({ requestId: "acp:7", answer: { optionId: "always-accept" } }),
     ).rejects.toThrow("does not take that answer");
-    await session.respond({ requestId: "acp:7", answer: { optionId: "accept" } });
+    await session.respond({ requestId: "acp:7", answer: { optionId: "allow_once" } });
     expect((await answered).result).toEqual({
       outcome: { outcome: "selected", optionId: "accept" },
     });
@@ -479,10 +480,10 @@ describe("Kiro's stand-in program, run for real", () => {
       await session.startTurn({ turnId: "t2", text: "run the shell", files: [] });
       const request = await heard.nextOf("request");
       expect(request.options).toEqual([
-        { id: "accept", label: "Allow" },
-        { id: "reject", label: "Deny" },
+        { id: "allow_once", label: "Allow once" },
+        { id: "decline", label: "Don't allow" },
       ]);
-      await session.respond({ requestId: request.id, answer: { optionId: "accept" } });
+      await session.respond({ requestId: request.id, answer: { optionId: "allow_once" } });
       expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
       expect(heard.of("message").at(-1)).toMatchObject({ text: "I ran it." });
     } finally {
@@ -590,3 +591,40 @@ describe("Kiro installed on Windows while the engine runs", () => {
       ).toBeUndefined();
   });
 });
+
+it.each([
+  ["they ask", true],
+  ["they don't", false],
+] as const)(
+  "#6589: Kiro holds a command that deletes another folder only as its own settings say: %s",
+  async (_, asksHere) => {
+    const { command, deletes, there } = otherFolder();
+    // The app can't choose it: no mode, and no asking about commands alone.
+    for (const permissionMode of ["ask", "full-access"] as const)
+      await expect(open(scriptedKiro(), { permissionMode })).rejects.toThrow("does not offer");
+    await expect(open(scriptedKiro(), { askFirst: ["shell"] })).rejects.toMatchObject({
+      name: "RulesNotHeldError",
+    });
+    const { adapter, session, heard, acp } = await open();
+    expect(adapter.capabilities()).toMatchObject({ permissionModes: [], ownPermissions: true });
+    await session.startTurn({ turnId: "t1", text: "Tidy up", files: [] });
+    await acp.next("session/prompt");
+    if (!asksHere) {
+      deletes();
+      await flush();
+      expect([heard.of("request"), there()]).toEqual([[], GONE]);
+      return;
+    }
+    const toolCall = { ...PERMISSION.toolCall, title: command };
+    const answered = acp.ask("session/request_permission", { ...PERMISSION, toolCall }, 7);
+    await flush();
+    expect(heard.of("request")).toMatchObject([
+      { id: "acp:7", kind: "approval", status: "open", prompt: command },
+    ]);
+    expect([acp.answered(7), there()]).toEqual([false, KEPT]);
+    await session.respond({ requestId: "acp:7", answer: { optionId: "decline" } });
+    const { outcome } = (await answered).result as { outcome: { optionId?: string } };
+    if (outcome.optionId !== "reject") deletes();
+    expect([outcome.optionId, there()]).toEqual(["reject", KEPT]);
+  },
+);

@@ -1,10 +1,13 @@
-import type { Bot, ConnectionState, Routine } from "@clawtrate/core";
+import type { Bot, ConnectionState, Routine, RoutineChatFile, RoutineFile } from "@clawtrate/core";
 import {
   fullWhen,
+  offsetAt,
+  otherZone,
   routineZone,
   scheduleWords,
   viewerZone,
   when,
+  yourTime,
   zoneCity,
   zoneWords,
 } from "./schedule.ts";
@@ -26,8 +29,81 @@ export const ROUTINE_SAID = {
   gone: (name: string, bot: string) => `Couldn't put back ${ofBot(name, bot)}: it's gone for good.`,
 } as const;
 
+/** The files a routine keeps, in its editor and on its page. */
+export const ROUTINE_FILES = {
+  label: "Files",
+  add: "Add a file",
+  which: (name: string) => `Which ${name} should it use?`,
+  /** One of several files of a name, by who sent it, when, and its size. */
+  one: (file: RoutineChatFile, at: string, size: string) =>
+    `${file.by === "bot" ? "From the bot" : "From you"}, ${at}, ${size}`,
+  none: "Don't use one",
+  /** Files of one name past the newest the engine lists. */
+  older: (count: number) =>
+    count === 1
+      ? "1 older file with this name isn't shown."
+      : `${count} older files with this name aren't shown.`,
+  /** Names past the most the engine lists. */
+  more: (count: number) =>
+    `The instructions name ${count} more ${count === 1 ? "file" : "files"} than can be shown. Name fewer.`,
+  /** `chat`: the open chat's title, or null for the bot's own chat. */
+  from: (chat: string | null, bot: string) =>
+    `Named in the instructions, from ${chat === null ? `your chat with ${bot}` : `“${chat}”`}.`,
+  /** Said when a save finds files the person hasn't seen yet. */
+  look: "Check the files it will use, then save.",
+  failed: "Couldn't look for files in this chat. Add the ones it needs.",
+  /** Why it doesn't run, on its page. */
+  lost: (files: readonly RoutineFile[]) => {
+    const names = files.filter((file) => file.lost).map((file) => file.name);
+    return names.length === 1
+      ? `${names[0]} is missing. This routine won't run until you choose it again.`
+      : `${names.slice(0, -1).join(", ")} and ${names.at(-1)} are missing. This routine won't run until you choose them again.`;
+  },
+} as const;
+
 /** The notice's way back. */
 export const UNDO = "Undo";
+
+/** On a failed run's page, the ways to its chat and to the chat of the run Run now started there. */
+export const RUN_CHATS = {
+  failed: "Open failed run's chat",
+  started: "Open new run's chat",
+} as const;
+
+/** Beside those, how the new run went, as its record says it. */
+export const newRunWords = (outcome: string) => `New run: ${outcome}`;
+
+/** What a missed run's line says of its routine before Run now (`RunReview.tsx`). */
+export const RUN_REVIEW = {
+  label: (name: string) => `What Run now runs: ${name}`,
+  checking: "Checking what this routine says now…",
+  failed: (error: string) => `Couldn't check this routine: ${error}`,
+  changed: "This routine changed. Review it before you run it.",
+  held: "Review this routine before you run it.",
+  refused: "This routine changed, so the run didn't start.",
+  reveal: "Review",
+  /** No routine came back: it was deleted, or the read didn't go through. */
+  unread: "This routine couldn't be read. Look for it in Routines, or check again.",
+  notNow: "This routine can't be run from here now.",
+  tooLong: "This routine is too long to show in full, so it can't be run from here.",
+  /** The engine gave no guard: the chat it runs in is archived or gone. */
+  noGuard: "Check the routine and its chat in Routines.",
+  /** An engine from before it gave any, on that computer. */
+  older: (computer: string) =>
+    `Update Clawtrate on ${computer} to run it from here. You can still run it in Routines.`,
+  /** The files its run is given, by name. */
+  files: (names: string) => `Files: ${names}`,
+  newChat: (bot: string) => `Runs in a new chat with ${bot}`,
+  firstChat: (bot: string) => `Runs in its own chat with ${bot}, made at its first run`,
+  thisChat: (bot: string) => `Runs in this chat with ${bot}`,
+  namedChat: (chat: string, bot: string) => `Runs in “${chat}” with ${bot}`,
+  unlistedChat: (bot: string) => `Runs in a chat with ${bot} that isn't listed here`,
+  phone: " and tells your phone",
+  once: (enabled: boolean) =>
+    enabled
+      ? "Runs the saved routine once and leaves its schedule as it is."
+      : "Runs the saved routine once, leaves its schedule as it is and keeps it paused.",
+} as const;
 
 export const ROUTINES_EMPTY = {
   title: "No routines yet",
@@ -63,8 +139,36 @@ export const zoneOf = (routine: Pick<Routine, "schedule">) =>
   routineZone(routine.schedule) ?? viewerZone();
 
 /** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
-const whenAt = (ms: number, now: number, tz: string) =>
+export const whenAt = (ms: number, now: number, tz: string) =>
   when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
+
+/** `whenAt` in the routine's zone, named where it isn't the viewer's. */
+export function ownWhen(ms: number, now: number, routine: Routine): string {
+  return [whenAt(ms, now, zoneOf(routine)), otherZone(routine)].filter(Boolean).join(" ");
+}
+
+/** Two runs of a routine with one time of day are at least this far apart, as the clocks change. */
+const RUNS_APART_MS = 23 * 60 * 60_000;
+
+/**
+ * A one-time routine turns off after a miss. Pausing a repeating one hides its old miss.
+ * The engine names one time it was due and when it found nothing had run since. Where another run
+ * could have been due in between, both times are said, and no other time is made up.
+ */
+export function missedWords(routine: Routine, now: number): string | null {
+  if (!routine.enabled && routine.schedule.kind !== "at") return null;
+  // The engine distinguishes a disconnected computer from two using the same connection.
+  if (routine.lastSkip === "away")
+    return routine.lastError ? `Last run skipped. ${routine.lastError}` : "Last run skipped.";
+  if (routine.lastSkip !== "missed") return null;
+  // An engine from before it kept the time names none.
+  const { lastDueAt: due, lastRunAt: found, schedule } = routine;
+  if (due === undefined) return "Missed its last run.";
+  const onceADay = schedule.kind !== "cron" || !scheduleWords(schedule).written;
+  if (found === null || found <= due || (onceADay && found - due < RUNS_APART_MS))
+    return `Didn't run ${ownWhen(due, now, routine)}.`;
+  return `Didn't run between ${whenAt(due, now, zoneOf(routine))} and ${ownWhen(found, now, routine)}.`;
+}
 
 /**
  * When a routine runs next, for a list or a sentence that says no schedule: "tomorrow at 8:15 AM",
@@ -118,6 +222,10 @@ export const TEAM_HOLD = {
   },
 } as const;
 
+/** What the page of a routine says that landed off with its bot, from another computer. */
+export const CAME_OFF =
+  "It came here turned off with its bot. Check its chat before you turn it on.";
+
 /** Which of those a routine is held for; null for one that is on, or paused for anything else. */
 export const teamHold = ({ enabled, pausedReason }: Routine): keyof typeof TEAM_HOLD | null =>
   !enabled && (pausedReason === "team" || pausedReason === "team-lost") ? pausedReason : null;
@@ -132,28 +240,95 @@ export function teamHoldWords(routine: Routine, hold: keyof typeof TEAM_HOLD): s
   return `Paused. ${(stopped && routine.lastError) || `${why} ${next}`}`;
 }
 
+/**
+ * A one-time routine whose time has passed: nothing is left to resume, so it isn't called paused.
+ * One the engine holds for its team keeps the words of that.
+ */
+export const isOver = (routine: Routine, now: number): boolean =>
+  !routine.enabled &&
+  routine.schedule.kind === "at" &&
+  routine.schedule.at !== null &&
+  Date.parse(routine.schedule.at) <= now &&
+  teamHold(routine) === null;
+
+/** What the page of a paused routine says, and its editor in place of a next run. */
+export const PAUSED = "Paused. It won't run until resumed.";
+
+export function runTimeWords(
+  routine: Routine,
+  at: number,
+  now: number,
+  say: (ms: number, now: number, tz: string) => string = fullWhen,
+): string {
+  const timeZone = zoneOf(routine);
+  const time = say(at, now, timeZone);
+  // An hourly routine can run twice at the same wall time when the clocks go back.
+  const other = at === routine.skipAt ? routine.nextRunAt : routine.skipAt;
+  if (other == null || say(other, now, timeZone) !== time) return time;
+  const offset = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "shortOffset" })
+    .formatToParts(at)
+    .find((part) => part.type === "timeZoneName");
+  return offset ? `${time} (${offset.value})` : time;
+}
+
+/** `fullWhen` with "at" before the time. */
+const fullAt = (ms: number, now: number, tz: string) =>
+  fullWhen(ms, now, tz).replace(/, (?=[^,]+$)/u, " at ");
+
+/** Skip and Undo show each time on the viewer's own day, just as the editor does. */
+function withLocalTime(routine: Routine, at: number, time: string): string {
+  const zone = zoneOf(routine);
+  return zone === viewerZone() ? time : `${time} (${yourTime(at, zone)})`;
+}
+
+export const skipMenuTime = (routine: Routine, at: number, now: number) =>
+  withLocalTime(routine, at, runTimeWords(routine, at, now));
+
+/** "Tomorrow at 9:00 AM", "Fri Jan 1 at 9:00 AM": how the editor says a next and a skipped run. */
+export function previewTime(routine: Routine, at: number, now: number): string {
+  const time = runTimeWords(routine, at, now, (...when) =>
+    fullAt(...when).replace(/^(Today|Tomorrow|Yesterday), .*(?= at )/u, "$1"),
+  );
+  return withLocalTime(routine, at, time);
+}
+
+/** "today at 9:00 AM", "Wed Dec 30 at 9:00 AM": the skipped run in a list row and its menu. */
+export function skippedTime(routine: Routine, at: number, now: number): string {
+  const time = runTimeWords(routine, at, now, (...when) =>
+    fullAt(...when)
+      .replace(/^Today, .*(?= at )/u, "today")
+      .replace(/^(?:Tomorrow|Yesterday), /u, ""),
+  );
+  return withLocalTime(routine, at, time);
+}
+
 /** The next time the gateway reported, in the routine's zone. */
 export function nextRunWords(routine: Routine, now: number): string {
+  if (isOver(routine, now)) return "None scheduled";
   if (!routine.enabled) return "None while paused";
-  if (routine.nextRunAt !== null) return fullWhen(routine.nextRunAt, now, zoneOf(routine));
+  if (routine.nextRunAt !== null) return runTimeWords(routine, routine.nextRunAt, now);
   return routine.schedule.kind === "at" && routine.lastRunAt !== null
     ? "None: it ran once and is done"
     : "None scheduled";
 }
 
 /** The time zone note below Next run in the routine's detail. */
-export function nextRunZoneWords(routine: Routine, now: number, on?: string): string | null {
-  const at = routine.nextRunAt;
-  if (at === null || !routine.enabled) return null;
+export function nextRunZoneWords(
+  routine: Routine,
+  _now: number,
+  on?: string,
+  at = routine.enabled ? routine.nextRunAt : null,
+): string | null {
+  if (at === null) return null;
   const tz = routineZone(routine.schedule);
   if (!tz)
     return routine.schedule.kind === "cron"
       ? `Your time. The schedule itself runs in ${on ?? "the gateway"}'s time zone.`
       : "Your time";
-  const yours = when(at, now, viewerZone());
-  return when(at, now, tz) === yours
+  // Both clocks can say “today 9:00 AM” on opposite sides of the date line.
+  return offsetAt(at, tz) === offsetAt(at, viewerZone())
     ? `${zoneCity(tz)} time`
-    : `${yours.replace(/^\S+ /u, "")} your time`;
+    : yourTime(at, tz);
 }
 
 export function omittedWords(omitted: number, on?: string): string {
@@ -175,9 +350,9 @@ export const deleteGuard = (
 /** What a delete held to a version since changed says, before it asks again. */
 export const DELETE_CHANGED = "This routine changed. Check it before deleting it.";
 
-/** The delete confirmation's last sentence (F-352). */
+/** The delete confirmation's last sentence (F-352), in the viewer's own time, as its runs are. */
 export function deleteLastRunLine(routine: Routine, now: number): string {
   return routine.lastRunAt === null
     ? "It hasn't run yet."
-    : `Its last run was ${whenAt(routine.lastRunAt, now, routine.schedule.tz ?? viewerZone())}.`;
+    : `Its last run was ${whenAt(routine.lastRunAt, now, viewerZone())}.`;
 }

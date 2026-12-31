@@ -27,7 +27,7 @@
             - listitem:
               - button "Disk space watch, routine run": Disk space watch
             - listitem:
-              - button "Show 13 more"
+              - button "Show 13 more, unread": Show 13 more
             - listitem:
               - button "Settled"
         - listitem:
@@ -89,9 +89,9 @@
         - switch "Nightly backup check, Otto, runs on schedule" [checked]
         - button "More for Nightly backup check, Otto"
       - listitem:
-        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, last today, done":
+        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, done today at 8:00 AM":
           - time: 8:00 AM
-          - text: Morning digest Marlow · Weekdays
+          - text: Morning digest Marlow · Weekdays · Done today at 8:00 AM
         - switch "Morning digest, Marlow, runs on schedule" [checked]
         - button "More for Morning digest, Marlow"
   - region "Wed, Nov 18":
@@ -107,9 +107,9 @@
     - heading "Sun, Nov 22" [level=2]
     - list:
       - listitem:
-        - button "Plan the week, Pip, Sundays, next run Sun 12:00 PM, last nov 13, done":
-          - time: 12:00 PM
-          - text: Plan the week Pip · Sundays
+        - button "Plan the week, Pip, Sundays, next run Sun 5:00 PM London time, Sun 12:00 PM your time, last nov 13, done":
+          - time: 5:00 PM
+          - text: Plan the week Pip · Sundays London time · 12:00 PM your time
         - switch "Plan the week, Pip, runs on schedule" [checked]
         - button "More for Plan the week, Pip"
   - region "Tue, Dec 1":
@@ -125,7 +125,7 @@
     - heading "Paused" [level=2]
     - list:
       - listitem:
-        - button "Inbox tidy-up, Pip, paused, Fridays":
+        - button "Inbox tidy-up, Pip, paused, Fridays at 4:00 PM":
           - time: 4:00 PM
           - text: Inbox tidy-up Pip · Fridays
         - switch "Inbox tidy-up, Pip, runs on schedule"
@@ -153,6 +153,9 @@
         - text: Weekly reading list
       - text: Bot
       - 'button "Bot: Otto"': Otto
+      - text: Model
+      - paragraph: gpt-5.5
+      - button "Change model"
       - text: Instructions
       - textbox "Instructions":
         - /placeholder: What should Otto do each time?
@@ -174,6 +177,9 @@
       - text: Time zone
       - 'button "Time zone: New York"': New York
       - group: More
+    - paragraph:
+      - text: The next answer will be in a new task under Otto. The run may wait for approval.
+      - button "Bot settings"
     - text: Creating it doesn't run it.
     - button "Cancel"
     - button "Create routine"

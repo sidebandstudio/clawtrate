@@ -80,9 +80,9 @@
     - heading "Paused" [level=2]
     - list:
       - listitem:
-        - button "Plan the week, Pip, paused, Sundays":
+        - button "Plan the week, Pip, paused, Sundays at 5:00 PM London time":
           - time: 5:00 PM
-          - text: Plan the week Pip · Sundays
+          - text: Plan the week Pip · Sundays London time
         - switch "Plan the week, Pip, runs on schedule"
         - button "More for Plan the week, Pip"
   - region "Start from a template":

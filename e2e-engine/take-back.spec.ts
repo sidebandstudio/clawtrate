@@ -168,7 +168,7 @@ test("#6623: “And west”, taken back into an empty box, is there once whereve
     Object.keys(end).some((name) => name.startsWith("clawtrate.draft-sending."));
   const inDraft = (end: Record<string, string>) =>
     Object.keys(end).some(
-      (name) => name.startsWith("clawtrate.draft.") && end[name] === "And west",
+      (name) => name.startsWith("clawtrate.draft-entry.") && end[name] === "null\nAnd west",
     );
   const before = ends.findLast((end) => isKept(end) && !inDraft(end));
   const after = ends.find((end) => isKept(end) && inDraft(end));

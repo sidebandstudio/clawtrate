@@ -3,7 +3,7 @@
 // it says the conversation is in Marlow's task, its Raw is the engine's record, and "Open in Marlow"
 // goes to that task. The transcript is the engine client's fold of the task's
 // events (packages/engine-client/src/fold/transcript.ts), with the bots and tasks the state lists.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState, Task as ListedTask, Transcript } from "../packages/core/src/index.ts";
 import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
 import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/record.ts";
@@ -18,8 +18,16 @@ const STARTED_TITLE = "Free up room on the build server";
 
 const ASK = "Clear the old build caches so tonight's backup can run.";
 const LATER = "Check a different disk.";
+/** The same, with several screens of detail: its card opens to all of it. */
+const LONG_ASK = [ASK, ...Array.from({ length: 40 }, (_, n) => `Keep cache ${n + 1}.`)].join(
+  "\n\n",
+);
+/** What was said in a chat before, over several screens. */
+const NOTES = Array.from({ length: 40 }, (_, n) => `Volume ${n + 1} was checked.`).join("\n\n");
 const OPEN_MESSAGE = "Open this message in Marlow's task";
 type Delivery = "legacy" | "open" | "gone" | "refused";
+/** Both chats several screens long, and with `end` how Marlow's run for the message ended. */
+type Long = { end?: "replied" | "stopped" } | null;
 
 const task: Task = {
   id: TASK,
@@ -54,12 +62,29 @@ const event = (sequence: number, kind: string, payload: Record<string, unknown>)
   payload,
 });
 
+/** Several screens said in the task before what the test is about. */
+const before = (long: Long) =>
+  long === null
+    ? []
+    : [
+        event(-3, "message.sent", {
+          ...{ messageId: "n1", role: "person", text: "What did you check?" },
+          ...{ ordinal: -1, startsTurn: "u0" },
+        }),
+        event(-2, "turn.began", { turnId: "u0", canSteer: false }),
+        event(-1, "bot.message", {
+          ...{ messageId: "n2", turnId: "u0", text: NOTES, status: "whole", ordinal: 0 },
+        }),
+        event(0, "turn.ended", { turnId: "u0", status: "finished" }),
+      ];
+
 /** Otto's task as the engine client folds it: the person's ask, Otto's call to Marlow, its reply. */
-function folded(state: ClawtrateState, delivery: Delivery): Transcript {
+function folded(state: ClawtrateState, delivery: Delivery, long: Long = null): Transcript {
   const empty = fromSnapshot({
     t: "task.snapshot",
     taskId: TASK,
-    sequence: 0,
+    // Before the first of what was said earlier (`before`).
+    sequence: -4,
     task,
     messages: [],
     turns: [],
@@ -68,6 +93,7 @@ function folded(state: ClawtrateState, delivery: Delivery): Transcript {
     earlier: false,
   });
   const record = applyEvents(empty, [
+    ...before(long),
     event(1, "message.sent", {
       messageId: "m1",
       role: "person",
@@ -88,11 +114,12 @@ function folded(state: ClawtrateState, delivery: Delivery): Transcript {
         : delivery === "refused"
           ? { asked: ASK, askedBot: "Marlow", engineRefused: true }
           : {
-              asked: ASK,
+              asked: long ? LONG_ASK : ASK,
               startedTaskId: STARTED,
               startedTurnId: "first",
               messagedBotId: "marlow",
               targetState: delivery,
+              ...(long?.end && { targetEnd: long.end }),
             }),
     }),
     event(4, "bot.message", {
@@ -111,11 +138,12 @@ function folded(state: ClawtrateState, delivery: Delivery): Transcript {
 }
 
 /** The message arrived on the first run. A different message is now keeping Marlow busy. */
-function received(): Transcript {
+function received(long: Long = null): Transcript {
   const empty = fromSnapshot({
     t: "task.snapshot",
     taskId: STARTED,
-    sequence: 0,
+    // Before the first of what was said earlier (`before`).
+    sequence: -4,
     task: {
       ...task,
       id: STARTED,
@@ -130,10 +158,11 @@ function received(): Transcript {
     earlier: false,
   });
   const events = [
+    ...before(long),
     event(1, "message.sent", {
       messageId: "a",
       role: "person",
-      text: ASK,
+      text: long ? LONG_ASK : ASK,
       ordinal: 1,
       startsTurn: "first",
       fromBot: "otto",
@@ -157,7 +186,12 @@ function received(): Transcript {
 }
 
 /** `commands`: with "Show commands" on, so each card offers its Raw. */
-async function withMessage(page: Page, commands = false, delivery: Delivery = "legacy") {
+async function withMessage(
+  page: Page,
+  commands = false,
+  delivery: Delivery = "legacy",
+  long: Long = null,
+) {
   await openFixture(page, commands ? `${OPEN}&commands=show` : OPEN);
   await onEngine(page);
   const listed: ListedTask = {
@@ -190,8 +224,34 @@ async function withMessage(page: Page, commands = false, delivery: Delivery = "l
         transcripts: { ...state.transcripts, [task]: transcript },
       }));
     },
-    { task: TASK, transcript: folded(state, delivery) },
+    { task: TASK, transcript: folded(state, delivery, long) },
   );
+}
+
+/** What the engine has of `key` now. */
+const holds = (page: Page, key: string, transcript: Transcript) =>
+  page.evaluate(
+    ({ key, transcript }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [key]: transcript },
+      }));
+    },
+    { key, transcript },
+  );
+
+/** `control` is whole in the window, with nothing such as the message field over it. */
+async function inSight(control: Locator) {
+  await expect(control).toBeInViewport({ ratio: 1 });
+  expect(
+    await control.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return [box.top + 2, box.bottom - 2].every((y) =>
+        node.contains(document.elementFromPoint(box.left + box.width / 2, y)),
+      );
+    }),
+  ).toBe(true);
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -271,6 +331,95 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(card).not.toHaveAttribute("open", "");
       }
     });
+
+    for (const end of ["replied", "stopped"] as const)
+      test(`#6626: Marlow ${end === "replied" ? "answers" : "is stopped"} with the keyboard on the folded Sent line's button, and ${
+        end === "replied" ? "Enter still opens the exact message" : "the line has the keyboard"
+      }`, async ({ page }) => {
+        await withMessage(page, false, "open", {});
+        await holds(page, STARTED, received({}));
+        const card = page.getByTestId("messaged-card");
+        const summary = card.locator(":scope > summary");
+        const open = page.getByRole("button", { name: OPEN_MESSAGE });
+        const draft = page.getByRole("textbox", { name: "Message Otto" });
+        await draft.fill("Keep the latest cache.");
+        await summary.focus();
+        await page.keyboard.press("Tab");
+        await expect(open).toBeFocused();
+        const state = await page.evaluate(() =>
+          (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.getState(),
+        );
+        await holds(page, TASK, folded(state, "open", { end }));
+        await expect(card).not.toHaveAttribute("data-state", "sent");
+        await settle(page);
+        await expect(card).not.toHaveAttribute("open", "");
+        await expect(open).toHaveCount(end === "replied" ? 1 : 0);
+        const keeps = end === "replied" ? open : summary;
+        await expect(keeps).toBeFocused();
+        await inSight(keeps);
+        await expect(draft).toHaveValue("Keep the latest cache.");
+        await page.keyboard.press("Enter");
+        if (end === "stopped") await expect(card).toHaveAttribute("open", "");
+        else {
+          const arrival = page.getByTestId("received-card").filter({ hasText: ASK });
+          await expect(arrival.locator("summary")).toBeFocused();
+          await expect(arrival).toHaveAttribute("open", "");
+        }
+      });
+
+    // The Mac's keys and the ones elsewhere each take a way of their own back, so each is checked on
+    // any system: the page is told which one it is on.
+    for (const [back, platform, keys] of [
+      ["the card", null, null],
+      ["⌘[ on a Mac", "MacIntel", "Meta+["],
+      ["Alt+Left on Linux", "Linux x86_64", "Alt+ArrowLeft"],
+    ] as const)
+      test(`#6626: back by ${back} from the message a folded Sent line led to, the line is in sight with the keyboard, and the draft is there`, async ({
+        page,
+      }) => {
+        if (platform !== null)
+          await page.addInitScript(
+            (value) => Object.defineProperty(navigator, "platform", { get: () => value }),
+            platform,
+          );
+        await withMessage(page, false, "open", {});
+        await holds(page, STARTED, received({}));
+        const card = page.getByTestId("messaged-card");
+        const summary = card.locator(":scope > summary");
+        const draft = page.getByRole("textbox", { name: "Message Otto" });
+        await draft.fill("Keep the latest cache.");
+        await settle(page);
+        // At the end of a chat that is longer than the window.
+        const [top, end] = await page
+          .getByTestId("transcript")
+          .evaluate((each) => [each.scrollTop, each.scrollHeight - each.clientHeight]);
+        expect(top).toBeGreaterThan(200);
+        expect(Math.abs(top! - end!)).toBeLessThanOrEqual(1);
+        await expect(card).not.toHaveAttribute("open", "");
+        await summary.focus();
+        await page.keyboard.press("Tab");
+        const lineTop = () => summary.evaluate((node) => node.getBoundingClientRect().top);
+        const left = await lineTop();
+        await page.keyboard.press("Enter");
+        const arrival = page.getByTestId("received-card").filter({ hasText: ASK });
+        await expect(arrival.locator("summary")).toBeFocused();
+        await expect(arrival).toHaveAttribute("open", "");
+        await expect(arrival.locator("summary")).toBeInViewport({ ratio: 1 });
+        if (keys === null)
+          await arrival.getByRole("button", { name: "Open this message in Otto's task" }).click();
+        else await page.keyboard.press(keys);
+        await expect(draft).toHaveValue("Keep the latest cache.");
+        await expect(card).toHaveAttribute("open", "");
+        await expect(card).toContainText("Keep cache 40.");
+        const way = card.getByRole("button", { name: OPEN_MESSAGE });
+        await expect(way).toBeFocused();
+        await settle(page);
+        // The line it was followed from first, then the control in its opened card.
+        await inSight(summary);
+        await inSight(way);
+        // Where it was as it was followed, not only somewhere in view.
+        expect(Math.abs((await lineTop()) - left)).toBeLessThanOrEqual(1);
+      });
 
     test("F-119: Messaged Marlow in Otto's chat", async ({ page }) => {
       await withMessage(page);

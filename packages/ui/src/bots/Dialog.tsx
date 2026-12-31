@@ -14,7 +14,7 @@ import {
   type RefObject,
   type ReactNode,
 } from "react";
-import { focusChat } from "../chat-focus.ts";
+import { focusChat, keepTabInside } from "../chat-focus.ts";
 import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
 
 /**
@@ -22,7 +22,7 @@ import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
  * where it was once they no longer wait. The shell sets it on the first run while Settings is
  * shown, so Settings comes first and the first run is never dismissed by it.
  */
-export const DialogsWait = createContext(false);
+export const DialogsWait = createContext<boolean | null>(null);
 
 /** Whether the dialogs inside open from Settings: a sheet there has its title at the left. */
 export const FromSettings = createContext(false);
@@ -144,6 +144,7 @@ export function Dialog({
       ref={ref}
       className="b-dialog"
       data-kind={kind}
+      data-waits-for-settings={(waits !== null && !fromSettings) || undefined}
       data-from={fromSettings ? "settings" : undefined}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
@@ -164,27 +165,7 @@ export function Dialog({
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && event.defaultPrevented) event.stopPropagation();
-        if (event.key !== "Tab" || !ref.current) return;
-        // Tab stays inside: from the last control to the first, and back.
-        const items = [
-          ...ref.current.querySelectorAll<HTMLElement>(
-            "button, a[href], input, select, textarea, summary, [tabindex]",
-          ),
-        ].filter(
-          (element) =>
-            element.tabIndex >= 0 &&
-            !(element as HTMLButtonElement).disabled &&
-            element.getClientRects().length > 0,
-        );
-        const first = items[0];
-        const last = items.at(-1);
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first?.focus();
-        }
+        keepTabInside(event);
       }}
     >
       <OnTopSince.Provider value={since}>{children}</OnTopSince.Provider>

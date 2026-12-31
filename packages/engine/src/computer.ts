@@ -57,9 +57,16 @@ type ComputerStatus =
   | { status: "capture-failed" | "confirmation" | "dialog" }
   /** The input would have landed in Clawtrate, so it wasn't sent. The session stays open. */
   | { status: "own-window" }
+  /** The app there isn't in front, so it wasn't sent. */
+  | { status: "behind" }
+  /** System Settings didn't say in time whether it asks the person something, so it wasn't sent. */
+  | { status: "slow" }
+  /** It was sent, but the host could not verify where it landed. */
+  | { status: "elsewhere" }
   /**
-   * The person uses the keyboard or mouse, so it wasn't sent. `quiet` answers this until they have
-   * stopped for 3 seconds. Then `stale`, or `ready` when all they did was before the last picture.
+   * The person uses the keyboard or mouse, or did since the last picture, so it wasn't sent. `quiet`
+   * answers this until they have stopped for 15 seconds. Then `stale`: the bot has to look again. Or
+   * `ready`, when only a screen sharing session held it and the last picture is newer.
    */
   | { status: "person" }
   | { status: "picture"; png: string; width: number; height: number }

@@ -2,11 +2,12 @@
 // subscription, model and effort its bot had as the engine took it, with its file, or it asks. A
 // real engine in this process, whose agents are scripted. Every plan, model and file is a stand-in.
 import { randomUUID } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { AttachmentStore, validateAttachmentMeta } from "@clawtrate/core";
 import type { SetUpEnd } from "@clawtrate/engine";
+import { PING_INTERVAL_MS } from "../../engine/src/server.ts";
 import { MAX_LANES } from "../../engine/src/worker.ts";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -19,6 +20,7 @@ const ANSWER: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
 const BUSY: ScriptStep[] = [{ type: "pause", ms: 1 }];
 const QUESTION = "Which bed is dry?";
 const NOTE = "Bed 3 is dry.\n";
+const HOUR = 3_600_000;
 
 class HostStore extends AttachmentStore {
   constructor() {
@@ -88,7 +90,7 @@ async function ada() {
   const botId = await bot(me, "Ada", "Helps with the garden.", "full");
   const look = (id: string) => me.client.call("agents.look", { subscription: id, fresh: true });
   const plan = async (name: string) => {
-    const home = join(e.home, "..", name);
+    const home = join(realpathSync(join(e.home, "..")), name);
     mkdirSync(home);
     const added = await me.client.command("subscription.add", { agent: "codex", name, home });
     await look(added.made[0]!);
@@ -125,6 +127,16 @@ async function ada() {
     program: () => agent,
     /** From now on a new session's first run ends at once. */
     quick: () => void (scripts[0] = ANSWER),
+    /** `QUESTION` with its file, whose run ends on a limit that resets in an hour. */
+    async usedUp() {
+      const resetsAt = new Date(e.clock.now() + HOUR).toISOString();
+      const failure = { kind: "usage_limit" as const, message: "Used up.", resetsAt };
+      scripts[0] = [{ type: "end", outcome: "failed", failure }];
+      await send(QUESTION, "auto", [file]);
+      await until(me.client, () => turns()[0]?.status === "failed");
+      scripts[0] = BUSY;
+      return turns()[0]!;
+    },
     shown: () => me.client.state.transcripts[chat]?.outbox.at(-1),
     /** `QUESTION` with its file. */
     ask: (mode: "auto" | "queue") => send(QUESTION, mode, [file]),
@@ -147,13 +159,14 @@ async function ada() {
      */
     async full(next: ScriptStep[] = ANSWER) {
       const others: string[] = [];
+      const already = agent.started.length;
       for (let n = 0; n < MAX_LANES; n++) {
         const other = await me.client.command("task.create", { botId, title: `Bed ${n}` });
         const text = "Weed it.";
         const sent = await me.client.command("message.send", { taskId: other.made[0], text });
         others.push(sent.made[1]!);
       }
-      await until(me.client, () => agent.started.length === MAX_LANES);
+      await until(me.client, () => agent.started.length === already + MAX_LANES);
       scripts[0] = next;
       return others;
     },
@@ -187,6 +200,7 @@ async function ada() {
   };
 }
 type Ada = Awaited<ReturnType<typeof ada>>;
+type Turn = ReturnType<Ada["turns"]>[number];
 
 /** Each way `QUESTION` comes to wait, sent while Ada is on Work, and the turns that hold it up. */
 const PATHS: Record<string, (at: Ada, change: () => Promise<unknown>) => Promise<string[]>> = {
@@ -346,6 +360,78 @@ it("#6726: a message for a computer that comes back signed out asks, and goes th
   ]);
 });
 
+/**
+ * `QUESTION` asks where to go: it was sent for another computer, which is connected again and signed
+ * out, and Ada works here now. `gone`: whether that computer lost its connection since.
+ */
+async function asksOfThere() {
+  const at = await ada();
+  const mill = await otherComputer(at.e, at.me, [ANSWER, ANSWER]);
+  await mill.move(at.botId);
+  await at.set({ model: "first", effort: "high" });
+  await mill.leave();
+  const machines = () => at.me.client.state.workMachines ?? [];
+  await until(at.me.client, () => machines().every((each) => !each.connected));
+  await at.ask("auto");
+  await at.queued();
+  await mill.back(at.botId, at.spare.id);
+  const there = { signedIn: false, looks: 0, gone: false };
+  const look = async () => ((there.looks += 1), { found: true, signedIn: there.signedIn });
+  Object.assign(mill.agent, { look });
+  mill.rejoin();
+  await until(at.me.client, () => at.shown()?.meantFor);
+  at.me.client.store.subscribe(() => (there.gone ||= machines().some((each) => !each.connected)));
+  /** Time passes at the pace of the engine's pings, each of which every connection answers. */
+  const pass = async (minutes: number) => {
+    for (let beat = 0; beat < minutes * 2; beat++) {
+      at.e.clock.advance(PING_INTERVAL_MS);
+      await at.look(at.spare.id);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  return { at, mill, there, pass };
+}
+
+it("#6769: a message for a computer that stays connected goes there once it is signed in again, with its file, once", async () => {
+  const { at, mill, there, pass } = await asksOfThere();
+  // Still signed out as it is looked at again: it goes on asking.
+  const before = there.looks;
+  await pass(1.5);
+  expect(there.looks).toBe(before + 1);
+  expect(at.shown()?.meantFor).toBeDefined();
+  expect(mill.agent.started).toEqual([]);
+  there.signedIn = true;
+  await pass(2);
+  await at.ended();
+  expect(at.own()).toMatchObject({ status: "finished", worksOn: mill.machineId });
+  expect(at.given()).toEqual([]);
+  const given = mill.agent.started.map(({ choice, files }) => ({
+    ...{ model: choice?.model, effort: choice?.effort },
+    files: files.map(({ name, path }) => [name, readFileSync(path, "utf8")]),
+  }));
+  expect(given).toEqual([{ model: "first", effort: "high", files: [["beds.txt", NOTE]] }]);
+  // Nothing waits for it any more, so it is left alone.
+  const after = there.looks;
+  await pass(16);
+  expect(there.looks).toBe(after);
+  expect(mill.agent.started).toHaveLength(1);
+  expect(there.gone).toBe(false);
+});
+
+it("#6769: a message that asks of another computer, cancelled, goes nowhere, and that computer is left alone", async () => {
+  const { at, mill, there, pass } = await asksOfThere();
+  const { messageId } = at.own()!;
+  await at.session.apply({ type: "cancelQueued", key: at.key, messageId });
+  there.signedIn = true;
+  const before = there.looks;
+  await pass(16);
+  expect(there).toMatchObject({ looks: before, gone: false });
+  at.quick();
+  await at.send("And the pots?", "auto");
+  await until(at.me.client, () => at.turns().at(-1)?.status === "finished");
+  expect([...at.given(), ...mill.agent.started]).toEqual([]);
+});
+
 it("#6726: a waiting message is neither offered to nor taken by a run on another subscription or model", async () => {
   for (const change of [{ subscription: "spare" }, { model: "second" }, { effort: "low" }]) {
     const at = await ada();
@@ -362,6 +448,60 @@ it("#6726: a waiting message is neither offered to nor taken by a run on another
     await at.ended();
     expect(at.given()).toHaveLength(1);
   }
+});
+
+/** Each way a person has `QUESTION` go again, what starts it, and what takes it back meanwhile. */
+const AGAIN: Record<
+  string,
+  (at: Ada, failed: Turn) => Promise<{ start(): unknown; cancel(): Promise<unknown> }>
+> = {
+  async "with every place for a run taken"(at, { messageId }) {
+    await at.full();
+    const again = { type: "sendAgain", key: at.key, messageId } as const;
+    const copy = (await at.session.apply(again)).messageId;
+    await until(at.me.client, () => at.turns()[1]?.status === "queued");
+    return {
+      start: () => at.gates().finish(),
+      cancel: () => at.session.apply({ type: "cancelQueued", key: at.key, messageId: copy }),
+    };
+  },
+  async "when its limit resets"(at, { id: runId }) {
+    at.quick();
+    const again = { type: "sendAtReset", key: at.key, runId } as const;
+    await at.session.apply(again);
+    return {
+      start: () => at.e.clock.advance(HOUR),
+      cancel: () => at.session.apply({ ...again, cancel: true }),
+    };
+  },
+};
+
+describe("#6769: a message tried again, its bot's model changed before that starts", () => {
+  it.each(Object.keys(AGAIN))("%s: goes once with its file, on the model it had", async (way) => {
+    const at = await ada();
+    const { start } = await AGAIN[way]!(at, await at.usedUp());
+    await at.set({ model: "second", effort: "low" });
+    expect(at.given()).toHaveLength(1);
+    start();
+    await until(at.me.client, () => at.turns()[1]?.status === "finished");
+    const asSent = { model: "first", effort: "high", files: [["beds.txt", NOTE]] };
+    expect(at.given()).toEqual([asSent, asSent]);
+    at.quick();
+    await at.send("And the pots?", "auto");
+    await until(at.me.client, () => at.turns()[2]?.status === "finished");
+    expect(at.program().started.at(-1)?.choice).toMatchObject({ model: "second", effort: "low" });
+    expect(at.given()).toHaveLength(2);
+  });
+
+  it.each(Object.keys(AGAIN))("%s: cancelled, sends nothing", async (way) => {
+    const at = await ada();
+    const { start, cancel } = await AGAIN[way]!(at, await at.usedUp());
+    await cancel();
+    start();
+    await at.send("And the pots?", "auto");
+    await until(at.me.client, () => at.turns().at(-1)?.status === "finished");
+    expect(at.given()).toHaveLength(1);
+  });
 });
 
 /** Once the engine has answered all the client asked by itself, as its routines read again. */

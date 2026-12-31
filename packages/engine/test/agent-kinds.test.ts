@@ -596,6 +596,7 @@ describe("migration 35", () => {
       unproven: null,
       work: null,
       change_json: null,
+      app_id: null,
     }));
     const untimed = items?.map((row) => ({
       ...row,
@@ -1215,6 +1216,8 @@ describe("a newer build's bot, on a build that knows its agent and doesn't offer
     expect(refusal(commit(r, "checkin.update", { checkInId: id, name: "N" }))).toBe(
       NOT_OFFERED_LINE,
     );
+    const skip = { checkInId: id, ifChange: id, slot: schedule.anchor, skip: true };
+    expect(refusal(commit(r, "checkin.skip", skip))).toBe(NOT_OFFERED_LINE);
     expect(refusal(commit(r, "checkin.disable", { checkInId: id }))).toBeNull();
     expect(refusal(commit(r, "checkin.enable", { checkInId: id }))).toBe(NOT_OFFERED_LINE);
     expect(refusal(commit(r, "checkin.remove", { checkInId: id }))).toBeNull();

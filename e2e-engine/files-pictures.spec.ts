@@ -89,7 +89,7 @@ test("F-152 F-319: a file in the bot's folder opens with its content, and Save g
   expect(readFileSync(await download.path())).toEqual(botFileBytes(botId, "notes/scratch.md"));
 });
 
-test("F-449: a file over the reader's limit says so with that limit, and has no Save", async ({
+test("F-449: a file over the reader's limit says so with that limit and where it is, and has no Save in the browser", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Madder");
@@ -98,6 +98,7 @@ test("F-449: a file over the reader's limit says so with that limit, and has no 
   await row(page, "transcode.log").click();
   const reader = files(page).getByTestId("file-reader");
   await expect(reader).toContainText("transcode.log is 5.1 MB. Files up to 5 MB are shown here.");
+  await expect(reader).toContainText("The whole file is in Madder's workspace on ");
   await expect(reader.getByRole("button", { name: /^Save/ })).toHaveCount(0);
 });
 
@@ -325,6 +326,42 @@ test("on a phone the Files tab is the pane's sheet, and a file of the bot's fold
   await expect(row(page, "scratch.md")).toBeVisible();
   await page.getByRole("button", { name: "Close work panel" }).last().click();
   await expect(files(page)).toHaveCount(0);
+});
+
+test("#8423: after a reload, a PDF and text you sent open from your message and Save keeps the bytes", async ({
+  page,
+}) => {
+  await seedBot(URL, "Woodruff");
+  await page.goto(URL);
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Woodruff(,|$)/ });
+  await bot.click();
+  const pdf = twoPagePdf();
+  const notes = "Meet at the north gate.";
+  await page.locator('.composer input[type="file"]').setInputFiles([
+    { name: "Trail map.pdf", mimeType: "application/pdf", buffer: pdf },
+    { name: "Directions.txt", mimeType: "text/plain", buffer: Buffer.from(notes) },
+    { name: "Distances.csv", mimeType: "text/csv", buffer: Buffer.from("Trail,Miles\nLake,3") },
+  ]);
+  await expect(page.locator(".composer .attachments .chip:not([aria-busy=true])")).toHaveCount(3);
+  await page.getByTestId("composer-input").fill("Here are the files for the walk.");
+  await page.getByTestId("composer-input").press("Enter");
+  const sent = page
+    .getByTestId("transcript-turn")
+    .filter({ hasText: "Here are the files for the walk." });
+  await expect(sent.getByTestId("sent-file")).toHaveCount(3);
+  await page.reload();
+  await bot.click();
+  await sent.getByRole("button", { name: /^Trail map\.pdf, .*Open in the Work pane\.$/ }).click();
+  const reader = page.getByTestId("work-panel").getByTestId("artifact-reader");
+  await expect(reader.locator(".pdf-page[data-drawn]")).toHaveCount(2, { timeout: 30_000 });
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    reader.getByRole("button", { name: "Save Trail map.pdf" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("Trail map.pdf");
+  expect(readFileSync(await download.path())).toEqual(pdf);
+  await sent.getByRole("button", { name: /^Directions\.txt, .*Open in the Work pane\.$/ }).click();
+  await expect(reader.locator(".code-line .lc")).toHaveText(notes);
 });
 
 test("F-557 F-117: a picture you send shows on your message, opens larger, and is read back from the engine after a reload and on another viewer", async ({

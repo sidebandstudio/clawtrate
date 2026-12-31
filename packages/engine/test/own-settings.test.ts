@@ -257,8 +257,7 @@ describe("#4094: a bot changes its own settings from its chat", () => {
 
     shown = await e.turn("Garden instead");
     expect(refusal(shown, "personality")).toBe(
-      "Your job is a longer personality, which only the person changes, in Personality in your " +
-        "settings. Nothing was changed.",
+      "Only the person can edit your full personality. Nothing was changed.",
     );
     expect(await e.file("SOUL.md")).toBe(personality);
   });
@@ -650,6 +649,8 @@ describe("#4202: a bot's change to its own settings when saving fails", () => {
     expect(d.file("AGENTS.md").text).toBe("# Mine\n");
     expect(d.lines().map((line) => line.setting)).toEqual(["job", "instructions"]);
 
+    // There, with settings that can't be read: nothing says it isn't the bot's own.
+    mkdirSync(join(elsewhere, "ada"), { recursive: true });
     d.context.botsRoot = elsewhere;
     expect(await d.run(setJob, { job: "Plans hikes." })).toEqual({
       refused: "Your settings could not be read. Nothing was changed.",
@@ -797,6 +798,20 @@ describe("#4239: Undo of a bot's own setting, and what the bot is told, when som
     d.undo(d.lines()[1]!.changeId);
     expect(d.file("AGENTS.md").text).toBe("# Theirs\n");
     expect(d.lines().map((line) => line.undone)).toEqual([false, true]);
+  });
+
+  it("#7094: an Undo on a full disk can be pressed again, and then it does what it says", async () => {
+    const d = direct();
+    const instructions = d.file("AGENTS.md").text;
+    await d.run(setInstructions, { text: "# Mine\n" });
+    const { changeId } = d.lines()[0]!;
+    const full = d.failing("bot.setting.undoing", () => {
+      throw Object.assign(new Error("database or disk is full"), { errcode: 13 });
+    });
+    expect(() => d.undo(changeId, full)).toThrow(unfinished);
+    expect(d.file("AGENTS.md").text).toBe("# Mine\n");
+    d.undo(changeId);
+    expect(d.file("AGENTS.md").text).toBe(instructions);
   });
 
   it("#4239: an Undo that can't be kept writes nothing, and one that meets a newer edit leaves it", async () => {

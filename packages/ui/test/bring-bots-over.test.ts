@@ -100,6 +100,7 @@ const idle: BringOver = {
   undo: async () => ({ kept: 0, changed: 0 }),
   clear: () => {},
   retry: () => {},
+  finish: () => false,
   starts: [],
   prevent: async () => {},
   closeStart: () => {},
@@ -261,6 +262,40 @@ describe("what came over", () => {
     undoing: false,
   });
 
+  it("#7897: Choose and the result say when routines could not be checked without guessing a count", () => {
+    const list = found([preview("Otto")]);
+    list.homes[0]!.routineWarning = "unchecked";
+    const choose = text(sheet({ choose: true, found: list }));
+    expect(choose).toContain("Clawtrate couldn't check for routines, so none will come over.");
+    expect(choose).not.toContain("Routines arrive paused.");
+    const done = run(0, 0);
+    done.result!.bots[0]!.left = {};
+    expect(text(sheet({ run: done }))).not.toContain("couldn't check for routines");
+    done.result!.routineWarning = "unchecked";
+    const result = text(sheet({ run: done }));
+    expect(result).toContain(
+      "Clawtrate couldn't check for routines, so none came over. Bring your bots over again later to get them.",
+    );
+    expect(result).not.toContain("stayed behind");
+  });
+
+  it("#7900: missing bots' routines are counted once for the home on Choose and in the result", () => {
+    const list = found(FOUR);
+    list.homes[0]!.routineWarning = { withoutBot: 1 };
+    expect(text(sheet({ choose: true, found: list }))).toContain(
+      "1 routine stays in OpenClaw because its bot isn't there any more.",
+    );
+    const done = run(0, 0);
+    done.result!.routineWarning = { withoutBot: 2 };
+    const result = text(sheet({ run: done }));
+    expect(result).toContain(
+      "2 routines stay in OpenClaw because their bots aren't there any more.",
+    );
+    expect(result).toContain("47 things stayed behind");
+    expect(noticeOf(done)?.text).toContain("47 things stayed behind");
+    expect(text(sheet({ run: done, left: true }))).toContain("Routines without a bot");
+  });
+
   it("says routines are paused from their reason, never from their words", () => {
     const html = text(sheet({ run: run(3, 3) }));
     expect(html).toContain("\n1 bot is here\n");
@@ -301,6 +336,26 @@ describe("what came over", () => {
     expect(text(sheet({ run: kept, every: true }))).toContain("\n45 more aren't listed.\n");
   });
 
+  it("#7899: separates unsaved files, size limits and time zones from read failures", () => {
+    const listed = run(0, 0);
+    const bot = listed.result!.bots[0]!;
+    bot.left = { filesUnwritten: 1, filesTooLarge: 1, scheduleZones: 1, filesUnreadable: 1 };
+    bot.items = [
+      { code: "filesUnwritten", where: "SOUL.md" },
+      { code: "filesTooLarge", where: "MEMORY.md" },
+      { code: "scheduleZones", where: "Morning review" },
+      { code: "filesUnreadable", where: "USER.md" },
+    ];
+    expect(text(sheet({ run: listed }))).toContain("4 things stayed behind");
+    expect(text(sheet({ run: listed, every: true }))).toContain(
+      "\nFiles Clawtrate couldn't save here\nSOUL.md\nFiles over the size limit\nMEMORY.md\nRoutines with a time zone Clawtrate can't use\nMorning review\nCouldn't be read\nUSER.md\n",
+    );
+  });
+
+  it("#5873: never says of a bot deleted while it was brought over that it couldn't be read", () => {
+    expect(leftGroups({ botRemoved: 1 }, "openclaw")).toEqual({ groups: [], total: 0 });
+  });
+
   it("counts what stayed behind in plain groups, a person's own changes left out", () => {
     expect(text(sheet({ run: run(3, 3) }))).toContain("\n45 things stayed behind\n");
     expect(
@@ -327,7 +382,7 @@ describe("what came over", () => {
     expect(leftGroups({ skillNameTaken: 1 }, "openclaw").groups).toEqual([
       expect.objectContaining({
         title: "Skills with a name already used",
-        line: "Your bot has a skill whose name differs only in capitals.",
+        line: "Your bot already has a different skill with this name.",
         count: 1,
       }),
     ]);
@@ -364,6 +419,18 @@ describe("bring-over rough spots (#2931)", () => {
     stopped: false,
     result: { id: "i1", status: "done", bots },
     undoing: false,
+  });
+
+  it("#7898: a chat with only pictures keeps its name and count without promising messages", () => {
+    const album = run("openclaw", [
+      result(OTTO.source, "otto", [{ code: "messagePictures", where: "Album", count: 2 }]),
+    ]);
+    expect(text(sheet({ run: album, left: true }))).toContain(
+      "\nOnly the words come over. Messages with just pictures or files stay behind.\n2\n",
+    );
+    expect(text(sheet({ run: album, every: true }))).toContain(
+      "\nPictures and files inside messages\nAlbum\n2\n",
+    );
   });
 
   it("names the source the person chose in messages not read this time", () => {
@@ -544,14 +611,14 @@ describe("the first run's block", () => {
     expect(page({ found: found([]) })).not.toContain("Bring your bots over");
   });
 
-  it("on a machine's ready page, names it; Start becomes Make a new bot", () => {
+  it("on a machine's ready page, names it; Set up your first bot becomes Make a new bot", () => {
     const html = page({ found: found(FOUR), machine: true });
     expect(html).toContain("\nFound 4 in OpenClaw on homelab\n");
     expect(html).toContain("\nMake a new bot\n");
-    expect(html).not.toContain("\nStart\n");
+    expect(html).not.toContain("\nSet up your first bot\n");
     const none = page({ found: found([]), machine: true });
     expect(none).toContain("\nNo bots found in OpenClaw on homelab.\n");
-    expect(none).toContain("\nStart\n");
+    expect(none).toContain("\nSet up your first bot\n");
   });
 });
 
@@ -639,6 +706,21 @@ describe("the desk's round 2", () => {
     expect(text(html)).toContain("Bots here use the agents on this Mac.");
   });
 
+  it("#6688: says which files come with a bot before the press, and lists the others after", () => {
+    const opened = text(sheet({ choose: true }));
+    expect(opened).toContain(
+      "\nA bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read",
+    );
+    expect(opened).not.toContain("memory, skills and files come with it");
+    expect(leftGroups({ filesBeside: 2 }, "openclaw").groups).toMatchObject([
+      {
+        title: "Other files in a bot's folder",
+        line: "They stay where they are. Copy the ones your bot needs by hand.",
+        count: 2,
+      },
+    ]);
+  });
+
   it("#2112: says which sign-ins and keys stay behind, and which keys can come along", () => {
     const can = "A key saved in a chat, note, routine or skill can come along.";
     const stay = (kept: string) => `The sign-ins and keys that ${kept} keeps stay behind. ${can}`;
@@ -720,14 +802,14 @@ describe("the desk's round 3", () => {
       const html = firstRun({ found: found(FOUR, true), machine });
       expect(main(html)).toEqual(["Bring them over"]);
       expect(text(html)).toContain("\nMake a new bot\n");
-      expect(text(html)).not.toContain("\nStart\n");
+      expect(text(html)).not.toContain("\nSet up your first bot\n");
     }
   });
 
-  it("with nothing found, Start stays the main button and there's no Make a new bot", () => {
+  it("with nothing found, Set up your first bot stays the main button and there's no Make a new bot", () => {
     for (const machine of [false, true]) {
       const html = firstRun({ found: found([]), machine });
-      expect(main(html)).toEqual(["Start"]);
+      expect(main(html)).toEqual(["Set up your first bot"]);
       expect(text(html)).not.toContain("Make a new bot");
     }
   });

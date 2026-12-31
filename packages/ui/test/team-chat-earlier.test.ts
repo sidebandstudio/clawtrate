@@ -7,6 +7,8 @@ import { expect, it } from "vitest";
 import { turnText } from "../../agents/src/context.ts";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "../../agents/src/index.ts";
 import { bot, engine, peer, stamp, until } from "../../engine-client/test/engine.ts";
+import { openChat } from "@clawtrate/core";
+import { fillTeamHistory } from "../../engine-client/test/team.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { OpenTaskContext } from "../src/cards/context.tsx";
 import { TeamSwitched, teamReceives } from "../src/team-chat/TeamStart.tsx";
@@ -59,7 +61,7 @@ async function world(route: Route) {
       };
     },
   };
-  const { address } = await engine([], { agents: new Map([["codex", agent]]) });
+  const { address, pauseRuns } = await engine([], { agents: new Map([["codex", agent]]) });
   const me = await peer(address);
   const lark = await bot(me, "Lark", undefined, "full");
   const moss = await bot(me, "Moss", undefined, "full");
@@ -130,7 +132,7 @@ async function world(route: Route) {
   };
   return {
     ...{ me, given, next, lark, moss, reed, team, change, openChat, send, notice, receives },
-    ...{ earlier, opened, task },
+    ...{ earlier, opened, task, pauseRuns },
   };
 }
 
@@ -218,4 +220,111 @@ it("#6676: a chat through the lead says whom the lead may still ask, and a new l
   await its.change(its.team(its.moss, "lead"));
   expect((await its.notice(its.earlier)).words).toEqual(HIDDEN);
   expect(its.receives(its.earlier)).toBeNull();
+});
+
+/** Give the same brief in both chats. Only Team chat shares the earlier order reference. */
+async function compareInputs(
+  its: Awaited<ReturnType<typeof world>>,
+  now: string,
+  shared: boolean[],
+) {
+  for (const key of [its.earlier, now]) {
+    its.next.lark = [ask("Moss"), say("Asked.")];
+    await its.send(key, "How many boxes?", { turns: 2 });
+  }
+  expect(its.given.moss).toHaveLength(2);
+  for (const words of its.given.moss!) expect(words).toContain("Count the boxes");
+  expect(its.given.moss!.map((words) => words.includes(REFERENCE))).toEqual(shared);
+  expect(its.given.reed).toEqual([]);
+}
+
+it("#6677: a Team chat kept after the team went through its lead says it still shares, and leads to the chat that doesn't", async () => {
+  const its = await world("open");
+  await its.change(its.team(its.moss, "lead"));
+  const notice = await its.notice(its.earlier);
+  expect(notice.words).toEqual([
+    "The team now works through the lead.",
+    "Any bot in this chat may still see messages here. In the current chat, each other bot sees only what it's asked. The current chat starts empty.",
+    "Open current chat",
+  ]);
+  expect(its.receives(its.earlier)).toBe(
+    "Messages here go to Lark, or the bot you name with @. Moss may still see them.",
+  );
+  await notice.press();
+  await waitUntil(() => its.opened.length > 0, "the current chat to open");
+  const now = its.opened[0]!;
+  // The chat it opened is the team's own now.
+  expect(await its.openChat()).toBe(now);
+  await its.send(now, REFERENCE);
+  await compareInputs(its, now, [true, false]);
+});
+
+it("#6677: a Team chat's own way on is as it was, and the box says who receives in the earlier chat", async () => {
+  const its = await world("lead");
+  await its.change(its.team(its.moss, "open"));
+  const notice = await its.notice(its.earlier);
+  expect(notice.words).toEqual([
+    "The team now uses a Team chat.",
+    "In this chat, your messages still go to Lark by default. Start a message with @ to send just that message to another bot. Any bot on the team may see messages in the Team chat. It starts empty.",
+    "Open Team chat",
+  ]);
+  expect(its.receives(its.earlier)).toBe("Messages here go to Lark, who may still ask Moss.");
+  await notice.press();
+  await waitUntil(() => its.opened.length > 0, "the Team chat to open");
+  const now = its.opened[0]!;
+  expect(await its.openChat()).toBe(now);
+  await its.send(now, REFERENCE);
+  await compareInputs(its, now, [false, true]);
+});
+
+it("#6677: each chat says how it began to share, whatever the team chose since, until the team is as it was", async () => {
+  const its = await world("open");
+  await its.change(its.team(its.reed, "lead"));
+  // Another helper and another way to share at once: both are said.
+  expect((await its.notice(its.earlier)).words).toEqual([
+    "The team changed.",
+    "This chat still has Lark and Moss. The team now has Lark and Reed. Any bot in this chat may still see messages here. In the current chat, each other bot sees only what it's asked. The current chat starts empty.",
+    "Open current chat",
+  ]);
+  const shares = "Messages here go to Lark, or the bot you name with @. Moss may still see them.";
+  expect(its.receives(its.earlier)).toBe(shares);
+  await its.change(its.team(its.moss, "lead"));
+  const asked = await its.openChat();
+  expect(its.receives(its.earlier)).toBe(shares);
+  expect([(await its.notice(asked)).words, its.receives(asked)]).toEqual([HIDDEN, null]);
+  // Back to Team chat, the older chat is the current one again, and the notice is in the other.
+  await its.change(its.team(its.moss, "open"));
+  expect(await its.openChat()).toBe(its.earlier);
+  expect([(await its.notice(its.earlier)).words, its.receives(its.earlier)]).toEqual([
+    HIDDEN,
+    null,
+  ]);
+  expect((await its.notice(asked)).words[0]).toBe("The team now uses a Team chat.");
+  expect(its.receives(asked)).toBe("Messages here go to Lark, who may still ask Moss.");
+});
+
+it("#8155: the Mac keeps a waiting helper in the chat after a hundred newer requests", async () => {
+  const { pauseRuns, me, next, earlier: key, lark, moss } = await world("open");
+  next[moss] = [{ type: "ask", id: "count", kind: "question", prompt: "How many?" }];
+  await me.apply({
+    type: "sendMessage",
+    key,
+    text: "Count",
+    mode: "auto",
+    attachmentIds: [],
+    handTo: moss,
+  });
+  await until(me.client, (s) => s.tasksByBot[moss]?.some((t) => t.waitingFor === "question"));
+  pauseRuns!(true, true);
+  await fillTeamHistory(me.client, key, moss);
+  const read = await me.apply({ type: "readTeamAsked", key, stamp: stamp(me.client) });
+  if (read.status !== "read") throw new Error("Missing team history");
+  expect(read.more).toBe(true);
+  const view = openChat(me.client.state.transcripts[key]!, lark, {
+    asked: read.asked,
+    entries: [],
+  });
+  expect(view.items.find((item) => item.team?.kind === "needs")?.team).toMatchObject({
+    ask: { botId: moss },
+  });
 });

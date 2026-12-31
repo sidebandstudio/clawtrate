@@ -27,6 +27,7 @@ import {
   MAX_TRACKED_TASKS,
   STATE,
   TRANSCRIPT,
+  ROUTINES,
   enforceState,
   storedRunPrefix,
   WORST_STATE_CHARS,
@@ -49,6 +50,20 @@ describe("the totals", () => {
     expect(worstCase(bound)).toBe(2 + (3 + 1 + 10 + 1) + (3 + 1 + 4 + 1));
     expect(JSON.stringify({ a: "12345678", b: "12" }).length).toBeLessThanOrEqual(worstCase(bound));
   });
+});
+
+it("#6571: all 200 routines keep ten files with full names and both ids", () => {
+  const routines = Array.from({ length: 200 }, (_, r) => ({
+    files: Array.from({ length: 10 }, (_, f) => ({
+      id: "00000000-0000-4000-8000-" + String(r * 10 + f).padStart(12, "0"),
+      from: "00000000-0000-4000-9000-" + String(r * 10 + f).padStart(12, "0"),
+      name: '"'.repeat(255),
+      type: "application/vnd.clawtrate.page",
+      size: 25 * 1024 * 1024,
+      lost: true,
+    })),
+  }));
+  expect(enforce(ROUTINES, { routines })).toEqual({ routines });
 });
 
 describe("a model's row", () => {
@@ -351,7 +366,10 @@ it("#5686: the line of a suggested bot keeps its 80-character name and the longe
       job: each.repeat(MAX_BOT_JOB_CHARS),
       receipt: null,
     };
-    const answered = { ...engineLine, receipt: { botId: "maple", name: each.repeat(80) } };
+    const answered = {
+      ...engineLine,
+      receipt: { botId: "maple", name: each.repeat(80), createdAt: 123 },
+    };
     const kept = enforce(TRANSCRIPT, { items: [{ engineLine }, { engineLine: answered }] });
     expect(kept.items.map((item) => item.engineLine)).toEqual([engineLine, answered]);
   }
@@ -416,6 +434,12 @@ it("#6661: when a chat with that yes was made is kept", () => {
   expect(enforceState(state).tasksByBot.ada?.[0]).toEqual(chat);
 });
 
+it("#6469: which computer a chat's run is on is kept whole, the engine's own as null", () => {
+  const chats = [{ runningOn: "0b7c1d52-6f3e-4a8e-9a41-2f6d3c9e7b10" }, { runningOn: null }, {}];
+  const state = { tasksByBot: { ada: chats } } as unknown as ClawtrateState;
+  expect(enforceState(state).tasksByBot.ada).toEqual(chats);
+});
+
 it("#4657: a chat's own yes to the Mac is kept", () => {
   const state = { tasksByBot: { ada: [{ mayUseMac: true }] } } as unknown as ClawtrateState;
   expect(enforceState(state).tasksByBot.ada?.[0]?.mayUseMac).toBe(true);
@@ -440,6 +464,12 @@ it("#6725: where a bot's jobs run is kept whole at its longest, each subscriptio
 
 it("#6666: what a session has seen of the Mac, and the permission it waits for, are kept", () => {
   const said = { usesMac: true, sawMac: true, macNeeds: "recording" };
+  const state = { tasksByBot: { ada: [said] } } as unknown as ClawtrateState;
+  expect(enforceState(state).tasksByBot.ada?.[0]).toMatchObject(said);
+});
+
+it("#6835: that someone has control of the Mac, and that the bot waits for it, are kept with the chat", () => {
+  const said = { usesMac: true, macPaused: true, macWaits: true };
   const state = { tasksByBot: { ada: [said] } } as unknown as ClawtrateState;
   expect(enforceState(state).tasksByBot.ada?.[0]).toMatchObject(said);
 });
@@ -563,6 +593,11 @@ describe("#6711: a routine its bot scheduled, on its chat's line", () => {
     const items = [{ missedRun }, { limitLowered }];
     expect(enforce(TRANSCRIPT, { items }).items).toEqual(items);
   });
+});
+
+it("#6307: when the bot was given a message that waited stays with it", () => {
+  const told = { timestamp: 1_000, wentAt: 4_000 };
+  expect(enforce(TRANSCRIPT, { items: [told] }).items).toEqual([told]);
 });
 
 it("#4319: the runs a chat's line says are used stay with it", () => {

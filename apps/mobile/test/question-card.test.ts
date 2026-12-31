@@ -19,6 +19,7 @@ import {
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, waitForScreen, stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { clockTime } from "../../../packages/ui/src/format.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { KEY } from "../../../packages/core/test/client-harness.ts";
 import { deferred, sleep, until } from "../../../packages/core/test/helpers.ts";
@@ -536,6 +537,18 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(mine(drawn)).toEqual([PLAN, answered("Ridge trail")]);
   });
 
+  it("#8470: the message box sends an indented answer and clears it once it arrives", async () => {
+    const asking = await askedOnEngine();
+    const drawn = await asking.draw();
+    const code = "    if ready:\n        run()";
+    await act(async () => one(drawn, "composer-field").props.onChangeText(`\n${code} \n`));
+    await press(one(drawn, "send"));
+    await settle(() => mine(drawn).length === 2);
+    expect(asking.sent()).toMatchObject([{ answer: { text: code } }]);
+    expect(mine(drawn)).toEqual([PLAN, answered(code)]);
+    expect(one(drawn, "composer-field").props.value).toBe("");
+  });
+
   it("F-303: the composer sends a typed answer, which shows as your message under the question", async () => {
     const asking = await askedOnEngine();
     const drawn = await asking.draw();
@@ -567,6 +580,78 @@ describe("answering on the engine (F-113, F-303, F-302)", () => {
     expect(all(drawn, "question-folded")).toHaveLength(0);
     expect(all(drawn, "question-quote")).toHaveLength(0);
     expect(mine(drawn)).toEqual([PLAN]);
+  });
+
+  it("#6952: a private answer on another device stays in place with who and when, also for VoiceOver and after reopening", async () => {
+    const asking = await askedOnEngine([{ ...ASKING[0], secret: true }, ASKING[1]]);
+    const { key } = asking.chat;
+    const other = await another(asking.chat);
+    const drawn = await asking.draw();
+    await until(() => other.client.state.transcripts[key]?.questions[0]?.status === "pending");
+    asking.chat.clock.step(60_000);
+    const words = "stand-in-copper-river";
+    await act(() =>
+      other.apply({
+        type: "answerQuestion",
+        key,
+        questionId: asking.transcript().questions[0]!.id,
+        answers: { answer: [words] },
+      }),
+    );
+    await settle(() => asking.transcript().questions[0]?.delivery === "given");
+    await settle(() => all(drawn, "turn-bot").length === 1);
+    const time = asking.transcript().questions[0]!.answeredAt!;
+    expect(time).toEqual(expect.any(Number));
+    const check = (screen: Drawn) => {
+      const folded = one(screen, "question-folded");
+      expect(textOf(folded)).toBe(`${ROUTE_ASKED}You answered ${clockTime(time)}`);
+      expect(folded.props.accessibilityLabel).toBe(
+        `${ROUTE_ASKED} You answered ${clockTime(time)}.`,
+      );
+      expect(
+        screen.renderer.root
+          .findAll(
+            (node) =>
+              isHost(node) &&
+              ["turn-user", "turn-bot", "question-folded"].includes(node.props.testID),
+          )
+          .map((node) => node.props.testID),
+      ).toEqual(["turn-user", "question-folded", "turn-bot"]);
+      expect(JSON.stringify(screen.renderer.toJSON())).not.toContain(words);
+    };
+    check(drawn);
+    await act(async () => drawn.renderer.unmount());
+    const reopened = await asking.draw();
+    await settle(() => all(reopened, "turn-bot").length === 1);
+    check(reopened);
+    expect(asking.sent()).toEqual([]);
+    expect(JSON.stringify([asking.chat.me.client.state, native.announced])).not.toContain(words);
+  });
+
+  it("#6952: an undelivered private answer can be given again only while its run waits", async () => {
+    const asking = await askedOnEngine([{ ...ASKING[0], secret: true }]);
+    const { key } = asking.chat;
+    const drawn = await asking.draw({
+      state: (state) => {
+        const chat = state.transcripts[key]!;
+        const questions = chat.questions.map((card) => ({
+          ...card,
+          delivery: "not-given" as const,
+        }));
+        return { ...state, transcripts: { [key]: { ...chat, questions } } };
+      },
+    });
+    expect(textOf(one(drawn, "question-note"))).toBe("The answer didn't reach Otto. Answer again.");
+    expect(one(drawn, "question-own").props.disabled).toBeFalsy();
+    expect(one(drawn, "composer-field").props.placeholder).toBe("Your answer");
+    await press(one(drawn, "stop"));
+    await settle(() => asking.transcript().runs[0]?.state === "stopped");
+    expect(textOf(one(drawn, "question-note"))).toBe(
+      "The answer didn't reach Otto. Otto has to ask again before you can answer.",
+    );
+    expect(all(drawn, "question-own")).toHaveLength(0);
+    expect(all(drawn, "answer-resume")).toHaveLength(0);
+    expect(one(drawn, "composer-field").props.placeholder).toBe("Ask Otto");
   });
 
   it("a question answered on another device is answered here too: your message under the question", async () => {
@@ -968,6 +1053,23 @@ describe("opening a task on the engine that waits for an answer", () => {
 });
 
 describe("an engine's question at the largest text size and in dark", () => {
+  it("#8431: the choices are drawn anew when the text size changes, so none keeps its old width", async () => {
+    native.window = { width: CHAT_MIN, height: 844, fontScale: 3.12, scale: 3 };
+    const { chat, transcript, draw } = await askedOnEngine();
+    const drawn = await draw();
+    const before = option(drawn, "A");
+    native.window = { width: CHAT_MIN, height: 844, fontScale: 1, scale: 3 };
+    const questions = transcript().questions.map((question) => ({ ...question }));
+    await act(async () => {
+      chat.me.client.store.update((state) => ({
+        ...state,
+        transcripts: { ...state.transcripts, [chat.key]: { ...transcript(), questions } },
+      }));
+    });
+    expect(() => before.props).toThrow();
+    expect(option(drawn, "A").props.style({ pressed: false }).flexDirection).toBe("row");
+  });
+
   it("#4519: each choice uses the full line below its letter and grows with its text at the largest size", async () => {
     native.window = { width: CHAT_MIN, height: 844, fontScale: 3.12, scale: 3 };
     const drawn = await (await askedOnEngine()).draw();
@@ -1337,7 +1439,7 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(noteRow(drawn)).toBeDefined();
   });
 
-  it("F-320 F-449: replaces failed lists and previews on retry and shows why a file it can't show has no share actions", async () => {
+  it("F-320 F-449: replaces failed lists and previews on retry, and a PDF, read whole, opens and is shared", async () => {
     const pdf = Uint8Array.from([0x25, 0x50, 0x44, 0x46, 0x00, 0xff, 0xfe, 0x01, 0x02, 0x80]);
     const { chat, drawn } = await setup({}, { files: { [NOTE]: content, "lease.pdf": pdf } });
     // The engine refuses the reads this phone sends while this is set.
@@ -1367,11 +1469,10 @@ describe("a task's files on iPhone, on the engine", () => {
     const preview = textOf(one(drawn, "task-file-preview"));
     expect(preview).toContain("lease.pdf");
     expect(preview).toContain(`${pdf.length} B`);
-    // Why it isn't shown, and no Share or Save for what can't be given whole.
     expect(preview).toContain("PDF");
-    expect(preview).toContain("lease.pdf isn't text or a picture, so it can't be shown here.");
-    expect(buttons(drawn, "Share")).toHaveLength(0);
-    expect(buttons(drawn, "Save to Files")).toHaveLength(0);
+    expect(preview).not.toContain("can't be shown here");
+    for (const action of ["Preview", "Share", "Save to Files"])
+      expect(buttons(drawn, action)).toHaveLength(1);
   });
 
   it("F-319 F-450: sends the original bytes to both share actions, deletes the file after the sheet ends, and keeps the same chat mounted", async () => {

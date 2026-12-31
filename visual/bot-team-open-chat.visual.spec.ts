@@ -24,6 +24,7 @@ import {
   PLAY_BOTS,
   showScene,
   TASK,
+  TEAM,
   taskIdOf,
   TeamPlay,
   type ShowOptions,
@@ -33,6 +34,8 @@ import { SCENES, SIX, sixClosing, sixWorking, type SceneName } from "./open-chat
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.name === "phone")!;
 const HERE = { bots: SIX, team: SIX.map(({ id }) => id) };
+/** Back through the places opened, by the system's own keys (F-625). */
+const BACK = process.platform === "darwin" ? "Meta+[" : "Alt+ArrowLeft";
 
 const open = (page: Page, name: SceneName, options?: ShowOptions) =>
   openTeamChat(page, SCENES[name]().scene(), options);
@@ -92,6 +95,27 @@ const slackWaits = (page: Page, botId: string) =>
       return { ...state, tasksByBot: { ...state.tasksByBot, [botId]: [own, like!, ...rest] } };
     });
   }, botId);
+/** A bot in no team, its name longer than a row of a phone has room for. */
+const OUTSIDE = { id: "juniper", name: "Juniper the Neighborhood Research Helper" };
+/** "@" lists every other bot by its id, as the engine's client answers it. */
+const listsBots = (page: Page) =>
+  page.evaluate(() => {
+    type Asked = { type: string; trigger?: string; query?: string };
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: Fixture & { invoke(command: Asked): Promise<unknown> };
+    };
+    const original = clawtrateFixture.invoke.bind(clawtrateFixture);
+    clawtrateFixture.invoke = async (command) => {
+      if (command.type !== "readComposerMenu" || command.trigger !== "@") return original(command);
+      const typed = (command.query ?? "").toLowerCase();
+      return clawtrateFixture
+        .getState()
+        .bots.filter(({ id, name }) => id !== "pip" && name.toLowerCase().includes(typed))
+        .map(({ id, name }) => ({
+          ...{ kind: "bot", name, description: null, insert: `@${name}`, botId: id },
+        }));
+    };
+  });
 /** The team with these bots from now on, the first of them its lead. */
 const teamNow = (page: Page, botIds: string[], chatKey: string | null = null) =>
   page.evaluate(
@@ -106,6 +130,25 @@ const teamNow = (page: Page, botIds: string[], chatKey: string | null = null) =>
       }));
     },
     { botIds, chatKey },
+  );
+/** The bot is deleted: it leaves the app with its tasks, and its team keeps the name it had. */
+const deleted = (page: Page, botId: string, name: string) =>
+  page.evaluate(
+    ({ botId, name }) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        bots: state.bots.filter((bot) => bot.id !== botId),
+        tasksByBot: { ...state.tasksByBot, [botId]: [] },
+        botTeams: state.botTeams!.map((team) => ({
+          ...team,
+          members: team.members.map((each) =>
+            each.botId === botId ? { ...each, removed: name } : each,
+          ),
+        })),
+      }));
+    },
+    { botId, name },
   );
 /** The engine's connection or team, changed as the client would set it. */
 const change = (page: Page, what: "other-route" | "older") =>
@@ -129,8 +172,8 @@ const change = (page: Page, what: "other-route" | "older") =>
  * The task Pip's request opened for a bot: the run of that request, with its `answer`, then a later
  * run of the person's, so the end of the task is not the answer.
  */
-function theirTask(botId: string, request: string, answer: string) {
-  const taskId = taskIdOf(botId);
+function theirTask(botId: string, request: string, answer: string, nth = 1) {
+  const taskId = taskIdOf(botId, nth);
   const at = NOW.getTime() - 30 * 60_000;
   const task: Task = {
     ...{ id: taskId, botId, title: "Asked in Real estate", status: "idle", waitingFor: null },
@@ -169,6 +212,124 @@ function theirTask(botId: string, request: string, answer: string) {
 for (const size of [WIDE, PHONE]) {
   test.describe(`an earlier team chat ${size.name} dark`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#6796: a named team's chat has the same heading and sidebar label", async ({ page }) => {
+      await open(page, "closing");
+      const heading = page.getByTestId("team-heading");
+      await expect(heading.locator(".title-pill-name")).toHaveText(TEAM);
+      await expect(heading).toHaveAccessibleName(`${TEAM}, Pip leads. Who can see this?`);
+      await showList(page);
+      const row = page.locator(`[data-testid="task"][data-key="${TASK}"]`);
+      await expect(row).toHaveAccessibleName(TEAM);
+      await expect(row.locator(".task-title")).toHaveText(TEAM);
+      await pictureOnly(page).toHaveScreenshot(`bot-team-name-dark-${size.name}.png`);
+    });
+
+    test("#6796: after a rename the old name opens and writes to the other team only", async ({
+      page,
+    }) => {
+      await open(page, "closing");
+      const renamed = "Tours";
+      const other = "agent:pip:second";
+      const heading = page.getByTestId("team-heading");
+      const sheet = page.getByTestId("who-can-see");
+      const check = async (name: string, teamName = name) => {
+        await expect(heading.locator(".title-pill-name")).toHaveText(name);
+        await expect(heading).toHaveAccessibleName(`${name}, Pip leads. Who can see this?`);
+        await expect(chat(page).locator("h1")).toHaveText(name);
+        await heading.click();
+        await expect(sheet.getByRole("list")).toHaveAccessibleName(`Bots in ${teamName}`);
+        await expect(sheet.getByText(`Bots in ${teamName}`, { exact: true })).toBeVisible();
+        await sheet.getByRole("button", { name: "Done" }).click();
+      };
+      await expect(heading.locator(".title-pill-name")).toHaveText(TEAM);
+      /** As the engine records it: the chat's title, and the team's name when that changed. */
+      const record = (title: string, name?: string) =>
+        page.evaluate(
+          ({ key, title, name }) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              botTeams: state.botTeams!.map((team) =>
+                name && team.chatKey === key
+                  ? { ...team, name, revision: team.revision + 1 }
+                  : team,
+              ),
+              tasksByBot: {
+                ...state.tasksByBot,
+                pip: state.tasksByBot.pip!.map((task) =>
+                  task.key === key ? { ...task, title } : task,
+                ),
+              },
+            }));
+          },
+          { key: TASK, title, name },
+        );
+      await record(renamed, renamed);
+      await check(renamed);
+      await page.evaluate(
+        ({ key, other, name, empty }) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => {
+            const team = state.botTeams![0]!;
+            const second = { ...team, id: "second", name, chatKey: other, revision: 1 };
+            const tasks = state.tasksByBot.pip!;
+            const first = tasks.find((task) => task.key === key)!;
+            const next = {
+              ...first,
+              key: other,
+              title: name,
+              teamChat: { ...first.teamChat!, teamId: second.id },
+            };
+            return {
+              ...state,
+              botTeams: [second, team],
+              tasksByBot: { ...state.tasksByBot, pip: [next, ...tasks] },
+              transcripts: { ...state.transcripts, [other]: { ...empty, sessionKey: other } },
+            };
+          });
+        },
+        { key: TASK, other, name: TEAM, empty: SCENES.empty().scene().transcript },
+      );
+      await showList(page);
+      const row = (name: string) =>
+        page.getByTestId("task").and(page.getByRole("button", { name, exact: true }));
+      for (const [name, key] of [
+        [TEAM, other],
+        [renamed, TASK],
+      ] as const) {
+        await expect(row(name)).toHaveAttribute("data-key", key);
+        await expect(row(name).locator(".task-title")).toHaveText(name);
+      }
+      await pictureOnly(page).toHaveScreenshot(`bot-team-renamed-dark-${size.name}.png`);
+      await row(TEAM).click();
+      await check(TEAM);
+      await box(page).fill("Check the price.");
+      await box(page).press("Enter");
+      await expect.poll(() => sent(page, "sendMessage")).toMatchObject([{ key: other }]);
+      await showList(page);
+      await row(renamed).click();
+      await check(renamed);
+      await box(page).fill("Check the tour time.");
+      await box(page).press("Enter");
+      await expect
+        .poll(() => sent(page, "sendMessage"))
+        .toMatchObject([
+          { key: other, text: "Check the price." },
+          { key: TASK, text: "Check the tour time." },
+        ]);
+      // A name the person typed is the chat's, and the sheet still says which team it is.
+      const typed = "Friday tours";
+      await record(typed);
+      await check(typed, renamed);
+      await showList(page);
+      await expect(row(typed)).toHaveAttribute("data-key", TASK);
+      await pictureOnly(page).toHaveScreenshot(`bot-team-typed-dark-${size.name}.png`);
+      await row(typed).click({ button: "right" });
+      await page.getByRole("menuitem", { name: /^Delete/ }).click();
+      await expect(page.getByRole("dialog", { name: `Delete “${typed}”?` })).toBeVisible();
+      await page.getByRole("button", { name: "Cancel" }).last().click();
+    });
 
     test("#6676: after a swap the shortcut and sidebar keep each chat's history and draft separate", async ({
       page,
@@ -227,10 +388,16 @@ for (const size of [WIDE, PHONE]) {
       await showList(page);
       const row = (name: string) =>
         page.getByTestId("task").and(page.getByRole("button", { name, exact: true }));
-      for (const name of ["Pip, Otto and Marlow", "Pip, Reed and Marlow"]) {
+      const oldName = `${TEAM} · Pip, Otto and Marlow`;
+      const newName = `${TEAM} · Pip, Reed and Marlow`;
+      const heading = page.getByTestId("team-heading");
+      for (const name of [oldName, newName]) {
         await expect(row(name).locator(".task-title")).toHaveText(name);
       }
-      await row("Pip, Otto and Marlow").click();
+      await pictureOnly(page).toHaveScreenshot(`bot-team-names-dark-${size.name}.png`);
+      await row(oldName).click();
+      await expect(heading.locator(".title-pill-name")).toHaveText(oldName);
+      await expect(heading).toHaveAccessibleName(`${oldName}, Pip leads. Who can see this?`);
       await expect(chat(page)).toContainText("Is 14 Willow Lane worth a tour?");
       await expect(box(page)).toHaveValue(earlier);
       await expect(prompt).toBeInViewport();
@@ -238,6 +405,8 @@ for (const size of [WIDE, PHONE]) {
       await expect(go).toBeInViewport();
       await pictureOnly(page).toHaveScreenshot(`bot-team-earlier-dark-${size.name}.png`);
       await go.click();
+      await expect(heading.locator(".title-pill-name")).toHaveText(newName);
+      await expect(heading).toHaveAccessibleName(`${newName}, Pip leads. Who can see this?`);
       await expect(box(page)).toHaveValue(current);
       await expect(prompt).toHaveCount(0);
       // A draft can also be all an earlier chat has.
@@ -247,6 +416,45 @@ for (const size of [WIDE, PHONE]) {
       await go.click();
       await expect(box(page)).toHaveValue(earlier);
       await expect(prompt).toHaveCount(0);
+      expect(await sent(page, "sendMessage")).toEqual([]);
+      await page.keyboard.press("ControlOrMeta+K");
+      const palette = page.getByTestId("search-palette");
+      await palette.getByRole("combobox", { name: "Search" }).fill(TEAM);
+      for (const name of [oldName, newName]) {
+        await expect(palette.getByRole("option").filter({ hasText: name })).toBeVisible();
+      }
+    });
+
+    test("#6677: a populated Team chat still names the helpers who may see the draft after a switch to Through the lead", async ({
+      page,
+    }) => {
+      await open(page, "closing");
+      await box(page).fill("Ask about Saturday.");
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          botTeams: state.botTeams!.map((team) => ({
+            ...team,
+            revision: team.revision + 1,
+            route: "lead" as const,
+            chatKey: null,
+          })),
+        }));
+      });
+      const notice = page.getByTestId("team-switched");
+      await expect(notice).toContainText("Any bot in this chat may still see messages here.");
+      await expect(page.getByTestId("team-receives")).toContainText(
+        "Otto and Marlow may still see them.",
+      );
+      await expect(box(page)).toHaveValue("Ask about Saturday.");
+      const go = notice.getByRole("button", { name: "Open current chat" });
+      await go.scrollIntoViewIfNeeded();
+      await pictureOnly(page).toHaveScreenshot(`bot-team-shares-dark-${size.name}.png`);
+      await go.click();
+      await expect
+        .poll(() => sent(page, "openBotTeamChat"))
+        .toMatchObject([{ teamId: "team-homes" }]);
       expect(await sent(page, "sendMessage")).toEqual([]);
     });
   });
@@ -320,6 +528,107 @@ for (const [size, theme] of [
         await expect(said(page, "Marlow")).toContainText("Friday is taken all day.");
       });
 
+    if (theme === "dark")
+      test("#6683: two short answers of one bot each open their own task, and the way back is to this chat and its draft", async ({
+        page,
+      }) => {
+        const BLUE = { nth: 1, ask: "How many blue labels are left?", answer: "42 blue labels." };
+        const GREEN = {
+          nth: 2,
+          ask: "How many green labels are left?",
+          answer: "61 green labels.",
+        };
+        const DRAFT = "Order more of the blue ones.";
+        const play = new TeamPlay(PLAY_BOTS)
+          .you("How many labels are left?")
+          .wait(20)
+          .asks({ otto: BLUE.ask })
+          .asks({ otto: GREEN.ask })
+          .ends()
+          .wait(30)
+          .answers("otto", GREEN.answer)
+          .ends();
+        const theirs = Object.fromEntries(
+          [BLUE, GREEN].map(({ nth, ask, answer }) => [
+            taskIdOf("otto", nth),
+            theirTask("otto", ask, answer, nth),
+          ]),
+        );
+        await openTeamChat(page, { ...play.scene(), theirs }, { theme });
+        const rows = said(page, "Otto");
+        const wayFrom = (row: number) =>
+          rows.nth(row).getByRole("button", { name: "Open in Otto", exact: true });
+        await expect(rows).toHaveCount(1);
+        await box(page).fill(DRAFT);
+        // The other answer comes with the keyboard on this one's link, which keeps it.
+        await wayFrom(0).focus();
+        play.wait(30).answers("otto", BLUE.answer, { nth: BLUE.nth });
+        play.wait(10).says("There are enough for this week.");
+        await showScene(page, { ...play.scene(), theirs }, { theme });
+        await expect(rows).toHaveCount(2);
+        await expect(wayFrom(0)).toBeFocused();
+        await expect(box(page)).toHaveValue(DRAFT);
+        await box(page).focus();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`bot-team-short-answers-dark-${size.name}.png`);
+
+        // The second request was answered first.
+        for (const [by, back] of [
+          ["click", "ControlOrMeta+BracketLeft"],
+          ["Enter", BACK],
+          ["Enter", "the card"],
+        ] as const)
+          for (const [row, mine, other] of [
+            [0, GREEN, BLUE],
+            [1, BLUE, GREEN],
+          ] as const) {
+            await expect(rows.nth(row)).toContainText(mine.answer);
+            if (by === "click") await wayFrom(row).click();
+            else await wayFrom(row).press("Enter");
+            const arrival = page.getByTestId("received-card");
+            await expect(arrival).toContainText(mine.ask);
+            await expect(chat(page)).toContainText(mine.answer);
+            await expect(chat(page)).not.toContainText(other.answer);
+            await expect(box(page)).toHaveValue("");
+            if (back === "the card") {
+              await arrival.locator("summary").click();
+              await arrival
+                .getByRole("button", { name: "Open this message in Pip's task" })
+                .click();
+            } else await page.keyboard.press(back);
+            await expect(rows).toHaveCount(2);
+            await expect(box(page)).toHaveValue(DRAFT);
+            // On the link of that very answer, not the other's with the same words.
+            await expect(wayFrom(row)).toBeFocused();
+            await expect(wayFrom(row)).toBeInViewport({ ratio: 1 });
+          }
+
+        // Once a task is gone its answer stays, with no way there; the other's still has one.
+        await page.evaluate(
+          (gone) => {
+            const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              tasksByBot: {
+                ...state.tasksByBot,
+                otto: state.tasksByBot.otto!.filter((task) => task.key !== gone),
+              },
+            }));
+          },
+          taskIdOf("otto", BLUE.nth),
+        );
+        await expect(wayFrom(1)).toHaveCount(0);
+        await expect(rows.nth(1)).toContainText(BLUE.answer);
+        await expect(wayFrom(0)).toHaveCount(1);
+
+        // The lead's closing answer still leads to the answer in this chat.
+        const jump = said(page, "Pip").getByRole("button", { name: "Go to Otto's answer" });
+        await jump.last().press("Enter");
+        await expect(rows.getByRole("heading").and(page.locator(":focus"))).toHaveCount(1);
+        await expect(box(page)).toHaveValue(DRAFT);
+      });
+
     test("#4322: a message that names a bot goes to that bot alone, and the box says so first", async ({
       page,
     }) => {
@@ -368,7 +677,7 @@ for (const [size, theme] of [
       await expect(said(page, "Otto")).toContainText("Allowed once");
       await expect(band(page)).toContainText("Marlow needs you. Otto is working");
       await shot(page, "one-settled");
-      await said(page, "Marlow").getByRole("radio", { name: "Saturday at 10:00 AM" }).click();
+      await said(page, "Marlow").getByRole("button", { name: "Saturday at 10:00 AM" }).click();
       await expect
         .poll(() => sent(page, "answerQuestion"))
         .toMatchObject([{ key: taskIdOf("marlow") }]);
@@ -391,7 +700,7 @@ for (const [size, theme] of [
       await shot(page, "late");
     });
 
-    test("#4322: Stop all stops everyone, and the card says what it found of each bot", async ({
+    test("#4322: Stop all names the bots it asked and reports their confirmed stops", async ({
       page,
     }) => {
       await open(page, "beforeStop", { theme });
@@ -407,12 +716,12 @@ for (const [size, theme] of [
       await then(page, "stopped");
       await expect(page.getByTestId("team-stopped").getByRole("listitem")).toHaveText([
         "PipStopped after 30s",
-        "OttoStopped while it waited for you. Its request is closed",
+        "OttoStopped while waiting",
         "MarlowHad answered at 5:38 PM",
       ]);
       await expect(page.getByTestId("approval-card")).toHaveCount(0);
       await expect(stop).toHaveCount(0);
-      await expect(heard(page)).toContainText("Stopped. Nobody on the team is working.");
+      await expect(heard(page)).toContainText("Pip stopped. Otto stopped.");
       // Its own line says it: the lead's run has none beside it.
       await expect(chat(page).getByText("Completed actions are not undone.")).toHaveCount(1);
       await shot(page, "stopped");
@@ -430,6 +739,28 @@ for (const [size, theme] of [
       await expect(band(page)).toHaveCount(0);
       await shot(page, "stopped-there");
     });
+
+    if (theme === "dark")
+      test("#6682: a deleted helper keeps its name, marked removed, on the request it was stopped in, and Undo brings the plain name back", async ({
+        page,
+      }) => {
+        await open(page, "stoppedThere", { theme });
+        await deleted(page, "otto", "Otto");
+        await expect(chat(page)).toContainText("Pip asked Otto (removed) and Marlow");
+        const ended = said(page, "Otto (removed)").last();
+        const stopped = "run for this message was stopped before it replied.";
+        await expect(ended).toContainText(`Otto (removed)'s ${stopped}`);
+        await expect(chat(page)).not.toContainText("A removed bot");
+        await expect(ended).toBeInViewport();
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`bot-team-removed-dark-${size.name}.png`);
+        // As Undo puts it back: named as before, and still stopped.
+        await then(page, "stoppedThere");
+        await expect(chat(page)).toContainText("Pip asked Otto and Marlow");
+        await expect(said(page, "Otto").last()).toContainText(`Otto's ${stopped}`);
+        await expect(chat(page)).not.toContainText("(removed)");
+      });
 
     test("#4322: a reader above has the way to the end while bots work, clear of the line that says who does", async ({
       page,
@@ -458,6 +789,44 @@ for (const [size, theme] of [
       await pill.click();
       await expect(pill).toHaveCount(0);
       await expect(chat(page).getByText("And how old is its roof?")).toBeInViewport();
+    });
+
+    test('#6678 #6679: "@" says which bots are outside the team, and the box and Send name the one chosen', async ({
+      page,
+    }) => {
+      const bots = [...PLAY_BOTS, OUTSIDE];
+      await open(page, "closing", { theme, route: "lead", bots, team: ["pip", "otto", "marlow"] });
+      await listsBots(page);
+      const composer = page.getByTestId("composer");
+      const row = (name: string) => page.locator(`.composer-menu-row[data-name="${name}"]`);
+      const goesTo = async (name: string) => {
+        await expect(box(page)).toHaveAccessibleName(`Message ${name}`);
+        await expect(page.getByTestId("send")).toHaveAccessibleName(`Send to ${name}`);
+      };
+      await goesTo("Pip");
+      await box(page).focus();
+      await page.keyboard.type("@");
+      await expect(row("Otto")).toHaveText(/^@Otto\s*Bot$/);
+      await expect(row(OUTSIDE.name)).toHaveText(/^@Juniper .* Helper\s*Not in this team$/);
+      // Neither the name nor the mark is cut, or runs into the other.
+      const [name, mark] = [".composer-menu-name", ".composer-menu-tag"].map((each) =>
+        row(OUTSIDE.name).locator(each),
+      );
+      for (const part of [name!, mark!])
+        expect(await part.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+      const [left, right] = [(await name!.boundingBox())!, (await mark!.boundingBox())!];
+      expect(left.x + left.width).toBeLessThanOrEqual(right.x);
+      await picture(composer, `bot-team-outside-at-${theme}-${size.name}.png`);
+      await page.keyboard.type("juniper the");
+      await expect(page.getByTestId("composer-menu-row")).toHaveCount(1);
+      await page.keyboard.press("Enter");
+      await expect(page.getByTestId("hand-to")).toContainText(
+        `${OUTSIDE.name} isn't in this team. Only this message goes to ${OUTSIDE.name}.`,
+      );
+      await goesTo(OUTSIDE.name);
+      await picture(composer, `bot-team-outside-chosen-${theme}-${size.name}.png`);
+      await page.getByRole("button", { name: "Send to Pip instead" }).last().click();
+      await goesTo("Pip");
     });
 
     test("#4322: an empty Team chat says who answers, and a chat through the lead leads there", async ({
@@ -787,7 +1156,9 @@ test.describe("a team's open chat", () => {
   }) => {
     await open(page, "needs");
     const name = said(page, "Otto").getByRole("heading").first();
-    await said(page, "Otto").locator('[data-decision="allow-once"]').focus();
+    const allow = said(page, "Otto").locator('[data-decision="allow-once"]');
+    await expect(allow).toBeEnabled();
+    await allow.focus();
     await page.keyboard.press("Enter");
     await expect(said(page, "Otto").locator("[data-decision]")).toHaveCount(0);
     await expect(name).toBeFocused();
@@ -853,7 +1224,7 @@ test.describe("a team's open chat", () => {
     const play = () => new TeamPlay(PLAY_BOTS).you("Is it worth a tour?").wait(30);
     await openTeamChat(page, play().stop("waiting").scene());
     await expect(page.getByTestId("team-stopped").getByRole("listitem")).toHaveText([
-      "PipStopped while it waited for you",
+      "PipStopped while waiting",
     ]);
   });
 
@@ -962,7 +1333,7 @@ test.describe("a team's open chat", () => {
     await open(page, "closing", { route: "lead" });
     await expect(page.getByTestId("messaged-card")).toHaveCount(2);
     await expect(page.locator(".team-said, .team-band, .composer-answers")).toHaveCount(0);
-    await expect(page.getByTestId("send")).toHaveAccessibleName("Send");
+    await expect(page.getByTestId("send")).toHaveAccessibleName("Send to Pip");
     await box(page).focus();
     await page.keyboard.type("@");
     await expect(page.getByTestId("composer-menu-row").first()).toBeVisible();
@@ -1029,5 +1400,19 @@ test.describe("Settings over a Team chat that is still opening", () => {
     await settle(page);
     await expect(page.getByTestId("settings")).toBeVisible();
     await expect(name).toHaveValue("Trips next spring");
+  });
+});
+
+test.describe("a file in an answer", () => {
+  test.use(contextFor(WIDE));
+
+  test("#7158: a file another bot sent opens beside the team's chat", async ({ page }) => {
+    await open(page, "files");
+    await said(page, "Otto")
+      .getByRole("button", { name: /^nearby-sales\.csv.*Open in the Work pane/ })
+      .click();
+    const reader = page.getByTestId("artifact-reader");
+    await expect(reader.getByRole("heading", { name: "nearby-sales.csv" }).first()).toBeVisible();
+    await expect(page.getByTestId("team-heading")).toBeVisible();
   });
 });

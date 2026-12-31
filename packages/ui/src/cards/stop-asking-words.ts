@@ -9,23 +9,29 @@ export const stopAskingWords = (bot: string) => ({
   title: stopAskingTitle(bot),
   line:
     `From its next run, ${bot} changes things and runs commands without asking you. ` +
-    `This run still asks. You can turn Ask before changes back on in ${bot}'s settings.`,
+    "This run still asks. Ask before changes can be turned back on.",
   /** On a device that may not change bots. */
   notHere: `Only someone who can change ${bot}'s settings can allow this.`,
   /** The settled card's line, beside its tag. */
   settled: `Let ${bot} work without asking first`,
 });
 
-/** A settled card: its tag, and what the record holds. */
+/**
+ * A settled card: its tag, and what the record holds. An answered one says what was agreed then:
+ * Ask before changes may have been switched since, and the bot's settings say how it is now.
+ */
 export function stopAskingOutcome(
   card: Pick<ApprovalCard, "status" | "stopAsking">,
   bot: string,
   restarted: boolean,
 ): { tag: string; sentence: string } {
   if (card.status === "allowed")
-    return { tag: "Allowed", sentence: `${bot} works without asking you, from its next run.` };
+    return {
+      tag: "Allowed",
+      sentence: `${bot} was allowed to work without asking you, from its next run.`,
+    };
   if (card.status === "denied")
-    return { tag: "Denied", sentence: `${bot} still asks you before changes.` };
+    return { tag: "Denied", sentence: `Ask before changes stayed on for ${bot}.` };
   if (card.stopAsking === "changed")
     return {
       tag: "Closed",

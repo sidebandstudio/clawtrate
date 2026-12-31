@@ -115,6 +115,20 @@ export const OWN_TOOLS: ReadonlySet<string> = new Set([
   "read_task",
   // Lists the bot's own tasks; it changes nothing.
   "list_tasks",
+  // Read the apps the bot may use; they change nothing but the words of its chat.
+  "list_apps",
+  "read_app",
+  "read_app_records",
+  // Changes entries of an app the bot made or a person lets it change, each change there to undo.
+  "change_app_records",
+  // Makes an app in the bot's own chat, or proposes a version of one, which a person's own takes only
+  // when they say so.
+  "make_app",
+  "revise_app",
+  // Reads and updates only widgets kept by this bot.
+  "widget_guide",
+  "make_widget",
+  "update_widget",
   // Hands the running turn what the person's brief may be written from; it changes nothing else.
   "start_brief",
   // Writes the person's brief as the bot's own reply in its own task.

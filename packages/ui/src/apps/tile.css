@@ -1,5 +1,6 @@
 /* An app's picture (AppTile.tsx): its icon in a deep shade of its own colour, so it reads the same on
    a dark and a light page. `--app-tile` is its size. */
+.chip .app-tile,
 .app-tile {
   display: inline-grid;
   place-items: center;

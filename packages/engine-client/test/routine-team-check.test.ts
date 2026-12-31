@@ -6,7 +6,7 @@ import { EngineRefusal } from "../src/requests.ts";
 const CHANGED =
   "The team or its chat changed. Check the original team chat before running this routine again.";
 /** The command's answer, on an engine that gives `answer` to its one read. */
-async function read(answer: unknown) {
+async function read(answer: unknown, next?: true) {
   const reads: unknown[] = [];
   const client = {
     read: async (kind: string, payload: object) => {
@@ -15,12 +15,10 @@ async function read(answer: unknown) {
       return answer;
     },
   };
-  const result = ROUTINE_COMMANDS.readRoutineTeam({ type: "readRoutineTeam", id: "r1" }, {
-    client,
-  } as never);
-  return result.finally(() =>
-    expect(reads).toEqual([["checkin.teamRecovery", { checkInId: "r1" }]]),
-  );
+  const command = { type: "readRoutineTeam" as const, id: "r1", ...(next && { next }) };
+  const result = ROUTINE_COMMANDS.readRoutineTeam(command, { client } as never);
+  const kind = next ? "checkin.nextTeam" : "checkin.teamRecovery";
+  return result.finally(() => expect(reads).toEqual([[kind, { checkInId: "r1" }]]));
 }
 const answer = {
   ...{ hold: "team", reason: CHANGED, changes: [{ kind: "job", botId: "june" }] },
@@ -64,4 +62,10 @@ it("#6496: only a held chat with a complete review can be confirmed", async () =
     { ...lost, confirmation: { ...confirmation, proof: "" } },
   ])
     expect(await read(item)).not.toHaveProperty("confirmation");
+});
+
+it("#6762: the next run's team is a read of its own, so an engine from before it is never taken to say all is well", async () => {
+  expect(await read(null, true)).toEqual({ status: "not-held" });
+  expect(await read(answer, true)).toMatchObject({ status: "read", hold: { kind: "team" } });
+  expect(await read(new EngineRefusal("unknown read"), true)).toEqual({ status: "unsupported" });
 });

@@ -182,7 +182,7 @@ test("#5883: settling the open chat keeps its waiting messages and typed words o
 test("#6649: messages waiting beside a draft for another bot stay in order above it after Stop and settle and a reload", async ({
   page,
 }) => {
-  const bot = "Sorrel";
+  const bot = "Sassafras";
   const botId = await seedBot(SHARED, bot);
   await seedBot(SHARED, "Orchidfern");
   await seedTask(SHARED, botId, "Other notes");

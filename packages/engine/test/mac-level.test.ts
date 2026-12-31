@@ -18,6 +18,7 @@ import { computerWords } from "../src/tools/computer-words.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { addDevice, addPerson, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { heldBackMac } from "./held-back-mac.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
 // A second credential that may read and operate but not manage.
@@ -354,8 +355,7 @@ describe("#4657: the engine's rules for View only", () => {
     host.close.mockClear();
     expect(await use(CLICK)).toEqual({ said: viewOnly, error: true });
     expect(viewOnly).toBe(
-      "You can only look at studio. To click or type, ask the person to choose View and control " +
-        "for you in Settings, under Computer use. Don't try another way.",
+      "You can only look at studio. Clicking and typing need the person's permission. Don't try another way.",
     );
     expect(await e.cards(taskId)).toEqual([]);
     for (const touched of [inspect, host.perform, host.activity, host.prepareCapture, host.close])
@@ -386,6 +386,63 @@ describe("#4657: the engine's rules for View only", () => {
     expect(await use(CLICK)).toEqual({ said: viewOnly, error: true });
     expect(stand.landed).toHaveLength(typed);
     expect(await e.cards(taskId)).toEqual([]);
+  });
+
+  it("#7296: the bot is told in plain words that an app isn't in front, and that nobody can say where a press went", async () => {
+    const stand = standInMac("iVBORw0KGgoB");
+    stand.mac.focus = "TextEdit";
+    const e = await engineOn(stand.host);
+    await e.set(true);
+    const { use } = await e.working();
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    // Clawtrate's own window, where the pointer only moves to.
+    expect(await use({ action: "move", x: 40, y: 40 })).toEqual({
+      said:
+        "The app there isn't the one in front on studio, so this wasn't sent. Bring it to the " +
+        "front with cmd+tab or cmd+space, then take a fresh screenshot.",
+      error: true,
+    });
+    expect(stand.landed).toEqual([]);
+    stand.mac.over = { id: 9, x: 100 };
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    stand.mac.pressing = () => delete stand.mac.over;
+    expect(await use(CLICK)).toEqual({
+      said:
+        "This was sent, but Clawtrate couldn't tell where it landed on studio. The window may have " +
+        "moved, closed or been covered. Take a fresh screenshot, and don't repeat the action " +
+        "before you have looked.",
+      error: true,
+    });
+    const typing = await use({ action: "type", text: "hello" });
+    expect(typing.said).toContain("so this wasn't sent");
+    expect(stand.landed).toHaveLength(1);
+  });
+
+  it("#3348: the bot hears that System Settings was slow, not that access is missing, and goes on", async () => {
+    const stand = standInMac("iVBORw0KGgoB");
+    stand.mac.focus = "TextEdit";
+    const e = await engineOn(stand.host);
+    await e.set(true);
+    const { use } = await e.working();
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    const perform = vi.spyOn(stand.host, "perform");
+    const again = "Wait a moment, take a fresh screenshot and try again.";
+    perform.mockResolvedValueOnce({ status: "slow" });
+    expect(await use(CLICK)).toEqual({
+      said: `System Settings didn't answer in time, so nothing was sent. ${again}`,
+      error: true,
+    });
+    perform.mockResolvedValueOnce({ status: "slow", typed: { count: 16 } });
+    const typing = await use({ action: "type", text: LONG });
+    expect(typing.error).toBe(true);
+    expect(typing.said).toMatch(/^Typed the first 16 of /);
+    expect(typing.said).toContain(
+      `System Settings didn't answer in time, so the rest wasn't sent. ${again}`,
+    );
+    expect(typing.said).not.toMatch(/nothing was sent|Accessibility/);
+    // The turn keeps the Mac.
+    expect(await use(LOOK)).toMatchObject({ error: false });
+    expect(await use(CLICK)).toMatchObject({ error: false });
   });
 
   it("#4657: to View and control clears the standing yes and every Allow for this task, so the next use asks once", async () => {
@@ -576,6 +633,41 @@ describe("#4657: the engine's rules for View only", () => {
     expect(third.prompt).toBe("Ada wants to use this Mac");
     await e.answer(third, "allow_once");
     expect(await calling).toMatchObject({ error: false });
+  }, 60_000);
+
+  it("#6668: a View only bot gets its picture only once Accessibility is on, and typing is refused before and after", async () => {
+    let on = false;
+    const host = mac();
+    host.perform.mockImplementation(async ({ action }) => {
+      if (!on) return { status: "accessibility" };
+      return action === "screenshot" ? PICTURE : { status: action === "check" ? "ready" : "sent" };
+    });
+    const e = await engineOn(host);
+    await e.level("view");
+    await e.set(true);
+    const { use, taskId } = await e.working();
+    const TYPE = { action: "type", text: "Hello" };
+    const refused = await use(TYPE);
+    expect(refused).toMatchObject({ error: true });
+    expect(refused.said).toContain("You can only look at studio.");
+    let pictures = 0;
+    const calling = use(LOOK).finally(() => (pictures += 1));
+    const card = await e.card(taskId);
+    expect(card).toMatchObject({ action: { kind: "access", computer: "accessibility" } });
+    // Back from System Settings with it still off: the same card waits, and there is no picture.
+    await e.answer(card, "allow_once");
+    await waitFor(() =>
+      expect(
+        host.perform.mock.calls.filter(([{ action }]) => action === "check").length,
+      ).toBeGreaterThan(1),
+    );
+    expect(pictures).toBe(0);
+    expect(await e.status(taskId, card)).toBe("open");
+    on = true;
+    expect(await calling).toMatchObject({ error: false });
+    expect(await use(TYPE)).toEqual(refused);
+    expect(host.perform.mock.calls.some(([{ action }]) => action === "type")).toBe(false);
+    expect(await e.now()).toEqual([true, "view"]);
   }, 60_000);
 
   it("#4657: the person's own hands stay on the Mac through both changes, and the bot's waiting click is not sent", async () => {
@@ -911,7 +1003,7 @@ describe("#4657: a bot changes its own level", () => {
     expect(await e.now()).toEqual([false, "view"]);
   });
 
-  it("#4657: in a run another bot's message started it can't ask, and is told where the choice is", async () => {
+  it("#4657: a run another bot started cannot ask for control", async () => {
     const e = await engineOn(mac());
     await e.level("view");
     const bo = await e.working(String((await e.bot("Bo")).id));
@@ -1866,6 +1958,193 @@ describe("#6666: what the session that uses the Mac has seen, and what it waits 
     await arrives(before);
     expect(await next).toMatchObject({ error: false });
     expect(await said()).toEqual({ ...HAS, sawMac: true });
+  });
+});
+
+describe("#6835: the bot's chat says that someone has control of the Mac", () => {
+  const preview = async () => ({ status: "frame", jpeg: "screen" }) as const;
+  async function using(host: ComputerHost = mac({ preview })) {
+    const e = await engineOn(host);
+    await e.set(true);
+    const work = await e.working();
+    const { taskId } = work;
+    await work.use(LOOK);
+    const row = (frame: Frame) => (frame.tasks as Frame[]).find(({ id }) => id === taskId)!;
+    /** What a device that connects now is told in the chat, and what the computer view tells it. */
+    const both = async () => {
+      const peer = await owner(e.engine.port);
+      const { value } = await send(peer, "call", "computer.view", { taskId, full: false });
+      return [row(await e.shell(peer)).macPaused, (value as Frame).control];
+    };
+    const control = (take: boolean) => send(e.me, "call", "computer.control", { take });
+    return { e, host, row, both, control, ...work };
+  }
+  const PAUSED = [true, true];
+  const GOES_ON = [undefined, false];
+
+  it("#6835: the chat and the computer view say the same in both directions, also to a device that connects later", async () => {
+    const { e, row, both, control, use } = await using();
+    const open = await owner(e.engine.port);
+    open.send({ t: "follow", stream: "shell" });
+    const told = (paused: true | undefined) =>
+      until(open, (frame) => frame.t === "shell" && row(frame).macPaused === paused);
+    await told(undefined);
+    expect(await both()).toEqual(GOES_ON);
+    await control(true);
+    await told(true);
+    expect(await both()).toEqual(PAUSED);
+    // Pressed again it stays as it is.
+    expect(await control(true)).toMatchObject({ value: true });
+    expect(await both()).toEqual(PAUSED);
+    const waiting = use(CLICK);
+    await control(false);
+    await told(undefined);
+    expect(await both()).toEqual(GOES_ON);
+    expect(await waiting).toMatchObject({ error: true });
+  });
+
+  it("#6835: the bot is said to wait only while its use of the Mac does, not while it is at other work", async () => {
+    const { e, row, control, use, taskId } = await using();
+    const waits = async () => {
+      const { macPaused, macWaits } = row(await e.shell(await owner(e.engine.port)));
+      return [macPaused, macWaits];
+    };
+    expect(await waits()).toEqual([undefined, undefined]);
+    await control(true);
+    // It may still think, write or use another tool.
+    expect(await waits()).toEqual([true, undefined]);
+    const waiting = use(CLICK);
+    await waitFor(async () => expect(await waits()).toEqual([true, true]));
+    await control(false);
+    expect(await waiting).toMatchObject({ error: true });
+    expect(await waits()).toEqual([undefined, undefined]);
+    // Stopped while it waits, it waits no more.
+    await control(true);
+    const stopped = use(LOOK);
+    await waitFor(async () => expect(await waits()).toEqual([true, true]));
+    await e.stop(taskId);
+    expect(await stopped).toMatchObject({ error: true });
+    expect(await waits()).toEqual([undefined, undefined]);
+  });
+
+  it("#6835: a chat whose bot doesn't have the Mac never says it, nor does a device that can't watch hear of it", async () => {
+    const { e, row, control, taskId } = await using();
+    await control(true);
+    const other = await e.operator();
+    expect(JSON.stringify(await e.shell(other))).not.toContain("macPaused");
+    expect(JSON.stringify(await e.shown(taskId))).not.toContain("macPaused");
+    const said = ((await e.shell()).tasks as Frame[]).filter((task) => "macPaused" in task);
+    expect(said.map(({ id }) => id)).toEqual([taskId]);
+    await e.stop(taskId);
+    expect(row(await e.shell())).not.toHaveProperty("macPaused");
+  });
+
+  describe.each(["linked", "this Mac"] as const)("over a slow way to the Mac (%s)", (way) => {
+    /** Its bot has looked, with the keyboard in TextEdit. `press` takes control. */
+    async function slow() {
+      const stand = standInMac("iVBORw0KGgoB");
+      stand.mac.focus = "TextEdit";
+      const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+      const { mac: host, hold, release } = heldBackMac(way, { ...stand.host, activity });
+      const e = await using(host);
+      // On its own connection: the press waits for its answer on the other.
+      const reader = await owner(e.e.engine.port);
+      const paused = async () => e.row(await e.e.shell(reader)).macPaused;
+      let answer: Frame | undefined;
+      /** Resolves once the stop has left the engine. It hasn't arrived at the Mac then. */
+      const press = () => {
+        const left = hold();
+        void e.control(true).then((frame) => (answer = frame));
+        return left;
+      };
+      const { landed } = stand;
+      return {
+        ...e,
+        mac: stand.mac,
+        landed,
+        activity,
+        press,
+        release,
+        paused,
+        answered: () => answer,
+      };
+    }
+
+    it.each([
+      ["text", { action: "type", text: LONG }],
+      ["click", CLICK],
+      ["scroll", { action: "scroll", x: 120, y: 40, direction: "down", amount: 3 }],
+      ["drag", { action: "drag", x: 120, y: 40, to_x: 130, to_y: 50 }],
+    ])(
+      "#6835: %s that goes on because the stop is late: control is taken only once the Mac has stopped",
+      async (kind, action) => {
+        const { mac, landed, use, press, release, paused, answered, control } = await slow();
+        // In the middle of the text, or between the Mac's last checks and the input itself.
+        let checks = 0;
+        if (kind === "text")
+          mac.typing = (count) => {
+            if (count === 2) return press();
+            return new Promise((resolve) => setTimeout(resolve, 30));
+          };
+        else mac.checking = () => (++checks === 2 ? press() : undefined);
+        const calling = use(action);
+        const more = kind === "text" ? 3 : 1;
+        await waitFor(() => expect(landed.length).toBeGreaterThanOrEqual(more));
+        // The Mac went on after the press, so nobody is told yet that they have control.
+        expect(answered()).toBeUndefined();
+        expect(await paused()).toBeUndefined();
+        release();
+        await waitFor(() => expect(answered()).toMatchObject({ ...OK, value: true }));
+        const before = landed.length;
+        expect(before).toBeLessThan(10);
+        expect(await paused()).toBe(true);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        expect(landed).toHaveLength(before);
+        await control(false);
+        const { said, error } = await calling;
+        expect(error).toBe(true);
+        expect(said).toMatch(
+          kind === "text"
+            ? /^Part of the text may have been typed already\..*Control returned\./
+            : /^Your last input may not have arrived\. Control returned\./,
+        );
+        expect(landed).toHaveLength(before);
+      },
+    );
+
+    it("#6835: a Mac that never says it stopped loses the bot's session after a few seconds, and nobody is told they have control", async () => {
+      const { mac, landed, use, press, release, paused, answered, activity } = await slow();
+      mac.typing = (count) => {
+        if (count === 2) press();
+        return new Promise((resolve) => setTimeout(resolve, 30));
+      };
+      const from = performance.now();
+      const calling = use({ action: "type", text: LONG.repeat(16) });
+      await waitFor(() => expect(answered()).toBeDefined());
+      expect(performance.now() - from).toBeLessThan(6000);
+      expect(answered()).toMatchObject({ ok: false });
+      expect(await calling).toEqual({ said: STOPPED, error: true });
+      expect(await paused()).toBeUndefined();
+      expect(await use(LOOK)).toEqual({ said: STOPPED, error: true });
+      // Its stream is closed. The app's own port still has the end of the session on its way.
+      if (way === "this Mac") release();
+      await waitFor(() => expect(activity).toHaveBeenLastCalledWith(null));
+      const before = landed.length;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(landed).toHaveLength(before);
+    });
+  });
+
+  it("#6835: after a restart neither says it", async () => {
+    const first = await using();
+    await first.control(true);
+    expect(await first.both()).toEqual(PAUSED);
+    await first.e.close();
+    const again = await engineOn(mac({ preview }), first.e.home);
+    expect(JSON.stringify(await again.shell())).not.toContain("macPaused");
+    expect(
+      await send(again.me, "call", "computer.view", { taskId: first.taskId, full: false }),
+    ).toMatchObject({ value: { control: false } });
   });
 });
 
