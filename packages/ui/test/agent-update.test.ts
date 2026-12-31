@@ -136,6 +136,19 @@ async function drawn(
   };
 }
 
+const OLD_COPY =
+  "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.";
+
+/** Check again as the engine does it: the row looks until the look is over, then is `next`. */
+async function looksAgain(shown: Awaited<ReturnType<typeof drawn>>, next: EngineAgent) {
+  await shown.press("Check again");
+  expect(shown.sent.at(-1)).toEqual({ type: "refreshAccounts", fresh: true });
+  const { programNeeds: _needs, updateCommand: _line, sameCopy: _same, ...looking } = next;
+  await shown.turns({ ...looking, state: "looking" });
+  await shown.end(undefined as never);
+  await shown.turns(next);
+}
+
 const update = createElement(AgentUpdate, { agent: "opencode" });
 const failedEnd = { result: "failed", reason: "installer-failed" } as const;
 const page = (row: EngineAgent) =>
@@ -305,6 +318,27 @@ describe("Update under the line of an old OpenCode", () => {
     expect(without.buttons()).toEqual(["Get Claude Code", "Check again"]);
   });
 
+  it("#8992: on a bot's page too, Check again names an old copy found again, until a look finds another", async () => {
+    const codex = {
+      ...{ ...byHand, agent: "codex" as const, canInstall: false, programNeeds: "asks" as const },
+      installCommand: "irm https://chatgpt.com/codex/install.ps1 | iex",
+    };
+    const same = { ...codex, sameCopy: true as const };
+    const shown = await drawn(same, createElement(AgentUpdate, { agent: "codex" }));
+    // Another look found it again: nobody pressed here.
+    expect(shown.lines()).not.toContain(OLD_COPY);
+    await looksAgain(shown, same);
+    expect(shown.lines()).toContain(OLD_COPY);
+    expect(shown.commands()).toEqual([COMMAND]);
+    // One that didn't answer says nothing of the copy.
+    await looksAgain(shown, codex);
+    expect(shown.lines()).not.toContain(OLD_COPY);
+    await shown.press("Check again");
+    await shown.cutOff();
+    await shown.turns(same);
+    expect(shown.lines()).not.toContain(OLD_COPY);
+  });
+
   it("#5741: an agent no bot runs on says so on the first-run page, whichever it is", async () => {
     const { programNeeds: _needs, ...current } = old;
     for (const [row, line, button] of [
@@ -450,6 +484,14 @@ describe("the card of a run an old OpenCode couldn't start", () => {
     expect((await drawn(old, card({}, later))).buttons()).not.toContain("Update");
     const { programNeeds: _needs, ...current } = old;
     expect((await drawn(current, card())).buttons()).not.toContain("Update");
+  });
+
+  it("#8992: names an old copy that Check again on it found again", async () => {
+    const same = { ...byHand, canInstall: false, sameCopy: true as const };
+    const shown = await drawn(same, card());
+    expect(shown.lines()).not.toContain(OLD_COPY);
+    await looksAgain(shown, same);
+    expect(shown.lines()).toContain(OLD_COPY);
   });
 
   it("#5658: has no empty block where the engine says no way to update, as for an old Claude Code", async () => {

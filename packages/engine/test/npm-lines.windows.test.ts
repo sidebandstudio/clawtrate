@@ -15,7 +15,11 @@ const SYSTEM = join(process.env.SystemRoot ?? "C:\\Windows", "System32");
 const NAMES = ["npm", "opencode", "copilot", "claude", "codex"];
 
 /** The line that updates the copy of `agent` at `program`, for a person whose folder is `home`. */
-const updateLine = async (agent: "claude" | "codex", program: string, home = "C:\\made-up") => {
+const updateLine = async (
+  agent: "claude" | "codex" | "opencode",
+  program: string,
+  home = "C:\\made-up",
+) => {
   const env = { USERPROFILE: home, APPDATA: `${home}\\Roaming`, LOCALAPPDATA: `${home}\\Local` };
   const real = { realpath: async (path: string) => path };
   return (await copyOnWindows(agent, "1.0.0", `${home}\\${program}`, env, home, real))!.line!;
@@ -42,6 +46,7 @@ function run(line: string, folder = tempDir("npm-lines-")) {
         Path: `${folder};${SYSTEM}`,
         PATHEXT: ".COM;.EXE;.BAT;.CMD",
         USERPROFILE: folder,
+        APPDATA: join(folder, "Roaming"),
       },
       timeout: 60_000,
     },
@@ -75,22 +80,30 @@ describe.runIf(process.platform === "win32")(
     it("#8992: the lines that update a copy from npm or WinGet start the program, with every word as shown", async () => {
       const winget =
         "Local\\Microsoft\\WinGet\\Packages\\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe";
+      // npm's folder is one word there, with a space in the person's name too.
+      const folder = join(tempDir("npm-lines-"), "Made Up");
+      mkdirSync(folder);
+      const install = `npm install -g --prefix "${folder}\\Roaming\\npm"`;
       for (const [line, started] of [
         [
           await updateLine("claude", `${NPM}\\@anthropic-ai\\claude-code\\bin\\claude.exe`),
-          "npm install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2",
+          `${install} --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2`,
         ],
         [
           await updateLine("codex", `${NPM}\\@openai\\codex\\made-up\\codex.exe`),
-          "npm install -g @openai/codex@0",
+          `${install} @openai/codex@0`,
+        ],
+        [
+          await updateLine("opencode", `${NPM}\\opencode-ai\\bin\\opencode.exe`),
+          `${install} --allow-scripts=opencode-ai opencode-ai@1`,
         ],
         [
           await updateLine("claude", `${winget}\\claude.exe`),
           "winget upgrade Anthropic.ClaudeCode",
         ],
       ] as const)
-        expect(run(line).stdout).toBe(`program ${started}`);
-    }, 180_000);
+        expect(run(line, folder).stdout).toBe(`program ${started}`);
+    }, 240_000);
 
     // Node.js stands in for the program: it runs `update.js` for the word `update`.
     it("#8992: the line for Claude Code from its installer starts the one in the person's folder", async () => {

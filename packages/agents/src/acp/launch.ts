@@ -423,17 +423,14 @@ export async function findAcpProgram(
 }
 
 /**
- * On Windows, the file of the copy `findAcpProgram` finds: npm's or pnpm's launcher followed to the
- * package's own file, a program or a Node script. Undefined when there is none.
+ * On Windows, the file of the copy `findAcpProgram` found: npm's or pnpm's launcher followed to the
+ * package's own file, a program or a Node script.
  */
 export async function acpFileOnWindows(
-  agent: AcpAgent,
-  env: Readonly<Record<string, string>>,
-  host: LaunchHost = THIS_HOST,
+  found: string,
   files: WindowsFiles = THESE_FILES,
-): Promise<string | undefined> {
-  const found = await findAcpProgram(agent, env, undefined, host, files);
-  if (found === undefined || !/\.cmd$/iu.test(found)) return found;
+): Promise<string> {
+  if (!/\.cmd$/iu.test(found)) return found;
   return (await launchedFile(found, "script", files))?.real ?? found;
 }
 

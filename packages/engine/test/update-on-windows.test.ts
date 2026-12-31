@@ -4,7 +4,6 @@
 // against made-up programs, in npm-lines.windows.test.ts.
 import { win32 } from "node:path";
 import { describe, expect, it } from "vitest";
-import { installLine } from "../src/agents/installers.ts";
 import { copyOnWindows } from "../src/agents/update.ts";
 
 const HOME = "D:\\People\\sam";
@@ -18,6 +17,8 @@ const CLAUDE_BY_NPM = `${NPM}\\@anthropic-ai\\claude-code\\bin\\claude.exe`;
 const CODEX = `${LOCAL}\\Programs\\OpenAI\\Codex\\bin\\codex.exe`;
 const CODEX_BY_NPM = `${NPM}\\@openai\\codex\\node_modules\\@openai\\codex-win32-x64\\vendor\\made-up\\bin\\codex.exe`;
 const OPENCODE_BY_NPM = `${NPM}\\opencode-ai\\bin\\opencode.exe`;
+/** The script may ask: told not to, it leaves an older layout's copy as it is. */
+const CODEX_LINE = "irm https://chatgpt.com/codex/install.ps1 | iex";
 
 /** The copy at `program` on a computer whose folders and files are real, but for `links`. */
 const copy = (
@@ -50,11 +51,21 @@ describe("the line that updates a copy on Windows", () => {
       "Claude Code from npm",
       "claude",
       CLAUDE_BY_NPM,
-      "npm.cmd install -g --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2",
+      'npm.cmd install -g --prefix "$env:APPDATA\\npm" --allow-scripts=@anthropic-ai/claude-code @anthropic-ai/claude-code@2',
     ],
-    ["Codex from its installer", "codex", CODEX, installLine("codex", "win32")],
-    ["Codex from npm", "codex", CODEX_BY_NPM, "npm.cmd install -g @openai/codex@0"],
-    ["OpenCode from npm", "opencode", OPENCODE_BY_NPM, installLine("opencode", "win32")],
+    ["Codex from its installer", "codex", CODEX, CODEX_LINE],
+    [
+      "Codex from npm",
+      "codex",
+      CODEX_BY_NPM,
+      'npm.cmd install -g --prefix "$env:APPDATA\\npm" @openai/codex@0',
+    ],
+    [
+      "OpenCode from npm",
+      "opencode",
+      OPENCODE_BY_NPM,
+      'npm.cmd install -g --prefix "$env:APPDATA\\npm" --allow-scripts=opencode-ai opencode-ai@1',
+    ],
   ] as const)("#8992: %s has its own", async (_name, agent, program, line) => {
     expect((await copy(agent, program))?.line).toBe(line);
     // In any letter case, as Windows compares names.
@@ -68,9 +79,7 @@ describe("the line that updates a copy on Windows", () => {
       "winget upgrade Anthropic.ClaudeCode",
     );
     const release = { [win32.dirname(CODEX)]: `${HOME}\\.codex\\packages\\made-up\\bin` };
-    expect((await copy("codex", CODEX, { links: release }))?.line).toBe(
-      installLine("codex", "win32"),
-    );
+    expect((await copy("codex", CODEX, { links: release }))?.line).toBe(CODEX_LINE);
   });
 
   it.each([
@@ -130,6 +139,12 @@ describe("the line that updates a copy on Windows", () => {
         expect((await copy("claude", program, { env }))?.line === undefined).toBe(off);
       expect((await copy("codex", CODEX, { env }))?.line).toBeDefined();
     }
+  });
+
+  it("#8992: Codex from its installer has none where the environment gives that another folder", async () => {
+    const env = { ...ENV, Codex_Install_Dir: "E:\\Tools" };
+    expect((await copy("codex", CODEX, { env }))?.line).toBeUndefined();
+    expect((await copy("codex", CODEX_BY_NPM, { env }))?.line).toBeDefined();
   });
 
   it("#8992: no line holds a path of the person's", async () => {

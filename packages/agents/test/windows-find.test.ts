@@ -1000,13 +1000,9 @@ describe("#3024: OpenCode installed with npm or pnpm on Windows", () => {
 
   it("#8992: its file is found through npm's launcher of its Node script, and never through another's", async () => {
     const script = `${NPM}\\node_modules\\opencode-ai\\bin\\opencode`;
-    const fileOf = (launcher: string, more: Record<string, string | Uint8Array> = {}) => {
+    const fileOf = async (launcher: string, more: Record<string, string | Uint8Array> = {}) => {
       const files = { [LAUNCHER]: launcher, [script]: "made up", ...more };
-      const host = {
-        platform: "win32" as const,
-        exists: (path: string) => path.toLowerCase() === LAUNCHER.toLowerCase(),
-      };
-      return acpFileOnWindows(OPENCODE, { Path: NPM }, host, madeUp(files));
+      return acpFileOnWindows((await found(files))!, madeUp(files));
     };
     const launcher = npmScriptLauncher("node_modules\\opencode-ai\\bin\\opencode");
     expect(await fileOf(launcher)).toBe(script);

@@ -66,6 +66,7 @@ import {
   SIGN_IN_END_WAIT_MS,
   type SetUpChild,
   type SetUpEnd,
+  WINDOWS_COPY_MS,
 } from "../src/agents/setup.ts";
 import type { WindowsPrograms } from "../src/agents/windows-sign-in.ts";
 import { runEngine } from "../src/bin.ts";
@@ -4031,12 +4032,13 @@ describe("a sign-in on Windows", () => {
   it("#8992: a program too old has the line that updates that copy, and says when the next look finds the same one", async () => {
     const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules`;
     const opencode = `${npm}\\opencode-ai\\bin\\opencode`;
+    const launcher = `${PROFILE}AppData\\Roaming\\npm\\opencode.cmd`;
     const real = Object.fromEntries(
       [CLAUDE_EXE, win32.dirname(CLAUDE_EXE), npm, opencode].map((path) => [path, path]),
     );
     const windows = {
       ...windowsComputer({ claude: CLAUDE_EXE }, real),
-      openCode: async () => opencode,
+      fileOf: async (path: string) => (path === launcher ? opencode : path),
     };
     let tooOld = "1.0.0";
     const agents = new Map(
@@ -4046,6 +4048,7 @@ describe("a sign-in on Windows", () => {
           kind,
           look: async (): Promise<AgentLook> => ({
             ...{ found: true, signedIn: true, needs: "runs", tooOld },
+            ...(kind === "opencode" && { program: launcher }),
           }),
         } as unknown as AgentAdapter,
       ]),
@@ -4062,7 +4065,7 @@ describe("a sign-in on Windows", () => {
       updateCommand: '& "$env:USERPROFILE\\.local\\bin\\claude.exe" update',
     });
     expect(entry("opencode").updateCommand).toBe(
-      "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
+      'npm.cmd install -g --prefix "$env:APPDATA\\npm" --allow-scripts=opencode-ai opencode-ai@1',
     );
     // The engine updates none there, and says no place of a copy.
     for (const agent of ["claude", "opencode"]) {
@@ -4078,6 +4081,46 @@ describe("a sign-in on Windows", () => {
     await checkAgain();
     expect(entry("claude")).toMatchObject({ programNeeds: "runs" });
     expect(entry("claude")).not.toHaveProperty("sameCopy");
+  });
+
+  it("#8992: a folder that never answers costs a program too old its command, and not what the look knows", async () => {
+    const opencode = `${PROFILE}AppData\\Roaming\\npm\\opencode.cmd`;
+    const computer = windowsComputer({ claude: CLAUDE_EXE }, { [CLAUDE_EXE]: CLAUDE_EXE });
+    const asked: string[] = [];
+    const windows = {
+      ...computer,
+      realpath: (path: string) => {
+        if (path === CLAUDE_EXE) return computer.realpath(path);
+        asked.push(path);
+        return new Promise<string>(() => {});
+      },
+    };
+    const agents = new Map(
+      (["claude", "opencode"] as const).map((kind) => [
+        kind as string,
+        {
+          kind,
+          look: async (): Promise<AgentLook> => ({
+            ...{ found: true, signedIn: true, needs: "runs", tooOld: "1.0.0" },
+            ...(kind === "opencode" && { program: opencode }),
+          }),
+        } as unknown as AgentAdapter,
+      ]),
+    );
+    const env = { USERPROFILE: PROFILE, APPDATA: `${PROFILE}AppData\\Roaming` };
+    const { work, clock, entry } = setUpWork({ platform: "win32", windows, agents, env });
+    const looked = work.lookAll();
+    await until(() => expect(asked).toHaveLength(2));
+    clock.advance(WINDOWS_COPY_MS);
+    await until(() => {
+      for (const agent of ["claude", "opencode"]) expect(entry(agent).state).not.toBe("looking");
+    });
+    await looked;
+    for (const agent of ["claude", "opencode"]) {
+      expect(entry(agent)).toMatchObject({ state: "ready", programNeeds: "runs" });
+      expect(entry(agent)).not.toHaveProperty("updateCommand");
+      expect(entry(agent)).not.toHaveProperty("checkFailed");
+    }
   });
 
   it("#8657: the command to copy goes by `cmd` for a program npm installed, and is the plain one for any other", async () => {

@@ -33,9 +33,9 @@
       - button "Check again"
       - status: Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.
     - listitem:
-      - paragraph: Codex
-      - paragraph: Codex on this PC needs an update.
-      - button "Get Codex"
+      - paragraph: OpenCode
+      - paragraph: OpenCode on this PC needs an update.
+      - button "Get OpenCode"
       - button "Check again"
       - status: Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.
   - button "Skip for now"

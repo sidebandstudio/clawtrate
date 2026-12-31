@@ -98,7 +98,7 @@
       - text: Ask before changes Update OpenCode on this PC to use Ask before changes.
       - switch "Ask before changes" [checked]
       - paragraph: Run this in PowerShell to update it, then press Check again.
-      - code: npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1
+      - code: npm.cmd install -g --prefix "$env:APPDATA\npm" --allow-scripts=opencode-ai opencode-ai@1
       - button "Copy"
       - button "Check again"
     - region "Model":

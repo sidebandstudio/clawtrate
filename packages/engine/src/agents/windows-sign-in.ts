@@ -3,13 +3,7 @@
 // sign-in never starts one, and an agent whose session would is offered no sign-in here.
 import { realpath } from "node:fs/promises";
 import { win32 } from "node:path";
-import {
-  acpFileOnWindows,
-  codexStartEnv,
-  findClaude,
-  findCodexProgram,
-  OPENCODE,
-} from "@clawtrate/agents";
+import { acpFileOnWindows, codexStartEnv, findClaude, findCodexProgram } from "@clawtrate/agents";
 import type { BotAgent } from "../wire/frames.ts";
 
 /** The program a session of an agent starts on Windows, and the environment it is started with. */
@@ -39,8 +33,8 @@ export interface WindowsPrograms {
    * rejects when there is none.
    */
   realpath(path: string): Promise<string>;
-  /** The file of the OpenCode a session with `env` starts (`acpFileOnWindows`). */
-  openCode?(env: Readonly<Record<string, string>>): Promise<string | undefined>;
+  /** The file of the copy a look found as `program` (`acpFileOnWindows`). */
+  fileOf?(program: string): Promise<string>;
 }
 
 export const THIS_WINDOWS: WindowsPrograms = {
@@ -56,7 +50,7 @@ export const THIS_WINDOWS: WindowsPrograms = {
       : { path: codex.path, env: codexStartEnv(codex, env, undefined) };
   },
   realpath: (path) => realpath(path),
-  openCode: (env) => acpFileOnWindows(OPENCODE, env),
+  fileOf: (program) => acpFileOnWindows(program),
 };
 
 /** A drive's folder (`C:\`) or a share's (`\\server\share`): never the current folder or drive. */

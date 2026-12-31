@@ -393,17 +393,13 @@ function UpdateByHand({
 }: {
   row: EngineAgent;
   how: ReturnType<typeof updateByHand>;
-  checkAgain?: () => void;
+  checkAgain: () => void;
   primary?: boolean;
   /** Check again found the same copy as before. */
   stillOld?: boolean;
 }) {
-  const bridge = useBridge();
-  const look =
-    checkAgain ??
-    (() => void bridge.invoke({ type: "refreshAccounts", fresh: true }).catch(() => {}));
   const check = (
-    <Button primary={false} onClick={look}>
+    <Button primary={false} onClick={checkAgain}>
       {W.checkAgain}
     </Button>
   );
@@ -453,10 +449,19 @@ export function AgentUpdate({
   agent: string | null | undefined;
   className?: string;
 }) {
+  const bridge = useBridge();
   const connection = useClawtrateSelector((state) => state.connection);
   const agents = useClawtrateSelector((state) => state.engineAgents);
   const row = agents?.find((each) => each.agent === agent);
   const { running, waits, failed, failure, label, byHand, update } = useAgentUpdate(row);
+  /** Its Check again was answered, until a look finds another copy: as `missed` on the first run. */
+  const [checked, setChecked] = useState(false);
+  if (checked && row && row.state !== "looking" && row.sameCopy !== true) setChecked(false);
+  const checkAgain = () =>
+    void bridge.invoke({ type: "refreshAccounts", fresh: true }).then(
+      () => setChecked(true),
+      () => {},
+    );
   if (row?.programNeeds === undefined || !mayUpdateAgent(connection)) return null;
   const get = !running && !row.canUpdate;
   const { name } = AGENT_FACTS[row.agent];
@@ -482,7 +487,14 @@ export function AgentUpdate({
           </Button>
         </div>
       )}
-      {(get || byHand) && <UpdateByHand row={row} how={byHand} />}
+      {(get || byHand) && (
+        <UpdateByHand
+          row={row}
+          how={byHand}
+          checkAgain={checkAgain}
+          stillOld={checked && row.sameCopy === true}
+        />
+      )}
     </div>
   );
 }
