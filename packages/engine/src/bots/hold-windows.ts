@@ -200,6 +200,23 @@ export async function afterFolderRequests<T>(read: () => T): Promise<T> {
   return read();
 }
 
+/**
+ * For a look nobody waits for: what `read` gives once the helper has just answered, so a slow one
+ * doesn't hold the engine up; undefined without an answer. One that failed is started once more,
+ * after its rest.
+ */
+export async function onceHelperAnswers<T>(read: () => T): Promise<T | undefined> {
+  if (process.platform !== "win32") return read();
+  const rest = pipe ? 0 : retryAt - Date.now();
+  if (rest > 0) await new Promise<void>((go) => setTimeout(go, rest).unref());
+  await afterFolderRequests(() => undefined);
+  // Not a path, so the helper opens nothing and says no.
+  const asked = request("check", "-", { dev: 0n, ino: 0n }, [], []);
+  if (!asked) return undefined;
+  await waitForReply(asked);
+  return asked.worker === pipe ? read() : undefined;
+}
+
 function stop(worker: Worker): void {
   if (pipe !== worker) return;
   clearTimeout(idle);

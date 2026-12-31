@@ -26,7 +26,7 @@ export const FILE_CHANGE_TITLE = "File change";
 const PATH_MAX_CHARS = 4096;
 const KINDS = new Set(["made", "changed", "removed"]);
 /** What `TaskChange.unchecked` says when nothing was at the path. */
-export const NO_FILE = "none";
+const NO_FILE = "none";
 const UNCHECKED = /^(?:\d+:\d+|none)$/;
 
 /** A path some system takes: not empty, not too long, and with no NUL in it. */

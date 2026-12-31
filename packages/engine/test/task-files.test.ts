@@ -60,6 +60,7 @@ import {
 } from "../src/turns/changes.ts";
 import { DETAIL_PATH_LINE } from "../src/turns/runner.ts";
 import { taskFileReaders } from "../src/bots/work.ts";
+import { EngineRecord } from "../src/record.ts";
 import { SCHEMA_VERSION } from "../src/schema.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { BEFORE_LAST_MIGRATION } from "./helpers.ts";
@@ -490,6 +491,142 @@ describe("a task's files", () => {
     ]);
   });
 
+  it("#8703: a file deleted, moved or renamed before its first check is listed as gone, and one put there later is not the run's", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const at = (...parts: string[]) => join(folder, ...parts);
+    const names = ["deleted.md", "moved.md", "renamed.md"];
+    for (const name of names) writeFileSync(at(name), NOTES);
+    e.plan(() => [
+      [
+        changed(
+          "first",
+          names.map((path) => ({ path, kind: "made" as const })),
+        ),
+      ],
+    ]);
+    const check = vi.spyOn(helper, "verifyPaths").mockImplementation(() => () => undefined);
+    onTestFinished(() => check.mockRestore());
+    await turn(e.peer, taskId, 1);
+    unlinkSync(at("deleted.md"));
+    mkdirSync(at("sub"));
+    renameSync(at("moved.md"), at("sub", "moved.md"));
+    renameSync(at("renamed.md"), at("final.md"));
+    check.mockImplementation(() => () => true);
+    const page = () => read(e.peer, "task.files", { taskId });
+    const open = (path: string) => read(e.peer, "task.files.file", { taskId, path });
+    const gone = names.toReversed().map((path) => ({ path, outside: false, present: false }));
+    const listed = await page();
+    expect(listed).toMatchObject({ files: gone });
+    expect(listed).not.toHaveProperty("unchecked");
+    for (const path of names) expect(await open(path)).toEqual({ refused: FILE_GONE });
+    for (const name of names) writeFileSync(at(name), "put there by someone else");
+    expect(await page()).toEqual({ files: [], next: null, complete: true, unchecked: 3 });
+    for (const path of names)
+      expect(await open(path)).toEqual({ refused: "That file is not one the task changed." });
+    // The very file, back at its path.
+    renameSync(at("final.md"), at("renamed.md"));
+    expect((await readAll(e.peer, taskId, "renamed.md", 20)).bytes).toBe(NOTES);
+  });
+
+  /** A run that reports `names` with no answer from the check, and what looks at them as it ends. */
+  async function endedUnchecked(names: string[], look: typeof helper.onceHelperAnswers) {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    for (const name of names) writeFileSync(join(folder, name), NOTES);
+    const changes = names.map((path) => ({ path, kind: "made" as const }));
+    e.plan(() => [[changed("first", changes)], [SAY[0] as ScriptStep]]);
+    const check = vi.spyOn(helper, "verifyPaths").mockImplementation(() => () => undefined);
+    const looks = vi.spyOn(helper, "onceHelperAnswers").mockImplementation(look);
+    onTestFinished(() => {
+      check.mockRestore();
+      looks.mockRestore();
+    });
+    return { e, folder, taskId, check, looks };
+  }
+
+  it("#8703: files whose check had no answer are checked as the run ends, by the same rule, so one saved anew later stays the bot's", async () => {
+    const theirs = "put there by someone else";
+    const names = Array.from({ length: 45 }, (_, at) => `${at}.md`);
+    let ready = () => {};
+    const { e, folder, taskId, check, looks } = await endedUnchecked(names, async (read) => {
+      ready();
+      return read();
+    });
+    const replace = (name: string) => {
+      writeFileSync(join(folder, "new.tmp"), theirs);
+      renameSync(join(folder, "new.tmp"), join(folder, name));
+    };
+    // The helper answers once the run has ended. One file was swapped by then, and one is gone.
+    ready = () => {
+      if (looks.mock.calls.length > 1) return;
+      replace("7.md");
+      unlinkSync(join(folder, "8.md"));
+      check.mockImplementation(() => () => true);
+    };
+    await turn(e.peer, taskId, 1);
+    // Three pages of twenty at most, then no row is left before the last.
+    await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(3));
+    for (const name of names) replace(name);
+    const listed = await read(e.peer, "task.files", { taskId });
+    const others = ["7.md", "8.md"];
+    expect(listed.unchecked).toBe(others.length);
+    expect((listed.files as Frame[]).map((file) => file.path)).toEqual(
+      names.filter((name) => !others.includes(name)).toReversed(),
+    );
+    expect((await readAll(e.peer, taskId, "0.md", 20)).bytes).toBe(theirs);
+  });
+
+  it("#8703: a run ends without waiting for the check, which looks once a run and leaves what got no answer", async () => {
+    const waits = Promise.withResolvers<void>();
+    const names = Array.from({ length: 25 }, (_, at) => `${at}.md`);
+    const { e, taskId, check, looks } = await endedUnchecked(names, async (read) => {
+      await waits.promise;
+      return read();
+    });
+    await turn(e.peer, taskId, 1);
+    await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(1));
+    // The next run ends while the look still waits, and has its own once that got no answer.
+    await turn(e.peer, taskId, 2);
+    expect(looks).toHaveBeenCalledTimes(1);
+    waits.resolve();
+    await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(2));
+    expect(await read(e.peer, "task.files", { taskId })).toMatchObject({ unchecked: 25 });
+    expect(looks).toHaveBeenCalledTimes(2);
+    check.mockImplementation(() => () => true);
+    expect(await files(e.peer, taskId)).toHaveLength(25);
+  });
+
+  it("#8703: an engine that closes while the check waits leaves the files to be checked later", async () => {
+    const waits = Promise.withResolvers<void>();
+    const { e, taskId, check, looks } = await endedUnchecked(["plan.md"], async (read) => {
+      await waits.promise;
+      return read();
+    });
+    await turn(e.peer, taskId, 1);
+    await vi.waitFor(() => expect(looks).toHaveBeenCalledTimes(1));
+    const asked = check.mock.calls.length;
+    await e.started.close();
+    waits.resolve();
+    await looks.mock.results[0]!.value;
+    expect(check).toHaveBeenCalledTimes(asked);
+  });
+
+  it("#8703: a full disk keeps no file from being listed or read once it is checked", async () => {
+    const { e, taskId, check } = await endedUnchecked(["plan.md"], async () => undefined);
+    await turn(e.peer, taskId, 1);
+    check.mockImplementation(() => () => true);
+    const settle = vi.spyOn(EngineRecord.prototype, "changesChecked").mockImplementation(() => {
+      throw new Error("database or disk is full");
+    });
+    onTestFinished(() => settle.mockRestore());
+    expect(await files(e.peer, taskId)).toMatchObject([{ path: "plan.md", present: true }]);
+    expect((await readAll(e.peer, taskId, "plan.md", 20)).bytes).toBe(NOTES);
+    expect(settle).toHaveBeenCalled();
+  });
+
   it("#8703: reading a file whose check had no answer settles it in the record, and leaves the others to be checked", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
@@ -539,6 +676,11 @@ describe("a task's files", () => {
     writeFileSync(join(folder, "new.tmp"), "saved again");
     renameSync(join(folder, "new.tmp"), join(folder, "plan.md"));
     check.mockImplementation(() => () => true);
+    // The engine's helper went with it, and a read on Windows needs one.
+    if (WINDOWS) {
+      const close = helper.prepareFolderReads();
+      onTestFinished(() => close());
+    }
     const record = openRecord(path);
     onTestFinished(() => record.close());
     const readers = taskFileReaders({ record, botsRoot: join(e.home, "bots") });

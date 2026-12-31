@@ -45,6 +45,7 @@ import {
   ATTEMPT_FILE,
   backFromNewer,
   CLOSED_MS,
+  EARLIER_ANSWERS_FOUND,
   HOME_LOCK,
   markOpened,
   MAX_FAILED_STARTS,
@@ -62,7 +63,12 @@ import {
   type Attempt,
   type StartOpen,
 } from "../src/record-switch.ts";
-import { openDatabase, RecordTooNewError, SCHEMA_VERSION } from "../src/schema.ts";
+import {
+  EARLIER_ANSWERS_MIGRATION,
+  openDatabase,
+  RecordTooNewError,
+  SCHEMA_VERSION,
+} from "../src/schema.ts";
 import { runStatus } from "../src/serve.ts";
 import {
   EngineHeldError,
@@ -120,15 +126,19 @@ const markAt = (path: string): number => {
 };
 
 /** A home whose record is from the release before the last migration, opened to apps there. */
-function oldHome(): { home: string; record: string; before: Record<string, string[]> } {
+function oldHome(from = BEFORE): {
+  home: string;
+  record: string;
+  before: Record<string, string[]>;
+} {
   const home = join(tempDir("held-"), "h");
   mkdirSync(home, { recursive: true, mode: 0o700 });
   const record = join(home, "record.sqlite");
   writeFileSync(record, "", { mode: 0o600 });
   openDatabase(record).close();
   const db = new DatabaseSync(record);
-  db.exec(`${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${BEFORE}' WHERE key = 'schema_version';
-    INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${BEFORE}');`);
+  db.exec(`${BEFORE_LAST_MIGRATION} UPDATE meta SET value = '${from}' WHERE key = 'schema_version';
+    INSERT OR REPLACE INTO meta (key, value) VALUES ('${OPENED_KEY}', '${from}');`);
   db.close();
   return { home, record, before: rowsAt(record) };
 }
@@ -1052,7 +1062,7 @@ describe("a disk that is full while a start changes the record", () => {
   }
 
   it("#5907: says there is not enough space, leaves the record as it was, and opens once there is", async () => {
-    const { home, record, before } = oldHome();
+    const { home, record, before } = oldHome(EARLIER_ANSWERS_MIGRATION - 1);
     const free = noRoomToMigrate();
     for (let failure = 1; failure <= MAX_FAILED_STARTS; failure += 1) {
       await expect(startEngine(options(home, { clock: manualClock() }))).rejects.toMatchObject(
@@ -1070,7 +1080,9 @@ describe("a disk that is full while a start changes the record", () => {
     });
     await held.close();
     free();
-    expect(rowsAt(record)).toEqual(before);
+    // With the note of what the start found, which it writes before it migrates.
+    const found = JSON.stringify({ key: EARLIER_ANSWERS_FOUND, value: "0" });
+    expect(rowsAt(record)).toEqual({ ...before, meta: [...before.meta!, found].sort() });
     const clock = manualClock();
     const again = startEngine(options(home, { clock }));
     await until(home, "settling");
