@@ -83,6 +83,9 @@
         - button "More for Plan the week, Pip"
   - region "Start from a template":
     - heading "Start from a template" [level=2]
+    - button "Use the Morning brief template":
+      - strong: Morning brief
+      - text: What's worth your time today.
     - button "Use the Reading roundup template":
       - strong: Reading roundup
       - text: This week's best writing on your work.

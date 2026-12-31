@@ -7,7 +7,19 @@ import type { FirstBotFlow } from "../presentation/first-bot.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { capturePicture, PictureForCapture } from "./CreaturePicker.tsx";
 import { CheckIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Txt, useSpoken } from "./ui.tsx";
+
+type Row = NonNullable<NonNullable<FirstBotFlow["starters"]>["rows"][StarterBotId]>;
+
+const stateWords = (row: Row) =>
+  row.at === "creating" ? "Adding…" : row.at === "added" ? "Added" : "Couldn't add";
+
+const failedWords = (row: Row, name: string) =>
+  row.at !== "failed"
+    ? null
+    : row.confirm
+      ? `Type ${name} to remove its failed setup and try again.`
+      : row.reason;
 
 export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["starters"]> }) {
   const { c } = useTheme();
@@ -17,6 +29,12 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
   const capture = (id: StarterBotId) => capturePicture(pictures.current.get(id) ?? null);
   const { rows, taken, ticked, working, tick, add, dismiss } = starters;
   const started = Object.keys(rows).length > 0;
+  useSpoken(
+    ...STARTER_BOTS.map(({ id, name }) => {
+      const row = rows[id];
+      return row && [name, stateWords(row), failedWords(row, name)].filter(Boolean).join(". ");
+    }),
+  );
   return (
     <View
       testID="starters"
@@ -89,11 +107,7 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
                     color={row.at === "failed" ? "danger" : "text-muted"}
                     size={S["text-sm"]}
                   >
-                    {row.at === "creating"
-                      ? "Adding…"
-                      : row.at === "added"
-                        ? "Added"
-                        : "Couldn't add"}
+                    {stateWords(row)}
                   </Txt>
                 )
               ) : (
@@ -115,9 +129,7 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
             {row?.at === "failed" && (
               <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
                 <Txt accessibilityRole="alert" color="text-muted" size={S["text-sm"]}>
-                  {row.confirm
-                    ? `Type ${name} to remove its failed setup and try again.`
-                    : row.reason}
+                  {failedWords(row, name)}
                 </Txt>
                 {row.confirm && (
                   <TextInput

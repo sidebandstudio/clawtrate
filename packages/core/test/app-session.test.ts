@@ -69,7 +69,9 @@ function fakeEngine(rows: Record<string, AppRecord["values"]> = {}) {
         records.set(op.id, { ...held, values, revision: held.revision + 1, updatedBy: you });
       }
       log.push({ id: op.id, removed: op.op === "remove" });
-      return { outcome: "taken" };
+      return op.op === "update"
+        ? { outcome: "taken", revision: records.get(op.id)!.revision }
+        : { outcome: "taken" };
     },
   };
   for (const [id, values] of Object.entries(rows))
@@ -457,6 +459,7 @@ describe("what a page writes", () => {
       await settled();
       expect(here.reps()).toEqual([8, 4, 6]);
       expect(session.state.review?.canRetry).toBe(false);
+      expect(session.state.discardOnly).toBe(true);
     },
   );
 
@@ -756,6 +759,90 @@ describe("what a page writes", () => {
     },
   );
 
+  it.each(["same value elsewhere", "other page", "older engine"])(
+    "#7139: a queued Delete keeps its revision after a save by %s",
+    async (kind) => {
+      const { page: here, engine, session, link } = await opened({ a: { kg: 50 } });
+      const edit = { op: "update", id: "a", set: { kg: 55 } } as const;
+      if (kind === "same value elsewhere") engine.take({ ...edit, was: { kg: 50 } });
+      if (kind === "older engine") {
+        const send = link.write;
+        link.write = async (id, change) => {
+          const answer = await send(id, change);
+          return answer.outcome === "taken" ? { outcome: "taken" } : answer;
+        };
+      }
+      (kind === "other page" ? page(session) : here).write(edit);
+      here.write({ op: "remove", id: "a", collection: "sets", revision: 1 });
+      await settled();
+      expect(engine.records.get("a")?.values.kg).toBe(55);
+      expect(session.state.discardOnly).toBe(true);
+    },
+  );
+
+  it("#7139: a second Delete cannot retry after Undo brings the entry back", async () => {
+    const { page: here, engine, session, follow } = await opened({ a: { kg: 50 } });
+    here.write({ op: "remove", id: "a" });
+    here.write({ op: "remove", id: "a" });
+    await settled();
+    engine.take({ op: "add", id: "a", collection: "sets", values: { kg: 55 } });
+    follow();
+    await settled();
+    session.retry();
+    await settled();
+    expect(engine.records.get("a")?.values.kg).toBe(55);
+    expect(session.state.discardOnly).toBe(true);
+  });
+
+  it("#7139: Trial and the open app reject another collection and Trial rejects stale deletes", async () => {
+    for (const trial of [true, false]) {
+      const { page: here, engine } = await opened({ a: { kg: 50 } }, trial ? { trial: [] } : {});
+      const n = here.write({ op: "remove", id: "a", collection: "notes", revision: 1 });
+      await settled();
+      expect(here.seen.items.has("a")).toBe(true);
+      expect(here.seen.replies.get(n)).toEqual(expect.any(String));
+      expect(engine.writes).toEqual([]);
+      if (!trial) continue;
+      here.write({ op: "update", id: "a", set: { kg: 55 } });
+      const stale = here.write({ op: "remove", id: "a", collection: "sets", revision: 1 });
+      expect(here.seen.items.get("a")?.values.kg).toBe(55);
+      expect(here.seen.replies.get(stale)).toEqual(expect.any(String));
+      here.write({ op: "update", id: "a", set: { kg: 55 } });
+      expect(here.seen.items.get("a")?.revision).toBe(2);
+    }
+  });
+
+  it("#7139: a refused Delete needs Discard and a fresh Delete from the current entry", async () => {
+    const { page: here, engine, session, follow } = await opened({ a: { kg: 50 } });
+    const draft = here.seen.items.get("a")!;
+    engine.take({ op: "update", id: "a", set: { kg: 55 }, was: { kg: 50 } });
+    follow();
+    await settled();
+    expect(here.seen.items.get("a")!.values.kg).toBe(55);
+    const n = here.write({
+      op: "remove",
+      id: draft.id,
+      collection: draft.collection,
+      revision: draft.revision,
+    });
+    await settled();
+    expect(engine.records.get("a")?.values.kg).toBe(55);
+    expect(here.seen.replies.has(n)).toBe(false);
+    session.retry();
+    await settled();
+    expect(engine.records.get("a")?.values.kg).toBe(55);
+    expect(session.state).toMatchObject({
+      unsaved: 1,
+      discardOnly: true,
+      why: expect.stringContaining("changed"),
+    });
+    session.discard();
+    expect(here.seen.replies.get(n)).toBe("The entry was discarded.");
+    here.write({ op: "remove", id: "a", collection: "sets", revision: 2 });
+    await settled();
+    expect(engine.records.has("a")).toBe(false);
+  });
+
   it.each(["unchanged", "already shown"])(
     "#6634: a remove after an %s edit cannot delete a later change from another device",
     async (kind) => {
@@ -775,7 +862,7 @@ describe("what a page writes", () => {
       answer({ outcome: "taken" });
       await settled();
       expect(engine.records.get("a")?.values.kg).toBe(55);
-      expect(session.state.why).toBe("It changed.");
+      expect(session.state.why).toContain("Discard this deletion");
     },
   );
 

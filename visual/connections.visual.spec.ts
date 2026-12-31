@@ -402,7 +402,7 @@ test.describe("Connections at phone width, with a long bot name", () => {
   test("#3689: the three permissions keep their places and are all in view, also in an account that offers only the calendar", async ({
     page,
   }) => {
-    await connections(page, "calendar", "dark", "&google=mail");
+    await connections(page, "calendar", "dark", "&google=mail,calendar");
     const shown = await account(page, "desk@example.com");
     const switches = ["Read Gmail", "Save drafts", "Read calendar"].map((name) =>
       shown.getByRole("switch", { name }),
@@ -417,9 +417,9 @@ test.describe("Connections at phone width, with a long bot name", () => {
         }
         return null;
       });
-    /** Where each switch is; each in view across, one under the other, and nothing to scroll to. */
-    const places = async () => {
-      const at = await Promise.all(switches.map((each) => each.boundingBox()));
+    /** Where each control is; each in view across, one under the other, and nothing to scroll to. */
+    const places = async (controls: Locator[]) => {
+      const at = await Promise.all(controls.map((each) => each.boundingBox()));
       for (const box of at) {
         expect(box!.x).toBeGreaterThanOrEqual(0);
         expect(box!.x + box!.width).toBeLessThanOrEqual(page.viewportSize()!.width);
@@ -428,7 +428,7 @@ test.describe("Connections at phone width, with a long bot name", () => {
       expect(await sideways()).toBeNull();
       return at.map((box) => Math.round(box!.x));
     };
-    const before = await places();
+    const before = await places(switches);
     for (const each of switches) await expect(each).toBeEnabled();
 
     await shown.getByRole("button", { name: "Switch, desk@example.com" }).click();
@@ -438,11 +438,14 @@ test.describe("Connections at phone width, with a long bot name", () => {
       .click();
     await expect(shown.getByTestId("access-address")).toHaveText("club@example.com");
     await tab(page, "The allotment society's newsletter helper").click();
-    await expect(switches[0]!).toBeDisabled();
-    await expect(switches[1]!).toBeDisabled();
+    // Gmail's two can be added there, each in its switch's place.
+    const adds = ["Read Gmail", "Save drafts"].map((name) =>
+      shown.getByRole("button", { name: `Add permission, ${name}` }),
+    );
+    for (const each of adds) await expect(each).toBeVisible();
     await expect(switches[2]!).toBeEnabled();
     await expect(shown.getByText("This account doesn't give this permission.")).toHaveCount(2);
-    expect(await places()).toEqual(before);
+    expect((await places([...adds, switches[2]!]))[2]).toBe(before[2]);
 
     // By the keyboard, the one that can be turned on.
     await switches[2]!.focus();

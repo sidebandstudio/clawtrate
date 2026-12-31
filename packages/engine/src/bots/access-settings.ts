@@ -212,7 +212,10 @@ export const ACCESS_SETTINGS: Readonly<Record<string, SettingEntry>> = {
       const bot = state.bot(of.slice(0, of.lastIndexOf(":")));
       if (bot === undefined) return { refused: "That bot does not exist." };
       const put = putOnAllowed(state, bot, was as AllowedAction, commandId);
-      return "refused" in put ? put : { ...put, effects: [] };
+      // Once the bot exists the only limit on putting the action back is the list's capacity.
+      return "refused" in put
+        ? { refused: "The Always allow list is full.", refusedKind: "undo-rules-full" }
+        : { ...put, effects: [] };
     },
     access: () => "less",
     words(state, of, from, to) {

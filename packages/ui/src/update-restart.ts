@@ -45,6 +45,15 @@ const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
     "The macOS updater refused the update before receiving it. Nothing was installed.",
 };
 
+/**
+ * While a restart updates Clawtrate on Windows, null anywhere else. The program is missing for a
+ * while there, and Windows can offer to delete the shortcut that is pressed meanwhile (#8838).
+ */
+export const opensItselfLine = (platform: string | undefined): string | null =>
+  platform === "win32"
+    ? "Don't open Clawtrate yourself while the update installs. It opens by itself."
+    : null;
+
 const MOVES = {
   "mac-translocated": "Move to Applications",
   "mac-translocated-finder": null,

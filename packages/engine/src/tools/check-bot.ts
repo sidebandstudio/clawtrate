@@ -69,12 +69,13 @@ const UNTRIED: Readonly<Record<string, string>> = {
 
 /**
  * What is said where the card of the failed `turn` says to check what the bot did before it is sent
- * again. The rest of the run couldn't be saved, or its program ended before it showed that it had the
- * message, or it is the turn of a message or an answer that was given to a run and that nothing more
- * was heard of, so it never began.
+ * again. The rest of the run couldn't be saved, or its computer disconnected during it, or its program
+ * ended before it showed that it had the message, or it is the turn of a message or an answer that
+ * was given to a run and that nothing more was heard of, so it never began.
  */
 function checkFirst(turn: Turn | undefined): string | undefined {
-  if (turn?.failureMessage === NOT_SAVED_LINE) return CHECK_FIRST;
+  if (turn?.failureMessage === NOT_SAVED_LINE || turn?.failureKind === "machine-away")
+    return CHECK_FIRST;
   if (turn?.failureDetail === undefined || !turn.handed) return undefined;
   const maybe = turn.failureKind === "process-ended" || turn.startedAt === null;
   return maybe ? `${MAYBE_GIVEN} ${CHECK_FIRST}` : undefined;

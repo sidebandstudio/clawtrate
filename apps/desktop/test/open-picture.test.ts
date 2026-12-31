@@ -22,8 +22,11 @@ import {
   MAX_OPENED_PICTURES,
   MAX_WAITING_PICTURE_OPENS,
   NO_ANSWER,
+  NO_APP,
+  NO_ROOM,
   NOT_A_PICTURE,
   NOT_NOW,
+  NOT_WRITTEN,
   OpenedPictures,
   pictureFileName,
   TOO_LARGE,
@@ -178,7 +181,10 @@ describe("a picture opened in the default app", () => {
     rmSync(root, { recursive: true });
     expect(await pictures.open(file)).toEqual({ status: "cancelled" });
     chosen = join(data, "missing");
-    expect(await pictures.open(file)).toMatchObject({ status: "failed" });
+    expect(await pictures.open(file)).toEqual({
+      status: "failed",
+      message: "Clawtrate couldn't save a copy. Use the picture menu to save it in another folder.",
+    });
     expect(opened).toHaveLength(1);
     chosen = join(data, "other");
     mkdirSync(chosen);
@@ -400,11 +406,31 @@ describe("a picture opened in the default app", () => {
   });
 
   it("#1385: a system refusal says the picture was saved and keeps system details private", async () => {
-    const { pictures } = setUp({ answer: "No application knows how to open this file." });
+    const { pictures } = setUp({
+      answer: "No application knows how to open /private/harbour.png.",
+    });
     expect(await pictures.open({ name: "harbour.png", data: buffer(PNG) })).toMatchObject({
       status: "failed",
-      message: "The default app didn’t open the picture.",
+      message: NO_APP,
       saved: { downloads: true },
     });
+  });
+
+  it("#7146: a failed save suggests what to do without showing a path or a system code", async () => {
+    for (const code of ["ENOSPC", "EDQUOT", "EACCES", "EROFS", "EIO"]) {
+      const { root, pictures, opened } = setUp({
+        choose: async () => {
+          throw Object.assign(new Error(`${code}: /private/harbour.png`), { code });
+        },
+      });
+      rmSync(root, { recursive: true });
+      const answer = await pictures.open({ name: "harbour.png", data: buffer(PNG) });
+      expect(answer).toEqual({
+        status: "failed",
+        message: code === "ENOSPC" || code === "EDQUOT" ? NO_ROOM : NOT_WRITTEN,
+      });
+      expect(opened).toEqual([]);
+    }
+    expect([NO_ROOM, NOT_WRITTEN, NO_APP].join(" ")).not.toMatch(/\bE[A-Z]+\b|\//);
   });
 });

@@ -493,7 +493,8 @@ export type RunError = {
   /**
    * On the engine, for an `auth-required` run: the model choice the agent said needs signing in.
    * It is about that choice alone; no subscription is signed out by it. For a `model-refused` run:
-   * the model the run asked its agent for, by the agent's id for it.
+   * the model the run asked its agent for, by the agent's id for it. For a `usage-limit` run,
+   * the weekly window when the engine confirmed a single model family reached its limit.
    */
   choice?: string;
   /** On the engine, for an `other` run: a rule of the bot's that its agent can't be held to stopped it. */
@@ -695,10 +696,12 @@ export type Run = {
   stopError: string | null;
   /** With `stopError`: when it came. A person dismisses that one, never the next in the same words. */
   stopErrorAt?: number;
-  /** With `stopError`: no answer came to that Stop, so the run may be stopped all the same. */
+  /** With `stopError`: no answer came to that Stop, or it isn't saved: the run may be stopped or not. */
   stopUnconfirmed?: true;
   /** On the engine: the run's message went again, from any device, and that one is in its task. */
   sentAgain?: true;
+  /** On the engine: stopped before its message was given to the bot's program, as the record says. */
+  notGiven?: true;
   /** On the engine: how many of the person's messages Try again sends, when more than one. */
   sendsAgain?: number;
   /** The other computer the failed run ran on, even when its error doesn't name one. */
@@ -4254,9 +4257,15 @@ function gatewayAuthored(message: RawRecord): boolean {
 export const UNCONFIRMED_ERROR =
   "The gateway accepted this message, but its history does not show it. It may not have been delivered.";
 
-/** On a message the gateway says was stopped before it ran (#1299): Not sent, to send again or not. */
-export const STOPPED_BEFORE_IT_REACHED =
-  "Stopped before it reached the bot. Send it again if you still want it.";
+/** Of a message stopped before the bot had it: alone where the person can't send it again. */
+export const NEVER_REACHED = "Stopped before it reached the bot.";
+/** After `NEVER_REACHED`, where they can. */
+export const SEND_IT_AGAIN = "Send it again if you still want it.";
+/**
+ * On a message the gateway says was stopped before it ran (#1299): Not sent, to send again or not.
+ * On the engine, on a run stopped before its message was given (`Run.notGiven`).
+ */
+export const STOPPED_BEFORE_IT_REACHED = `${NEVER_REACHED} ${SEND_IT_AGAIN}`;
 
 /** Shown on a message no answer came for and history does not hold. */
 export const UNKNOWN_ERROR =

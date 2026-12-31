@@ -73,15 +73,15 @@ const HANDED = `(EXISTS (SELECT 1 FROM messages
   OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id))`;
 
 /**
- * Whether the message `messages` had a run, and each one it had was stopped before a program was
- * given it. It stays in the chat, and no bot has it. Sent again it has a run that wasn't. A stopped
- * run is looked for first, by the index: only a message with one goes through its chat's turns.
+ * Whether the message `messages` of the task `task` had a run, and each one it had was stopped before
+ * a program was given it. It stays in the chat, and no bot has it. Sent again it has a run that
+ * wasn't. For many messages `task` is a value and not `messages.task_id`: the task's runs are then
+ * gone through once in all, and not for each message.
  */
-export const STOPPED_UNGIVEN = `(EXISTS (SELECT 1 FROM turns WHERE turns.task_id = messages.task_id
-    AND turns.status = 'stopped' AND turns.message_id = messages.id)
-  AND NOT EXISTS (SELECT 1 FROM turns
-    WHERE turns.task_id = messages.task_id AND turns.message_id = messages.id
-      AND (turns.status <> 'stopped' OR ${HANDED})))`;
+export const stoppedUngivenIn = (task: string): string => `(messages.id IN (
+    SELECT turns.message_id FROM turns WHERE turns.task_id = ${task} AND turns.status = 'stopped')
+  AND messages.id NOT IN (SELECT turns.message_id FROM turns
+    WHERE turns.task_id = ${task} AND (turns.status <> 'stopped' OR ${HANDED})))`;
 
 /** What a Stop of the turn did to each run its `message_bot` calls started, in the order made. */
 const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId', bot_id,
@@ -397,6 +397,7 @@ function keptDetails(
   | "ruleAsked"
   | "secret"
   | "optionsOnly"
+  | "several"
   | "delivery"
   | "unanswered"
   | "byOwner"
@@ -410,7 +411,7 @@ function keptDetails(
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
   const { delivery, unanswered, byOwner, t3Code, stopAsking, files, toBot, ...kinds } = more;
-  const { routineTarget, optionsOnly, ...action } = kinds;
+  const { routineTarget, optionsOnly, several, ...action } = kinds;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -421,6 +422,7 @@ function keptDetails(
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(secret === true ? { secret: true as const } : {}),
     ...(optionsOnly === true ? { optionsOnly: true as const } : {}),
+    ...(several === true ? { several: true as const } : {}),
     ...(delivery == null ? {} : { delivery: delivery as NonNullable<AgentRequest["delivery"]> }),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
@@ -448,6 +450,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     ruleAsked: ruleAsked === true ? true : undefined,
     secret: payload.secret === true ? true : undefined,
     optionsOnly: payload.optionsOnly === true ? true : undefined,
+    several: payload.several === true ? true : undefined,
     delivery: undefined,
     unanswered: undefined,
     accountsClosed: undefined,
@@ -967,10 +970,7 @@ export function turnView(db: DatabaseSync): TurnView {
     stoppedUngiven: (taskId) =>
       new Set(
         db
-          .prepare(
-            `SELECT id FROM messages WHERE from_task IS NULL AND ${STOPPED_UNGIVEN}
-               AND id IN (SELECT message_id FROM turns WHERE task_id = ? AND status = 'stopped')`,
-          )
+          .prepare(`SELECT id FROM messages WHERE from_task IS NULL AND ${stoppedUngivenIn("?1")}`)
           .all(taskId)
           .map((row) => String(row.id)),
       ),
@@ -2031,7 +2031,7 @@ function leaveOutOfNotes(db: DatabaseSync, turnId: string): void {
   const message = db
     .prepare(
       `SELECT id, task_id FROM messages WHERE id = (SELECT message_id FROM turns WHERE id = ?)
-         AND from_task IS NULL AND ${STOPPED_UNGIVEN}`,
+         AND from_task IS NULL AND ${stoppedUngivenIn("messages.task_id")}`,
     )
     .get(turnId);
   if (message === undefined) return;
