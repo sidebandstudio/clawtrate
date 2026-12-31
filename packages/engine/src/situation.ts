@@ -749,11 +749,14 @@ export function createSituation(options: {
     const team = toldTeam(task, bots, others);
     return {
       ...facts,
-      // Only those that are told have their job read.
-      others: others.map((bot, index) => ({
-        name: bot.name,
-        job: machine === undefined && index < OTHERS_SHOWN ? jobOf(bot.id) : "",
-      })),
+      // The general directory invites direct messages. A planning lead can only show a plan.
+      ...(!(team && "planFirst" in team && team.planFirst) && {
+        // Only those that are told have their job read.
+        others: others.map((bot, index) => ({
+          name: bot.name,
+          job: machine === undefined && index < OTHERS_SHOWN ? jobOf(bot.id) : "",
+        })),
+      }),
       ...(team && { team }),
     };
   };

@@ -1810,6 +1810,7 @@ describe("reviewing a team's plan", () => {
     await e.run(e.chat, "Find a flat");
     expect(e.modes.pip).toEqual(["ask"]);
     expect(e.opened.pip![0]).toContain("show_team_plan");
+    expect(e.opened.pip![0]).not.toContain("ask that bot with message_bot");
     expect(e.given.june).toBeUndefined();
     expect(e.given.otto).toBeUndefined();
     const sent = await e.happened("message.sent", (p) => (p.line as Frame)?.kind === "team-plan");
