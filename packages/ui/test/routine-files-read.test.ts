@@ -171,6 +171,12 @@ async function shown(
   };
 }
 
+/**
+ * The person pauses, and the editor asks about the files. Its other timer, the clock of an interval's
+ * preview, starts itself again each time, so the timers never all end.
+ */
+const pause = () => act(async () => void vi.advanceTimersByTime(400));
+
 it("#6698: a routine's page reads its files as it opens, and two of one name are told apart", async () => {
   const view = await shown(stateOf([routine({ fileIds: IDS })]));
   expect(view.reads).toHaveLength(0);
@@ -278,7 +284,7 @@ it("#6698: a copy is made with the files of the routine it copies, never quietly
   await view.press("Try again");
   await view.reads[1]!.answer(PLANS);
   // Once read, whether its bot can run with them is asked before a save.
-  await act(async () => void vi.runAllTimers());
+  await pause();
   await view.press("Create routine");
   expect(view.writes("createRoutine")).toMatchObject([
     { input: { name: "Stock copy", files: PLANS } },
@@ -301,7 +307,7 @@ it("#6698: removing files elsewhere while Copy reads them still requires Leave t
   expect(view.writes("createRoutine")).toEqual([]);
   expect(view.said("files")).toContain("Read the files again, or leave them out.");
   await view.press("Leave them out");
-  await act(async () => void vi.runAllTimers());
+  await pause();
   await view.press("Create routine");
   expect(view.writes("createRoutine")).toMatchObject([
     { input: { name: "Stock copy", files: [] } },
@@ -315,7 +321,7 @@ it("#6698: Copy keeps the original files when their names arrive after a removal
   const view = await shown(stateOf([from]), {}, target);
   await view.become(stateOf([routine({ change: "c2" })]));
   await view.reads[0]!.answer(PLANS);
-  await act(async () => void vi.runAllTimers());
+  await pause();
   await view.press("Create routine");
   expect(view.writes("createRoutine")).toMatchObject([
     { input: { name: "Stock copy", files: PLANS } },
@@ -359,19 +365,19 @@ it("#6698: a copied file its bot can't run with is asked about once it is read, 
   const target = { mode: "new", botId: "otto", from: copy, copyOf: from } as const;
   const why = "Otto may have seen your Gmail, so it can't run on Free One. Choose another model.";
   const view = await shown(stateOf([from]), {}, target, { why, files: ["p2"] });
-  await act(async () => void vi.runAllTimers());
+  await pause();
   // Nothing of the files is said, or asked, before which they are is known.
   expect(view.writes("readRoutineFiles").filter((each) => "files" in each)).toEqual([]);
   await view.reads[0]!.answer(PLANS);
-  await act(async () => void vi.runAllTimers());
+  await pause();
   expect(view.writes("readRoutineFiles").at(-1)).toMatchObject({ files: ["p1", "p2"] });
   expect(view.said("files")).toContain(why);
   await view.press("Create routine");
-  await act(async () => void vi.runAllTimers());
+  await pause();
   expect(view.writes("createRoutine")).toEqual([]);
   // The one it is about goes, by its id, and the other of that name stays.
   await view.press("Remove Plan.pdf (91 KB)");
-  await act(async () => void vi.runAllTimers());
+  await pause();
   await view.press("Create routine");
   expect(view.writes("createRoutine")).toMatchObject([{ input: { files: [PLANS[0]] } }]);
 });
