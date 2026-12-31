@@ -20,7 +20,7 @@ import {
   type AgentWork,
 } from "./agents/setup.ts";
 import { diskNames, linkBotSkills, removeHalfMade, skillLinksEnded } from "./bots/index.ts";
-import { prepareFolderReads } from "./bots/hold-windows.ts";
+import { prepareFolderReads, runsBegin } from "./bots/hold-windows.ts";
 import { keepBefore, keepCutOff, keepRun, lookBefore, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
@@ -809,6 +809,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         const { why, failures, detail, room, copyGone } = opened;
         throw new EngineHeldError(why, failures, detail, room, copyGone);
       }
+      // It reads no folder: its helper ends here, also one that still starts.
+      await closeFolderReads?.();
+      closeFolderReads = undefined;
       return await holdClosed(folder, opened, version, options, clock);
     }
     record = new EngineHomeRecord(opened.db, { deciders, botsRoot, holdsAccess: true });
@@ -1468,6 +1471,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }
       if (!options.chat?.work) endWork(opened.db, clock.now());
       programs?.subscribe(runner.lookAtHeld);
+      runsBegin();
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {

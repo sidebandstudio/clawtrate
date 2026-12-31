@@ -190,6 +190,8 @@ const WAIT_MS = 5_000;
  */
 const START_MS = 30_000;
 let starting: Promise<void> | undefined;
+/** What a run waits out before its own wait, while the helper an engine opened with still starts. */
+let opening: Promise<void> | undefined;
 
 // The pipe answers in order. Wait for its last outstanding reply without blocking the engine.
 // A held directory alone doesn't occupy the pipe, and a file read needn't wait for its release.
@@ -290,8 +292,10 @@ async function warmSoon(): Promise<void> {
 /** A turn can report files at any time, including after a long wait for an answer. */
 export async function prepareReports(): Promise<() => void> {
   clearTimeout(idle);
+  const first = reporting++ === 0;
+  if (opening) await opening;
   // A new turn gets a fresh attempt even if a previous batch failed. Never restart per row.
-  if (reporting++ === 0 && !pipe) retryAt = 0;
+  if (first && !pipe) retryAt = 0;
   await warmSoon();
   return () => {
     reporting--;
@@ -300,10 +304,23 @@ export async function prepareReports(): Promise<() => void> {
 }
 
 /**
+ * An engine calls this as its runs may begin. One that begins in the next `WAIT_MS`, while the helper
+ * still starts, waits out the rest of them before its own wait: a report without a check can take
+ * another file for the run's.
+ */
+export function runsBegin(): void {
+  if (!starting) return;
+  const wait = warmSoon().then(() => {
+    if (opening === wait) opening = undefined;
+  });
+  opening = wait;
+}
+
+/**
  * Warm the shared helper on startup, which doesn't wait for it: what reads a file or a folder waits
- * itself (`warm`), as a run does for a while (`warmSoon`). The last engine waits for its child on
- * shutdown: one that still starts is stopped at once, so nothing waits for it, and any other once
- * `rest` has ended.
+ * itself (`warm`), as a run does for a while (`warmSoon`, `runsBegin`). The last engine waits for
+ * its child on shutdown: one that still starts is stopped at once, so nothing waits for it, and any
+ * other once `rest` has ended.
  */
 export function prepareFolderReads(): (rest?: Promise<unknown>) => Promise<void> {
   engines++;

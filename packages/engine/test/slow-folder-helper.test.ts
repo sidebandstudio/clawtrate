@@ -141,6 +141,60 @@ describe("the Windows folder helper, when PowerShell starts slowly", () => {
     expect(Helper.all[0]!.stopped).toBe(true);
   });
 
+  it("#6400: a run that begins as the engine opens waits for a helper ready at seven seconds, so a replaced file is refused", async () => {
+    const close = helper.prepareFolderReads();
+    // Opening the record takes nothing off what the run waits.
+    await vi.advanceTimersByTimeAsync(2_000);
+    helper.runsBegin();
+    const run = helper.prepareReports();
+    await vi.advanceTimersByTimeAsync(6_999);
+    expect(await settled(run)).toBe(false);
+    Helper.answer = 1;
+    Helper.all[0]!.ready();
+    const release = await run;
+    expect(helper.verifyPaths(top.path, top.whole!)!(["plan.md"], [entry])).toBe(false);
+    expect(Helper.all).toHaveLength(1);
+    release();
+    await close();
+  });
+
+  it("#6400: only a run that begins in an engine's first five seconds waits longer than five, and at most ten", async () => {
+    const close = helper.prepareFolderReads();
+    helper.runsBegin();
+    const first = helper.prepareReports();
+    await vi.advanceTimersByTimeAsync(3_000);
+    const second = helper.prepareReports();
+    await vi.advanceTimersByTimeAsync(3_000);
+    const later = helper.prepareReports();
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(await settled(Promise.race([first, second, later]))).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    const releases = [await first, await second];
+    expect(await settled(later)).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    releases.push(await later);
+    // None of them ended the start.
+    expect(Helper.all).toHaveLength(1);
+    expect(Helper.all[0]!.stopped).toBe(false);
+    for (const release of releases) release();
+    await close();
+  });
+
+  it("#6400: a run that begins as the engine opens tries another helper when that one fails", async () => {
+    const close = helper.prepareFolderReads();
+    helper.runsBegin();
+    const run = helper.prepareReports();
+    await vi.advanceTimersByTimeAsync(1_000);
+    Helper.all[0]!.emit("message", "failed");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(Helper.all).toHaveLength(2);
+    Helper.all[1]!.ready();
+    const release = await run;
+    expect(helper.verifyPaths(top.path, top.whole!)!(["plan.md"], [entry])).toBe(true);
+    release();
+    await close();
+  });
+
   it("#6400: an engine whose helper never answers opens at once and gives no file, and a later run tries another", async () => {
     const close = helper.prepareFolderReads();
     const { check, run, preview, folder } = asksAll();
