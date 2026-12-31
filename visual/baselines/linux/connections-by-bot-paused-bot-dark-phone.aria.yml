@@ -1,0 +1,23 @@
+- status
+- region "Pip":
+  - button "Back to Connections": Connections
+  - heading "Pip" [level=3]
+  - paragraph: Pip's access is paused because Clawtrate couldn't open its settings file. Close any program using the file. The access comes back once the file can be opened.
+  - group "Google desk@example.com":
+    - text: Google desk@example.com Read Gmail, Pip, desk@example.com Reads messages without asking each time.
+    - switch "Read Gmail, Pip, desk@example.com" [checked]
+    - text: Save drafts, Pip, desk@example.com
+    - button "About Save drafts"
+    - text: Write drafts in Gmail without sending them.
+    - switch "Save drafts, Pip, desk@example.com" [checked]
+    - text: Read calendar, Pip, desk@example.com Reads events without asking each time.
+    - switch "Read calendar, Pip, desk@example.com"
+    - text: Send email Not available yet. Off
+    - button "Remove Pip's access, desk@example.com": Remove Pip's access
+  - group "Google club@example.com":
+    - text: Google club@example.com Read calendar, Pip, club@example.com Reads events without asking each time.
+    - switch "Read calendar, Pip, club@example.com" [checked]
+    - button "Remove Pip's access, club@example.com": Remove Pip's access
+  - button "Remove all of Pip's access": Remove all of Pip's access Keep these accounts connected for other bots.
+  - status
+- status
