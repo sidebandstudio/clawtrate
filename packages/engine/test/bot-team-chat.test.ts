@@ -975,6 +975,86 @@ describe("a helper's run that didn't finish", () => {
     expect(e.turns(plain)).toHaveLength(2);
   });
 
+  it("#8787: Stop keeps a reply that waits behind the stopped run for the next one, and starts what else waits", () => {
+    const e = homes();
+    const plain = String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
+    const other = e.says(plain);
+    const kai = e.asks(other, "kai");
+    e.ends(other, "finished");
+    const lead = e.says(plain);
+    const [june, otto] = [e.asks(lead, "june"), e.asks(lead, "otto")];
+    e.ends(lead, "finished");
+    e.answers(e.begin("june", june.taskId), "Three flats");
+    const run = e.begin("pip", plain);
+    e.answers(e.begin("otto", otto.taskId), "Booked");
+    e.answers(e.begin("kai", kai.taskId), "It rains");
+    e.commit("message.send", { taskId: plain, text: "And the rent?", queue: true });
+    e.commit("turn.stop", { turnId: run.turnId });
+    e.ends(run, "stopped");
+    const waits = e.turns(plain).filter(({ status }) => status === "queued");
+    const words = waits.map(
+      ({ messageId }) => e.messages(plain).find(({ id }) => id === messageId)?.text,
+    );
+    expect(words).toEqual(["It rains", "And the rent?"]);
+    const late = e.record().view((state) => state.lateReplies(waits[0]!.id));
+    expect(late.map(({ text }) => text)).toEqual(["Booked"]);
+  });
+
+  it("#8787: Stop reaches a run a reply started in a helper's chat, and one that waits there", () => {
+    const e = homes();
+    const plain = String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
+    const lead = e.says(plain);
+    const june = e.begin("june", e.asks(lead, "june").taskId);
+    const [otto, kai] = [e.asks(june, "otto"), e.asks(june, "kai")];
+    e.ends(june, "finished");
+    e.answers(e.begin("otto", otto.taskId), "Booked");
+    const goesOn = e.begin("june", june.taskId);
+    e.answers(e.begin("kai", kai.taskId), "It rains");
+    e.commit("turn.stop", { turnId: lead.turnId });
+    expect(e.atWork()).toEqual([]);
+    for (const each of [lead, goesOn]) e.ends(each, "stopped");
+    expect(e.atWork()).toEqual([]);
+    expect(e.messages(june.taskId).map(({ text }) => text)).toContain("It rains");
+  });
+
+  it("#8787: Stop reaches a helper's retry after its plan's limit, and what that asked", () => {
+    const e = homes();
+    const chat = e.chat();
+    const { june } = asked(e, {}, chat);
+    e.ends(june, "failed", LIMIT);
+    const lead = e.begin("pip", chat);
+    e.commit("turn.retry.schedule", { turnId: june.turnId });
+    e.commit("turn.retry", { turnId: june.turnId });
+    const retry = e.begin("june", june.taskId);
+    e.begin("otto", e.asks(retry, "otto").taskId);
+    e.commit("turn.stop", { turnId: lead.turnId });
+    expect(e.atWork()).toEqual([]);
+    e.ends(lead, "stopped");
+    e.ends(retry, "stopped");
+    expect(e.atWork()).toEqual([]);
+    const { handoffs } = e.turns(chat)[0]!;
+    expect(handoffs).toEqual([{ taskId: june.taskId, botId: "june", stop: "stopped" }]);
+  });
+
+  it.each(["before", "after"])(
+    "#8787: a restart that ends both a helper's run and the run that gave its call up, asked %s it, starts none",
+    (order) => {
+      const e = homes();
+      const plain = String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
+      const lead = e.says(plain);
+      const june = e.begin("june", e.asks(lead, "june", { replyBack: false }).taskId);
+      for (const { turnId } of [lead, june]) e.commit("turn.hand", { turnId, told: [] });
+      e.commit("handoff.late", { taskId: june.taskId, back: true });
+      if (order === "after") {
+        // The turns are recovered in the order they were made.
+        e.db.exec(`UPDATE turns SET rowid = rowid + 100 WHERE id = '${lead.turnId}'`);
+      }
+      e.restart();
+      expect(heard(e, plain)).toMatchObject([{ text: BROKE_LINE, told: true }]);
+      expect(e.atWork()).toEqual([]);
+    },
+  );
+
   it("#8786: a reply to a bot that can't run just then waits in its chat for the next run", () => {
     const e = homes();
     const plain = String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);

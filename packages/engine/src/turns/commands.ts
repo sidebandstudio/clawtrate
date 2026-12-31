@@ -1053,49 +1053,92 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   };
 }
 
-/** The `message_bot` calls of a turn, and of each bot asked on, that no Stop reached before. */
-const askedFor = (state: StateView, turnId: string): Handoff[] =>
-  state
-    .handoffsOf(turnId)
-    .filter(({ tool, stop }) => tool === "message_bot" && stop === null)
-    .flatMap((handoff) =>
-      handoff.turnId === null ? [handoff] : [handoff, ...askedFor(state, handoff.turnId)],
-    );
+/**
+ * What a person's Stop reaches of the call `handoff` made: the run it asked for, as last tried, or a
+ * run its answer (`reply`) started or waits to start.
+ */
+interface Reached {
+  handoff: Handoff;
+  turn: Turn | undefined;
+  reply?: true;
+}
+
+/** The runs, waiting ones too, that answers to the turn's calls started in its task. */
+const repliesTo = (state: StateView, turnId: string): Reached[] =>
+  state.activeTurns(state.turn(turnId)?.taskId ?? "").flatMap((turn): Reached[] => {
+    if (!answersReply(state, turn)) return [];
+    const handoff = state.handoffOf(state.message(turn.messageId)?.fromTask ?? "");
+    return handoff?.sourceTurnId === turnId ? [{ handoff, turn, reply: true }] : [];
+  });
 
 /**
- * The handoffs a person's Stop of a turn reaches: what it asked other bots for and what those asked
- * on. Of the runs before it whose reply led to it, what is still to come too, as that reply would
- * set the stopped bot going again.
+ * What the `message_bot` calls of a turn that no Stop reached before asked for, what came of their
+ * answers, and what each of those runs asked on.
  */
-export function stopReaches(state: StateView, turnId: string): Handoff[] {
-  const reached = askedFor(state, turnId);
-  const going = ({ turnId: first }: Handoff) =>
-    ["queued", "running"].includes(state.turn(first ?? "")?.status ?? "");
+function askedFor(state: StateView, turnId: string): Reached[] {
+  const runs = state
+    .handoffsOf(turnId)
+    .filter(({ tool, stop }) => tool === "message_bot" && stop === null)
+    .map((handoff): Reached => {
+      const first = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
+      // Tried again after its plan's limit.
+      const again = state
+        .activeTurns(handoff.taskId)
+        .find(({ messageId }) => messageId === first?.messageId);
+      return { handoff, turn: again ?? first };
+    });
+  return [...runs, ...repliesTo(state, turnId)].flatMap((each) => {
+    const ran = each.turn === undefined ? [] : [...retriedTurns(state, each.turn), each.turn.id];
+    return [each, ...ran.flatMap((id) => askedFor(state, id))];
+  });
+}
+
+/**
+ * What a person's Stop of a turn reaches: what it asked other bots for and what those asked on. Of
+ * the runs before it whose reply led to it, what is still to come too, as that reply would set the
+ * stopped bot going again.
+ */
+export function stopReaches(state: StateView, turnId: string): Reached[] {
   let turn = state.turn(turnId);
+  const reached = askedFor(state, turnId);
+  // An answer to an attempt this one retries waits as well.
+  if (turn !== undefined) {
+    reached.push(...retriedTurns(state, turn).flatMap((id) => repliesTo(state, id)));
+  }
+  const stillToCome = ({ turn: each }: Reached) =>
+    (each?.status === "queued" || each?.status === "running") &&
+    ![turnId, ...reached.map(({ turn: other }) => other?.id)].includes(each.id);
   while (turn !== undefined && answersReply(state, turn)) {
     const from = state.message(turn.messageId)?.fromTask ?? "";
     turn = state.turn(state.handoffOf(from)?.sourceTurnId ?? "");
-    if (turn !== undefined) reached.push(...askedFor(state, turn.id).filter(going));
+    if (turn !== undefined) reached.push(...askedFor(state, turn.id).filter(stillToCome));
   }
   return reached;
 }
 
 /**
  * What a person's Stop of a running turn does to the runs it reaches (`stopReaches`): each
- * one's first turn, exactly as bound when its task was made, and nothing else. Queued, it is
- * cancelled before it starts; running, it is asked to stop; ended, it had finished. A first turn
- * the record no longer holds is not known, and nothing is sent to it. Each says so on the turn's
- * own task, once: a handoff a Stop already reached is left as it is.
+ * one's first turn, exactly as bound when its task was made, or the retry of it that goes now.
+ * Queued, it is cancelled before it starts; running, it is asked to stop; ended, it had finished. A
+ * first turn the record no longer holds is not known, and nothing is sent to it. Each says so on the
+ * turn's own task, once: a handoff a Stop already reached is left as it is. An answer that waits to
+ * start a run stays in its chat for the next one.
  */
 function stopHandoffs(state: StateView, source: Turn): Decided {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
-  for (const handoff of stopReaches(state, source.id)) {
-    const turn = handoff.turnId === null ? undefined : state.turn(handoff.turnId);
+  for (const { handoff, turn, reply } of stopReaches(state, source.id)) {
+    if (reply && turn !== undefined) {
+      const { events: ends, effects: sent } =
+        turn.status === "queued" ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
+      events.push(...ends.map((event) => fromStopOf(handoff, event)));
+      effects.push(...sent);
+      continue;
+    }
     let stop: HandoffStop;
     if (turn === undefined || turn.taskId !== handoff.taskId) stop = "uncertain";
     else if (turn.status === "queued") {
-      events.push(fromStopOf(handoff, removed(turn)));
+      events.push(...stopTurn(turn).events.map((event) => fromStopOf(handoff, event)));
       stop = "cancelled";
     } else if (turn.status === "running") {
       const asked = stopTurn(turn);
@@ -1177,13 +1220,13 @@ export const handoffStop = (handoff: Handoff, stop: HandoffStop): NewEvent => ({
 });
 
 /**
- * When a started task's first turn that a Stop asked to stop ends, what that Stop did, from how
- * it ended: stopped is confirmed, one that ran on to finish was not stopped, any other end is not
- * known.
+ * When a started task's first turn, or a retry of it, that a Stop asked to stop ends, what that Stop
+ * did, from how it ended: stopped is confirmed, one that ran on to finish was not stopped, any other
+ * end is not known.
  */
 function settledHandoff(state: StateView, turn: Turn, status: string): NewEvent[] {
-  const handoff = state.handoffTo(turn.id);
-  if (handoff?.stop !== "pending" || handoff.taskId !== turn.taskId) return [];
+  const handoff = attemptOf(state, turn, "message_bot");
+  if (handoff?.stop !== "pending") return [];
   // Told only to a task that is still there to tell.
   if (state.task(handoff.sourceTaskId) === undefined) return [];
   const stop: HandoffStop =
@@ -3463,7 +3506,15 @@ const RUNNER: Record<string, Decider> = {
     );
     const { events } = recovered;
     const placed = placing();
-    for (const turn of state.unfinishedTurns()) {
+    const unfinished = state.unfinishedTurns();
+    // Known before any of them ends: a run may come before the one that asked for it.
+    const late = new Set(
+      unfinished
+        .filter((turn) => !finishedDelegation(state, turn) && !recoverable(state, turn, command.at))
+        .flatMap((turn) => waitsLeft(state, turn))
+        .map(({ payload }) => payload.taskId),
+    );
+    for (const turn of unfinished) {
       const { id: turnId, taskId } = turn;
       if (turn.status === "queued" && turn.worksOn !== undefined) continue;
       // It asks the person where to go: it still does.
@@ -3487,7 +3538,7 @@ const RUNNER: Record<string, Decider> = {
         events.push({ kind: "turn.recovering", taskId, payload: { turnId, generation } });
         continue;
       }
-      const ended = endedByRestart(state, turn, command.at, newId);
+      const ended = endedByRestart(state, turn, command.at, newId, undefined, late);
       events.push(...ended.events.map(placed));
       recovered.effects.push(...ended.effects);
       restoreSteers(state, turn, newId, recovered);
@@ -3920,12 +3971,17 @@ function endedByRestart(
   at: number,
   newId: () => string,
   reasons?: readonly RecoveryReason[],
+  /** The tasks whose reply comes late, as the same restart ends the run that asked. */
+  late?: ReadonlySet<unknown>,
 ): Decided {
   const { id: turnId, taskId } = turn;
   // A person's Stop, or an archived task's turn: an ordinary stop, with nothing of the restart.
   const said = showsRestart(state, turn);
   const recovery = said ? restartSummary(state, turn, at, reasons) : undefined;
-  const back = repliedBack(state, turn, "stopped", newId);
+  const asked = late?.has(taskId) ? attemptOf(state, turn, "message_bot") : undefined;
+  const back = asked
+    ? unfinishedBack(state, { ...asked, replyLate: true }, turn, newId, undefined)
+    : repliedBack(state, turn, "stopped", newId);
   const events: NewEvent[] = [
     ...t3LeftCalls(state, turn),
     ...(said ? [] : leftUnanswered(state, turn)),
