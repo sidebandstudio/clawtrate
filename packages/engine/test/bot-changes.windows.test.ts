@@ -1277,3 +1277,153 @@ it("#6174: however many runs end while a folder can't be opened, what waits stay
   expect(told).toMatchObject({ what: "skill", run: {} });
   expect(told!.run).not.toHaveProperty("by");
 });
+
+/** A bot with two files of instructions: Settings saves `AGENTS.md`, and a run may write either. */
+const withInstructions = async () => {
+  const e = await engine();
+  e.write("CLAUDE.md", "Before.\n");
+  e.write("AGENTS.md", "Before.\n");
+  e.looks();
+  const owner = String(e.db.prepare("SELECT connected_by AS id FROM connections").get()!.id);
+  return { ...e, owner };
+};
+
+it.each(["ends", "is cut off by a restart"])(
+  "#8819: what a run wrote and what someone else saved before the run %s are each shown once, with whose run and whose save it was",
+  async (how) => {
+    const e = await withInstructions();
+    const run = e.runs(THEOS);
+    e.write("CLAUDE.md", "By the run.\n");
+    await instructs(e, e.kit, "By Kit.\n");
+    if (how === "ends") run.ends();
+    else {
+      keepCutOff(e.record, e.botsRoot);
+      keepCutOff(e.record, e.botsRoot);
+      e.end(run.turnId);
+    }
+    e.looks();
+    expect(rowsOf(e, "instructions")).toEqual([
+      ["kit", "made"],
+      ["theo", "found in a run"],
+    ]);
+    expect(timesTold(e)).toBe(2);
+    const { line, taskId, turnId } = e.begins(OWNERS);
+    const changes = [{ what: "instructions" }];
+    expect(line).toMatchObject({ people: ["kit"], changes, runs: { people: ["theo"], changes } });
+    e.end(turnId);
+    e.begins(OWNERS, taskId);
+    expect(e.lines(taskId)).toHaveLength(1);
+    // Only the owner is shown them.
+    expect(await e.changes(e.kit)).toEqual([]);
+  },
+);
+
+it.each([
+  {
+    run: "before",
+    told: [
+      ["theo", "found in a run"],
+      ["kit", "made"],
+    ],
+  },
+  {
+    run: "after",
+    told: [
+      ["kit", "made"],
+      ["theo", "found in a run"],
+    ],
+  },
+  {
+    run: "before and after",
+    told: [
+      ["kit", "made"],
+      ["theo", "found in a run"],
+    ],
+  },
+])(
+  "#8819: a run that writes the same file $run someone's save of it has its change shown beside the save",
+  async ({ run: when, told }) => {
+    const e = await withInstructions();
+    const run = e.runs(THEOS);
+    if (when.startsWith("before")) e.write("AGENTS.md", "By the run.\n");
+    await instructs(e, e.kit, "By Kit.\n");
+    if (when.endsWith("after")) e.write("AGENTS.md", "By the run again.\n");
+    run.ends();
+    e.looks();
+    expect(rowsOf(e, "instructions")).toEqual(told);
+    expect(timesTold(e)).toBe(when === "before and after" ? 3 : 2);
+  },
+);
+
+it("#8819: two people's saves during another's run are each shown once with who saved, beside what the run wrote", async () => {
+  const e = await withInstructions();
+  const run = e.runs(THEOS);
+  e.write("CLAUDE.md", "By the run.\n");
+  await instructs(e, e.kit, "By Kit.\n");
+  await instructs(e, e.me, "By the owner.\n");
+  run.ends();
+  e.looks();
+  expect(rowsOf(e, "instructions")).toEqual([
+    ["kit", "made"],
+    [e.owner, "made"],
+    ["theo", "found in a run"],
+  ]);
+  expect(timesTold(e)).toBe(3);
+});
+
+it.each([
+  { file: "another file", began: "before", ended: "ended" },
+  { file: "another file", began: "before", ended: "were cut off by a restart" },
+  { file: "the same file", began: "before", ended: "ended" },
+  { file: "the same file", began: "after", ended: "ended" },
+])(
+  "#8819: with two people's runs that $ended, one begun $began the write, and a save of $file, a run is named only when no other can have made it",
+  async ({ file, began, ended }) => {
+    const e = await withInstructions();
+    const run = e.runs(THEOS);
+    const early = began === "before" ? e.runs(KITS) : undefined;
+    e.write(file === "the same file" ? "AGENTS.md" : "CLAUDE.md", "By one of them.\n");
+    const other = early ?? e.runs(KITS);
+    await instructs(e, e.me, "By the owner.\n");
+    if (ended === "ended") {
+      other.ends([run.turnId]);
+      run.ends([other.turnId]);
+    } else keepCutOff(e.record, e.botsRoot);
+    const made = [e.owner, "made"];
+    const found = [began === "before" ? "" : "theo", "found in a run"];
+    expect(rowsOf(e, "instructions")).toEqual(
+      file === "the same file" ? [found, made] : [made, found],
+    );
+    expect(timesTold(e)).toBe(2);
+  },
+);
+
+it("#8819: a file one run made and another took away again doesn't hold up someone's save of it", async () => {
+  const e = await withInstructions();
+  mkdirSync(e.file("memory"), { recursive: true });
+  e.looks();
+  const run = e.runs(THEOS);
+  const name = "memory/house.md";
+  e.write(name, "Go.\n");
+  const other = e.runs(KITS);
+  unlinkSync(e.file(name));
+  await e.ask(e.me, "call", "bot.file.write", { name, text: "By the owner.\n", hash: null });
+  other.ends([run.turnId]);
+  run.ends([other.turnId]);
+  expect(rowsOf(e, "memory")).toEqual([
+    ["kit", "found in a run"],
+    [e.owner, "made"],
+  ]);
+});
+
+it("#8819: a skill someone removes during a run is shown as removed by them, also when the run took a file of it away", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  e.write("skills/invoices/more.md", "More.\n");
+  e.looks();
+  const run = e.runs(THEOS);
+  unlinkSync(e.file("skills/invoices/more.md"));
+  await e.ask(e.kit, "call", "bot.skill.remove", { name: "invoices" });
+  run.ends();
+  expect((await e.changes(e.me))[0]).toMatchObject({ removed: true, by: { name: "kit" } });
+});

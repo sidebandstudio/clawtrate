@@ -196,9 +196,11 @@ export function keepCutOff(record: EngineRecord, root: string): void {
   for (const botId of new Set(looks().map(({ before }) => before.botId)))
     finishLate(record, root, botId);
   const cut = looks();
-  for (const { turnId, before } of cut) {
+  for (const { turnId, before: first } of cut) {
+    // As kept now, since what was told of another is left out of it (`notInRuns`).
+    const before = lookRead(record.lookOf(turnId)!);
     const beside = cut.flatMap((other) =>
-      other.turnId !== turnId && other.before.botId === before.botId ? [other.turnId] : [],
+      other.turnId !== turnId && other.before.botId === first.botId ? [other.turnId] : [],
     );
     keepChanges(record, root, before, { turnId, beside, found: true });
     record.keepLook(turnId, null);
@@ -274,6 +276,13 @@ const looksOf = (record: EngineRecord, botId: string) =>
     .looksKept()
     .map(({ turnId, look }) => ({ turnId, before: lookRead(look) }))
     .filter(({ before }) => before.botId === botId);
+
+/**
+ * The bot's files with all that was told of them and nothing that waits to be: the look the first of
+ * the runs that go began with, as what is told since is in it (`notInRuns`). Undefined while none goes.
+ */
+const toldLook = (record: EngineRecord, botId: string): OwnFiles | undefined =>
+  looksOf(record, botId)[0]?.before.files;
 
 /** What is told of these paths isn't found in a run that goes on, or that is looked at again later. */
 function notInRuns(
@@ -371,21 +380,10 @@ export function finishLate(
       const paths = pathsChanged(before, now).filter((path) => isIn(path, places));
       // The state with only this change in it: a run that goes may have changed more of the part, and
       // its state is told as that run's later. One state told twice is one change.
-      const alone = (look: OwnFiles) =>
-        partsChanged(paths, before, withPaths(look, paths, now.files));
-      const known = lastRead(record, botId) ?? now;
-      // A run that began since puts what another changed until then in the last look, told or not.
-      // Where it wasn't, the look the first run began with is without it.
-      const first = alone(looksOf(record, botId)[0]?.before.files ?? known);
-      const states = record.view(
-        (state) => new Map(lastChanges(state, botId).map((each) => [keyOf(each), each.state])),
+      const told = toldLook(record, botId) ?? lastRead(record, botId) ?? now;
+      const changes = partsChanged(paths, before, withPaths(told, paths, now.files)).filter(
+        ({ what, name }) => what !== "skill" || name !== late.told,
       );
-      const changes = alone(known)
-        .map((each, index) => {
-          const part = keyOf(each);
-          return states.get(part) === stateIn(known.files, part) ? each : first[index]!;
-        })
-        .filter(({ what, name }) => what !== "skill" || name !== late.told);
       let still = late.places.flatMap((place) => [
         ...hidden.filter((each) => isIn(each, new Set([place]))),
         ...(hidden.some((each) => each !== place && isIn(place, new Set([each]))) ? [place] : []),
@@ -579,7 +577,14 @@ export function keepChanges(
     ...(now === undefined ? [] : pathsChanged(before.files, now)),
     ...opened.filter((path) => isRuns(by) || isIn(path, theirs)),
   ];
-  const changes = now === undefined ? [] : changedIn(before.files, now, paths);
+  if (now !== undefined && !isRuns(by)) keepOverwritten(record, before, paths, by, at);
+  // Each with only these changes in its state, as in `finishLate`.
+  const alone = now && withPaths(toldLook(record, botId) ?? now, paths, now.files);
+  const changes = (now === undefined ? [] : changedIn(before.files, now, paths)).map((each) =>
+    each.state === null || each.state === "cut"
+      ? each
+      : { ...each, state: stateIn(alone!.files, keyOf(each)) },
+  );
   const unseen =
     sure !== undefined && !changes.some(({ what, name }) => what === "skill" && name === sure.name);
   if (unseen) {
@@ -589,8 +594,39 @@ export function keepChanges(
   const told = unseen ? sure.name : undefined;
   keepFound(record, botId, changes, by, at, told);
   if (now === undefined) return;
-  if (!isRuns(by)) notInRuns(record, botId, paths, now);
+  notInRuns(record, botId, paths, now);
   keepForLater(record, before, now, by, at, { wrote, told });
+}
+
+/**
+ * Keeps what a run that goes had changed of the files at `paths` before someone wrote over it: the
+ * run's end can't find it any more. `before` is the look right before that write. Any run whose own
+ * look has them otherwise may have made it; one that began since has not.
+ */
+function keepOverwritten(
+  record: EngineRecord,
+  { botId, files }: NonNullable<ReturnType<typeof lookAt>>,
+  paths: readonly string[],
+  by: By,
+  at: number,
+): void {
+  const written = new Set(paths);
+  const runs = looksOf(record, botId).flatMap(({ turnId, before }) => {
+    const changed = pathsChanged(before.files, files).filter((path) => written.has(path));
+    return changed.length === 0 ? [] : [{ turnId, changed, was: before.files }];
+  });
+  const [first, ...others] = runs;
+  // What the run itself writes over with a tool of the bot's own is one change of its person's.
+  if (first === undefined || runs.every(({ turnId }) => "turnId" in by && turnId === by.turnId))
+    return;
+  const changed = [...new Set(runs.flatMap((each) => each.changed))];
+  const alone = withPaths(toldLook(record, botId)!, changed, files.files);
+  const beside = others.map(({ turnId }) => turnId);
+  // One may be gone now, and only a later run's look knew it.
+  const was = { files: new Map(runs.flatMap((each) => [...each.was.files])), unseen: [] };
+  const changes = partsChanged(changed, was, alone);
+  keepFound(record, botId, changes, { turnId: first.turnId, beside, found: true }, at);
+  notInRuns(record, botId, changed, files);
 }
 
 /** Keeps what changed in the bot's files during a run that has ended, and lets its look go. */
