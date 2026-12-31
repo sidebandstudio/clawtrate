@@ -4,6 +4,7 @@ import { olderMessages, replyGone } from "../../../../packages/ui/src/cards/exch
 import { stampTime } from "../../../../packages/ui/src/format.ts";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import { Avatar } from "../components/Avatar.tsx";
+import { useEngineUpdate } from "../components/EngineUpdateSheet.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { MessageFiles, type FileOpening } from "../components/MessageFiles.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
@@ -42,6 +43,7 @@ export function Exchange({
 }) {
   const { redact, redactExcerpt } = useRuntime();
   const machine = useMachine();
+  const update = useEngineUpdate(state.connection);
   const { held, online, failed, busy, earlier, retry } = useExchange(
     taskKey,
     other.id,
@@ -104,24 +106,28 @@ export function Exchange({
                 </Txt>
               )}
               {online &&
-                (failed
-                  ? failed !== "unsupported" && (
-                      <Button
-                        testID="exchange-retry"
-                        label="Try again"
-                        onPress={retry}
-                        style={{ alignSelf: "center" }}
-                      />
-                    )
-                  : held?.earlier && (
-                      <Button
-                        testID="exchange-earlier"
-                        label={busy ? "Loading messages…" : "Show earlier messages"}
-                        disabled={busy}
-                        onPress={earlier}
-                        style={{ alignSelf: "center" }}
-                      />
-                    ))}
+                (failed ? (
+                  failed === "unsupported" ? (
+                    <View style={{ alignSelf: "center" }}>{update.button}</View>
+                  ) : (
+                    <Button
+                      testID="exchange-retry"
+                      label="Try again"
+                      onPress={retry}
+                      style={{ alignSelf: "center" }}
+                    />
+                  )
+                ) : (
+                  held?.earlier && (
+                    <Button
+                      testID="exchange-earlier"
+                      label={busy ? "Loading messages…" : "Show earlier messages"}
+                      disabled={busy}
+                      onPress={earlier}
+                      style={{ alignSelf: "center" }}
+                    />
+                  )
+                ))}
             </View>
             {held?.messages.map((message) => {
               const writer = message.botId === me.id ? me : other;
@@ -174,6 +180,7 @@ export function Exchange({
           </ScrollView>
         </ScreenFrame>
       </SwipeBack>
+      {update.sheet}
     </View>
   );
 }

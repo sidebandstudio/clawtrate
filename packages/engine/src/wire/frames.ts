@@ -3780,6 +3780,8 @@ export interface ShellModel {
   note?: string;
   /** The same beside the agent's own pick while that is this model: which one it picks can change. */
   pickNote?: string;
+  /** OpenCode's reported price on this list. An older engine leaves it out. */
+  price?: "free" | "paid" | "unknown";
   /** A bot on it can't use a Google account (`ShellBot.google`). */
   noGoogle?: true;
 }
@@ -3842,7 +3844,7 @@ export interface ShellAgent {
    */
   signedOutBecause?: "unreachable";
   /**
-   * With `unknown` only: the program isn't signed in, and all it can run are its own free models.
+   * With `unknown` only: the program isn't signed in, and all it can run are its own models.
    * `chosen` once the person said to use them (`settings.freeModels`); until then `offered`.
    */
   freeModels?: "offered" | "chosen";
@@ -3991,7 +3993,7 @@ export interface EngineSettings {
    */
   t3Code?: true;
   /**
-   * The person said to use OpenCode's free models on this computer, once told what may happen to
+   * The person agreed to use OpenCode's own models on this computer, once told what may happen to
    * their chats there. Absent until then.
    */
   freeModels?: true;
@@ -4090,6 +4092,12 @@ export interface ShellTask extends Task {
    * only to who may write in the task. Absent while one can join, and from an engine before it.
    */
   sendsApart?: true;
+  /**
+   * While a run of it is in progress, one a request holds included: the machine bots work on it runs
+   * on, by its session's id, whatever its bot moved to since; null for this engine's own computer.
+   * To a connection with `manage` alone, as `waitsFor` is. An app from before it ignores it.
+   */
+  runningOn?: string | null;
   /**
    * While it waits, runs or is queued: every request of it still open, oldest first, empty when
    * none is. Absent at any other time, from an engine before it, and when it has more open than
@@ -4784,6 +4792,8 @@ export interface Shell {
   widgetVersion?: { startedAt: number; revision: number };
   /** The running import's counts, while one runs. */
   import?: ShellImport;
+  /** Wakes a window that missed progress. Only import.result says what arrived. */
+  lastEndedImportId?: string;
   /** Every subscription, the defaults first, with the limits each last reported. */
   subscriptions: ShellSubscription[];
   /** Account metadata and bot grants, for the owner alone. */
@@ -5289,7 +5299,12 @@ export type ClientFrame =
   | ({ t: "hello"; protocol: number; pair: { code: string; name: string } } & PairSays)
   /** A work code, exchanged for a session with `work` alone; `name` is the machine's own. */
   | { t: "hello"; protocol: number; join: { code: string; name: string } }
-  | { t: "command"; id: string; kind: string; payload: Payload }
+  /**
+   * `since`, after a welcome that has `repeatsSince`, on a command sent again after its connection
+   * ended: the last sequence the app's shell had as the person pressed. One the engine never had is
+   * refused once what it sets was changed after that.
+   */
+  | { t: "command"; id: string; kind: string; payload: Payload; since?: number }
   /** Answered by `answer`; it never changes anything. */
   | { t: "read"; id: string; kind: string; payload: Payload }
   /** Answered by `answer`, at once; it changes something outside the record. */
@@ -5418,6 +5433,8 @@ export type ServerFrame =
       /** A person can schedule a message in a bot team's own chat (`checkin.team.create`). */
       teamRoutines?: true;
       routineSkip?: true;
+      /** A `command` sent again takes `since`. An engine without it refuses the whole frame. */
+      repeatsSince?: true;
       /** A bot here has `check_bot`, so one can be asked to fix what Get help found. */
       checksBots?: true;
       /**
@@ -5761,10 +5778,15 @@ export function decodeClientFrame(text: string): ClientFrame {
     }
     case "command":
     case "read":
-    case "call":
-      exactKeys(frame, ["t", "id", "kind", "payload"]);
+    case "call": {
+      const again = frame.t === "command" && "since" in frame;
+      exactKeys(frame, ["t", "id", "kind", "payload", ...(again ? ["since"] : [])]);
       if (!isObject(frame.payload)) return bad("A payload is an object.");
-      return { t: frame.t, id: name(frame.id), kind: name(frame.kind), payload: frame.payload };
+      return {
+        ...{ t: frame.t, id: name(frame.id), kind: name(frame.kind), payload: frame.payload },
+        ...(again && { since: count(frame.since, 0, "Bad since.") }),
+      };
+    }
     case "follow": {
       if (frame.stream === "shell") {
         const asks = {
@@ -5854,3 +5876,10 @@ function name(value: unknown): string {
 function bad(message: string): never {
   throw new MalformedFrameError(message);
 }
+
+export {
+  parseSettingAddress,
+  settingAddress,
+  SETTING_LABELS,
+  type SettingLink,
+} from "./setting-link.ts";

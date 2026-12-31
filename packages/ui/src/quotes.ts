@@ -24,6 +24,7 @@ import {
   readDraft,
   removeStoredDraft,
   storage,
+  storedNames,
 } from "./kept-drafts.ts";
 
 /**
@@ -283,6 +284,15 @@ export const quotePlaces = (): { gatewayId: string; taskKey: string }[] =>
     const at = key.indexOf("\n");
     return { gatewayId: key.slice(0, at), taskKey: key.slice(at + 1) };
   });
+
+/** The tasks of `gatewayId` that passages wait in, another window's too. */
+export const tasksWithQuotes = (gatewayId: string): string[] => {
+  const start = `${gatewayId}\n`;
+  const stored = storedNames(keptAt(start)).map((name) => start + name.slice(keptAt(start).length));
+  return [...unkept, ...stored]
+    .filter((key) => key.startsWith(start) && (unkept.has(key) || storedAt(key).quotes.length > 0))
+    .map((key) => key.slice(start.length));
+};
 
 /** Whether passages wait under `taskKey`, for whichever session: a draft holds them there. */
 export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean => {

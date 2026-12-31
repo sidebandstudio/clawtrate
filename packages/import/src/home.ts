@@ -187,6 +187,7 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
     const owns = (agent: string | undefined) => ownerOf(agent) === bot.id;
     const left: Record<LeftReason, number> = {
       archivedMessages: 0,
+      unreadableEvents: 0,
       unreadableChats: 0,
       unreadableStores: 0,
       storesFromNewer: 0,

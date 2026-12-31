@@ -1,3 +1,4 @@
+import { SignInButton } from "../setup/SignInButton.tsx";
 import {
   ASK_AGENT_PROMPT_MAX_CHARS,
   DEFAULT_MODEL,
@@ -132,7 +133,9 @@ function SampleForm({
   const bridge = useBridge();
   const hint = useId();
   const [trying, setTrying] = useState(false);
-  const [result, setResult] = useState<{ answer: string } | { error: string } | null>(null);
+  const [result, setResult] = useState<
+    { answer: string } | { error: string; signedOut?: boolean } | null
+  >(null);
   const pending = useRef<{ stop?: () => void } | null>(null);
 
   // Navigating away ends the question. Minimizing this window leaves the page open.
@@ -198,7 +201,7 @@ function SampleForm({
       };
       const end = await bridge.invoke({ type: "askAgent", ...to.choice, prompt, sampleId });
       if (!current()) return;
-      if ("refused" in end) setResult({ error: end.refused });
+      if ("refused" in end) setResult({ error: end.refused, signedOut: end.kind === "signed-out" });
       else if (typeof end.answer === "string" && end.answer.trim())
         setResult({ answer: end.answer });
       else setResult({ error: "No answer came back. Try again." });
@@ -254,6 +257,7 @@ function SampleForm({
         ("error" in result ? (
           <p className="b-field-error" role="alert">
             {result.error}
+            {result.signedOut && <SignInButton subscription={to.choice.subscription} />}
           </p>
         ) : (
           <p className="b-sample-answer">{result.answer}</p>

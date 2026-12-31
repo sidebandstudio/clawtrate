@@ -30,6 +30,8 @@ import type {
   ServerNotification,
   ServerRequest,
 } from "@modelcontextprotocol/sdk/types.js";
+import { settingIn } from "../setting-refusal.ts";
+import { settingLink } from "./setting-link.ts";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
 import {
@@ -751,13 +753,18 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     sweepFiles,
     signal,
     commit,
-    refusal: (kind, payload) =>
-      record.refusal({
+    refusal: (kind, payload) => {
+      const why = record.refusalOf({
         id: `${REPORT_ID_PREFIX}tool:${randomUUID()}`,
         kind,
         payload,
         at: clock.now(),
-      }),
+      });
+      if (!why) return undefined;
+      const setting = settingIn(why.refusedDetail);
+      if (setting) throw new ToolRefusal(why.refused, { setting });
+      return why.refused;
+    },
     waitsFor: (work) => waiting(call, work),
     nextEvent: (match) =>
       waiting(
@@ -998,6 +1005,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let refused: true | undefined;
         let refusedFiles: FilesRefused | undefined;
         let forPerson: string | undefined;
+        let advice: string | undefined;
         let isError = false;
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         const notHandedOff = () => {
@@ -1138,6 +1146,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             title = error.title;
             placed = error.placed;
             forPerson = error.forPerson;
+            advice = error.setting
+              ? settingLink(record.engineId, context.botId, error.setting)
+              : error.advice;
+            if (advice) forPerson ??= text;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
@@ -1197,6 +1209,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         return {
           content: [
             { type: "text" as const, text },
+            ...(advice ? [{ type: "text" as const, text: advice }] : []),
             ...started,
             ...(png ? [{ type: "image" as const, mimeType: "image/png", data: png }] : []),
           ],

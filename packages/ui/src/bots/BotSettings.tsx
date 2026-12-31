@@ -423,19 +423,32 @@ export function BotSettings({
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
     setView(
-      ["model", "job", "runs-on", "run-limit", "skills", "ask-first", "settings"].includes(
-        request.part,
-      )
+      [
+        "model",
+        "job",
+        "runs-on",
+        "run-limit",
+        "skills",
+        "ask-first",
+        "settings",
+        "mac-level",
+        "fast-mode",
+        "messages",
+        "delete",
+      ].includes(request.part)
         ? "main"
-        : request.part === "instructions"
-          ? "AGENTS.md"
-          : request.part === "rules" ||
-              request.part === "knowledge" ||
-              request.part === "memory" ||
-              request.part === "skill"
-            ? request.part
-            : "account",
+        : request.part === "personality"
+          ? "SOUL.md"
+          : request.part === "instructions"
+            ? "AGENTS.md"
+            : request.part === "rules" ||
+                request.part === "knowledge" ||
+                request.part === "memory" ||
+                request.part === "skill"
+              ? request.part
+              : "account",
     );
+    if (request.part === "personality") setPreviewAsked(false);
     const file = request.file ?? null;
     if (request.part === "skill") setSkill(file);
     if (request.part === "memory") setMemoryAsked(request.seq);
@@ -1033,6 +1046,7 @@ export function BotSettings({
           {bot.runsADay !== undefined && (
             <RunLimit
               key={`run-limit-${bot.id}`}
+              botId={bot.id}
               name={name}
               runsADay={bot.runsADay}
               admin={admin}

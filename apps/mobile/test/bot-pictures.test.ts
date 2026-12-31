@@ -15,6 +15,7 @@ import { said, task, transcript } from "./fixtures/run-model.ts";
 
 const { runtime } = vi.hoisted(() => ({ runtime: vi.fn() }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime: runtime }));
+const openURL = vi.hoisted(() => vi.fn(async (_url: string) => {}));
 const screen = vi.hoisted(() => ({ fontScale: 1 }));
 vi.mock("react-native", () => ({
   AccessibilityInfo: {
@@ -22,6 +23,7 @@ vi.mock("react-native", () => ({
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => false,
   },
+  Linking: { openURL },
   Image: "Image",
   Text: "Text",
   View: "View",
@@ -181,6 +183,29 @@ it("#1936: Share in the picture viewer hands the share sheet the bytes drawn, na
   app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.noSheet));
   await act(async () => share().props.onPress({ nativeEvent: {} }));
   expect(host("picture-viewer-share-error").props.children).toBe(SHARE_WORDS.noSheet);
+});
+
+it("#8489: with Photos refused, the picture viewer and a file's row open iPhone Settings", async () => {
+  const app = phone(vi.fn().mockResolvedValue(content));
+  await app.show(true);
+  await act(async () =>
+    images()[0]!.props.onLoad({ nativeEvent: { source: { width: 800, height: 400 } } }),
+  );
+  await act(async () => host("bot-picture").props.onPress({ nativeEvent: {} }));
+  app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.notSavedToPhotos));
+  await act(async () => host("picture-viewer-share").props.onPress({ nativeEvent: {} }));
+  expect(() => host("open-iphone-settings")).toThrow();
+  app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.photosOff));
+  await act(async () => host("picture-viewer-share").props.onPress({ nativeEvent: {} }));
+  await act(async () => host("open-iphone-settings").props.onPress({ nativeEvent: {} }));
+  await act(async () => host("picture-viewer-close").props.onPress({ nativeEvent: {} }));
+  await app.show(true, true, true, [
+    { artifactId, name: "leaf.png", mimeType: "image/png", sizeBytes: 4 } as never,
+  ]);
+  app.shareFile.mockRejectedValueOnce(new Error(SHARE_WORDS.photosOff));
+  await act(async () => host("bot-file-save").props.onPress({ nativeEvent: {} }));
+  await act(async () => host("open-iphone-settings").props.onPress({ nativeEvent: {} }));
+  expect(openURL.mock.calls).toEqual([["app-settings:"], ["app-settings:"]]);
 });
 
 it("#5878: the picture viewer opens fitted in a view that zooms, under Share and Close; a double tap zooms in around the tap and back to fit, and it opens fitted again", async () => {

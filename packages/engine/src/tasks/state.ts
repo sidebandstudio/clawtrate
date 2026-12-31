@@ -661,6 +661,8 @@ export function shellTasks(db: DatabaseSync, computer = false, list?: ShellTaskL
            WHERE turns.task_id = tasks.id AND turns.status = 'running' LIMIT 1) AS running,
          (SELECT turns.id FROM turns WHERE turns.task_id = tasks.id
            AND turns.status = 'running' LIMIT 1) AS running_turn,
+         (SELECT COALESCE(turns.works_on, '') FROM turns WHERE turns.task_id = tasks.id
+           AND turns.status = 'running' ORDER BY turns.rowid DESC LIMIT 1) AS running_on,
          ${ACTIVITY_AT} AS activity_at,
          (tasks.can_use_mac > 0 AND EXISTS (SELECT 1 FROM bots
            WHERE bots.id = tasks.bot_id AND bots.works_on IS NULL)) AS may_use_mac
@@ -710,6 +712,7 @@ export function shellTasks(db: DatabaseSync, computer = false, list?: ShellTaskL
             sendsFor(db, String(row.id)),
             beganOn(db, String(row.running_turn)),
           ) && { sendsApart: true as const }),
+        ...(row.running_on != null && { runningOn: String(row.running_on) || null }),
         ...(computer && row.may_use_mac === 1 && { mayUseMac: true as const }),
         ...openRequestsOf(row, open.get(String(row.id)) ?? []),
         ...lastRunOf(db, String(row.id), open.get(String(row.id)) ?? []),

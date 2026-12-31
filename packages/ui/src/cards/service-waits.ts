@@ -5,6 +5,7 @@
 
 import {
   gatewayStamp,
+  MAX_SERVICE_LINKS,
   serviceWaitId,
   waitsForAnswer,
   type ClawtrateBridge,
@@ -115,8 +116,11 @@ export function useServiceWaits(
   const empty = (): Held => ({ chat, presses: 0, waits: NONE, answered: new Set() });
   const [held, setHeld] = useState<Held>(empty);
   if (held.chat !== chat) setHeld(empty());
-  // The engine tells only of the links it still has: without one of this bot's, nothing waits.
-  const linked = links?.links.some(({ botId }) => botId === task?.botId) === true;
+  // The task can name a wait beyond the links the app keeps. Read it through to its outcome.
+  const linked =
+    links?.links.some(({ botId }) => botId === task?.botId) === true ||
+    (links?.links.length === MAX_SERVICE_LINKS &&
+      ((task?.serviceWaits?.length ?? 0) > 0 || (held.chat === chat && held.waits.length > 0)));
   const told = JSON.stringify(task?.serviceWaits ?? []);
   const reading = useMemo(
     () => ({ connected, gatewayId, hello, linked, told, presses: held.presses }),

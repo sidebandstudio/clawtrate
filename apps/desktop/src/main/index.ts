@@ -60,20 +60,8 @@ import {
   openPermission,
 } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
-import { existsSync, lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import {
-  link,
-  lstat,
-  mkdir,
-  mkdtemp,
-  open,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { existsSync, writeFileSync } from "node:fs";
+import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -94,6 +82,7 @@ import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, enableWindowCommands, isMenuShortcut } from "./application-menu.ts";
+import { CHAT_UPDATES, observeUpdates } from "./chat-updates.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import {
   APPLICATIONS_PLACE,
@@ -150,6 +139,7 @@ import {
   startNotifications,
   systemNotifierFor,
 } from "./notifications.ts";
+import { openSystemNotifications } from "./open-system-notifications.ts";
 import { removeWindowsToasts } from "./windows-toast-history.ts";
 import { notificationSettings } from "./notification-settings.ts";
 import { OpenedPictures } from "./open-picture.ts";
@@ -168,6 +158,7 @@ import {
   menuBarOf,
   quitAsker,
   restartQuestion,
+  type PageEdits,
   type QuitDialog,
   stoppedBotIds,
   worksWithoutWindow,
@@ -433,6 +424,7 @@ let committedPage: {
   /** What a restart would lose of it: no update installs by itself (`IdleFacts.unsent`). */
   unsent: boolean | number;
   entries?: number;
+  edits?: PageEdits;
   /** The words of it that a quit loses, by the keys the page holds them under (`lostWords`). */
   lost: string[];
 } | null = null;
@@ -473,6 +465,7 @@ function trackPage(contents: WebContents): void {
     if (committedPage?.contents === contents) {
       committedPage.lost = [];
       committedPage.entries = 0;
+      delete committedPage.edits;
     }
     gone();
   });
@@ -1356,6 +1349,7 @@ const pageHere = () =>
     : null;
 /** What a restart would lose of the window, as its page last said (`IdleFacts.unsent`). */
 const unsentHere = () => pageHere()?.unsent ?? false;
+const pageEdits = () => pageHere()?.edits ?? { pages: 0, files: 0 };
 
 /** Quits with nothing more asked: what would end was asked about, or found free, before. */
 function quitNow(): void {
@@ -1655,8 +1649,9 @@ async function startInterface(): Promise<void> {
         seen,
         restartQuestion(
           () => thisMac?.state ?? null,
-          () => confirmQuit(true),
+          (edits) => confirmQuit(true, edits),
           askQuit.losses,
+          pageEdits,
         ),
       ),
     ),
@@ -1725,6 +1720,7 @@ async function startInterface(): Promise<void> {
     policy.attachments.keepIn(join(userDir, "waiting-files"));
   const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const misplaced = place === "finder" ? "mac-translocated-finder" : "mac-translocated";
+  let onFeedRead: (() => void) | undefined;
   const updates = await startDesktopUpdates({
     version: app.getVersion(),
     packaged: app.isPackaged,
@@ -1745,6 +1741,7 @@ async function startInterface(): Promise<void> {
     changed(snapshot) {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:update:changed", snapshot);
+      if (onFeedRead) queueMicrotask(onFeedRead);
     },
   });
   const { runningTrack } = updates.get();
@@ -1766,6 +1763,39 @@ async function startInterface(): Promise<void> {
   }
   // At launch and every hour, by itself: nothing downloads unless background downloads are on.
   updates.checkHourly();
+  // Keep the existing updater independent of the optional list, including module and disk failures.
+  void observeUpdates(CHAT_UPDATES, async () => {
+    const previous = updates.get().lastCheck?.readAt ?? null;
+    const { startUpdateList, computerListHandler } = await import("./update/computers.ts");
+    const changed = () => {
+      if (!window || window.isDestroyed()) return;
+      const sender = window.webContents;
+      if (fromAppPage({ sender, senderFrame: sender.mainFrame }))
+        sender.send("clawtrate:update:computers-changed");
+    };
+    const list = await startUpdateList({
+      changed,
+      previous,
+      store: client.store,
+      clients: engine!.homeClients,
+      desktop: () => updates.get(),
+      directory: userDir,
+      platform: process.platform,
+    });
+    if (quitting) {
+      await list.close();
+      return;
+    }
+    app.once("will-quit", () => {
+      onFeedRead = undefined;
+      void list.close();
+    });
+    ipcMain.handle("clawtrate:update:computers", computerListHandler(fromAppPage, list.read));
+    onFeedRead = () => {
+      void list.check().catch(() => {});
+    };
+    onFeedRead();
+  });
   let saver = false;
   if (process.platform === "darwin") {
     let locked = false;
@@ -2130,27 +2160,24 @@ async function startInterface(): Promise<void> {
       }
     },
   );
-  // A picture of the conversation, opened in the system's default app for its type (#1385):
-  // a PNG the page drew arrives, never a path; only a whole PNG is written, to a file of this
-  // process's making in a folder of the app's own data, and opened. Gone at start and quit;
-  // clearing never throws, so a file still held open elsewhere never stops the app.
+  // Only the host chooses a destination or knows a saved picture's path.
   const pictures = new OpenedPictures(
-    join(app.getPath("userData"), "opened-pictures"),
+    join(app.getPath("userData"), "picture-downloads"),
     {
-      lstat,
-      mkdir,
-      mkdtemp,
-      realpath,
-      writeFile,
-      rm,
-      lstatSync,
-      unlinkSync,
-      rmSync,
-      readdirSync: (path) => readdirSync(path),
+      downloads: () => app.getPath("downloads"),
+      choose: async () => {
+        const chosen = await dialog.showOpenDialog({
+          title: "Save and open…",
+          message: "Choose where to save the picture. Clawtrate couldn’t save it in Downloads.",
+          buttonLabel: "Save and open…",
+          properties: ["openDirectory", "createDirectory"],
+        });
+        return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
+      },
+      show: (path) => shell.showItemInFolder(path),
     },
     (path) => shell.openPath(path),
   );
-  app.on("will-quit", () => pictures.clear());
   // The line that marks this Mac as the person's own on another computer, opened in Terminal: a file
   // of this process's making, as above, and none in the setup sandbox.
   const terminal = terminalFiles({
@@ -2192,6 +2219,10 @@ async function startInterface(): Promise<void> {
   ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
     if (!fromAppPage(event)) throw new Error("not the app's page");
     return pictures.open(raw);
+  });
+  ipcMain.handle("clawtrate:showPicture", (event, id: unknown) => {
+    if (!fromAppPage(event)) throw new Error("not the app's page");
+    return pictures.show(id);
   });
   // Waiting or unread tasks on the dock (macOS, Linux) or the taskbar button (Windows).
   const dot = nativeImage.createFromBitmap(Buffer.from(dotBitmap(16, [10, 110, 92])), {
@@ -2279,13 +2310,26 @@ async function startInterface(): Promise<void> {
   ipcMain.on("clawtrate:app-setting:answer", (event, id: unknown, answer: unknown) => {
     if (fromAppPage(event)) pageSettingsHere.answered(id, answer);
   });
-  ipcMain.on("clawtrate:unsent", (event, unsent: unknown, lost: unknown, entries: unknown) => {
-    if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
-    committedPage.entries =
-      typeof entries === "number" && Number.isSafeInteger(entries) && entries > 0 ? entries : 0;
-    committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
-    committedPage.lost = Array.isArray(lost) ? lost.filter((key) => typeof key === "string") : [];
-  });
+  ipcMain.on(
+    "clawtrate:unsent",
+    (event, unsent: unknown, lost: unknown, entries: unknown, edits: unknown) => {
+      if (process.platform !== "darwin" || !fromAppPage(event) || !committedPage) return;
+      const count = (n: unknown) =>
+        typeof n === "number" && Number.isSafeInteger(n) && n > 0 ? n : 0;
+      committedPage.entries = count(entries);
+      const report = edits && typeof edits === "object" ? edits : {};
+      committedPage.edits = {
+        pages: "pages" in report ? count(report.pages) : 0,
+        files: "files" in report ? count(report.files) : 0,
+        marks:
+          "marks" in report && Array.isArray(report.marks)
+            ? report.marks.filter((mark) => typeof mark === "string" && mark.length === 36)
+            : [],
+      };
+      committedPage.unsent = typeof unsent === "number" ? unsent : unsent === true;
+      committedPage.lost = Array.isArray(lost) ? lost.filter((key) => typeof key === "string") : [];
+    },
+  );
   // This only leaves a real key with the focused page. It cannot send input by itself.
   ipcMain.on("clawtrate:computer-keys", (event, focused: unknown) => {
     if (process.platform !== "win32" || !fromAppPage(event) || !committedPage) return;
@@ -2404,10 +2448,15 @@ async function startInterface(): Promise<void> {
     const left = notifications.stop();
     if (!updates.handedOff) keepNotices?.(left);
   });
-  serveNotifications(notifications, fromAppPage, {
-    handle: (channel, answer) => ipcMain.handle(channel, answer),
-    on: (channel, listen) => void ipcMain.on(channel, listen),
-  });
+  serveNotifications(
+    notifications,
+    fromAppPage,
+    {
+      handle: (channel, answer) => ipcMain.handle(channel, answer),
+      on: (channel, listen) => void ipcMain.on(channel, listen),
+    },
+    () => openSystemNotifications(process.platform, (url) => shell.openExternal(url)),
+  );
   // The chat somebody is at here: its answers don't also go to their phones (#5276). Never from a
   // Mac build that isn't told when a bot has the Mac. No bot or paired device has a Windows PC.
   const windows = process.platform === "win32";
@@ -2525,8 +2574,6 @@ async function startInterface(): Promise<void> {
     batchSnapshots(thisMac.store.subscribe, atLoginKept);
     atLoginKept();
   }
-  // Pictures opened before go once the window is asked for, so their removal never holds it up.
-  pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT && window)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 
@@ -2654,6 +2701,7 @@ const askQuit = quitAsker({
     background: inBackground(),
     lost: lostWords(pageHere()?.lost ?? [], engine?.client.state ?? null),
     entries: pageHere()?.entries ?? 0,
+    edits: pageEdits(),
   }),
   show: showQuit,
   caughtUp: () => {
@@ -2672,9 +2720,9 @@ const askQuit = quitAsker({
 });
 
 /** `update`: Restart to Update asks, which comes back by itself. */
-function confirmQuit(update = false): "keep" | "stop" | "cancel" | undefined {
+function confirmQuit(update = false, edits?: PageEdits): "keep" | "stop" | "cancel" | undefined {
   if (process.platform !== "darwin" || endingSession) return;
-  const choice = askQuit(update);
+  const choice = askQuit(update, edits);
   if (choice === "keep") window?.close();
   return choice;
 }

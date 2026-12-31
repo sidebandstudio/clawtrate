@@ -93,25 +93,25 @@ function storeOf(id: string, pairing?: string) {
         return false;
       }
     },
-    read(): string | null {
-      seen = new Map();
+    entries(limit: number) {
+      const found = new Map<string, string>();
       for (const [key, entry] of extraEntries())
-        if (key.startsWith(prefix) && belongs(JSON.parse(entry.value))) seen.set(key, entry.value);
+        if (key.startsWith(prefix) && belongs(JSON.parse(entry.value))) found.set(key, entry.value);
       try {
-        for (const key of seen.keys()) {
+        for (const key of found.keys()) {
           const raw = stored(key);
-          if (raw && belongs(JSON.parse(raw))) seen.set(key, raw);
-          else seen.delete(key);
+          if (raw && belongs(JSON.parse(raw))) found.set(key, raw);
+          else found.delete(key);
         }
         const local = storage();
-        for (let i = 0; i < local.length && seen.size < MAX_APP_WRITES; i++) {
+        for (let i = 0; i < local.length && found.size < limit; i++) {
           const key = local.key(i);
-          if (!key?.startsWith(prefix) || seen.has(key)) continue;
+          if (!key?.startsWith(prefix) || found.has(key)) continue;
           const value = local.getItem(key);
           if (!value) continue;
           try {
             const entry = JSON.parse(value);
-            if (prefix + entry?.id === key && belongs(entry)) seen.set(key, value);
+            if (prefix + entry?.id === key && belongs(entry)) found.set(key, value);
           } catch {
             // One damaged entry leaves the others readable.
           }
@@ -119,6 +119,10 @@ function storeOf(id: string, pairing?: string) {
       } catch {
         // Storage may be unavailable.
       }
+      return found;
+    },
+    read(): string | null {
+      seen = this.entries(MAX_APP_WRITES);
       return seen.size ? `[${[...seen.values()].join(",")}]` : null;
     },
     write(kept: string | null) {
@@ -195,6 +199,28 @@ export function pendingAppWrites(gatewayId: string, appId: string): number {
   const session = open.get(id)?.session;
   if (session && session.state.status !== "closed") return session.state.pending;
   return countStoredAppWrites(storeOf(id).read());
+}
+
+// A session loads at most MAX_APP_WRITES. Several windows together can leave more.
+export function appWritesToDelete(gatewayId: string, appId: string) {
+  const entries = storeOf(nameOf(gatewayId, appId)).entries(Infinity);
+  for (const [key, value] of entries) if (!countStoredAppWrites(`[${value}]`)) entries.delete(key);
+  return entries;
+}
+
+export function forgetConfirmedWrites(entries: ReadonlyMap<string, string>) {
+  for (const [key, value] of entries) {
+    const local = extraEntry(key);
+    const confirmed = local?.value === value;
+    if (confirmed) dropEntry(key);
+    try {
+      const saved = storage().getItem(key);
+      if (saved !== null && (saved === value || (confirmed && saved === local.saved)))
+        storage().removeItem(key);
+    } catch {
+      // Storage may be unavailable.
+    }
+  }
 }
 
 /** The app as it is open already, with version `n` read; null when either has to be read. */

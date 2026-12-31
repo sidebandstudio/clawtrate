@@ -714,7 +714,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         };
   };
   const clientId = randomId();
-  const requests = createRequests(randomId(), () => store.get().connection);
+  const requests = createRequests(
+    randomId(),
+    () => store.get().connection,
+    () => shellSequence,
+  );
   const follows = new Map<string, number>();
   /** Of each followed task's openers, how many only hold it (`follow`'s `unseen`). */
   const unseenFollows = new Map<string, number>();

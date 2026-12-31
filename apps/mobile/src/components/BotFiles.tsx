@@ -15,7 +15,7 @@ import type { Attachment } from "../task-files.ts";
 import { readBotFile, saveBotFile } from "../bot-files.ts";
 import { FileLinksContext, fileReference } from "../file-links.ts";
 import { PREVIEW_WORDS } from "../host/preview.ts";
-import { createViewer } from "../host/share.ts";
+import { createViewer, SHARE_WORDS } from "../host/share.ts";
 import {
   BOT_FILE_WORDS as W,
   botFileView,
@@ -38,7 +38,7 @@ import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import type { BotAttachment } from "../transcript.ts";
 import { BotPicture } from "./BotPicture.tsx";
 import { FileIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, PhoneSettings, Txt } from "./ui.tsx";
 
 const InteractivePage = lazy(() => import("./InteractivePage.tsx"));
 
@@ -362,6 +362,7 @@ export function BotFile({
           />
         )}
       </View>
+      {phase.status === "failed" && phase.message === SHARE_WORDS.photosOff && <PhoneSettings />}
       {canRead && previewError?.retry && (
         <Button
           label={W.tryAgain}

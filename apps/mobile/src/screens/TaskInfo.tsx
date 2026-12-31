@@ -12,6 +12,7 @@ import {
   type TaskFileList,
   type Transcript,
   type WorkspacePage,
+  takesAnswer,
 } from "@clawtrate/core";
 import {
   useCallback,
@@ -54,9 +55,10 @@ import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { BackButton } from "../components/Top.tsx";
 import { VirtualScreen } from "../components/VirtualScreen.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, PhoneSettings, Txt } from "../components/ui.tsx";
 import { PREVIEW_WORDS } from "../host/preview.ts";
-import { createViewer } from "../host/share.ts";
+import { createViewer, SHARE_WORDS } from "../host/share.ts";
+import { sendableDecisions } from "../../../../packages/ui/src/cards/model.ts";
 import { canLoadHere } from "../presentation/bot-files.ts";
 import { isNotAvailable, NOT_YET } from "../not-available.ts";
 import { useRuntime, type Runtime } from "../runtime.ts";
@@ -276,6 +278,7 @@ function Trouble({
   return (
     <View testID="task-files-error" style={{ gap: S["space-2"], alignItems: "flex-start" }}>
       <Txt>{text}</Txt>
+      {text === SHARE_WORDS.photosOff && <PhoneSettings />}
       {retry && <Button label="Try again" onPress={retry} disabled={!online} style={target} />}
     </View>
   );
@@ -876,6 +879,15 @@ export function TaskInfo({
     : state.connection.macComputer && !state.connection.macAccessOnly && bot.canUseMac !== undefined
       ? "paired"
       : "unavailable";
+  const settingsCard =
+    task?.macNeeds && state.connection.canApprove
+      ? transcript?.approvals.find(
+          (card) =>
+            card.action?.computer === task.macNeeds &&
+            takesAnswer(card) &&
+            sendableDecisions(card, false, state.connection).has("allow-once"),
+        )?.id
+      : undefined;
   const version = transcript ? finishedChanges(transcript) : 0;
   const taskKey = task?.key ?? null;
   const load = useCallback(
@@ -1071,6 +1083,7 @@ export function TaskInfo({
                   taskKey={task.key}
                   mode={screen}
                   needs={task.macNeeds}
+                  settingsCard={settingsCard}
                   stamp={{ ...opened, hello: state.connection.hello }}
                 />
               )}

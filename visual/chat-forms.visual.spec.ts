@@ -387,6 +387,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440"))
       await expect(copy).toHaveCount(0);
     });
 
+    for (const [forgot, values] of [
+      ["a day", "{ exercise: draft.value, date: soon('2026-01-01') }"],
+      ["the note", "{ exercise: soon(draft.value) }"],
+    ])
+      test(`#8221: an app that forgets to wait for ${forgot} keeps the typed words to copy`, async ({
+        page,
+      }) => {
+        const { card, inside, draft } = await openApp(
+          page,
+          `<label>Draft<input id="draft"></label><button id="save">Save</button><p id="now">Ready</p>
+          <script>
+            const draft = document.getElementById("draft");
+            const soon = async (value) => value;
+            document.getElementById("save").addEventListener("click", () => {
+              app.records("sets").add(${values})
+                .catch((error) => document.getElementById("now").textContent = error.name);
+              draft.value = "";
+            });
+          </script>`,
+        );
+        await draft.fill("Sow beans");
+        await inside.getByText("Save").click();
+        await expect(inside.locator("#now")).toHaveText("TypeError");
+        await expect(draft).toHaveValue("");
+        const copy = card.getByRole("group", { name: /You had typed/ });
+        await expect(copy).toContainText("This app tried to save something it can't.");
+        await expect(copy).toContainText("Draft: Sow beans");
+        expect(await sent(page, "writeApp")).toEqual([]);
+      });
+
     test("#7993: a full queue keeps an untouched entry and says why it cannot wait", async ({
       page,
     }) => {

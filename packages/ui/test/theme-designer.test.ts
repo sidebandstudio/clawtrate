@@ -685,6 +685,22 @@ describe("F-775: the conversation", () => {
     });
   });
 
+  it("#8503: Studio keeps Sign in with the question's subscription until the next request", async () => {
+    const { bridge, answer } = heldBridge();
+    const { host } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const first = session.ask(host, CHOICE);
+    answer({ kind: "signed-out", refused: "Codex is signed out." });
+    await first;
+    expect(session.get().signIn).toBe(CHOICE.subscription);
+    const next = session.ask(host, CHOICE);
+    expect(session.get().signIn).toBeUndefined();
+    answer({ kind: "busy", refused: "Busy." });
+    await next;
+    expect(session.get().signIn).toBeUndefined();
+  });
+
   it("F-787: shows the engine's plain refusal, and one line for an answer refused or missing", async () => {
     const { bridge, answer } = heldBridge();
     const { host, did } = fakeHost();

@@ -10,6 +10,7 @@ import {
   type CatalogModel,
   type FastMode,
 } from "@clawtrate/core";
+import { Button } from "@expo/ui/swift-ui";
 import { useLayoutEffect, useRef, useState } from "react";
 import { AccessibilityInfo } from "react-native";
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
@@ -28,6 +29,7 @@ export function ProfileFastMode({
   model,
   refused,
   onRefused,
+  onModel,
 }: {
   botId: string;
   /** The model's name once its details give one; null until then, never its id (rule 18). */
@@ -38,6 +40,8 @@ export function ProfileFastMode({
   /** A press raced a change of model to one that can't run fast: one line in the switch's place. */
   refused: boolean;
   onRefused: () => void;
+  /** Opens the bot's model menu; undefined where this phone has none for it. */
+  onModel: (() => void) | undefined;
 }) {
   const { client, send, redactExcerpt } = useRuntime();
   const mounted = useRef(false);
@@ -84,16 +88,21 @@ export function ProfileFastMode({
     }
   };
 
-  // The phone has no model menu: a bot's model is chosen on the computer (#2264).
   const refusal = refused
-    ? noFastModeWords(modelName ?? "This model", "In Clawtrate on your computer")
+    ? noFastModeWords(
+        modelName ?? "This model",
+        onModel ? undefined : "In Clawtrate on your computer",
+      )
     : undefined;
   useFormAlert(refusal ?? failure);
   if (refusal)
     return (
-      <Words testID="bot-fast-mode-refused" color="text-muted">
-        {refusal}
-      </Words>
+      <>
+        <Words testID="bot-fast-mode-refused" color="text-muted">
+          {refusal}
+        </Words>
+        {onModel && <Button testID="bot-fast-mode-model" label="Change model" onPress={onModel} />}
+      </>
     );
   if (!offersFastMode(model)) return null;
   return (

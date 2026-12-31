@@ -1425,6 +1425,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       apps,
       removedAppsWithoutBot,
       widgets,
+      lastEndedImportId,
       ...shared
     } = shell;
     const managing = seesMachines(connection);
@@ -1490,8 +1491,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         t: "shell" as const,
         ...shared,
         ...(connection.widgets && { widgetVersion: nextWidgetVersion() }),
-        // Which machine a bot works on, was allowed something on, or a run waits for, goes with the
-        // machines alone.
+        // Which machine a bot works on, was allowed something on, or a run waits for or is on, goes
+        // with the machines alone.
         bots: managing
           ? bots.map((bot) => {
               // Read with no team too: a program that needs an update is then asked again.
@@ -1515,10 +1516,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             })),
         tasks: chatsFor(
           waitsFor(told, viewer).map(
-            ({ waitsFor: machine, teamChat, askedFromChat, teamPreviewBy, ...task }) => ({
+            ({
+              waitsFor: machine,
+              runningOn,
+              teamChat,
+              askedFromChat,
+              teamPreviewBy,
+              ...task
+            }) => ({
               ...task,
               ...(managing && machine !== undefined && { waitsFor: machine }),
               ...(apart.includes(task.id) && { sendsApart: true as const }),
+              ...(managing && runningOn !== undefined && { runningOn }),
               ...(connection.botTeams && askedFromChat && { askedFromChat }),
               ...(connection.botTeams && teamChat && { teamChat }),
               ...(connection.botTeams &&
@@ -1532,6 +1541,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ),
           viewer,
         ),
+        ...(managing && doesOwners(viewer.standing) && lastEndedImportId && { lastEndedImportId }),
         ...(seesAccounts(connection) && accounts && { connections: accounts }),
         ...(connection.apps &&
           apps && {
@@ -3164,6 +3174,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         id,
         kind,
         payload: given,
+        ...(frame.since !== undefined && { since: frame.since }),
         at: clock.now(),
         ...(deviceId && { deviceId, iPhone: devices.phone(deviceId) }),
         ...(from && { from }),
@@ -4697,6 +4708,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       routineFiles: true,
       teamRoutines: true,
       routineSkip: true,
+      repeatsSince: true,
       checksBots: true,
       proposalReceipts: true,
       pageRevisions: true,
@@ -5441,9 +5453,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { taskId } = event;
     const arrived =
       (event.kind === "bot.message" && event.payload.status === "whole") ||
+      // The files a branch starts with come along without anyone sending them.
+      (event.kind === "file.sent" &&
+        (event.payload.copiedFromTask === undefined || event.payload.fromTask !== undefined)) ||
       (typeof event.payload.fromTask === "string" &&
-        (event.kind === "file.sent" ||
-          (event.kind === "message.sent" && event.payload.role === "bot"))) ||
+        event.kind === "message.sent" &&
+        event.payload.role === "bot") ||
       (event.kind === "request.changed" && event.payload.status === "open") ||
       (event.kind === "turn.ended" && event.payload.stopReason === "limit") ||
       (event.kind === "turn.retry.cancelled" && NOT_TRIED.has(String(event.payload.why)));

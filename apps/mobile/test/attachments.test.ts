@@ -80,6 +80,7 @@ vi.mock("react-native", async () => {
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
+    Linking: { openURL: async (url: string) => void native.asked.push(["openURL", url]) },
     Image: "Image",
     TextInput: forwardRef<unknown, object>((props, ref) =>
       createElement("TextInput", { ...props, ref }),
@@ -1396,6 +1397,18 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     await choose(drawn, "files", files(chosen(drawn.pickers, "a.txt", "text/plain", 5)));
     expect(all(drawn, "attach-line")).toHaveLength(0);
     expect(chips(drawn)).toEqual(["file: a.txt, 5 B"]);
+  });
+
+  it("#8489: a refused camera opens Clawtrate's page of iPhone Settings, and what was typed stays", async () => {
+    const { drawn } = await onEngine();
+    await choose(drawn, "camera", { status: "no-camera" });
+    expect(all(drawn, "open-iphone-settings")).toHaveLength(0);
+    await choose(drawn, "camera", { status: "camera-off" });
+    native.asked.length = 0;
+    await act(async () => one(drawn, "composer-field").props.onChangeText("Is this mould?"));
+    await press(one(drawn, "open-iphone-settings"));
+    expect(native.asked).toEqual([["openURL", "app-settings:"]]);
+    expect(one(drawn, "composer-field").props.value).toBe("Is this mould?");
   });
 
   it('F-708 F-284: a new task\'s composer has "+", and Send makes the task and sends the files into it', async () => {

@@ -374,17 +374,18 @@ describe("a routine's sheet", () => {
   });
 
   const PLAN = { id: "f1", name: "Beds.txt", type: "text/plain", size: 4 };
-  /** The sheet on an engine that keeps a routine's files; `give` lets the one on its way arrive. */
-  const withFiles = async (key = "main") => {
+  /** The sheet on an engine that keeps a routine's files. The upload waits for the check. */
+  const withFiles = async (target: EditorTarget = EDIT, key = "main") => {
     const main = { botId: "pip", key, title: "Pip", isMain: true } as Task;
-    let give: (file: object) => void = () => {};
+    const upload = Promise.withResolvers<object>();
     const page = await editor(
-      EDIT,
+      target,
       stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] } }),
-      ({ type }) =>
-        type === "addRoutineFile"
-          ? new Promise((resolve) => (give = resolve))
-          : new Promise(() => {}),
+      ({ type }) => {
+        if (type === "addRoutineFile") return upload.promise;
+        if (type === "readRoutineFiles") return Promise.resolve({ uses: [], choose: [] });
+        return new Promise(() => {});
+      },
     );
     const choose = () =>
       act(async () => {
@@ -395,9 +396,50 @@ describe("a routine's sheet", () => {
         });
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
-    const arrive = () => act(async () => give(PLAN));
-    return { ...page, choose, arrive };
+    const arrive = () => act(async () => upload.resolve(PLAN));
+    const refuse = () => act(async () => upload.reject(new Error("Couldn't add Beds.txt.")));
+    return { ...page, choose, arrive, refuse };
   };
+
+  it("#7344: Keep editing waits for the file before another can be added or the routine created", async () => {
+    const page = await withFiles(NEW);
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water them.");
+    await page.choose();
+    await page.escape();
+    await page.press("Keep editing");
+    expect(page.text()).toContain("Adding Beds.txt…");
+    expect(page.button("Add a file")!.props.disabled).toBe(true);
+    expect(page.button("Create routine")!.props.disabled).toBe(true);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await page.arrive();
+      await act(async () => void vi.advanceTimersByTime(400));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(page.button("Add a file")!.props.disabled).toBe(false);
+    expect(page.button("Create routine")!.props.disabled).toBe(false);
+    await page.press("Create routine");
+    expect(page.sent.filter(({ type }) => type === "createRoutine")).toMatchObject([
+      { input: { files: [PLAN] } },
+    ]);
+  });
+
+  it.each(["before", "after"])(
+    "#7344: an upload refused %s Keep editing says why and allows another try",
+    async (when) => {
+      const page = await withFiles();
+      await page.choose();
+      await page.escape();
+      if (when === "before") await page.refuse();
+      await page.press("Keep editing");
+      if (when === "after") await page.refuse();
+      expect(page.text()).toContain("Couldn't add Beds.txt.");
+      expect(page.button("Add a file")!.props.disabled).toBe(false);
+      expect(page.sent.some(({ type }) => type === "updateRoutine")).toBe(false);
+    },
+  );
 
   // Only what was already written survives a forced end. An orderly quit unmounts first.
   const restart = async (forced = true) => {
@@ -576,6 +618,34 @@ describe("a routine's sheet", () => {
     await back.press("Discard");
     await restart();
     expect((await schedule()).value("e-text")).toBe("");
+  });
+
+  it("#7562: after a restart a draft stays reachable only in its own chat when its team changes", async () => {
+    await (await schedule()).type("e-text", WORDS);
+    await restart();
+    const changed = inTeam({ leadBotId: "june", revision: 2 });
+    const at = { key: "newest" };
+    const page = await show(
+      () =>
+        createElement(TeamSchedule, {
+          key: at.key,
+          botId: "pip",
+          taskId: at.key,
+          onSaved: () => {},
+        }),
+      changed,
+    );
+    const open = "Schedule a message…";
+    expect(page.button(open)).toBeUndefined();
+    at.key = "here";
+    await page.now(changed);
+    await page.press(open);
+    expect(page.value("e-text")).toBe(WORDS);
+    expect(page.button(CREATE)!.props.disabled).toBe(true);
+    expect(madeBy(page)).toEqual([]);
+    await page.escape();
+    await page.press("Discard");
+    expect(page.button(open)).toBeUndefined();
   });
 
   it("#6499 #7036: a create for a team's chat still out as the app closes is never sent again after the restart", async () => {
@@ -838,7 +908,7 @@ describe("a routine's sheet", () => {
     await page.arrive();
     await restart();
     vi.useFakeTimers();
-    const back = await withFiles("other");
+    const back = await withFiles(EDIT, "other");
     try {
       await vi.runOnlyPendingTimersAsync();
       expect(back.sent).toEqual([]);

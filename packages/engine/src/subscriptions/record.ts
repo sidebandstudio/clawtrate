@@ -400,7 +400,12 @@ export function shellSubscriptions(db: DatabaseSync, at: number): ShellSubscript
       out,
       ...(isDefault
         ? shownList(null, null)
-        : shownList(state?.models_json as string | null, state?.models_at as number | null, agent)),
+        : shownList(
+            state?.models_json as string | null,
+            state?.models_at as number | null,
+            agent,
+            state?.models_seen_json as string | null,
+          )),
       ...(noModelMayUseGoogle(agent, runsBy(id, agent)) && { noGoogle: true as const }),
     };
   });

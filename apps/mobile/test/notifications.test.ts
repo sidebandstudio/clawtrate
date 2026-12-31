@@ -1219,7 +1219,8 @@ it("#8187: a native alert or action sheet delays the file and a cancelled wait s
     await Promise.resolve();
     expect(open).not.toHaveBeenCalled();
     stop();
-    await vi.runAllTimersAsync();
+    // Only as far as the next look: the engine's own timers here start themselves again.
+    await vi.advanceTimersByTimeAsync(200);
     expect(old).not.toHaveBeenCalled();
     expect(open).toHaveBeenCalledTimes(1);
   } finally {

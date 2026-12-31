@@ -16,7 +16,7 @@ import type { NativeStackNavigationOptions } from "@react-navigation/native-stac
 import { createElement, type ComponentType, type ReactElement } from "react";
 import { Alert } from "react-native";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   bot as makeBot,
   engine,
@@ -43,6 +43,10 @@ import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
 const text = vi.hoisted(() => ({ scale: 1 }));
+// Making an app looks at its page in this machine's browser, which a busy machine starts slowly.
+vi.mock("../../../packages/engine/src/tools/app-check.ts", () => ({
+  checkApp: async () => ({ problems: [] }),
+}));
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   Platform: { OS: "ios" },
@@ -83,6 +87,9 @@ vi.mock("../src/runtime.ts", () => {
     send: (command: BridgeCommand) => send(command),
     client: { store: { get: () => latest } },
     redact: (text: string) => text,
+    get openApps() {
+      return openApps;
+    },
     engine: true,
   };
   return { useRuntime: () => runtime, useClawtrateState: () => latest };
@@ -132,6 +139,7 @@ const withApps = (
 let latest: ClawtrateState;
 let view: ReactTestRenderer;
 const send = vi.fn<(command: BridgeCommand) => Promise<unknown>>(async () => undefined);
+let openApps: Runtime["openApps"];
 const actions = {
   pin: vi.fn(),
   rename: vi.fn(),
@@ -453,6 +461,13 @@ describe("app history", () => {
   const removed = { ...sets, removedAt: NOW, purgedAt: NOW + 86_400_000, recordCount: 1 };
   const reader = withApps([sets], { onlyReads: true, canOperate: true });
   const onClose = vi.fn();
+  beforeEach(() => {
+    openApps = createOpenApps(
+      memoryStorage(),
+      { store: createStore(withApps([])) },
+      send as Runtime["send"],
+    );
+  });
   const history = async (
     page: "What changed" | "Designs" | "Recently deleted",
     state = withApps([sets]),
@@ -473,6 +488,143 @@ describe("app history", () => {
       .findAll(ofType("Text"))
       .map((node) => node.children.join(""))
       .join(" ");
+
+  it("#8450: Delete for good counts changes waiting for this page and checks again on press", async () => {
+    send.mockResolvedValueOnce([{ ...removed, page: true, recordCount: 0 }]);
+    const waiting = vi.spyOn(openApps, "waitingEntries");
+    waiting.mockResolvedValueOnce(1).mockResolvedValueOnce(2);
+    await history("Recently deleted");
+    await press("app-purge-Sets");
+    expect(waiting).toHaveBeenCalledWith(sets.id);
+    const [, body, buttons] = vi.mocked(Alert.alert).mock.lastCall!;
+    expect(body).toContain("everything saved on it");
+    expect(body).not.toContain("0 entries");
+    expect(body).toContain("1 unsaved change on this device");
+    await act(async () => buttons!.find((b) => b.style === "destructive")!.onPress!());
+    expect(vi.mocked(Alert.alert).mock.lastCall![1]).toContain("2 unsaved changes on this device");
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it("#8450: the phone forgets only the purged app’s writes after the engine agrees", async () => {
+    const key = "engine.apps.";
+    const keychain = memoryStorage({
+      [key]: JSON.stringify({ Sets: { writes: waitingPage }, Books: { writes: waitingPage } }),
+    });
+    const state = withApps([]);
+    openApps = createOpenApps(keychain, { store: createStore(state) }, send as Runtime["send"]);
+    const purged = deferred<void>();
+    send
+      .mockResolvedValueOnce([removed])
+      .mockRejectedValueOnce(new Error("Refused"))
+      .mockResolvedValueOnce([removed])
+      .mockReturnValueOnce(purged.promise)
+      .mockResolvedValueOnce([]);
+    await history("Recently deleted", state);
+    const confirm = async () => {
+      await press("app-purge-Sets");
+      const buttons = vi.mocked(Alert.alert).mock.lastCall![2]!;
+      await act(async () => buttons.find((b) => b.style === "destructive")!.onPress!());
+    };
+    await confirm();
+    expect(await openApps.waitingEntries()).toBe(2);
+    await confirm();
+    expect(await openApps.waitingEntries()).toBe(2);
+    await act(async () => purged.resolve());
+    expect(await openApps.waitingEntries()).toBe(1);
+    expect(JSON.parse(keychain.data.get(key)!)).toEqual({ Books: { writes: waitingPage } });
+  });
+
+  const changedTo = async (changed: number) => {
+    const state = withApps([{ ...sets, changed }]);
+    await act(async () =>
+      view.update(
+        createElement(
+          ThemeContext.Provider,
+          { value: themeFor("dark") },
+          createElement(AppHistory, { state, page: "What changed", appId: sets.id, onClose }),
+        ),
+      ),
+    );
+  };
+  const tick = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+  it("#8454: a failed background read stays quiet and later changes still arrive", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const pending = deferred<unknown>();
+    send
+      .mockResolvedValueOnce({ changes: [change], next: null })
+      .mockReturnValueOnce(pending.promise)
+      .mockRejectedValueOnce(new Error("Unavailable"))
+      .mockResolvedValueOnce({ changes: [{ ...change, change: 8, title: "Row" }], next: null });
+    await history("What changed");
+    await changedTo(5);
+    await tick();
+    await changedTo(6);
+    await act(async () => pending.reject(new Error("Unavailable")));
+    expect(Alert.alert).not.toHaveBeenCalled();
+    expect(text()).toContain("Couldn’t load the latest changes.");
+    expect(text()).toContain("Squat");
+    await tick();
+    await tick();
+    expect(send).toHaveBeenCalledTimes(3);
+    await changedTo(7);
+    await changedTo(8);
+    await tick();
+    expect(text()).toContain("Row");
+    expect(text()).not.toContain("Couldn’t load the latest changes.");
+    expect(send).toHaveBeenCalledTimes(4);
+  });
+
+  it("#8454: What changed follows a burst of edits and keeps earlier rows while reading", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const earlier = { ...change, change: 3, title: "Press" };
+    send
+      .mockResolvedValueOnce({ changes: [change], next: 4 })
+      .mockResolvedValueOnce({ changes: [earlier], next: null });
+    await history("What changed");
+    await press("app-earlier");
+    const pending = deferred<unknown>();
+    send.mockReturnValueOnce(pending.promise);
+    for (const changed of [5, 6, 7]) await changedTo(changed);
+    await tick();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(text()).toContain("Press");
+    await act(async () =>
+      pending.resolve({
+        changes: [{ ...change, change: 7, title: "Row" }, { ...change, undoable: false }, earlier],
+        next: null,
+      }),
+    );
+    expect(text()).toContain("Row");
+    expect(text()).toContain("Press");
+    expect(byId("app-undo-4")).toHaveLength(0);
+  });
+
+  it("#8454: Use it accepts only the design still waiting for an answer", async () => {
+    let actions: AppActions;
+    function Page() {
+      actions = useAppActions(onClose);
+      return null;
+    }
+    await draw(withApps([sets]), createElement(Page));
+    actions!.answerDesign({ ...sets, proposed: 3 }, true);
+    expect(send).toHaveBeenCalledWith({
+      type: "useAppVersion",
+      appId: sets.id,
+      n: 3,
+      proposalOnly: true,
+      stamp,
+    });
+  });
 
   it("#7033: changes group by day across pages, keep their cursor on failure and say why Undo was refused", async () => {
     const restored = { ...change, change: 5, op: "add", restored: true, undoable: false };
