@@ -237,7 +237,8 @@ const dropLost = (client: EngineClient, begun: Promise<string>, engineId: string
 /**
  * One file put in the task, in order from its first byte: the engine's id for it. `routine`: for a
  * routine's save. `over`: its message's (`Outgoing`). Once that ends, nothing more of the file goes
- * up, and its upload is given up at once, so that it takes no room from the next one (#8854).
+ * up, and its upload is given up as soon as the engine has answered its begin, so that it takes no
+ * room from the next one (#8854).
  */
 async function put(
   client: EngineClient,
