@@ -38,7 +38,7 @@ import {
   watchMemory,
   writtenByPerson,
 } from "../src/memory/index.ts";
-import type { MemorySource } from "../src/wire/frames.ts";
+import { BOT_FILE_MAX_BYTES, type MemorySource } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { checkEditedNotes } from "./memory-home.ts";
 
@@ -1416,6 +1416,31 @@ describe("an item a bot replaces in place", () => {
     addItem(place, id, "personal", THURSDAY, undefined, 4000);
     expect(items(place, id).map((item) => item.text)).toEqual([FRIDAY, THURSDAY]);
   });
+
+  it.each(["bot", "personal"] as const)(
+    "#8759: a note in %s memory can be corrected and forgotten after a year of corrections",
+    (scope) => {
+      const { place, botsRoot, id } = setUp();
+      const bot = { ...PLANNER, botId: id };
+      remember(place, id, TASK, scope, "Nothing yet.", bot, 1000);
+      replace(place, id, TASK, scope, "Nothing yet.", THURSDAY, bot, 2000);
+      const archive =
+        scope === "bot"
+          ? join(botsRoot, id, "archive/memory.md")
+          : join(place.profile, "archive.md");
+      const line = `${readFileSync(archive, "utf8").trimEnd().split("\n").at(-1)}\n`;
+      const years = line.repeat(Math.ceil(BOT_FILE_MAX_BYTES / line.length));
+      writeFileSync(archive, years);
+
+      expect(replace(place, id, TASK, scope, THURSDAY, FRIDAY, bot, 3000)?.text).toBe(FRIDAY);
+      expect(turnText(botsRoot, id, { profile: place.profile })).not.toContain(THURSDAY);
+      const { id: change } = forget(place, id, TASK, scope, FRIDAY, bot, 4000)!;
+      expect(items(place, id)).toEqual([]);
+      const kept = readFileSync(archive, "utf8");
+      expect(kept.startsWith(years)).toBe(true);
+      expect(kept).toContain(change);
+    },
+  );
 
   it("#7310: a bot cannot save a fact the person corrected in its USER.md while it worked", () => {
     const { place, botsRoot, id } = setUp();

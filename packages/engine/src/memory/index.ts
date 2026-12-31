@@ -24,6 +24,7 @@ import { BOT_FOLDER } from "../bots/bot.ts";
 import {
   folderIdentity,
   MEMORY_ARCHIVE_FILE,
+  MEMORY_ARCHIVE_MAX_BYTES,
   PROFILE_FILE,
   readBotFile,
   readBotFileBytes,
@@ -177,6 +178,9 @@ const PERSON: MemorySource = { by: "person" };
 const PROFILE: MemoryFile = { scope: "personal", path: PROFILE_FILE };
 /** What a bot forgot from the profile, beside it in the engine's home, outside every bot's folder. */
 const PROFILE_ARCHIVE: MemoryFile = { scope: "personal", path: "archive.md" };
+/** The most a file beside the profile holds, or the profile itself. */
+const profileMaxBytes = (file: MemoryFile): number =>
+  file === PROFILE_ARCHIVE ? MEMORY_ARCHIVE_MAX_BYTES : BOT_FILE_MAX_BYTES;
 const BOT_ARCHIVE: MemoryFile = { scope: "bot", path: MEMORY_ARCHIVE_FILE };
 const BOT_FILES: readonly MemoryFile[] = [
   { scope: "bot", path: "USER.md" },
@@ -303,7 +307,7 @@ function read(
     if (codeOf(error) === "not-found") return { text: "", hash: null, time: 0 };
     throw error;
   }
-  const found = readFile(folders, file.path, BOT_FILE_MAX_BYTES);
+  const found = readFile(folders, file.path, profileMaxBytes(file));
   return {
     text: found?.text ?? "",
     hash: found === undefined ? null : hashText(found.text),
@@ -323,7 +327,7 @@ function profileOf(place: MemoryPlace): string {
 function holdsExactly(place: MemoryPlace, botId: string, file: MemoryFile, text: string): boolean {
   const bytes =
     file.scope === "personal"
-      ? readBytes(walk(profileOf(place), [], false)!, file.path, BOT_FILE_MAX_BYTES)?.bytes
+      ? readBytes(walk(profileOf(place), [], false)!, file.path, profileMaxBytes(file))?.bytes
       : readBotFileBytes(place.botsRoot, botId, file.path).bytes;
   return Buffer.from(text).equals(bytes ?? new Uint8Array());
 }
@@ -365,7 +369,7 @@ function write(
     writeBotFile(place.botsRoot, botId, file.path, text, hash, check);
     return;
   }
-  if (Buffer.byteLength(text) > BOT_FILE_MAX_BYTES) {
+  if (Buffer.byteLength(text) > profileMaxBytes(file)) {
     throw new BotError("too-large", "the file is too large");
   }
   const profile = profileOf(place);
