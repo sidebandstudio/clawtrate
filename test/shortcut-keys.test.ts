@@ -5,6 +5,7 @@ import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { expect, it } from "vitest";
+import { shortcutKeys } from "../packages/ui/src/shortcut-keys.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 
@@ -27,29 +28,28 @@ const ALLOWED: Record<string, RegExp> = {
   "packages/ui/src/search/SearchPalette.tsx": /^(↑↓ Move · ↵|⌘↵|Ctrl\+↵)$/,
 };
 
-/** The Mac keys that `source` shows outside `shortcutKeys()`, each with its line. */
+/** The Mac keys that `source` shows on Windows, each with its line: what `shortcutKeys()` leaves counts. */
 function macKeys(path: string, source: string): string[] {
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   const found: string[] = [];
-  const visit = (node: ts.Node) => {
-    if (
-      ts.isCallExpression(node) &&
-      ts.isIdentifier(node.expression) &&
-      node.expression.text === "shortcutKeys"
-    )
-      return;
+  const visit = (node: ts.Node, named = false) => {
+    const helped =
+      named ||
+      (ts.isCallExpression(node) &&
+        ts.isIdentifier(node.expression) &&
+        node.expression.text === "shortcutKeys");
     if (
       (ts.isStringLiteralLike(node) ||
         ts.isTemplateHead(node) ||
         ts.isTemplateMiddleOrTemplateTail(node) ||
         ts.isJsxText(node)) &&
-      MAC_KEY.test(node.text) &&
+      MAC_KEY.test(helped ? shortcutKeys(node.text, false) : node.text) &&
       !ALLOWED[path]?.test(node.text.trim())
     )
       found.push(
         `${path}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${node.text.trim()}`,
       );
-    ts.forEachChild(node, visit);
+    ts.forEachChild(node, (child) => visit(child, helped));
   };
   visit(file);
   return found;
@@ -73,7 +73,7 @@ it("#5948: the interface writes no Mac key outside the helper that names it for 
   );
 });
 
-it("#5948: a Mac key is found in a title, a template, text and a choice by system, not in a comment", () => {
+it("#5948: a Mac key is found in a title, a template, text, a choice by system and what the helper can't name, not in a comment", () => {
   const source = `
     // ⌘K opens it.
     const a = <button title="Add a bot (⌘N)">Press Return</button>;
@@ -81,12 +81,15 @@ it("#5948: a Mac key is found in a title, a template, text and a choice by syste
     const c = mac ? "⌥T" : "Alt+T";
     const d = <kbd>{shortcutKeys("⌘K")}</kbd>;
     const e = \`\${label} (\${shortcutKeys("⌘B")})\`;
+    const f = shortcutKeys(all ? "⌘⌫" : "⌘↵");
   `;
   expect(macKeys("a.tsx", source)).toEqual([
     "a.tsx:3 Add a bot (⌘N)",
     "a.tsx:3 Press Return",
     "a.tsx:4 (⌘[)",
     "a.tsx:5 ⌥T",
+    // The helper has no name for ⌫, so Windows would show it.
+    "a.tsx:8 ⌘⌫",
   ]);
 });
 

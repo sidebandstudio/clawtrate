@@ -83,7 +83,7 @@ describe.each(["Win32", "Linux x86_64"])("on %s", (platform) => {
   it("#5948: the shortcuts sheet has no Mac key, and Back and forward are Alt with the arrows", () => {
     typedOn(platform);
     const { html, rows } = sheet();
-    expect(html).not.toMatch(/[⌘⌥⇧⌃↵]/);
+    expect(html).not.toMatch(/[⌘⌥⇧⌃↵⏎⌫⌦]/);
     expect(rows).toContainEqual(["Ctrl+Shift+Enter", "Start as new task"]);
     expect(rows).toContainEqual(["Ctrl+T", "New task for the open bot; Alt+T in a browser"]);
     expect(rows).toContainEqual(["Alt+← Alt+→", "Back and forward, or swipe with two fingers"]);
