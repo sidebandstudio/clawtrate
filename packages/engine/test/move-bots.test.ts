@@ -3636,7 +3636,12 @@ describe("moving this computer's bots to the engine it joined", () => {
       ...{ name: "Pip", label: null, picture: null, agent: "codex", model: null, effort: null },
       ...{ fast: false, permissions: "full", usesProfile: true, rules: null },
     };
-    const tasks = ["one", "two"].map((id) => ({ from: id, title: id, createdAt: 1, words: "same" }));
+    const tasks = ["one", "two"].map((id) => ({
+      from: id,
+      title: id,
+      createdAt: 1,
+      words: "same",
+    }));
     const begin = { part: "bot", bot, tasks, limits: MOVED_LIMITS };
     const botId = String((await part(record, begin)).botId);
     const bytes = Buffer.from("- The launch is on Friday.\n").toString("base64");
