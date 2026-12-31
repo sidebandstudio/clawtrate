@@ -525,7 +525,8 @@ it("#8612: a Slack message's files aren't fetched when the look finds another bo
     files: [{ id: "F1", name: "plan.txt", type: "text/plain", size: 11 }],
   });
   await soon(() => expect(f.service.links.has(f.linkId)).toBe(false));
-  expect(f.given()).toEqual({ grants: [], links: [] });
+  // The app is told once the service has answered that the link is gone.
+  await soon(() => expect(f.given()).toEqual({ grants: [], links: [] }));
   expect(fetched).toEqual([]);
 });
 
