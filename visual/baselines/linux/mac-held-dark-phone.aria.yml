@@ -90,12 +90,12 @@
     - button "Open this Mac, Paused":
       - img "Mac desktop"
       - status: Paused
-    - dialog "This Mac":
-      - banner:
-        - button "Back"
-        - group "Control":
-          - button "Watching"
-          - button "Take control" [pressed]
-      - img "Mac desktop"
   - status
+- dialog "This Mac":
+  - button "Back"
+  - group "Control":
+    - button "Watching"
+    - button "Take control" [pressed]
+  - button "About this picture"
+  - img "Mac desktop"
 - status

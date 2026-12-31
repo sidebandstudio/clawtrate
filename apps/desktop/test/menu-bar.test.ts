@@ -1,13 +1,14 @@
 import { createStore, initialState, type Task, type TaskStatus } from "@clawtrate/core";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
-import type { LostWords } from "../src/main/lost-words.ts";
+import { lostWords, type LostWords } from "../src/main/lost-words.ts";
 import {
   caughtUp,
   computerMenuTemplate,
   menuBarOf,
   quitAsk,
   quitAsker,
+  restartQuestion,
   worksWithoutWindow,
   type Background,
   type QuitDialog,
@@ -403,6 +404,63 @@ describe("quitting while bots also run in the background on this Mac", () => {
       }
   });
 
+  it("#7165: Settings words first at risk after the window answered need a fresh yes even with no bot running", () => {
+    let keys: string[] = [];
+    const say = vi.fn(() => (keys.length === 0 ? undefined : ("stop" as const)));
+    const ask = restartQuestion(
+      () => null,
+      say,
+      () => keys,
+    );
+    expect(ask()).toBeUndefined();
+    keys = ["instructions:ada"];
+    expect(ask()).toBe("again");
+    expect(ask()).toBeUndefined();
+    keys = ["instructions:pip"];
+    expect(ask()).toBe("again");
+    expect(say).toHaveBeenCalledTimes(3);
+  });
+
+  it("#7165: an app entry typed after the window answered needs a fresh yes, and a saved one doesn't", () => {
+    const now = { own: null, background: null, entries: 1 };
+    const { ask: askQuit, shown } = quits(now, [1, 1]);
+    const ask = restartQuestion(
+      () => null,
+      () => askQuit(true),
+      askQuit.losses,
+    );
+    expect(ask()).toBeUndefined();
+    expect(ask()).toBeUndefined();
+    now.entries = 2;
+    expect(ask()).toBe("again");
+    now.entries = 1;
+    expect(ask()).toBeUndefined();
+    expect(shown.map(({ message }) => message)).toEqual([
+      "Quit and lose 1 unsaved app entry?",
+      "Quit and lose 2 unsaved app entries?",
+    ]);
+  });
+
+  it("#7165: if the pause expired while Restart asked, a new bot needs its own yes", () => {
+    let own = engine({ Otto: ["running"] });
+    const shown: string[] = [];
+    const ask = restartQuestion(
+      () => own,
+      () => {
+        shown.push(quitAsk(own, null, true)!.dialog.message);
+        return shown.length === 1 ? "stop" : "cancel";
+      },
+    );
+    expect(ask()).toBeUndefined();
+    expect(ask()).toBeUndefined();
+    own = engine({ Otto: ["running"], Pip: ["running"] });
+    expect(ask()).toBe("cancel");
+    expect(shown).toEqual([
+      "Otto is still working. Quit and stop it?",
+      "2 bots are still working. Quit and stop them?",
+    ]);
+  });
+
   it("#4124: a restart for an update asks about a working own bot as ever, and nothing about the background ones", () => {
     expect(quitAsk(null, behind(), true)).toBeNull();
     expect(quitAsk(engine({ Otto: ["idle"] }), behind(), true)).toBeNull();
@@ -503,6 +561,36 @@ describe("quitting while bots also run in the background on this Mac", () => {
 
   const LOST = new Map([["t1", "Ada's main task"]]);
   const MESSAGE = "Some of your words can't be kept. Quit and lose them?";
+
+  it("#7096: Quit names a waiting recording once, with words or a busy bot in the same question", () => {
+    const key = "recording engine:desk|agent:Otto:main";
+    const state = {
+      ...initialState,
+      ...engine({ Otto: ["idle"] }),
+      connection: { ...initialState.connection, gatewayId: "desk" },
+    };
+    const lost = lostWords([key], state);
+    const { ask, shown } = quits({ own: null, background: null, lost }, [0]);
+    expect(ask()).toBe("cancel");
+    expect(shown).toEqual([
+      {
+        message: "A recording is waiting in Otto's chat. Quit and lose it?",
+        buttons: ["Cancel", "Quit anyway"],
+      },
+    ]);
+    expect(ask(true)).toBeUndefined();
+    const both = new Map([...LOST, ...lost]);
+    const busy = engine({ Otto: ["running"] });
+    for (const own of [null, busy]) {
+      const detail = quitAsk(own, null, false, both)!.dialog.detail!;
+      expect(detail).toContain("They're in Ada's main task.");
+      expect(detail).toContain("A recording is waiting in Otto's chat.");
+      expect(quitAsk(own, null, true, both)).toEqual(quitAsk(own, null, true, LOST));
+    }
+    expect(quitAsk(null, null, false, lostWords([key], null))?.dialog.message).toBe(
+      "A recording is waiting. Quit and lose it?",
+    );
+  });
 
   it("#6988: words that can't be kept are asked about in one question, beside a bot at work's own", () => {
     const own = engine({ Otto: ["running"] });
@@ -659,8 +747,8 @@ describe("quitting while bots also run in the background on this Mac", () => {
       ...initialState,
       connection: { ...initialState.connection, status: "reconnecting" },
     });
-    await held;
-    await caughtUp([engine("connected", () => new Promise(() => {}))], 1);
+    expect(await held).toBe(false);
+    expect(await caughtUp([engine("connected", () => new Promise(() => {}))], 1)).toBe(false);
   });
 });
 
@@ -728,7 +816,9 @@ describe("the main process's own part of a quit", () => {
     expect(part('app.on("before-quit", (event)', "\n});")).toContain(
       "const choice = confirmQuit();",
     );
-    expect(main).toContain("updates.askRestart(id, seen, () => confirmQuit(true))");
+    expect(main.replace(/\s+/g, " ")).toContain(
+      "updates.askRestart( id, seen, restartQuestion( () => thisMac?.state ?? null, (edits) => confirmQuit(true, edits), askQuit.losses, pageEdits, ), )",
+    );
     const move = part("const moveHost =", "\n};");
     // Shutting the Mac down, it asks nothing and moves nothing, and opens nothing after it.
     expect(move).toMatch(
@@ -875,4 +965,42 @@ it("#7301: Quit asks about entries held only in memory, even with no bot running
       detail: "They're in Ada's main task. Quitting now will lose 1 unsaved app entry.",
     },
   });
+});
+
+it("#7988: Quit names entries, edited pages and unsent attachments together and checks again before stopping a bot", async () => {
+  const now = {
+    own: engine({ Otto: ["running"] }),
+    background: null,
+    entries: 1,
+    edits: { pages: 2, files: 1 },
+  };
+  const { ask, shown, log } = quits(now, [1, 2], {
+    during: { 1: () => (now.edits = { pages: 1, files: 2 }) },
+  });
+  expect(ask()).toBe("cancel");
+  await decided();
+  expect(shown.map(({ detail }) => detail)).toEqual([
+    "Quitting now will lose 1 unsaved app entry, 1 unsent attachment and changes on 2 pages.",
+    "Quitting now will lose 1 unsaved app entry, 2 unsent attachments and changes on 1 page.",
+  ]);
+  expect(log).toEqual(["cancel"]);
+});
+
+it("#7988: Restart only asks again for work the window did not name", () => {
+  const now = { own: null, background: null, edits: { pages: 1, files: 0 } };
+  const { ask, shown } = quits(now, [1]);
+  const restart = restartQuestion(
+    () => null,
+    (edits) => ask(true, edits),
+    ask.losses,
+    () => now.edits,
+  );
+  expect(restart()).toBeUndefined();
+  expect(shown).toHaveLength(0);
+  now.edits = { pages: 1, files: 1 };
+  expect(restart()).toBe("again");
+  expect(restart()).toBeUndefined();
+  expect(shown.map(({ message }) => message)).toEqual([
+    "Quit and lose 1 unsent attachment and changes on 1 page?",
+  ]);
 });

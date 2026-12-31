@@ -24,7 +24,7 @@ import { AgentUpdate } from "../setup/FirstRun.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import { StateDot } from "./parts.tsx";
 import { KNOWN_PROVIDERS } from "./provider-tiles.ts";
-import { providerName as programName, providerPlan } from "./runs-on-words.ts";
+import { providerName as programName, providerPlan, usedUpLine } from "./runs-on-words.ts";
 import {
   accountGroups,
   accountLine,
@@ -139,6 +139,7 @@ export function AccountChoices({
    */
   engine?: {
     computer: string;
+    showUsedUp?: boolean;
     onSetUp?: ((agent: EngineAgentKind) => void) | undefined;
     /** The way to sign an account in, for one that is signed out. */
     signIn?: ((account: GatewayAccount) => (() => void) | undefined) | undefined;
@@ -262,6 +263,8 @@ export function AccountChoices({
                 account.freeModels === "offered" && why !== null && !onSetUp
                   ? `${why}. ${OWNER_DOES}`
                   : why;
+              const limit =
+                engine?.showUsedUp && chosen === account.id ? usedUpLine(account, now) : null;
               const title = plans ? programName(account, accounts.accounts) : account.title;
               // Each plan's grey line is the plan itself, as on the Subscriptions page.
               const sub = account.namesNoPaidPlan
@@ -271,7 +274,7 @@ export function AccountChoices({
                   : account.detail;
               const name = (
                 title !== undefined
-                  ? [title, sayAlong(sub ?? undefined), state]
+                  ? [title, sayAlong(sub ?? undefined), limit, state]
                   : [accountName(account, accounts), line.kind, line.state?.word, line.users]
               )
                 .filter(Boolean)
@@ -286,7 +289,13 @@ export function AccountChoices({
                       account={account}
                       title={title}
                       // Where a button takes the state's place, the state is its line.
-                      sub={onSignIn || (onSetUp && isMissing(account)) ? why : sub}
+                      sub={
+                        onSignIn || (onSetUp && isMissing(account))
+                          ? why
+                          : limit
+                            ? [sub, limit].filter(Boolean).join(" · ")
+                            : sub
+                      }
                       accounts={accounts}
                       bots={bots}
                       now={now}

@@ -10,6 +10,7 @@ import type {
   StoredEvent,
   T3Call,
   Task,
+  TryingAgain,
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
@@ -60,6 +61,11 @@ export interface TaskRecord {
   lastCallStart?: { commandId: string; callId: string };
   /** A reply's text while it streams, by message id, until the stored message is whole. */
   live: Readonly<Record<string, LivePiece>>;
+  /**
+   * The turn whose model is asked again now (`task.trying-again`). A follow's answer ends it here:
+   * the engine says it again after that answer while it goes on.
+   */
+  trying?: TryingAgain & { turnId: string };
   /**
    * For each bot message this client saw begin, and each steer it saw sent, in the engine's order
    * of events and stream: the highest ordinal of its turn's items the record held then (0 for
@@ -296,6 +302,23 @@ export function applyLive(record: TaskRecord, piece: LivePiece): TaskRecord {
   if (stale(record, piece) || record.live[piece.messageId]?.text === piece.text) return record;
   const begun = begin(record, piece.messageId, piece.turnId);
   return { ...begun, live: { ...begun.live, [piece.messageId]: piece } };
+}
+
+/** The record with the turn's model asked again, or no longer when `trying` is null. */
+export function applyTrying(
+  record: TaskRecord,
+  turnId: string,
+  trying: TryingAgain | null,
+): TaskRecord {
+  if (trying !== null) return { ...record, trying: { ...trying, turnId } };
+  return record.trying?.turnId === turnId ? withoutTrying(record) : record;
+}
+
+/** The record with no turn's model asked again. */
+export function withoutTrying(record: TaskRecord): TaskRecord {
+  if (record.trying === undefined) return record;
+  const { trying: _trying, ...rest } = record;
+  return rest;
 }
 
 function settleLive(record: TaskRecord): TaskRecord {

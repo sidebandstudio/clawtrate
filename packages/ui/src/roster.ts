@@ -5,7 +5,8 @@
 // writes changes it there. Until it holds one, or where it keeps none (a
 // connection with no durable user), the rail keeps its arrangement per device,
 // and the first change a writing connection makes starts the gateway's from it.
-// The sort order is always this device's own.
+// The sort order is always this device's own, one for the bots of every computer: they are one
+// list (#7425).
 //
 // Bot ids belong to a gateway (every gateway has a `main`), so the arrangement
 // is kept per gateway: under the gateway's own identity, or under its address
@@ -34,6 +35,11 @@ export {
   type RosterPrefs,
   type SortOrder,
 } from "./arrangement.ts";
+
+/** This device's sort, for every computer's bots; until one is chosen, what an arrangement kept. */
+const SORT_KEY = "botSort";
+const sortOf = (value: unknown): SortOrder | null =>
+  SORT_ORDERS.find((order) => order.id === value)?.id ?? null;
 
 /** The preference key of one gateway's arrangement. */
 export const rosterKey = (scope: string) => `roster:${scope}`;
@@ -76,9 +82,7 @@ function parseRoster(raw: string | null): RosterPrefs {
   } catch {
     // A damaged preference starts over.
   }
-  const sort = SORT_ORDERS.some((order) => order.id === parsed.sort)
-    ? (parsed.sort as SortOrder)
-    : "recent";
+  const sort = sortOf(readPreference(SORT_KEY)) ?? sortOf(parsed.sort) ?? "recent";
   const sections: RosterPrefs["sections"] = [];
   for (const entry of Array.isArray(parsed.sections) ? parsed.sections : []) {
     const section = entry as { name?: unknown; bots?: unknown };
@@ -104,6 +108,19 @@ export function toSidebar(prefs: RosterPrefs): SidebarPrefs {
     hidden: prefs.hidden,
     order: prefs.manual,
   };
+}
+
+/**
+ * Keep the other computer's visible order when a drag first switches the list to manual. Answers what
+ * takes it back, as Undo of the drag does (#7424): kept, the next drag would bring this one's order.
+ */
+export function startOrder(scope: string, shown: string[]): () => void {
+  const prefs = readRoster(scope);
+  if (prefs.manual.length > 0 || shown.length === 0) return () => {};
+  const keep = (manual: string[]) =>
+    writePreference(rosterKey(scope), JSON.stringify({ ...readRoster(scope), manual }));
+  keep(shown);
+  return () => keep([]);
 }
 
 /** One change applied to this device's own arrangement. */
@@ -167,9 +184,10 @@ export function useRoster(
 ) {
   const [held, setHeld] = useState(() => ({ scope, prefs: readRoster(scope, fallback) }));
   let current = held;
-  // Another gateway: its own arrangement.
+  // Another gateway: its own arrangement, in the sort the list has.
   if (held.scope !== scope) {
-    current = { scope, prefs: readRoster(scope, fallback) };
+    const prefs = readRoster(scope, fallback);
+    current = { scope, prefs: held.scope === null ? prefs : { ...prefs, sort: held.prefs.sort } };
     setHeld(current);
   }
   const update = useCallback((change: (prefs: RosterPrefs) => RosterPrefs) => {
@@ -182,7 +200,9 @@ export function useRoster(
   const gateway = sync?.sidebar?.status === "ok" ? sync.sidebar : null;
   /** Where the arrangement lives: the gateway once it holds one, or once a writing connection would start it. */
   const synced = gateway !== null && (gateway.prefs !== null || sync!.interactive);
-  const prefs = gateway?.prefs ? fromSidebar(gateway.prefs, current.prefs.sort) : current.prefs;
+  const prefs = gateway?.prefs
+    ? fromSidebar(gateway.prefs, current.prefs.sort, current.prefs.manual)
+    : current.prefs;
   const latest = useRef({ sync, synced, local: current.prefs });
   useLayoutEffect(() => {
     latest.current = { sync, synced, local: current.prefs };
@@ -205,7 +225,21 @@ export function useRoster(
     synced,
     /** This connection may change the arrangement: always for its own, only when it writes for the gateway's. */
     editable: !synced || sync?.interactive === true,
-    setSort: useCallback((sort: SortOrder) => update((p) => ({ ...p, sort })), [update]),
+    setSort: useCallback(
+      (sort: SortOrder) => {
+        writePreference(SORT_KEY, sort);
+        update((p) => ({ ...p, sort }));
+      },
+      [update],
+    ),
+    /** Puts the sort and this device's own order back as they were. */
+    putBack: useCallback(
+      ({ sort, manual }: Pick<RosterPrefs, "sort" | "manual">) => {
+        writePreference(SORT_KEY, sort);
+        update((p) => ({ ...p, sort, manual }));
+      },
+      [update],
+    ),
     togglePin: useCallback(
       (id: string) => apply({ op: "pin", botId: id, pinned: !prefs.pinned.includes(id) }),
       [apply, prefs.pinned],

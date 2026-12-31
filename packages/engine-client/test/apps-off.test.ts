@@ -111,6 +111,10 @@ it("apps, their entries, pins and versions are all there again after a version p
   await off.until(without.client, ({ tasksByBot }) => tasksByBot[botId]);
   expect(without.client.state.connection.apps).toBe(false);
   expect(without.client.state.apps).toBeUndefined();
+  // The question before the bot is deleted still tells of the one nobody saved (#7342).
+  expect(await without.apply({ type: "readBotDelete", botId })).toMatchObject({
+    ...{ unsavedApps: 1, unsavedAppIds: [trips] },
+  });
   await without.apply({ type: "openSession", key });
   await off.until(without.client, () => messageOf(without, messageId));
   await expect(

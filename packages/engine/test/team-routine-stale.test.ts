@@ -1,6 +1,7 @@
 // A routine a bot scheduled in its bot team's chat, once that team or that chat has changed (#6496):
 // it sends nothing and asks no bot. Through whole engines with scripted agents: the bot schedules it
 // with its own tool, the engine starts again, and the scheduler's own timer finds it due.
+import { readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import {
   ScriptedAgent,
@@ -11,6 +12,8 @@ import {
 import { expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine, type Engine } from "../src/index.ts";
+import { briefTurnText, replyTurnText } from "../src/turns/handoff.ts";
+import { MAX_ASKED_CHARS } from "../src/wire/frames.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 const CHANGED =
@@ -271,6 +274,121 @@ it("#6496: a routine of an unchanged team's chat runs there after a restart, and
   );
   expect(brief?.[1]).toBe("How many boxes?");
   expect(e.wordsTo("Otto")).toEqual([]);
+});
+
+it("#6499: after restart a team routine delivers the full brief and file once and pauses when a role changes", async () => {
+  const roles = { Pip: "Organize the move", June: "Check the inventory" };
+  const e = await homes("full", roles);
+  const botId = e.bots.Pip!;
+  const helper = e.bots.June!;
+  const personal = await e.command("task.create", { botId, title: "Homes" });
+  const privateWords = "Keep the spare key at home.";
+  await e.says(personal, privateWords);
+  await e.quiet();
+  const before = await e.inTask(personal);
+  expect(before.messages).toMatchObject([{ text: privateWords }, { text: "Done." }]);
+
+  // A person schedules text. The lead sends the file from its own folder at run time.
+  const name = "inventory.txt";
+  const bytes = Buffer.from("Kitchen: 7\nHall: 2\n");
+  writeFileSync(join(e.home, "bots", botId, name), bytes);
+  const tail = "\n  Include the hall. Report the total in boxes.\n";
+  const text = `  ${TEAM_WORDS}\n`.padEnd(MAX_ASKED_CHARS - tail.length, "Room 1. ") + tail;
+  const selection = { taskId: e.chat, teamId: e.teamId, teamRevision: 1, botId };
+  const { guard } = await e.read("checkin.team", selection);
+  const id = await e.command("checkin.team.create", {
+    ...selection,
+    guard,
+    name: "Inventory",
+    text,
+    target: "one-task",
+    schedule: { kind: "every", ms: HOUR, anchor: HOUR },
+  });
+  e.plays[TEAM_WORDS] = (turn) => [
+    {
+      type: "tool",
+      id: "inventory",
+      tool: "message_bot",
+      input: { bot: "June", message: turn.text, files: [name] },
+    },
+  ];
+  const answer = "Nine boxes including the hall.";
+  e.plays[briefTurnText] = [{ type: "say", pieces: [answer] }];
+  expect(await e.runs(id)).toEqual([]);
+  await e.restart();
+  await e.hourTo(id);
+  await e.quiet();
+  expect(await e.runs(id)).toMatchObject([
+    { status: "sent", taskId: e.chat, turn: { state: "done" } },
+  ]);
+
+  expect(e.inputsTo("June")).toHaveLength(1);
+  const given = e.inputsTo("June")[0]!;
+  expect(given.instructions).toContain("Your part in it: " + roles.June);
+  expect(JSON.stringify(given)).not.toContain(roles.Pip);
+  expect(given.context.split(text)).toHaveLength(2);
+  expect(given.history).toBeUndefined();
+  expect(JSON.stringify(given)).not.toContain(privateWords);
+  const path = join(e.home, "bots", helper, "received", name);
+  expect(given.files).toMatchObject([{ name, path, fromBot: true }]);
+  expect(readFileSync(given.files[0]!.path)).toEqual(bytes);
+
+  expect(e.wordsTo("Pip")).toEqual([privateWords, text, replyTurnText]);
+  const lead = e.inputsTo("Pip")[1]!;
+  const back = e.inputsTo("Pip")[2]!;
+  expect(JSON.stringify([lead, back])).not.toContain(privateWords);
+  expect(lead.instructions).toContain("Your part in it: " + roles.Pip);
+  expect(lead.instructions).toContain("- June: " + roles.June);
+  expect(back.context.split(answer)).toHaveLength(2);
+  const children = (await e.tasks()).filter((task) => task.botId === helper && !task.isMain);
+  expect(children).toHaveLength(1);
+  const childId = String(children[0]!.id);
+  expect(await e.inTask(childId)).toMatchObject({
+    messages: [{ fromBot: botId, text, files: [{ name, size: bytes.length }] }, { text: answer }],
+    turns: [{ id: given.turnId, status: "finished" }],
+    requests: [],
+  });
+  const team = await e.inTask(e.chat);
+  expect(team.requests).toEqual([]);
+  const messages = team.messages as Frame[];
+  const sent = messages.filter((m) => m.checkInId === id);
+  const replies = messages.filter((m) => m.fromBot === helper);
+  expect(sent).toMatchObject([{ text }]);
+  expect(replies).toMatchObject([{ fromTask: childId, text: answer }]);
+  expect(team.turns).toMatchObject([
+    { id: lead.turnId, messageId: sent[0]!.id, status: "finished" },
+    { id: back.turnId, messageId: replies[0]!.id, status: "finished" },
+  ]);
+
+  // Reopening at the same slot must not replay the work. Only June's job changes.
+  await e.restart();
+  await e.quiet();
+  expect(await e.runs(id)).toHaveLength(1);
+  await e.command("botTeam.update", {
+    teamId: e.teamId,
+    revision: 1,
+    members: [
+      { botId, role: roles.Pip },
+      { botId: helper, role: "Plan the route" },
+    ],
+  });
+  await e.hourTo(id);
+  await e.quiet();
+  expect(await e.routine(id)).toMatchObject({ enabled: false, pausedReason: "team" });
+  expect(await e.runs(id)).toMatchObject([
+    { status: "failed", taskId: null, turnId: null, reason: CHANGED },
+    { status: "sent", taskId: e.chat, turn: { state: "done" } },
+  ]);
+  expect(await e.sent()).toEqual({ toLead: 1, toHelper: 1 });
+  expect(e.inputsTo("June")).toHaveLength(1);
+  expect(e.inputsTo("Pip")).toHaveLength(3);
+  expect(e.wordsTo("Otto")).toEqual([]);
+  const reopened = await e.inTask(e.chat);
+  expect(reopened.messages).toEqual(team.messages);
+  expect(reopened.turns).toEqual(team.turns);
+  const after = await e.inTask(personal);
+  // A snapshot's sequence is engine-wide, even for an untouched task.
+  expect(after).toEqual({ ...before, sequence: after.sequence });
 });
 
 it.each(CHANGES)(

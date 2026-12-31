@@ -18,7 +18,7 @@ import {
   type MessagedKey,
   type ReceivedState,
 } from "../src/cards/model.ts";
-import { HANDED_WORDS } from "../src/cards/HandedCard.tsx";
+import { HANDED_WORDS } from "../src/cards/handed-words.ts";
 import { stepRawState } from "../src/cards/raw-reads.ts";
 
 const task: Task = {

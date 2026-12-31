@@ -107,6 +107,7 @@ vi.mock("../src/host/index.ts", () => {
     },
     randomId: randomUUID,
     devEngine: null,
+    forgetOpened: async () => {},
     keychain: {
       get: async (key) => {
         if (host.keychainLocked) throw new Error("The phone is locked.");
@@ -514,6 +515,36 @@ describe("joining an engine by its link", () => {
       host.settings.clear();
       host.opened = [];
       vi.resetModules();
+    }
+  });
+
+  it("#8238: a paired iPhone can rename itself and remove its namesake, never itself", async () => {
+    const { setup, joined } = codes();
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    expect(await redeem(setup, await newLink())).toBe("paired");
+    const [phone, other] = joined;
+    host.session = phone!;
+    const runtime = (await import("../src/runtime.ts")).startRuntime();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      const paired = runtime.pairedDevices!;
+      const here = () => true;
+      const read = await paired.list(here);
+      if (read.kind !== "listed") throw new Error("No paired devices");
+      expect(read.self).toBe(phone!.id);
+      expect(read.devices.map((each) => each.name)).toEqual([phone!.name, phone!.name]);
+      expect(await paired.remove(read.stamp, phone!.id, here)).toMatchObject({ kind: "failed" });
+      expect(await paired.rename(read.stamp, phone!.id, "Phone", here)).toEqual({ kind: "done" });
+      expect(await paired.remove(read.stamp, other!.id, here)).toEqual({ kind: "done" });
+      expect(await devices()).toEqual([expect.objectContaining({ id: phone!.id, name: "Phone" })]);
+    } finally {
+      runtime.client.stop();
+      host.session = null;
+      host.opened = [];
+      vi.resetModules();
+      await asOwner(async (owner) => {
+        for (const { id } of await devices()) await owner.call("device.revoke", { deviceId: id });
+      });
     }
   });
 
@@ -926,6 +957,27 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  it("#8325: an unpaired launch preserves deliveries until the last computer is forgotten", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const forget = vi.spyOn(ios, "forgetOpened");
+    const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    host.session = null;
+    const phone = startRuntime();
+    try {
+      expect(await redeem(phone.setupCodes!, await newLink())).toBe("paired");
+      expect(forget).not.toHaveBeenCalled();
+      await shownRuntime.get().engineSession!.forget();
+      expect(forget).toHaveBeenCalledOnce();
+    } finally {
+      forget.mockRestore();
+      shownRuntime.get().client.stop();
+      host.session = null;
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
   it("#3721: two machines keep separate chats, approvals and drafts across disconnect, relaunch and revocation", async () => {
     vi.resetModules();
     const ios = (await import("../src/host/index.ts")).createIosHost();
@@ -1043,6 +1095,60 @@ describe("joining an engine by its link", () => {
       expect(ios.engineSessions.read()).toEqual([]);
     } finally {
       for (const phone of app.shownRuntime.get().machines?.get() ?? []) phone.client.stop();
+      ios.engineSessions = before;
+      host.keychain.clear();
+      host.settings.clear();
+      host.opened = [];
+      vi.resetModules();
+    }
+  });
+
+  it("#8528: a computer that ends its session with this iPhone is told of, one forgotten here isn't", async () => {
+    vi.resetModules();
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const before = ios.engineSessions;
+    let kept: string | null = null;
+    ios.engineSessions = createEngineSessions(
+      {
+        getItem: () => kept,
+        setItemAsync: async (_, value) => {
+          kept = value;
+        },
+        deleteItemAsync: async () => {
+          kept = null;
+        },
+      },
+      7,
+      ios.secrets.learn,
+      settings(),
+    );
+    const { lostMachine, shownRuntime, startRuntime } = await import("../src/runtime.ts");
+    const told: (Runtime | null)[] = [];
+    lostMachine.subscribe(() => told.push(lostMachine.get()));
+    try {
+      let phone = startRuntime();
+      const owners: Peer[] = [];
+      for (let made = 0; made < 3; made += 1) {
+        const { address } = await scriptedEngine([], { computer: GARDEN });
+        const owner = await peer(address);
+        await connected(owner.client);
+        expect(await redeem(phone.setupCodes!, await linkFor(owner, address))).toBe("paired");
+        phone = shownRuntime.get();
+        await whenState(phone.client.store, (state) => state.connection.status === "connected");
+        owners.push(owner);
+      }
+      const [first, second, third] = phone.machines!.get();
+      await first!.engineSession!.forget();
+      expect(phone.machines!.get()).toEqual([second, third]);
+      expect(told).toEqual([]);
+
+      const deviceId = ios.engineSessions.read()[1]!.id;
+      await owners[2]!.client.call("device.revoke", { deviceId });
+      await vi.waitFor(() => expect(phone.machines!.get()).toEqual([second]));
+      expect(shownRuntime.get()).toBe(second);
+      expect(told).toEqual([third]);
+    } finally {
+      for (const each of shownRuntime.get().machines?.get() ?? []) each.client.stop();
       ios.engineSessions = before;
       host.keychain.clear();
       host.settings.clear();
@@ -1241,6 +1347,101 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  async function linkFor(owner: Peer, address: string) {
+    const host = new URL(address).host;
+    const { code } = (await owner.client.call("device.code.create", { host })) as { code: string };
+    return pairLink(host, code);
+  }
+
+  it.each(["a restart", "a new code", "an upgrade"])(
+    "#7032: a waiting page edit saves once after %s, with review for the older format",
+    async (after) => {
+      const { address } = await scriptedEngine([
+        [
+          {
+            type: "tool",
+            id: "page",
+            tool: "render_page",
+            input: { html: "<p>Fruit</p>", title: "Fruit" },
+          },
+          { type: "say", pieces: ["Here."] },
+        ],
+      ]);
+      const owner = await peer(address);
+      const botId = await bot(owner);
+      const { key } = await owner.apply({ type: "createTask", botId, text: "Fruit", label: null });
+      await owner.apply({ type: "openSession", key });
+      const file = await whenState(owner.client.store, ({ transcripts }) =>
+        transcripts[key]?.items.flatMap((item) => item.files ?? []).at(0),
+      );
+      const { appId } = await owner.apply({
+        type: "savePageAsApp",
+        key,
+        artifactId: file.artifactId!,
+        values: [["name", "Pear"]],
+        stamp: stamp(owner.client),
+      });
+      vi.resetModules();
+      let app = await import("../src/runtime.ts");
+      const sent = vi.spyOn(WebSocket.prototype, "send");
+      const writes = () =>
+        sent.mock.calls.filter(
+          ([data]) => typeof data === "string" && data.includes('"kind":"app.values.set"'),
+        );
+      try {
+        expect(await redeem(app.startRuntime().setupCodes!, await linkFor(owner, address))).toBe(
+          "paired",
+        );
+        const old = app.shownRuntime.get();
+        await whenState(old.client.store, (state) => state.apps?.length);
+        const { session } = await old.openApps.hold(appId).opened;
+        await vi.waitFor(() => expect(session.state.status).toBe("ready"));
+        old.away!(true);
+        await whenState(old.client.store, (state) => state.connection.status === "disconnected");
+        const item = "engine.apps." + sessionScope(host.session!);
+        const values = [["name", "Plum"]];
+        session.open(() => {}).receive({ kept: values });
+        expect(await old.openApps.waitingEntries()).toBe(1);
+        await vi.waitFor(() => expect(host.keychain.get(item)).toContain("Plum"));
+        if (after === "a new code") {
+          expect(await redeem(old.setupCodes!, await linkFor(owner, address))).toBe("paired");
+        } else {
+          old.client.stop();
+          if (after === "an upgrade") {
+            const writes = JSON.stringify([{ id: "one", change: { values } }]);
+            host.keychain.set(item, JSON.stringify({ [appId]: { writes } }));
+          }
+          vi.resetModules();
+          app = await import("../src/runtime.ts");
+          app.startRuntime();
+        }
+        const next = app.shownRuntime.get();
+        await whenState(next.client.store, (state) => state.apps?.length);
+        if (after === "an upgrade") {
+          expect(await next.openApps.waitingEntries()).toBe(1);
+          const { session } = await next.openApps.hold(appId).opened;
+          await vi.waitFor(() => expect(session.state.review?.canRetry).toBe(true));
+          expect(writes()).toHaveLength(0);
+          expect(session.state.review?.page).toEqual({ before: [["name", "Pear"]], values });
+          session.retry(session.state);
+        }
+        await vi.waitFor(async () => expect(await next.openApps.waitingEntries()).toBe(0));
+        expect(writes()).toHaveLength(1);
+        expect(
+          (await owner.apply({ type: "readApp", appId, stamp: stamp(owner.client) })).values,
+        ).toEqual(values);
+      } finally {
+        sent.mockRestore();
+        app.shownRuntime.get().client.stop();
+        host.session = null;
+        host.keychain.clear();
+        host.settings.clear();
+        host.opened = [];
+        vi.resetModules();
+      }
+    },
+  );
+
   it("#7851: a fresh code for the same computer keeps waiting entries, fields, drafts and their files", async () => {
     const first = await scriptedEngine([]);
     const maker = await peer(first.address);
@@ -1270,13 +1471,6 @@ describe("joining an engine by its link", () => {
     const { address } = await scriptedEngine([], { home: first.home });
     const owner = await peer(address);
     await connected(owner.client);
-    const link = async () => {
-      const host = new URL(address).host;
-      const { code } = (await owner.client.call("device.code.create", { host })) as {
-        code: string;
-      };
-      return pairLink(host, code);
-    };
     vi.resetModules();
     const ios = (await import("../src/host/index.ts")).createIosHost();
     const sessions = ios.engineSessions;
@@ -1312,7 +1506,7 @@ describe("joining an engine by its link", () => {
     const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
     const phone = startRuntime();
     try {
-      expect(await redeem(phone.setupCodes!, await link())).toBe("paired");
+      expect(await redeem(phone.setupCodes!, await linkFor(owner, address))).toBe("paired");
       const old = shownRuntime.get();
       await whenState(old.client.store, (state) => state.apps?.length);
       const { session, keep } = await old.openApps.hold(appId).opened;
@@ -1341,12 +1535,12 @@ describe("joining an engine by its link", () => {
       host.keychainLocked = true;
       old.drafts.set(draft, "This month");
       keep([["lift", "Benc"]]);
-      expect(await redeem(old.setupCodes!, await link())).toBe("failed");
+      expect(await redeem(old.setupCodes!, await linkFor(owner, address))).toBe("failed");
       expect(shownRuntime.get()).toBe(old);
       expect.soft(await owner.client.read("devices.list", {})).toMatchObject([{ id: previous.id }]);
       host.keychainLocked = false;
       save.mockRejectedValueOnce(new Error("locked"));
-      expect(await redeem(old.setupCodes!, await link())).toBe("failed");
+      expect(await redeem(old.setupCodes!, await linkFor(owner, address))).toBe("failed");
       expect(shownRuntime.get()).toBe(old);
       expect(ios.engineSessions.read()).toEqual([previous]);
       expect.soft(await owner.client.read("devices.list", {})).toMatchObject([{ id: previous.id }]);
@@ -1359,7 +1553,7 @@ describe("joining an engine by its link", () => {
         host.keychainLocked = false;
         stored = value;
       });
-      expect(await redeem(old.setupCodes!, await link())).toBe("paired");
+      expect(await redeem(old.setupCodes!, await linkFor(owner, address))).toBe("paired");
       const next = shownRuntime.get();
       await next.drafts.ready;
       await whenState(next.client.store, (state) => state.apps?.length);
@@ -1410,10 +1604,19 @@ describe("joining an engine by its link", () => {
     expect(await redeem(first.setup, await newLink())).toBe("paired");
     host.session = first.joined[0]!;
     const { startRuntime, shownRuntime } = await import("../src/runtime.ts");
+    const ios = (await import("../src/host/index.ts")).createIosHost();
+    const forget = vi.fn(async () => {
+      expect(shownRuntime.get()).toBe(runtime);
+    });
+    ios.widgets = { storedEngines: () => [], forget } as unknown as NonNullable<IosHost["widgets"]>;
+    onTestFinished(() => {
+      delete ios.widgets;
+    });
     const runtime = startRuntime();
     try {
       await whenState(runtime.client.store, (state) => state.connection.status === "connected");
       expect(await review(runtime.setupCodes!, await newLink()).redeem()).toBe("paired");
+      expect(forget).toHaveBeenCalledWith(host.session!.engineId);
       const next = shownRuntime.get();
       expect(next).not.toBe(runtime);
       expect(host.session?.id).not.toBe(first.joined[0]!.id);
@@ -1455,7 +1658,7 @@ describe("joining an engine by its link", () => {
     const again = await redeem(codes().setup, link);
     expect(again).toBe("code-refused");
     expect(codeProblemWords(again as "code-refused", at)).toBe(
-      "This code couldn't be used. It may have been used already. Make a new one in Clawtrate on your computer.",
+      "This code couldn't be used. It may have expired or been used already. Make a new one in Clawtrate on your computer.",
     );
 
     const selection = setupCodeSelection();
@@ -2271,4 +2474,19 @@ describe("a Wi-Fi pairing's computer by its own name on the local network", () =
     for (const address of ["localhost:4410", "", "studio local:4410", 4])
       expect(read({ ...record, address })).toEqual([session]);
   });
+});
+
+it("#7457: launch forgets widget records left by an unpaired computer", async () => {
+  vi.resetModules();
+  const ios = (await import("../src/host/index.ts")).createIosHost();
+  const forget = vi.fn(async () => {});
+  ios.widgets = { storedEngines: () => ["old"], forget } as unknown as NonNullable<
+    IosHost["widgets"]
+  >;
+  try {
+    (await import("../src/runtime.ts")).startRuntime();
+    expect(forget).toHaveBeenCalledWith("old");
+  } finally {
+    delete ios.widgets;
+  }
 });

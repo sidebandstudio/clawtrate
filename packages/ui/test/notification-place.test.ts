@@ -364,6 +364,7 @@ it("#7119: the Dock keeps another computer's unread reply even when its chat key
     name: "This Mac",
     current: true,
     connected: true,
+    tasksRead: true as const,
     bots: state.bots,
     tasksByBot: { otto: [main, other] },
   };
