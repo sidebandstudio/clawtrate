@@ -205,6 +205,8 @@ export function macComputer(
   // Kept when only the driver ends: what it goes by is no newer for that.
   let look: Look | undefined;
   let active: AbortController | undefined;
+  /** Until the action in `active` has ended, which can be a moment after it was stopped. */
+  let ending: Promise<void> | undefined;
   /** Until each driver closed here is gone. */
   let leaving: Promise<unknown> | undefined;
   let releaseFailed = false;
@@ -348,7 +350,9 @@ export function macComputer(
       return !releaseFailed;
     },
     async perform(action, signal, until): Promise<ComputerResult> {
-      // An answer after a stop says that nothing more goes in: whoever stopped it waits for one.
+      // An answer after a stop says that nothing more goes in: whoever stopped it waits for one. The
+      // stopped action can still wait for the Mac's own answer, which says nothing about a release.
+      while (active?.signal.aborted) await ending;
       if (leaving) await leaving;
       // Take control asks for a check after interrupting the driver. Refuse that handoff. While the
       // bot's run goes on, its own steps are refused too, and leave that answer for Take control.
@@ -358,6 +362,8 @@ export function macComputer(
       }
       if (active || signal.aborted) return { status: "failed" };
       active = new AbortController();
+      const { promise, resolve: ended } = Promise.withResolvers<void>();
+      ending = promise;
       const stop = AbortSignal.any([signal, active.signal]);
       signal.addEventListener("abort", close, { once: true });
       const started = macTime();
@@ -606,6 +612,7 @@ export function macComputer(
       } finally {
         signal.removeEventListener("abort", close);
         active = undefined;
+        ended();
       }
     },
   };

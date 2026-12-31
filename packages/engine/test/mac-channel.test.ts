@@ -266,6 +266,50 @@ it("#6835: after a stop the Mac answers only once the driver it closed is gone",
   expect(answered).toHaveBeenCalledWith({ status: "ready" });
 });
 
+it.each([
+  ["lets Take control go on", undefined, "ready"],
+  ["refuses it if the release isn't confirmed", "unconfirmed", "failed"],
+] as const)(
+  "#7298: a stop while the Mac is still being asked waits for that action's end, then %s",
+  async (_, release, status) => {
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    let slow = false;
+    const call = vi.fn<Driver["call"]>(async () => {
+      const size = { screen_width: 600, screen_height: 400, scale_factor: 1 };
+      return { details: { ...size, screenshot_width: 600, screenshot_height: 400 }, png: "p" };
+    });
+    const host = macComputer(
+      async () => {
+        if (slow) {
+          slow = false;
+          asked.resolve();
+          await answer.promise;
+        }
+        return "ready";
+      },
+      async () => true,
+      async () => ({ call, close: vi.fn(), gone: Promise.resolve(release) }),
+    );
+    await host.perform(shot, signal);
+    slow = true;
+    const stop = new AbortController();
+    const pressing = host.perform(key, stop.signal);
+    await asked.promise;
+    stop.abort();
+    const answered = vi.fn();
+    const check = host.perform({ action: "check" }, signal).then(answered);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Its driver is gone by now.
+    expect(answered).not.toHaveBeenCalled();
+    answer.resolve();
+    expect(await pressing).toEqual(failed);
+    await check;
+    expect(answered).toHaveBeenCalledWith({ status });
+    expect(call.mock.calls.map(([name]) => name)).toEqual(["get_desktop_state"]);
+  },
+);
+
 it("#7298: an older app never gets a release request or confirms another controller's release", async () => {
   const [socket, peer] = duplexPair();
   const engine = linkedComputer(vi.fn(), () => socket);
