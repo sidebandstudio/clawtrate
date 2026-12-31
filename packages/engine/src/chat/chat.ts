@@ -1251,7 +1251,7 @@ export class Chat {
   dismiss(from: From, seq: number): boolean {
     const live = this.#theirs(from, seq);
     if (live === undefined || live.state === "running") return false;
-    this.#end(seq, this.#alone(live.messageId));
+    this.#end(seq, { alone: this.#alone(live.messageId) });
     if (live.state === "asking") this.#press(seq, `${NO}${seq}`, "no");
     return true;
   }
@@ -1392,7 +1392,7 @@ export class Chat {
            AND (state = 'running' OR (state = 'waiting' AND begun = 1))`,
       )
       .all(linkId, place.threadId))
-      this.#end(Number(row.seq));
+      this.#end(Number(row.seq), { pressed: true });
   }
 
   /**
@@ -1409,7 +1409,7 @@ export class Chat {
       )
       .all(linkId, threadId))
       if (row.state === "claimed") this.#posting(Number(row.seq), "ended");
-      else this.#end(Number(row.seq));
+      else this.#end(Number(row.seq), { pressed: true });
   }
 
   /** The link, when it is there, this is its place and its person's, and they may still have it. */
@@ -1561,7 +1561,7 @@ export class Chat {
       // What waits, waits on while its bot is held. A turn still to begin looks for itself.
       if (live === undefined) this.#end(seq);
       else if (live.held && turnNow?.status === "running")
-        this.#stopHeld(turnNow, () => this.#end(seq, false, HELD));
+        this.#stopHeld(turnNow, () => this.#end(seq, { why: HELD }));
       else if (this.#expired(live)) {
         if (live.state === "asking") this.#settle(seq, "expired");
         // Its time ran out between the end of its turn and its post.
@@ -1589,7 +1589,7 @@ export class Chat {
           (row.status === "running" || this.#state.folderHeld(String(row.bot_id)) === undefined),
       )) {
       const turn = this.#state.turn(String(id))!;
-      const stop = () => void this.#commit("turn.stop", { turnId: turn.id });
+      const stop = () => this.#takeOrStop(turn.id);
       if (this.#state.folderHeld(String(botId)) === undefined) stop();
       else this.#stopHeld(turn, stop);
     }
@@ -1874,12 +1874,26 @@ export class Chat {
     return happened.map(({ kind }) => kind).join() === "task.created,message.sent";
   }
 
+  /** Ends a turn nobody pressed Stop on: one that waits goes with its message, any other is stopped. */
+  #takeOrStop(turnId: string, inside?: () => void, id?: string): void {
+    const turn = this.#state.turn(turnId);
+    // Of a retry that waits only the retry goes, as with a Stop.
+    if (turn?.status === "queued" && turn.retryOf === undefined)
+      this.#commit("queued.cancel", { messageId: turn.messageId }, inside, id);
+    else this.#commit("turn.stop", { turnId }, inside, id);
+  }
+
   /**
    * Ends open work: a message its bot never had goes, and a turn is stopped, in the same write.
-   * `why`: what ended it, which that write then says, but for one already stopped and one whose bot
-   * has answered.
+   * `pressed`: by their Stop in the thread, which leaves the message of a turn that waits in its
+   * task. `why`: what ended it, which that write then says, but for one already stopped and one whose
+   * bot has answered.
    */
-  #end(seq: number, alone = false, why?: typeof CHANGED | typeof HELD): void {
+  #end(
+    seq: number,
+    how: { alone?: boolean; why?: typeof CHANGED | typeof HELD; pressed?: boolean } = {},
+  ): void {
+    const { alone = false, why, pressed = false } = how;
     const row = this.#db
       .prepare(`SELECT state, message_id, turn_id FROM chat_events WHERE seq = ? AND ${OPEN}`)
       .get(seq);
@@ -1890,8 +1904,9 @@ export class Chat {
       this.#commit("chat.dismiss", { messageId: String(row.message_id), alone }, settle, id);
     else if (row.state === "running") {
       const turnId = String(row.turn_id);
-      const stopped = this.#state.turn(turnId)?.stopRequested === true;
-      this.#commit("turn.stop", { turnId }, settle, stopped ? undefined : id);
+      const as = this.#state.turn(turnId)?.stopRequested === true ? undefined : id;
+      if (pressed) this.#commit("turn.stop", { turnId }, settle, as);
+      else this.#takeOrStop(turnId, settle, as);
     } else settle();
   }
 
@@ -1900,7 +1915,7 @@ export class Chat {
     for (const row of this.#db
       .prepare(`SELECT seq FROM chat_events WHERE link_id = ? AND ${OPEN} ${which} ORDER BY seq`)
       .all(linkId))
-      this.#end(Number(row.seq), false, CHANGED);
+      this.#end(Number(row.seq), { why: CHANGED });
   }
 
   /** What became of a reply that was claimed. */

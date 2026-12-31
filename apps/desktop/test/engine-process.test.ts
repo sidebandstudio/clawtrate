@@ -1017,6 +1017,34 @@ describe("what the app says when its engine can't start", () => {
     expect(errors).toEqual([]);
   });
 
+  it("#8820: says another program has the record, not that an update waits, with Try again", async () => {
+    quietErrors();
+    const { engine, channels } = supervised();
+    const said = {
+      why: "blocked",
+      reason: "Another program is using record.sqlite.",
+      record: true,
+    };
+    channels[0]!.port2.postMessage({ type: "failed", code: "HELD", ...said });
+    const held = await engine.ready.catch((error: unknown) => error as EngineHeldError);
+    expect(held).toMatchObject({ code: "HELD", held: said });
+    const { dialog, boxes, errors } = fakeDialog([0]);
+    const start = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(held)
+      .mockResolvedValueOnce("runtime");
+    expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+    const here = process.platform === "darwin" ? "this Mac" : "this computer";
+    expect(boxes).toMatchObject([
+      {
+        message: "Clawtrate couldn't start",
+        detail: `Clawtrate can't open your chats yet. Another program is using record.sqlite. Your chats are safe. Fix that, then try again. If it goes on, restart ${here}.`,
+        buttons: ["Try again", quitWord(process.platform)],
+      },
+    ]);
+    expect(errors).toEqual([]);
+  });
+
   it("leaves on its other button, Esc or a close box", async () => {
     quietErrors();
     const { dialog, boxes } = fakeDialog([1]);
