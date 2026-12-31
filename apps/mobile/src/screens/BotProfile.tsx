@@ -148,7 +148,6 @@ import { barBack } from "../presentation/vertical-bar.ts";
 const IDLE_EFFORT: EffortSave = { busy: false, problem: null };
 /** A queued read whose profile was hidden or left: it steps out, so the reads behind it go on. */
 const HIDDEN = new Error("The bot profile isn't shown.");
-const UPDATE_FOR_SKILLS = "Update Clawtrate on your bots' machine to change skills.";
 
 type Readers = ReturnType<typeof createProfileReader>;
 type Detail =
@@ -869,13 +868,15 @@ export function BotProfile({
   const inMemories =
     detail?.kind === "context" || (detail?.kind === "memory" && detail.inMemories === true);
   const backFromSkill = useRef<() => void>(null);
+  const update = useEngineUpdate(connection);
+  const updateForSkills = `Update Clawtrate on ${update.computer} to change skills.`;
   const skillReason =
     at === null
       ? notConnected(machine)
       : !connection.canManage
         ? "This device has read-only access to this bot's skills."
         : !connection.library
-          ? UPDATE_FOR_SKILLS
+          ? updateForSkills
           : skills.status === "error" || (skills.status === "ready" && !listed)
             ? "Couldn't load this bot's skills."
             : null;
@@ -949,7 +950,6 @@ export function BotProfile({
     ),
     modifiers: [surface],
   });
-  const update = useEngineUpdate(connection);
   const whereItWorks = useWhereItWorks(bot, state, titled(WORKS_ON_WORDS.group));
   const fastRefusedNow =
     fastRefused?.scope === scope &&
@@ -1461,7 +1461,7 @@ export function BotProfile({
                     {engine && skillReason && skills.status !== "error" && (
                       <Words color="text-muted">{skillReason}</Words>
                     )}
-                    {engine && skillReason === UPDATE_FOR_SKILLS && update.open && (
+                    {engine && skillReason === updateForSkills && update.open && (
                       <UIButton
                         testID="profile-skills-update"
                         label={FIRST_RUN_WORDS.update}
@@ -1751,7 +1751,7 @@ export function BotProfile({
                           if (use === "memory") noteMemoryChanged(runtime);
                           if (use === "steps" && current()) setSkillSaves((n) => n + 1);
                         }}
-                        update={update.button}
+                        update={update}
                       />
                     ) : at === null ? (
                       <Txt color="text-muted">{notConnected(machine)}</Txt>
@@ -1817,7 +1817,7 @@ export function BotProfile({
                             )}
                             {engine &&
                               skill.hasCard &&
-                              skillReason === UPDATE_FOR_SKILLS &&
+                              skillReason === updateForSkills &&
                               update.button}
                             {unusedNames.includes(skill.key) && (
                               <Txt color="text-muted" testID="profile-skill-unused">

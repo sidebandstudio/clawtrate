@@ -4,7 +4,7 @@
 
 import type { ConnectionState, GatewayStamp } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, View } from "react-native";
+import { AccessibilityInfo } from "react-native";
 import {
   GONE_WORDS as W,
   UNKNOWN_AFTER_MS,
@@ -12,8 +12,9 @@ import {
 } from "../../../../packages/ui/src/gone-chat.ts";
 import { couldnt, TASK_FAILED, TASK_SAID } from "../../../../packages/ui/src/task-menu.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
-import { Button, Txt } from "./ui.tsx";
+import { TOUCH } from "../theme/index.ts";
+import { ComposerLine } from "./ComposerLine.tsx";
+import { Button } from "./ui.tsx";
 
 export function SettledChat({
   gone,
@@ -30,7 +31,6 @@ export function SettledChat({
   heard: boolean;
 }) {
   const { send, redact } = useRuntime();
-  const { c } = useTheme();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const settled = gone.how === "settled";
@@ -72,26 +72,7 @@ export function SettledChat({
     }
   };
   return (
-    <View
-      testID="settled-elsewhere"
-      style={{
-        flexDirection: "row",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: S["space-3"],
-        paddingHorizontal: S["space-4"],
-        paddingVertical: S["space-2"],
-        // The chat passes under the message box it stands on.
-        backgroundColor: c.bg,
-      }}
-    >
-      <Txt
-        size={S["text-sm"]}
-        color="text-muted"
-        style={{ flexGrow: 1, flexShrink: 1, flexBasis: 160 }}
-      >
-        {line}
-      </Txt>
+    <ComposerLine testID="settled-elsewhere" words={line}>
       {settled && canReopen && (
         <Button
           testID="settled-reopen"
@@ -103,6 +84,6 @@ export function SettledChat({
           onPress={() => void reopen()}
         />
       )}
-    </View>
+    </ComposerLine>
   );
 }

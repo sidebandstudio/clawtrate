@@ -3348,6 +3348,15 @@ export function Chat({
   );
   const reply = chatReplyIdentity(rows, transcript);
   const faceEnding = chatFaceEnding(transcript?.runs);
+  const settledLine = gone && (
+    <SettledChat
+      gone={gone}
+      connection={state.connection}
+      opened={opened}
+      canReopen={writes && may.writes && !task.cantChange}
+      heard={!obscured}
+    />
+  );
   const statusStrip = (compact = false) => (
     <View style={{ paddingHorizontal: S["space-3"] }}>
       <StatusStrip state={state} taskKey={task.key} phase={phase} retry={retry} compact={compact} />
@@ -3763,6 +3772,15 @@ export function Chat({
       <KeyboardStickyView
         offset={{ opened: footGap }}
         onLayout={({ nativeEvent }) => setFootHeight(nativeEvent.layout.height)}
+        // Never taller than what the header and the keyboard leave: what stands over the message
+        // box scrolls instead, so the box and Send stay in reach.
+        style={{
+          flexShrink: 1,
+          ...(viewHeight > 0 &&
+            footHeight > 0 && {
+              maxHeight: Math.max(0, viewHeight + footHeight - keyboardInset - readingTop),
+            }),
+        }}
       >
         {/* The chat fades under the message box, down to the keyboard or the screen's foot. */}
         {hasComposer && (
@@ -3794,19 +3812,16 @@ export function Chat({
           </Txt>
         )}
         {hasComposer && actions.inlineQuote && <ClockRow>{actions.inlineQuote}</ClockRow>}
-        {gone && (
-          <SettledChat
-            gone={gone}
-            connection={state.connection}
-            opened={opened}
-            canReopen={writes && may.writes && !task.cantChange}
-            heard={!obscured}
-          />
-        )}
+        {(!hasComposer || actions.inlineQuote) && settledLine}
         {hasComposer && (
-          <View style={actions.inlineQuote ? { display: "none" } : undefined}>
-            <NeedsSubscriptionLine bot={bot} state={state} />
+          <View style={actions.inlineQuote ? { display: "none" } : { flexShrink: 1 }}>
             <Composer
+              over={
+                <>
+                  {!actions.inlineQuote && settledLine}
+                  <NeedsSubscriptionLine bot={bot} state={state} />
+                </>
+              }
               team={
                 team && task.teamChat
                   ? { chat: task.teamChat, info: team, bots: state.bots }
@@ -3837,12 +3852,16 @@ export function Chat({
                   ready && (
                     <View
                       testID="secret-closed"
-                      style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}
+                      style={{
+                        flexDirection: stacked(fontScale) ? "column" : "row",
+                        alignItems: stacked(fontScale) ? "flex-start" : "center",
+                        gap: S["space-3"],
+                      }}
                     >
                       <View
                         accessible
                         accessibilityLabel={`${CLOSED_SECRET.title} ${CLOSED_SECRET.text}`}
-                        style={{ flex: 1 }}
+                        style={!stacked(fontScale) && { flex: 1 }}
                       >
                         <Txt size={S["text-sm"]} weight="medium">
                           {CLOSED_SECRET.title}

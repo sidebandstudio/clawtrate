@@ -21,7 +21,11 @@ import { drawOver, engineChat, type EngineChat, type ScriptStep } from "./fixtur
 import { waitForScreen as wait } from "./fixtures/render.ts";
 import { memoryStorage, sleep } from "./fixtures/waits.ts";
 
-const native = vi.hoisted(() => ({ announced: [] as string[], copied: [] as string[] }));
+const native = vi.hoisted(() => ({
+  announced: [] as string[],
+  copied: [] as string[],
+  fontScale: 1,
+}));
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -45,7 +49,10 @@ vi.mock("react-native", async () => {
       isVisible: () => false,
       dismiss: () => {},
     },
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => ({
+      ...{ width: 390, height: 844, scale: 3 },
+      fontScale: native.fontScale,
+    }),
     AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
@@ -91,6 +98,7 @@ const WORDS = "A long message about the garden plan";
 beforeEach(() => {
   native.announced = [];
   native.copied = [];
+  native.fontScale = 1;
 });
 
 type Seen = { shown: boolean; left: string | null; backs: number };
@@ -176,6 +184,62 @@ it("#8479: a chat settled on the Mac keeps its words, and sends them once Reopen
   await wait(() => all(renderer, "settled-elsewhere").length === 0);
   expect(native.announced).toContain("Reopened Disk space.");
   await wait(() => chat.sent("message.send").length === 1);
+});
+
+const styleOf = (node: ReactTestInstance) => Object.assign({}, ...[node.props.style].flat(9));
+
+it("#8743: at the largest text sizes Reopen stands under its line, and what is over the message box scrolls before the box or Send leaves the screen", async () => {
+  for (const large of [false, true]) {
+    native.fontScale = large ? 3.12 : 1;
+    const { renderer, settle } = await opened();
+    await type(renderer, WORDS);
+    const fieldMost = () => styleOf(one(renderer, "composer-field")).maxHeight as number;
+    const before = fieldMost();
+    await settle();
+    await wait(() => all(renderer, "settled-reopen").length === 1);
+    // The box gives the line room for its words.
+    expect(fieldMost() < before).toBe(large);
+    const line = one(renderer, "settled-elsewhere");
+    expect(styleOf(line).flexDirection).toBe(large ? "column" : "row");
+    if (!large) continue;
+    expect(styleOf(line).flexShrink).toBe(1);
+    expect(styleOf(one(renderer, "settled-elsewhere-words"))).toEqual({
+      flexGrow: 0,
+      flexShrink: 1,
+    });
+    expect(styleOf(one(renderer, "composer-above"))).toMatchObject({ flexGrow: 0, flexShrink: 1 });
+    // From the box's line up to the foot, each may be made smaller by the one around it.
+    const foot = renderer.root.find((node) => (node.type as unknown) === "KeyboardStickyView");
+    for (let at = line.parent!; at !== foot; at = at.parent!)
+      if (typeof at.type === "string") expect(styleOf(at).flexShrink).toBe(1);
+    const box = one(renderer, "composer");
+    expect(styleOf(box).flexShrink ?? 0).toBe(0);
+    const list = renderer.root.findAll(
+      (node) => typeof node.type === "string" && node.props.testID === "transcript",
+    )[0]!;
+    await act(async () => list.props.onLayout({ nativeEvent: { layout: { height: 500 } } }));
+    await act(async () => foot.props.onLayout({ nativeEvent: { layout: { height: 300 } } }));
+    expect(styleOf(foot).maxHeight).toBeLessThanOrEqual(800);
+  }
+});
+
+it("#8744: Send in a chat whose fate isn't known, or that was settled, says why it waits once", async () => {
+  for (const settled of [false, true]) {
+    const { renderer, runtime, settle } = await opened();
+    if (!settled) {
+      const { send } = runtime;
+      runtime.send = ((command) =>
+        command.type === "listArchived" ? new Promise(() => {}) : send(command)) as typeof send;
+    }
+    await type(renderer, WORDS);
+    await settle();
+    await wait(() => all(renderer, "settled-elsewhere").length === 1);
+    await press(one(renderer, "send"));
+    expect(all(renderer, "composer-waits")).toHaveLength(0);
+    const why = settled ? "to send your message" : "Sending waits until it’s clear why.";
+    expect(textOf(renderer.root).split(why)).toHaveLength(2);
+    expect(one(renderer, "composer-field").props.value).toBe(WORDS);
+  }
 });
 
 it("#8479: a chat deleted on the Mac says so and keeps what was typed, to copy or discard", async () => {

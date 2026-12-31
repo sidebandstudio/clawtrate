@@ -322,7 +322,7 @@ describe("Task details", () => {
       [[card], { ...asking, connection: { ...asking.connection, canApprove: false } }],
     ] as const) {
       const screen = await open([...approvals], now);
-      expect(texts(screen).join()).toContain("Turn on Screen Recording for Clawtrate on the Mac");
+      expect(texts(screen).join()).toContain("Turn on Screen Recording for Clawtrate on Garden");
       expect(buttons(screen)).not.toContain(label);
       vi.useRealTimers();
     }
@@ -499,7 +499,7 @@ describe("Task details", () => {
     await act(async () => late.resolve(true));
     expect(screen.send).toHaveBeenCalledWith({ ...control, take: false });
     expect(texts(screen)).not.toContain("You have control. Bot input is paused.");
-    expect(texts(screen)).toContain("Couldn’t change control. Check the Mac and try again.");
+    expect(texts(screen)).toContain("Couldn’t change control. Check Garden and try again.");
   });
 
   it("#3350: losing the Mac capability hands back control and discards the screen", async () => {
@@ -597,7 +597,7 @@ describe("Task details", () => {
     const field = screen.root.find(
       (node) =>
         String(node.type) === "TextInput" &&
-        node.props.accessibilityLabel === "Text to type on the Mac",
+        node.props.accessibilityLabel === "Text to type on Garden",
     );
     await act(async () => field.props.onChangeText("x".repeat(33)));
     expect(button(screen, "Type").props.disabled).toBe(true);

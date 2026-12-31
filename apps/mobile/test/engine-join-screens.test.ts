@@ -27,6 +27,7 @@ import {
   Welcome,
 } from "../src/screens/Connect.tsx";
 import { engineConnectView } from "../src/navigation.ts";
+import { ATTACH_WORDS } from "../src/presentation/attachments.ts";
 import { ENGINE_CODE_WORDS, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import { accessWords, engineVersionWords } from "../src/presentation/gateway-state.ts";
 import { parseEngineLink } from "../src/engine-link.ts";
@@ -399,6 +400,19 @@ describe("joining an engine, on screen", () => {
       await press(renderer, "open-iphone-settings");
       expect(opened).toEqual(["app-settings:"]);
     }
+  });
+
+  it("#8746: Scan's page says the camera is off as a chat does, centred under its title", async () => {
+    const renderer = await draw(
+      createElement(SetupCodeEntry, { source: "scan", onBack: () => {} }),
+      { engine: true, setupCodes: engineCodes("paired"), prepareScan: async () => "camera-off" },
+    );
+    const note = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "setup-code-camera-note",
+    );
+    const off = ATTACH_WORDS.cameraOff.split(". ")[0]!;
+    expect(texts(renderer)).toContain(`${off}. Paste a setup code instead.`);
+    expect(Object.assign({}, ...[note.props.style].flat(9)).textAlign).toBe("center");
   });
 
   it("#8716: back from iPhone Settings with the camera on, Scan opens again, and a code already typed stays", async () => {

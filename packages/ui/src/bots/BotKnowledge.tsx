@@ -87,7 +87,7 @@ import {
   REMOVE_STEPS,
   REMOVE_THIS_MEMORY,
   STEPS_EDITED,
-  STEPS_UNCHECKED,
+  stepsUnchecked,
   removedLine,
   removeFileLine,
   removeMemoryLine,
@@ -1050,7 +1050,7 @@ export function KnowledgePage({
                         data-size="sm"
                         onClick={() => {
                           const { name, hash, made } = each;
-                          if (hash === undefined) return setError(STEPS_UNCHECKED);
+                          if (hash === undefined) return setError(stepsUnchecked());
                           askRemove({
                             kind: "steps",
                             name,

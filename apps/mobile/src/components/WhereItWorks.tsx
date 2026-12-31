@@ -38,7 +38,7 @@ import {
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
 import { useState, type ComponentProps } from "react";
-import { AccessibilityInfo, Modal, View } from "react-native";
+import { AccessibilityInfo, Modal } from "react-native";
 import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { computerLabel, machineName } from "../../../../packages/ui/src/format.ts";
 import { moveLine } from "../../../../packages/ui/src/bots/rule-words.ts";
@@ -56,12 +56,13 @@ import { useYesToChange } from "../decides-itself.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { readsEarlier, runsOnLead } from "../presentation/runs-on.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, useTheme } from "../theme/index.ts";
+import { useTheme } from "../theme/index.ts";
 import { Words } from "./FormWords.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { ComposerLine } from "./ComposerLine.tsx";
+import { Button, SHEET_TURNS } from "./ui.tsx";
 
 /** Works on's value for this engine's own computer: its menu's tags are machine ids. */
 const HOME = "";
@@ -476,27 +477,12 @@ export function MoveSheet({
  */
 export function NeedsSubscriptionLine({ bot, state }: { bot: Bot; state: ClawtrateState }) {
   const { redact } = useRuntime();
-  const { c } = useTheme();
   const { connection } = state;
   const [choosing, setChoosing] = useState(false);
   if (bot.needsSubscription !== true) return null;
   const words = redact(W.needsSubscription(bot.name, machineName(connection)));
   return (
-    <View
-      testID="needs-subscription-line"
-      style={{
-        flexDirection: "row",
-        alignItems: "center",
-        gap: S["space-3"],
-        paddingHorizontal: S["space-4"],
-        paddingVertical: S["space-2"],
-        // The chat passes under the message box it stands on.
-        backgroundColor: c.bg,
-      }}
-    >
-      <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
-        {words}
-      </Txt>
+    <ComposerLine testID="needs-subscription-line" words={words}>
       {connection.canManage && runsComputer(connection) && (
         <Button
           testID="needs-subscription-choose"
@@ -508,6 +494,6 @@ export function NeedsSubscriptionLine({ bot, state }: { bot: Bot; state: Clawtra
       {choosing && (
         <MoveSheet bot={bot} to={null} state={state} onClose={() => setChoosing(false)} />
       )}
-    </View>
+    </ComposerLine>
   );
 }

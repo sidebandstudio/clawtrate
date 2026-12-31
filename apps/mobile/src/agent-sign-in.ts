@@ -13,7 +13,7 @@ import {
   type SignInAccount,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Linking } from "react-native";
+import { AccessibilityInfo, Alert, Linking } from "react-native";
 import { ENGINE_AGENT_NAMES } from "../../../packages/ui/src/bots/words.ts";
 import { machineName } from "../../../packages/ui/src/format.ts";
 import { mayUpdateAgent } from "../../../packages/ui/src/setup/agent-update.ts";
@@ -250,10 +250,26 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
       },
     );
   };
-  /** Signs in subscription `key`, once the person has said how where the engine asks them to. */
+  /**
+   * Signs in subscription `key`, once the person has said how where the engine asks them to. This
+   * screen holds one page or code at a time, so starting another asks first.
+   */
   const start = (key: string) => {
-    if (left.current || !current() || (held.current?.key === key && held.current.step !== "said"))
-      return;
+    const going = held.current;
+    if (left.current || !current() || (going?.key === key && going.step !== "said")) return;
+    if (going === null || !("expiresAt" in going)) return choose(key);
+    const { agent } = signInOf(going.key);
+    Alert.alert(
+      W.stopSigningIn(ENGINE_AGENT_NAMES[agent] ?? agent),
+      W.stopSigningInLine,
+      [
+        { text: W.keepSigningIn, style: "cancel" },
+        { text: W.stopAndSignIn, onPress: () => choose(key) },
+      ],
+      { userInterfaceStyle: scheme },
+    );
+  };
+  const choose = (key: string) => {
     const { agent } = signInOf(key);
     const accounts = state.engineAgents?.find((each) => each.agent === agent)?.signInAccounts;
     if (accounts === undefined) return begin(key);
