@@ -499,6 +499,7 @@ describe("previewing a task's next turn", () => {
           return context!;
         },
         opened: () => on.agent.opened.at(-1)!,
+        sessions: () => on.agent.opened.length,
         seen: async () => (await read(on.peer, { botId, taskId })) as TurnContext,
       };
     }
@@ -727,6 +728,19 @@ describe("previewing a task's next turn", () => {
       expect(bot.opened().resumeSessionId).toBe("conversation-1");
       expect(bot.opened().instructions).toContain("Answers in French.");
       expect(bot.opened().instructions).toContain("- Likes tea.");
+    });
+
+    it("#8758: a Claude bot's changed instructions reach the next message of a chat that is open", async () => {
+      const bot = await begun("claude");
+      await bot.next();
+      expect(bot.sessions()).toBe(1);
+      bot.write("AGENTS.md", "Sign every reply as Pip.\n");
+      // Its program loads the file only as it starts.
+      expect(await bot.next()).not.toMatch(TOLD);
+      expect(bot.sessions()).toBe(2);
+      expect(bot.opened().resumeSessionId).toBe("conversation-1");
+      await bot.next();
+      expect(bot.sessions()).toBe(2);
     });
 
     it("#8108: shortening a full memory gives the same chat newly visible notes once across a restart", async () => {

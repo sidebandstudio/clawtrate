@@ -469,8 +469,9 @@ export interface BotSetup {
   /** Checked where the session opens. A change here opens a new session there (`keyOf`). */
   readonly remoteReferences?: readonly GivenReference[];
   /**
-   * On Codex, the bot's `AGENTS.md` where its program loads it itself, not in that text: it does
-   * so only as a conversation begins, so the engine reads it too, to tell one of a change.
+   * The bot's `AGENTS.md` where its program loads it itself, not in that text. It does so only as it
+   * starts, or on Codex as a conversation begins, so the engine reads it too: a change here opens a
+   * new session (`keyOf`), and one on Codex is told of it.
    */
   readonly loadedInstructions?: string;
   /** The parts of its own text not known now (`givenText`): a file there could not be read. */
@@ -2638,6 +2639,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       : files.give(turn.taskId, ids);
   };
 
+  /** Where the bot reads a file a person sent earlier in the task, for a new conversation there. */
+  const pathOf = (taskId: string) => (fileId: string) => {
+    try {
+      return files?.give(taskId, [fileId])[0]?.path;
+    } catch {
+      return undefined;
+    }
+  };
+
   /**
    * The files the message carries, put on the machine the turn runs on (`MachineHub.carry`) before
    * anything of the message is given there. Undefined when that ended with the turn, or a Stop.
@@ -3707,6 +3717,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           readTask: granted !== undefined,
           elsewhere,
           asks: opensAsking(bot) === true,
+          ...(machine === undefined && { pathOf: pathOf(task.id) }),
         });
     const earlier = messages.slice(
       0,
@@ -4550,6 +4561,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               elsewhere,
               asks,
               without: new Set(replies),
+              ...(held.machine === undefined && { pathOf: pathOf(task.id) }),
             })
           : held.history;
       const owing = history !== undefined && held.resumedOwing;
