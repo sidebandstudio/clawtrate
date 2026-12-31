@@ -2464,13 +2464,22 @@ export const Rail = memo(function Rail({
   useEffect(() => {
     if (refocus) focusBot(refocus.bot);
   }, [refocus]);
-  // The bot whose row has the keyboard, "" for anything else in the rail. Folding or widening the
-  // rail takes rows away: the keyboard goes to that bot's, or else to the open one's.
-  const heldBot = useRef<string | null>(null);
+  // The bot whose row has the keyboard, with its computer's, or neither for anything else in the rail.
+  // Folding or widening the rail takes rows away: the keyboard goes to that bot's, or else to the open
+  // one's.
+  const heldBot = useRef<{ bot: string | undefined; row: string | undefined } | null>(null);
   useEffect(() => {
     const at = document.activeElement;
-    if (heldBot.current !== null && !mouseWasLast() && (at === null || at === document.body))
-      focusBot(heldBot.current || (selection.bot?.id ?? ""));
+    const held = heldBot.current;
+    if (!held || mouseWasLast() || (at !== null && at !== document.body)) return;
+    // Two computers can have a bot with the same id.
+    const row =
+      held.row &&
+      listRef.current?.querySelector<HTMLElement>(
+        `:is(.bot, .pin)[data-row="${CSS.escape(held.row)}"]`,
+      );
+    if (row) row.focus();
+    else focusBot(held.bot ?? selection.bot?.id ?? "");
     // Only as the width changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pictures]);
@@ -4099,7 +4108,7 @@ export const Rail = memo(function Rail({
       inert={inert}
       onFocus={(event) => {
         const row = event.target.closest(".bot-group")?.querySelector<HTMLElement>("[data-bot]");
-        heldBot.current = row?.dataset.bot ?? "";
+        heldBot.current = { bot: row?.dataset.bot, row: row?.dataset.row };
       }}
       onBlur={() => (heldBot.current = null)}
     >

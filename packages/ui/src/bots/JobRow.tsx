@@ -86,15 +86,18 @@ export function JobRow({
   }, [left]);
   // Saved or left, the field takes the keyboard with it: back to the row's button.
   const row = useRef<HTMLDListElement>(null);
-  const isOpen = open !== null;
-  useEffect(
-    () => () => {
-      const button = isOpen && row.current?.querySelector<HTMLElement>("[data-bs-job]");
-      if (button && !mouseWasLast() && window.document.activeElement === window.document.body)
-        button.focus({ preventScroll: true });
-    },
-    [isOpen],
-  );
+  const leftOn = useRef<string | null>(null);
+  useEffect(() => {
+    if (open) leftOn.current = bot.id;
+    if (open || leftOn.current === null) return;
+    // After a reconnect the row is no button until the job is read again: it waits for that.
+    const button = row.current?.querySelector<HTMLElement>("[data-bs-job]");
+    if (!button) return;
+    const page = window.document;
+    if (leftOn.current === bot.id && !mouseWasLast() && page.activeElement === page.body)
+      button.focus({ preventScroll: true });
+    leftOn.current = null;
+  });
   // What was typed and couldn't be saved stays for this engine's bot. The field opens on it, held to
   // the job it was typed over: one changed elsewhere since is never written over unseen.
   const engineId = (open ?? shown)?.stamp.gatewayId ?? null;

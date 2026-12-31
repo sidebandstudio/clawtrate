@@ -68,6 +68,28 @@ test("#8963: a button on again as another action doesn't get the keyboard back",
   await expect(page.locator("body")).toBeFocused();
 });
 
+test("#8963: a save that ends while the mouse button is held doesn't take the keyboard", async ({
+  page,
+}) => {
+  await page.goto(URL);
+  await expect(page.locator(".rail")).toBeVisible();
+  await page.evaluate(() => {
+    const button = document.body.appendChild(document.createElement("button"));
+    button.textContent = "Check now";
+    button.onclick = () => (button.disabled = true);
+    button.focus();
+  });
+  await page.keyboard.press("Enter");
+  const check = page.getByRole("button", { name: "Check now", disabled: true });
+  await expect(check).toBeVisible();
+  await page.mouse.move(640, 400);
+  await page.mouse.down();
+  await check.evaluate((button: HTMLButtonElement) => (button.disabled = false));
+  await expect(page.getByRole("button", { name: "Check now", disabled: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Check now" })).not.toBeFocused();
+  await page.mouse.up();
+});
+
 test("#8964: folding the sidebar keeps the keyboard on its button, or on the bot it was in", async ({
   page,
 }) => {
@@ -165,6 +187,25 @@ test("#8966: a memory edited, added or forgotten leaves the keyboard on what is 
   await item("Nests by the weir").getByRole("button", { name: "Forget" }).press("Enter");
   await expect(item("Nests by the weir")).toHaveCount(0);
   await expect(edit("Feeds at dusk and dawn")).toBeFocused();
+});
+
+test("#8966: a memory left after another device forgot one before it keeps the keyboard", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Ringplover");
+  // Two files: a change in the item's own one moves its form to the head of the list.
+  await seedWriteMemory(URL, botId, "USER.md", "- Roosts late\n");
+  await seedWriteMemory(URL, botId, "MEMORY.md", "- Feeds at dusk\n- Rings at dawn\n");
+  const pane = await openSettings(page, "Ringplover");
+  await pane.getByRole("button", { name: "Memory", exact: true }).press("Enter");
+  const item = (words: string) => pane.getByRole("listitem").filter({ hasText: words });
+  const edit = item("Feeds at dusk").getByRole("button", { name: "Edit" });
+  await edit.press("Enter");
+  await pane.getByRole("button", { name: "Cancel" }).focus();
+  await seedWriteMemory(URL, botId, "USER.md", "");
+  await expect(item("Roosts late")).toHaveCount(0);
+  await page.keyboard.press("Enter");
+  await expect(edit).toBeFocused();
 });
 
 test("#8966: a conversation's note edited or forgotten keeps the keyboard, on the page's title once none is left", async ({

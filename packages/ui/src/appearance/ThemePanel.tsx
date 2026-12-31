@@ -219,13 +219,15 @@ function Editor({
   const named = name.trim() || (editing ? editing.name : "");
   useEffect(() => themePanel.report(changed, named), [changed, named]);
 
-  // Closed, the panel gives the keyboard back to what opened it.
+  // Closed, the panel gives the keyboard back to what opened it. Taken once: StrictMode runs this again
+  // with the keyboard already in the panel.
+  const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
+    opener.current ??= document.activeElement as HTMLElement | null;
     return () => {
       requestAnimationFrame(() => {
         if (!mouseWasLast() && document.activeElement === document.body)
-          opener?.focus({ preventScroll: true });
+          opener.current?.focus({ preventScroll: true });
       });
     };
   }, []);

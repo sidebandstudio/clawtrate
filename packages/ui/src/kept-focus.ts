@@ -27,7 +27,7 @@ export function keepFocusOverSaves(page: Document): () => void {
   };
   const onFocus = (event: FocusEvent) => hold(event.target);
   // The mouse needs no keyboard given back, and a focus ring would come with it.
-  const onPointerUp = () => {
+  const onPointer = () => {
     byMouse = true;
     hold(null);
   };
@@ -48,12 +48,15 @@ export function keepFocusOverSaves(page: Document): () => void {
   });
   watch.observe(page, { subtree: true, attributes: true, attributeFilter: ["disabled"] });
   page.addEventListener("focusin", onFocus);
-  page.addEventListener("pointerup", onPointerUp, { capture: true });
+  // Both: a save can end while the button is held, and what the press focuses is held after it.
+  page.addEventListener("pointerdown", onPointer, { capture: true });
+  page.addEventListener("pointerup", onPointer, { capture: true });
   page.addEventListener("keydown", onKey, { capture: true });
   return () => {
     watch.disconnect();
     page.removeEventListener("focusin", onFocus);
-    page.removeEventListener("pointerup", onPointerUp, { capture: true });
+    page.removeEventListener("pointerdown", onPointer, { capture: true });
+    page.removeEventListener("pointerup", onPointer, { capture: true });
     page.removeEventListener("keydown", onKey, { capture: true });
   };
 }

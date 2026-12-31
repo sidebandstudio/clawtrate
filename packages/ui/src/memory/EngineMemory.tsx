@@ -261,13 +261,18 @@ export function useMemoryItems({
   // A form that closes and a forgotten row take the keyboard with them too: to what stands in their
   // place, or else to the group's Add.
   const held = useRef<{ control: Element; group: Element; at: number } | null>(null);
+  const placeIn = (group: Element, control: Element) => {
+    const row = control.closest("li");
+    return row ? [...group.querySelectorAll(ROWS)].indexOf(row) : -1;
+  };
   const holdPlace = ({ target, currentTarget }: FocusEvent<HTMLElement>) => {
-    const row = target.closest("li");
-    const at = row ? [...currentTarget.querySelectorAll(ROWS)].indexOf(row) : -1;
+    const at = placeIn(currentTarget, target);
     held.current = { control: target, group: currentTarget, at };
   };
   useEffect(() => {
     const was = held.current;
+    // Another device can add or forget an item before it.
+    if (was?.control.isConnected) was.at = placeIn(was.group, was.control);
     if (busy || !was || was.control.isConnected) return;
     held.current = null;
     if (mouseWasLast() || document.activeElement !== document.body) return;
