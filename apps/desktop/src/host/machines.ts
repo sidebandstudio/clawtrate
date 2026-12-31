@@ -543,7 +543,7 @@ type Watching = {
   end(): void;
 };
 
-/** How long a computer connected anew has to say whether a message still without an answer came. */
+/** How long an engine joined by a link has to say whether a message still without an answer came. */
 const CAME_WAIT_MS = 4_000;
 /** Until the machine or endMade takes over, the try owns the slot and forward together. */
 type PairingAttempt = { pending?: { slot: RemovalSlot; held: Held } };
@@ -1658,15 +1658,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   /**
    * What became of a message, by the engine `client` is connected to: it closes the message's id, so
    * one it doesn't have can't come any more, also not from a session that still holds there. Null
-   * where it can't say, or not in time: then the message may still have come.
+   * where it can't say: then the message may still have come.
    */
   const closedBy =
     (client: EngineClient): Took =>
-    (taskId, id) => {
+    async (taskId, id) => {
+      const made = await client.settleSend(taskId, id);
+      return typeof made === "string" || made;
+    };
+  /** The same as `asks` finds it, or null when that takes too long for a link just used. */
+  const inTime =
+    (asks: Took): Took =>
+    (...asked) => {
       const late = Promise.withResolvers<null>();
       const timer = setTimeout(() => late.resolve(null), CAME_WAIT_MS);
-      const said = client.settleSend(taskId, id).then((made) => typeof made === "string" || made);
-      return Promise.race([said, late.promise]).finally(() => clearTimeout(timer));
+      return Promise.race([asks(...asked), late.promise]).finally(() => clearTimeout(timer));
     };
   /** How each machine's client dials: a later connection may bring the same client a new way. */
   const dials = new WeakMap<EngineClient, (url: string) => EngineSocket>();
@@ -2318,12 +2324,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     machine.checkOpen = false;
     machine.keyAsked = 0;
     machine.endAsked = 0;
-    // The same engine, by its id and its key, says whether a message still without an answer came
-    // (#5762); another one is asked nothing of it. A session it ended takes nothing more, so there
-    // what it holds now is enough.
+    // The engine this computer had, by its id and the key kept for it, says whether a message still
+    // without an answer came (#5762). Any other, or one whose key wasn't known, isn't asked. A
+    // session it ended takes nothing more, so there what it holds now is enough.
     const itsEngine = before.client?.state.connection.gatewayId ?? before.kept?.engineId;
-    if (before.client !== next && !another && itsEngine === engineId)
-      before.client?.replacedBy(machine.revoked ? next.holds : closedBy(next));
+    if (known !== undefined && !another && itsEngine === engineId) {
+      const asks = machine.revoked ? next.holds : closedBy(next);
+      before.client?.replacedBy(given ? inTime(asks) : asks);
+    }
     machine.client = next;
     machine.forward = held;
     attempt.pending?.slot.release();

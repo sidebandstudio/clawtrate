@@ -4,12 +4,14 @@
 import { unansweredSend } from "@clawtrate/core";
 import { BACK, createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { once } from "node:events";
-import { rmSync } from "node:fs";
+import { readdirSync, rmSync } from "node:fs";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
+import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 
-import { chat, type engineBox, heldWaits, until } from "./engine-box.ts";
+import * as sockets from "../../src/host/machine-socket.ts";
+import { chat, type engineBox, heldWaits, type Say, until } from "./engine-box.ts";
 import { added } from "./stream-pc.ts";
 
 /** The wire to an engine: what of it is `lost`, and `cut` ends all on it. */
@@ -47,13 +49,19 @@ async function wire(port: () => number) {
   return is;
 }
 
-type Frame = { id?: string; kind?: string; payload?: Record<string, unknown> };
+type Frame = {
+  t: string;
+  id?: string;
+  kind?: string;
+  taskId?: string;
+  payload?: Record<string, unknown>;
+};
 /**
- * What the app writes to that computer's engine from now on. `stops`: what becomes of each settle
- * (`message.settle`) in place of going there.
+ * What the app writes to that computer's engine from now on, once it showed its key. `stops` takes
+ * a frame in place of its going there.
  */
 function writes() {
-  const is = { frames: [] as string[], stops: null as ((socket: WebSocket) => void) | null };
+  const is = { frames: [] as string[], stops: (_frame: Frame, _socket: WebSocket) => false };
   const { send } = WebSocket.prototype;
   const spy = vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (
     this: WebSocket,
@@ -62,8 +70,7 @@ function writes() {
     // The app's own, once the engine showed its key there; the box's owner dials it by its port.
     if (this.url === "ws://engine/ws" && typeof given[0] === "string") {
       is.frames.push(given[0]);
-      if (is.stops && (JSON.parse(given[0]) as Frame).kind === "message.settle")
-        return is.stops(this);
+      if (is.stops(JSON.parse(given[0]) as Frame, this)) return;
     }
     return send.apply(this, given);
   });
@@ -78,8 +85,9 @@ async function sent(
   streams: boolean,
   lost: "words" | "answer",
   boxed?: Parameters<typeof engineBox>[0],
+  say: Say = {},
 ) {
-  const made = await added({ streams }, { boxed });
+  const made = await added({ streams, ...say }, { boxed });
   const { box, fake, runtime, shows, connected } = made;
   const to = await wire(() => box.engine.port);
   const app = writes();
@@ -197,31 +205,34 @@ it("#5762: where the new sign-in may not see the chat, a message that came is gi
   expect(runtime.client.state.bots).toEqual([]);
 });
 
-/** That computer's link, used while the connection is gone and the sign-in it had still holds. */
-async function linked(lost: "words" | "answer") {
-  const made = await sent(true, lost);
-  const { box, runtime, shows, to } = made;
-  // The app's own tries wait: the link is what gets in.
-  const waits = heldWaits(20, 40, 80, 4_000);
-  to.cut();
-  await shows((state) => state.connection.status === "reconnecting");
+/** What pastes a link that computer's engine made now on its page. */
+async function pastes({ box, runtime }: Awaited<ReturnType<typeof sent>>) {
   const { code } = (await box.owner.call("device.code.create", { host: null })) as { code: string };
   const link = engineLink(`127.0.0.1:${box.engine.port}`, code, undefined, box.owner.engineKey!);
-  to.lost = null;
-  const homeId = runtime.client.state.botHomeId!;
-  return { ...made, waits, use: () => runtime.connect(link, "window-one", homeId) };
+  return () => runtime.connect(link, "window-one", runtime.client.state.botHomeId!);
+}
+/** A message sent as the connection goes, whose sign-in there still holds, and a link to paste. */
+async function linked(lost: "words" | "answer", say?: Say) {
+  const made = await sent(true, lost, undefined, say);
+  // The app's own tries wait: the link is what gets in.
+  const waits = heldWaits(20, 40, 80, 4_000);
+  made.to.cut();
+  await made.shows((state) => state.connection.status === "reconnecting");
+  made.to.lost = null;
+  return { ...made, waits, paste: await pastes(made) };
 }
 
 it.each(cases)(
   "#5762: where a computer's link takes the place of a sign-in that still holds, a message %s",
   async (_, lost, said, held) => {
     const made = await linked(lost);
-    const { app, connected, outcome, use } = made;
-    expect(await use()).toEqual({ kind: "connected" });
+    const { app, connected, outcome, paste } = made;
+    expect(await paste()).toEqual({ kind: "connected" });
     await connected();
     expect(await outcome).toBe(said);
     // Closed there first: what the connection before still carried can't come after that.
-    const { id, payload } = app.of("message.send")[0]!;
+    const [{ id, payload }, ...more] = app.of("message.send") as [Frame, ...Frame[]];
+    expect(more).toEqual([]);
     expect(app.of("message.settle").map((each) => each.payload)).toEqual([
       { taskId: payload!.taskId, commandId: id },
     ]);
@@ -229,30 +240,85 @@ it.each(cases)(
   },
 );
 
-it.each([
-  ["doesn't say", () => {}],
-  ["is gone before it says", (socket: WebSocket) => socket.terminate()],
-] as const)(
-  "#5762: where the engine %s what became of a message, its link connects all the same, and the message is given back as one that may have come",
-  async (_, stops) => {
-    const { app, outcome, use, waits } = await linked("words");
-    app.stops = stops;
-    expect(await use()).toEqual({ kind: "connected" });
-    await vi.waitFor(() => expect(app.of("message.settle")).not.toEqual([]));
-    waits.pass(4_000);
-    expect(await outcome).toBe(BACK.unsure);
-    expect(app.of("message.send")).toHaveLength(1);
-  },
-);
+it("#5762: where the engine doesn't say what became of a message, its link connects all the same, and the message is given back in seconds as one that may have come", async () => {
+  const { app, connected, outcome, paste, waits } = await linked("words");
+  app.stops = ({ kind }) => kind === "message.settle";
+  expect(await paste()).toEqual({ kind: "connected" });
+  await connected();
+  await vi.waitFor(() => expect(app.of("message.settle")).toHaveLength(1));
+  waits.pass(4_000);
+  expect(await outcome).toBe(BACK.unsure);
+  expect(app.of("message.send")).toHaveLength(1);
+});
+
+it("#5762: where the connection by a link goes before the engine says what became of a message, it is given back at once as one that may have come", async () => {
+  const { app, outcome, paste } = await linked("words");
+  app.stops = ({ kind }, socket) => {
+    if (kind !== "message.settle") return false;
+    socket.terminate();
+    return true;
+  };
+  expect(await paste()).toEqual({ kind: "connected" });
+  // The four seconds never pass here.
+  expect(await outcome).toBe(BACK.unsure);
+  expect(app.of("message.settle")).toHaveLength(1);
+  expect(app.of("message.send")).toHaveLength(1);
+});
+
+it("#5762: where a link takes an ended sign-in's place and the engine doesn't send the chat, a message is given back in seconds as one that may have come", async () => {
+  const made = await sent(true, "words");
+  const { box, shows, connected, to, app, outcome } = made;
+  const [device] = await box.devices();
+  await box.owner.call("device.revoke", { deviceId: device!.id });
+  to.lost = null;
+  to.cut();
+  await shows((state) => state.connection.machine?.kept?.revoked === true);
+  const paste = await pastes(made);
+  const waits = heldWaits(4_000);
+  const { taskId } = app.of("message.send")[0]!.payload!;
+  let asked = 0;
+  app.stops = (frame) => {
+    if (frame.t !== "follow" || frame.taskId !== taskId) return false;
+    asked += 1;
+    return true;
+  };
+  expect(await paste()).toEqual({ kind: "connected" });
+  await connected();
+  await vi.waitFor(() => expect(asked).toBeGreaterThan(0));
+  waits.pass(4_000);
+  expect(await outcome).toBe(BACK.unsure);
+  expect(app.of("message.send")).toHaveLength(1);
+});
+
+it("#5762: an engine whose key was never kept isn't asked about a message, which is given back as one that may have come", async () => {
+  // It has no page to show its key at until the link is pasted, so the app keeps none.
+  const { throughStream } = sockets;
+  const hidden = vi.spyOn(sockets, "throughStream");
+  hidden.mockImplementation((dial, url, limit, opened) =>
+    throughStream(dial, url.endsWith("/key") ? `${url}-none` : url, limit, opened),
+  );
+  onTestFinished(() => hidden.mockRestore());
+  const { app, connected, kept, outcome, paste } = await linked("answer", { key: undefined });
+  expect(await kept()).not.toHaveProperty("key");
+  hidden.mockRestore();
+  expect(await paste()).toEqual({ kind: "connected" });
+  await connected();
+  expect(await outcome).toBe(BACK.unsure);
+  // Only what goes to the engine that showed its key is seen here.
+  expect(app.frames).not.toEqual([]);
+  expect(app.frames.join("\n")).not.toContain("message-send:");
+});
 
 it.each([
-  ["", "never came", "words", false],
-  ["", "came", "answer", false],
-  ["ends the sign-in and then ", "never came", "words", true],
-  ["ends the sign-in and then ", "came", "answer", true],
+  ["", "", "never came", "words", false, false],
+  ["", "", "came", "answer", false, false],
+  ["", " with the same key", "came", "answer", false, true],
+  ["ends the sign-in and then ", "", "never came", "words", true, false],
+  ["ends the sign-in and then ", "", "came", "answer", true, false],
+  ["ends the sign-in and then ", " with the same key", "came", "answer", true, true],
 ] as const)(
-  "#5762: once the engine there %sis replaced by a new one, a message that %s is given back as one that may have come, and the new one is told nothing of it",
-  async (_, _came, lost, endedFirst) => {
+  "#5762: once the engine there %sis replaced by a new one%s, a message that %s is given back as one that may have come, and the new one is told nothing of it",
+  async (_, _key, _came, lost, endedFirst, sameKey) => {
     const { box, fake, runtime, run, shows, to, app, outcome } = await sent(true, lost);
     if (endedFirst) {
       const [device] = await box.devices();
@@ -264,12 +330,19 @@ it.each([
     fake.say.down = true;
     to.cut();
     if (!endedFirst) await shows((state) => state.connection.status === "reconnecting");
-    await box.restart(() => rmSync(box.home, { recursive: true, force: true }));
+    const had = box.owner.engineKey!;
+    const { engineId } = box.engine;
+    await box.restart(() => {
+      for (const name of readdirSync(box.home))
+        if (!sameKey || name !== "lan") rmSync(join(box.home, name), { recursive: true });
+    });
     await until(
       box.owner.store,
       ({ connection }) =>
         connection.status === "connected" && connection.gatewayId === box.engine.engineId,
     );
+    expect(box.engine.engineId).not.toBe(engineId);
+    expect(box.owner.engineKey === had).toBe(sameKey);
     Object.assign(fake.say, { down: false, key: box.owner.engineKey! });
     to.lost = null;
     const { id, payload } = app.of("message.send")[0]!;
@@ -283,7 +356,7 @@ it.each([
   },
 );
 
-it("#5762: where the engine shows another key by then, it is asked nothing of a message, which is given back as one that may have come", async () => {
+it("#5762: where the engine shows another key by then, it isn't asked about a message, which is given back as one that may have come", async () => {
   const { box, fake, runtime, run, shows, connected, to, app, outcome } = await sent(
     true,
     "answer",
@@ -291,11 +364,19 @@ it("#5762: where the engine shows another key by then, it is asked nothing of a 
   fake.say.down = true;
   to.cut();
   await shows((state) => state.connection.status === "reconnecting");
+  const had = box.owner.engineKey!;
+  const { engineId } = box.engine;
+  // Its key is lost there, and it makes another.
+  await box.restart(() => rmSync(join(box.home, "lan"), { recursive: true }));
+  await until(box.owner.store, (state) => state.connection.status === "connected");
   const { key } = (await box.owner.call("key.renew", {})) as { key: string };
+  expect(key).not.toBe(had);
+  expect(box.engine.engineId).toBe(engineId);
   Object.assign(fake.say, { down: false, key });
   to.lost = null;
   expect((await run(() => runtime.connectAgain())).status).toBe("done");
   await connected();
   expect(await outcome).toBe(BACK.unsure);
   expect(app.of("message.settle")).toEqual([]);
+  expect(app.of("message.send")).toHaveLength(1);
 });
