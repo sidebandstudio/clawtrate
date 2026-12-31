@@ -56,18 +56,18 @@
       - row "“This code has expired. Make a new one on that computer.” Setup codes work once and expire after five minutes. On that computer, open Settings → Computers and choose This Mac or This PC. Under Connect a phone or computer, choose Make a code. If you’re asked how to connect, choose Turn on or Make a code beside the way you want to use.":
         - cell "“This code has expired. Make a new one on that computer.”"
         - cell "Setup codes work once and expire after five minutes. On that computer, open Settings → Computers and choose This Mac or This PC. Under Connect a phone or computer, choose Make a code. If you’re asked how to connect, choose Turn on or Make a code beside the way you want to use."
-      - row "“Clawtrate can’t install it on this PC.” Copy the command under it, run it in PowerShell, then choose Check again.":
+      - row "“Clawtrate can’t install it on this PC.” Copy the command under it, run it in PowerShell, then choose Check again. For Kiro, open Other ways first.":
         - cell "“Clawtrate can’t install it on this PC.”"
-        - cell "Copy the command under it, run it in PowerShell, then choose Check again."
+        - cell "Copy the command under it, run it in PowerShell, then choose Check again. For Kiro, open Other ways first."
       - row "“Clawtrate found Claude Code on this PC but can’t start this copy.” Copy the command under it, run it in PowerShell, then choose Check again.":
         - cell "“Clawtrate found Claude Code on this PC but can’t start this copy.”"
         - cell "Copy the command under it, run it in PowerShell, then choose Check again."
       - row "“Claude Code is installed, but it doesn’t start.” Run the command Clawtrate shows in PowerShell to install it again, then choose Check again. If it still doesn’t start, choose Get help.":
         - cell "“Claude Code is installed, but it doesn’t start.”"
         - cell "Run the command Clawtrate shows in PowerShell to install it again, then choose Check again. If it still doesn’t start, choose Get help."
-      - row "“Claude Code on this PC needs an update.” Run the command Clawtrate shows in PowerShell, then choose Check again.":
+      - row "“Claude Code on this PC needs an update.” Run the command Clawtrate shows in PowerShell, then choose Check again. If it shows no command, update the program the way you installed it.":
         - cell "“Claude Code on this PC needs an update.”"
-        - cell "Run the command Clawtrate shows in PowerShell, then choose Check again."
+        - cell "Run the command Clawtrate shows in PowerShell, then choose Check again. If it shows no command, update the program the way you installed it."
       - row "“Clawtrate still finds the old copy first.” Update the old copy the way you installed it, or remove it. Then choose Check again.":
         - cell "“Clawtrate still finds the old copy first.”"
         - cell "Update the old copy the way you installed it, or remove it. Then choose Check again."

@@ -64,8 +64,8 @@
         - columnheader "How you installed it"
         - columnheader "Paste this"
     - rowgroup:
-      - row "The command Clawtrate showed & \"$env:USERPROFILE\\.local\\bin\\claude.exe\" update":
-        - cell "The command Clawtrate showed"
+      - row "Its own installer, or the command Clawtrate showed & \"$env:USERPROFILE\\.local\\bin\\claude.exe\" update":
+        - cell "Its own installer, or the command Clawtrate showed"
         - cell "& \"$env:USERPROFILE\\.local\\bin\\claude.exe\" update":
           - code: "& \"$env:USERPROFILE\\.local\\bin\\claude.exe\" update"
       - row "WinGet winget upgrade Anthropic.ClaudeCode":
@@ -83,11 +83,15 @@
         - columnheader "How you installed it"
         - columnheader "Paste this"
     - rowgroup:
-      - row "The command Clawtrate showed irm https://chatgpt.com/codex/install.ps1 | iex":
-        - cell "The command Clawtrate showed"
+      - row "Its own installer, or the command Clawtrate showed irm https://chatgpt.com/codex/install.ps1 | iex":
+        - cell "Its own installer, or the command Clawtrate showed"
         - cell "irm https://chatgpt.com/codex/install.ps1 | iex":
           - code: irm https://chatgpt.com/codex/install.ps1 | iex
       - row "npm npm.cmd install -g --prefix \"$env:APPDATA\\npm\" @openai/codex@0":
         - cell "npm"
         - cell "npm.cmd install -g --prefix \"$env:APPDATA\\npm\" @openai/codex@0":
           - code: npm.cmd install -g --prefix "$env:APPDATA\npm" @openai/codex@0
+  - paragraph:
+    - text: If you use nvm, or npm keeps its programs in another folder, leave out
+    - code: "--prefix \"$env:APPDATA\\npm\""
+    - text: from the npm line.

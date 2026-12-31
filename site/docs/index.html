@@ -1280,9 +1280,9 @@
             <p>
               Open <b>More agents</b> if you don’t see it. OpenCode needs Node.js, so install that
               from <a href="https://nodejs.org">nodejs.org</a> first. Then run the command Clawtrate
-              shows in PowerShell, choose <b>Check again</b>, then <b>Use free models</b>. You don’t
-              need a plan for these. The companies behind them may use your chats to improve them,
-              so don’t send anything private.
+              shows in PowerShell, choose <b>Check again</b>, then <b>Set up</b>, then
+              <b>Use free models</b>. You don’t need a plan for these. The companies behind them may
+              use your chats to improve them, so don’t send anything private.
             </p>
             <h4>When it’s ready</h4>
             <p>Once a program says <b>Ready</b>, you can use it for a bot.</p>
@@ -2138,7 +2138,7 @@
                 </thead>
                 <tbody>
                   <tr>
-                    <td>The command Clawtrate showed</td>
+                    <td>Its own installer, or the command Clawtrate showed</td>
                     <td><code>&amp; "$env:USERPROFILE\.local\bin\claude.exe" update</code></td>
                   </tr>
                   <tr>
@@ -2168,7 +2168,7 @@
                 </thead>
                 <tbody>
                   <tr>
-                    <td>The command Clawtrate showed</td>
+                    <td>Its own installer, or the command Clawtrate showed</td>
                     <td><code>irm https://chatgpt.com/codex/install.ps1 | iex</code></td>
                   </tr>
                   <tr>
@@ -2180,6 +2180,10 @@
                 </tbody>
               </table>
             </div>
+            <p>
+              If you use nvm, or npm keeps its programs in another folder, leave out
+              <code>--prefix "$env:APPDATA\npm"</code> from the npm line.
+            </p>
             <!-- /windows-installer -->
           </section>
         </article>
@@ -4111,7 +4115,7 @@
                     <td>“Clawtrate can’t install it on this PC.”</td>
                     <td>
                       Copy the command under it, run it in PowerShell, then choose
-                      <b>Check again</b>.
+                      <b>Check again</b>. For Kiro, open <b>Other ways</b> first.
                     </td>
                   </tr>
                   <tr>
@@ -4132,6 +4136,7 @@
                     <td>“Claude Code on this PC needs an update.”</td>
                     <td>
                       Run the command Clawtrate shows in PowerShell, then choose <b>Check again</b>.
+                      If it shows no command, update the program the way you installed it.
                     </td>
                   </tr>
                   <tr>

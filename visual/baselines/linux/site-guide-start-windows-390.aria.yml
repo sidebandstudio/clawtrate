@@ -25,7 +25,7 @@
     - text: Open More agents if you don’t see it. OpenCode needs Node.js, so install that from
     - link "nodejs.org":
       - /url: https://nodejs.org
-    - text: first. Then run the command Clawtrate shows in PowerShell, choose Check again, then Use free models. You don’t need a plan for these. The companies behind them may use your chats to improve them, so don’t send anything private.
+    - text: first. Then run the command Clawtrate shows in PowerShell, choose Check again, then Set up, then Use free models. You don’t need a plan for these. The companies behind them may use your chats to improve them, so don’t send anything private.
   - heading "When it’s ready" [level=4]
   - paragraph: Once a program says Ready, you can use it for a bot.
   - paragraph: On Windows, closing the window quits Clawtrate, and the bots under This PC stop too. To keep them working, minimize the window instead. If one of them is still working or waiting for approval, Clawtrate asks first. Choose Quit and stop to quit anyway, or Cancel to go back.
