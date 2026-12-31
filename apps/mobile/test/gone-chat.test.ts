@@ -317,3 +317,42 @@ it("#8479: words in a chat deleted while it wasn't open are offered, those of a 
     expect(seen.left).toBeNull();
   }
 });
+
+it("#8479: a settled chat's words are offered once the chat is deleted on the Mac", async () => {
+  const { chat, runtime, box, seen, away, settle, remove } = await opened();
+  seen.shown = false;
+  await act(async () => runtime.drafts.set(box, WORDS));
+  await settle();
+  await away();
+  await act(() => sleep(100));
+  expect(seen.left).toBeNull();
+  await remove();
+  await wait(() => seen.left === chat.key);
+});
+
+it("#8479: a passage alone, with what was said about it, is offered once its chat is deleted", async () => {
+  const { chat, gatewayId, seen, away, remove } = await opened();
+  seen.shown = false;
+  await act(async () => {
+    bringBack(
+      { gatewayId, taskKey: chat.key },
+      [],
+      [{ messageId: "m1", at: 0, text: "Two beds", comment: "Three?" } as never],
+    );
+  });
+  await remove();
+  await away();
+  await wait(() => seen.left === chat.key);
+});
+
+it("#8479: what can't be shown, a link to a chat that is gone too, can still be discarded", async () => {
+  const { renderer, runtime, box, seen, remove } = await opened();
+  await type(renderer, WORDS);
+  await remove();
+  await wait(() => all(renderer, "deleted-chat").length > 0);
+  await act(async () => runtime.drafts.set(box, "", null, ["gone-too"]));
+  expect(all(renderer, "unsent-words")).toHaveLength(0);
+  await press(one(renderer, "unsent-discard"));
+  expect(seen.backs).toBe(1);
+  expect(runtime.drafts.taskKeys(box)).toEqual([]);
+});
