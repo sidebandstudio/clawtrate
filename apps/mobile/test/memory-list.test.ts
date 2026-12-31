@@ -335,6 +335,19 @@ it("#8198: settled and deleted chats say so once, and only the same chat returni
   expect(m.send).not.toHaveBeenCalled();
 });
 
+it("#8767: a chat still to come isn't said to be settled or deleted", async () => {
+  const m = await memories();
+  const before = m.client.state;
+  m.client.store.set({
+    ...before,
+    discovery: { ...before.discovery, status: "loading", partial: true, tasksRead: null },
+    tasksByBot: { otto: before.tasksByBot.otto! },
+  });
+  await m.update({ state: m.client.state });
+  expect(m.text()).not.toContain("Its chat is settled or deleted");
+  expect(m.link()).toBeUndefined();
+});
+
 it("#8198: a chat gone during a read stays closed and releases its hold", async () => {
   const m = await memories();
   await m.press();
@@ -478,4 +491,21 @@ it("#8198: replacing a memory with a person's revision stops the original lookup
   await act(async () => m.read());
   expect(m.onChat).not.toHaveBeenCalled();
   expect(m.work.unfollow).toHaveBeenCalledWith(chat.key, true);
+});
+
+it("#8962: editing a memory opens with the cursor after its last word, and only once", async () => {
+  const { root } = await memories();
+  const edit = buttons(root).find((node) => node.props.label === "Edit")!;
+  await act(async () => edit.props.onPress({ nativeEvent: {} }));
+  const { props } = root.find((node) => node.type === ("TextField" as never));
+  const appear = modifierOf(props, "onAppear") as () => void;
+  appear();
+  // The native field cuts a place past the end to the end.
+  const { start, end } = props.selection.value;
+  expect(start).toBeGreaterThanOrEqual(props.text.value.length);
+  expect(end).toBe(start);
+  // Scrolled away and back, the field appears again, and the person's own place stays.
+  props.selection.value = { start: 2, end: 2 };
+  appear();
+  expect(props.selection.value).toEqual({ start: 2, end: 2 });
 });

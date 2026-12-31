@@ -9,7 +9,7 @@
 import { useContext, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
-import { BriefShellContext } from "./BriefReply.tsx";
+import { BriefShellContext } from "./shell.ts";
 import { OnLine, pausedLine, RepeatCard } from "./Repeat.tsx";
 import { proposalSummary, QUIET_WORDS, useProposal, type Proposed } from "./proposals.ts";
 import "./brief.css";

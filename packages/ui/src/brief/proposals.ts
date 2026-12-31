@@ -242,7 +242,7 @@ export function proposedWords({
 }
 
 /** The engine's refusal of a Turn on for a chat that already has a brief routine. */
-const CHAT_HAS_BRIEF = "That chat already has a brief routine.";
+export const CHAT_HAS_BRIEF = "That chat already has a brief routine.";
 
 /**
  * The command id of a Turn on: the proposal's own, and what the press showed. A press again with
@@ -304,7 +304,7 @@ export function useProposal(
   // A press the engine took: the card waits for the receipt that write left on it.
   const [pressTaken, setTaken] = useState(false);
   // A Turn on the engine refused, the chat already having a brief routine.
-  const [refused, setRefused] = useState(false);
+  const [refused, setRefused] = useState<{ key: string; hello: number; id?: string } | null>(null);
   const pressing = useRef(false);
   const stamp = () => gatewayStamp(env.connection);
 
@@ -347,8 +347,19 @@ export function useProposal(
     );
   if (env.connection.proposalReceipts !== true)
     return said("proposal-older", `${name} proposed ${proposedWords(line)}.`, olderEngine);
-  if (refused)
-    return said("proposal-taken", "Couldn't turn it on. This chat already has a brief routine.");
+  if (refused && refused.key === key)
+    return said(
+      "proposal-taken",
+      "Couldn't turn it on. This chat already has a brief routine.",
+      undefined,
+      refused.id &&
+        refused.hello === env.connection.hello &&
+        env.connected &&
+        env.connection.canManage &&
+        !env.connection.onlyReads
+        ? { id: refused.id, botId: line.botId }
+        : undefined,
+    );
   if (change && shown === null) return null;
   if (change && routine === null)
     return said("proposal-gone", "The brief this changes was deleted.");
@@ -420,7 +431,14 @@ export function useProposal(
       letGo();
     }
     if (result.status === "saved") return setTaken(true);
-    if (result.status === "refused" && result.error === CHAT_HAS_BRIEF) return setRefused(true);
+    if (result.status === "refused" && result.error === CHAT_HAS_BRIEF) {
+      const one = result.existingBrief;
+      const exact =
+        one?.purpose === "brief" &&
+        one.sharedSessionKey === env.taskKey &&
+        one.botId === line.botId;
+      return setRefused({ key, hello: env.connection.hello, ...(exact && { id: one.id }) });
+    }
     setNote(writeNote("turn it on", result));
   };
 

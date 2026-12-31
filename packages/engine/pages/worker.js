@@ -92,12 +92,14 @@ const pageValuesOf = (pairs) => {
 const given = new Map(pageValuesOf(env.pageInput.kept) ?? []);
 // Sent in a microtask, so once for all that one handler wrote (see `storage`).
 let unsent = false;
+let full = false;
 const sendGiven = () => {
   if (!unsent) return;
   unsent = false;
-  send({ kept: Array.from(given), ...savingField });
+  send({ kept: Array.from(given), full, ...savingField });
 };
-const givenChanged = () => {
+const givenChanged = (lacksRoom) => {
+  full = lacksRoom;
   if (unsent) return;
   unsent = true;
   soon(sendGiven);
@@ -316,12 +318,14 @@ env.pageHandlers = (handlers) => {
   for (const [key, handler] of Object.entries(handlers)) inline.set(key, handler);
   for (const node of document.querySelectorAll("*")) wire(node);
 };
+// An app can list every entry it keeps, and an entry takes about ten nodes. display.js has the same.
+const MOST_NODES = asApp ? 250_000 : 5000;
 function draw() {
   pending = false;
   let size = 0;
   const current = new Map();
   function describe(node, depth) {
-    if (depth > 64 || ++size > 5000) throw new Error("Page is too complex.");
+    if (depth > 64 || ++size > MOST_NODES) throw new Error("Page is too complex.");
     if (node.nodeType === 3) return node.data;
     if (node.nodeType !== 1 || node.localName === "script") return null;
     const id = nodeId(node);
@@ -566,31 +570,39 @@ const kindOf = (type) =>
 // set goes to the host once the handler that changed it has finished or thrown, or comes to an
 // await. So what one handler writes in one go arrives together, and a frame taken away while it
 // still works leaves the state before it. Each write is held to `pageValuesOf` whole, as
-// the host holds it: a write past it throws, as a browser's does, and changes nothing. Nothing is
+// the host holds it: a write past it throws, as a browser's does, and changes nothing. A page can
+// pass over that error, so the host is told as long as a key lacks its last value. Nothing is
 // written anywhere else.
 const storage = (kept = new Map(), changed) => {
+  const refused = new Set();
+  const tell = () => changed?.(refused.size > 0);
   const write = (key, value) => {
-    if (changed) {
-      if (pageValuesOf(Array.from(new Map(kept).set(key, value))) === null)
-        throw new DOMException("The page's storage is full.", "QuotaExceededError");
+    if (changed && pageValuesOf(Array.from(new Map(kept).set(key, value))) === null) {
+      refused.add(key);
+      tell();
+      throw new DOMException("The page's storage is full.", "QuotaExceededError");
     }
+    refused.delete(key);
     kept.set(key, value);
-    changed?.();
+    tell();
   };
   return {
     getItem: (key) => kept.get(String(key)) ?? null,
     setItem: (key, value) => {
       const name = String(key);
       const text = String(value);
-      if (kept.get(name) !== text) write(name, text);
+      if (kept.get(name) !== text || refused.has(name)) write(name, text);
     },
     removeItem: (key) => {
-      if (kept.delete(String(key))) changed?.();
+      const name = String(key);
+      const lacked = refused.delete(name);
+      if (kept.delete(name) || lacked) tell();
     },
     clear: () => {
-      if (!kept.size) return;
+      if (!kept.size && !refused.size) return;
       kept.clear();
-      changed?.();
+      refused.clear();
+      tell();
     },
     key: (at) => Array.from(kept.keys())[at] ?? null,
     get length() {
@@ -699,10 +711,12 @@ if (asApp) {
       (a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1),
     ));
   };
-  const put = ({ id, collection: key, values, createdAt, updatedAt, by }) => {
+  const put = ({ id, collection: key, values, createdAt, updatedAt, by, revision }) => {
     const collection = collections.get(key) ?? { records: new Map(), items: null };
     collections.set(key, collection);
-    collection.records.set(id, Object.freeze({ ...values, id, createdAt, updatedAt, by }));
+    const item = { ...values, id, createdAt, updatedAt, by };
+    Object.defineProperty(item, "$revision", { value: revision });
+    collection.records.set(id, Object.freeze(item));
     collection.items = null;
   };
   const drop = (id) => {
@@ -721,13 +735,19 @@ if (asApp) {
           if (entry === undefined || entry === null)
             return refused(set, "There is no entry to update.");
           const id = typeof entry === "string" ? entry : entry.id;
-          const op = { op: "update", id, set };
+          const op = { op: "update", collection: key ?? null, id, set };
           if (typeof entry !== "string")
             op.seen = Object.fromEntries(Object.keys(set).map((key) => [key, entry[key] ?? null]));
           await write(op);
           return collections.get(key)?.records.get(id) ?? null;
         },
-        remove: async (id) => void (await write({ op: "remove", id })),
+        remove: async (entry) => {
+          if (typeof entry === "string") await write({ op: "remove", id: entry, collection: key });
+          else {
+            if (!entry?.$revision) throw new TypeError("Open the entry again before deleting it.");
+            await write({ op: "remove", id: entry.id, collection: key, revision: entry.$revision });
+          }
+        },
         subscribe: listen,
       });
     return actions.get(key);

@@ -1,7 +1,7 @@
 // Homes as a person who has used OpenClaw for a while has them: settings edited by hand or kept
 // elsewhere through a link, a workspace on another computer, an agent folder moved by the
 // settings, a workspace moved by the environment, and a home looked at only to list it.
-import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -208,6 +208,42 @@ describe("a bot whose agent folder the settings move", () => {
     makeAgentDatabase(join(dir, AGENT_DB));
     expect(await texts(dir)).toEqual([{ id: "main", chats: [4, 4] }]);
   });
+
+  // An account that reads every folder, and Windows, can't be kept from one this way.
+  it.runIf(process.platform !== "win32" && process.getuid?.() !== 0).each([
+    ["can't be opened", ".", 0, [0, 1]],
+    ["is in one that can't be opened", "..", 0, [0, 1]],
+    ["can be opened but not listed", ".", 0o311, [1, 0]],
+  ] as const)(
+    "#8564: when that folder %s, the bot still comes and says what of its chats stays behind",
+    (_what, rel, mode, [chats, left]) => {
+      const dir = tempDir("oc-existing-");
+      const moved = join(tempDir("oc-agent-"), "agent");
+      write(
+        join(dir, "openclaw.json"),
+        JSON.stringify({
+          agents: { entries: { main: { default: true, agentDir: moved }, other: {} } },
+        }),
+      );
+      const db = agentDatabase(join(moved, "openclaw-agent.sqlite"));
+      writeChat(db, "agent:main:main", { sessionId: "s-1" }, [
+        { id: "s-1", rows: [{ seq: 1, event: message("a1", "user", "Hello") }] },
+      ]);
+      db.close();
+      const locked = join(moved, rel);
+      chmodSync(locked, mode);
+      try {
+        const { bots, summary } = readOpenClawHome(dir);
+        expect(bots.map((bot) => [bot.id, bot.chats.length])).toEqual([
+          ["main", chats],
+          ["other", 0],
+        ]);
+        expect(summary.each[0]?.left.unreadableStores).toBe(left);
+      } finally {
+        chmodSync(locked, 0o755);
+      }
+    },
+  );
 
   it("is never read through a link to its database", () => {
     const dir = tempDir("oc-existing-");

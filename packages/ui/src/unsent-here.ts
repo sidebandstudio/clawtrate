@@ -62,6 +62,29 @@ export function holdFiles(key: string, count: number, lost: readonly string[] = 
   tellAll();
 }
 
+/** Move the existing marks before the box clears. A disk reply while Send was
+ * waiting for links may already have removed a mark. */
+export function takeFileMarks(
+  key: string,
+  upload: string,
+  taken: readonly { key: string; info: { id: string } | null }[],
+): string[] {
+  const marks = onlyHere.get(key);
+  if (!marks) return [];
+  const moving = new Map<string, string>();
+  for (const file of taken) {
+    const mark = marks.get(file.key);
+    if (!mark || !file.info) continue;
+    moving.set(file.info.id, mark);
+    marks.delete(file.key);
+  }
+  if (moving.size) {
+    onlyHere.set(upload, moving);
+    files.set(upload, moving.size);
+  }
+  return [...moving.keys()];
+}
+
 /**
  * A shown form's words that no field on screen has; false once they are gone. Nothing keeps them,
  * unless the disk has them as they are now (`stored`).
@@ -197,6 +220,9 @@ export const reachable = (key: string): boolean => {
   if (isDeleted(key)) return false;
   return engineId === undefined || listed === null || listed.has(engineId);
 };
+
+/** Has `look` run after each change here: a chat may be there again (`reachable`). */
+export const onReachable = (look: () => void): void => void listeners.add(look);
 
 const waitingKey = () => (recording !== null && reachable(recording) ? recording : null);
 const holdsAny = () =>

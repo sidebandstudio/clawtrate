@@ -10,6 +10,7 @@ import {
   engineLink,
   type EngineSocket,
   type PairedDevice,
+  RESUME_MS,
 } from "@clawtrate/engine-client";
 import type { Answer, Transport } from "@clawtrate/machines";
 import { once } from "node:events";
@@ -20,6 +21,7 @@ import { join } from "node:path";
 import { setTimeout as later } from "node:timers/promises";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
+import { manualClock } from "../../../../packages/engine-client/test/engine.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   sealedMachineStore,
@@ -283,6 +285,46 @@ async function four() {
 }
 
 describe("several computers", () => {
+  it.each(["the one in use", "the one in the background"])(
+    "#6092: as this computer wakes each connection over SSH is asked, and only a dead one is replaced: %s",
+    async (dead) => {
+      const clock = manualClock();
+      const { transport, fakes } = await twoBoxes();
+      const runtime = await app(
+        await thisMac(),
+        transport,
+        keptFiles(),
+        undefined,
+        undefined,
+        [],
+        {},
+        { clock },
+      );
+      await addMachine(runtime, "box");
+      await addMachine(runtime, "mini");
+      await switchTo(runtime, "mini", "Bea");
+      const clients = await connectedEach(runtime);
+      const gone = dead === "the one in use" ? "mini" : "box";
+      const fine = gone === "mini" ? "box" : "mini";
+      fakes[gone].forwards.at(-1)!.front.freeze();
+      // What had come through by then is read during this: after the wake it would count as an answer.
+      await clients[fine]!.read("devices.list", {});
+
+      runtime.afterWake();
+      // The engine answers in order: with this one here, the answer to the wake's question is too.
+      await clients[fine]!.read("devices.list", {});
+      const statuses = new Set<string>();
+      clients[fine]!.store.subscribe(() => statuses.add(clients[fine]!.state.connection.status));
+      const away = until(clients[gone]!.store, (state) => state.connection.status !== "connected");
+      clock.advance(RESUME_MS);
+      await away;
+      await connectedEach(runtime);
+      expect(fakes[gone].forwards).toHaveLength(2);
+      expect(fakes[fine].forwards).toHaveLength(1);
+      expect([...statuses].filter((status) => status !== "connected")).toEqual([]);
+    },
+  );
+
   it("keeps two machines over SSH and two computers by setup code, each reachable on its own", async () => {
     const { box, mini, studio, office, files, runtime } = await four();
 

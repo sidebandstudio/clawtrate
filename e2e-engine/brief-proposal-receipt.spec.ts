@@ -217,8 +217,10 @@ test("#3890: a new brief's card reads no routines, and a Turn on for a chat give
   await expect(card.getByRole("heading", { name: "A brief on a schedule" })).toBeVisible();
   await card.getByRole("button", { name: "Turn on" }).click();
   // The engine's answer to the press says what comes next: refused, in the card's place.
-  await expect(proposal).toHaveText("Couldn't turn it on. This chat already has a brief routine.");
-  await expect(proposal.getByRole("button")).toHaveCount(0);
+  await expect(proposal).toHaveText(
+    "Couldn't turn it on. This chat already has a brief routine.Open in Routines",
+  );
+  await expect(proposal.getByRole("button", { name: "Open in Routines" })).toBeVisible();
   await expect(proposal.getByTestId("proposal-turned-on")).toHaveCount(0);
   expect(reads).toEqual([]);
   expect(await routinesOf(botId)).toMatchObject([
@@ -287,7 +289,9 @@ test("#3890: each card's Turn on is its own write: a later card never sends an e
   await latest.getByRole("button", { name: "Turn on" }).click();
   // The first card's own write is its receipt; the second card's own write is refused.
   await expect(proposals.first()).toHaveText("Turned on for weekdays at 8:00 AM New York.");
-  await expect(latest).toHaveText("Couldn't turn it on. This chat already has a brief routine.");
+  await expect(latest).toHaveText(
+    "Couldn't turn it on. This chat already has a brief routine.Open in Routines",
+  );
   expect(commands.map((each) => each.expr)).toEqual(["0 8 * * 1-5", "30 8 * * 1-5"]);
   expect(new Set(commands.map((each) => each.proposal)).size).toBe(2);
   expect(new Set(commands.map((each) => each.id)).size).toBe(2);

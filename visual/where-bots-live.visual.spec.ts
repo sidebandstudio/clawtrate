@@ -741,7 +741,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         shown.getByRole("heading", { name: "Clawtrate couldn't find OpenSSH on this PC." }),
       ).toBeVisible();
       await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Connect with a code" })).toBeVisible();
       await picture(page, `where-bots-live-no-ssh-windows-dark-${size.name}.png`);
+      await shown.getByRole("button", { name: "Connect with a code" }).click();
+      await expect(page.getByTestId("other-computer").getByRole("textbox")).toBeVisible();
     });
 
     test("#7501: 5: a locked key on a PC offers a code first, with the commands only behind Other ways", async ({
@@ -821,6 +824,10 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
       await machineRun(page, run("homelab", "connect", "stopped", results));
       await expect(shown.getByText(words)).toBeVisible();
       await picture(page, `where-bots-live-${scene}-dark-1440.png`);
+      if (scene === "key-not-kept" || scene === "look-failed") {
+        await shown.getByRole("button", { name: "Connect with a code" }).click();
+        await expect(page.getByTestId("other-computer").getByRole("textbox")).toBeVisible();
+      }
     });
 
   test("5: a Tailscale name says to check Tailscale", async ({ page }) => {

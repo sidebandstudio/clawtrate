@@ -1,0 +1,3 @@
+- region "Google access":
+  - paragraph: Otto can't use a Google account yet.
+  - button "Choose account"

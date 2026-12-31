@@ -51,6 +51,8 @@ import { broughtFrom, markLines, othersIn, shellImport, type Product } from "./i
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
+import type { AwakeTime } from "./turns/awake.ts";
+import { keepAwakeAt } from "./turns/state.ts";
 import { HIDDEN_QUESTION } from "./turns/still-asks.ts";
 import { MESSAGE_SETTLED } from "./turns/settle.ts";
 import { keepWriters } from "./import/writers.ts";
@@ -174,6 +176,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
     row.refused_kind === "new-messages" ||
     row.refused_kind === "bot-kept" ||
     row.refused_kind === "undo-blocked" ||
+    row.refused_kind === "undo-rules-full" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
     row.refused_kind === "week-limit" ||
@@ -212,6 +215,8 @@ export class EngineRecord {
       digest: string;
       connectionId: string;
       approvedBy?: "owner" | (() => boolean);
+      /** Looks whether the bot's settings file can't be opened now (`bots/look-at-folder.ts`). */
+      held?: () => boolean;
       /** Ends the call's wait once the record closed its card: see `googleAccounts`. */
       stop?: () => void;
     }
@@ -219,12 +224,16 @@ export class EngineRecord {
   /** The bot and account of each draft whose card a live call waits on, by its request's id. */
   readonly pendingDrafts = new Map<
     string,
-    { turnId: string; botId: string; connectionId: string }
+    { turnId: string; botId: string; connectionId: string; held?: () => boolean }
   >();
   /** The models an agent's program lists on another computer (`MachineHub.models`). */
   modelsThere: ModelsThere = () => undefined;
+  /** How long this computer was awake: what the runner and a restart hold a run's time limit to. */
+  awake: AwakeTime | undefined;
   /** The chat service checks current links, rights and expiry inside the archive decision. */
   serviceChoices?: StateView["serviceChoices"];
+  /** Set where computers can bring bots: only their open links know it. */
+  chatArriving?: StateView["chatArriving"];
   /** Available only on a record opened with its own bots folder. */
   readonly inventory?: (
     payload: Payload,
@@ -239,6 +248,7 @@ export class EngineRecord {
   readonly #newId: () => string;
   readonly #thinned: log.ThinnedReplies = new Map();
   readonly #listeners = new Set<EventListener>();
+  readonly #filesListeners = new Set<(botId: string | null) => void>();
   readonly #wakers = new Set<() => void>();
   readonly #outbox: StoredEvent[] = [];
   /** The rows the server last read for its list. A write here without an event drops them. */
@@ -730,7 +740,9 @@ export class EngineRecord {
 
   /** Who saved each memory item and when, which no command or event touches either. */
   memoryRows(): MemoryRows {
-    return memoryRows(this.#db);
+    return memoryRows(this.#db, (file) =>
+      this.filesChanged(file === "profile" ? null : file.split("/")[1]!),
+    );
   }
 
   /** The shared skills' record (`library/rows.ts`). */
@@ -789,6 +801,25 @@ export class EngineRecord {
     this.#db.prepare("UPDATE turns SET files_before = ? WHERE id = ?").run(look, turnId);
   }
 
+  /** Up to `limit` of a task's changes whose check had no answer, before the row `before`, newest first. */
+  uncheckedChanges(taskId: string, before: number, limit: number): Record<string, unknown>[] {
+    return this.#db
+      .prepare(
+        `SELECT id, path, unchecked, (SELECT bot_id FROM tasks WHERE id = task_id) AS bot_id
+         FROM task_changes WHERE task_id = ? AND id < ? AND unchecked IS NOT NULL
+         ORDER BY id DESC LIMIT ?`,
+      )
+      .all(taskId, before, limit);
+  }
+
+  /** A check found the very files these rows of a task's changes were reported with. */
+  changesChecked(rows: readonly number[]): void {
+    const settle = this.#db.prepare("UPDATE task_changes SET unchecked = NULL WHERE id = ?");
+    transaction(this.#db, () => {
+      for (const id of rows) settle.run(id);
+    });
+  }
+
   /** The look at its bot's files kept with the turn. */
   lookOf(turnId: string): string | undefined {
     const row = this.#db.prepare("SELECT files_before FROM turns WHERE id = ?").get(turnId);
@@ -813,6 +844,11 @@ export class EngineRecord {
   keepLastLook(botId: string, look: string | null): void {
     if (look === null) forgetLastLook(this.#db, botId);
     else writeMeta(this.#db, lastLookOf(botId), look);
+  }
+
+  /** Keeps how long this computer had been awake as the running turn first began. */
+  keepAwakeAt(turnId: string, at: number): void {
+    keepAwakeAt(this.#db, turnId, at);
   }
 
   /** What couldn't be looked at of a bot's files, to be looked at again (`finishLate`); null for none. */
@@ -1062,6 +1098,20 @@ export class EngineRecord {
     return () => this.#listeners.delete(listener);
   }
 
+  /**
+   * The memory, the skills or the given files of the bot `botId` changed, or, for null, the person's
+   * profile. The files stay the truth and no event says it: the server tells the apps to read again.
+   */
+  filesChanged(botId: string | null): void {
+    for (const listener of this.#filesListeners) listener(botId);
+  }
+
+  /** Calls `listener` with each `filesChanged`, as it happens. */
+  onFilesChanged(listener: (botId: string | null) => void): () => void {
+    this.#filesListeners.add(listener);
+    return () => this.#filesListeners.delete(listener);
+  }
+
   thin(now: number): boolean {
     return transaction(this.#db, () => log.thin(this.#db, now, this.#thinned));
   }
@@ -1236,8 +1286,10 @@ export class EngineRecord {
       this.modelsThere,
       this.pendingDrafts,
       this.movingBots,
+      this.awake,
     );
     if (this.serviceChoices) state.serviceChoices = this.serviceChoices;
+    if (this.chatArriving) state.chatArriving = this.chatArriving;
     return state;
   }
 

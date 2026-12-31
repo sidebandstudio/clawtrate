@@ -1,0 +1,8 @@
+- group "Bots":
+  - heading "Bots" [level=4]
+  - button "main": main No access
+  - button "Juniper": Juniper Gmail is unavailable here.
+  - button "Marlow": Marlow Gmail is unavailable here.
+  - button "Otto": Otto Calendar
+  - button "Pip": Pip Gmail is unavailable here.
+  - button "Quartermaster of the Family Calendar and Errands": Quartermaster of the Family Calendar and Errands Calendar

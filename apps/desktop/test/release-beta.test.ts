@@ -78,7 +78,6 @@ import {
   p8Text,
   LOCKS_FOLDER,
   prepare as preparing,
-  PUSH_SENDER_URL,
   releaseStateFolder,
   publish,
   takeReleaseLock,
@@ -139,6 +138,7 @@ import {
   checkBetaFiles,
   makeLatestMac,
   releaseFolder,
+  PUSH_SENDER_URL,
 } from "../packaging/beta-files.ts";
 import { makeFeed } from "../packaging/feed.ts";
 import type { ReleaseRow } from "../packaging/site-feed.ts";

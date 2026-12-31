@@ -8,7 +8,7 @@
   - dialog "Move bots":
     - heading "Move bots" [level=2]
     - button "Close"
-    - status: Allow it on office, in its Settings › Computers. The move goes on once it does.
+    - status: The move continues once someone approves it on office.
     - list:
       - listitem:
         - paragraph: Juniper

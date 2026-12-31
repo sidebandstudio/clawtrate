@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { SHOPPING_COLLECTIONS, SHOPPING_HTML } from "../../../tools/sample-apps.ts";
 import {
   ScriptedAgent,
@@ -1291,6 +1291,92 @@ export async function serveBehindEngine() {
     rmSync(home, { recursive: true, force: true });
     throw error;
   }
+}
+
+/** The name of a Mac with two engines (`serveTwoEngines`): longer than a bar's title has room for. */
+export const TWO_ENGINES_COMPUTER = "Alexandra's MacBook Pro 16-inch";
+
+/**
+ * The two engines of one Mac: `background`, which has an update program as one run in the
+ * background does, and `app`, which has none, as the desktop app's own, so its welcome says that it
+ * runs with the app.
+ */
+export async function serveTwoEngines() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-two-"));
+  const closing: (() => Promise<void>)[] = [];
+  const close = async () => {
+    for (const each of closing) await each();
+    rmSync(home, { recursive: true, force: true });
+  };
+  const serve = async (name: string, update?: StartUpdate) => {
+    const credential = randomBytes(32).toString("base64url");
+    const engine = await startEngine({
+      home: join(home, name),
+      ownerSecret: credential,
+      agents: new Map([["codex", new ScriptedAgent({ turns: [[say(ENGINE_REPLY)]] })]]),
+      env: {},
+      computer: { host: TWO_ENGINES_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+      ...(update && { update }),
+    });
+    closing.push(() => engine.close());
+    return { url: `ws://127.0.0.1:${engine.port}/ws`, credential };
+  };
+  try {
+    const background = await serve("background", async () =>
+      JSON.stringify({ updated: false, current: "0.1.0" }),
+    );
+    return { background, app: await serve("app"), close };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+/**
+ * The engine at `url` as one from before `field` would be: a way to it that leaves that field out
+ * of all it says. `host` is its address, for a code. Closed, it is as if Clawtrate was closed there.
+ */
+export async function engineWithout(url: string, field: string) {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve);
+    server.once("error", reject);
+  });
+  const host = `127.0.0.1:${(server.address() as { port: number }).port}`;
+  server.on("connection", (app) => {
+    // The engine takes a code only at the address it was made for.
+    const engine = new WebSocket(url, { headers: { Host: host } });
+    const early: string[] = [];
+    app.on("message", (data) => {
+      if (engine.readyState === WebSocket.OPEN) engine.send(String(data));
+      else early.push(String(data));
+    });
+    engine.on("open", () => {
+      for (const message of early) engine.send(message);
+    });
+    engine.on("message", (data) =>
+      app.send(
+        JSON.stringify(
+          JSON.parse(String(data), (key, value: unknown) => (key === field ? undefined : value)),
+        ),
+      ),
+    );
+    for (const [one, other] of [
+      [app, engine],
+      [engine, app],
+    ] as const) {
+      one.on("close", () => other.terminate());
+      one.on("error", () => other.terminate());
+    }
+  });
+  return {
+    host,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const client of server.clients) client.terminate();
+        server.close(() => resolve());
+      }),
+  };
 }
 
 /**

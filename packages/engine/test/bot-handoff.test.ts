@@ -1039,7 +1039,7 @@ describe("a task one bot starts on another", () => {
     expect((again.messages as Frame[]).some((each) => each.fromBot === e.boId)).toBe(false);
   });
 
-  it("brings no reply back to a turn that answers a reply", async () => {
+  it("#8786: a reply asked for while answering another comes to the chat, with no turn, and the bot is told so", async () => {
     const adaTurns: ScriptStep[][] = [[], []];
     const ada = agent([adaTurns]);
     const bo = agent([[[say("42")]], [[say("43")]]]);
@@ -1049,26 +1049,33 @@ describe("a task one bot starts on another", () => {
       { type: "tool", id: "ask", tool: "message_bot", input: { bot: "Bo", message: BRIEF } },
       say("I asked Bo."),
     );
-    // Answering the reply, Ada asks again: that reply stays in Bo's task.
-    adaTurns[1]!.push(
-      {
-        type: "tool",
-        id: "again",
-        tool: "message_bot",
-        input: { bot: "Bo", message: "And 6×7+1?" },
-      },
-      say("Asked again."),
-    );
+    // Answering the reply, Ada asks again: that reply starts her no turn.
+    adaTurns[1]!.push({
+      type: "tool",
+      id: "again",
+      tool: "message_bot",
+      input: { bot: "Bo", message: "And 6×7+1?" },
+      tell: true,
+    });
     await command(e.peer, "message.send", { taskId: adaTask, text: "Ask Bo." });
     const after = await e.settled(adaTask, 2);
     const items = (after.items as Frame[]).filter(
       (item) => item.title === "clawtrate: message_bot",
     );
     expect(items).toHaveLength(2);
-    await e.settled(String(items[1]?.startedTaskId), 1);
+    const second = String(items[1]?.startedTaskId);
+    await e.settled(second, 1);
     const again = await e.settled(adaTask, 2);
     expect((again.turns as Frame[]).length).toBe(2);
-    expect((again.messages as Frame[]).filter((each) => each.fromBot === e.boId)).toHaveLength(1);
+    const messages = again.messages as Frame[];
+    expect(messages.filter((each) => each.fromBot === e.boId)).toMatchObject([
+      { text: "42" },
+      { text: "43", fromTask: second },
+    ]);
+    expect(messages.map(({ text }) => text)).toContain(
+      `Started task ${second} of Bo. As this turn answers a reply itself, Bo's reply will start ` +
+        "no turn here: you see it on your next one.",
+    );
   });
 
   it("#3871 review: a bot asked by another can't start the person's brief in that task", async () => {

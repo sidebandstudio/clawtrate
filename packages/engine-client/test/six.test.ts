@@ -106,6 +106,21 @@ describe("the turn time limit, on the engine", () => {
     ]);
   });
 
+  it("#7517: the engine refuses a limit changed since the device last saw it", async () => {
+    const { e, me } = await task();
+    const other = await peer(e.address);
+    await until(other.client, (state) => state.turnLimitMinutes === 50);
+    await me.apply({ type: "setTurnLimit", minutes: 90, stamp: held(me) });
+    const save = { type: "setTurnLimit", minutes: 10, stamp: held(other) };
+    await expect(other.apply(parseBridgeCommand({ ...save, seen: 50 }))).rejects.toThrow(
+      "90 minutes",
+    );
+    await until(other.client, (state) => state.turnLimitMinutes === 90);
+    expect(other.client.state.connection.checksTurnLimit).toBe(true);
+    await other.apply(parseBridgeCommand({ ...save, seen: 90 }));
+    await until(me.client, (state) => state.turnLimitMinutes === 10);
+  });
+
   it("#3617: whether this person's role may set it is in the state while the engine says so", async () => {
     const { e, me } = await task();
     let member = true;
@@ -131,7 +146,8 @@ describe("the turn time limit, on the engine", () => {
     );
     // Nothing on this side stops it: the run carries no limit while the record says nothing.
     expect(me.client.state.transcripts[key]?.runs[0]?.turnLimit).toBeUndefined();
-    e.clock.advance(61_000);
+    // In the steps the engine checks in: one long jump is a computer that slept (#8849).
+    for (let ms = 0; ms < 65_000; ms += 5000) e.clock.advance(5000);
     await until(me.client, () =>
       me.client
         .record(key)

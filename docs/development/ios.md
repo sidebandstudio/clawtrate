@@ -58,9 +58,9 @@ The checks that unfold also need `CLAWTRATE_IOS_SIM_USE`, the absolute path of [
 
 ## A TestFlight build
 
-A maintainer can make a build of `main` for the team's own testers: Actions → [TestFlight build](../../.github/workflows/testflight.yml) → Run workflow, or `gh workflow run testflight.yml`. Its version is the newest desktop beta's, and its build number rises with every run. The build is marked for internal testing only, so it can't be given to the public beta or the App Store. It has the notification extension above, so its notifications can show a bot's own words.
+A maintainer can make a build of `main` for the team's own testers: Actions → [TestFlight build](../../.github/workflows/testflight.yml) → Run workflow, or `gh workflow run testflight.yml`. Its version is the newest desktop beta's, and its build number rises with every run. The build is marked for internal testing only, so it can't be given to the public beta or the App Store. It has the notification extension above, so its notifications can show a bot's own words, and the widgets.
 
-The archive is signed with the team's distribution certificate and one App Store profile for each of the app and its notification extension, then uploaded with an App Store Connect team key. The key needs no Admin access. An admin of the Apple team adds these secrets to the repository's `testflight` environment, which only `main` can use:
+The archive is signed with the team's distribution certificate and one App Store profile for each of the app, its notification extension and its widgets, then uploaded with an App Store Connect team key. The key needs no Admin access. An admin of the Apple team adds these secrets to the repository's `testflight` environment, which only `main` can use:
 
 - `ASC_KEY_P8`: the text of the key's `.p8` file
 - `ASC_KEY_ID`: the key's ID
@@ -69,6 +69,7 @@ The archive is signed with the team's distribution certificate and one App Store
 - `DIST_CERT_PASSWORD`: the password of that file
 - `APP_PROFILE`: the App Store profile of `dev.clawtrate.mobile`, in base64
 - `NOTIFICATIONS_PROFILE`: the App Store profile of `dev.clawtrate.mobile.notifications`, in base64
+- `WIDGETS_PROFILE`: the App Store profile of `dev.clawtrate.mobile.widgets`, in base64. That app ID needs Push Notifications.
 
 The certificate and the profiles last a year. A new certificate needs new profiles too. `base64 -i <file> | gh secret set <NAME> --env testflight` adds a file without showing it.
 
