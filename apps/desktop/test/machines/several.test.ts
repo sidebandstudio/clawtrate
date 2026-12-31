@@ -307,6 +307,8 @@ describe("several computers", () => {
       const gone = dead === "the one in use" ? "mini" : "box";
       const fine = gone === "mini" ? "box" : "mini";
       fakes[gone].forwards.at(-1)!.front.freeze();
+      // What had come through by then is read during this: after the wake it would count as an answer.
+      await clients[fine]!.read("devices.list", {});
 
       runtime.afterWake();
       // The engine answers in order: with this one here, the answer to the wake's question is too.
