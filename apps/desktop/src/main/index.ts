@@ -38,6 +38,7 @@ import {
   systemPreferences,
   powerMonitor,
   powerSaveBlocker,
+  screen,
   session,
   shell,
   utilityProcess,
@@ -60,20 +61,8 @@ import {
   openPermission,
 } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
-import { existsSync, lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import {
-  link,
-  lstat,
-  mkdir,
-  mkdtemp,
-  open,
-  readFile,
-  realpath,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { existsSync, writeFileSync } from "node:fs";
+import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -94,6 +83,7 @@ import { sandboxCalls } from "../setup/call.ts";
 import { sandboxSpeech } from "../setup/dictate.ts";
 import { hapticGate, loadHaptics } from "./haptics.ts";
 import { applicationMenu, enableWindowCommands, isMenuShortcut } from "./application-menu.ts";
+import { CHAT_UPDATES, observeUpdates } from "./chat-updates.ts";
 import { startDesktopUpdates } from "./update/build-info.ts";
 import {
   APPLICATIONS_PLACE,
@@ -145,10 +135,12 @@ import {
   electronNotifier,
   followEngine,
   notificationFileAt,
+  notificationsOfCopy,
   serveNotifications,
   startNotifications,
   systemNotifierFor,
 } from "./notifications.ts";
+import { openSystemNotifications } from "./open-system-notifications.ts";
 import { removeWindowsToasts } from "./windows-toast-history.ts";
 import { notificationSettings } from "./notification-settings.ts";
 import { OpenedPictures } from "./open-picture.ts";
@@ -199,6 +191,7 @@ import { pairedDevicesHost } from "../host/paired-devices.ts";
 import { ownMarkHost } from "../host/owner-mark.ts";
 import { phoneWifiHost, type OwnerEngine, type PhoneWifiHost } from "../host/phone-wifi.ts";
 import { ENGINE_PACKAGE } from "./engine-package.ts";
+import { installDraftReturn } from "./install-draft-return.ts";
 import { machineTransport } from "./machines/transport.ts";
 import {
   ALREADY_SAVING,
@@ -228,7 +221,7 @@ import { sealedMachineStore, withMachines, type MachinesRuntime } from "../host/
 import { computerAsking } from "../host/computer-asks.ts";
 import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
-import { savedViews } from "../host/saved-view.ts";
+import { pairingId, savedViews } from "../host/saved-view.ts";
 import { answerWaitingFiles, WindowFiles } from "../host/waiting-files.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
 import {
@@ -306,6 +299,8 @@ function openExternally(raw: string): void {
 let engineProcess: DesktopEngine | null = null;
 /** The client of the process we stop, even while the window shows a different machine. */
 let thisMac: HostClient | null = null;
+/** The engine this Mac's own was copied from with the app (#7319): what the app kept has its id. */
+let thisMacCopiedFrom: string | undefined;
 /**
  * The engine, in a process of its own, another computer's or a machine's reached over SSH, and its
  * client, once it listens.
@@ -617,7 +612,7 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
   const initialRow = process.platform === "win32" ? captionColors(backgroundColor) : null;
   const win = new BrowserWindow({
     title: "Clawtrate",
-    ...windowBounds(boundsPath),
+    ...windowBounds(boundsPath, screen),
     show: false,
     backgroundColor,
     titleBarStyle: process.platform === "darwin" ? "hiddenInset" : "default",
@@ -1285,6 +1280,7 @@ async function startOnEngine(): Promise<boolean> {
   // What only the app's own engine has: its quit, its menu bar item and login item, and its owner.
   if (!started.joined) {
     thisMac = started.client;
+    thisMacCopiedFrom = started.copiedFrom;
     thisMacGoogle = started.google ?? null;
     started.client.store.subscribe(google.check);
   }
@@ -1726,6 +1722,7 @@ async function startInterface(): Promise<void> {
     policy.attachments.keepIn(join(userDir, "waiting-files"));
   const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const misplaced = place === "finder" ? "mac-translocated-finder" : "mac-translocated";
+  let onFeedRead: (() => void) | undefined;
   const updates = await startDesktopUpdates({
     version: app.getVersion(),
     packaged: app.isPackaged,
@@ -1746,6 +1743,7 @@ async function startInterface(): Promise<void> {
     changed(snapshot) {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:update:changed", snapshot);
+      if (onFeedRead) queueMicrotask(onFeedRead);
     },
   });
   const { runningTrack } = updates.get();
@@ -1767,6 +1765,39 @@ async function startInterface(): Promise<void> {
   }
   // At launch and every hour, by itself: nothing downloads unless background downloads are on.
   updates.checkHourly();
+  // Keep the existing updater independent of the optional list, including module and disk failures.
+  void observeUpdates(CHAT_UPDATES, async () => {
+    const previous = updates.get().lastCheck?.readAt ?? null;
+    const { startUpdateList, computerListHandler } = await import("./update/computers.ts");
+    const changed = () => {
+      if (!window || window.isDestroyed()) return;
+      const sender = window.webContents;
+      if (fromAppPage({ sender, senderFrame: sender.mainFrame }))
+        sender.send("clawtrate:update:computers-changed");
+    };
+    const list = await startUpdateList({
+      changed,
+      previous,
+      store: client.store,
+      clients: engine!.homeClients,
+      desktop: () => updates.get(),
+      directory: userDir,
+      platform: process.platform,
+    });
+    if (quitting) {
+      await list.close();
+      return;
+    }
+    app.once("will-quit", () => {
+      onFeedRead = undefined;
+      void list.close();
+    });
+    ipcMain.handle("clawtrate:update:computers", computerListHandler(fromAppPage, list.read));
+    onFeedRead = () => {
+      void list.check().catch(() => {});
+    };
+    onFeedRead();
+  });
   let saver = false;
   if (process.platform === "darwin") {
     let locked = false;
@@ -1790,14 +1821,16 @@ async function startInterface(): Promise<void> {
       systemPreferences.unsubscribeNotification(saverOn);
       systemPreferences.unsubscribeNotification(saverOff);
     });
+    const idleHere = () => ({
+      away: locked || saver,
+      idleMs: powerMonitor.getSystemIdleTime() * 1000,
+      unsent: unsentHere(),
+      sending: sendsGoing.any(),
+      now: Date.now(),
+    });
     updates.installWhenIdle(
       async () =>
         idleInstallHold({
-          away: locked || saver,
-          idleMs: powerMonitor.getSystemIdleTime() * 1000,
-          engine: thisMac?.state ?? null,
-          unsent: unsentHere(),
-          sending: sendsGoing.any(),
           // A client that can't read the list leaves it unread, so the update waits.
           devices: thisMac
             ? await (thisMac as HostClient & Partial<Pick<EngineClient, "read">>)
@@ -1805,9 +1838,10 @@ async function startInterface(): Promise<void> {
                 .catch(() => undefined)
             : [],
           asksPassword: asksPassword(),
-          now: Date.now(),
+          engine: thisMac?.state ?? null,
+          ...idleHere(),
         }) === null,
-      () => idleInstallQuit(thisMac?.state ?? null),
+      () => idleInstallQuit(thisMac?.state ?? null, idleHere()),
     );
   }
   // The platform, for This Mac in Machines.
@@ -1820,6 +1854,18 @@ async function startInterface(): Promise<void> {
     if (!fromAppPage(event)) throw new Error("not the app's page");
     if (gatewayBefore !== null) markGatewayWelcomeSeen(userDir);
   });
+
+  if (
+    await installDraftReturn(userDir, (file) => {
+      ipcMain.handle("clawtrate:draft-place:take", (event) =>
+        fromAppPage(event) ? file.take() : null,
+      );
+      ipcMain.handle("clawtrate:draft-place:save", (event, place, origin: unknown) =>
+        fromAppPage(event) && origin === originOf(client.state) ? file.save(place) : false,
+      );
+    })
+  )
+    info.draftReturn = true;
 
   // One bridge session per document. A renderer can disappear without sending pagehide.
   const sessions = new Map<number, BridgeSession>();
@@ -2128,27 +2174,24 @@ async function startInterface(): Promise<void> {
       }
     },
   );
-  // A picture of the conversation, opened in the system's default app for its type (#1385):
-  // a PNG the page drew arrives, never a path; only a whole PNG is written, to a file of this
-  // process's making in a folder of the app's own data, and opened. Gone at start and quit;
-  // clearing never throws, so a file still held open elsewhere never stops the app.
+  // Only the host chooses a destination or knows a saved picture's path.
   const pictures = new OpenedPictures(
-    join(app.getPath("userData"), "opened-pictures"),
+    join(app.getPath("userData"), "picture-downloads"),
     {
-      lstat,
-      mkdir,
-      mkdtemp,
-      realpath,
-      writeFile,
-      rm,
-      lstatSync,
-      unlinkSync,
-      rmSync,
-      readdirSync: (path) => readdirSync(path),
+      downloads: () => app.getPath("downloads"),
+      choose: async () => {
+        const chosen = await dialog.showOpenDialog({
+          title: "Save and open…",
+          message: "Choose where to save the picture. Clawtrate couldn’t save it in Downloads.",
+          buttonLabel: "Save and open…",
+          properties: ["openDirectory", "createDirectory"],
+        });
+        return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
+      },
+      show: (path) => shell.showItemInFolder(path),
     },
     (path) => shell.openPath(path),
   );
-  app.on("will-quit", () => pictures.clear());
   // The line that marks this Mac as the person's own on another computer, opened in Terminal: a file
   // of this process's making, as above, and none in the setup sandbox.
   const terminal = terminalFiles({
@@ -2190,6 +2233,10 @@ async function startInterface(): Promise<void> {
   ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
     if (!fromAppPage(event)) throw new Error("not the app's page");
     return pictures.open(raw);
+  });
+  ipcMain.handle("clawtrate:showPicture", (event, id: unknown) => {
+    if (!fromAppPage(event)) throw new Error("not the app's page");
+    return pictures.show(id);
   });
   // Waiting or unread tasks on the dock (macOS, Linux) or the taskbar button (Windows).
   const dot = nativeImage.createFromBitmap(Buffer.from(dotBitmap(16, [10, 110, 92])), {
@@ -2314,6 +2361,9 @@ async function startInterface(): Promise<void> {
   // System notifications (docs/design/notifications.md): made here from the engine's state, so
   // they come with the window closed too. Choosing one brings the window, which takes its task.
   // Only a person's own packaged app reaches the system: never a development build or a test.
+  const ownEngine = engine!.local.state.connection.gatewayId;
+  const notificationFile = notificationFileAt(join(userDir, "notifications.json"));
+  const localHome = (device: string) => pairingId({ kind: "local", device });
   const notifications = startNotifications({
     system: systemNotifierFor(SETUP.kind, () =>
       electronNotifier(
@@ -2322,12 +2372,22 @@ async function startInterface(): Promise<void> {
         appUserModelId ? removeWindowsToasts : undefined,
       ),
     ),
-    file: notificationFileAt(join(userDir, "notifications.json")),
+    file:
+      thisMacCopiedFrom === undefined || ownEngine === null
+        ? notificationFile
+        : notificationsOfCopy(
+            notificationFile,
+            addedOnceFile(join(userDir, `notifications-of-${ownEngine}`)),
+            [
+              [thisMacCopiedFrom, ownEngine],
+              [localHome(thisMacCopiedFrom), localHome(ownEngine)],
+            ],
+          ),
     platform: process.platform,
     focused: inFront,
     current: () => client.state,
     homes: engine!,
-    ownEngine: engine!.local.state.connection.gatewayId,
+    ownEngine,
     joined: thisMac === null,
     openedWith,
     startedAway: atLogin,
@@ -2402,10 +2462,15 @@ async function startInterface(): Promise<void> {
     const left = notifications.stop();
     if (!updates.handedOff) keepNotices?.(left);
   });
-  serveNotifications(notifications, fromAppPage, {
-    handle: (channel, answer) => ipcMain.handle(channel, answer),
-    on: (channel, listen) => void ipcMain.on(channel, listen),
-  });
+  serveNotifications(
+    notifications,
+    fromAppPage,
+    {
+      handle: (channel, answer) => ipcMain.handle(channel, answer),
+      on: (channel, listen) => void ipcMain.on(channel, listen),
+    },
+    () => openSystemNotifications(process.platform, (url) => shell.openExternal(url)),
+  );
   // The chat somebody is at here: its answers don't also go to their phones (#5276). Never from a
   // Mac build that isn't told when a bot has the Mac. No bot or paired device has a Windows PC.
   const windows = process.platform === "win32";
@@ -2421,6 +2486,7 @@ async function startInterface(): Promise<void> {
       }),
       driven: () => macDriven,
       tell: (chat) => {
+        if (chat !== null) notifications.atChat(chat);
         if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.present?.(chat);
       },
     });
@@ -2522,8 +2588,6 @@ async function startInterface(): Promise<void> {
     batchSnapshots(thisMac.store.subscribe, atLoginKept);
     atLoginKept();
   }
-  // Pictures opened before go once the window is asked for, so their removal never holds it up.
-  pictures.clear();
   if (process.env.CLAWTRATE_SCREENSHOT && window)
     void captureAndQuit(window, process.env.CLAWTRATE_SCREENSHOT);
 

@@ -43,6 +43,7 @@ import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
 import { ATTEMPT_FILE, CLOSED_MS } from "../packages/engine/src/record-switch.ts";
 import { migrateTo, SCHEMA_VERSION } from "../packages/engine/src/schema.ts";
+import { BUSY_MS, longestWait } from "./busy-frame.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort, ownWindow } from "./desktop-driver.ts";
@@ -322,6 +323,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "setBackground",
     "setBadge",
     ...(process.platform === "darwin" ? ["setUnsent"] : []),
+    "showPicture",
     "storageWritten",
     "undoInPage",
     "windowMenu",
@@ -544,6 +546,44 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
   await expect(work).toBeHidden();
 });
 
+test("the window answers while the frame of a bot's page is busy", async () => {
+  const bot = (await hello()).state.bots.find((each) => each.name === "Juniper");
+  expect(bot, "the bot made above").toBeDefined();
+  const folder = join(USER_DATA, "engine", "bots", bot!.id, "out");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "ridge-loop.html"), "<h1>Ridge loop</h1>");
+  writeFileSync(
+    join(folder, "planets.tsx"),
+    "export default function Planets() { return <h1>Planets</h1>; }",
+  );
+  const transcript = page.getByTestId("transcript");
+  const composer = page.getByTestId("composer-input");
+  // Drawn under its message, where nothing of it runs, and one that runs in the chat.
+  const said = transcript.getByText(HANDED_OVER, { exact: true });
+  for (const [asked, drawn, heading] of [
+    ["Please hand over out/ridge-loop.html", "handed-page", "Ridge loop"],
+    ["publish page out/planets.tsx", "interactive-page", "Planets"],
+  ] as const) {
+    const before = await said.count();
+    await composer.fill(asked);
+    await composer.press("Enter");
+    await expect(said).toHaveCount(before + 1, { timeout: 30_000 });
+    const post = transcript.getByTestId(drawn);
+    const inside = post.frameLocator("iframe");
+    await expect(post).toHaveCount(1, { timeout: 30_000 });
+    await post.scrollIntoViewIfNeeded();
+    await expect(inside.getByRole("heading", { name: heading })).toBeVisible({ timeout: 30_000 });
+    // Both are measured before the test fails, so one run says it of each. A window on the frame's
+    // own thread would wait all of it; one that is covered takes a turn each second.
+    expect
+      .soft(
+        await longestWait(page, inside.locator("body")),
+        `${heading}: the window's longest wait`,
+      )
+      .toBeLessThan(BUSY_MS / 2);
+  }
+});
+
 test("F-735: Settings and New Task do the same thing once by menu or keyboard", async () => {
   // CDP reaches the window, not the native menu. Take each click's shortcut into the window.
   const shortcuts: MenuShortcut[] = [];
@@ -579,6 +619,19 @@ test("F-735: Settings and New Task do the same thing once by menu or keyboard", 
     await expect(page.getByTestId("composer-input")).toBeFocused();
     expect(await tasks()).toBe(before + 1);
   }
+});
+
+test("#8164: the packaged app exposes no chat update list, saves no versions and shows no batch controls", async () => {
+  expect(
+    await page.evaluate(() => {
+      const { desktopUpdates } = (
+        window as unknown as { clawtrateHost: { desktopUpdates: DesktopUpdates } }
+      ).clawtrateHost;
+      return "computers" in desktopUpdates;
+    }),
+  ).toBe(false);
+  expect(existsSync(join(USER_DATA, "computer-versions.json"))).toBe(false);
+  await expect(page.getByRole("button", { name: /^(Update all|Review updates)$/ })).toHaveCount(0);
 });
 
 test("starts with the update tracks compiled into the packaged app", async () => {

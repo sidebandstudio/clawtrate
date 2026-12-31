@@ -1,3 +1,5 @@
+// What a card says of a person's message to another bot. On its own, so that words can use it
+// without loading the cards.
 export const HANDED_WORDS = {
   /** A bot's own message to another reads "Messaged": the person's is told apart. */
   messaged: (who: string) => `${who} messaged`,

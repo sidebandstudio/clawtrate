@@ -597,7 +597,10 @@ export type StatusLineView = {
   thought?: string | null;
   /** It waits for someone else, whom the phrase says. */
   waitsForAnother?: true;
-  /** How long the run has sent nothing, once that is long enough to say (F-642); absent otherwise. */
+  /**
+   * What stands beside the phrase: that the time limit comes (#7312), else how long the run has sent
+   * nothing, once that is long enough to say (F-642); absent otherwise.
+   */
   nothingNew?: string;
 };
 
@@ -672,6 +675,8 @@ export function statusLineFor(
     pausedOn?: string | undefined;
     /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
     loadsTools?: boolean | undefined;
+    /** The minutes before the engine's time limit stops the run (`Task.limitIn`). */
+    limitIn?: number | undefined;
     /** The calls that have just ended and still say they run (`phraseCallOf`). */
     quick?: ReadonlySet<string>;
   },
@@ -814,7 +819,20 @@ export function statusLineFor(
   // Reconnecting and catching up keep their own lines, above; a run waiting on someone, also on the
   // person at its Mac, or stopping is never called quiet.
   const minutes = options.nothingNewFor ?? null;
-  if (minutes !== null && !options.pausedOn && !options.personAtMac && canGoQuiet(run, transcript))
+  if (
+    options.limitIn !== undefined &&
+    run.state !== "stopping" &&
+    run.state !== "waiting" &&
+    view.state !== "waiting" &&
+    view.badge !== "blocked"
+  )
+    view.nothingNew = `time limit in ${options.limitIn} min`;
+  else if (
+    minutes !== null &&
+    !options.pausedOn &&
+    !options.personAtMac &&
+    canGoQuiet(run, transcript)
+  )
     view.nothingNew = nothingNewWords(minutes);
   return view;
 }
@@ -1659,6 +1677,14 @@ function listed(words: string[]): string {
     : `${words.slice(0, -1).join(", ")} and ${words.at(-1)}`;
 }
 
+export const stopFailure = (bot: string, refusal: string | null) =>
+  refusal === null
+    ? {
+        title: `${bot} may still be working.`,
+        reason: "Clawtrate couldn't confirm that it stopped.",
+      }
+    : { title: `Couldn't stop ${bot}.`, reason: refusal };
+
 /**
  * The notice of a Stop of `run` that didn't go through (#1313), or null. Its id is that one
  * refusal's, by when it came: once it is dismissed, the next one is said, also in the same words.
@@ -1667,12 +1693,7 @@ export function stopNotice(run: Run, bot: string) {
   if (!run.stopError) return null;
   return {
     id: `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`,
-    ...(run.stopUnconfirmed
-      ? {
-          title: `${bot} may still be working.`,
-          reason: "Clawtrate couldn't confirm that it stopped.",
-        }
-      : { title: `Couldn't stop ${bot}.`, reason: run.stopError }),
+    ...stopFailure(bot, run.stopUnconfirmed ? null : run.stopError),
   };
 }
 
@@ -1875,6 +1896,8 @@ export function turnErrorOf(
   bot: string,
   /** On the engine: its own words, and its limit stopped it, set now perhaps to another length. */
   connection?: EngineConnection,
+  /** The page of Settings that holds the time limit in this app. */
+  limitPage = "General",
 ) {
   const engine = connection?.engine === true;
   // No message is known to have started it: said to be for an earlier one, with no Try again.
@@ -1924,7 +1947,7 @@ export function turnErrorOf(
         : notRun.reason
     : ending.kind === "turn-limit"
       ? engine
-        ? "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off."
+        ? `Clawtrate stopped it at the time limit set in Settings › ${limitPage}. Send a message to pick up where it left off.`
         : "Clawtrate stopped it at the time limit set in Settings › General, and the gateway confirmed. Send a message to pick up where it left off."
       : ending.kind === "gateway-timeout"
         ? "The gateway ended the turn so it would not hang. Send a message to pick up where it left off."

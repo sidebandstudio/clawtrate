@@ -4,6 +4,7 @@ import { isRunsADay, type BotRuns } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useClawtrateState } from "../bridge.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { useNewestChange } from "../newest-change.ts";
 import { canChangeBots } from "./line-words.ts";
 import {
   CHANGE_LIMIT,
@@ -24,6 +25,7 @@ import { requestBotSettings } from "./settings-request.ts";
  * does a new day.
  */
 export function RunLimit({
+  botId,
   name,
   runsADay,
   admin,
@@ -32,6 +34,7 @@ export function RunLimit({
   read,
   save,
 }: {
+  botId: string;
   name: string;
   /** As the bot's record has it; null for no limit. */
   runsADay: number | null;
@@ -45,7 +48,8 @@ export function RunLimit({
   // meanwhile: a number typed and then the switch pressed are two changes, saved in that order.
   const [going, setGoing] = useState<{ to: number | null } | null>(null);
   const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const newest = useNewestChange(`run-limit ${botId}`, `change ${name}'s daily run limit`);
+  const { error, setError } = newest;
   const [runs, setRuns] = useState<BotRuns | null>(null);
   // What it was before it was turned off here, so turning it on again puts that back.
   const before = useRef(FIRST_RUN_LIMIT);
@@ -70,22 +74,23 @@ export function RunLimit({
     };
   }, [on, ranKey, newDay]);
 
-  const change = (to: number | null) => {
+  /** `typed`: the number as it stands in its field, which stays there with the error of one that fails. */
+  const change = (to: number | null, typed: string | null = null) => {
     setError(null);
     setDraft(null);
     if (to === limit) return;
     const mine = { to };
     setGoing(mine);
-    const settled = () => setGoing((held) => (held === mine ? null : held));
-    save(to).then(settled, (failure: unknown) => {
-      settled();
-      setError(failure instanceof Error ? failure.message : String(failure));
-    });
+    newest.change(
+      () => save(to),
+      () => setGoing((held) => (held === mine ? null : held)),
+      () => setDraft((since) => since ?? typed),
+    );
   };
   const commit = () => {
     if (draft === null) return;
     const next = Number(draft);
-    if (isRunsADay(next)) change(next);
+    if (isRunsADay(next)) change(next, draft);
     else setError(RUNS_A_DAY_REFUSED);
   };
   const used = runs === null || limit === null ? null : runsUsedWords(runs, limit);

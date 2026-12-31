@@ -953,6 +953,8 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     expect(restored.taskKeys(mine())).toEqual([trip, backups]);
     expect(JSON.stringify([...store.data.values()])).not.toContain("Backups");
     await act(() => remove(trip));
+    expect(textOf(all(drawn, "composer-task-chip")[0]!)).toBe(THREAD_LINK_WORDS.gone);
+    await press(all(drawn, "composer-task-remove")[0]!);
     await press(one(drawn, "send"));
     await waitFor(() => sent().length === 1);
     const backupsTask = {
@@ -963,8 +965,25 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
       text: withThreadLinks("Consult these", [backupsTask]),
       links: [backups],
     });
-    expect(drawn.drafts.taskKeys(mine())).toEqual([trip]);
-    expect(textOf(one(drawn, "composer-task-chip"))).toBe(THREAD_LINK_WORDS.gone);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([]);
+  });
+
+  it("#8429: a message whose linked chat is gone stays in the box with its chip, and says to remove it", async () => {
+    const { drawn, backups, mine, sent, remove } = await onEngine();
+    await focus(drawn);
+    await linkBackups(drawn, "Read this");
+    await act(() => remove(backups));
+    await press(one(drawn, "send"));
+    await waitFor(() => all(drawn, "composer-notice").length > 0);
+    expect(textOf(one(drawn, "composer-notice"))).toContain("Remove the unavailable link to send.");
+    expect(sent()).toEqual([]);
+    expect(field(drawn).props.value).toBe("Read this");
+    expect(drawn.drafts.taskKeys(mine())).toEqual([backups]);
+    await press(one(drawn, "composer-task-remove"));
+    await press(one(drawn, "send"));
+    await waitFor(() => sent().length === 1);
+    expect(sent()[0]).toMatchObject({ text: "Read this" });
+    expect(sent()[0]).not.toHaveProperty("links");
   });
 
   it("#1894: a linked task renamed to hold a credential this device holds goes with it hidden, as its chip shows it", async () => {

@@ -496,6 +496,17 @@ test.describe("dark", () => {
   const firstRunSeen = (page: Page) =>
     page.evaluate(() => (window as unknown as { firstRunSeen: boolean }).firstRunSeen);
 
+  test("#8424: deleting the only bot closes the Work drawer and puts focus on Undo", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    const dialog = await onlyBot(page);
+    await dialog.getByRole("button", { name: "Delete Pip" }).press("Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("dialog", { name: "Work" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Undo" })).toBeFocused();
+  });
+
   test("#4726: deleting the only bot leaves its Undo in reach: the first run never opens over it", async ({
     page,
   }) => {

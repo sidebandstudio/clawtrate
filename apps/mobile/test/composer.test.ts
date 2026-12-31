@@ -681,6 +681,42 @@ it("#3220: on the open iPhone Duo a chat under another page draws no controls of
 });
 
 describe("sending on the engine (F-106)", () => {
+  it("#8470: a new task sends the indented lines without the blank lines around them", async () => {
+    const chat = await working();
+    const drawn = await drawOn(chat, { newTask: true });
+    const code = "    if ready:\n        run()";
+    await sendText(drawn, ` \n${code}  \n`);
+    await settle(() => sentOn(chat).length > 0);
+    expect(sentOn(chat)).toEqual([code]);
+  });
+
+  for (const where of ["chat", "New task", "queue"]) {
+    it(`#8273: Send in ${where} leaves the last edit in the field if it hasn't been drawn yet`, async () => {
+      const chat = await working();
+      const drawn = await drawOn(chat, { newTask: where === "New task" });
+      if (where === "queue") {
+        await sendText(drawn, "Take your time");
+        await settle(() => chat.task().status === "running");
+      }
+      await type(drawn, "Book Friday");
+      await act(async () => {
+        field(drawn).props.onChangeText("Book Friday afternoon");
+        one(drawn, "send").props.onPress({ nativeEvent: {} });
+      });
+      expect(field(drawn).props.value).toBe("Book Friday afternoon");
+      await press(one(drawn, "send"));
+      if (where === "queue") {
+        await settle(() => outboxOf(chat).some((message) => message.status === "queued"));
+        expect(outboxOf(chat).find((message) => message.status === "queued")?.text).toBe(
+          "Book Friday afternoon",
+        );
+      } else {
+        await settle(() => sentOn(chat).length > 0);
+        expect(sentOn(chat)).toEqual(["Book Friday afternoon"]);
+      }
+    });
+  }
+
   it("F-106: the message shows at once from core's outbox, then once as the engine's record holds it", async () => {
     const chat = await engineChat([[{ type: "say", pieces: ["It is 91% full."] }]]);
     const drawn = await drawOn(chat);

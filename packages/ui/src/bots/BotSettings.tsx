@@ -423,19 +423,32 @@ export function BotSettings({
   if (request && request.seq !== requestShown && request.botId === bot.id) {
     setRequestShown(request.seq);
     setView(
-      ["model", "job", "runs-on", "run-limit", "skills", "ask-first", "settings"].includes(
-        request.part,
-      )
+      [
+        "model",
+        "job",
+        "runs-on",
+        "run-limit",
+        "skills",
+        "ask-first",
+        "settings",
+        "mac-level",
+        "fast-mode",
+        "messages",
+        "delete",
+      ].includes(request.part)
         ? "main"
-        : request.part === "instructions"
-          ? "AGENTS.md"
-          : request.part === "rules" ||
-              request.part === "knowledge" ||
-              request.part === "memory" ||
-              request.part === "skill"
-            ? request.part
-            : "account",
+        : request.part === "personality"
+          ? "SOUL.md"
+          : request.part === "instructions"
+            ? "AGENTS.md"
+            : request.part === "rules" ||
+                request.part === "knowledge" ||
+                request.part === "memory" ||
+                request.part === "skill"
+              ? request.part
+              : "account",
     );
+    if (request.part === "personality") setPreviewAsked(false);
     const file = request.file ?? null;
     if (request.part === "skill") setSkill(file);
     if (request.part === "memory") setMemoryAsked(request.seq);
@@ -509,6 +522,7 @@ export function BotSettings({
           activity={tasks
             .map((task) => `${task.key}:${task.status}:${task.updatedAt ?? ""}`)
             .join("\n")}
+          filesRev={bot.filesRev}
           admin={admin}
           connection={connection}
           announce={announce}
@@ -526,7 +540,17 @@ export function BotSettings({
     return (
       <div ref={rootRef} className="b-tab" data-testid="bot-settings">
         <SkillPage
-          key={`${bot.id}\n${connection.gatewayId ?? ""}\n${skill}`}
+          visible={onScreen}
+          key={JSON.stringify([
+            state.botHomeId,
+            bot.id,
+            bot.createdAt,
+            memoryGateway,
+            connection.target,
+            connection.pairingId,
+            connection.deviceId,
+            skill,
+          ])}
           botId={bot.id}
           name={name}
           agent={agentName}
@@ -712,6 +736,7 @@ export function BotSettings({
       agent={agentName}
       unused={unusedSkills}
       commandsRev={bot.commandsRev ?? 0}
+      filesRev={bot.filesRev}
       runs={running}
       admin={admin}
       connection={connection}
@@ -1023,6 +1048,7 @@ export function BotSettings({
           {bot.runsADay !== undefined && (
             <RunLimit
               key={`run-limit-${bot.id}`}
+              botId={bot.id}
               name={name}
               runsADay={bot.runsADay}
               admin={admin}
@@ -1484,7 +1510,10 @@ function ComputerSwitch({
   const state = useClawtrateState();
   const openSettings = useContext(OpenSettings);
   const tasks = macTasks([bot], state.tasksByBot).length;
-  const asks = bot.canUseMac ? null : asksForMac(tasks, state.connection.macTaskAccess === true);
+  // On, it never asks, in any of its chats and routines: the switch's name alone doesn't say so.
+  const how = bot.canUseMac
+    ? computerUseWords.allowed
+    : asksForMac(tasks, state.connection.macTaskAccess === true);
   return (
     <>
       <FastSwitch
@@ -1493,7 +1522,7 @@ function ComputerSwitch({
         label={`Can use ${name}`}
         on={bot.canUseMac === true}
         disabled={busy}
-        line={line(bot.id) ?? level.line ?? asks}
+        line={line(bot.id) ?? level.line ?? how}
         onSwitch={(on) => {
           level.clear();
           const done = () => announce(on ? "Mac access on" : "Mac access off");

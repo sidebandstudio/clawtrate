@@ -2,6 +2,7 @@
 // runs its own program with its own sign-in, and what it reports lands in the home's record. A home
 // engine and the machine's `work`, each in a temporary home of its own on one computer, with the
 // scripted agent.
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import type * as nodeFs from "node:fs";
 import {
@@ -2180,6 +2181,60 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
   });
 
+  it("#6469: the task list says which computer a run in progress is on, until it ends, whatever its bot moved to", async () => {
+    const holds: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }];
+    const token = randomBytes(32).toString("base64url");
+    const digest = createHash("sha256").update(token).digest("hex");
+    const at = await machineAndHome(scripted(holds), undefined, undefined, {
+      record: (db) =>
+        db
+          .prepare(
+            `INSERT INTO devices (id, name, scopes_json, token_hash, host, created_at, last_seen_at, claimed)
+             VALUES (?, 'Operator', '["read","operate"]', ?, NULL, 0, 0, 1)`,
+          )
+          .run(randomUUID(), digest),
+    });
+    const runningOn = async (peer = at.me) => {
+      peer.send({ t: "follow", stream: "shell" });
+      const shell = await until(peer, (frame) => frame.t === "shell");
+      peer.send({ t: "unfollow", stream: "shell" });
+      return (shell.tasks as Frame[]).find((task) => task.id === at.taskId)!.runningOn;
+    };
+    expect(await runningOn()).toBeUndefined();
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    expect(await runningOn()).toBe(at.machineId);
+    // To a connection that manages the engine alone, as the machines are.
+    const operator = await connect(at.running.port);
+    operator.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await operator.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+    expect(await runningOn(operator)).toBeUndefined();
+
+    // Its bot works here from its next task: this run is still there.
+    const home = { botId: at.botId, worksOn: null, subscription: "codex" };
+    expect(await command(at.me, "bot.relocate", home)).toMatchObject({ ok: true });
+    expect(await runningOn()).toBe(at.machineId);
+
+    const { machineId } = at;
+    expect(await ask(at.me, "call", "machine.remove", { machineId })).toEqual({ value: null });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    expect(await runningOn()).toBeUndefined();
+  });
+
+  it("#6469: a run in progress on the engine's own computer is said to be on no other", async () => {
+    const holds: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }];
+    const at = await machineAndHome(scripted(holds), null);
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.tasks).toContainEqual(expect.objectContaining({ id: at.taskId, runningOn: null }));
+  });
+
   it("#2531: a steer the machine took and never confirmed is never run again, here or there, once the machine is removed", async () => {
     const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     let steered = 0;
@@ -2509,6 +2564,47 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       path: "notes.md",
     });
     expect(read).toHaveProperty("refused");
+  });
+
+  it("#8361: a bot sent to another computer and the preview at home name no file it lacks there", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
+    const at = await machineAndHome(agent);
+    const given = { botId: at.botId, name: "trip.txt", text: "Train at 9." };
+    expect(await ask(at.me, "call", "bot.reference.add", given)).toEqual({ value: {} });
+    const preview = await ask(at.me, "read", "task.context", {
+      botId: at.botId,
+      taskId: at.taskId,
+    });
+    expect(preview.value).toHaveProperty("parts");
+    expect(JSON.stringify(preview.value)).not.toContain("trip.txt");
+    await at.send("Hello.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const { instructions } = agent.opened[0]!;
+    expect(instructions).toContain("The files you were given aren't on this computer.");
+    expect(instructions).not.toMatch(/trip\.txt|Train at 9|given you no files/);
+  });
+
+  it("#8361: a computer refuses a session with a bad list of given files", async () => {
+    const agent = scripted();
+    const at = await machineAndFakeHome(agent);
+    const file = { name: "trip.txt", size: 10, addedAt: 1, hash: "a".repeat(64) };
+    for (const references of [
+      file,
+      [null],
+      [file, file],
+      Array.from({ length: 51 }, (_, i) => ({ ...file, name: String(i) })),
+      ...[
+        { name: "../trip.txt" },
+        { size: -1 },
+        { size: 1048577 },
+        { addedAt: 1.2 },
+        { hash: "z".repeat(64) },
+        { imported: "yes" },
+      ].map((change) => [{ ...file, ...change }]),
+    ]) {
+      expect(await at.open("s1", { references })()).toMatchObject({ ok: false });
+    }
+    expect(agent.opened).toEqual([]);
   });
 
   it("#3867: a file it reads there is never taken for the one of that name given at home", async () => {
@@ -5919,6 +6015,25 @@ describe("the home's remote adapter", () => {
     ]);
   });
 
+  it("#8339: what is said of a choice is cut when it is too long, and the question still shows", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const option = { id: "east", label: "East" };
+    at.event({
+      type: "request",
+      turnId: "t1",
+      id: "q1",
+      kind: "question",
+      options: [{ ...option, description: "d".repeat(LINE_CHARS + 1) }, option],
+      status: "open",
+      prompt: "Which one?",
+    });
+    expect(at.seen.at(-1)).toMatchObject({
+      type: "request",
+      options: [{ ...option, description: `${"d".repeat(LINE_CHARS - 1)}…` }, option],
+    });
+  });
+
   it("#2531: a question that can't be shown ends its turn and closes its session, there as here", async () => {
     const many = Array.from({ length: 17 }, (_, each) => ({ id: `o${each}`, label: "Choose" }));
     for (const options of [
@@ -6813,7 +6928,13 @@ describe("a machine's own checks, whatever its home asks", () => {
         kind: "question",
         prompt: `Keep ${real}/notes.md?`,
         text: `Keep ${real}/notes.md, or ${given}/b.md?`,
-        options: [{ id: `${given}/notes.md`, label: `Only ${given}/notes.md` }],
+        options: [
+          {
+            id: `${given}/notes.md`,
+            label: `Only ${given}/notes.md`,
+            description: `Leaves the rest of ${given} alone`,
+          },
+        ],
       },
     );
     expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
@@ -6833,7 +6954,13 @@ describe("a machine's own checks, whatever its home asks", () => {
       prompt: "Keep ./notes.md?",
       text: "Keep ./notes.md, or ./b.md?",
       // The answer names the option by its id, as the program gave it.
-      options: [{ id: `${given}/notes.md`, label: "Only ./notes.md" }],
+      options: [
+        {
+          id: `${given}/notes.md`,
+          label: "Only ./notes.md",
+          description: "Leaves the rest of . alone",
+        },
+      ],
     });
     const texts = (id: string) =>
       events().flatMap((event) =>

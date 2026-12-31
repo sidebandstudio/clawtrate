@@ -2,6 +2,7 @@
 import { fieldsOf, sha256Hex, utf8Bytes } from "@clawtrate/core";
 import { keptDraft, letGoTyped, writeDraft } from "../kept-drafts.ts";
 import type { EditorTarget, Left } from "./Editor.tsx";
+import type { TeamPlace } from "../team-chat/schedule.ts";
 import { knownZone, type Draft } from "./draft.ts";
 
 export const routinePrefix = (on: string) => `engine:${on}|routine-form|`;
@@ -29,7 +30,12 @@ export function storeRoutine(on: string, key: string, left: Left): string | unde
     return { ...d, files };
   };
   // Keep the version seen before editing, without run history or access decisions.
+  // Keep the team the person saw. A live chat may no longer have that team on restart.
+  const place = left.mode.mode === "new" && left.mode.team;
   const row = {
+    ...(place && {
+      place: { taskId: place.taskId, team: { ...place.team, example: null, chatKey: null } },
+    }),
     pending: !!left.commandId,
     commandId: left.commandId,
     original,
@@ -43,6 +49,7 @@ export function storeRoutine(on: string, key: string, left: Left): string | unde
     draft: strip(draft),
     mine: mine && { base: mine.base, draft: strip(mine.draft, mine.base) },
     missingFiles,
+    ...(left.uncheckedFiles && { uncheckedFiles: true }),
   };
   const body = JSON.stringify(row);
   if (body.length > LIMIT) return undefined;
@@ -59,10 +66,19 @@ export function readRoutineDraft(on: string, key: string, mode: EditorTarget): L
   const raw = keptDraft(home(on, key));
   if (!raw || raw.length > LIMIT + 100) return null;
   try {
-    const { v1, ...row } = JSON.parse(raw) as Left & { v1: string };
+    const { v1, ...row } = JSON.parse(raw) as Left & { v1: string; place?: TeamPlace };
     if (v1 !== sha256Hex(utf8Bytes(JSON.stringify(row)))) return null;
     for (const d of [row.draft, row.opening, row.mine?.draft])
       if (d && d.tz !== "auto" && !knownZone(d.tz)) return null;
+    if (row.place && mode.mode === "new") {
+      if (
+        row.place.team.leadBotId !== mode.botId ||
+        row.draft.botId !== mode.botId ||
+        (mode.team && mode.team.taskId !== row.place.taskId)
+      )
+        return null;
+      mode = { ...mode, team: row.place };
+    }
     if (mode.mode === "edit") {
       if (!row.accepted || row.draft.botId !== mode.routine.botId) return null;
       const { change: _change, files: _files, ...current } = mode.routine;

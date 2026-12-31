@@ -49,6 +49,56 @@ async function newBot(page: Page) {
   return dialog;
 }
 
+test("#8470: a message and an own answer keep their first line's indent on the engine", async ({
+  page,
+}) => {
+  const bot = await seedBot(own.url, "Elm");
+  await withholdAnswerReply(page);
+  await page.goto(own.url);
+  const message = "    pick a trail\n    near the river";
+  await asks(page, "Elm", ` \n${message}  \n`);
+  expect.soft(own.turns.at(-1)?.text).toBe(message);
+  const answer = "    follow the path\n        turn left";
+  await ownAnswer(page).fill(`\n${answer}\n`);
+  await sendAnswer(page);
+  await expect(card(page)).toHaveCount(0);
+  const viewer = await openViewer(own.url);
+  try {
+    const key = await openMain(viewer, bot);
+    await expect
+      .poll(() => viewer.state().transcripts[key]?.questions[0]?.raw)
+      .toMatchObject({
+        answer: { text: answer },
+      });
+  } finally {
+    viewer.close();
+  }
+  await page.reload();
+  await openBot(page, "Elm");
+  await expect.poll(() => kept(page)).not.toContain("follow the path");
+});
+
+test("#8471: Escape on Send returns to the typed answer before it can clear or dismiss", async ({
+  page,
+}) => {
+  await seedBot(own.url, "Cypress");
+  await page.goto(own.url);
+  await asks(page, "Cypress");
+  const field = ownAnswer(page);
+  await field.fill("The ridge");
+  const send = card(page).getByRole("button", { name: "Send this answer" });
+  await expect(send).toBeEnabled();
+  await field.press("Tab");
+  await expect(send).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(field).toBeFocused();
+  await expect(field).toHaveValue("The ridge");
+  await field.press("Escape");
+  await expect(field).toHaveValue("");
+  await field.press("Escape");
+  await expect(card(page)).toHaveCount(0);
+});
+
 test("#4124: what was typed and not sent is back after a restart, only where it was typed, and nothing was sent or saved by itself", async ({
   page,
 }) => {
@@ -260,7 +310,7 @@ test("#7284: a send still on its way leaves Enter and Review unable to send the 
     // Moving focus by hand restores the usual Review shortcut.
     await box.focus();
     await page.keyboard.press("ControlOrMeta+j");
-    await expect(card(page).getByRole("radio").first()).toBeFocused();
+    await expect(card(page).getByRole("group").getByRole("button").first()).toBeFocused();
   } finally {
     other.close();
   }
@@ -471,7 +521,10 @@ test("#5890: a question that takes only its choices has no field for own words, 
   await seedBot(own.url, "Sorrel");
   await page.goto(own.url);
   await asks(page, "Sorrel", "Please pick a listed trail");
-  await expect(card(page).getByRole("radio")).toHaveText([/Lake loop/, /Ridge trail/]);
+  await expect(card(page).getByRole("group").getByRole("button")).toHaveText([
+    /Lake loop/,
+    /Ridge trail/,
+  ]);
   await expect(ownAnswer(page)).toHaveCount(0);
   const box = page.getByTestId("composer-input");
   await expect(box).toHaveAttribute("placeholder", "Pick an answer above");
@@ -481,7 +534,7 @@ test("#5890: a question that takes only its choices has no field for own words, 
   await expect(box).toHaveValue("");
   await expect(card(page)).toHaveAttribute("data-state", "pending");
   await card(page)
-    .getByRole("radio", { name: /Ridge trail/ })
+    .getByRole("button", { name: /Ridge trail/ })
     .click();
   await answeredAs(page, "Which listed trail is next?", "Ridge trail");
   await expect(page.getByText("Mapped the listed trail.").first()).toBeVisible();

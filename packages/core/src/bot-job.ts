@@ -22,25 +22,36 @@ export const JOB_CHANGED = "The saved job changed. Open it again to edit the new
 
 /** Prompt for an empty job in Settings and bot commands. */
 export const NEEDS_A_JOB = "Say what it's for.";
+/** Under a job longer than a bot keeps: all of it stays in the field, and nothing is saved. */
+export const JOB_TOO_LONG = `Keep the job to ${MAX_BOT_JOB_CHARS} characters.`;
 
 // Control characters (C0, DEL and C1, line breaks and tabs among them) and the characters that
 // change a line's direction or hide in it: each becomes a space, so words never run together.
 // eslint-disable-next-line no-control-regex
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g;
 
-/**
- * The job as it is kept: unsafe characters made spaces, spaces collapsed, the ends trimmed, a
- * leading `#` taken off (it would make the job a heading) and an HTML comment's opening broken
- * (it would hide the rest), cut to `MAX_BOT_JOB_CHARS`. Empty when nothing is left.
- */
-export function cleanJob(text: string): string {
-  const plain = text
+const plainJob = (text: string): string =>
+  text
     .replace(UNSAFE, " ")
     .replace(/\s+/g, " ")
     .replace(/<!--/g, "< !--")
     .trim()
     .replace(/^#+\s*/, "");
-  return Array.from(plain).slice(0, MAX_BOT_JOB_CHARS).join("").trim();
+
+/**
+ * The job as it is kept: unsafe characters made spaces, spaces collapsed, the ends trimmed, a
+ * leading `#` taken off (it would make the job a heading) and an HTML comment's opening broken
+ * (it would hide the rest), cut to `MAX_BOT_JOB_CHARS`. Empty when nothing is left. What a person
+ * typed is held to `jobProblem` first, so it is never cut.
+ */
+export const cleanJob = (text: string): string =>
+  Array.from(plainJob(text)).slice(0, MAX_BOT_JOB_CHARS).join("").trim();
+
+/** Why a job can't be kept as it was typed, or null. Its length is counted as it would be kept. */
+export function jobProblem(text: string): string | null {
+  const job = plainJob(text);
+  if (job === "") return NEEDS_A_JOB;
+  return Array.from(job).length > MAX_BOT_JOB_CHARS ? JOB_TOO_LONG : null;
 }
 
 /**

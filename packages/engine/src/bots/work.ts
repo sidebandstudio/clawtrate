@@ -82,7 +82,7 @@ import { afterFolderRequests } from "./hold-windows.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { keepChanges, lookOutside } from "./changes.ts";
 import { isKeptAlwaysFile, keptAlways, removeKeptAlways } from "./kept-always.ts";
-import { undoSetting, UndoUnfinished } from "./own-settings.ts";
+import { SETTING_FILES, undoSetting, UndoUnfinished } from "./own-settings.ts";
 import {
   addSkill,
   archiveKeys,
@@ -742,6 +742,7 @@ export function createBotResolver(options: {
     const shared = !elsewhere && profile !== undefined ? { profile } : {};
     const rules = (elsewhere && options.elsewhereRules?.(worksOn!)) || options.rules;
     let parts: ContextPart[];
+    let remoteReferences: BotSetup["remoteReferences"];
     let loaded: string | undefined;
     // What a conversation on Codex is told nothing of, since it is not known (`givenText`).
     const unread = new Set<string>();
@@ -750,13 +751,17 @@ export function createBotResolver(options: {
       if (look) {
         seeMemory({ record, botsRoot, ...shared }, botId, taskId);
       }
-      // The start text names those it still has.
-      const files = referenceFiles(join(botsRoot, botId), record.referencesGiven(botId));
+      // Only the computer where the session opens can check the files in its folder.
+      const given = record.referencesGiven(botId);
+      const ever = record.everGivenReferences(botId);
+      if (elsewhere && ever) remoteReferences = given;
       // A folder on another machine has no copy of it yet (#2531), so its program is given it.
       const agentsMd = elsewhere || !loadsOf(settings).includes("AGENTS.md");
       parts = turnParts(botsRoot, botId, {
         agentsMd,
-        references: { files, ever: record.everGivenReferences(botId) },
+        ...(!elsewhere && {
+          references: { files: referenceFiles(join(botsRoot, botId), given), ever },
+        }),
         unread: (name, scope) =>
           unread.add(
             scope !== undefined
@@ -786,6 +791,7 @@ export function createBotResolver(options: {
       folder: join(botsRoot, botId),
       ...settings,
       instructions: joinParts(parts),
+      ...(remoteReferences !== undefined && { remoteReferences }),
       parts,
       ...(loaded !== undefined && { loadedInstructions: loaded }),
       ...(unread.size > 0 && { unread: [...unread] }),
@@ -1574,7 +1580,11 @@ export function botCallers(options: {
       // A bot a bot made can no longer be undone once a client has written to it.
       const id = `bot-file-written:${randomUUID()}`;
       if (skill !== undefined) options.skillMoved?.(botId, skill, text);
-      const about = { botId, ...(skill !== undefined && { skill }) };
+      const instructions = name === SETTING_FILES.job || name === SETTING_FILES.instructions;
+      const about = {
+        ...{ botId, ...(skill !== undefined && { skill }) },
+        ...(instructions && { instructions }),
+      };
       record.commit({ id, kind: "bot.file.written", payload: about, at: Date.now() });
       return { hash: written };
     }),
@@ -1754,16 +1764,10 @@ export function botCallers(options: {
       const name = payloadText(payload, "name");
       const listed = listedOf(payload);
       const given = record.referencesGiven(botId);
-      // No longer given before it goes, and given again when the file couldn't be deleted. One
-      // that isn't what the person gave any more is left in the folder; only the record lets it go.
-      const at = Date.now();
-      if (given.some((each) => each.name === name)) record.takeReference(botId, name, at);
-      try {
-        removeReferenceFile(join(botsRoot, botId), name, given, listed);
-      } catch (error) {
-        record.untakeReference(botId, name, at);
-        throw error;
-      }
+      // One that isn't what the person gave any more is left there: only the record lets it go.
+      record.takeReference(botId, name, listed?.addedAt, Date.now(), () =>
+        removeReferenceFile(join(botsRoot, botId), name, given, listed),
+      );
       const id = `bot-file-written:${randomUUID()}`;
       record.commit({ id, kind: "bot.file.written", payload: { botId }, at: Date.now() });
       return {};
@@ -1858,6 +1862,7 @@ export function botCallers(options: {
           ...rest,
         );
         const { value } = answered as { value?: { name?: unknown } };
+        if (value && typeof botId === "string") record.filesChanged(botId);
         // Put back by Undo, it may stand under another name: the answer says which.
         const put = value?.name;
         const skill = typeof put === "string" ? { name: put, path: `skills/${put}` } : about;

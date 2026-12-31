@@ -335,7 +335,7 @@ it.each(["kept", "ended", "sent again"] as const)(
     await ends.world.host.settled();
     await ends.passes(MINUTE);
     const posts = slack.of("chat.postMessage").map(({ body }) => body.text);
-    const gone = "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections.";
+    const gone = "No bot is linked here anymore.";
     expect(posts).toEqual([first, { kept: notice, ended: gone, "sent again": second }[then]]);
     expect(timer.mock.calls.filter(([ms]) => ms === 15_000)).toHaveLength(1);
   },
@@ -441,15 +441,31 @@ describe("Post on a private Slack card", () => {
 
   it("#6459: Slack can refuse the post and end the last link in the same answer", async () => {
     const { ends, person, posts, slack } = await asked();
+    // The engine writes the result to the socket before hanging up. Seeing the link end on
+    // the engine doesn't mean the service has read that last frame. Its close comes after it.
+    const left = Promise.withResolvers<void>();
+    const { closed } = EngineRoom.prototype;
+    const spy = vi.spyOn(EngineRoom.prototype, "closed").mockImplementationOnce(function (
+      this: EngineRoom,
+      socket,
+      goneFor,
+    ) {
+      closed.call(this, socket, goneFor);
+      left.resolve();
+    });
+    onTestFinished(() => spy.mockRestore());
     slack.next("chat.postMessage", { answer: { ok: false, error: "channel_is_archived" } });
     await person.presses("Post", "channel");
     await soon(() => expect(ends.engine.links()?.links).toMatchObject([{ trouble: "place-gone" }]));
+    await left.promise;
     await ends.world.host.settled();
-    expect(slack.of("respond").at(-1)?.body).toMatchObject({
-      response_type: "ephemeral",
-      replace_original: true,
-      text: "Not posted. This channel is gone in Slack.",
-    });
+    expect(ends.world.host.lines()).toBe(0);
+    const text = "Not posted. This channel is gone in Slack.";
+    expect(slack.of("respond").map(({ body }) => body)).toMatchObject([
+      { response_type: "ephemeral", replace_original: true, attachments: [], text },
+    ]);
+    expect(person.sees("channel")).toContain(`(only you) ${text}`);
+    expect(person.sees("channel").join()).not.toContain("[Post]");
     expect(posts()).toHaveLength(1);
   });
 
@@ -641,7 +657,7 @@ describe("a channel at Slack, for someone whose direct messages are linked", () 
       await person.chooses("channel");
       expect(person.sees("channel")).toEqual([
         ...(when === "after it" ? said : []),
-        "(only you) No bot of yours is linked here. You can link one in Clawtrate, in Settings.",
+        "(only you) No bot of yours is linked here. [Open Clawtrate]",
       ]);
       expect(ends.engine.links()?.links).toMatchObject([{ placeId: "C0OTHER" }]);
       expect(ends.given).toEqual([]);
@@ -729,8 +745,7 @@ describe("a bot that may read its linked Slack channel", () => {
     const { post, event, mention } = ends.world;
     const asks = `<@${BOT}> Which lamp?`;
     expect((await post(event(mention(asks, {}, "U0BEN")))).status).toBe(200);
-    const notTheirs =
-      "(only you) No bot of yours is linked here. You can link one in Clawtrate, in Settings.";
+    const notTheirs = "(only you) No bot of yours is linked here. [Open Clawtrate]";
     await sees(notTheirs);
     expect(ends.world.slack.of("chat.postEphemeral").at(-1)!.body).toMatchObject({ user: "U0BEN" });
     await ends.quiet();

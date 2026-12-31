@@ -63,7 +63,7 @@ import { ChatMenuButton } from "./ChatMenuButton.tsx";
 import { CloseIcon, FileIcon } from "./icons.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, PhoneSettings, SHEET_TURNS, Txt } from "./ui.tsx";
 
 const MENU = [
   { what: "photos", title: W.photos, symbol: "photo.on.rectangle" },
@@ -85,7 +85,7 @@ export function useAttach(
   // The line a pick left, for the draft it was made for.
   const [said, setSaid] = useState<{ draft: string; line: string } | null>(null);
   const view = attachedView(chips, { ...message, taskKey: message.taskKey ?? "" }, limits);
-  const gone = chips.filter((chip) => chip.gone);
+  const gone = chips.filter((chip) => chip.gone === true);
   // The file limit as it is now, for a pick that comes back to this draft.
   const latest = useRef({ draft, most: view.most });
   useLayoutEffect(() => {
@@ -269,6 +269,7 @@ export function AttachedFiles({
           {line}
         </Txt>
       )}
+      {line === W.cameraOff && <PhoneSettings />}
       {(view.rows.length > 0 || tasks.length > 0) && (
         <ScrollView
           testID="attached-list"

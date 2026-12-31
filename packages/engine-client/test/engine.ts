@@ -76,7 +76,8 @@ export function manualClock(): EngineClock & { advance(ms: number): void; step(m
  * `computer` the computer the engine says it runs on. `agents`, `env` and `setUp` replace the one
  * scripted `codex`, the agents' environment and the engine's installs and sign-ins. A bot deleted
  * for good goes to `trash`, a test's own; without it, its folder is deleted. `update` stands in for
- * the engine's own update program. Calls are on, whatever `CALLS` says.
+ * the engine's own update program. Calls are on, whatever `CALLS` says. Its clock moves only by hand,
+ * so each piece of a growing reply goes as its agent gives it; with `paced`, as an app gets them.
  */
 export async function engine(
   turns: (readonly ScriptStep[])[],
@@ -103,8 +104,11 @@ export async function engine(
     remoteTurns?: boolean;
     log?: (line: string) => void;
     workHome?: string;
+    /** The Mac it runs on: another one for a copy of its home is another Mac (packages/engine/src/copied.ts). */
+    serial?: string;
     /** The people of a shared engine are managed, whatever `PEOPLE` says. */
     people?: boolean;
+    paced?: true;
   } = {},
 ) {
   // A control socket's path has to be short: macOS's own temporary folder is long.
@@ -120,6 +124,7 @@ export async function engine(
     agents: options.agents ?? new Map([["codex", agent]]),
     env: options.env ?? OWN_HOME,
     calls: true,
+    ...(options.paced ? {} : { liveEveryMs: 0 }),
     ...(options.setUp === undefined ? {} : { setUp: options.setUp }),
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
     clock,
@@ -134,6 +139,7 @@ export async function engine(
     ...(options.remoteTurns && { remoteTurns: true }),
     ...(options.log && { log: options.log }),
     ...(options.workHome === undefined ? {} : { workHome: options.workHome }),
+    ...(options.serial !== undefined && { serial: async () => options.serial }),
     ...(options.people === undefined ? {} : { people: options.people }),
   });
   onTestFinished(() => started.close());
@@ -245,6 +251,7 @@ export async function peer(
     showsT3Code?: boolean;
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
     readsProgress?: boolean;
+    showsLimit?: boolean;
     showsServiceWaits?: boolean;
     showsWidgets?: boolean;
     showsWorkspaces?: boolean;
@@ -279,6 +286,7 @@ export async function peer(
     showsNeedsPlan: options.showsNeedsPlan ?? false,
     showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
+    ...(options.showsLimit && { showsLimit: true }),
     showsWidgets: options.showsWidgets ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),
     ...(options.showsWorkspaces && { showsWorkspaces: true }),

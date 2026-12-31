@@ -15,11 +15,12 @@ import {
   type TranscriptItem,
 } from "@clawtrate/core";
 import type * as React from "react";
-import { createElement } from "react";
+import { createElement, useState } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { setBotSettingsOpener } from "../src/bots/settings-request.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { OpenTaskContext } from "../src/cards/context.tsx";
+import { ChatOrigin, useChatOrigin } from "../src/chat-origin.ts";
 import { Conversation } from "../src/Conversation.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { forgetSheets } from "../src/kept-sheets.ts";
@@ -150,23 +151,31 @@ async function mount(
       return Promise.resolve({ status: "saved", routine: { id: "r-1", ...input } as Routine });
     },
   } as unknown as ClawtrateBridge;
-  await act(async () => {
-    shown = create(
-      createElement(BridgeProvider, {
-        bridge,
-        children: createElement(
-          OpenTaskContext.Provider,
-          { value: open },
-          createElement(Conversation, {
-            ...{ task, bot: OTTO, taskCount: 1, discovery: state.discovery, transcript },
-            ...{ openError: null, panelOpen: false, strip: null, refreshNote: false },
-            ...{ interactive: true, connection: state.connection, online: true, current: true },
-            ...{ onTogglePanel() {}, onOpenPanel() {}, onBack() {}, onReload() {} },
-          } as never),
-        ),
-      }),
+  let select!: (next: Task) => void;
+  function WindowChat() {
+    const [current, setCurrent] = useState(task);
+    select = setCurrent;
+    const capture = useChatOrigin(current.botId, current.key, "chat");
+    if (current !== task) return null;
+    return createElement(
+      ChatOrigin.Provider,
+      { value: capture },
+      createElement(
+        OpenTaskContext.Provider,
+        { value: open },
+        createElement(Conversation, {
+          ...{ task, bot: OTTO, taskCount: 1, discovery: state.discovery, transcript },
+          ...{ openError: null, panelOpen: false, strip: null, refreshNote: false },
+          ...{ interactive: true, connection: state.connection, online: true, current: true },
+          ...{ onTogglePanel() {}, onOpenPanel() {}, onBack() {}, onReload() {} },
+        } as never),
+      ),
     );
+  }
+  await act(async () => {
+    shown = create(createElement(BridgeProvider, { bridge, children: createElement(WindowChat) }));
   });
+  return (next: Task) => act(async () => select(next));
 }
 afterEach(async () => {
   vi.useRealTimers();
@@ -531,3 +540,27 @@ it("#8156: pressing New task from here twice while waiting sends a single Mac co
   await act(async () => pending.resolve({ key: "made" }));
   expect(open).toHaveBeenCalledTimes(1);
 });
+
+for (const back of [false, true]) {
+  it(`#8383: a late New task from here ${back ? "opens after returning to the original chat" : "leaves another bot's composer alone"}`, async () => {
+    const state = stateFor(true);
+    const pending = Promise.withResolvers<{ key: string }>();
+    const open = vi.fn();
+    const select = await mount(
+      { ...state, connection: { ...state.connection, branchTask: true } },
+      TASK,
+      ITEMS.map((item) =>
+        item.role === "assistant" ? { ...item, branchable: true as const } : item,
+      ),
+      open,
+      pending.promise,
+    );
+    await choose(await more("theirs"), "New task from here");
+    expect(asked).toContainEqual({ type: "branchTask", key: KEY, messageId: "theirs" });
+    await select({ ...TASK, botId: "fern", key: "other" });
+    if (back) await select(TASK);
+    await act(async () => pending.resolve({ key: "made" }));
+    if (back) expect(open).toHaveBeenCalledWith("otto", "made", "compose");
+    else expect(open).not.toHaveBeenCalled();
+  });
+}

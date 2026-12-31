@@ -22,13 +22,12 @@ import type { BotTeamLeft } from "../wire/frames.ts";
 import { commandScope } from "../wire/scopes.ts";
 import { CHANGED } from "./asking.ts";
 import { ask, heldToRun, runAsks } from "./change-setting.ts";
-import { defineTool, refuse, type ToolContext } from "./tool.ts";
+import { defineTool, refuse, receiptRefusal, type ToolContext } from "./tool.ts";
 
 const NOT_COPIED = "The copy could not be made. Nothing was changed.";
 const NOT_DELETED = "That bot could not be deleted. It is still there.";
 /** What the bot says of the folder once the bot is deleted: its settings are gone until Undo. */
-const FOLDER_AFTER =
-  "To delete its folder too, the person undoes this first and then deletes it in its settings.";
+const FOLDER_AFTER = "Only the person can delete its folder, after Undo.";
 
 /** The one bot called `named`, removed ones left out; or a refusal. */
 function theBot(context: ToolContext, named: string) {
@@ -43,7 +42,7 @@ function theBot(context: ToolContext, named: string) {
   if (second === undefined) return first;
   return refuse(
     `More than one of the person's bots is called ${first.name}, so nothing was changed. Ask them ` +
-      "which one they mean: they can rename one first, or do it in that bot's settings.",
+      "which one they mean.",
   );
 }
 
@@ -142,7 +141,6 @@ export function deleteCard(
       ...leads.map((team) => leadLine(bot, { team: team.name, chats: team.chats })),
       list("What goes", goes),
       list("What stays", stays),
-      `To delete the folder too, use Delete in ${bot}'s settings instead.`,
     ].join("\n\n"),
   };
 }
@@ -150,13 +148,11 @@ export function deleteCard(
 export const deleteBot = defineTool({
   name: "delete_bot",
   description:
-    "Deletes one of the person's bots, never you, as Delete in its settings does, and keeps its " +
-    "folder. Use it only when the person asks, with the bot named as they named it. It always asks " +
-    "them first with a card, and waits for their answer, so don't ask them yourself. It never " +
-    "deletes the bot's folder: if they want that too, don't call this, and tell them to use Delete " +
-    "in that bot's settings instead. A bot that is working isn't deleted until that is done or " +
-    "stopped. The task shows a line saying so, and the person can undo this from this chat on their " +
-    `computer. ${FOLDER_AFTER} Returns what was deleted, or why nothing was.`,
+    "Deletes one of the person's bots, never you. Its folder stays on the computer. " +
+    "Use it only when the person asks, with the bot named as they named it. It always asks " +
+    "them first with a card, and waits for their answer, so don't ask them yourself. " +
+    "A bot that is working isn't deleted until that is done or stopped. The task shows a line " +
+    "the person can undo from this chat on their computer. Returns what was deleted, or why nothing was.",
   input: {
     bot: z.string().describe("The name of the bot to delete, as the person gave it."),
   },
@@ -177,7 +173,7 @@ export const deleteBot = defineTool({
     // Nor what was said to the bot since: the delete is refused in its own write.
     const { receipt } = context.commit("bot.delete", { ...payload, seen });
     if (receipt.refusedKind === "new-messages") return refuse(CHANGED);
-    if (receipt.status === "refused") return refuse(receipt.error ?? NOT_DELETED);
+    if (receipt.status === "refused") throw receiptRefusal(receipt, NOT_DELETED);
     const settled = await context.nextEvent(
       (event) => event.kind === "bot.settled" && event.payload.requestId === receipt.commandId,
     );

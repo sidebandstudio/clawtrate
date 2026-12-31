@@ -4,6 +4,7 @@
 
 import {
   gatewayBotHidden,
+  NOTIFICATIONS_UNREAD,
   OFF_FOR_A_WHILE,
   type Bot,
   type ConnectionState,
@@ -13,6 +14,7 @@ import {
   type QuietHours,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { SystemNotifications } from "../SystemNotifications.tsx";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
@@ -125,7 +127,39 @@ export function NotificationsPage({
   const botSaves = useBotNotificationSaves(host, field.refused);
   const enabledChanges = useRef(0);
   const changes = useRef(0);
+  const [reading, setReading] = useState(false);
   if (!host || !snapshot) return null;
+  if (snapshot.unread) {
+    const retry = () => {
+      setReading(true);
+      // A successful read publishes the switches to every open view.
+      void host.get(true).then(
+        () => setReading(false),
+        () => setReading(false),
+      );
+    };
+    return (
+      <div className="notifications-page" data-testid="notifications-page">
+        <SettingsPage>
+          <SettingsGroup heading={notificationsDeviceHeading(snapshot.platform)}>
+            <div className="form-error" role="alert">
+              {NOTIFICATIONS_UNREAD}
+            </div>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={reading}
+              data-testid="retry-notifications"
+              onClick={retry}
+            >
+              Try again
+            </button>
+          </SettingsGroup>
+        </SettingsPage>
+      </div>
+    );
+  }
   const { clock } = snapshot;
   // The gateway's own bot stays out of this list as out of every other (F-562).
   const listed = bots.filter((bot) => !gatewayBotHidden(bot, bots, state.showGatewayBot === true));
@@ -244,7 +278,9 @@ export function NotificationsPage({
                 </>
               }
               line={
-                deviceUntil === null ? (
+                systemWarning ? (
+                  <SystemNotifications snapshot={snapshot} open={host.openSystem} />
+                ) : deviceUntil === null ? (
                   DEVICE_NOTIFY_LINE
                 ) : (
                   <span id="device-notify-until">

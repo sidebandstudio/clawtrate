@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { PICTURE_REFUSED } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
@@ -269,6 +270,59 @@ describe("a bot's name", () => {
     expect(await e.command("bot.create", NOTES)).toMatchObject({ ok: true });
   });
 
+  it("#7389: a bot put back after another took its name comes back with a number, in one step", async () => {
+    const e = await engine();
+    await e.ready();
+    const gone = async (botId: string) => {
+      await e.command("bot.remove", { botId });
+      expect(await e.settle(botId)).toMatchObject({ status: "removed" });
+    };
+    const back = async (botId: string) => {
+      await e.command("bot.restore", { botId });
+      const bot = await e.settle(botId);
+      expect(bot).toMatchObject({ status: "ready", failure: null });
+      expect(e.row(botId)).toMatchObject({ pending: 0 });
+      // What its folder says is what the record says.
+      const file = JSON.parse(readFileSync(join(e.root, botId, "bot.json"), "utf8")) as Frame;
+      expect(file.name).toBe(bot!.name);
+      return bot!.name;
+    };
+    // By a new bot, in another case.
+    await gone("notes");
+    const other = await e.ready({ ...NOTES, name: "NOTES" });
+    const shells = e.shells.length;
+    expect(await back("notes")).toBe("Notes 2");
+    // Nobody was ever shown two of one name.
+    for (const { bots } of e.shells.slice(shells)) {
+      const there = bots.filter(({ status }) => status !== "removed");
+      expect(new Set(there.map(({ name }) => name.toLowerCase())).size).toBe(there.length);
+    }
+    // By a rename, with the next number taken too.
+    await gone("notes");
+    await e.command("bot.rename", { botId: other, name: "Notes 2" });
+    await e.settle(other);
+    await e.ready({ ...NOTES, name: "Notes 2 2" });
+    expect(await back("notes")).toBe("Notes 2 3");
+    // With nobody in the way it keeps its own.
+    await gone("notes");
+    expect(await back("notes")).toBe("Notes 2 3");
+  });
+
+  it("#7389: a number fits a name as long as a name may be", async () => {
+    const e = await engine();
+    const name = `${"🌿".repeat(39)}ab`;
+    const botId = await e.ready({ ...NOTES, name });
+    await e.command("bot.remove", { botId });
+    await e.settle(botId);
+    await e.ready({ ...NOTES, name });
+    await e.command("bot.restore", { botId });
+    expect(await e.settle(botId)).toMatchObject({
+      status: "ready",
+      name: `${"🌿".repeat(39)} 2`,
+      failure: null,
+    });
+  });
+
   it("is never changed for bots that already share it: an import comes in with it", async () => {
     const e = await engine();
     await e.ready();
@@ -278,8 +332,16 @@ describe("a bot's name", () => {
     const reserved = imported.events.find((event) => event.kind === "bot.reserved");
     const twin = (reserved?.payload.bot as { id: string }).id;
     await e.settle(twin);
-    const names = e.record.shell().bots.map((bot) => `${bot.id}=${bot.name}`);
-    expect(names).toEqual(expect.arrayContaining(["notes=Notes", `${twin}=Notes`]));
+    const names = () => e.record.shell().bots.map((bot) => `${bot.id}=${bot.name}`);
+    expect(names()).toEqual(expect.arrayContaining(["notes=Notes", `${twin}=Notes`]));
+    // Nor when either is deleted and put back (#7389).
+    for (const botId of ["notes", twin]) {
+      await e.command("bot.remove", { botId });
+      await e.settle(botId);
+      await e.command("bot.restore", { botId });
+      await e.settle(botId);
+      expect(names()).toEqual(expect.arrayContaining(["notes=Notes", `${twin}=Notes`]));
+    }
     // Both work, and either can take a name no one has; a name the other has is still refused.
     expect(await e.command("bot.rename", { botId: twin, name: "notes" })).toMatchObject(
       taken("Notes"),
@@ -1822,6 +1884,17 @@ describe("a bot's picture count", () => {
   const png = (last: number) => ({ bytes: Buffer.from([...PNG, last]).toString("base64") });
   const rev = async (e: Awaited<ReturnType<typeof engine>>, id = "notes") =>
     (await e.settle(id))?.pictureRev;
+
+  it("#8327: a picture already being written holds its place until the count goes up", async () => {
+    const e = await engine();
+    await e.ready();
+    const save = { botId: "notes", was: 0 };
+    const first = commit(e.record, "bot.picture", { ...save, picture: png(1) }, "first");
+    const late = commit(e.record, "bot.picture", { ...save, picture: png(2) }, "late");
+    expect(first.receipt.status).toBe("accepted");
+    expect(late.receipt.error).toBe(PICTURE_REFUSED["picture-changed"]);
+    expect(await rev(e)).toBe(1);
+  });
 
   it("goes up as the picture is set, replaced under the same name and cleared, in the shell and the event", async () => {
     const e = await engine();

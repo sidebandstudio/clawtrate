@@ -434,8 +434,7 @@ function Choose({
   where,
   kept,
   only,
-  asks,
-  onAsks,
+  runAsks,
   onBack,
   onClose,
   onSetUp,
@@ -451,9 +450,8 @@ function Choose({
   kept: HomeChoices | undefined;
   /** The one bot to tick, where the person chooses again for it alone. */
   only: string | undefined;
-  /** Whether the run's new bots ask before changes, as chosen so far. */
-  asks: AskChoice | undefined;
-  onAsks: (asks: AskChoice) => void;
+  /** Only a retry starts with the run's choice. */
+  runAsks: AskChoice | undefined;
   onBack: (choices: HomeChoices) => void;
   onClose: () => void;
   onSetUp: ((agent: EngineAgentKind | null, choices: HomeChoices) => void) | undefined;
@@ -463,10 +461,18 @@ function Choose({
   const state = useBridgeIfAny()?.getState() ?? null;
   const connection = state?.connection;
   const agents: readonly StartRow[] = state === null ? found : startRows(found, state);
+  // The engine checks the original note. Only the displayed price follows the latest look.
+  const priceNote = (model: string | null, note: string) => {
+    const listed = state?.accounts.models.find(
+      (each) => each.provider === "opencode" && each.id === model,
+    );
+    return listed?.price === "unknown" ? W.priceUnknown(note) : note;
+  };
   const startsTicked = (bot: ImportBotPreview) =>
     tickedAtFirst(bot) &&
     (!recovery ||
       (Object.hasOwn(recovery.choices, bot.source) && !recovery.finished.has(bot.source)));
+  const [asks, setAsks] = useState(kept?.asks ?? runAsks);
   const [ticked, setTicked] = useState(() => {
     // The new preview can narrow the last press, never widen it.
     const wanted = home.bots.filter((bot) => {
@@ -497,8 +503,14 @@ function Choose({
     priorChoices !== undefined && Object.hasOwn(priorChoices, source);
   const given = home.bots.flatMap<readonly [string, HeldAgent | null]>((bot) => {
     const prior = held[bot.source];
-    if (prior && reviewing(bot.source) && standingOf(prior, agents, true) === null)
-      return [[bot.source, null] as const];
+    if (prior && reviewing(bot.source)) {
+      // A saved agent may now decide for itself. Require a fresh choice before it can run.
+      const lostAsk =
+        kept?.bots.get(bot.source)?.asked &&
+        prior === kept.choices[bot.source] &&
+        decidesItself(agents, prior.agent);
+      if (lostAsk || standingOf(prior, agents, true) === null) return [[bot.source, null] as const];
+    }
     const start = prior
       ? namedSince(prior, agents)
       : prior === undefined
@@ -511,10 +523,16 @@ function Choose({
     bots: new Map(
       home.bots.map(({ source, before, unfinished }) => [
         source,
-        { ticked: ticked.has(source), before, unfinished: unfinished === true },
+        {
+          ticked: ticked.has(source),
+          before,
+          unfinished: unfinished === true,
+          asked: asks?.value === "ask" && !decidesItself(agents, held[source]?.agent),
+        },
       ]),
     ),
     choices: held,
+    asks,
   });
   const choices = agentChoices(agents);
   const standing = (bot: ImportBotPreview) =>
@@ -577,6 +595,9 @@ function Choose({
         <p className="other-fine bring-fine" role="status">
           {W.agentLost}
         </p>
+      )}
+      {home.routineWarning && (
+        <p className="other-fine bring-fine">{W.routineWarning(home.routineWarning, "choose")}</p>
       )}
       <p className="bring-colhead">{W.runsOn}</p>
       <ul className="fr-card">
@@ -653,7 +674,12 @@ function Choose({
                         value: each.agent,
                         label: AGENT_FACTS[each.agent].name,
                         ...(each.named !== undefined
-                          ? { note: W.startsOn(each.named, each.starts?.note) }
+                          ? {
+                              note: W.startsOn(
+                                each.named,
+                                each.starts?.note && priceNote(each.starts.model, each.starts.note),
+                              ),
+                            }
                           : each.free
                             ? { note: W.freeModels }
                             : {}),
@@ -699,13 +725,13 @@ function Choose({
           {W.limitsStay}
         </p>
       )}
-      <BringAsks asking={asking} onAsks={(value) => onAsks(choiceOf(value, chosen))} />
+      <BringAsks asking={asking} onAsks={(value) => setAsks(choiceOf(value, chosen))} />
       {anyBefore ? (
         <p className="other-fine bring-fine">{W.keptHere}</p>
       ) : (
         <>
           <p className="other-fine bring-fine">
-            {W.footnote(home.product)}
+            {W.footnote(home.product, home.routineWarning === "unchecked")}
             <InfoTip id="bring-footnote-more" about={W.title} />
           </p>
           <InfoCard id="bring-footnote-more">{W.footnoteMore(where)}</InfoCard>
@@ -719,7 +745,7 @@ function Choose({
           data-testid="bring-free-models"
         >
           {free.named !== undefined && free.starts?.note !== undefined
-            ? `${W.startsLine(free.named, free.starts.note)} ${W.startsRisk}`
+            ? `${W.startsLine(free.named, priceNote(free.starts.model, free.starts.note))} ${W.startsRisk}`
             : W.freeModelsRisk(AGENT_FACTS[free.agent].name)}
         </p>
       )}
@@ -731,7 +757,8 @@ function Choose({
       {off?.named !== undefined && off.starts?.note !== undefined && connection && (
         <div className="bring-free-off" data-testid="bring-free-off">
           <p className="other-fine bring-fine bring-say">
-            {W.startsLine(off.named, off.starts.note)} {W.freeStartOff(where)}
+            {W.startsLine(off.named, priceNote(off.starts.model, off.starts.note))}{" "}
+            {W.freeStartOff(where)}
           </p>
           <EnableFreeModels
             key={connectionKey(connection)}
@@ -987,7 +1014,7 @@ function Landed({
   // An Undo that stopped or runs: the bots it removed are gone from the list, one it isn't sure of
   // is said by its name alone, and only a bot the bot list still has is shown, counted or opened.
   const { ids, unsure, rows: here, counted, left } = shown(run, bots);
-  const { total } = leftGroups(left, run.product);
+  const { total } = leftGroups(left, run.product, run.result?.routineWarning);
   const refused = counted.flatMap(({ source, refused }) =>
     refused === undefined ? [] : [{ source, said: refused }],
   );
@@ -1114,6 +1141,11 @@ function Landed({
           {total > 0 && <OpenRow words={W.stayedBehind(total)} onOpen={onLeft} />}
         </ul>
       )}
+      {run.result?.routineWarning && (
+        <p className="other-fine bring-fine">
+          {W.routineWarning(run.result.routineWarning, "result")}
+        </p>
+      )}
       {paused && <p className="other-fine bring-fine">{W.pausedNote(run.product)}</p>}
       {partway && (
         <p className="other-fine bring-fine" data-testid="bring-finish">
@@ -1181,7 +1213,7 @@ function Left({
   return (
     <>
       <ul className="fr-card">
-        {leftGroups(left, run.product).groups.map((group) => (
+        {leftGroups(left, run.product, run.result?.routineWarning).groups.map((group) => (
           <li key={group.title} className="fr-row bring-row" data-testid="bring-left">
             <div className="fr-grow">
               <p className="fr-name">{group.title}</p>
@@ -1213,7 +1245,7 @@ function Left({
 function Items({ run, bots }: { run: BringRun; bots: readonly Bot[] }) {
   const { left, items, counted } = shown(run, bots);
   const several = counted.length > 1;
-  const { groups, total } = leftGroups(left, run.product);
+  const { groups, total } = leftGroups(left, run.product, run.result?.routineWarning);
   const listed = items
     .filter((item) => groups.some((group) => group.has(item.code)))
     .reduce((n, item) => n + (item.count ?? 1), 0);
@@ -1264,7 +1296,11 @@ export type View =
 
 /** What the person left on a home's page. A fresh preview supplies all the bot details. */
 type HomeChoices = {
-  bots: ReadonlyMap<string, { ticked: boolean; before: boolean; unfinished: boolean }>;
+  bots: ReadonlyMap<
+    string,
+    { ticked: boolean; before: boolean; unfinished: boolean; asked: boolean }
+  >;
+  asks: AskChoice | undefined;
   choices: Record<string, HeldAgent | null>;
 };
 
@@ -1326,8 +1362,7 @@ export function BringBotsOver({
   const [asking, setAsking] = useState<BringRun | null>(null);
   const { run } = over;
   const bridge = useBridgeIfAny();
-  // The run's own choice, kept for the same bots chosen again; a home chosen anew starts afresh.
-  const [asks, setAsks] = useState<AskChoice | undefined>(() => asksOf(run));
+  const [runAsks, setRunAsks] = useState(() => asksOf(run));
   const connection = bridge?.getState().connection;
   const keyOf = (home: string) => JSON.stringify([connection?.gatewayId, connection?.target, home]);
   const [selections, setSelections] = useState<Record<string, HomeChoices>>(() => ({
@@ -1346,10 +1381,7 @@ export function BringBotsOver({
   const choosing = waits ? undefined : named;
   const showHome = (home: string) => {
     if (waits && home === from?.home && sameEngine()) onAgain();
-    else {
-      setAsks(undefined);
-      setView({ at: "choose", home });
-    }
+    else setView({ at: "choose", home });
   };
   // A run under way, or ended and not closed, is what the sheet shows.
   const ended = run !== null && runEnded(run);
@@ -1517,8 +1549,7 @@ export function BringBotsOver({
         agents={agents}
         bots={bots}
         where={where}
-        asks={asks}
-        onAsks={setAsks}
+        runAsks={recovery || only !== undefined ? runAsks : undefined}
         kept={kept}
         only={only}
         onBack={(selection) => {
@@ -1546,13 +1577,14 @@ export function BringBotsOver({
               chosen.some(
                 (bot) =>
                   !keepsOn(bot, state) &&
-                  standingOf({ ...bot, free: bot.free ?? false }, rows, true) !== "ready",
+                  ((bot.starts?.permissions === "ask" && decidesItself(rows, bot.agent)) ||
+                    standingOf({ ...bot, free: bot.free ?? false }, rows, true) !== "ready"),
               )
             )
               return;
           }
           if (!sameEngine()) return;
-          setAsks(choice);
+          setRunAsks(choice);
           remember(selection);
           over.start(choosing.id, choosing.product, chosen, choosing.path);
         }}
@@ -1570,10 +1602,8 @@ export function BringBotsOver({
         removed={removed}
         onChoose={(home) => {
           // A chosen folder has just been read. Listed sources must be checked on every opening.
-          if (!waits || home.id !== from?.home || !sameEngine()) {
-            setAsks(undefined);
+          if (!waits || home.id !== from?.home || !sameEngine())
             setView({ at: "choose", home: home.id, was: home });
-          }
           onAgain();
         }}
         onAgain={onAgain}

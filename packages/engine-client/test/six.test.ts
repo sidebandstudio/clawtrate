@@ -3,7 +3,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { callArgs, CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
+import { callArgs, CHANGED_WHILE_CHOOSING, parseBridgeCommand } from "@clawtrate/core";
 import type { ScriptStep } from "@clawtrate/agents";
 import {
   BOT_LABEL_MAX_CHARS,
@@ -72,8 +72,31 @@ describe("OpenCode's free models, on the engine", () => {
   });
 });
 
+const held = (me: Peer) => ({ ...stamp(me.client), hello: me.client.state.connection.hello });
+
 describe("the turn time limit, on the engine", () => {
-  it("is the engine's, set from Settings and read back from its shell", async () => {
+  it("#7943: a reply limit never reaches another computer or a later connection", async () => {
+    const { me } = await task();
+    const here = held(me);
+    const save = { type: "setTurnLimit", minutes: 11 };
+    expect(() => parseBridgeCommand(save)).toThrow();
+    for (const stale of [
+      { ...here, ...earlier(me) },
+      { ...here, target: here.target + 1 },
+      { ...here, hello: here.hello + 1 },
+    ]) {
+      await expect(me.apply(parseBridgeCommand({ ...save, stamp: stale }))).rejects.toThrow(
+        CHANGED_WHILE_CHOOSING,
+      );
+    }
+    expect(frames(me, "settings.set")).toHaveLength(0);
+    await me.apply(parseBridgeCommand({ ...save, stamp: here }));
+    expect(frames(me, "settings.set").map((frame) => frame.payload)).toEqual([
+      { turnLimitMinutes: 11 },
+    ]);
+  });
+
+  it("#7943: a direct session can still set its own reply limit without a window stamp", async () => {
     const { me } = await task();
     await until(me.client, (state) => state.turnLimitMinutes === 50);
     await me.apply({ type: "setTurnLimit", minutes: 7 });
@@ -81,6 +104,21 @@ describe("the turn time limit, on the engine", () => {
     expect(frames(me, "settings.set").map((frame) => frame.payload)).toEqual([
       { turnLimitMinutes: 7 },
     ]);
+  });
+
+  it("#7517: the engine refuses a limit changed since the device last saw it", async () => {
+    const { e, me } = await task();
+    const other = await peer(e.address);
+    await until(other.client, (state) => state.turnLimitMinutes === 50);
+    await me.apply({ type: "setTurnLimit", minutes: 90, stamp: held(me) });
+    const save = { type: "setTurnLimit", minutes: 10, stamp: held(other) };
+    await expect(other.apply(parseBridgeCommand({ ...save, seen: 50 }))).rejects.toThrow(
+      "90 minutes",
+    );
+    await until(other.client, (state) => state.turnLimitMinutes === 90);
+    expect(other.client.state.connection.checksTurnLimit).toBe(true);
+    await other.apply(parseBridgeCommand({ ...save, seen: 90 }));
+    await until(me.client, (state) => state.turnLimitMinutes === 10);
   });
 
   it("#3617: whether this person's role may set it is in the state while the engine says so", async () => {
@@ -94,7 +132,7 @@ describe("the turn time limit, on the engine", () => {
     await until(theirs.client, ({ connection }) => connection.cantSetTurnLimit === true);
     expect(theirs.client.state.turnLimitMinutes).toBe(50);
     member = false;
-    await me.apply({ type: "setTurnLimit", minutes: 7 });
+    await me.apply({ type: "setTurnLimit", minutes: 7, stamp: held(me) });
     await until(theirs.client, ({ connection }) => connection.cantSetTurnLimit === undefined);
     // With no team the engine says nothing of it.
     expect(me.client.state.connection).not.toHaveProperty("cantSetTurnLimit");
@@ -102,7 +140,7 @@ describe("the turn time limit, on the engine", () => {
 
   it("stops a turn at it on the engine; the turn reads as stopped by it from its record alone", async () => {
     const { e, me, key } = await task([{ type: "pause", ms: 600_000 }]);
-    await me.apply({ type: "setTurnLimit", minutes: 1 });
+    await me.apply({ type: "setTurnLimit", minutes: 1, stamp: held(me) });
     const running = await until(me.client, () =>
       me.client.record(key)?.turns.find((turn) => turn.status === "running"),
     );

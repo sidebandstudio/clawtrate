@@ -12,8 +12,12 @@ import { isOver, ROUTINE_FILES, RUN_REVIEW as W, TEAM_HOLD, teamHold } from "./w
 export type RunReview =
   | { status: "checking" }
   | { status: "failed"; error: string }
-  /** It can't be run from here, and why. Nothing of the routine is shown with it. */
-  | { status: "blocked"; why: string; open?: Pick<Routine, "id" | "botId"> }
+  /**
+   * It can't be run from here, and why. Nothing of the routine is shown with it. `update`: until its
+   * computer is updated, whose new connection reads the routine again by itself. `open`: the routine
+   * whose own page has the way on.
+   */
+  | { status: "blocked"; why: string; update?: true; open?: Pick<Routine, "id" | "botId"> }
   | { status: "ready"; routine: Routine; runGuard: string };
 
 /** A team pause needs the checks on the routine's own page, even with a valid run guard. */
@@ -74,7 +78,9 @@ export function useRunReview(
   if (routine.textCut) return blocked(W.tooLong);
   // An engine that keeps routines' files gives guards too: both came in one release.
   if (!isRoutineRunGuard(routine.runGuard))
-    return blocked(connection.routineFiles ? W.noGuard : W.older(machineName(connection)));
+    return connection.routineFiles
+      ? blocked(W.noGuard)
+      : [{ status: "blocked", why: W.older(machineName(connection)), update: true }, again];
   return [{ status: "ready", routine, runGuard: routine.runGuard }, again];
 }
 
@@ -152,17 +158,19 @@ export function RunReviewCard({
               ? W.failed(review.error)
               : review.why}
         </p>
-        {review.status !== "checking" && (!routine || open) && (
-          <button
-            type="button"
-            className="button"
-            data-size="sm"
-            data-place={open ? "open" : "again"}
-            onClick={open ?? onAgain}
-          >
-            {open ? "Open in Routines" : "Check again"}
-          </button>
-        )}
+        {review.status !== "checking" &&
+          !(review.status === "blocked" && review.update) &&
+          (!routine || open) && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              data-place={open ? "open" : "again"}
+              onClick={open ?? onAgain}
+            >
+              {open ? "Open in Routines" : "Check again"}
+            </button>
+          )}
       </div>
     );
   }
