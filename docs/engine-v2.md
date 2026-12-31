@@ -427,6 +427,8 @@ After the person grants a bot access and allows Screen Recording, the helper tak
 
 The driver comes to the front as a bot starts, which would take the keyboard from a person writing in Clawtrate. After the first picture the app takes it back, once, if it had the keyboard before and the driver is in front. It never does so over another app, or after the window was closed or hidden.
 
+On the app’s own Mac, a bot’s pointer is an arrow with a Clawling, in the colour the bot is drawn in ([`bots/colour.ts`](../packages/engine/src/bots/colour.ts)). The engine tells the host the colour each time a run takes the Mac, and each of them starts a driver of its own, so the pointer follows whichever bot has the Mac. Nobody chooses it. A picture changed during a run counts from the next one. A bot with a photo gets mint. A bot on an added Mac has the driver’s own pointer. The driver doesn’t read the Mac’s Reduce motion, so the app does, and with it on the pointer shows a still for each action. If the artwork is missing or the driver refuses it, the bot works with the driver’s own pointer, which is also what a person in control has.
+
 The driver keeps a private temporary home and lets macOS handle confirmation. If the driver cannot capture the screen, the engine closes it and stops computer use for that turn. The bot gets a plain reason and instructions to stop without retrying or using a script.
 
 Each [private session](../packages/engine/src/mac/linked.ts) uses one verified connection. The app signals when it has the connection. Until then the engine sends nothing. A gesture keeps its original deadline as it travels to the app and through the last Mac check. Losing either end cancels pending work. Only a new session can open a new connection.

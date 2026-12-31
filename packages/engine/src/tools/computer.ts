@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
+import { botColour } from "../bots/colour.ts";
 import { macLevelOf } from "../bots/mac-access.ts";
 import { ALLOW_RUN, CHECK_AGAIN, type MacBlock, type MacLevel } from "../wire/frames.ts";
 import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
@@ -884,6 +885,8 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         const start = () => {
           run.inspected = true;
           if (signal.aborted || !allowed()) return;
+          // Another bot may have had the Mac since this run was set aside.
+          if (session.task() !== taskId) host.cursor?.(botColour(context.botsRoot, botId));
           if (activity) view.start();
           activity?.bot(bot.name);
           // Said last: whoever hears of it may stop it at once.

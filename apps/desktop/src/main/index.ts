@@ -1190,6 +1190,8 @@ const keyboard = heldKeyboard(
 const helpers = () => join(process.resourcesPath, "..", "Helpers");
 /** `false`: a look, never macOS's own question. */
 const accessible = () => systemPreferences.isTrustedAccessibilityClient(false);
+/** Whether the Mac's Reduce motion is on, which the computer driver doesn't read itself. */
+const still = () => systemPreferences.getAnimationSettings().prefersReducedMotion;
 
 function localComputer(stopped?: () => void) {
   return appComputer(
@@ -1199,6 +1201,7 @@ function localComputer(stopped?: () => void) {
     (url) => shell.openExternal(url),
     stopped,
     keyboard,
+    still,
   );
 }
 

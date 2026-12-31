@@ -1,12 +1,13 @@
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { lstatSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { AvatarColor } from "@clawtrate/core/avatar";
 
 /** Only the explicit direct-capture refusal has this meaning. Discard all driver text. */
 export class CaptureConfirmationRequired extends Error {}
@@ -65,17 +66,32 @@ async function socketReady(path: string): Promise<boolean> {
 export async function startDriver(
   binary: string,
   signal: AbortSignal,
-  host: { appId: string; paired?: true },
+  host: {
+    appId: string;
+    paired?: true;
+    /** The bot's pointer. Without it, as for a person in control, the driver shows its own. */
+    cursor?: AvatarColor | "mint";
+    /** The Mac's Reduce motion is on: that pointer shows a still for each action. */
+    still?: boolean;
+  },
 ): Promise<Driver> {
   signal.throwIfAborted();
   const home = mkdtempSync(join(tmpdir(), "ct-"));
   const socket = join(home, "driver.sock");
+  // The app carries them beside its helpers. One from before them leaves the driver its own.
+  const cursors = join(dirname(binary), "..", "Resources", "cursors");
+  const cursor =
+    host.cursor &&
+    [host.cursor, "mint"]
+      .map((colour) => `dev.clawtrate.cursor.${colour}`)
+      .find((id) => existsSync(join(cursors, `${id}.cua-theme`)));
   const env = {
     HOME: home,
     TMPDIR: home,
     PATH: "/usr/bin:/bin",
     CUA_DRIVER_RS_TELEMETRY_ENABLED: "false",
     CUA_DRIVER_RS_UPDATE_CHECK: "false",
+    ...(cursor && { CUA_DRIVER_CURSOR_THEME_DIR: cursors }),
   };
   const child = spawn(
     binary,
@@ -186,7 +202,14 @@ export async function startDriver(
       }),
       { signal: startup },
     );
-    await call("start_session", {}, startup);
+    const plain = () => call("start_session", {}, startup);
+    if (!cursor) await plain();
+    else {
+      // The driver doesn't read the Mac's Reduce motion: its "auto" moves all the same. Artwork it
+      // refuses never holds up the bot.
+      const theme = { theme_id: cursor, reduced_motion: host.still ? "on" : "auto" };
+      await call("start_session", { cursor_theme: theme }, startup).catch(plain);
+    }
     return { call, close, gone };
   } catch (error) {
     close();

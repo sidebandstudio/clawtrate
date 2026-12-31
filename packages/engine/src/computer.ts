@@ -1,4 +1,5 @@
 import { graphemes } from "@clawtrate/agents/text";
+import type { AvatarColor } from "@clawtrate/core/avatar";
 
 /** Keep Mac packaging, the desktop host and the standalone engine in sync. */
 export const COMPUTER_USE: boolean = true;
@@ -118,6 +119,11 @@ export interface ComputerHost extends ComputerSession {
     >;
     install?(signal: AbortSignal): Promise<void>;
   };
+  /**
+   * The colour of the bot that takes the Mac, for its pointer there, said before its first action.
+   * Undefined when the bot has none to show. An added Mac's app isn't told.
+   */
+  cursor?(colour: AvatarColor | undefined): void;
   /** A windowless host can stop use at the Mac, even between pictures. */
   activity?(current: ComputerActivity | null): void;
   /** One status-only capture after the person grants Screen Recording. */

@@ -57,6 +57,7 @@ export function windowlessComputer(
       return { ...(active === current ? result : failed), ...(typed && { typed }) };
     },
     close: () => host.close(),
+    ...(host.cursor && { cursor: host.cursor }),
     ...(host.prepareCapture && {
       async prepareCapture(signal: AbortSignal) {
         const current = active;

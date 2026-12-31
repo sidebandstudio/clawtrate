@@ -5,6 +5,7 @@ import type {
   ComputerResult,
   ComputerPreview,
 } from "@clawtrate/engine";
+import type { AvatarColor } from "@clawtrate/core/avatar";
 
 type Actor =
   | { kind: "bot"; name: string; waiting?: true | undefined }
@@ -12,6 +13,7 @@ type Actor =
 export type ComputerRequest =
   | { type: "computer-show"; session: number; actor: Actor }
   | { type: "computer-hide"; session: number }
+  | { type: "computer-cursor"; colour: AvatarColor | undefined }
   | { type: "computer"; id: number; action: ComputerAction; session?: number }
   | { type: "computer-end"; session?: number }
   | { type: "computer-preview"; id: number; full: boolean; session?: number };
@@ -73,6 +75,7 @@ export function computerOnPort(port: Port<ComputerRequest>, useActivity = false)
   });
   return {
     close,
+    cursor: (colour) => port.postMessage({ type: "computer-cursor", colour }),
     ...(useActivity && { activity }),
     preview(full) {
       if (reading || (useActivity && !current)) return Promise.resolve({ status: "failed" });
@@ -150,6 +153,7 @@ export function serveComputer(port: Port<ComputerReply>, host: ComputerHost): ()
     const request = data as ComputerRequest | null;
     if (stopped || !request) return;
     if (request.type === "computer-show") return show(request.session, request.actor);
+    if (request.type === "computer-cursor") return host.cursor?.(request.colour);
     if (request.session !== shown?.session) return;
     if (request.type === "computer-hide") return hide();
     if (request.type === "computer-end") {

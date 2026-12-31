@@ -1019,6 +1019,14 @@ test("F-143: the Mac app includes both computer executables and leaves the stage
   }
 });
 
+if (process.platform === "darwin") {
+  test("#6450: the packaged Mac app includes every bot pointer", () => {
+    expect(readdirSync(join(APP, "Contents", "Resources", "cursors")).sort()).toEqual(
+      readdirSync(join(import.meta.dirname, "../apps/desktop/resources/cursors")).sort(),
+    );
+  });
+}
+
 test("#6292: the Mac app's own engine carries the sender its build was given, and no other", () => {
   const sender = process.env.CLAWTRATE_PACKAGED_SENDER;
   test.skip(sender === undefined, "Only a check build made here is given one");
