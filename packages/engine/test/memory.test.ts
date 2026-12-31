@@ -88,7 +88,12 @@ function setUp() {
   let ids = 0;
   // The first new id is the task's.
   const record = testRecord(path, { newId: () => (ids++ === 0 ? TASK : `id-${ids}`) });
-  const { id } = createBot(botsRoot, { name: "Planner", job: "Plans the week.", agent: "codex" });
+  const { id } = createBot(botsRoot, {
+    name: "Planner",
+    job: "Plans the week.",
+    agent: "codex",
+    at: 0,
+  });
   const db = new DatabaseSync(path);
   db.prepare(
     `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)

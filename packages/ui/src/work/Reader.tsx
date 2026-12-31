@@ -27,6 +27,7 @@ import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import {
   ARTIFACT_WORDS,
   contentDigest,
@@ -650,7 +651,7 @@ export function Reader({
               className="icon-button"
               data-variant="quiet"
               aria-label={backLabel}
-              title={`${backLabel} (⌘[)`}
+              title={`${backLabel} (${shortcutKeys("⌘[")})`}
               onClick={onBack}
             >
               <BackIcon />
