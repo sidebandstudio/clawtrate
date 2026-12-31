@@ -69,6 +69,15 @@ const capabilities = {
   "invalid-version": "This build can't check for updates.",
   "unsupported-system": "This build can't check for updates on this system.",
 };
+/** Why the update source wasn't reached through the proxy this computer uses. */
+const proxyLines: Partial<Record<string, string>> = {
+  "proxy-sign-in":
+    " The proxy on this computer asks for a sign-in, which Clawtrate can't do. You can download the new version in your browser.",
+  "proxy-refused": " The proxy on this computer refused the connection.",
+  "proxy-unreachable": " The proxy set on this computer didn't answer.",
+  "proxy-unsupported": " Clawtrate can't use the kind of proxy set on this computer.",
+  "certificate-refused": " The connection to the update source couldn't be verified.",
+};
 function capabilityLine(s: DesktopUpdateSnapshot) {
   const { state } = s;
   return state.kind === "failed" && Object.hasOwn(capabilities, state.reason)
@@ -270,7 +279,7 @@ function updateRow(
       if (state.stage === "preferences")
         return { line: "Couldn't read or save the update settings.", action: "Check for updates" };
       if (state.stage === "download") {
-        let line = "Couldn't download the update.";
+        let line = `Couldn't download the update.${proxyLines[state.reason] ?? ""}`;
         if (state.reason === "hash-mismatch" || state.reason === "size-mismatch")
           line = "The downloaded file doesn't match the update source.";
         else if (state.reason === "artifact-changed")
@@ -283,7 +292,11 @@ function updateRow(
           line: "The update source has no file for this system.",
           action: "Check for updates",
         };
-      return { line: "Couldn't check for updates.", action: "Try again", checkFailed: true };
+      return {
+        line: `Couldn't check for updates.${proxyLines[state.reason] ?? ""}`,
+        action: "Try again",
+        checkFailed: true,
+      };
   }
 }
 

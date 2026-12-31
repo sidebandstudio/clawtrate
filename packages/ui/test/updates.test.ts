@@ -149,6 +149,14 @@ const failures = {
   "artifact-changed": null,
   unreachable: null,
   "timed-out": null,
+  "proxy-sign-in":
+    "Couldn't check for updates. The proxy on this computer asks for a sign-in, which Clawtrate can't do. You can download the new version in your browser.",
+  "proxy-refused": "Couldn't check for updates. The proxy on this computer refused the connection.",
+  "proxy-unreachable": "Couldn't check for updates. The proxy set on this computer didn't answer.",
+  "proxy-unsupported":
+    "Couldn't check for updates. Clawtrate can't use the kind of proxy set on this computer.",
+  "certificate-refused":
+    "Couldn't check for updates. The connection to the update source couldn't be verified.",
   "http-status": null,
   "address-refused": null,
   "redirect-refused": null,
@@ -191,6 +199,16 @@ it.each(Object.keys(failures) as DesktopUpdateFailure[])(
     }
   },
 );
+it.each([
+  ["proxy-sign-in", "The proxy on this computer asks for a sign-in, which Clawtrate can't do."],
+  ["proxy-refused", "The proxy on this computer refused the connection."],
+  ["proxy-unreachable", "The proxy set on this computer didn't answer."],
+  ["proxy-unsupported", "Clawtrate can't use the kind of proxy set on this computer."],
+  ["certificate-refused", "The connection to the update source couldn't be verified."],
+] as const)("#8656: a download that fails with %s says why too", (reason, why) => {
+  const { html } = render({ kind: "failed", stage: "download", reason });
+  expect(html).toContain(`Couldn't download the update. ${why}`);
+});
 it("F-231: names the running and selected tracks and shows choices only with two sources", () => {
   const one = render({ kind: "not-checked" }, { tracks: snapshot.tracks.slice(0, 1) });
   expect(one.html).not.toContain("radio");

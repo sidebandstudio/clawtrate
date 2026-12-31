@@ -1828,6 +1828,8 @@ async function startInterface(): Promise<void> {
       if (on && thisMac && engine && (startsOnly || holdsAnswers)) return caughtUp([engine.local]);
     },
     ...(process.platform === "darwin" && { asksPassword }),
+    // Asked for every request, so a setting changed meanwhile counts at the next check.
+    findProxy: (url) => session.defaultSession.resolveProxy(url.href),
     ...(process.platform === "win32" && { hasRoom: windowsHasRoom }),
     ...(place && { misplaced }),
     changed(snapshot) {

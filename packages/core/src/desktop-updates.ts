@@ -12,6 +12,12 @@ export type DesktopUpdateFailure =
   | "no-file-for-this-system"
   | "unreachable"
   | "timed-out"
+  /** These five only through a proxy the system names. */
+  | "proxy-sign-in"
+  | "proxy-refused"
+  | "proxy-unreachable"
+  | "proxy-unsupported"
+  | "certificate-refused"
   | "http-status"
   | "address-refused"
   | "redirect-refused"
