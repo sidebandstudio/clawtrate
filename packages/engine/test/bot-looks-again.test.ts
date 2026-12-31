@@ -471,6 +471,35 @@ describe("#7296: a bot looks again before it goes on", () => {
     },
   );
 
+  it("#7299: switching displays during the first keyboard check discards the picture before returning it", async () => {
+    const checking = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<boolean>();
+    const back = vi.fn();
+    const { mac, host, landed, use } = standInMac("cG5n", undefined, {
+      held: () => back,
+      taken: () => {
+        checking.resolve();
+        return answer.promise;
+      },
+    });
+    mac.display = 123;
+    use();
+    now += 60_000;
+    const first = host.perform(shot, signal);
+    await checking.promise;
+    mac.display = 456;
+    host.displayChanged();
+    answer.resolve(true);
+    expect(await first).toEqual(stale);
+    expect(back).not.toHaveBeenCalled();
+    mac.focus = "TextEdit";
+    expect(await host.perform(click, signal)).toEqual(stale);
+    expect(await host.perform(key, signal)).toEqual(stale);
+    expect(landed).toEqual([]);
+    expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+    expect(await host.perform(click, signal)).toEqual(sent);
+  });
+
   it("#7299: a different main display stops a piece still being typed and requires another look", async () => {
     const { mac, does, looks, landed } = await looked();
     mac.display = 123;

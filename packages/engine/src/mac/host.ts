@@ -255,6 +255,7 @@ export function macComputer(
     const points = where.filter((each) => each !== "keyboard");
     const asked = macTime();
     const answer = await askNow(stop, points);
+    stop.throwIfAborted();
     if (!answer) return giveUp();
     if (answer === "old") return answer;
     if (answer === "moving") return "stale";
@@ -407,6 +408,7 @@ export function macComputer(
           )
             return { status: "stale" };
           const { details } = await session.call("get_screen_size", {}, stop);
+          stop.throwIfAborted();
           if (
             details.width !== picture.screenWidth ||
             details.height !== picture.screenHeight ||
@@ -430,12 +432,16 @@ export function macComputer(
           let shot: Awaited<ReturnType<Driver["call"]>>;
           for (let again = false; ; again = true) {
             await person?.looked(stop);
+            stop.throwIfAborted();
             // From before the picture: what a person does while it is taken may not be in it.
             at = macTime();
             const before = last && (await askNow(stop));
+            stop.throwIfAborted();
             // The driver binds the capped PNG to the session and maps its pixels back on Retina.
             shot = await session.call("get_desktop_state", { max_image_dimension: 1440 }, stop);
+            stop.throwIfAborted();
             const then = last && (await askNow(stop));
+            stop.throwIfAborted();
             if (!last) break;
             if (before === "old" || then === "old") return { status: "old" };
             // No picture without its windows: the bot would go by one that nothing can be checked against.
@@ -475,6 +481,10 @@ export function macComputer(
             close();
             return { status: after };
           }
+          // The stream can report a new display while the keyboard check is pending.
+          if (takeBack && (await keyboard!.taken(stop).catch(() => false)) && !stop.aborted)
+            takeBack();
+          stop.throwIfAborted();
           picture = {
             width,
             height,
@@ -485,10 +495,6 @@ export function macComputer(
             down: fullHeight / height / scale,
           };
           look = { at, windows };
-          // The person may be writing in Clawtrate. Only the driver in front has the keyboard taken
-          // back from it, never an app the person or the bot has gone to.
-          if (takeBack && (await keyboard!.taken(stop).catch(() => false)) && !stop.aborted)
-            takeBack();
           return { status: "picture", width, height, png };
         }
         const recheck = async (): Promise<ComputerResult | undefined> => {
@@ -550,6 +556,7 @@ export function macComputer(
           }
           const refused = await refusal(landings(part, picture));
           if (refused) return partly(refused);
+          stop.throwIfAborted();
           const [name, args] = input(part);
           sending = true;
           person?.sending(part);
@@ -563,6 +570,7 @@ export function macComputer(
           const left = await followed?.();
           stop.throwIfAborted();
           const meanwhile = await person?.sent(stop);
+          stop.throwIfAborted();
           // Kept with the look as it is seen, whatever the times say or a later question can't.
           if (look && (meanwhile || used())) look.used = true;
           if (
@@ -571,7 +579,9 @@ export function macComputer(
             details.effect !== "partial"
           )
             return partly({ status: "failed" });
-          if (await missed(stop)) {
+          const elsewhere = await missed(stop);
+          stop.throwIfAborted();
+          if (elsewhere) {
             if (look) look.used = true;
             return { status: "elsewhere" };
           }
@@ -580,6 +590,7 @@ export function macComputer(
             return partly({ status: "person" });
           // Nor does it unless the same window was in front all along.
           const astray = part.action === "type" && (left ?? (await strayed(stop)));
+          stop.throwIfAborted();
           if (astray) return partly({ status: meanwhile ? "person" : astray });
           // The driver says how many characters of it went in. The rest of the piece isn't sure.
           if (part.action === "type" && details.effect === "partial") {

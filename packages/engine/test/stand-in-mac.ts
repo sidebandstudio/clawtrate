@@ -1,7 +1,7 @@
 import { macTime, type ComputerHost } from "../src/computer.ts";
 import { macComputer } from "../src/mac/host.ts";
 import { NotInFront, type Driver } from "../src/mac/driver.ts";
-import { frontWindows } from "../src/mac/own-window.ts";
+import { frontWindows, type keyboardOf } from "../src/mac/own-window.ts";
 import type { InputUse } from "../src/mac/person.ts";
 
 /**
@@ -9,7 +9,11 @@ import type { InputUse } from "../src/mac/person.ts";
  * keyboard starts in Clawtrate. It moves as on a real Mac: a moment after a shortcut, and back to
  * Clawtrate for a moment while Spotlight opens an app.
  */
-export function standInMac(png: string, pressed: () => void = () => {}) {
+export function standInMac(
+  png: string,
+  pressed: () => void = () => {},
+  keyboard?: ReturnType<typeof keyboardOf>,
+) {
   const mac: {
     focus: string;
     display?: number;
@@ -179,7 +183,7 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
       start,
       undefined,
       viewer,
-      undefined,
+      viewer ? undefined : keyboard,
       viewer ? undefined : read,
       viewer
         ? undefined
@@ -192,7 +196,7 @@ export function standInMac(png: string, pressed: () => void = () => {}) {
             return { windows, hits, use };
           },
     );
-  const host: ComputerHost = {
+  const host: ComputerHost & { displayChanged(): void } = {
     ...session(false),
     controller: () => session(true),
     preview: async () => ({ status: "frame", jpeg: "screen" }),
