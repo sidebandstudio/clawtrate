@@ -229,6 +229,7 @@ async function chatOf(peer: Peer, taskId: string) {
   await ask(peer, "read", "task.item", { taskId, turnId: "", itemId: "" });
   peer.send({ t: "follow", stream: "task", taskId });
   return (await until(peer, (frame) => frame.t === "task.snapshot")) as Frame & {
+    messages: Frame[];
     requests: Frame[];
     items: Frame[];
     sequence: number;
@@ -1342,7 +1343,7 @@ it("#8612: that a run went without its bot's accounts is said to the owner, and 
       await caughtUp(peer);
       // As it happened, and as the chat is sent anew.
       const live = peer.texts.join("\n").includes("connected accounts");
-      const { messages } = (await chatOf(peer, s.taskId)) as Frame & { messages: Frame[] };
+      const { messages } = await chatOf(peer, s.taskId);
       const lines = messages.filter(({ text }) => String(text).includes("connected accounts"));
       expect(lines.every(({ line }) => line === null)).toBe(true);
       return [live, lines.length > 0];

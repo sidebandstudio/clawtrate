@@ -1,13 +1,12 @@
 // A bot's `bot.json` that can't be opened for a while, as while another program holds it: its runs go
 // without its connected accounts and its Slack and Discord links, and all of them are back once the
 // file can be read (#8612). A whole engine before stand-ins of Google and of the channel service.
-import { randomUUID } from "node:crypto";
+import { publicEncrypt, randomUUID } from "node:crypto";
 import { chmodSync } from "node:fs";
 import { join } from "node:path";
 import type { ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished } from "vitest";
-import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
-import type { ServiceWaiting } from "../src/wire/frames.ts";
+import { scopeUrl, type GoogleScope, type ServiceWaiting } from "../src/wire/frames.ts";
 import { CHANNEL, chatEngine, chatService, soon } from "./chat-service-stand-in.ts";
 import { googleServer } from "./google-server.ts";
 import { owner, type Frame } from "./socket.ts";
@@ -20,6 +19,34 @@ const calendar: ScriptStep = {
   input: { account: DESK },
 };
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
+
+/** Connects the stand-in Google's account, as an app does once its browser has brought the code. */
+async function signIn(
+  { google, redirect }: Awaited<ReturnType<typeof googleServer>>,
+  call: (kind: string, payload: Frame) => Promise<unknown>,
+) {
+  const port = 49_152;
+  const start = (await call("connection.connect", { groups: google.groups, port })) as {
+    scopes: GoogleScope[];
+  } & Record<"id" | "clientId" | "nonce" | "challenge" | "publicKey", string>;
+  const asked = new URLSearchParams({
+    response_type: "code",
+    client_id: start.clientId,
+    redirect_uri: `http://127.0.0.1:${port}/`,
+    access_type: "offline",
+    prompt: "consent",
+    nonce: start.nonce,
+    scope: ["openid", "email", ...start.scopes.map(scopeUrl)].join(" "),
+    code_challenge_method: "S256",
+    code_challenge: start.challenge,
+    state: "state",
+  });
+  // Nothing listens at the port: the code is read from where the browser would be sent.
+  const { searchParams } = await redirect(`${google.testOrigin}/authorize?${asked}`);
+  const code = Buffer.from(searchParams.get("code")!);
+  const sealed = publicEncrypt({ key: start.publicKey, oaepHash: "sha256" }, code);
+  await call("connection.finish", { id: start.id, sealed: sealed.toString("base64") });
+}
 
 async function setup() {
   const remote = await googleServer();
@@ -37,13 +64,7 @@ async function setup() {
     if (answered.ok !== true) throw new Error(String(answered.reason));
     return answered.value;
   };
-  await signInGoogle(
-    { call },
-    { kind: "connection.connect", groups: ["mail", "calendar"] },
-    { remote: false },
-    new AbortController().signal,
-    remote.browser,
-  );
+  await signIn(remote, call);
   const account = await soon(() => {
     const { connections } = engine.shell() as { connections?: { id: string }[] };
     expect(connections).toHaveLength(1);
