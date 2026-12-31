@@ -40,6 +40,8 @@
     return values;
   };
   const MAX_APP_OPS = 50;
+  // As many as the app itself takes from one press (`MOST_WRITES` in packages/core/src/app-session.ts).
+  const MOST_WRITES = 200;
   const MAX_APP_WRITE_BYTES = 3 * 1024 * 1024;
   // What a page opened as an app asks of its records (#6634): each change rebuilt from the
   // fields its kind has, its values plain and short. Null is anything else. The host checks it all
@@ -1283,16 +1285,16 @@
         const appEntry = entryOf(msg.appWrite.ops, field);
         if (appEntry?.fields && toldTyped === "null") tellTyped(copyLimit);
         const error =
-          ++writes > 50
+          ++writes > MOST_WRITES
             ? "This app writes too often."
             : "An entry has only text up to 4000 characters, numbers, true, false and null.";
-        if (appWrite && writes <= 50) {
+        if (appWrite && writes <= MOST_WRITES) {
           if (field && editedFields.has(field) && edits.get(field) === msg.edit)
             savingFields.set(n, { field, edit: msg.edit, key: fieldKey(field) });
           tell({ appWrite, ...(appEntry && { appEntry }) });
         } else {
           worker.postMessage({ appReply: { n, error } });
-          if (appEntry) tell({ appRefusal: writes > 50 ? "fast" : cause, appEntry });
+          if (appEntry) tell({ appRefusal: writes > MOST_WRITES ? "fast" : cause, appEntry });
         }
       }
       if (!resting && msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });

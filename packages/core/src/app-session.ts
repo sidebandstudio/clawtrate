@@ -152,7 +152,8 @@ export interface AppSessionOptions {
   };
 }
 
-export const MAX_APP_WRITES = 100;
+/** One press can change a whole list, an entry a write. */
+export const MAX_APP_WRITES = 200;
 /** A page that writes more often than this is stuck in a loop: a person can't. */
 const MOST_WRITES = 200;
 const WRITES_WITHIN_MS = 10_000;

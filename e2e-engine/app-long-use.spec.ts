@@ -71,6 +71,46 @@ test("#8781: an app that lists every entry still opens and saves with 2,000 of t
   }
 });
 
+test("#8833: one press can delete a list of 120 entries", async ({ page }) => {
+  const html = `<button id="all">Delete all</button><ul></ul><script>
+    const costs = app.records("costs");
+    const show = () => document.querySelector("ul").innerHTML = costs.items.map(({ shop }) => "<li>" + shop + "</li>").join("");
+    costs.subscribe(show);
+    document.getElementById("all").onclick = () => costs.items.forEach(({ id }) => costs.remove(id));
+    show();
+  </script>`;
+  const engine = await startScriptEngine();
+  try {
+    const bot = await seedBot(engine.url, "Pip", "full");
+    const task = await seedTask(engine.url, bot, "Money");
+    const appId = await seedApp(engine, bot, task, { ...expenses, html }, "saved");
+    await engine.drop();
+    const record = openRecord(join(engine.home, "record.sqlite"));
+    try {
+      for (let at = 0; at < 120; at += 40) {
+        const ops = Array.from({ length: 40 }, (_, i) => ({
+          ...{ op: "add", id: `cost-${at + i}`, collection: "costs" },
+          values: { shop: "Bakery", price: 7, day: "2026-10-01" },
+        }));
+        const { receipt } = record.commit({
+          ...{ id: `costs-${at}`, kind: "app.write", at: Date.now(), payload: { appId, ops } },
+        });
+        expect(receipt.error).toBeNull();
+      }
+    } finally {
+      record.close();
+    }
+    await engine.back();
+    const view = await openSavedApp(page, engine.url, "Expenses");
+    const inside = view.frameLocator("iframe");
+    await expect(inside.getByRole("listitem")).toHaveCount(120);
+    await inside.getByRole("button", { name: "Delete all" }).click();
+    await expect(inside.getByRole("listitem")).toHaveCount(0, { timeout: 20_000 });
+  } finally {
+    await engine.stop();
+  }
+});
+
 test("#8782: a saved page that is full says that the last change wasn't saved, until there is room", async ({
   page,
 }) => {
