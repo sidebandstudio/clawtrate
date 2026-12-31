@@ -169,7 +169,7 @@
           - list:
             - listitem:
               - radio "Codex"
-        - alert: Spare laptop can't be reached. Finish moving Otto when it's back. If it's gone for good, remove it in Settings › Computers, then choose a subscription for Otto.
+        - alert: Spare laptop can't be reached. Finish moving Otto when it's back. If it's gone for good, remove it, then choose a subscription for Otto.
       - 'button "Model: Codex picks"': Codex picks
     - region "Routines":
       - button "Routines"

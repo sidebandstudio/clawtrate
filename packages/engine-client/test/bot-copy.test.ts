@@ -17,6 +17,7 @@ import {
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
   GIVEN_FILES_UNSHOWN,
+  JOB_TOO_LONG,
   sha256Hex,
   utf8Bytes,
   validateAttachmentMeta,
@@ -664,6 +665,18 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(me.client.bot(outcome.plan.botId)).toMatchObject({
       ...{ subscription: id, model: "gpt-c", effort: "max" },
     });
+  });
+
+  it("#8490: an import with a job typed too long makes nothing and says how long one can be", async () => {
+    const { me, store, session } = await setUp();
+    const attachmentId = attach(store, { ...FILE, instructions: {} });
+    const job = "Keeps the garden. ".repeat(40);
+    const sent = () =>
+      me.sockets.flatMap((each) => each.sent).filter((frame) => frame.kind === "bot.create");
+    await expect(
+      session.apply({ type: "importBot", attachmentId, stamp: read(me), name: "Wren", job }),
+    ).resolves.toMatchObject({ kind: "not-sent", message: `${JOB_TOO_LONG} Nothing was made.` });
+    expect(sent()).toEqual([]);
   });
 
   it("refuses, in its whole words, what the engine wouldn't take, before anything is made", async () => {

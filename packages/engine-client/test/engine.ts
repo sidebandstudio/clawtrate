@@ -251,6 +251,7 @@ export async function peer(
     showsT3Code?: boolean;
     /** Whether the client asks for the mark on a bot's progress notes; it does by default. */
     readsProgress?: boolean;
+    showsLimit?: boolean;
     showsServiceWaits?: boolean;
     showsWidgets?: boolean;
     showsWorkspaces?: boolean;
@@ -285,6 +286,7 @@ export async function peer(
     showsNeedsPlan: options.showsNeedsPlan ?? false,
     showsT3Code: options.showsT3Code ?? true,
     readsProgress: options.readsProgress ?? true,
+    ...(options.showsLimit && { showsLimit: true }),
     showsWidgets: options.showsWidgets ?? true,
     ...(options.showsServiceWaits && { showsServiceWaits: true }),
     ...(options.showsWorkspaces && { showsWorkspaces: true }),

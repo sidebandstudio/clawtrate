@@ -152,6 +152,9 @@ export function useMemoryItems({
   const [revision, setRevision] = useState(0);
   // Also what was changed from a chat, while the page stays open.
   const changes = useMemoryChanges();
+  // And by a run or on another device. A bot's list has the profile's items too.
+  const { filesRev } = state.bots.find((bot) => bot.id === botId) ?? {};
+  const { profileRev } = connection;
   const online = connection.status === "connected";
   const canEdit = online && connection.canManage;
   // A missing folder keeps every change shown but unusable, and the page says why.
@@ -264,8 +267,6 @@ export function useMemoryItems({
     );
     return () => {
       active = false;
-      // What was asked about this list is of no use to the next.
-      asked.current = null;
     };
   }, [
     bridge,
@@ -273,11 +274,21 @@ export function useMemoryItems({
     online,
     revision,
     changes,
+    filesRev,
+    profileRev,
     visible,
     connection.connectedAt,
     missingFolder,
     onList,
   ]);
+  // What was asked about this list is of no use to the next, unless the change was made elsewhere:
+  // an Edit just pressed still opens, held to the version it was pressed on.
+  useEffect(
+    () => () => {
+      asked.current = null;
+    },
+    [bridge, botId, online, revision, changes, visible, connection.connectedAt, missingFolder],
+  );
 
   /** Runs a change and says so once it is made; `failed` takes the reason when it isn't. */
   async function write(

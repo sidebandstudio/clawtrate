@@ -141,6 +141,8 @@ export type Left = {
   /** Whether that copy has the words as they are now. */
   stored?: boolean | undefined;
   missingFiles?: boolean;
+  /** The chat hadn't answered which files the instructions name when this copy was kept. */
+  uncheckedFiles?: boolean;
   pending?: boolean;
   commandId?: string;
   restored?: boolean;
@@ -170,10 +172,16 @@ export const leftForTeam = (
   botId: string,
   taskId: string,
   pairing: string | null | undefined,
-) =>
-  engineId === null
-    ? null
-    : (keptSheet<Left>(teamSheet(engineId, botId, taskId, pairing ?? ""))?.mode ?? null);
+  canSchedule: boolean,
+) => {
+  if (engineId === null) return null;
+  const key = teamSheet(engineId, botId, taskId, pairing ?? "");
+  const left = keptSheet<Left>(key);
+  // An available form reads its own draft when opened. Otherwise the draft is the way in.
+  if (left || canSchedule) return left?.mode ?? null;
+  const saved = readRoutineDraft(engineId, key, { mode: "new", botId })?.mode;
+  return saved?.mode === "new" && saved.team?.taskId === taskId ? saved : null;
+};
 
 /** What the editor is kept under on the engine: its routine, or what a new one started from. */
 const keptAs = (engineId: string, target: EditorTarget, pairing: string): string => {
@@ -473,13 +481,15 @@ export function Editor({
   const fileChat = canFile && !noFiles ? (chat?.key ?? null) : null;
   // The one chat its runs go to can have a model of its own.
   const runsIn = state.tasksByBot[draft.botId]?.find((each) => each.key === kept?.sharedSessionKey);
+  // A restored draft or an unchanged instruction on an existing routine adds no file by name.
+  const fileText =
+    !left?.restored && fileChat !== null && (mode.mode === "new" || draft.text !== original?.text)
+      ? draft.text
+      : "";
   const named = useNamedFiles(
     // With no chat to name files from, those it was given are asked about all the same.
     canFile && !noFiles ? (fileChat ?? main?.key ?? null) : null,
-    // An instruction left as it was adds nothing to a routine that is already made.
-    !left?.restored && fileChat !== null && (mode.mode === "new" || draft.text !== original?.text)
-      ? draft.text
-      : "",
+    fileText,
     stamp,
     {
       chosen: (draft.files ?? [])
@@ -587,6 +597,9 @@ export function Editor({
   };
 
   const [missingFiles, setMissingFiles] = useState(left?.missingFiles ?? false);
+  // In the same session the editor can look again. After a restart only the person can add files.
+  const [checkFiles, setCheckFiles] = useState(!!left?.restored && !!left.uncheckedFiles);
+  const uncheckedFiles = checkFiles || (!!fileText.trim() && (!named.settled || named.failed));
   const [opening] = useState(left?.opening ?? draft);
   const form = useMemo(
     () => ({
@@ -596,9 +609,10 @@ export function Editor({
       opening,
       draft,
       mine,
+      uncheckedFiles,
       ...(createdBy && { commandId: createdBy }),
     }),
-    [mode, original, accepted, opening, draft, mine, createdBy],
+    [mode, original, accepted, opening, draft, mine, uncheckedFiles, createdBy],
   );
   const needsFiles = missingFiles || adding || files.files.length > (draft.files?.length ?? 0);
   const submit = (against = accepted, asNew = mode.mode === "new") => {
@@ -879,6 +893,15 @@ export function Editor({
   }, [asks]);
 
   const notes: ReactNode[] = [];
+  if (checkFiles)
+    notes.push(
+      <Note tone="warn" key="unchecked-files" testId="editor-files-unchecked">
+        <p role="alert">
+          Clawtrate couldn&apos;t look up files in the chat. If the instructions name any, check the
+          list and add what&apos;s missing.
+        </p>
+      </Note>,
+    );
   if (missingFiles)
     notes.push(
       <Note tone="warn" key="files" testId="editor-files-missing">
@@ -1541,6 +1564,7 @@ export function Editor({
                 error={filesError}
                 onDraft={(update) => {
                   setMissingFiles(false);
+                  setCheckFiles(false);
                   setDraft(update);
                 }}
                 upload={upload}

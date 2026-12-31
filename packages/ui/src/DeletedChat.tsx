@@ -104,7 +104,7 @@ export function DeletedChat({
               {W.label}
             </h1>
           )}
-          {line === null ? <p>This chat was deleted.</p> : unsent && <p>{W.unsent}</p>}
+          {line === null ? <p>{W.wasDeleted}</p> : unsent && <p>{W.unsent}</p>}
         </div>
         {text !== "" && (
           <section className="empty-job" aria-label={W.label}>

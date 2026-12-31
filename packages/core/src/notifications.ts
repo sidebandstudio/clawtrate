@@ -59,8 +59,8 @@ export const MAX_NOTIFICATION_FILE_BYTES =
     (MAX_NOTIFY_GATEWAY_ID_CHARS + 2 * MAX_NOTIFY_TASK_ID_CHARS + TASK_CHOICE_BYTES) +
   32;
 /**
- * How long the desktop host waits for the saved switches at start, in milliseconds; past it the
- * defaults stand for this launch (every bot on).
+ * How long the desktop host waits for the saved switches at start, in milliseconds.
+ * After that the window can open, but notifications still wait for the switches.
  */
 export const MAX_NOTIFICATION_READ_MS = 3_000;
 /**
@@ -148,7 +148,12 @@ export type NoticeView = {
 /** A failed Windows notification says nothing about the system's notification setting. */
 export type SystemNotifications = "unknown" | "on" | "off" | "failed";
 
+export const NOTIFICATIONS_UNREAD =
+  "The notification settings saved on this device couldn't be read.";
+
 export type NotificationsSnapshot = {
+  /** The host is ready but the saved switches are unknown. Nothing is shown or changed. */
+  unread?: true;
   /** Notifications on this device as a whole: on by default; false silences every event here. */
   enabled: boolean;
   off: string[];
@@ -180,7 +185,8 @@ export type NotificationsSnapshot = {
 export type DesktopNotifications = {
   /** Open the system's notification controls, without changing a switch. */
   openSystem?(): Promise<boolean>;
-  get(): Promise<NotificationsSnapshot>;
+  /** Try again asks for another read if the saved switches are still unknown. */
+  get(retry?: boolean): Promise<NotificationsSnapshot>;
   setEnabled(on: boolean): Promise<NotificationsSnapshot>;
   setBot(botId: string, on: boolean): Promise<NotificationsSnapshot>;
   setQuiet(quiet: QuietHours): Promise<NotificationsSnapshot>;
@@ -416,26 +422,33 @@ export function noticeTaskOver(
   return rowsReadOn(state) === notice.gatewayId && !mayAsk(taskIn(notice, state));
 }
 
+type NotifiedRequest = Pick<
+  TaskNotice,
+  "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId"
+>;
+
 /**
- * Whether the request a question's or an approval's notice is about is settled in `state`: its
- * task's rows read on the connection open now of the gateway it came from, and that very task
- * neither waiting, running nor queued, or gone. On the engine's record a task waits, runs or is
- * queued while any request of it is open, so one at work settles it only when its row lists every
- * open request (`openRequests`) and this one isn't among them. A row without that list, from an
- * engine before it or with too many to list, may still have this one open. False for a notice with
- * no request, and while the rows aren't read on the connection open now. What waits from Slack or
- * Discord goes by its own list, whatever its task does.
+ * True when the engine confirms this request is open, false when it has ended, undefined when
+ * neither is known. An older engine can name the current question without listing all requests.
+ * Another question in its place can't tell us whether this one is still open.
  */
-export function requestSettled(
-  notice: Pick<TaskNotice, "gatewayId" | "botId" | "taskKey" | "sessionId" | "requestId">,
+export function noticeRequestOpen(
+  notice: NotifiedRequest,
   state: NoticeState,
-): boolean {
-  if (notice.requestId === undefined || rowsReadOn(state) !== notice.gatewayId) return false;
+): boolean | undefined {
+  const id = notice.requestId;
+  if (id === undefined || rowsReadOn(state) !== notice.gatewayId) return undefined;
   const task = taskIn(notice, state);
-  if (notice.requestId.startsWith(serviceWaitId("")))
-    return !openServiceWaits(task ?? {}).some(({ seq }) => serviceWaitId(seq) === notice.requestId);
-  if (!mayAsk(task)) return true;
-  return task.openRequests !== undefined && !task.openRequests.includes(notice.requestId);
+  if (id.startsWith(serviceWaitId("")))
+    return openServiceWaits(task ?? {}).some(({ seq }) => serviceWaitId(seq) === id);
+  if (!mayAsk(task)) return false;
+  if (task.openRequests !== undefined) return task.openRequests.includes(id);
+  return task.asking?.requestId === id ? true : undefined;
+}
+
+/** Leave a notification in place until its request is known to have ended. */
+export function requestSettled(notice: NotifiedRequest, state: NoticeState): boolean {
+  return noticeRequestOpen(notice, state) === false;
 }
 
 /** The notification of `event` in `task`, one of `botId`'s in rows read on the connection open now. */

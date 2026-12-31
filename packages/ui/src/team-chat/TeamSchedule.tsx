@@ -19,7 +19,7 @@ export function TeamSchedule({ botId, taskId, onSaved }: Props) {
   const pairing = useClawtrateSelector((state) => state.connection.pairingId);
   const [target, setTarget] = useState<EditorTarget | null>(null);
   // What was left in the form is reached here also once the chat can't take it any more.
-  const left = leftForTeam(engineId, botId, taskId, pairing);
+  const left = leftForTeam(engineId, botId, taskId, pairing, can);
   const open = () => {
     const state = bridge.getState();
     const team = teamPlaceOf(state, botId, taskId);

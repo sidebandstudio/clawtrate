@@ -76,6 +76,8 @@ import { useRuntime } from "../runtime.ts";
 import { asksMessages, createSearch, sameConnection, switchedGateway } from "../search.ts";
 import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 
+const BAR_RESIZE_MS = 500;
+
 /** Where a result goes: the app pushes it over Search. */
 export type SearchTarget =
   | SearchPlace
@@ -247,9 +249,9 @@ export function Search({
       headerSearchBarOptions: {
         ref: systemField,
         placeholder: W.search,
-        // A stacked field grows over the scopes when Dynamic Type changes mid-search.
-        placement: "integrated",
-        allowToolbarIntegration: false,
+        // In the title's row instead, Close reaches the app only from iOS 27.3
+        // (https://github.com/software-mansion/react-native-screens/issues/4563).
+        placement: "stacked",
         hideWhenScrolling: false,
         autoCapitalize: "none",
         tintColor: c.accent,
@@ -274,6 +276,19 @@ export function Search({
       },
     });
   }, [bar, search, c]);
+  // When the text size changes mid-search, the field grows over the scopes until the bar is laid out
+  // again, which a change of headerTransparent does. Asked for at once, it comes before iOS has
+  // resized the field and changes nothing.
+  const barScale = useRef(fontScale);
+  useEffect(() => {
+    if (barScale.current === fontScale) return;
+    barScale.current = fontScale;
+    const timer = setTimeout(() => {
+      bar?.setOptions({ headerTransparent: true });
+      requestAnimationFrame(() => bar?.setOptions({ headerTransparent: false }));
+    }, BAR_RESIZE_MS);
+    return () => clearTimeout(timer);
+  }, [bar, fontScale]);
   // The bar's field takes focus only once the push has drawn it, and its first push only, so Back
   // from a result leaves the keyboard down. Folding the Duo gives it the query typed beside the
   // list.

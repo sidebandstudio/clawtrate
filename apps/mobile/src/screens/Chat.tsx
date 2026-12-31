@@ -119,6 +119,8 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 import { ClockRow, ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
+import { SettledChat } from "../components/SettledChat.tsx";
+import type { GoneChat } from "../../../../packages/ui/src/gone-chat.ts";
 import { RoutineEditor } from "../components/RoutineEditor.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { newDraft, type Draft } from "../../../../packages/ui/src/routines/draft.ts";
@@ -242,6 +244,7 @@ import {
 } from "../presentation/messaged.ts";
 import {
   chatHere,
+  COMPOSER_WORDS,
   chatStop,
   composerView,
   elsewhere,
@@ -1302,10 +1305,13 @@ export function Chat({
   backSwipe,
   sidebar,
   duo = false,
+  gone = null,
 }: {
   state: ClawtrateState;
   bot: Bot;
   task: Task;
+  /** It left the engine's list while it was open here: what became of it. */
+  gone?: GoneChat | null;
   now: number;
   onBack: () => void;
   /** The task has been read as of what it now shows. */
@@ -1525,7 +1531,8 @@ export function Chat({
   // The gateway this chat was opened on: Send, Resend and a question card's press go only to it
   // (`sendWait`).
   const opened = useOpenedOn(state.connection);
-  const wait = sendWait(opened, state);
+  const wait =
+    sendWait(opened, state) ?? (gone && (gone.how === "settled" ? "settled" : "unlisted"));
   const modelStore = modelChanges(runtime);
   const receipts = useSyncExternalStore(modelStore.subscribe, modelStore.get);
   const [lastVisibleChanges] = useState(() => createLast<ReturnType<typeof changesHere>>());
@@ -3787,6 +3794,15 @@ export function Chat({
           </Txt>
         )}
         {hasComposer && actions.inlineQuote && <ClockRow>{actions.inlineQuote}</ClockRow>}
+        {gone && (
+          <SettledChat
+            gone={gone}
+            connection={state.connection}
+            opened={opened}
+            canReopen={writes && may.writes && !task.cantChange}
+            heard={!obscured}
+          />
+        )}
         {hasComposer && (
           <View style={actions.inlineQuote ? { display: "none" } : undefined}>
             <NeedsSubscriptionLine bot={bot} state={state} />
@@ -3849,7 +3865,10 @@ export function Chat({
                       // The card shows the question: the bar only says what Send answers.
                       answering
                         ? { title: redact(`Answering ${bot.name}`) }
-                        : { title: "Unsent answer", text: "This question is unavailable." }
+                        : {
+                            title: COMPOSER_WORDS.unsentAnswer,
+                            text: COMPOSER_WORDS.questionGone,
+                          }
                     }
                     disabled={sendingAnswer || secret}
                     onClear={() => switchAnswer(previewId, false)}

@@ -17,6 +17,7 @@ import type {
 } from "@clawtrate/core";
 import { contextBridge, ipcRenderer, webFrame, type IpcRendererEvent } from "electron";
 import type { DesktopHostApi } from "./host-api.ts";
+import { draftPlace } from "./draft-place.ts";
 import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
 import { desktopServices } from "./speech-services.ts";
@@ -137,7 +138,7 @@ const api: DesktopHostApi = {
   zoomFactor: () => webFrame.getZoomFactor(),
   notifications: {
     openSystem: () => ipcRenderer.invoke("clawtrate:notifications:system"),
-    get: () => ipcRenderer.invoke("clawtrate:notifications:get"),
+    get: (retry) => ipcRenderer.invoke("clawtrate:notifications:get", retry),
     setEnabled: (on) => ipcRenderer.invoke("clawtrate:notifications:enabled", on),
     setBot: (botId, on) => ipcRenderer.invoke("clawtrate:notifications:set", botId, on, homeId),
     setQuiet: (quiet) => ipcRenderer.invoke("clawtrate:notifications:quiet", quiet),
@@ -217,6 +218,7 @@ const api: DesktopHostApi = {
       return () => ipcRenderer.removeListener("clawtrate:update:changed", changed);
     },
   },
+  ...(draftPlace && { draftPlace: draftPlace(() => origin) }),
   async hello() {
     const reply = await ipcRenderer.invoke("clawtrate:hello");
     origin ??= reply.origin;

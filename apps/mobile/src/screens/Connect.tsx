@@ -273,7 +273,7 @@ export function ForgetComputer({
   destructive?: boolean;
   disabled?: boolean;
 }) {
-  const { engineSession, openApps } = useRuntime();
+  const { drafts, engineSession, openApps } = useRuntime();
   const { scheme } = useTheme();
   const [status, setStatus] = useState<"idle" | "forgetting" | "failed">("idle");
   const sheet = useRef({});
@@ -296,14 +296,15 @@ export function ForgetComputer({
   const forgetting = status === "forgetting";
   const confirm = async () => {
     const owner = (sheet.current = {});
-    const count = await openApps.waitingEntries();
+    const [unsent, entries] = await Promise.all([drafts.unsent(), openApps.waitingEntries()]);
     if (owner !== sheet.current) return;
     showSheet(
       owner,
       {
         title: (destructive ? M.forgetTitle : E.forgetTitle)(computer),
         message:
-          (destructive ? M.forgetMessage(computer) : E.forgetMessage) + E.forgetEntries(count),
+          (destructive ? M.forgetMessage(computer) : E.forgetMessage) +
+          E.forgetTyped(unsent, entries),
         options: [E.forgetChoice, "Cancel"],
         destructiveButtonIndex: 0,
         cancelButtonIndex: 1,

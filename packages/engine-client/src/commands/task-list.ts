@@ -380,16 +380,21 @@ export const TASK_LIST_COMMANDS = {
     const bots = new Set(client.state.bots.map((bot) => bot.id));
     if (command.settled && command.botId === null && command.after === undefined) {
       const named = await read(
-        { text: command.query, limit: MAX_ARCHIVED_LISTED },
+        {
+          text: command.query,
+          limit: MAX_ARCHIVED_LISTED,
+          ...(command.settledAfter && { after: command.settledAfter }),
+        },
         "tasks.archived",
       ).catch((error: unknown) => {
         // An older engine looks for none by name.
-        if (error instanceof EngineRefusal) return { tasks: [] };
+        if (!command.settledAfter && error instanceof EngineRefusal) return { tasks: [] };
         throw error;
       });
-      found.settled = (named as { tasks: Task[] }).tasks
-        .filter((task) => bots.has(task.botId))
-        .map(archived);
+      const { tasks, next } = named as { tasks: Task[]; next?: SearchedTo | null };
+      found.settled = tasks.filter((task) => bots.has(task.botId)).map(archived);
+      if (next) found.settledNext = next;
+      if (command.settledAfter) return found;
     }
     // The list holds every task that is not archived: a hit in any other is left out and counted,
     // but for one the engine says is archived when those are asked for too.

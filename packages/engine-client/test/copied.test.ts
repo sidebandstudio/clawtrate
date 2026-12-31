@@ -38,7 +38,7 @@ it("#7319: a copied engine asks, sends nothing before a yes, and after a no stil
 
   await answer(me, false);
   await until(me.client, (state) => state.engineCopied?.state === "not-here");
-  await expect(send()).rejects.toThrow(/Settings › Computers/);
+  await expect(send()).rejects.toThrow(/until you let them work there/);
   await answer(me, true);
   await until(me.client, (state) => state.engineCopied?.state === undefined);
   expect(me.client.state.engineCopied).toEqual({ from });

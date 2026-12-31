@@ -276,6 +276,11 @@ export function FirstBot({
               </View>
             </View>
           )}
+          {choices.length > 0 && first.checking && (
+            <Txt testID="first-bot-checking" size={S["text-sm"]} color="text-muted">
+              Still checking the other agents…
+            </Txt>
+          )}
           {choices.length ? (
             <Txt size={S["text-sm"]} color="text-muted">
               You can change the name and picture in Profile.
