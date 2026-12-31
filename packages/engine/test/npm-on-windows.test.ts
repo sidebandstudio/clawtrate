@@ -1,12 +1,13 @@
 // A program npm installs on Windows while the engine runs (#8657), on a made-up computer: npm's own
 // folder and Node.js's are on the PATH the engine gives its agents, after the person's own, so Check
-// again finds the program with no restart. Nothing is installed or started here. The lines a person
+// again finds the program with no restart. So are WinGet's two folders for Claude Code (#8990). Nothing is installed or started here. The lines a person
 // copies are run in Windows' own PowerShell in npm-lines.windows.test.ts.
 import { join } from "node:path";
-import { AcpAdapter, OPENCODE } from "@clawtrate/agents";
+import { AcpAdapter, findClaude, OPENCODE } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ScriptedAcp } from "../../agents/test/acp/scripted.ts";
+import { windowsSignInProgram } from "../src/agents/windows-sign-in.ts";
 import { startEngine, type ShellAgent } from "../src/index.ts";
 import { ownEnvironment } from "../src/real.ts";
 import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
@@ -52,6 +53,58 @@ describe("npm's and Node.js's folders on the agents' PATH on Windows", () => {
     expect(ownEnvironment(env, platform, "/people/sam").PATH).toBe(
       "/a:/people/sam/.local/bin:/people/sam/.opencode/bin",
     );
+  });
+});
+
+describe("WinGet's folders on the agents' PATH on Windows", () => {
+  const LOCAL = "E:\\Local";
+  const LINKS = `${LOCAL}\\Microsoft\\WinGet\\Links`;
+  const PACKAGE = `${LOCAL}\\Microsoft\\WinGet\\Packages\\Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe`;
+
+  it("#8990: they come last, after the person's own PATH, from their variable alone", () => {
+    const codex = `${LOCAL}\\Programs\\OpenAI\\Codex\\bin`;
+    const npm = "E:\\Roaming\\npm";
+    expect(added({ LocalAppData: LOCAL, APPDATA: "E:\\Roaming" })).toEqual([
+      "D:\\Tools",
+      INSTALLERS[0],
+      codex,
+      npm,
+      LINKS,
+      PACKAGE,
+    ]);
+    expect(added({ LocalAppData: LOCAL }, `${LINKS.toLowerCase()}\\`)).toEqual([
+      `${LINKS.toLowerCase()}\\`,
+      INSTALLERS[0],
+      codex,
+      PACKAGE,
+    ]);
+    for (const value of ["", "Local", "\\Local", "E:Local"])
+      expect(added({ LOCALAPPDATA: value }).join()).not.toContain("WinGet");
+    const env = { PATH: "/a", LOCALAPPDATA: "/local" };
+    expect(ownEnvironment(env, "darwin", "/people/sam").PATH).not.toContain("WinGet");
+  });
+
+  it.each([
+    ["through WinGet's link to it", `${LINKS}\\claude.exe`],
+    ["in its own folder, where WinGet could make no link", `${PACKAGE}\\claude.exe`],
+  ])("#8990: a Claude Code there is found %s, and its sign-in may start it", async (_, start) => {
+    const program = `${PACKAGE}\\claude.exe`;
+    const env = ownEnvironment({ Path: "D:\\Tools", LOCALAPPDATA: LOCAL }, "win32", HOME);
+    const real = (path: string) => (path === start ? program : undefined);
+    const files = {
+      isFile: async (path: string) => real(path) !== undefined,
+      real: async (path: string) => real(path),
+      head: async () => undefined,
+    };
+    expect(await findClaude(env, undefined, "win32", files)).toBe(start);
+    const started = await windowsSignInProgram("claude", env, {
+      find: async (_agent, given) => ({
+        path: await findClaude(given, undefined, "win32", files),
+        env: given,
+      }),
+      realpath: async (path) => real(path)!,
+    });
+    expect(started?.path).toBe(start);
   });
 });
 

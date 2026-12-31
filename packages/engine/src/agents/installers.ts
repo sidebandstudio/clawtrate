@@ -148,10 +148,18 @@ function variable(
 }
 
 /**
+ * WinGet's folder for Claude Code: its package's id and that of WinGet's own source, as WinGet names
+ * it (`GetPortableProductCode` in winget-cli's PortableFlow.cpp). The program there is `claude.exe`.
+ */
+const WINGET_CLAUDE = "Anthropic.ClaudeCode_Microsoft.Winget.Source_8wekyb3d8bbwe";
+
+/**
  * The folders the installers put their programs in, in the table's order, each once. On Windows
  * also npm's own folder for programs and Node.js's, which its launchers start: Node.js can come
- * while the engine runs, whose PATH stays as it was. Those two are taken only from the variable that
- * names them, and only when it names a drive or a share.
+ * while the engine runs, whose PATH stays as it was. And the one where WinGet links the programs it
+ * installs, then the one it keeps Claude Code's in: on an account that may not make links, WinGet
+ * puts that one on the PATH instead. Those four are taken only from the variable that names them, and
+ * only when it names a drive or a share.
  */
 export function installerFolders(
   env: Readonly<Record<string, string>>,
@@ -173,6 +181,8 @@ export function installerFolders(
     win32.join(local, "Programs", "OpenAI", "Codex", "bin"),
     ...within("APPDATA", "npm"),
     ...within("PROGRAMFILES", "nodejs"),
+    ...within("LOCALAPPDATA", "Microsoft\\WinGet\\Links"),
+    ...within("LOCALAPPDATA", `Microsoft\\WinGet\\Packages\\${WINGET_CLAUDE}`),
   ];
 }
 
