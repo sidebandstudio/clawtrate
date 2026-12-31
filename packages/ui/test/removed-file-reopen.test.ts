@@ -1693,43 +1693,54 @@ it.each([
   },
 );
 
-it("#8676: both drafts' words and files and the question about a file are there, wherever the app closes in the move", async () => {
-  const dir = join(tempDir("moved-draft-"), "waiting-files");
-  await draftThere(dir, "And the hedge");
-  await asksNext(dir);
-  const app = await start(dir);
-  const ends = [new Map(kept)];
-  const { setItem, removeItem } = localStorage;
-  localStorage.setItem = (name, value) => {
-    setItem(name, value);
-    ends.push(new Map(kept));
-  };
-  localStorage.removeItem = (name) => {
-    removeItem(name);
-    ends.push(new Map(kept));
-  };
-  const { followDraft } = await import("../src/Composer.tsx");
-  followDraft("engine:garden", "garden", "t1", "t2");
-  Object.assign(localStorage, { setItem, removeItem });
-  await app.exit();
-  expect(ends.length).toBeGreaterThan(5);
-  for (const [at, end] of ends.entries()) {
-    kept.clear();
-    for (const [name, value] of end) kept.set(name, value);
-    vi.resetModules();
-    const again = await import("../src/Composer.tsx");
-    const { isUnsure, keptFilesOf } = await import("../src/kept-files.ts");
-    const { readDraft } = await import("../src/kept-drafts.ts");
-    again.followDraft("engine:garden", "garden", "t1", "t2");
-    const files = keptFilesOf("engine:garden", "t2").map(({ name }) => name);
-    expect([at, readDraft(THERE(DRAFT)), files.toSorted(), isUnsure(THERE(DRAFT))]).toEqual([
-      at,
-      "And the hedge\n\nWater these",
-      ["beds.txt", "hedge.txt", "plan.txt", "pond.txt"],
-      true,
-    ]);
-  }
-});
+it.each([
+  ["words, files and a question", true],
+  ["a file and no words", false],
+])(
+  "#8676: both drafts are there whole, wherever the app closes as one with %s moves",
+  async (_, asks) => {
+    const dir = join(tempDir("moved-draft-"), "waiting-files");
+    await draftThere(dir, "And the hedge");
+    if (asks) await asksNext(dir);
+    const app = await start(dir);
+    if (!asks) {
+      await app.add("plan.txt", "The plan.");
+      await waitUntil(() => named().length === 1 && app.has(named()[0]!.id), "it is saved");
+      await settled();
+    }
+    const ends = [new Map(kept)];
+    const { setItem, removeItem } = localStorage;
+    localStorage.setItem = (name, value) => {
+      setItem(name, value);
+      ends.push(new Map(kept));
+    };
+    localStorage.removeItem = (name) => {
+      removeItem(name);
+      ends.push(new Map(kept));
+    };
+    const { followDraft } = await import("../src/Composer.tsx");
+    followDraft("engine:garden", "garden", "t1", "t2");
+    Object.assign(localStorage, { setItem, removeItem });
+    await app.exit();
+    expect(ends.length).toBeGreaterThan(5);
+    for (const [at, end] of ends.entries()) {
+      kept.clear();
+      for (const [name, value] of end) kept.set(name, value);
+      vi.resetModules();
+      const again = await import("../src/Composer.tsx");
+      const { isUnsure, keptFilesOf } = await import("../src/kept-files.ts");
+      const { readDraft } = await import("../src/kept-drafts.ts");
+      again.followDraft("engine:garden", "garden", "t1", "t2");
+      const files = keptFilesOf("engine:garden", "t2").map(({ name }) => name);
+      expect([at, readDraft(THERE(DRAFT)), files.toSorted(), isUnsure(THERE(DRAFT))]).toEqual([
+        at,
+        asks ? "And the hedge\n\nWater these" : "And the hedge",
+        asks ? ["beds.txt", "hedge.txt", "plan.txt", "pond.txt"] : ["hedge.txt", "plan.txt"],
+        asks,
+      ]);
+    }
+  },
+);
 
 it.each([
   ["anything longer", null, 3],
