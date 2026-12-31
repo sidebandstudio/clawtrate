@@ -146,7 +146,7 @@ import { ApprovalCard } from "../components/ApprovalCard.tsx";
 import { AppTag } from "../components/AppTile.tsx";
 import { Composer, type AppEdit, type ComposerNotice } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
-import { useInFront, useReduceMotion } from "../components/motion.ts";
+import { mayMove, useInFront, useReduceMotion } from "../components/motion.ts";
 import { ChatHeader, TitlePill } from "../components/ChatHeader.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
@@ -231,7 +231,7 @@ import {
 } from "../components/RunEnd.tsx";
 import { RunActivity } from "../components/RunActivity.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
-import { Button, EmptyPane, Txt } from "../components/ui.tsx";
+import { Button, EmptyPane, Txt, useSpoken } from "../components/ui.tsx";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
 import { generationOf } from "../host/secrets.ts";
 import { redactCall, scrubAction } from "../presentation/action-details.ts";
@@ -1497,6 +1497,7 @@ export function Chat({
   const [lineOnScreen, setLineOnScreen] = useState(false);
   const [cardOnScreen, setCardOnScreen] = useState(false);
 
+  useSpoken(setupAsk?.refused !== undefined && refusalWords(setupAsk.refused, redact));
   // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
   const [taskOpen, setTaskOpen] = useState(false);
   useEffect(() => {
@@ -2563,7 +2564,7 @@ export function Chat({
         const to = Math.max(0, scrollY.current + shift);
         if (to === scrollY.current) return;
         rewrap.current.place = null;
-        void scroller.current?.scrollToOffset({ offset: to, animated: true });
+        void scroller.current?.scrollToOffset({ offset: to, animated: mayMove() });
         scrollY.current = to;
       }),
     );
@@ -2593,7 +2594,7 @@ export function Chat({
       });
       if (y === scrollY.current) return;
       rewrap.current.place = null;
-      void scroller.current?.scrollToOffset({ offset: y, animated: true });
+      void scroller.current?.scrollToOffset({ offset: y, animated: mayMove() });
       scrollY.current = y;
     });
   };
@@ -3289,7 +3290,7 @@ export function Chat({
     setUnseenAt(null);
     openedEvent.current = null;
     setHolding(false);
-    void scroller.current?.scrollToEnd({ animated: true });
+    void scroller.current?.scrollToEnd({ animated: mayMove() });
   };
 
   const listed = state.tasksByBot[bot.id] ?? [];
@@ -3790,7 +3791,7 @@ export function Chat({
                 const box = boxOf(quoteBack.key);
                 void scroller.current?.scrollToOffset({
                   offset: (box?.y ?? 0) + quoteBack.offset,
-                  animated: true,
+                  animated: mayMove(),
                 });
                 setQuoteBack(null);
               }}

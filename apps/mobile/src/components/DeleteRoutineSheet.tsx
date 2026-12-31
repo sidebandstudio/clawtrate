@@ -26,7 +26,7 @@ import { useRuntime } from "../runtime.ts";
 import { S, stacked, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, SHEET_TURNS, Txt, useSpoken } from "./ui.tsx";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -213,6 +213,17 @@ function DeleteRoutineSheet({
 
   const needsCheck = status === "unknown" || status === "checking";
   const last = deleteLastRunLine(asked, now);
+  const unsure =
+    needsCheck || status === "present"
+      ? (needsCheck
+          ? unanswered(who)
+          : `${who} still lists this routine. The delete may still arrive.`) +
+        (error ? ` Couldn't check: ${error}` : "")
+      : null;
+  useSpoken(
+    unsure ?? (error && `${couldntDelete} ${error}`),
+    !unsure && askedAgain && DELETE_CHANGED,
+  );
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
@@ -264,7 +275,7 @@ function DeleteRoutineSheet({
                   </Txt>
                 </ClockRow>
               )}
-              {askedAgain && !needsCheck && status !== "present" && (
+              {askedAgain && unsure === null && (
                 <View
                   testID="routine-delete-changed"
                   style={{
@@ -282,7 +293,7 @@ function DeleteRoutineSheet({
                   : `It won't run again, and Clawtrate can't show its runs afterwards. ${last}`}
               </Txt>
 
-              {needsCheck || status === "present" ? (
+              {unsure !== null ? (
                 <View
                   testID="routine-delete-check"
                   style={{
@@ -291,12 +302,7 @@ function DeleteRoutineSheet({
                     padding: S["space-3"],
                   }}
                 >
-                  <Txt accessibilityRole="alert">
-                    {needsCheck
-                      ? unanswered(who)
-                      : `${who} still lists this routine. The delete may still arrive.`}
-                    {error ? ` Couldn't check: ${error}` : ""}
-                  </Txt>
+                  <Txt accessibilityRole="alert">{unsure}</Txt>
                 </View>
               ) : (
                 error && (

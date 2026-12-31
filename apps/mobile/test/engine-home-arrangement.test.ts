@@ -628,7 +628,7 @@ it("#8155: Home opens the first team chat once, then returns to that chat by its
   const chat = await engineWithBots();
   const { me, botId } = chat;
   const onOpenChat = vi.fn();
-  const drawn = await home(chat, settings(), {
+  const shown: Partial<ComponentProps<typeof Home>> = {
     onOpenChat,
     work: {
       needs: [],
@@ -639,7 +639,8 @@ it("#8155: Home opens the first team chat once, then returns to that chat by its
       start: vi.fn(),
       toggle: vi.fn(),
     },
-  });
+  };
+  const drawn = await home(chat, settings(), shown);
   expect(textOf(drawn.renderer.root)).not.toContain("Bot teams");
   let id = "";
   await act(async () => {
@@ -660,6 +661,12 @@ it("#8155: Home opens the first team chat once, then returns to that chat by its
   await settle(() => has(drawn, id));
   expect(textOf(drawn.renderer.root)).toContain("Bot teams");
   expect(one(drawn, id).props.accessibilityLabel).toContain("Studio, Otto, Pip");
+  // A name that may take as many lines as it needs is drawn word by word (`Name`).
+  const whole = (on: Drawn) =>
+    one(on, id).findAll(
+      (node) => String(node.type) === "View" && node.props.accessibilityLabel === "Studio",
+    ).length === 1;
+  expect(whole(drawn)).toBe(false);
   await press(one(drawn, id));
   await settle(() => onOpenChat.mock.calls.length === 1);
   const key = me.client.state.botTeams![0]!.chatKey;
@@ -667,4 +674,9 @@ it("#8155: Home opens the first team chat once, then returns to that chat by its
   await press(one(drawn, id));
   expect(onOpenChat).toHaveBeenNthCalledWith(2, expect.objectContaining({ key, botId }));
   expect(chat.commands.filter((each) => each.type === "openBotTeamChat")).toHaveLength(1);
+  // #8957: as every other row's name, whole at the largest text sizes.
+  native.window = { ...native.window, fontScale: 3.12 };
+  const large = await home(chat, settings(), shown);
+  native.window = { ...native.window, fontScale: 1 };
+  expect(whole(large)).toBe(true);
 });

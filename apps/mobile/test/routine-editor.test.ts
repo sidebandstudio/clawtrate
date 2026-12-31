@@ -1221,7 +1221,10 @@ it("#6427: Delete is held to the version the sheet showed, and one changed since
     [{ testID: "routine-delete-cancel" }, "focus"],
   ]);
   expect(onBack).not.toHaveBeenCalled();
-  expect(AccessibilityInfo.announceForAccessibilityWithOptions).not.toHaveBeenCalled();
+  // #8954: VoiceOver, moved to Cancel, hears why.
+  expect(vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mock.calls).toEqual([
+    ["This routine changed. Check it before deleting it.", { queue: true }],
+  ]);
 
   // Only a new press deletes it, held to the version it asked about.
   await press("routine-delete-confirm");

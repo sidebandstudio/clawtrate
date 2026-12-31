@@ -79,7 +79,7 @@ import { CodeBlock, copy } from "./ActionCard.tsx";
 import { HelpSheet } from "./HelpSheet.tsx";
 import { ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { SystemLine } from "./SystemLine.tsx";
-import { Button, RoundButton, Txt } from "./ui.tsx";
+import { Button, RoundButton, Txt, foldState } from "./ui.tsx";
 
 /**
  * What an ending acts in: the task, its bot's id and name, the gateway the chat was opened on, and
@@ -820,7 +820,7 @@ export function TurnError({
             <Pressable
               testID="turn-error-raw-toggle"
               accessibilityRole="button"
-              accessibilityState={{ expanded: rawOpen }}
+              {...foldState(rawOpen)}
               onPress={() => showRaw(!rawOpen)}
               style={{
                 minHeight: TOUCH.roundButton,

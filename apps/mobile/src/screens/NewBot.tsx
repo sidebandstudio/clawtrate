@@ -53,7 +53,7 @@ import { Access } from "../components/Access.tsx";
 import { BotJobInput } from "../components/BotJobInput.tsx";
 import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
-import { useSheetAnimation } from "../components/motion.ts";
+import { mayMove, useSheetAnimation } from "../components/motion.ts";
 import { Creature } from "../components/Creature.tsx";
 import { FreeModels } from "../components/FreeModels.tsx";
 import {
@@ -63,7 +63,7 @@ import {
   PICKER_VARIATION,
 } from "../components/CreaturePicker.tsx";
 import { BackIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
-import { Button, PageTitle, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
+import { Button, PageTitle, RoundButton, SHEET_TURNS, Txt, foldState } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import {
   accountPlan,
@@ -185,7 +185,7 @@ export function NewBotSheet({
   // At the largest text sizes the keyboard leaves little room: the job field stays in it.
   useEffect(() => {
     const shown = Keyboard.addListener("keyboardDidShow", () =>
-      reveal(jobField.current, jobGroup.current, scroller.current, true),
+      reveal(jobField.current, jobGroup.current, scroller.current, mayMove()),
     );
     return () => shown.remove();
   }, []);
@@ -393,8 +393,9 @@ export function NewBotSheet({
       const said = error instanceof Error ? error.message : String(error);
       if (draft.suggested && isProposalRefused(said)) setDraft({ suggested: null });
       if (live()) {
-        setProblem(engine ? createFailedWords(name, error, redact) : COULD_NOT_CREATE);
-        announce("Could not create the bot");
+        const why = engine ? createFailedWords(name, error, redact) : COULD_NOT_CREATE;
+        setProblem(why);
+        announce(why);
       }
     } finally {
       pending.current = false;
@@ -475,7 +476,7 @@ export function NewBotSheet({
                 testID="new-bot-picture"
                 accessibilityRole="button"
                 accessibilityLabel="Change picture"
-                accessibilityState={{ expanded: looking }}
+                {...foldState(looking)}
                 onPress={() => setLooking(!looking)}
                 style={{ alignItems: "center" }}
               >

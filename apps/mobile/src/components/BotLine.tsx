@@ -64,7 +64,10 @@ import type { BotOwnLine } from "../presentation/engine-lines.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
 import { S, stacked, TOUCH } from "../theme/index.ts";
-import { Button, Txt } from "./ui.tsx";
+import { Button, say, Txt, useSpoken } from "./ui.tsx";
+
+// Its Undo goes as the line changes, so VoiceOver has nothing left there to read.
+const UNDONE = "Undone";
 
 /** This view's Undo of one line: which line, and what it came to. */
 type Pressed = LineUndo & { id: string };
@@ -95,6 +98,7 @@ export function BotLine({
           ? line.messageId
           : line.changeId;
   const mine = pressed?.id === id ? pressed : null;
+  useSpoken(mine && mine.refused !== null && redact(undoRefusedWords(mine.refused, mine.whole)));
   // The phone has no read-only host of its own: the connection says it all.
   const canChange = canChangeBots(state.connection);
   const yesTo = useYesToChange();
@@ -126,7 +130,10 @@ export function BotLine({
                     : { type: "undoRoutineChange", messageId: line.messageId, stamp },
     ).then(
       // A routine's Undo stays under way until its line says it is undone, as the desktop's does.
-      () => !routine && setPressed(null),
+      () => {
+        say(UNDONE);
+        if (!routine) setPressed(null);
+      },
       (error: unknown) =>
         setPressed({
           id,
@@ -375,6 +382,7 @@ export function SettingChangeLine({
   else here.set(changeId, press);
   const pressed = useSyncExternalStore(press.subscribe, press.get);
   const shows = settingChangeShows(change, change.replaced ? null : pressed, connection);
+  useSpoken(shows.refused !== null && redact(undoRefusedWords(shows.refused, pressed?.whole)));
   const undo = () => {
     const changeIn = (state: ClawtrateState) =>
       state.transcripts[taskKey]?.items.find((item) => item.settingChange?.changeId === changeId)
@@ -396,7 +404,10 @@ export function SettingChangeLine({
       if (sameStamp(opened, state.connection) && changeIn(state)?.replaced) finish(null);
     });
     void send({ type: "undoSetting", changeId, stamp: opened }).then(
-      () => finish(null),
+      () => {
+        say(UNDONE);
+        finish(null);
+      },
       (error: unknown) => finish(settingUndoRefusal(error)),
     );
     function finish(result: LineUndo | null) {

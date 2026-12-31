@@ -697,6 +697,8 @@ describe("when answering fails, on the engine (F-113)", () => {
     expect(textOf(error)).toContain("Couldn't send.");
     expect(textOf(error)).toContain(`Refused for ${REDACTED}`);
     expect(textOf(drawn.renderer.root)).not.toContain(SECRET);
+    // #8954: VoiceOver hears it too.
+    expect(native.announced).toEqual([`Couldn't send. Refused for ${REDACTED}`]);
     // The choice stays.
     expect(option(drawn, "B").props.accessibilityState).toMatchObject({ selected: true });
     // Try again: the same answer goes once more. While it goes, Try again is gone, and a tap on

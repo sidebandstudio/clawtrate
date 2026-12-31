@@ -23,7 +23,6 @@ import {
 import { MACHINE_WORDS as M, overTailscale } from "../presentation/gateway-state.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-  AccessibilityInfo,
   AppState,
   Image,
   Linking,
@@ -39,7 +38,14 @@ import { BackIcon } from "../components/icons.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { SwipeBack } from "../components/SwipeBack.tsx";
 import { HEADER_FONT_SCALE_LIMIT } from "../components/Top.tsx";
-import { Button, PageTitle, PhoneSettings, RoundButton, Txt } from "../components/ui.tsx";
+import {
+  Button,
+  PageTitle,
+  PhoneSettings,
+  RoundButton,
+  Txt,
+  useSpoken,
+} from "../components/ui.tsx";
 import { APP_VERSION, SetupCodeScanner } from "../host/index.ts";
 import {
   inspectSetupCode,
@@ -368,6 +374,7 @@ export function EngineConnection({
   const { send } = useRuntime();
   const { c } = useTheme();
   const card = { backgroundColor: c["bg-bubble"], borderRadius: 16, padding: S["space-4"] };
+  useSpoken(cantReach && `${EC.cantReach(name)} ${EC.cantReachLine}`);
   return (
     <Column testID={cantReach ? "engine-cant-reach" : "engine-connecting"}>
       <Brand />
@@ -567,6 +574,8 @@ async function copyCommand(command: string): Promise<void> {
   await copyAndSay(command, J.copied);
 }
 
+const NOT_ENDED = "Could not end setup. Try again.";
+
 function EndCodeAttempt({
   label,
   testID,
@@ -579,6 +588,7 @@ function EndCodeAttempt({
   const { setupCodes } = useRuntime();
   const ending = useRef(false);
   const [status, setStatus] = useState<"idle" | "ending" | "failed">("idle");
+  useSpoken(status === "failed" && NOT_ENDED);
   const end = async () => {
     if (!setupCodes || ending.current) return;
     ending.current = true;
@@ -602,7 +612,7 @@ function EndCodeAttempt({
         onPress={() => void end()}
         testID={testID}
       />
-      {status === "failed" && <Txt accessibilityRole="alert">Could not end setup. Try again.</Txt>}
+      {status === "failed" && <Txt accessibilityRole="alert">{NOT_ENDED}</Txt>}
     </>
   );
 }
@@ -698,10 +708,12 @@ export function SetupCodeEntry({
   );
   const [value, setValue] = useState("");
   const [scanNotice, setScanNotice] = useState<string | null>(null);
-  useEffect(() => {
-    if (page.name === "scan" && scanNotice)
-      AccessibilityInfo.announceForAccessibilityWithOptions(scanNotice, { queue: true });
-  }, [page.name, scanNotice]);
+  useSpoken(
+    page.name === "scan" && scanNotice,
+    page.name === "paste" && page.note,
+    page.name === "paste" && page.problem && codeProblemWords(page.problem, page.engineHost),
+    page.name === "connecting" && (page.join ? J.waiting : W.connecting),
+  );
   const scanning = useRef(source === "scan");
   const [selection] = useState(setupCodeSelection);
   const mounted = useRef(false);
