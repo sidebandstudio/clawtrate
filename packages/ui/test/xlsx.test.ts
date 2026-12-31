@@ -243,6 +243,37 @@ describe("a spreadsheet read into tables", () => {
     expect(rows.map((row) => row[0])).toEqual(cases.map(([, , shown]) => shown));
   });
 
+  it("#8917: ZIP codes and other numbers written with leading zeros keep them", async () => {
+    const cases = [
+      ["00000", "2134", "02134", "-02134", "00000"],
+      ["0000", "12345", "12345", "-12345", "0000"],
+      ["00000\\-0000", "21341234", "02134-1234", "-02134-1234", "00000-0000"],
+      ["000\\-00\\-0000", "12345678", "012-34-5678", "-012-34-5678", "000-00-0000"],
+      ["00000", "2134.5", "2134.5", "-2134.5", "00000"],
+    ] as const;
+    const rows = await formattedRows(cases);
+    cases.forEach(([code, , positive, negative, zero], i) => {
+      expect(rows[i], code).toEqual([positive, negative, zero, "Text"]);
+    });
+  });
+
+  it("#8917: a number saved with 17 digits shows and rounds as the 15 a spreadsheet keeps", async () => {
+    const cases = [
+      ["0.00", "2.6749999999999998", "2.68"],
+      ["0%", "0.28499999999999998", "29%"],
+      ["$#,##0.00", "1.0049999999999999", "$1.01"],
+      ["General", "1234.5600000000001", "1234.56"],
+      ["General", "2.9000000000000001E-2", "0.029"],
+      ["General", "9.9999999999999995E-8", "1E-7"],
+      // Nothing past what it holds is lost: a long whole number stays as written.
+      ["General", "12345678901234567890", "12345678901234567890"],
+      ["General", "1.2345678901234568E+17", "1.2345678901234568E+17"],
+      ["General", "1.50", "1.50"],
+    ] as const;
+    const rows = await formattedRows(cases);
+    expect(rows.map((row) => row[0])).toEqual(cases.map(([, , shown]) => shown));
+  });
+
   it("#6464: a formula with no saved result is marked in its cell and stays an empty string; a blank, zeros and saved empty text aren't marked", async () => {
     const formula = (type: string, saved: string) => `<c${type}><f>A1*2</f>${saved}</c>`;
     const cells: Array<[string, string, boolean]> = [

@@ -342,6 +342,54 @@ describe("a Word document read into plain kinds", () => {
     expect(inlinesOf(doc.blocks).find((each) => each.kind === "link")?.href).toBeNull();
   });
 
+  it("#8916: symbols, emoji, form ticks and choices and words with a reading guide stay in the text", async () => {
+    const symbol = (font: string, char: string) =>
+      `<w:r><w:sym w:font="${font}" w:char="${char}"/></w:r>`;
+    const form = (data: string) =>
+      `<w:r><w:fldChar w:fldCharType="begin"><w:ffData>${data}</w:ffData></w:fldChar></w:r>` +
+      '<w:r><w:instrText> FORM </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>';
+    const box = (state: string) => form(`<w:checkBox><w:sizeAuto/>${state}</w:checkBox>`);
+    const list = (picked: string) =>
+      form(
+        `<w:ddList>${picked}<w:listEntry w:val="North"/><w:listEntry w:val="South"/></w:ddList>`,
+      );
+    const emoji =
+      '<w:r xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex"><mc:AlternateContent>' +
+      '<mc:Choice Requires="w16se"><w16se:symEx w16se:font="Segoe UI Emoji" w16se:char="1F600"/></mc:Choice>' +
+      "<mc:Fallback><w:t>\u{1F600}</w:t></mc:Fallback></mc:AlternateContent></w:r>";
+    const reading =
+      "<w:r><w:ruby><w:rubyPr/><w:rt><w:r><w:t>とうきょう</w:t></w:r></w:rt>" +
+      "<w:rubyBase><w:r><w:t>東京</w:t></w:r></w:rubyBase></w:ruby></w:r>";
+    const read = (body: string) => readDocx(zip(docxFiles({ body })));
+    const doc = await read(
+      [
+        run("10 ") + symbol("Symbol", "F06D") + run("g, ") + symbol("Symbol", "B3") + run(" 18"),
+        run("Q1 ") + symbol("Wingdings", "F0E0") + run(" Q2") + symbol("Calibri", "00BD"),
+        box('<w:default w:val="0"/><w:checked/>') + run(" Yes ") + box("") + run(" No"),
+        box('<w:default w:val="1"/>') + run(" Later"),
+        list('<w:result w:val="1"/>') + run(", ") + list(""),
+        run("Done ") + emoji + reading,
+      ]
+        .map((runs) => para(runs))
+        .join(""),
+    );
+    expect(doc.blocks.map((block) => textOf([block]))).toEqual([
+      "10 μg, ≥ 18",
+      "Q1 → Q2½",
+      "☒ Yes ☐ No",
+      "☒ Later",
+      "South, North",
+      "Done \u{1F600}東京",
+    ]);
+    expect(doc.left).toEqual([]);
+
+    const unknown = await read(para(run("Use ") + symbol("Webdings", "F021")));
+    expect(textOf(unknown.blocks)).toBe("Use \uFFFD");
+    expect(DOCX_WORDS.left(unknown.left)).toBe(
+      "This preview leaves out its symbols it can't draw.",
+    );
+  });
+
   it("#1517: Word omits email links with only hidden, deleted or field code runs", async () => {
     const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
     const mail = (label: string) => `<w:hyperlink r:id="mail">${label}</w:hyperlink>`;

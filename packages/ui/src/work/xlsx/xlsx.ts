@@ -1,10 +1,10 @@
 // A spreadsheet a bot handed over, read into plain tables of text (F-651), one per visible sheet,
 // for the reader's own table view. It goes through the Word document's zip and XML readers and
-// their bounds (docx/zip.ts, docx/xml.ts). Each cell shows what the file stored: text, a number
-// as written, a date or time as one when its number format says so, a percentage, TRUE or FALSE,
-// an error as its text. A formula shows its last saved result and is never worked out. A merged
-// range shows its value in its first cell. Nothing is fetched, followed or run: not an outside
-// link, a data connection, a macro or a picture.
+// their bounds (docx/zip.ts, docx/xml.ts). Each cell shows what the file stored: text, a number as
+// its format draws it or as written, a date or time as one when its number format says so, a
+// percentage, TRUE or FALSE, an error as its text. A formula shows its last saved result and is
+// never worked out. A merged range shows its value in its first cell. Nothing is fetched, followed
+// or run: not an outside link, a data connection, a macro or a picture.
 //
 // Every number the file gives (rows, columns, string indexes, styles, formats, dates) is a whole
 // number within its range before it is used (`intIn`). A sheet's XML is cut after the rows the
@@ -121,6 +121,8 @@ export type Shape =
       zero?: string;
       format?: Intl.NumberFormat;
     }
+  /** A whole number written over zeros, as a ZIP code (`00000`) or an ID (`000-00-0000`) is. */
+  | { kind: "digits"; mask: string }
   | {
       kind: "date";
       date: boolean;
@@ -170,6 +172,8 @@ export function shapeOf(id: number, code: string | undefined): Shape {
     .replace(/;@$/, "")
     .split(";");
   const [positive = "", negative, zero] = sections;
+  if (sections.length === 1 && code.length <= 200 && /^0[0-]*0$/.test(positive))
+    return { kind: "digits", mask: positive };
   const number = /^(?:\p{Sc}|"\p{Sc}")?((#,##)?0(?:\.(0*#*))?)(?: ?[%\p{Sc}]| ?"[^"]*")?$/u.exec(
     positive,
   );
@@ -288,6 +292,21 @@ export function dateText(
 }
 
 const NUMBER = /^-?\d{1,20}(\.\d{1,20})?([Ee][+-]?\d{1,3})?$/;
+
+/** A saved number past the 15 digits a spreadsheet keeps, as those: 2.6749999999999998 is 2.675. */
+function keptDigits(text: string): string {
+  if (!text.includes(".") || !/(?:\d\D?){16}/.test(text)) return text;
+  const number = Number(text);
+  return Math.abs(number) < 1e15 ? String(Number(number.toPrecision(15))).toUpperCase() : text;
+}
+
+/** `digits` over the zeros of `mask`, the last on the last; more digits than zeros go first. */
+function masked(digits: string, mask: string): string {
+  const zeros = mask.replaceAll("-", "").length;
+  const padded = digits.padStart(zeros, "0");
+  let at = padded.length - zeros;
+  return padded.slice(0, at) + mask.replace(/0/g, () => padded[at++]!);
+}
 
 // The workbook ---------------------------------------------------------------------------------
 
@@ -719,11 +738,16 @@ function cellValue(
     case "d":
       return cap(raw);
   }
-  const text = raw.trim();
-  if (!NUMBER.test(text)) return cap(raw);
+  const saved = raw.trim();
+  if (!NUMBER.test(saved)) return cap(raw);
+  const text = keptDigits(saved);
   const shape = style?.shape;
   if (!shape || shape.kind === "plain" || !Number.isFinite(Number(text))) return text;
-  if (shape.kind === "date") return dateText(Number(text), shape, from1904) ?? text;
+  if (shape.kind === "date") return dateText(Number(saved), shape, from1904) ?? text;
+  if (shape.kind === "digits") {
+    const whole = /^(-?)(\d+)$/.exec(text);
+    return whole ? whole[1]! + masked(whole[2]!, shape.mask) : text;
+  }
   if (shape.zero && Number(text) === 0) return shape.zero;
   // Give Intl the decimal string so rounding a percentage doesn't first round a binary product.
   shape.format ??= new Intl.NumberFormat("en-US", {
