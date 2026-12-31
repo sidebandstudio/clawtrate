@@ -560,10 +560,19 @@ export const ROUTINE_REPLY_NOTE = [
  * hold the run, and the routine's next ones, until someone answers. Its own marked note. The
  * conversation keeps it, so it says that it holds for this run alone. The words are the product's.
  */
-export const routineRunNote = (what: "routine" | "check-in" | "brief"): string =>
+export const routineRunNote = (
+  what: "routine" | "check-in" | "brief",
+  /** For a run that starts long after it was due. */
+  late?: { readonly due: number; readonly now: number; readonly timeZone: string },
+): string =>
   [
     NOTE_OPEN,
     `This is only about the message below, a ${what}'s run.`,
+    ...(late === undefined
+      ? []
+      : [
+          `This run was due ${dayAndTime(late.due, late.now, late.timeZone)} and starts only now. If its words count on that time, as a reminder's do, go by the time it is now and say in your reply when it was due.`,
+        ]),
     "Nobody may be there to answer, so don't stop to ask a question. Finish what you can, then say what's missing and what you need to know. A step that needs approval still asks.",
     NOTE_CLOSE,
   ].join("\n");
@@ -627,6 +636,16 @@ export const botsToAsk = (bots: readonly BotRow[], botId: string, machine: strin
       reachesComputer(machine, bot.worksOn),
   );
 
+/**
+ * The time zone the engine's computer is in now, or `set`, a clock's own. Node keeps the zone it
+ * read first until `TZ` is written: deleting it, even when it isn't there, has it read again.
+ */
+export function ownZone(set?: string): string {
+  if (set !== undefined) return usableTimeZone(set);
+  if (process.env.TZ === undefined) delete process.env.TZ;
+  return usableTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone);
+}
+
 /** What the runner asks of the situation: the start text of a task's session, and each turn's note. */
 export interface Situation {
   /**
@@ -669,8 +688,6 @@ export function createSituation(options: {
   notGiven?: (bot: BotSetup, machine: string | undefined) => readonly string[];
 }): Situation {
   const { record, botsRoot, clock, computer, notGiven } = options;
-  // Checked once, so no turn can fail on it.
-  const zone = usableTimeZone(clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
   const jobOf = (botId: string): string => {
     try {
       return readBotFile(botsRoot, botId, "SOUL.md").text;
@@ -765,7 +782,7 @@ export function createSituation(options: {
         resumed,
         ...(!elsewhere && { folder: bot.folder }),
         ...(computer === undefined || elsewhere || work ? {} : { computer }),
-        timeZone: zone,
+        timeZone: ownZone(clock.timeZone),
         startedBy: startedBy(task),
         ...sayingFor(task),
         // What it may do from there is told in full by its own rules, how it asks included.
@@ -807,7 +824,7 @@ export function createSituation(options: {
       const bot = record.view((state) => state.bot(task.botId));
       const context = buildTurnNote({
         now: clock.now(),
-        timeZone: zone,
+        timeZone: ownZone(clock.timeZone),
         current,
         told: last,
         unlinked: unlinked.map(({ name, taskId }) => ({ name, unread: unreadBy(task, taskId) })),

@@ -62,10 +62,10 @@ import {
   guardMark,
   broughtLaterNote,
   lateAnswerNote,
+  ownZone,
   ROUTINE_REPLY_NOTE,
   routineRunNote,
   SPOKEN_NOTE,
-  usableTimeZone,
   type Situation,
   type Told,
 } from "../situation.ts";
@@ -95,15 +95,17 @@ import {
   engineGave,
   givenAfter,
   givenSaved,
+  memoryFull,
+  untoldAfter,
   givenText,
   madeOn,
-  memoryPart,
   type GivenText,
 } from "./made-on.ts";
 import { refusedAccess } from "../tools/google.ts";
 import { hidesPaths } from "../tools/key-review.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
+import { MISSED_GRACE_MS } from "../checkins/schedule.ts";
 import { scheduledTeamOf, teamRunRefusal } from "../checkins/team-target.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
@@ -134,7 +136,6 @@ import {
   type ChatService,
   type ContextPart,
   type FilesRefused,
-  type MemoryScope,
 } from "../wire/frames.ts";
 import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
@@ -674,8 +675,8 @@ export interface GrantCalls {
   asksChanges?: boolean | "never";
   /** Real work from a person's private chat: its own few tools, for such turns alone. */
   work?: boolean;
-  /** Runs `save`, a call's write of the bot's memory `file` in `scope` (`MemoryPlace.saving`). */
-  saving?: (file: string, scope: MemoryScope, save: () => void) => void;
+  /** Runs `save`, a call's write of the notes `saved` to the bot's memory (`MemoryPlace.saving`). */
+  saving?: (saved: readonly string[], save: () => void) => void;
 }
 
 /** What the runner asks of the engine's tool endpoint. */
@@ -1238,8 +1239,8 @@ interface Held {
   readonly ownFolder: string | undefined;
   /** For a named subscription, the folder it was confirmed on when this session was opened. */
   readonly home: string | null;
-  /** The bot's setup it was opened with; a change opens a new one. */
-  readonly key: string;
+  /** The bot's setup it was opened with, or has by its own save; a change opens a new one. */
+  key: string;
   /**
    * The bot's skills as they were just before it was opened; a change opens a new one. None on a
    * machine, which gets no skills from the engine, or when they could not be read.
@@ -1268,7 +1269,7 @@ interface Held {
    */
   readonly machine: string | undefined;
   /** The bot's own text as a conversation on Codex has it (`givenText`). */
-  readonly text: GivenText | undefined;
+  text: GivenText | undefined;
   /** The hashes of that its conversation has: older ones until a turn that told of new ones answers. */
   given?: string | undefined;
   /**
@@ -1584,10 +1585,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const elapsed = () => clock.elapsed?.() ?? clock.now();
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
-  /** The zone a handoff's times are told in, the situation's: checked once. */
-  const timeZone = usableTimeZone(
-    clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
-  );
+  /** The zone a handoff's times are told in, the situation's. */
+  const zone = () => ownZone(clock.timeZone);
   /**
    * Each session being opened, until it is open (or, after a close began or its task was deleted,
    * closed again).
@@ -2540,29 +2539,28 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   /**
-   * Runs `save`, a write of the bot's memory by a call of the task's session granted `calls`. A
-   * conversation on Codex that had the part as it was then has it as saved (`givenSaved`), so the
-   * bot isn't told its own save back (#4728).
+   * Runs `save`, a write of the notes `saved` to the bot's memory by a call of the task's session
+   * granted `calls`. A conversation on Codex that had its memory as it was then has it as saved
+   * (`givenSaved`), so the bot isn't told its own save back (#4728). When the memory is full, it goes
+   * on in its session too, on any program: each save there also moves an older note out.
    */
-  const ownSave = (
-    taskId: string,
-    calls: object,
-    file: string,
-    scope: MemoryScope,
-    save: () => void,
-  ) => {
+  const ownSave = (taskId: string, calls: object, saved: readonly string[], save: () => void) => {
     const held = sessions.get(taskId);
     const turn = active.get(taskId);
     const { preview } = resolveBot;
-    if (held?.calls !== calls || held.text === undefined || turn === undefined || !preview)
-      return save();
-    const textNow = () => {
-      const bot = preview(held.botId, taskId);
-      return bot && givenText(bot, held.machine);
-    };
-    const before = textNow();
+    if (held?.calls !== calls || turn === undefined || !preview) return save();
+    const before = preview(held.botId, taskId);
     save();
-    const given = givenSaved(held.given, memoryPart(file, scope), before, textNow());
+    const after = preview(held.botId, taskId);
+    if (before === undefined || after === undefined) return;
+    const untold = untoldAfter(before, after, saved);
+    const [was, now] = [before, after].map((bot) => givenText(bot, held.machine));
+    const same = held.key === keyOf(before, held.machine);
+    if (same && untold.size === 0 && memoryFull(before)) {
+      held.key = keyOf(after, held.machine);
+      held.text = now;
+    }
+    const given = givenSaved(held.given, untold, was, now);
     if (given !== held.given) keepGiven(turn, held, `saved:${++turn.count}`, given);
   };
 
@@ -3669,7 +3667,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const proves = (machine === undefined ? adapter : agents.get(bot.agent))?.capabilities();
     const granted = (onlyAnswers ? undefined : tools)?.grant(task.botId, task.id, {
       engineCall: (call) => engineCall(task.id, calls, call),
-      saving: (file, scope, save) => ownSave(task.id, calls, file, scope, save),
+      saving: (saved, save) => ownSave(task.id, calls, saved, save),
       // Whether its calls come with no ticket, or each with its own.
       ...(proves?.engineReceipts === true && { receipts: true }),
       ...(proves?.engineTickets === true && { tickets: true }),
@@ -3704,7 +3702,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       : taskHistory(record, {
           taskId: task.id,
           before: messageId,
-          timeZone,
+          timeZone: zone(),
           readTask: granted !== undefined,
           elsewhere,
           asks: opensAsking(bot) === true,
@@ -4200,7 +4198,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         id: turn.id,
         botId: task.botId,
         taskId: task.id,
-        timeZone,
+        timeZone: zone(),
         now: clock.now(),
       });
       const { instructions } = limited;
@@ -4549,7 +4547,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? taskHistory(record, {
               taskId: task.id,
               before: message.id,
-              timeZone,
+              timeZone: zone(),
               readTask: held.revoke !== undefined,
               elsewhere,
               asks,
@@ -4562,13 +4560,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const chatNote = late.find((each) => each.chatGiven !== undefined);
       const chatText =
         chatNote &&
-        record.view((state) => chatNoteText(state, chatNote.id, { timeZone, elsewhere, asks }));
+        record.view((state) =>
+          chatNoteText(state, chatNote.id, { timeZone: zone(), elsewhere, asks }),
+        );
       // Another bot's brief, or its reply that came back, goes in a handoff of its own, ahead of
       // the note: never that bot's conversation.
       const brief = briefHandoff(record, {
         taskId: task.id,
         message,
-        timeZone,
+        timeZone: zone(),
         readTask: held.revoke !== undefined,
         machine: held.machine,
         withChat: chatText !== undefined,
@@ -4582,7 +4582,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? undefined
           : lateRepliesHandoff(record, {
               replies: cameBack,
-              timeZone,
+              timeZone: zone(),
               readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
             });
       // And told, as its input goes, what the record holds now of what was frozen: never more.
@@ -4612,6 +4612,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         checkInId === null
           ? undefined
           : record.view((state) => accountsLeftOut(state, checkInId, task.id));
+      const sent =
+        checkInId === null ? undefined : record.view((state) => state.lastSentRun(checkInId));
+      const due = sent?.firedAt === message.createdAt ? sent.slot : undefined;
+      const now = clock.now();
       const context = [
         owing ? history : undefined,
         assignment,
@@ -4624,7 +4628,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         later && !isNew ? broughtLaterNote(task.id) : undefined,
         checkInId === null
           ? undefined
-          : routineRunNote(briefRoutine ? "brief" : ownCheckIn ? "check-in" : "routine"),
+          : routineRunNote(
+              briefRoutine ? "brief" : ownCheckIn ? "check-in" : "routine",
+              due !== undefined && now - due > MISSED_GRACE_MS
+                ? { due, now, timeZone: zone() }
+                : undefined,
+            ),
         personRoutine ? ROUTINE_REPLY_NOTE : undefined,
         accountsNote,
         lateNote(message, turn.id),
@@ -4765,7 +4774,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const lateNote = ({ answers }: Message, turnId: string): string | undefined => {
     if (!answers || answers.turnId === turnId) return undefined;
     const question = record.view((state) => state.request(answers.turnId, answers.requestId));
-    return question && lateAnswerNote(question.createdAt, clock.now(), timeZone);
+    return question && lateAnswerNote(question.createdAt, clock.now(), zone());
   };
 
   /** The running turn the effect names, if this process is running it. */
@@ -4821,16 +4830,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const reached = record.view((state) => {
       if (turn.stopRequested) return [];
       if (command.kind === "turn.limit")
-        return limitReaches(state, turn, command).map(({ handoff }) => handoff);
-      return stopReaches(state, turnId).filter((asked) => {
-        const status = asked.turnId === null ? undefined : state.turn(asked.turnId)?.status;
-        return status === "queued" || status === "running";
-      });
+        return limitReaches(state, turn, command).map((each) => each.turn);
+      return stopReaches(state, turnId)
+        .flatMap(({ turn: each }) =>
+          each?.status === "queued" || each?.status === "running" ? [each] : [],
+        )
+        .filter((each) => each.taskId !== taskId);
     });
     for (const asked of reached) keepUnsaved(asked.taskId, command, key, taskId);
     stopNow(running);
     for (const asked of reached) {
-      const other = runningFor({ taskId: asked.taskId, turnId: asked.turnId });
+      const other = runningFor({ taskId: asked.taskId, turnId: asked.id });
       if (other !== undefined && !other.stopRequested) stopNow(other);
     }
     return true;

@@ -15,6 +15,7 @@ import {
   editMemoryItem,
   insertMemoryItem,
   memoryItems,
+  memorySources,
   memoryItemSource,
   type MemoryItem,
   notOneItem,
@@ -86,8 +87,8 @@ export interface MemoryPlace {
   readonly shutProfile?: string;
   /** Why a chat's notes aren't changed for whoever asks, by its task; undefined where they are. */
   readonly cantNote?: (taskId: string) => string | undefined;
-  /** Runs each write of a memory file, `file` in `scope`: the bot's own, from its session's call. */
-  saving?(file: string, scope: MemoryScope, save: () => void): void;
+  /** Runs each write of a memory file by the bot's own call, told the notes it adds or changes. */
+  saving?(saved: readonly string[], save: () => void): void;
 }
 
 /** An app save can wait for a file. Only its synchronous call sees this check. */
@@ -451,7 +452,11 @@ function change(
   };
   const save = () => write(place, botId, file, mark + next, before, exact ? same : undefined);
   if (place.saving === undefined) save();
-  else place.saving(file.path, file.scope, save);
+  else {
+    const were = new Set(memorySources(before.text));
+    const saved = memorySources(next).filter((note) => !were.has(note));
+    place.saving(saved, save);
+  }
   endUndos(place, botId, file, next);
   const identity = savedNotes(place, botId, file);
   const by = { source, at, entryId: entryId?.() };
@@ -1791,6 +1796,8 @@ function differsOf(entry: Replaced): MemoryChange["differs"] {
   return link && was.marks !== now.marks ? "both" : link ? "link" : "formatting";
 }
 
+type Given = Map<string, { items: string[]; cut: boolean }>;
+
 /**
  * What the bot's next turn is given of each of its memory files, as items, by scope and file. In the
  * task `taskId` that is what the resolver gives a turn there; without one, a turn in a chat of who
@@ -1802,24 +1809,29 @@ function givenNext(
   place: MemoryPlace,
   botId: string,
   taskId: string | undefined,
-): Map<string, string[]> | undefined {
+): Given | undefined {
   const { botsRoot, profile, record } = place;
   const gets = record.view((state) =>
     taskId === undefined ? botGetsProfile(state, botId) : turnGetsProfile(state, botId, taskId),
   );
+  // Its main conversation's own notes take room too, as Preview context shows it.
+  taskId ??= record.view((state) => state.mainTask(botId)?.id);
   try {
     const parts = turnParts(botsRoot, botId, {
       ...(taskId === undefined ? {} : { taskId }),
       ...(gets && profile !== undefined ? { profile } : {}),
     });
     return new Map(
-      parts.flatMap(({ kind, scope, file, text }) =>
+      parts.flatMap(({ kind, scope, file, text, cut }) =>
         kind === "memory"
           ? // Its first line is the engine's own, over the file's text.
             [
               [
                 `${scope} ${file}`,
-                memoryItems(text.slice(text.indexOf("\n\n") + 2)).map((item) => item.text),
+                {
+                  items: memoryItems(text.slice(text.indexOf("\n\n") + 2)).map((item) => item.text),
+                  cut: cut === true,
+                },
               ] as const,
             ]
           : [],
@@ -1830,23 +1842,30 @@ function givenNext(
   }
 }
 
-const isGiven = (given: Map<string, string[]>, file: MemoryFile, text: string): boolean =>
-  given.get(`${file.scope} ${file.path}`)?.some((each) => oneLine(each) === oneLine(text)) === true;
+const isGiven = (given: Given, file: MemoryFile, text: string): boolean =>
+  given.get(`${file.scope} ${file.path}`)?.items.some((each) => oneLine(each) === oneLine(text)) ===
+  true;
 
-/** Whether the size limit leaves the item `text`, kept in `scope`, out of the task's next turn. */
-export function isLeftOut(
+/**
+ * What the size limit leaves out of the task's next turn: the item `text` itself, kept in `scope`,
+ * or others of its file.
+ */
+export function leftOutWith(
   place: MemoryPlace,
   botId: string,
   taskId: string,
   scope: MemoryScope,
   text: string,
-): boolean {
+): "it" | "others" | undefined {
   const gets = place.record.view((state) => turnGetsProfile(state, botId, taskId));
   // A turn that isn't given the profile at all has nothing of it cut.
-  if (scope === "personal" && !gets) return false;
+  if (scope === "personal" && !gets) return undefined;
   const given = givenNext(place, botId, taskId);
   const files = scope === "bot" ? BOT_FILES : [fileFor(scope, taskId)];
-  return given !== undefined && !files.some((file) => isGiven(given, file, text));
+  if (given === undefined) return undefined;
+  const file = files.find((each) => isGiven(given, each, text));
+  if (file === undefined) return "it";
+  return given.get(`${file.scope} ${file.path}`)?.cut ? "others" : undefined;
 }
 
 /**
@@ -2047,20 +2066,17 @@ export function listGiven(place: MemoryPlace, botId: string): ReturnType<typeof 
     if (!turns.has(taskId)) turns.set(taskId, givenNext(place, botId, taskId));
     return turns.get(taskId);
   };
-  const places = new Map<string, number>();
-  return {
-    items: items.map((item) => {
-      const file = `${item.scope} ${item.file}`;
-      const at = places.get(file) ?? 0;
-      places.set(file, at + 1);
-      if (item.scope === "personal" && !getsProfile) return item;
-      const given = givenIn(item.taskId);
-      return given === undefined || given.get(file)?.[at] === item.text
-        ? item
-        : { ...item, leftOut: true as const };
-    }),
-    unread,
-  };
+  // The turn has a file's items in its order, some left out, most often the oldest.
+  const marked = items.toReversed().map((item) => {
+    if (item.scope === "personal" && !getsProfile) return item;
+    const given = givenIn(item.taskId);
+    if (given === undefined) return item;
+    const rest = given.get(`${item.scope} ${item.file}`)?.items;
+    if (rest?.at(-1) !== item.text) return { ...item, leftOut: true as const };
+    rest.pop();
+    return item;
+  });
+  return { items: marked.reverse(), unread };
 }
 
 /** The file a new item of the person's goes to: a task's notes only for one of the bot's tasks. */

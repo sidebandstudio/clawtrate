@@ -26,7 +26,7 @@ import { ACCOUNT_TOOLS } from "../devices/accounts.ts";
 import type { EngineRecord } from "../record.ts";
 import type { StateView } from "../types.ts";
 import type { ConnectionCapability, DraftSave } from "../wire/frames.ts";
-import { ownZone } from "../turns/run-limit.ts";
+import { ownZone } from "../situation.ts";
 import { allFromConnector } from "../turns/speaker.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { zonedTime } from "./schedule-check-in.ts";
