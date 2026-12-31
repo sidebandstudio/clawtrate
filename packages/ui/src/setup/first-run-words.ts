@@ -77,10 +77,7 @@ export const AGENT_FACTS: Readonly<
   },
 };
 
-/**
- * The agents a person installs and signs in to in a terminal of their own where the engine can't:
- * their row shows the command to run and Check again.
- */
+/** Agents with a separate setup row when the engine cannot start the next step. */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
 /** Why there is no install yet, under its title. `during`: the last step its installer named. */
@@ -132,16 +129,15 @@ export const FIRST_RUN_WORDS = {
   setUpPair: "Set up Claude Code and Codex",
   looking: (where: string) => `Looking on ${where}…`,
   notHere: (where: string) => `Not on ${where}.`,
-  notYet: (where: string) =>
-    `Not on ${where} yet. Install it with this command, then press Check again.`,
-  signInByHand: "Not signed in yet. Sign in with this command, then press Check again.",
+  notYet: (where: string) => `Not on ${where} yet.`,
+  signInByHand: "Not signed in yet.",
   notSignedIn: "Not signed in",
   /** `where`: the machine the agent runs on, as `notHere` names it. */
   unreachable: (name: string, where: string) =>
     `${atStart(where)} won't let Clawtrate reach ${name}'s sign-in.`,
   unchecked: (name: string) => `Couldn't check ${name}.`,
   untried: (name: string, version: number) => `${name} ${version} doesn't work with Clawtrate yet.`,
-  updateFirst: (name: string, computer: string) => `Update ${name} on ${computer} to use it.`,
+  updateFirst: (name: string, computer: string) => `${name} on ${computer} needs an update.`,
   update: "Update",
   /** Above Update, for a version whose chats the new one doesn't take over. */
   losesChats: (name: string, computer: string) =>
@@ -157,15 +153,10 @@ export const FIRST_RUN_WORDS = {
     `${who} ${one ? "is" : "are"} waiting for an answer.`,
   didntUpdate: (name: string) => `${name} didn't update.`,
   brokeUpdating: (name: string) => `${name} didn't update, and now it doesn't start.`,
-  updateByHand: "Run this command in Terminal, then press Check again.",
-  /**
-   * Once bots run on OpenCode 2, this becomes "Homebrew installed this copy, so it updates there."
-   * with `brew upgrade opencode` under Other ways.
-   */
-  homebrewAhead:
-    "Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.",
+  updateByHand: "After the update, press Check again.",
+  homebrewAhead: "Homebrew offers OpenCode 2, but bots need OpenCode 1.",
   updateYourself: (name: string, version: string) =>
-    `Clawtrate can't update this copy of ${name}. Update it to version ${version} the way you installed it, then press Check again.`,
+    `Clawtrate can't update this copy of ${name} to version ${version}.`,
   ready: "Ready",
   needsPlan: "Needs a paid plan",
   setUp: "Set up",
@@ -193,8 +184,8 @@ export const FIRST_RUN_WORDS = {
   installingLong: "This can take a few minutes. It keeps going if you leave this page.",
   installed: "Installed",
   install: (name: string) => `Install ${name}`,
-  cantInstall: (where: string, maker: string) =>
-    `Clawtrate can't install it on ${where} yet. Other ways has ${maker}'s command.`,
+  get: (name: string) => `Get ${name}`,
+  cantInstall: (where: string, _maker: string) => `Clawtrate can't install it on ${where}.`,
   didntInstall: (name: string) => `${name} didn't finish installing.`,
   /** Another copy of the app or another engine started it. */
   beingInstalled: (name: string) => `${name} is being installed already.`,
@@ -202,8 +193,7 @@ export const FIRST_RUN_WORDS = {
   runCommand: (maker: string, shell: string) =>
     `Run ${maker}'s command in ${shell}, then press Check again.`,
   /** OpenCode's own sign-in, which takes any provider. */
-  anotherProvider: (shell: string) =>
-    `To use another provider, run this command in ${shell}, then press Check again.`,
+  anotherProvider: (_shell: string) => "After signing in to another provider, press Check again.",
   slow: "Installing is taking longer than usual.",
   /** The engine stopped waiting. `during`: the last step its installer named. */
   slowLine: (during?: InstallStep) =>
@@ -244,11 +234,10 @@ export const FIRST_RUN_WORDS = {
   /** The same on the iPhone, where the page opens from the sign-in's `button`. */
   signInDidntPress: (button: string, account: string) =>
     `Try again, then press ${button} and sign in with your ${account}.`,
-  signInDidntLine: (name: string) =>
-    `Try again, or sign in inside ${name} itself, then press Check again.`,
+  signInDidntLine: (name: string) => `Try again to start a new sign-in with ${name}.`,
   /** A named subscription's: signing in inside the program itself signs in the agent's own. */
   signInDidntNamedLine: "Try again. If you did finish in the browser, press Check again.",
-  signInThere: (name: string) => `Sign in inside ${name} itself, then press Check again.`,
+  signInThere: (name: string) => `Clawtrate can't start ${name}'s sign-in here.`,
   // On another computer (a paired app): its name, and the sign-in by code.
   on: (where: string) => `On ${where}`,
   installedOn: (where: string) => `Installed on ${where}`,
@@ -265,7 +254,7 @@ export const FIRST_RUN_WORDS = {
   signInHow: (name: string) => `How do you sign in to ${name}?`,
   /** The program has no key store on the computer to keep a sign-in in. */
   noKeyStore: (name: string, where: string) =>
-    `${name} can't save its sign-in on ${where} by itself. Other ways has its command.`,
+    `Clawtrate couldn't find a key store for ${name} on ${where}.`,
   // OpenCode without an account: the same consent at any price.
   priceUnknown: "No account needed. OpenCode doesn't say what these models cost.",
   priced: "No account needed. Some models cost money.",
