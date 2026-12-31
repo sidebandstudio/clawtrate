@@ -1005,3 +1005,27 @@ it("#7988: Restart only asks again for work the window did not name", () => {
     "Quit and lose 1 unsent attachment and changes on 1 page?",
   ]);
 });
+
+it.each([
+  ["a quit", false],
+  ["Restart", true],
+])(
+  "#8609: when the question of %s fails it is Cancel, and the next one asks again",
+  async (_, update) => {
+    const show = vi.fn(() => Promise.reject(new Error("no dialog")));
+    const stayed = vi.fn();
+    const quit = vi.fn();
+    const own = engine({ Otto: ["running"] });
+    const ask = quitAsker({
+      now: () => ({ own, background: null }),
+      ...{ show, stayed, quit, caughtUp: async () => {} },
+    });
+    for (const times of [1, 2]) {
+      const answer = ask(update);
+      if (update) expect(await answer).toBe("cancel");
+      else await vi.waitFor(() => expect(stayed).toHaveBeenCalledTimes(times));
+      expect(show).toHaveBeenCalledTimes(times);
+    }
+    expect(quit).not.toHaveBeenCalled();
+  },
+);

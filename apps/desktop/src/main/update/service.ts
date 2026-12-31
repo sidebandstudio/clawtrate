@@ -1182,7 +1182,7 @@ export class DesktopUpdateService {
       // Everything here goes on behind this question, so nothing else may begin.
       this.pausing = true;
       try {
-        choice = await asked;
+        choice = await asked.catch(() => "cancel" as const);
       } finally {
         this.pausing = false;
       }
@@ -1215,24 +1215,11 @@ export class DesktopUpdateService {
     if (this.closed) return this.reply("superseded");
     if (refused) return fail(refused);
     if (!this.fileWatch?.current()) return fail("artifact-changed");
-    // The Windows installer waits for a quit that nothing can take back once it has started. What
-    // came since the answer is asked about before that, with no run starting meanwhile. Each yes
-    // can outlast the pause.
-    if (confirmQuit && !ready && this.options.quitAfterLaunch && !installer.completesOnQuit) {
-      let answer: RestartAnswer;
-      do {
-        await pause(true);
-        answer = this.closed ? undefined : await confirmQuit();
-      } while (answer === "again");
-      if (this.closed) return this.reply("superseded");
-      if (answer === "cancel") {
-        this.pendingInstall = install;
-        this.publish(state);
-        return this.reply("accepted");
-      }
-      if (!this.fileWatch?.current()) return fail("artifact-changed");
-    }
-    if (this.options.pauseRuns && choice !== "keep") {
+    // The Windows installer waits for a quit that nothing can take back once it has started, so
+    // that one looks again right before it (below).
+    const looksAgain =
+      confirmQuit && !ready && this.options.quitAfterLaunch && !installer.completesOnQuit;
+    if (this.options.pauseRuns && choice !== "keep" && !looksAgain) {
       if (!(await pause(!!installer.completesOnQuit)) && installer.completesOnQuit) {
         this.pendingInstall = install;
         this.publish(state);
@@ -1268,6 +1255,31 @@ export class DesktopUpdateService {
       await this.write("attempt", JSON.stringify({ ...attempt, phase: "handoff" })).catch(() => {});
       return fail(reason);
     };
+    if (looksAgain) {
+      // What came since the answer is asked about with no run starting meanwhile, and each yes can
+      // outlast the pause. Nothing is waited for between the last look and the installer.
+      const ask = async () => {
+        try {
+          return this.closed ? "cancel" : await confirmQuit();
+        } catch {
+          return "cancel";
+        }
+      };
+      let answer: RestartAnswer;
+      do {
+        answer = (await pause(true)) ? await ask() : "cancel";
+        if (answer === undefined) answer = (await pause(false)) ? await ask() : "cancel";
+      } while (answer === "again");
+      if (this.closed) return this.reply("superseded");
+      if (answer === "cancel") {
+        this.writes = this.writes.then(() => this.options.store.forgetAttempt?.()).catch(() => {});
+        await this.writes;
+        if (this.closed) return this.reply("superseded");
+        this.pendingInstall = install;
+        this.publish(state);
+        return this.reply("accepted");
+      }
+    }
     if (this.closed) return this.reply("superseded");
     this.publish({ kind: "handing-off", version, offerId: id });
     if (this.closed) return this.reply("superseded");

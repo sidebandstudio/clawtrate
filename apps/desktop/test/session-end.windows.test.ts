@@ -1,7 +1,8 @@
 // The end of a Windows session, with a quit's question open, in real Electron: Windows asks the
 // window whether the session may end (WM_QUERYENDSESSION), Electron tells the app before it answers,
-// and the app's own dialog goes without a press. The message is sent to this file's own window
-// alone, so no session ends. The dialog is the one `showWindowsQuit` in src/main/index.ts shows.
+// and the app's own dialog goes without a press. Then Windows says that the person cancelled the end
+// (WM_ENDSESSION). Both are sent to this file's own window alone, so no session ends. The dialog has
+// the options that `showWindowsQuit` in src/main/index.ts gives it, which this doesn't run.
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
@@ -32,10 +33,18 @@ app.setPath("userData", join(dir, "profile"));
 app.disableHardwareAcceleration();
 const question = new AbortController();
 const heard = [];
-onSessionEnd(app, () => {
-  heard.push("ending");
-  question.abort();
+onSessionEnd(app, {
+  asked() {
+    heard.push("asked");
+    question.abort();
+  },
+  ends: () => heard.push("ends"),
+  kept: () => heard.push("kept"),
 });
+const until = async (what, met) => {
+  for (let i = 0; i < 600 && !met(); i++) await new Promise((done) => setTimeout(done, 50));
+  if (!met()) throw new Error("It never came: " + what);
+};
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ width: 500, height: 400 });
   await win.loadURL("data:text/html,<title>Session check</title>");
@@ -48,14 +57,19 @@ app.whenReady().then(async () => {
     signal: question.signal,
   });
   // The dialog is up: it keeps its window from being used.
-  for (let i = 0; i < 200 && win.isEnabled(); i++) await new Promise((done) => setTimeout(done, 50));
+  await until("the question on its window", () => !win.isEnabled());
   tell("window.json", String(win.getNativeWindowHandle().readBigUInt64LE()));
   const { response } = await answered;
+  await until("the window in use again", () => win.isEnabled());
+  await until("the cancelled end", () => heard.includes("kept"));
   tell("answer.json", { heard, response, open: !win.isDestroyed() });
 }).catch(failed);
 `;
 
-/** Sends one window Windows' own question before a sign-out, and prints its answer: 1 for yes. */
+/**
+ * Waits until a dialog of the window shows, sends the window Windows' own question before a sign-out
+ * and then that the person cancelled it. Prints the window's answer to the question: 1 for yes.
+ */
 const asks = (window: string) => `
 Add-Type -TypeDefinition @'
 using System;
@@ -64,12 +78,36 @@ public static class SessionCheck {
   [DllImport("user32.dll", SetLastError = true)]
   static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr first, IntPtr second,
     uint flags, uint ms, out IntPtr result);
-  public static string Ask(long window) {
+  delegate bool Each(IntPtr window, IntPtr value);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr value);
+  [DllImport("user32.dll")] static extern IntPtr GetWindow(IntPtr window, uint which);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  static bool Asks(IntPtr owner) {
+    bool found = false;
+    // 4 is GW_OWNER.
+    EnumWindows((window, value) => {
+      found = GetWindow(window, 4) == owner && IsWindowVisible(window);
+      return !found;
+    }, IntPtr.Zero);
+    return found;
+  }
+  static string Send(IntPtr window, uint message) {
     IntPtr result;
-    // WM_QUERYENDSESSION with ENDSESSION_LOGOFF; 2 gives up on a window that hangs.
-    if (SendMessageTimeout(new IntPtr(window), 0x0011, IntPtr.Zero, new IntPtr(0x80000000L), 2, 5000,
+    // ENDSESSION_LOGOFF; 2 gives up on a window that hangs.
+    if (SendMessageTimeout(window, message, IntPtr.Zero, new IntPtr(0x80000000L), 2, 5000,
         out result) == IntPtr.Zero) return "no answer, error " + Marshal.GetLastWin32Error();
     return result.ToString();
+  }
+  public static string Ask(long owner) {
+    var window = new IntPtr(owner);
+    for (int i = 0; !Asks(window); i++) {
+      if (i == 200) return "no question in sight";
+      System.Threading.Thread.Sleep(50);
+    }
+    // WM_QUERYENDSESSION, and WM_ENDSESSION with FALSE.
+    var answer = Send(window, 0x0011);
+    Send(window, 0x0016);
+    return answer;
   }
 }
 '@
@@ -77,7 +115,7 @@ public static class SessionCheck {
 
 describe.runIf(process.platform === "win32")("the end of a Windows session", () => {
   it(
-    "#8609: Windows asking a window whether the session may end reaches the app, takes its question away as Cancel and is answered yes",
+    "#8609: Windows asking a window whether the session may end reaches the app, takes its question away as Cancel and is answered yes, and a cancelled end reaches it too",
     { timeout: 300_000 },
     async () => {
       // Requiring the package fetches the program where it isn't there yet, and says so first.
@@ -110,7 +148,7 @@ describe.runIf(process.platform === "win32")("the end of a Windows session", () 
       };
       expect(await powershellAsync(asks(String(await read("window.json"))))).toBe("1");
       expect(await read("answer.json")).toEqual({
-        heard: ["ending"],
+        heard: ["asked", "kept"],
         response: 1,
         open: true,
       });

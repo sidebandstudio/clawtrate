@@ -2062,7 +2062,7 @@ it.skipIf(process.platform === "win32")(
 describe("a Windows restart whose question doesn't hold the app", () => {
   type Answer = "stop" | "cancel" | "again" | undefined;
   /** A verified update on Windows; the restart's questions are answered by the test, in turn. */
-  async function asked() {
+  async function asked(paused: (startsOnly: boolean) => Promise<boolean> = async () => true) {
     const installer = installStandIn();
     const quitAfterLaunch = vi.fn();
     const log: string[] = [];
@@ -2072,21 +2072,27 @@ describe("a Windows restart whose question doesn't hold the app", () => {
     });
     const pauseRuns = vi.fn(async (on: boolean, startsOnly?: boolean) => {
       log.push(`pause ${on}${startsOnly ? " starts" : ""}`);
+      if (on) return paused(startsOnly === true);
     });
     const service = await start({ installer, quitAfterLaunch, pauseRuns });
     onTestFinished(() => service.shutdown());
     const id = await offer(service);
     await service.download(id);
     const questions: ((answer: Answer) => void)[] = [];
+    let fails!: () => void;
     const restarted = service.askRestart(id, service.get().revision, () => {
       log.push("ask");
-      return new Promise<Answer>((resolve) => questions.push(resolve));
+      return new Promise<Answer>((resolve, reject) => {
+        questions.push(resolve);
+        fails = () => reject(new Error("no dialog"));
+      });
     });
     const question = (count: number) =>
       vi.waitFor(() => expect(questions).toHaveLength(count), { interval: 5 });
     await question(1);
     return {
       ...{ service, id, restarted, installer, quitAfterLaunch, log },
+      fails: () => fails(),
       async answer(answer: Answer) {
         const count = questions.length;
         questions.at(-1)!(answer);
@@ -2140,14 +2146,72 @@ describe("a Windows restart whose question doesn't hold the app", () => {
     await (
       await answer("again")
     )();
+    await (
+      await answer(undefined)
+    )();
     await answer(undefined);
     expect((await restarted).outcome).toBe("accepted");
     expect(log).toEqual([
       ...["ask", "pause true starts", "ask", "pause true starts", "ask"],
-      ...["pause true", "launch"],
+      ...["pause true", "ask", "launch"],
     ]);
     expect(quitAfterLaunch).toHaveBeenCalledOnce();
   });
+
+  it("#8609: what comes as the last runs are paused is asked about right before the installer, and Cancel leaves no attempt behind", async () => {
+    const { restarted, answer, installer, quitAfterLaunch, log, ready } = await asked();
+    await (
+      await answer("stop")
+    )();
+    await (
+      await answer(undefined)
+    )();
+    expect(log).toEqual(["ask", "pause true starts", "ask", "pause true", "ask"]);
+    expect(await store().get("attempt")).not.toBeNull();
+    await answer("cancel");
+    expect((await restarted).outcome).toBe("accepted");
+    ready();
+    expect(log.at(-1)).toBe("pause false");
+    expect(installer.launch).not.toHaveBeenCalled();
+    expect(quitAfterLaunch).not.toHaveBeenCalled();
+    expect((await start()).get().lastAttempt).toBeNull();
+  });
+
+  it.each([
+    ["the pause of new runs isn't confirmed", async (starts: boolean) => !starts, false],
+    ["the pause of all runs isn't confirmed", async (starts: boolean) => starts, true],
+    ["the pause fails", () => Promise.reject(new Error("no engine")), false],
+  ])(
+    "#8609: when %s nothing is installed, the update stays ready and runs go on",
+    async (_, paused, looks) => {
+      const { restarted, answer, installer, quitAfterLaunch, log, ready } = await asked(paused);
+      const next = await answer("stop");
+      // The look that a confirmed first pause leads to finds nothing new.
+      if (looks) {
+        await next();
+        await answer(undefined);
+      }
+      await vi.waitFor(() => expect(log.at(-1)).toBe("pause false"));
+      expect((await restarted).outcome).toBe("accepted");
+      ready();
+      expect(log.at(-1)).toBe("pause false");
+      expect(installer.launch).not.toHaveBeenCalled();
+      expect(quitAfterLaunch).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([1, 2])(
+    "#8609: when question %i fails the update stays ready and Restart can be pressed again",
+    async (at) => {
+      const { service, id, restarted, answer, fails, installer, ready } = await asked();
+      if (at === 2) await (await answer("stop"))();
+      fails();
+      expect((await restarted).outcome).toBe("accepted");
+      ready();
+      expect(installer.launch).not.toHaveBeenCalled();
+      expect((await service.restart(id, () => "cancel")).outcome).toBe("accepted");
+    },
+  );
 });
 
 it("a Restart whose inspection fails carries the installer's record of why", async () => {

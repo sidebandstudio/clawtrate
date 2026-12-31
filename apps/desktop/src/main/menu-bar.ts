@@ -67,6 +67,15 @@ export function quitQuestion(engine: NonNullable<Engine>): string | null {
 export const stoppedBotIds = ({ tasksByBot }: NonNullable<Engine>): string[] =>
   Object.keys(tasksByBot).filter((id) => tasksByBot[id]!.some(endsWithEngine));
 
+/** What a yes covers: on Windows each run that the engine's stop ends, elsewhere its bot. */
+const stoppedRuns = (engine: NonNullable<Engine>): string[] =>
+  process.platform === "win32"
+    ? Object.values(engine.tasksByBot)
+        .flat()
+        .filter(endsWithEngine)
+        .map((task) => `${task.botId} ${task.running?.turnId ?? task.key}`)
+    : stoppedBotIds(engine);
+
 /** `quitQuestion`, and its words where quitting also ends a request. */
 function stopQuestion(engine: NonNullable<Engine>, stops: string[]): string | null {
   const working = workingBotIds(engine).length;
@@ -111,8 +120,8 @@ const hasBots = (background: Background): boolean =>
 export type QuitDialog = { message: string; detail?: string; buttons: string[] };
 
 /**
- * `stops`: the own bots it says the quit stops. `keeps`: its sentence of who keeps working, or "".
- * `loses`: the words it says the quit loses, by their keys.
+ * `stops`: what it says the quit stops (`stoppedRuns`). `keeps`: its sentence of who keeps working,
+ * or "". `loses`: the words it says the quit loses, by their keys.
  */
 type QuitAsk = {
   dialog: QuitDialog;
@@ -179,14 +188,14 @@ function botsAndWords(
   update: boolean,
   lost: LostWords,
 ): QuitAsk | null {
-  const stops = own ? stoppedBotIds(own) : [];
+  const stops = own ? stoppedRuns(own) : [];
   // Restart has already asked about the recording in its own confirmation.
   const words = new Map(lost);
   const key = [...words.keys()].find((each) => each.startsWith(RECORDING_DRAFT));
   if (key) words.delete(key);
   const recording = !update && key ? lost.get(key) : undefined;
   const loses = [...(update ? words : lost).keys()];
-  const message = own && stopQuestion(own, stops);
+  const message = own && stopQuestion(own, stoppedBotIds(own));
   const alsoRecording = recording ? `${recording} Quitting discards it.` : "";
   if (!message) {
     if (loses.length === 0) return null;
@@ -316,16 +325,22 @@ export function quitAsker(app: {
     const shown = app.show(ask.dialog, update);
     // On Windows a restart's question doesn't hold this process either. The restart waits for it.
     if (update && typeof shown !== "number")
-      return shown.then((answer) => {
-        asking = false;
-        return named(ask, answer);
-      });
+      return shown
+        .then(
+          (answer) => named(ask, answer),
+          () => "cancel" as const,
+        )
+        .finally(() => (asking = false));
     if (
       typeof shown !== "number" ||
       // A restart for an update goes on by itself: held, it would be a plain quit.
       (!update && named(ask, shown) === "stop" && ask.dialog.detail !== undefined)
     ) {
-      void hold(ask, shown);
+      // A question that fails is Cancel, and the next quit asks again.
+      hold(ask, shown).catch(() => {
+        asking = false;
+        app.stayed("cancel");
+      });
       return "cancel";
     }
     asking = false;
@@ -355,7 +370,7 @@ export function restartQuestion(
   let covered: readonly string[] = [];
   return () => {
     const engine = own();
-    const stops = engine ? stoppedBotIds(engine) : [];
+    const stops = engine ? stoppedRuns(engine) : [];
     const loses = losses();
     const now = edits();
     const added = moreEdits(now, confirmed);

@@ -200,6 +200,13 @@ vi.mock("electron", () => {
         return listener(...args);
       });
     }
+    removeListener() {
+      return this;
+    }
+    // Windows' own messages, by their number.
+    hookWindowMessage(message: number, listener: Listener) {
+      this.on(`message ${message}`, listener);
+    }
     // As the person closes it: the app may keep it, put away.
     close() {
       let kept = false;
@@ -2848,7 +2855,7 @@ describe("quitting with bots on this Mac", () => {
       await startWith("win32", []);
       const heard = new Map<string, () => void>();
       const on = (event: string, listener: () => void) => heard.set(event, listener);
-      emit("browser-window-created", {}, { on });
+      emit("browser-window-created", {}, { on, hookWindowMessage() {} });
       const paused = () => recorded.runtimeUse.filter((use) => use.includes("pauseRuns"));
       expect(paused()).toEqual([]);
       heard.get(name)!();
@@ -3151,6 +3158,12 @@ describe("leaving Clawtrate on Windows", () => {
   const sessionEnds = (event = "query-session-end") => {
     for (const window of recorded.windows) window.listeners.get(event)!();
   };
+  /** Windows tells every window (WM_ENDSESSION) whether the session ends after all. */
+  const sessionSettled = (ends: boolean) => {
+    for (const window of recorded.windows)
+      window.listeners.get("message 22")!(Buffer.from([Number(ends), 0, 0, 0, 0, 0, 0, 0]));
+  };
+  const pauses = () => recorded.runtimeUse.filter((use) => use.includes("pauseRuns"));
 
   /** Clawtrate on Windows with its window in sight; `answer` presses a button of its question. */
   async function onWindows(tasks: Task[] = [done]) {
@@ -3188,6 +3201,16 @@ describe("leaving Clawtrate on Windows", () => {
         const ask = vi.spyOn(updates, "askRestart").mockResolvedValue({} as never);
         await recorded.handlers.get("clawtrate:update:restart")!({}, "offer", 1);
         return ask.mock.lastCall![2] as () => unknown;
+      },
+      /** Restart to Update under way, until the test calls what this answers with. */
+      restarting() {
+        const held = Promise.withResolvers<never>();
+        vi.spyOn(updates, "askRestart").mockReturnValue(held.promise);
+        const restart = recorded.handlers.get("clawtrate:update:restart")!({}, "offer", 1);
+        return async () => {
+          held.resolve({} as never);
+          await restart;
+        };
       },
     };
   }
@@ -3374,20 +3397,18 @@ describe("leaving Clawtrate on Windows", () => {
     expect(recorded.ask).not.toHaveBeenCalled();
   });
 
-  it.each(["query-session-end", "session-end"])(
-    "#8609: from %s on, leaving asks nothing",
-    async (event) => {
-      const { window, restart } = await onWindows([open]);
-      sessionEnds(event);
-      expect(await (await restart())()).toBeUndefined();
-      window.close();
-      expect(window.closed).toBe(true);
-      quit();
-      await vi.waitFor(() => expect(stopped()).toBe(true));
-      expect(recorded.sheet).not.toHaveBeenCalled();
-      expect(recorded.ask).not.toHaveBeenCalled();
-    },
-  );
+  it("#8609: once the session ends, leaving asks nothing", async () => {
+    const { window, restart } = await onWindows([open]);
+    sessionEnds();
+    sessionEnds("session-end");
+    expect(await (await restart())()).toBeUndefined();
+    window.close();
+    expect(window.closed).toBe(true);
+    quit();
+    await vi.waitFor(() => expect(stopped()).toBe(true));
+    expect(recorded.sheet).not.toHaveBeenCalled();
+    expect(recorded.ask).not.toHaveBeenCalled();
+  });
 
   it("#8609: the end of the session takes the question away, stops no bot and keeps its runs paused", async () => {
     const { window } = await onWindows([open]);
@@ -3412,31 +3433,130 @@ describe("leaving Clawtrate on Windows", () => {
     expect(recorded.runtimeUse).not.toContain("engine.pauseRuns false");
   });
 
-  it("#8609: after a sign-out the person cancelled, closing asks again and waits for the answer", async () => {
-    const { window } = await onWindows([open]);
-    window.close();
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    onTestFinished(() => void vi.useRealTimers());
+  it.each([
+    ["before Windows says it was cancelled", false],
+    ["once Windows has said it was cancelled", true],
+  ])(
+    "#8609: a sign-out the person cancels doesn't keep closing or Restart from asking, %s",
+    async (_when, settled) => {
+      const { window, answer, restart } = await onWindows([open]);
+      window.close();
+      sessionEnds();
+      await turn();
+      if (settled) sessionSettled(false);
+      window.close();
+      expect(window.closed).toBe(false);
+      expect(recorded.sheet).toHaveBeenCalledTimes(2);
+      expect(recorded.sheet.mock.calls[1]![1].signal!.aborted).toBe(false);
+      await answer(1);
+      const asked = (await restart())();
+      expect(recorded.sheet).toHaveBeenCalledTimes(3);
+      await answer(1);
+      expect(await asked).toBe("cancel");
+      expect([window.closed, recorded.quits, stopped()]).toEqual([false, 0, false]);
+    },
+  );
+
+  it("#8609: runs start again when the person cancels the sign-out, and not when the session ends", async () => {
+    const { options } = await onWindows([open]);
     sessionEnds();
-    await turn();
-    const { SESSION_ENDS_WITHIN_MS } = await import("../src/main/session-end.ts");
-    vi.advanceTimersByTime(SESSION_ENDS_WITHIN_MS);
-    window.close();
-    expect(window.closed).toBe(false);
-    expect(recorded.sheet).toHaveBeenCalledTimes(2);
-    expect(recorded.sheet.mock.calls[1]![1].signal!.aborted).toBe(false);
+    sessionSettled(true);
+    expect(pauses()).toEqual(["engine.pauseRuns true"]);
+    sessionSettled(false);
+    expect(pauses()).toEqual(["engine.pauseRuns true", "engine.pauseRuns false"]);
+    // A pause of the updater's is let go of again too.
+    await options.pauseRuns!(false);
+    expect(pauses()).toHaveLength(3);
   });
 
-  it("#8609: a page that has crashed closes, and its app quits, without a question", async () => {
-    const { window } = await onWindows([open]);
+  it("#8609: a crashed page doesn't hide a bot at work, and what only the page knew isn't asked about", async () => {
+    const { window, answer } = await onWindows([open]);
+    says(window, [], { pages: 1, files: 1 });
     window.webContents.crashed = true;
+    window.webContents.emit("render-process-gone");
+    window.close();
+    expect(recorded.sheet).toHaveBeenCalledExactlyOnceWith(window, WORKING);
+    expect(recorded.sheet.mock.calls[0]![1].detail).toBeUndefined();
+    await answer(1);
+    expect(window.closed).toBe(false);
+    recorded.store!.update((state) => ({ ...state, tasksByBot: { a: [done] } }));
     window.close();
     expect(window.closed).toBe(true);
+    expect(recorded.sheet).toHaveBeenCalledOnce();
+  });
+
+  it("#8609: a question that can't be shown is Cancel, and the next close asks again and can quit", async () => {
+    const { window, answer } = await onWindows([open]);
+    recorded.sheet.mockRejectedValueOnce(new Error("no dialog"));
+    window.close();
+    await turn();
+    expect([window.closed, recorded.quits, stopped()]).toEqual([false, 0, false]);
+    window.close();
+    expect(recorded.sheet).toHaveBeenCalledTimes(2);
+    await answer(0);
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+  });
+
+  it("#8609: Restart's question that can't be shown is Cancel, and Restart asks again", async () => {
+    const { answer, restart } = await onWindows([open]);
+    recorded.sheet.mockRejectedValueOnce(new Error("no dialog"));
+    const ask = await restart();
+    expect(await ask()).toBe("cancel");
+    const again = ask();
+    expect(recorded.sheet).toHaveBeenCalledTimes(2);
+    await answer(0);
+    expect(await again).toBeUndefined();
+  });
+
+  it("#8609: with its window gone Restart's question is Cancel, a late yes counts for nothing, and the app can quit", async () => {
+    const { window, answer, restart } = await onWindows([open]);
+    const heard = vi.fn();
+    void Promise.resolve((await restart())()).then(heard);
+    window.destroy();
+    await turn();
+    expect(heard).toHaveBeenCalledExactlyOnceWith("cancel");
+    await answer(0);
     quit();
     await vi.waitFor(() => expect(stopped()).toBe(true));
-    expect(recorded.sheet).not.toHaveBeenCalled();
-    expect(recorded.ask).not.toHaveBeenCalled();
+    expect(recorded.sheet).toHaveBeenCalledOnce();
   });
+
+  it("#8609: while Restart asks and hands over, a close or a quit does nothing, and after it asks", async () => {
+    const { window, restarting } = await onWindows([open]);
+    const end = restarting();
+    await turn();
+    window.close();
+    expect(quit()).toBe(true);
+    expect(window.closed).toBe(false);
+    expect(recorded.sheet).not.toHaveBeenCalled();
+    // Its pause is Restart's own to let go of.
+    expect(pauses()).toEqual([]);
+    await end();
+    window.close();
+    expect(recorded.sheet).toHaveBeenCalledExactlyOnceWith(window, WORKING);
+  });
+
+  it.each(["closing", "Restart"])(
+    "#8609: another run of the same bot behind the question of %s is asked about too",
+    async (way) => {
+      const { window, answer, restart } = await onWindows([open]);
+      const ask = way === "Restart" ? await restart() : () => window.close();
+      const first = ask();
+      recorded.store!.update((state) => ({
+        ...state,
+        tasksByBot: { a: [done, { ...open, key: "other", status: "waiting", asking } as Task] },
+      }));
+      await answer(0);
+      await first;
+      if (way === "Restart") void ask();
+      await vi.waitFor(() => expect(recorded.sheet).toHaveBeenCalledTimes(2));
+      expect(recorded.sheet).toHaveBeenLastCalledWith(
+        window,
+        question("Otto is waiting for approval. Quit and stop it?", "Quit and stop"),
+      );
+      expect(recorded.quits).toBe(0);
+    },
+  );
 
   it("#8609: a run that takes a picture of the window quits without a question", async () => {
     const { window } = await onWindows([open]);
@@ -3449,7 +3569,7 @@ describe("leaving Clawtrate on Windows", () => {
     expect(recorded.ask).not.toHaveBeenCalled();
   });
 
-  it("#8609: a start that isn't through closes without a question, and asks once it is", async () => {
+  it("#8609: a start that isn't through asks once its engine has a bot at work, also with no window in sight", async () => {
     recorded.tasks = { a: [open] };
     const held = Promise.withResolvers<void>();
     const info = await import("../src/main/update/build-info.ts");
@@ -3463,7 +3583,6 @@ describe("leaving Clawtrate on Windows", () => {
     Object.defineProperty(process, "platform", { ...platform, value: "win32" });
     recorded.packaged = true;
     recorded.handlers.clear();
-    recorded.sheet.mockReturnValue(new Promise(() => {}));
     await import("../src/main/index.ts");
     await vi.waitFor(() => expect(updating).toHaveBeenCalled());
     const window = recorded.windows[0]!;
@@ -3473,12 +3592,21 @@ describe("leaving Clawtrate on Windows", () => {
       window.listeners.get("close")!({ preventDefault });
       return preventDefault.mock.calls.length > 0;
     };
-    expect(kept()).toBe(false);
-    expect(recorded.sheet).not.toHaveBeenCalled();
+    recorded.sheet.mockResolvedValue({ response: 1 });
+    expect(window.visible).toBe(false);
+    expect(kept()).toBe(true);
+    expect(recorded.sheet).toHaveBeenLastCalledWith(WORKING);
+    await turn();
+    window.show();
+    expect(kept()).toBe(true);
+    expect(recorded.sheet).toHaveBeenLastCalledWith(window, WORKING);
+    await turn();
+    // With no window left, Cancel would leave the app running unseen.
+    window.destroy();
+    quit();
+    await vi.waitFor(() => expect(stopped()).toBe(true));
+    expect(recorded.sheet).toHaveBeenCalledTimes(2);
     held.resolve();
-    await vi.waitFor(() => expect(recorded.handlers.has("clawtrate:link:take")).toBe(true));
-    await vi.waitFor(() => expect(kept()).toBe(true));
-    expect(recorded.sheet).toHaveBeenCalledExactlyOnceWith(window, WORKING);
   });
 
   it("#8609: on Linux closing the window with a bot at work still closes it, and the quit asks nothing", async () => {

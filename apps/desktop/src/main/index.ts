@@ -101,7 +101,7 @@ import {
   type MoveHost,
 } from "./move-to-applications.ts";
 import { movingOptions, showMoving } from "./moving-window.ts";
-import { onSessionEnd, SESSION_ENDS_WITHIN_MS } from "./session-end.ts";
+import { onSessionEnd } from "./session-end.ts";
 import { slowStart, startingOptions, type SlowStart } from "./starting-window.ts";
 import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
@@ -899,19 +899,30 @@ async function captureAndQuit(win: BrowserWindow, path: string): Promise<void> {
   app.quit();
 }
 
-// An engine starts no run while the Windows session ends: each would only be cut off. The pause ends
-// by itself when the person cancels that.
-// Nothing is asked meanwhile, and a question that is up goes, answered with Cancel: Windows ends the
-// app all the same, and one the person kept open has stopped nothing.
-let sessionKept: ReturnType<typeof setTimeout> | undefined;
 /** The question on a window on Windows, to take away. */
 let windowsQuestion: AbortController | undefined;
-onSessionEnd(app, () => {
+/** Windows has asked whether its session may end, and hasn't said yet. */
+let sessionAsked = false;
+/** On Windows, the Restarts to Update that ask or hand over: a close asked for meanwhile waits. */
+let restarting = 0;
+// An engine starts no run while the Windows session ends: each would only be cut off. A question
+// that is up goes, answered with Cancel. A quit still asks, as the person may keep the session.
+const sessionMayEnd = () => {
+  sessionAsked = true;
   void engineProcess?.pauseRuns(true);
-  endingSession = true;
   windowsQuestion?.abort();
-  clearTimeout(sessionKept);
-  sessionKept = setTimeout(() => (endingSession = false), SESSION_ENDS_WITHIN_MS).unref();
+};
+onSessionEnd(app, {
+  asked: sessionMayEnd,
+  ends() {
+    endingSession = true;
+    sessionMayEnd();
+  },
+  kept() {
+    sessionAsked = false;
+    // A restart under way has a pause of its own.
+    if (!restarting) void engineProcess?.pauseRuns(false);
+  },
 });
 
 /**
@@ -1660,8 +1671,8 @@ async function startInterface(): Promise<void> {
       use(await updater.promise, ...args);
   ipcMain.handle(
     "clawtrate:update:restart",
-    withUpdates((updates, id: unknown, seen: unknown) =>
-      updates.askRestart(
+    withUpdates((updates, id: unknown, seen: unknown) => {
+      const restart = updates.askRestart(
         id,
         seen,
         restartQuestion(
@@ -1670,8 +1681,11 @@ async function startInterface(): Promise<void> {
           askQuit.losses,
           pageEdits,
         ),
-      ),
-    ),
+      );
+      if (process.platform !== "win32") return restart;
+      restarting += 1;
+      return restart.finally(() => (restarting -= 1));
+    }),
   );
   ipcMain.handle(
     "clawtrate:update:get",
@@ -1748,8 +1762,8 @@ async function startInterface(): Promise<void> {
     // The Windows installer waits for the app to quit before it updates it. The restart has asked.
     ...(process.platform === "win32" && { quitAfterLaunch: quitNow }),
     pauseRuns: async (on, startsOnly) => {
-      // The end of the Windows session paused them too, and that pause ends by itself.
-      if (!on && endingSession && process.platform === "win32") return;
+      // The end of the Windows session paused them too, until the person keeps it.
+      if (!on && sessionAsked) return;
       const confirmed = await engineProcess?.pauseRuns(on, startsOnly);
       if (confirmed === false) return false;
       // Include runs which began just before the pause, even while the dialog blocked main.
@@ -2753,44 +2767,65 @@ const askQuit = quitAsker({
 
 /** `update`: Restart to Update asks, which comes back by itself. */
 function confirmQuit(update = false, edits?: PageEdits): ReturnType<typeof askQuit> {
-  if ((process.platform !== "darwin" && !asksOnWindows()) || endingSession) return;
+  if ((process.platform !== "darwin" && !windowsOwner()) || endingSession) return;
+  if (restarting && !update) return "cancel";
   const choice = askQuit(update, edits);
   if (choice === "keep") window?.close();
   return choice;
 }
 
 /**
- * A quit's question on Windows (`showQuit`), always on the window and never holding this process, so that the end
- * of the session can take it away. It offers no Keep working, since closing the window quits there.
- * Answers with the place of the button among the question's own.
+ * A quit's question on Windows (`showQuit`), which never holds this process, so that the end of the
+ * session can take it away. It offers no Keep working, since closing the window quits there. Answers
+ * with the place of the button among the question's own. Taken away or with its window gone, the
+ * answer is Cancel, and so is one that fails (`quitAsker`).
  */
 async function showWindowsQuit({ buttons, ...question }: QuitDialog): Promise<number> {
   const cancel = buttons.indexOf("Cancel");
-  if (quitting || endingSession || !window) return cancel;
   const quit = buttons.findIndex((each) => each !== "Cancel" && each !== "Keep working");
-  bringForward();
-  windowsQuestion = new AbortController();
-  const { response } = await dialog.showMessageBox(window, {
+  const owner = windowsOwner();
+  if (quitting || !owner) return cancel;
+  const away = (windowsQuestion = new AbortController());
+  const gone = () => away.abort();
+  owner.once("closed", gone);
+  const signal = AbortSignal.any([away.signal, goes.signal]);
+  const taken = new Promise<{ response: number }>((resolve) =>
+    signal.addEventListener("abort", () => resolve({ response: 1 }), { once: true }),
+  );
+  const options = {
     ...question,
     ...{ buttons: [buttons[quit]!, "Cancel"], defaultId: 1, cancelId: 1 },
     // Buttons side by side, not a list of links.
-    noLink: true,
-    signal: AbortSignal.any([windowsQuestion.signal, goes.signal]),
-  });
-  return response === 0 && !endingSession ? quit : cancel;
+    ...{ noLink: true, signal },
+  };
+  try {
+    bringForward();
+    const { response } = await Promise.race([
+      // A start's window may not show yet, and would hide its question.
+      owner.isVisible() ? dialog.showMessageBox(owner, options) : dialog.showMessageBox(options),
+      taken,
+    ]);
+    return response === 0 && !signal.aborted ? quit : cancel;
+  } finally {
+    owner.removeListener("closed", gone);
+  }
 }
 
-/** Whether a quit on Windows has a window to ask on, and somebody at it to answer. */
-const asksOnWindows = () =>
-  process.platform === "win32" &&
-  started &&
-  !process.env.CLAWTRATE_SCREENSHOT &&
-  window?.webContents.isCrashed() === false;
+/**
+ * The window a quit on Windows is asked on, whatever its page is doing: a bot can be at work behind
+ * a crashed page, or before the start is through. With none left, a quit asks nothing, since Cancel
+ * would leave the app with no window.
+ */
+const windowsOwner = () =>
+  process.platform === "win32" && !process.env.CLAWTRATE_SCREENSHOT
+    ? (window ?? (started ? undefined : BrowserWindow.getAllWindows()[0]))
+    : undefined;
 
 /** A quit that was asked about, and isn't one. */
 function stayOpen(choice: "keep" | "cancel"): void {
-  // It may have been an update's, which paused them. So does the end of the Windows session.
-  if (!endingSession) void engineProcess?.pauseRuns(false);
+  // It may have been an update's, which paused them. On Windows a restart under way lets go of its
+  // own pause, and the end of the session keeps its.
+  if (!restarting && !sessionAsked) void engineProcess?.pauseRuns(false);
   // Stop can request a quit after the last window has already closed. No close
   // event remains to show local work, and the temporary item has gone.
   if (window && !putAway) return;
