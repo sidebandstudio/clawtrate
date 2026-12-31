@@ -1,9 +1,5 @@
-// Holds on a task, counted. The app is one viewer of core's bridge session, which keeps a task open
-// once however many times it is asked and closes it at the first close. Two screens can now hold
-// one task: a chat, and Search reading the task's history to open a message in it
-// (screens/Search.tsx). So the app counts its own holds and sends `openSession` for the first and
-// `closeSession` for the last; every other command goes through as it came. Search hands its hold
-// to the chat it opens (`handOver`), so the task stays open, read once, from one to the other.
+// The bridge closes a task at the first close. Count the screens holding it here, so Search
+// and Memory can read a message and hand the loaded history to the chat that opens there.
 
 import type { BridgeCommand, BridgeResultFor } from "@clawtrate/core";
 
@@ -12,60 +8,84 @@ type Apply = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>
 export type Holds = {
   apply: Apply;
   /**
-   * Give one hold on `key` to the next screen that opens it: that open sends nothing, and the task
+   * Give one hold on `key` to the next screen that opens it without another read. The task
    * stays open between the two. Returns how to take the hold back while no screen has taken it,
    * which lets go of it as a close would; once taken, or if there is none, it does nothing.
    */
   handOver(key: string): () => void;
 };
 
+type Kind = "reading" | "previews";
+type Hold = Record<Kind, number> & {
+  /** What the holds of each kind waited for. */
+  opened: Partial<Record<Kind, Promise<unknown>>>;
+  handing?: object;
+};
+
 export function countedHolds(apply: Apply): Holds {
-  const holds = new Map<string, number>();
-  // A hold handed over and not taken yet, by its key: what taking it back checks.
-  const handing = new Map<string, object>();
+  const holds = new Map<string, Hold>();
   // Opening and closing a task answer nothing.
   const nothing = <C extends BridgeCommand>() => undefined as BridgeResultFor<C>;
   const counted = async <C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>> => {
     if (command.type === "openSession") {
-      // The hold handed over becomes this one's.
-      if (handing.delete(command.key)) return nothing<C>();
-      const count = holds.get(command.key) ?? 0;
-      holds.set(command.key, count + 1);
-      if (count > 0) return nothing<C>();
+      const { key } = command;
+      const kind: Kind = command.preview ? "previews" : "reading";
+      const hold: Hold = holds.get(key) ?? { reading: 0, previews: 0, opened: {} };
+      holds.set(key, hold);
+      const overPreview = kind === "reading" && hold.previews > 0;
+      if (kind === "reading" && hold.handing) delete hold.handing;
+      else hold[kind]++;
+      // Nobody reads a task only a preview holds (#4268), so a chat over one is opened again.
+      const opened = (hold.opened[kind] ??= hold.opened.reading ?? apply(command));
       try {
-        return await apply(command);
+        await opened;
+        return nothing<C>();
       } catch (error) {
-        // Not open after all: the next hold asks again.
-        holds.delete(command.key);
+        for (const each of ["reading", "previews"] as const)
+          if (hold.opened[each] === opened) {
+            hold[each] = 0;
+            delete hold.opened[each];
+          }
+        if (holds.get(key) === hold && !hold.reading && !hold.previews) {
+          holds.delete(key);
+          // The preview under it had opened the task, and left meanwhile.
+          if (overPreview) void apply({ type: "closeSession", key }).catch(() => {});
+        }
         throw error;
       }
     }
     if (command.type === "closeSession") {
-      const count = holds.get(command.key) ?? 0;
-      if (count > 1) {
-        holds.set(command.key, count - 1);
-        return nothing<C>();
+      const { key } = command;
+      const kind: Kind = command.preview ? "previews" : "reading";
+      const hold = holds.get(key);
+      if (hold) {
+        // Its open failed: what is held is another screen's.
+        if (!hold[kind] || --hold[kind] > 0) return nothing<C>();
+        delete hold.opened[kind];
+        if (kind === "reading") delete hold.handing;
+        if (hold.reading) return nothing<C>();
+        if (hold.previews) {
+          await apply({ type: "openSession", key, preview: true });
+          return nothing<C>();
+        }
+        holds.delete(key);
       }
-      holds.delete(command.key);
-      handing.delete(command.key);
     }
     return apply(command);
   };
   return {
     apply: counted,
     handOver(key) {
-      const count = holds.get(key) ?? 0;
-      if (count === 0 || handing.has(key)) return () => {};
+      const hold = holds.get(key);
+      if (!hold?.reading || hold.handing) return () => {};
       // Another screen holds it already: this hold goes now.
-      if (count > 1) {
-        holds.set(key, count - 1);
+      if (hold.reading > 1) {
+        hold.reading--;
         return () => {};
       }
-      const token = {};
-      handing.set(key, token);
+      const token = (hold.handing = {});
       return () => {
-        if (handing.get(key) !== token) return;
-        handing.delete(key);
+        if (holds.get(key)?.handing !== token) return;
         void counted({ type: "closeSession", key }).catch(() => {});
       };
     },

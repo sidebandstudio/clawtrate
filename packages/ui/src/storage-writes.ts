@@ -1,4 +1,4 @@
-import { isCopiedDraft, isStoredAppWrite } from "@clawtrate/core";
+import { isCopied, isStoredAppWrite } from "@clawtrate/core";
 import { isPressedForm } from "./bots/bot-forms.ts";
 import { takesAppOut } from "./kept-drafts.ts";
 import { isFileOrder, isHeldFileList, isUnreadFileList } from "./kept-files.ts";
@@ -12,6 +12,8 @@ import { isKeptSend } from "./kept-sends.ts";
  * can't wait for a pause in typing: the next start finds a copy only by its name there. Nor can an
  * app that was taken out of a draft: its words must not come back with it.
  * An app entry can go to the engine as soon as it is made. A refusal must stop it going again.
+ * `copied` is told each part of an unsent message or a theme that was written, what it was before
+ * and is now.
  */
 export function followStorageWrites(
   tell: (atOnce: boolean) => void,
@@ -36,7 +38,7 @@ export function followStorageWrites(
     return true;
   };
   kept.setItem = function (this: Storage, key: string, value: string) {
-    const copies = copied && this === localStorage && isCopiedDraft(key);
+    const copies = copied && this === localStorage && isCopied(key);
     const was = copies ? this.getItem(key) : null;
     setItem.call(this, key, value);
     if (this !== localStorage) return;
@@ -50,7 +52,7 @@ export function followStorageWrites(
     if (copies) copied(key, was, value, atOnce);
   };
   kept.removeItem = function (this: Storage, key: string) {
-    const copies = copied && this === localStorage && isCopiedDraft(key);
+    const copies = copied && this === localStorage && isCopied(key);
     const was = copies ? this.getItem(key) : null;
     removeItem.call(this, key);
     if (this === localStorage) {

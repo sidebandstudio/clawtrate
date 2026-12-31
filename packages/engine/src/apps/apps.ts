@@ -6,6 +6,12 @@
 // that an app changed, and what is written goes beside it (`NewEvent.beside`), into these tables.
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
+import {
+  mergePageValues,
+  pageValuesOf,
+  APP_VALUES_BAD,
+  PAGE_UPDATE,
+} from "@clawtrate/core/page-merge";
 import { forgetGoogleReadIn, passGoogleRead } from "../connections/google-models.ts";
 import { stmt } from "../statements.ts";
 import { cutAtWord } from "../tasks/commands.ts";
@@ -72,8 +78,9 @@ export const APP_ACCESS_BAD = "A bot can read an app's entries, change them, or 
 export const APP_ACCESS_OWN = "The bot that made an app can always use it.";
 export const APP_NO_PAGE = "That page can't be kept as an app.";
 export const APP_PAGE_KEPT = "That page is an app already.";
+export const APP_PAGE_ENTRIES = "A saved page can't show entries. Make a new app instead.";
 export const APP_NO_VALUES = "That app keeps entries, not what a page sets.";
-export const APP_VALUES_BAD = "A page keeps at most 32 KB of text.";
+export { APP_VALUES_BAD };
 
 /** A page as `render_page` hands it over. */
 export const PAGE_TYPE = "application/vnd.clawtrate.page";
@@ -155,10 +162,11 @@ export interface AppView {
   /** A move would leave even a recently removed app behind. */
   hasApps(botId: string): boolean;
   /** Only unsaved apps go with the bot, including those in Recently deleted. */
-  botAppCount(botId: string): number;
-  /** How many apps made in the task nobody saved: they go with it (`leaveTaskApps`), removed ones too. */
-  unsavedApps(taskId: string): number;
+  botUnsavedApps(botId: string): string[];
+  /** The apps made in the task nobody saved: they go with it (`leaveTaskApps`), removed ones too. */
+  unsavedApps(taskId: string): string[];
   pageKept(fileId: string): boolean;
+  pageValues(id: string): AppPageValues;
   appVersion(id: string, n: unknown): KeptAppVersion | undefined;
   /** The version made last, whatever became of it. */
   lastAppVersion(id: string): number;
@@ -244,8 +252,17 @@ export const toChange = (row: Row): KeptAppChange => ({
   after: orNull(row.after_json, json<ChangeRecord>),
 });
 
-export const botAppCount = (db: DatabaseSync, botId: string): number =>
-  Number(stmt(db, "SELECT COUNT(*) AS n FROM apps WHERE bot_id = ? AND saved = 0").get(botId)?.n);
+export const botUnsavedApps = (db: DatabaseSync, botId: string): string[] =>
+  stmt(db, "SELECT id FROM apps WHERE bot_id = ? AND saved = 0")
+    .all(botId)
+    .map(({ id }) => String(id));
+
+/**
+ * What a question before a delete is told of the unsaved apps that go: nothing for none, and which
+ * ones only where the asker may delete (`mayDelete`).
+ */
+export const unsavedOf = (ids: string[], mayDelete: boolean) =>
+  ids.length > 0 ? { unsavedApps: ids.length, ...(mayDelete && { unsavedAppIds: ids }) } : {};
 
 export const appView = (db: DatabaseSync): AppView => {
   const one = (sql: string, ...values: (string | number)[]) => stmt(db, sql).get(...values);
@@ -271,6 +288,7 @@ export const appView = (db: DatabaseSync): AppView => {
          UNION ALL SELECT 1 FROM app_changes WHERE at <= ?1 LIMIT 1`,
         before,
       ) !== undefined,
+    // shortcut: after a clock that ran ahead is set right, an app stays high in the list until that time, give sync its own number if that matters
     appsFor: (botId) =>
       stmt(
         db,
@@ -288,10 +306,17 @@ export const appView = (db: DatabaseSync): AppView => {
         .all(before)
         .map(pageApp),
     hasApps: (botId) => one("SELECT 1 FROM apps WHERE bot_id = ? LIMIT 1", botId) !== undefined,
-    botAppCount: (botId) => botAppCount(db, botId),
+    botUnsavedApps: (botId) => botUnsavedApps(db, botId),
     unsavedApps: (taskId) =>
-      Number(one("SELECT COUNT(*) AS n FROM apps WHERE task_id = ? AND saved = 0", taskId)?.n),
+      stmt(db, "SELECT id FROM apps WHERE task_id = ? AND saved = 0")
+        .all(taskId)
+        .map(({ id }) => String(id)),
     pageKept: (fileId) => one(`SELECT 1 ${IN_USE} AND apps.file_id = ?`, fileId) !== undefined,
+    pageValues: (id) => [
+      ...new Map(
+        json<AppPageValues>(one("SELECT values_json FROM apps WHERE id = ?", id)?.values_json),
+      ),
+    ],
     appVersion(id, n) {
       if (!Number.isSafeInteger(n)) return undefined;
       const row = one("SELECT * FROM app_versions WHERE app_id = ? AND n = ?", id, n as number);
@@ -387,19 +412,6 @@ function versionOf({
   if (said === undefined || said.length > APP_NOTE_MAX_CHARS || hasForbiddenControlCharacter(said))
     return { refused: APP_NOTE_BAD };
   return { kind, source, note: said };
-}
-
-/**
- * What a page wrote to its `localStorage`, by the page's own check (`pageValuesOf` in the
- * interface's `work/page-values.ts`), or undefined.
- */
-export function appPageValues(pairs: unknown): AppPageValues | undefined {
-  if (!Array.isArray(pairs) || pairs.length > 1000) return undefined;
-  const isPair = (pair: unknown) =>
-    Array.isArray(pair) && pair.length === 2 && pair.every((each) => typeof each === "string");
-  if (!pairs.every(isPair)) return undefined;
-  const values = pairs as AppPageValues;
-  return Buffer.byteLength(values.flat().join("")) > 32 * 1024 ? undefined : values;
 }
 
 /** No collection ever goes, so a record's is there. */
@@ -647,8 +659,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (full !== undefined) return { refused: full };
     const look = lookOf(payload);
     if ("refused" in look) return look;
-    const kept = appPageValues(values);
-    if (kept === undefined) return { refused: APP_VALUES_BAD };
+    const kept = pageValuesOf(values);
+    if (!kept) return { refused: APP_VALUES_BAD };
     const title = [...file.name.replace(/\.html?$/i, "")].slice(0, APP_NAME_MAX_CHARS).join("");
     const named = {
       name: oneLine(title, APP_NAME_MAX_CHARS) ?? "Page",
@@ -679,6 +691,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     if (app === undefined || by === undefined || state.appLevel(app, String(botId)) === "none")
       return { refused: APP_GONE };
     if (app.botId !== botId) return { refused: APP_NOT_ITS_BOT };
+    if (app.fileId !== null && Array.isArray(adds) && adds.length)
+      return { refused: APP_PAGE_ENTRIES };
     const version = nextVersion(app.collections, adds, payload);
     if ("refused" in version) return version;
     const { collections, ...made } = version;
@@ -734,6 +748,8 @@ export const APP_DECIDERS: Record<string, Decider> = {
     const app = state.removedApp(payload.appId);
     if (app === undefined) return { refused: APP_GONE };
     if (state.movingBots.has(app.botId)) return { refused: APP_BOT_MOVING };
+    if (payload.removedAt !== undefined && payload.removedAt !== app.removedAt)
+      return { refused: "This app was restored and deleted again. Check it before restoring it." };
     if (app.fileId !== null && state.pageKept(app.fileId)) return { refused: APP_PAGE_KEPT };
     return only({ kind: "app.restored", payload: { appId: app.id } }, ...pageChange(app, true));
   },
@@ -802,13 +818,18 @@ export const APP_DECIDERS: Record<string, Decider> = {
     return written(app, by, [{ op: "add", before: null, after: back }], app.recordCount + 1);
   },
 
-  /** What a page kept as an app wrote to its `localStorage`, whole: the last one written stays. */
   "app.values.set"(state, { payload }) {
     const app = state.app(payload.appId);
     if (app === undefined) return { refused: APP_GONE };
     if (app.fileId === null) return { refused: APP_NO_VALUES };
-    const values = appPageValues(payload.values);
-    if (values === undefined) return { refused: APP_VALUES_BAD };
+    if ("values" in payload) return { refused: PAGE_UPDATE };
+    const was = pageValuesOf(payload.was);
+    const set = pageValuesOf(payload.set);
+    if (!was || !set) return { refused: APP_VALUES_BAD };
+    const current = state.pageValues(app.id);
+    const values = mergePageValues(current, was, set);
+    if ("refused" in values) return values;
+    if (isDeepStrictEqual(current, values)) return NOTHING;
     return only({ kind: "app.valued", payload: { appId: app.id }, beside: { values } });
   },
 
@@ -825,6 +846,9 @@ export const APP_DECIDERS: Record<string, Decider> = {
       return { refused: APP_VERSION_NOT_PROPOSED };
     const shape = shapeWith(app, version);
     if ("refused" in shape) return shape;
+    // An older engine may have left a proposal waiting. Used versions keep the existing shape.
+    if (app.fileId !== null && shape.collections.length > app.collections.length)
+      return { refused: APP_PAGE_ENTRIES };
     return only(useVersion(app, version.n, shape.collections));
   },
 
@@ -900,12 +924,14 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       "UPDATE app_versions SET state = 'set-aside' WHERE app_id = ? AND state = 'proposed'",
     ).run(appId);
     addVersion(db, { appId, n, now }, beside, "proposed");
-    db.prepare("UPDATE apps SET proposed = ?, updated_at = ? WHERE id = ?").run(n, now, appId);
+    db.prepare(
+      "UPDATE apps SET proposed = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ?",
+    ).run(n, now, appId);
     db.prepare(
       `DELETE FROM app_versions WHERE app_id = ?1 AND n IN (
          SELECT v.n FROM app_versions v JOIN apps ON apps.id = v.app_id
          WHERE v.app_id = ?1 AND v.n NOT IN (apps.version, apps.proposed)
-         ORDER BY v.n DESC LIMIT -1 OFFSET ?2)`,
+         ORDER BY v.state = 'set-aside', v.n DESC LIMIT -1 OFFSET ?2)`,
     ).run(appId, MAX_APP_VERSIONS - 2);
   },
   "app.version.used"(db, { payload, occurredAt }, beside) {
@@ -914,7 +940,7 @@ export const APP_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE app_versions SET state = 'used' WHERE app_id = ? AND n = ?").run(appId, n);
     db.prepare(
       `UPDATE apps SET version = ?1, proposed = NULLIF(proposed, ?1), collections_json = ?2,
-         updated_at = ?3, changed = changed + ?4,
+         updated_at = MAX(updated_at + 1, ?3), changed = changed + ?4,
          shape_changed = CASE WHEN ?4 THEN changed + 1 ELSE shape_changed END WHERE id = ?5`,
     ).run(n, JSON.stringify(beside.collections), occurredAt, beside.grew ? 1 : 0, appId);
   },
@@ -927,16 +953,16 @@ export const APP_PROJECTORS: Record<string, Projector> = {
     db.prepare("UPDATE apps SET proposed = NULL WHERE id = ?").run(appId);
   },
   "app.saved"(db, { payload, occurredAt }) {
-    db.prepare("UPDATE apps SET saved = 1, updated_at = ? WHERE id = ?").run(
+    db.prepare("UPDATE apps SET saved = 1, updated_at = MAX(updated_at + 1, ?) WHERE id = ?").run(
       occurredAt,
       appIdOf(payload),
     );
   },
   "app.renamed"(db, { payload, occurredAt }) {
     const { name, icon, tint } = payload as Partial<AppSummary>;
-    db.prepare("UPDATE apps SET name = ?, icon = ?, tint = ?, updated_at = ? WHERE id = ?").run(
-      ...[name!, icon!, tint!, occurredAt, appIdOf(payload)],
-    );
+    db.prepare(
+      "UPDATE apps SET name = ?, icon = ?, tint = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ?",
+    ).run(...[name!, icon!, tint!, occurredAt, appIdOf(payload)]);
   },
   "app.pinned"(db, { payload, occurredAt }) {
     db.prepare("UPDATE apps SET pinned_at = ? WHERE id = ?").run(
@@ -1011,9 +1037,10 @@ export const APP_PROJECTORS: Record<string, Projector> = {
         after && changeRecord(collections, after),
       );
     }
-    stmt(db, "UPDATE apps SET changed = ?, record_count = ?, updated_at = ? WHERE id = ?").run(
-      ...[changed, count, now, appId],
-    );
+    stmt(
+      db,
+      "UPDATE apps SET changed = ?, record_count = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ?",
+    ).run(...[changed, count, now, appId]);
     if (changed > MAX_APP_CHANGES)
       stmt(
         db,
@@ -1022,11 +1049,9 @@ export const APP_PROJECTORS: Record<string, Projector> = {
       ).run(appId, MAX_APP_CHANGES);
   },
   "app.valued"(db, { payload, occurredAt }, beside) {
-    db.prepare("UPDATE apps SET values_json = ?, updated_at = ? WHERE id = ?").run(
-      JSON.stringify(beside.values),
-      occurredAt,
-      appIdOf(payload),
-    );
+    db.prepare(
+      "UPDATE apps SET values_json = ?, updated_at = MAX(updated_at + 1, ?) WHERE id = ?",
+    ).run(JSON.stringify(beside.values), occurredAt, appIdOf(payload));
   },
   "app.access.changed"(db, { payload, occurredAt }) {
     // Followers read access again when the summary changes, even for two choices in one millisecond.

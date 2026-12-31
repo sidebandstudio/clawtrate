@@ -60,7 +60,7 @@ function planOf(botId: string | null): string[] {
   const db = new DatabaseSync(path);
   onTestFinished(() => db.close());
   db.function("fold", (text) => text);
-  db.function("fold_phrase", (text) => text);
+  db.function("matches_phrase", { varargs: true }, () => 0);
   return db
     .prepare(`EXPLAIN QUERY PLAN ${searchPage(db, botId)}`)
     .all("plums", "plums", botId, botId, 6000, "m-today", 10)
