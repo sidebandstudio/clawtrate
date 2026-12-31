@@ -56,9 +56,6 @@ import {
 /** What the bot is told when its rules refuse an email once its card was answered. */
 export const RULED_OUT = "Not sent. A rule set while this waited doesn't allow it.";
 
-/** Where the owner chooses what each bot may do with an account. */
-export const WHERE = "Settings › Connections";
-
 /** What the bot is told in place of the account's address, when the words may not use it. */
 const THE_ACCOUNT = "the account";
 
@@ -183,7 +180,7 @@ export const askable = (context: ToolContext): string =>
     "send Gmail",
     (addresses) =>
       `Name the Google account by its address. You may ask to send Gmail from: ${addresses}.`,
-    `No Google account lets you send Gmail. Only the owner can set it to ask first, in ${WHERE}.`,
+    `No Google account lets you send Gmail. Only the owner can let this bot ask to send. Each email needs approval.`,
   );
 
 interface Input {
@@ -752,7 +749,7 @@ export function sendGmail(use: GoogleUse) {
           log("failed");
           if (halt) return refuse(halted);
           return refuse(
-            `Clawtrate couldn't use the sign-in for ${named()}, so the email was not sent. Tell the owner if it keeps failing.`,
+            `Clawtrate couldn't use the sign-in for ${named()}, so the email was not sent.`,
           );
         }
         // From here to the request nothing is waited for, so nothing can come between these checks

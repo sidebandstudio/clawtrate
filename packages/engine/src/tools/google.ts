@@ -40,7 +40,6 @@ import {
   openFor,
   readRefused,
   sendGmail,
-  WHERE,
   within,
   wordsMay,
   written,
@@ -160,7 +159,7 @@ const usable = (context: ToolContext, ability: Ability): string =>
     ABILITY[ability],
     (addresses) =>
       `Name the Google account by its address. You may ${ABILITY[ability]} on: ${addresses}.`,
-    `No Google account lets you ${ABILITY[ability]}. The owner can turn it on in ${WHERE}.`,
+    `No Google account lets you ${ABILITY[ability]}. Only the owner can give this bot access.`,
   );
 
 /**
@@ -380,9 +379,7 @@ async function using(
       );
     }
     if (error instanceof KeychainUnavailable)
-      return refuse(
-        `Clawtrate can't read the sign-in for ${named} from the Keychain right now. Try again later, and tell the owner if it keeps failing.`,
-      );
+      return refuse(`Clawtrate can't read the sign-in for ${named} from the Keychain right now.`);
     if (error instanceof ReadsUsedUp)
       return refuse(
         `Your bots have asked for this calendar ${MAX_CALENDAR_READS} times today, the most Clawtrate allows. They can ask again at ${nextGoogleDay()}.`,
@@ -410,9 +407,9 @@ async function using(
       return refuse(`${named} needs the owner to reconnect it before you can use it.`);
     if (status === 404) return refuse(`Nothing with that ID is on ${named}.`);
     if (status === 429 && ability === "calendar-read")
-      return refuse("Google is limiting calendar requests right now. Try again later.");
+      return refuse("Google is limiting calendar requests right now.");
     if (status === 401 || status === 403) return refuse(`Google refused the request on ${named}.`);
-    return refuse(`Google could not be reached for ${named}. Try again later.`);
+    return refuse(`Google could not be reached for ${named}.`);
   }
 }
 
