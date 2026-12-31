@@ -8,6 +8,7 @@ import {
   LabelChangedError,
   MAX_BOT_LABEL_CHARS,
   MAX_BOT_NAME_CHARS,
+  NEEDS_A_NAME,
   type Bot,
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
@@ -44,9 +45,6 @@ export const submitsOn = (event: {
 export type KeptText = { text: string; over: string };
 const openEditors = new WeakMap<KeptText, () => boolean>();
 
-/** What an emptied field that can't be empty says, instead of sending (a name). */
-export const NEEDS_A_NAME = "A bot needs a name.";
-
 /** What the hero's "i" says on a connection that can't change a bot (bots.md section 2). */
 export const heroAdminWords = (bot: string) =>
   `Changing ${bot}'s name and label needs admin access.`;
@@ -57,6 +55,7 @@ export function InPlaceField({
   maxLength,
   allowEmpty = false,
   emptyWords,
+  tooLong,
   placeholder,
   multiline = false,
   className,
@@ -70,11 +69,14 @@ export function InPlaceField({
   value: string;
   /** The field's accessible name. */
   label: string;
-  maxLength: number;
+  /** Absent where `tooLong` says so instead: a paste is never cut unseen. */
+  maxLength?: number;
   /** An emptied field saves too (a label taken away); otherwise it leaves the value as it was. */
   allowEmpty?: boolean;
   /** Said under an emptied field that can't be empty, which then stays open; absent, it closes. */
   emptyWords?: string;
+  /** Why the text is longer than is kept, or null: said while it is, and nothing is sent. */
+  tooLong?: (text: string) => string | null;
   placeholder?: string;
   /** A text box that wraps, with a Save under it: New bot's job field, for a job. */
   multiline?: boolean;
@@ -99,6 +101,8 @@ export function InPlaceField({
   const [refused, setRefused] = useState(false);
   const settled = useRef(false);
   const errorId = useId();
+  const long = plain(text) === "" ? null : (tooLong?.(text) ?? null);
+  const said = error ?? long;
 
   useEffect(() => {
     ref.current?.focus();
@@ -129,6 +133,7 @@ export function InPlaceField({
       ref.current?.focus();
       return;
     }
+    if (long !== null) return ref.current?.focus();
     const next = fieldSends(text, value, allowEmpty);
     if (next === null) {
       settled.current = true;
@@ -161,9 +166,9 @@ export function InPlaceField({
     maxLength,
     placeholder,
     "aria-label": label,
-    "aria-invalid": error ? true : undefined,
-    "data-refused": error && refused ? "" : undefined,
-    "aria-describedby": error ? errorId : undefined,
+    "aria-invalid": said ? true : undefined,
+    "data-refused": said && (refused || !error) ? "" : undefined,
+    "aria-describedby": said ? errorId : undefined,
     "aria-busy": busy || undefined,
     readOnly: busy,
     spellCheck: false,
@@ -190,7 +195,7 @@ export function InPlaceField({
       event.stopPropagation();
     },
     onBlur: () => {
-      if (!error) void commit();
+      if (!said) void commit();
     },
   };
 
@@ -222,9 +227,9 @@ export function InPlaceField({
           Saving…
         </p>
       )}
-      {error && (
+      {said && (
         <p className="in-place-error" id={errorId} role="alert">
-          {error}
+          {said}
         </p>
       )}
     </div>

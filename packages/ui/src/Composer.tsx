@@ -1449,6 +1449,7 @@ export function Composer({
       const current = keptFilesOf(scope, task);
       const next = change(current);
       keepFiles(scope, task, next);
+      holdFilesOf(home, next);
       if (here.current && home === draftNow.current) return setFiles(change);
       // A late read discarded by the old box changed nothing. Reloading that list can
       // overwrite the replacement's saved id before the new box has drawn it.
@@ -3238,6 +3239,7 @@ export function Composer({
       // By its key: a file is another object once its preview came or gave way
       // (`limitPreviews`), or it was lost.
       const isTaken = ({ key }: Attached) => taken.some((each) => each.key === key);
+      keptSend?.taking(taken.filter(isOnlyHere));
       changeFiles((current) => current.filter((file) => !isTaken(file)));
       setTokens((current) => current.filter((token) => !chips.includes(token)));
       // Another bot chosen since is for what is typed there now.

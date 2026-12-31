@@ -1758,6 +1758,7 @@ const connection = object<ConnectionState>()({
   replyQuotes: FLAG,
   quoteTags: FLAG,
   savedAnswers: NUMBER,
+  profileRev: NUMBER,
   signInAttempts: FLAG,
   pushKinds: FLAG,
   pushOffUntil: FLAG,
@@ -1966,6 +1967,7 @@ const bot = flagged<Bot>()({
   usesProfile: FLAG,
   commandsRev: NUMBER,
   instructionsRev: NUMBER,
+  filesRev: NUMBER,
   rules: json(MAX_BOT_RULES_CHARS),
   // At most 64 names, as its rules.
   askFirst: json(MAX_BOT_RULES_CHARS),

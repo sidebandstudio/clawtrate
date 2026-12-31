@@ -365,6 +365,8 @@ export type ConnectionState = {
   ownersDevice?: true;
   /** For viewers who can save answers: the last task deletion sequence since startup, or zero. */
   savedAnswers?: number;
+  /** `Bot.filesRev` for the person's profile, for whoever may see it. */
+  profileRev?: number;
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
   /**
@@ -580,10 +582,15 @@ export type Bot = {
   /** On the engine, goes up each time its agent reports a new list of skills and commands. */
   commandsRev?: number;
   /**
-   * On the engine, goes up each time the bot changes its own job or instructions from its chat, or
-   * that change is undone: what shows them reads them again.
+   * On the engine, goes up each time the bot's job or instructions change, by the bot, a person or an
+   * Undo: what shows them reads them again.
    */
   instructionsRev?: number;
+  /**
+   * On the engine, another number once its memory, its skills or the files it was given changed, by
+   * the bot or on any device: an open page of them reads again. Absent until then.
+   */
+  filesRev?: number;
   /**
    * On the engine, what it stops the bot from doing: tools denied by pattern and the only files it
    * may change, with whether its agent's program holds each one now ("enforced", "bypassable" while

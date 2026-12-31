@@ -2,6 +2,7 @@
 import {
   canRemoveFolder,
   JOB_CHANGED,
+  JOB_TOO_LONG,
   EDIT_PERSONALITY,
   LabelChangedError,
   labelChangedElsewhere,
@@ -124,6 +125,12 @@ describe("a bot's files on the engine", () => {
       stamp: at,
       expected: opened,
     });
+    expect((await me.apply({ type: "readBotJob", botId })).job).toBe("Weeds the beds.");
+
+    // #8490: never the first 400 characters of it.
+    await expect(
+      me.apply({ type: "setBotJob", botId, job: "Weeds. ".repeat(80), stamp: at }),
+    ).rejects.toThrow(JOB_TOO_LONG);
     expect((await me.apply({ type: "readBotJob", botId })).job).toBe("Weeds the beds.");
 
     const memory = await me.apply({ type: "readMemory", botId, path: "MEMORY.md" });

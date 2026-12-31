@@ -28,7 +28,7 @@ import {
   type Attached,
   type StoredFile,
 } from "./kept-file-lists.ts";
-import { isKeptSend, type KeptSendFile } from "./kept-sends.ts";
+import { isKeptSend, savedUpload, type KeptSendFile } from "./kept-sends.ts";
 import { unnamed, type SavedFile } from "./private-files.ts";
 import { holdFiles, reachable } from "./unsent-here.ts";
 
@@ -393,7 +393,10 @@ function storeFiles(): void {
         }
         const { there, full } = stored;
         // Only now a restart finds it.
-        if (there.includes(id)) markKept([id], { onDisk: true, unkept: undefined });
+        if (there.includes(id)) {
+          markKept([id], { onDisk: true, unkept: undefined });
+          savedUpload(id);
+        }
         if (!there.includes(id) || !isNamed(id))
           markKept([id], { unkept: full.includes(id) ? "full" : "other" });
       })

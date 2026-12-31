@@ -2,8 +2,9 @@ import {
   cleanJob,
   isJobDocument,
   jobDigest,
+  jobProblem,
   JOB_CHANGED,
-  NEEDS_A_JOB,
+  JOB_TOO_LONG,
   sameStamp,
   type Bot,
   type ConnectionState,
@@ -12,7 +13,7 @@ import {
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, View } from "react-native";
 import { JOB_ROW, NOT_SET_YET } from "../../../../packages/ui/src/bots/setup-ask.ts";
-import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import { useKeptRead, useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useRuntime } from "../runtime.ts";
 import { S } from "../theme/index.ts";
@@ -59,13 +60,16 @@ export function BotJob({
     load,
   );
   const loaded = read.status === "ready" ? read.value : null;
+  // Shown while it is read again, but only a finished read is changed.
+  const shown = useKeptRead(read, scope && String(connection.connectedAt));
+  const last = shown.status === "ready" ? shown.value : null;
   const [saved, setSaved] = useState<{ read: JobRead; job: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   // A draft the field closed on because the job changed under it: kept here to copy.
   const [kept, setKept] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const job = saved && saved.read === loaded ? saved.job : (loaded?.job ?? null);
+  const job = saved && saved.read === last ? saved.job : (last?.job ?? null);
   const expected = useMemo(() => jobDigest(job), [job]);
   const masked = job !== null && redact(job) !== job;
   const initial = masked ? "" : (job ?? "");
@@ -117,8 +121,10 @@ export function BotJob({
   };
   const save = async () => {
     if (pending.current || !draft || draft.text === initial || !loaded || !current()) return;
+    const wrong = jobProblem(draft.text);
+    // The field says itself that it is too long.
+    if (wrong !== null) return wrong === JOB_TOO_LONG ? say(wrong) : showProblem(wrong);
     const next = cleanJob(draft.text);
-    if (!next) return showProblem(NEEDS_A_JOB);
     pending.current = true;
     setBusy(true);
     setProblem(null);
@@ -231,7 +237,7 @@ export function BotJob({
           <Button label="View personality" testID="bot-job-personality" onPress={onPersonality} />
           {keptDraft}
         </>
-      ) : loaded ? (
+      ) : last ? (
         <>
           {value}
           {problem === JOB_CHANGED && <Txt accessibilityRole="alert">{problem}</Txt>}

@@ -302,6 +302,8 @@ export const PART_CHARS = 64 * 1024;
  * chat shows only that it is being written; the iPhone's draws the words, in these steps.
  */
 export const LIVE_EVERY_MS = 100;
+/** How often at most the apps are told to read a bot's memory, skills and given files again. */
+const FILES_EVERY_MS = 1000;
 /** A `task.live` piece for a socket with more than this waiting is dropped; the stored text follows. */
 export const MAX_LIVE_BUFFERED_BYTES = 64 * 1024;
 /** Until `hello` is accepted, `ws` closes the socket (1009) on a frame longer than this. */
@@ -1461,7 +1463,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const mac = changesMac(connection);
     const listed = (mac ? all : all.map(({ settledMac: _, ...bot }) => bot)).map((bot) => {
       const held = bot.status === "removed" ? undefined : askStatus?.(bot);
-      return held === undefined ? bot : { ...bot, askStatus: held };
+      const filesRev = filesRevs.get(bot.id);
+      return {
+        ...bot,
+        ...(held !== undefined && { askStatus: held }),
+        ...(filesRev !== undefined && { filesRev }),
+      };
     });
     // What bots may do without asking is on no page of a Member's, so none of it is sent there.
     const bots = member
@@ -1470,6 +1477,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ? listed
         : listed.map(({ allowedReads: _reads, ...bot }) => bot);
     const onlyReads = viewer.standing === "unassigned";
+    const profileRev = filesRevs.get(null);
     const copy = options.copied?.state();
     const copiedFrom = isLocalOwner(connection, connection.scopes ?? [], connection.deviceId)
       ? options.copied?.from()
@@ -1603,6 +1611,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           viewer.scopes.includes("read") && {
             savedAnswers: lastDeletion,
           }),
+        ...(profileRev !== undefined &&
+          (viewer.owner || !record.view((state) => state.team())) && { profileRev }),
         ...(!setsTurnLimit(connection) && { cantSetTurnLimit: true as const }),
         ...(!runsComputer(viewer.standing) && { cantRunComputer: true as const }),
         ...(!doesOwners(viewer.standing) && { ownersAlone: true as const }),
@@ -2768,6 +2778,32 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return; // The record was closed after the commit: there is nothing more to tell.
       }
       followers.forEach((connection, n) => sendShell(connection, texts[n]!));
+    });
+  };
+  /** `ShellBot.filesRev` of each bot, and `Shell.profileRev` under null. */
+  const filesRevs = new Map<string | null, number>();
+  const filesHeld = new Map<string | null, { again: boolean }>();
+  /**
+   * Has the apps read again what changed: at once, and once more after `FILES_EVERY_MS` for all that
+   * changed meanwhile, so a person or a run that saves many things is no read for each.
+   */
+  const filesChanged = (botId: string | null): void => {
+    const held = filesHeld.get(botId);
+    if (held !== undefined) {
+      held.again = true;
+      return;
+    }
+    const mine = { again: false };
+    filesHeld.set(botId, mine);
+    queueMicrotask(() => {
+      // One save says it more than once, all before this.
+      mine.again = false;
+      filesRevs.set(botId, (filesRevs.get(botId) ?? 0) + 1);
+      queueShell();
+      clock.after(FILES_EVERY_MS, () => {
+        filesHeld.delete(botId);
+        if (mine.again) filesChanged(botId);
+      });
     });
   };
   let endedQueued = false;
@@ -5702,6 +5738,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   });
 
   screens?.restore();
+  const unsubscribeFiles = record.onFilesChanged(filesChanged);
   const unsubscribePrograms = programs?.subscribe(queueShell);
   const unsubscribeTunnel = tunnel?.subscribe(queueShell);
   const unsubscribeLan = lan?.subscribe(queueShell);
@@ -5731,6 +5768,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (deciding !== undefined) clearImmediate(deciding);
     screens?.close();
     notifier?.close();
+    unsubscribeFiles();
     unsubscribePrograms?.();
     unsubscribeTunnel?.();
     unsubscribeLan?.();
