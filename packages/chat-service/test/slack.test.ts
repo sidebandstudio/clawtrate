@@ -902,6 +902,33 @@ describe("a visible sign", () => {
     expect(world.host.inRooms()).not.toContain("waiting:");
   });
 
+  it("#8589: where Slack doesn't take the working line, a second question keeps its own once the first is answered", async () => {
+    const engine = await world.engine();
+    const linkId = await world.link(engine);
+    world.slack.next("agents.sessions.setStatus", ...Array.from({ length: 5 }, () => disabled));
+    const first = world.direct("first");
+    for (const message of [first, world.direct("second", { thread_ts: first.ts })]) {
+      await world.post(world.event(message));
+      await world.host.settled();
+    }
+    const says = (status: "done" | "working", eventId?: string) =>
+      engine.call({
+        kind: "send",
+        sendId: world.sendId(),
+        linkId,
+        threadId: first.ts,
+        ...(eventId !== undefined && { eventId }),
+        at: world.now(),
+        what: { as: "status", status },
+      });
+    const [one, two] = engine.deliveries.map(({ eventId }) => eventId);
+    await says("done", one);
+    await says("working");
+    expect(deleted()).toHaveLength(1);
+    await says("done", two);
+    expect(deleted()).toHaveLength(2);
+  });
+
   it("#5895: deleting a held question before ten seconds clears only its own working line", async () => {
     const engine = await world.engine();
     await world.link(engine);

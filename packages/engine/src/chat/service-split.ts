@@ -23,6 +23,8 @@ function after(line: string, open: Fence | undefined): Fence | undefined {
   if (marks === "") return open;
   if (open === undefined) {
     if (marks.startsWith("`") && info.includes("`")) return undefined;
+    // Closing one so long, and opening it again, would take the room of a post.
+    if (marks.length > FENCE_LINE_MAX) return undefined;
     return { line: line.length > FENCE_LINE_MAX ? marks : line.trim(), marks };
   }
   return marks.startsWith(open.marks) && info.trim() === "" ? undefined : open;

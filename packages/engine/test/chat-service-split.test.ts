@@ -67,6 +67,15 @@ it("#8588: a long code block under a list item stays code in every post, and the
   }
 });
 
+it("#8588: code between lines too long to say again is cut as words, and every post fits", () => {
+  for (const marks of ["`".repeat(100), "~".repeat(100)]) {
+    const code = Array.from({ length: 400 }, (_, i) => `    line(${i});`);
+    const parts = splitAnswer(`    ${marks}\n${code.join("\n")}\n    ${marks}`, 1900);
+    fits(parts, 1900);
+    for (const line of code) expect(parts.join("\n")).toContain(line.trim());
+  }
+});
+
 it("#4187: a code block that fits in a post of its own isn't cut", () => {
   const code = `\`\`\`ts\n${Array.from({ length: 8 }, (_, i) => `line(${i});`).join("\n")}\n\`\`\``;
   expect(splitAnswer(`Here it is:\n${code}\nThat is all.`, 95)).toEqual([
