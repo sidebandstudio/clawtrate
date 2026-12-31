@@ -2,6 +2,7 @@
 import type { GoogleAccount } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { botLine, botsToldApart, heldAccounts } from "../src/connections/bot-words.ts";
+import { isPaused } from "../src/connections/words.ts";
 
 const account = (id: string, more: Partial<GoogleAccount> = {}): GoogleAccount => ({
   id,
@@ -156,6 +157,9 @@ describe("Connections by bot", () => {
     expect(line(paused("desk", { allowed: [], renew: ["read"] }))).toEqual(turnedOff);
     const off = { groups: [], disconnect: true };
     expect(botLine([paused("desk")], "pip", off)?.text).toBe("Google is off in this version");
+    expect(botLine([paused("desk")], "pip", off, ["slack"])?.text).toBe("Slack");
+    expect(["pip", "otto"].map((id) => isPaused(paused("desk"), id))).toEqual([true, false]);
+    expect(isPaused(paused("desk", { allowed: [] }), "pip")).toBe(false);
   });
 
   it("#4249: an account that needs to sign in again gives no access, and another still does", () => {
