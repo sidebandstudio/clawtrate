@@ -167,8 +167,10 @@ import {
   type OwnMarkModel,
 } from "../own-mark.ts";
 import {
+  appUpdatesIt,
   mayUpdateEngine,
   updateOn,
+  updatesWithApp,
   updateAsked,
   updateEnded,
   updateView,
@@ -930,6 +932,7 @@ function GatewayDetails({
   const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
   const press = (which: MarkButton["press"]) => void mark?.model[which]();
   const problem = gatewayProblem(connection, machine);
+  const byApp = appUpdatesIt(runtime, undefined);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
   const stamp = gatewayStamp(connection);
@@ -975,7 +978,9 @@ function GatewayDetails({
                 ? OWNER_UPDATES
                 : connection.status === "connected"
                   ? "This iPhone doesn't have permission to install updates."
-                  : "Reconnect to check for updates."}
+                  : byApp
+                    ? `${byApp.title} ${byApp.line}`
+                    : "Reconnect to check for updates."}
             </Words>
           )
         }
@@ -1300,6 +1305,7 @@ export function Settings({
         ? `Couldn't read this. ${[...new Set(facts.unread.map((file) => redact(file.reason)))].join(" ")}`
         : null;
   const canUpdate = manage && (connected || asked);
+  const byApp = canUpdate ? appUpdatesIt(runtime, update) : null;
   const updateWords =
     canUpdate && machine !== undefined && update
       ? updateView(update, {
@@ -1315,18 +1321,27 @@ export function Settings({
   if (updatingForAlerts && (!visible || !machines.includes(updatingForAlerts)))
     setUpdatingForAlerts(null);
   const checked = useRef(new Set<number>());
+  const withApp = updatesWithApp(runtime);
   useEffect(() => {
     if (!visible) checked.current.clear();
-    else if (manage && connected && !checked.current.has(runtime.generation)) {
+    else if (manage && connected && !withApp && !checked.current.has(runtime.generation)) {
       checked.current.add(runtime.generation);
       if (!asked && phase !== "checking") void send({ type: "checkEngineUpdate" }).catch(() => {});
     }
-  }, [visible, manage, connected, runtime, phase, asked, send]);
+  }, [visible, manage, connected, withApp, runtime, phase, asked, send]);
   const pressUpdate = (press: UpdatePress) => void send(press).catch(() => {});
   const updateRow =
     canUpdate &&
     machine &&
-    (update && updateWords ? (
+    (byApp ? (
+      // Nothing to press: the app there does it.
+      <RowContent
+        icon="arrow.triangle.2.circlepath"
+        label="Software update"
+        line={`${byApp.title} ${byApp.line}`}
+        lineID="engine-update-row-line"
+      />
+    ) : update && updateWords ? (
       <ButtonRow
         icon="arrow.triangle.2.circlepath"
         label={update.phase === "available" || asked ? updateOn(machine) : "Software update"}

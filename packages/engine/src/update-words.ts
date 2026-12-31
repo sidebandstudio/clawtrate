@@ -34,6 +34,10 @@ export const updateTooOld = (on: string) =>
 export const updateUnsupported = (on: string) =>
   `Clawtrate ${on} can't start its updater. Update it the way it was installed.`;
 
+/** Of the desktop app's own engine, which is part of the app there. `at`: " on mini-2", or nothing. */
+export const updatedByApp = (at: string): string => `The Clawtrate app${at} updates it.`;
+export const UPDATE_THE_APP = "Update the app there.";
+
 /** `on`: "on mini-2". */
 export const updateFileKept = (on: string): string =>
   `A file of the engine's ${on} couldn't be changed.`;

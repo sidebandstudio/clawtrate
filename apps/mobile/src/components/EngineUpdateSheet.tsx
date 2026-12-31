@@ -7,11 +7,13 @@ import { Modal, ScrollView, useWindowDimensions, View } from "react-native";
 import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { sharedMachineInside } from "../machine.ts";
 import {
+  appUpdatesIt,
   mayUpdateEngine,
   UPDATE_COMMAND,
   updateAsked,
   updateEnded,
   updateOn,
+  updatesWithApp,
   updateView,
   workingBots,
   type UpdatePress,
@@ -190,7 +192,10 @@ export function EngineUpdateSheet({
   );
 }
 
-/** The sheet over any page, for `runtime`'s computer. It looks for a newer version as it opens. */
+/**
+ * The sheet over any page, for `runtime`'s computer. It looks for a newer version as it opens,
+ * unless the app there updates the engine.
+ */
 export function EngineUpdate({ runtime, onClose }: { runtime: Runtime; onClose: () => void }) {
   const { client, send, redact, engineSession } = runtime;
   const state = useSyncExternalStore(client.store.subscribe, client.store.get);
@@ -198,7 +203,8 @@ export function EngineUpdate({ runtime, onClose }: { runtime: Runtime; onClose: 
   const connected = connection.status === "connected";
   const press = (command: UpdatePress) => void send(command).catch(() => {});
   useEffect(() => {
-    if (!updateAsked(engineUpdate)) press({ type: "checkEngineUpdate" });
+    if (!updateAsked(engineUpdate) && !updatesWithApp(runtime))
+      press({ type: "checkEngineUpdate" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const gone = !mayUpdateEngine(runtime, connection) || !(connected || updateAsked(engineUpdate));
@@ -210,7 +216,10 @@ export function EngineUpdate({ runtime, onClose }: { runtime: Runtime; onClose: 
   const update = engineUpdate ?? { phase: "checking" };
   return (
     <EngineUpdateSheet
-      view={updateView(update, { computer, working: workingBots(state).map(redact), connected })}
+      view={
+        appUpdatesIt(runtime, engineUpdate) ??
+        updateView(update, { computer, working: workingBots(state).map(redact), connected })
+      }
       update={update}
       computer={computer}
       version={connection.serverVersion}

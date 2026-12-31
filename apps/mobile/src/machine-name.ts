@@ -32,6 +32,9 @@ function listedAs(runtime: Named): { name: string; open: boolean } {
   };
 }
 
+/** Its name for a sentence about the computer or the app there, not about which engine this is. */
+export const computerName = (runtime: Named): string => listedAs(runtime).name;
+
 const inside = (name: string, open: boolean) => (open ? `${name} (${WHILE_OPEN})` : name);
 
 /** A machine's name where it stands alone or beside a bot's: "Forge, while Clawtrate is open". */
