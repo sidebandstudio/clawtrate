@@ -1272,6 +1272,7 @@ async function startOnEngine(): Promise<boolean> {
     () => slow!.during(start),
     dialog,
     () => quitting,
+    () => app.relaunch(),
   );
   if (started === null) {
     if (!quitting) app.exit(1);

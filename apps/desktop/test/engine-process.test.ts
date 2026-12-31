@@ -732,7 +732,7 @@ describe("what the app says when its engine can't start", () => {
       .mockRejectedValueOnce(new EnginePortTakenError(4100))
       .mockRejectedValueOnce(new EnginePortTakenError(4100))
       .mockResolvedValueOnce("runtime");
-    expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+    expect(await startSayingWhy(start, dialog, () => false, vi.fn())).toBe("runtime");
     expect(start).toHaveBeenCalledTimes(3);
     expect(boxes).toEqual([takenWords(4100), takenWords(4100)]);
     expect(errors).toEqual([]);
@@ -780,7 +780,7 @@ describe("what the app says when its engine can't start", () => {
         .fn<() => Promise<string>>()
         .mockRejectedValueOnce(held)
         .mockResolvedValueOnce("runtime");
-      expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+      expect(await startSayingWhy(start, dialog, () => false, vi.fn())).toBe("runtime");
       expect(start).toHaveBeenCalledTimes(2);
       expect(boxes).toEqual([
         {
@@ -863,7 +863,7 @@ describe("what the app says when its engine can't start", () => {
       .fn<() => Promise<string>>()
       .mockRejectedValueOnce(full)
       .mockResolvedValueOnce("runtime");
-    expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+    expect(await startSayingWhy(start, dialog, () => false, vi.fn())).toBe("runtime");
     expect(boxes).toMatchObject([
       {
         message: "Clawtrate couldn't start",
@@ -879,24 +879,61 @@ describe("what the app says when its engine can't start", () => {
     quietErrors();
     const { dialog, boxes } = fakeDialog([1]);
     const start = vi.fn(() => Promise.reject(new EnginePortTakenError(4100)));
-    expect(await startSayingWhy(start, dialog, () => false)).toBeNull();
+    expect(await startSayingWhy(start, dialog, () => false, vi.fn())).toBeNull();
     expect(start).toHaveBeenCalledTimes(1);
     expect(boxes).toHaveLength(1);
   });
 
-  it("keeps its words for any other failure, and says nothing once the app is leaving", async () => {
+  it.each([0, 1])(
+    "#8630: only Reopen schedules one fresh launch after an unexpected startup failure (button %i)",
+    async (choice) => {
+      quietErrors();
+      const { dialog, boxes, errors } = fakeDialog([choice]);
+      const start = vi.fn(() => Promise.reject(new Error("stopped")));
+      const reopen = vi.fn();
+      expect(await startSayingWhy(start, dialog, () => false, reopen)).toBeNull();
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(boxes).toHaveLength(1);
+      expect(boxes[0]).toMatchObject({
+        buttons: ["Reopen Clawtrate", quitWord(process.platform)],
+        defaultId: 0,
+        cancelId: 1,
+      });
+      expect(errors).toEqual([]);
+      expect(reopen).toHaveBeenCalledTimes(choice === 0 ? 1 : 0);
+    },
+  );
+
+  it("#8630: a quit while the startup dialog is open cancels Reopen", async () => {
+    quietErrors();
+    const { dialog, boxes } = fakeDialog([0]);
+    const reopen = vi.fn();
+    await startSayingWhy(
+      () => Promise.reject(new Error("stopped")),
+      dialog,
+      () => boxes.length > 0,
+      reopen,
+    );
+    expect(boxes).toHaveLength(1);
+    expect(reopen).not.toHaveBeenCalled();
+  });
+
+  it("reports a failed relaunch and says nothing once the app is leaving", async () => {
     quietErrors();
     for (const failure of [new Error("The engine stopped before it listened."), { code: "X" }]) {
-      const { dialog, boxes, errors } = fakeDialog([]);
+      const { dialog, boxes, errors } = fakeDialog([0]);
       expect(
         await startSayingWhy(
           () => Promise.reject(failure),
           dialog,
           () => false,
+          () => {
+            throw new Error("relaunch failed");
+          },
         ),
       ).toBeNull();
-      expect(errors).toEqual([["Clawtrate couldn't start", "Open Clawtrate again."]]);
-      expect(boxes).toEqual([]);
+      expect(errors).toEqual([["Clawtrate couldn't start", "Clawtrate couldn't reopen."]]);
+      expect(boxes).toHaveLength(1);
     }
     for (const failure of [new Error("stopped"), new EnginePortTakenError(4100)]) {
       const { dialog, boxes, errors } = fakeDialog([]);
@@ -905,6 +942,7 @@ describe("what the app says when its engine can't start", () => {
           () => Promise.reject(failure),
           dialog,
           () => true,
+          vi.fn(),
         ),
       ).toBeNull();
       expect([...boxes, ...errors]).toEqual([]);
@@ -1352,6 +1390,7 @@ describe("the desktop app on an engine whose kept port is taken", () => {
       },
       dialog,
       () => false,
+      vi.fn(),
     );
     expect(boxes).toEqual([takenWords(port), takenWords(port)]);
     expect(runtime?.client.state.connection.gatewayUrl).toContain(`:${port}/`);
