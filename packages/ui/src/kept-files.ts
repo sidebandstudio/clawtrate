@@ -18,7 +18,7 @@ import {
   type AttachmentInfo,
   type ClawtrateBridge,
 } from "@clawtrate/core";
-import { onDropped, storage } from "./kept-drafts.ts";
+import { onDropped, storage, unkeptDrafts } from "./kept-drafts.ts";
 import {
   ENGINE_FILES,
   filesIn,
@@ -301,7 +301,7 @@ const lent = new Map<string, string>();
  * `from` still. False where the browser didn't take it all.
  */
 export function moveFiles(from: string, to: string, files = kept.get(to) ?? []): boolean {
-  const saved = catchUp(from);
+  const saved = savedAt(from);
   lent.delete(to);
   // Ahead of the files: an order kept there gives way to the mark as they are written.
   setUnsure(to, new Map([...unsureFilesOf(to), ...unsureFilesOf(from)]));
@@ -322,6 +322,8 @@ export function lendFiles(from: string, to: string): void {
 }
 /** The files of `from` are those of `to` from now on, or once the browser takes them. */
 export function settleFiles(from: string, to: string): void {
+  // Of files that are at `to` already, that they left `from` says nothing.
+  if (lent.has(to)) catchUp(from);
   if (moveFiles(from, to)) setKept(from, []);
   else lendFiles(from, to);
 }
@@ -836,7 +838,9 @@ export function followHeldFiles(bridge: Host): () => void {
     // Nor what waits to be asked of at the next start.
     for (const key of new Set([...stuck.keys(), ...unsure.keys(), ...refused.keys()]))
       setKept(key, kept.get(key) ?? []);
-    for (const [to, from] of [...lent]) settleFiles(from, to);
+    // Not ahead of the words they are with.
+    for (const [to, from] of [...lent])
+      if (unkeptDrafts().get(to) !== Infinity) settleFiles(from, to);
     storeFiles();
     // Past what a host holds at most, the first are ones it lost: the next look asks for the rest.
     const attachmentIds = [...kept.values()].flatMap(heldIds).slice(0, MAX_PENDING_ATTACHMENTS);
