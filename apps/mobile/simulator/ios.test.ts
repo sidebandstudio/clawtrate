@@ -492,6 +492,19 @@ const LARGEST_TEXT_SCROLL_MS = 180_000;
  */
 const SETTINGS_SCROLL_MS = 120_000;
 
+/**
+ * Settings' Notifications row, brought to the middle: the list ends above the home indicator, so a
+ * row at the edge counts as wholly on screen while a tap on its middle misses it.
+ */
+const toNotifications: Step = {
+  scrollUntilVisible: {
+    element: { id: "notifications" },
+    direction: "DOWN",
+    timeout: SETTINGS_SCROLL_MS,
+    centerElement: true,
+  },
+};
+
 // At the largest text size a swipe can skip the only position where a whole plan fits.
 // Find part of the card, bring it to the middle, then check the full label without a read time.
 function silentPlan(name: string): Step[] {
@@ -4785,7 +4798,7 @@ describe("the iOS app", () => {
         await steps(name, [
           waitFor({ id: "home" }, 120_000),
           ...openSettings,
-          scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+          toNotifications,
           see(lit("Turn on notifications")),
           tap({ id: "notifications" }),
           waitFor(ASKING, 30_000),
@@ -4825,7 +4838,7 @@ describe("the iOS app", () => {
       await steps("notifications-words-off", [
         waitFor({ id: "home" }, 120_000),
         ...openSettings,
-        scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+        toNotifications,
         tap({ id: "notifications" }),
         waitFor(ASKING, 30_000),
         tap({ text: "Allow" }),
@@ -4866,7 +4879,7 @@ describe("the iOS app", () => {
     await steps(name, [
       waitFor({ id: "home" }, 120_000),
       ...openSettings,
-      scrollTo({ id: "notifications" }, "DOWN", SETTINGS_SCROLL_MS),
+      toNotifications,
       tap({ id: "notifications" }),
       waitFor(ASKING, 30_000),
       tap({ text: "Allow" }),
@@ -14556,19 +14569,18 @@ describe("the iOS app", () => {
       await pictures("memory-groups", /^About you$/);
       await steps("memory-add", [
         tap({ id: "memory-add-bot" }),
-        waitFor("Add something Moss remembers"),
+        waitFor({ id: "memory-text" }),
         { inputText: added },
-        // Return saves: the prompt's preferred action, which also holds on the folded Duo.
-        { pressKey: "Enter" },
+        tap({ id: "memory-save" }),
         waitFor({ text: `${lit(added)}, You · .+` }, 30_000),
         notSee("Nothing saved yet."),
       ]);
       await steps("memory-edit", [
         tap({ text: `${lit(added)}, You · .+` }),
-        waitFor("Edit"),
+        waitFor({ id: "memory-text" }),
         { eraseText: 40 },
         { inputText: edited },
-        { pressKey: "Enter" },
+        tap({ id: "memory-save" }),
         waitFor({ text: `${lit(edited)}, You · .+` }, 30_000),
         notSee({ text: `${lit(added)}, .+` }),
       ]);
