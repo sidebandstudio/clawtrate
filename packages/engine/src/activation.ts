@@ -14,6 +14,7 @@ import {
   readSwitch,
   retireBack,
   retireSwitch,
+  switchIn,
 } from "./record-switch.ts";
 import { tryUpdateLock } from "./update.ts";
 
@@ -26,17 +27,27 @@ export const ACTIVATION_LOOK_MS = 1000;
  * update run holds its lock (`UPDATE_LOCK`) from before it writes a switch to after it decides; a
  * switch there with the lock free, or held by a process that ended, was left by a run that is gone
  * and can never send it back: this start takes the lock, retires the switch and runs. With
- * `current` no longer at it, it is being sent back, and never runs.
+ * `current` no longer at it, it is being sent back, and never runs. A switch that can't be read may
+ * name it: held too, until it can.
  */
 export function mayRunWork(home: string, version: string, root: string | undefined): boolean {
-  const pending = readSwitch(home);
-  if (root === undefined || pending?.to !== version || pending.migrates !== false) return true;
+  if (root === undefined) return true;
+  try {
+    return decidedOn(home, version, root);
+  } catch {
+    return false;
+  }
+}
+
+function decidedOn(home: string, version: string, root: string): boolean {
+  const pending = switchIn(home);
+  if (pending?.to !== version || pending.migrates !== false) return true;
   if (!linksAgree(root, version)) return false;
   const letGo = tryUpdateLock(root);
   if (letGo === undefined) return false;
   try {
     // Looked at again under the lock: decided meanwhile, or sent back.
-    const kept = readSwitch(home);
+    const kept = switchIn(home);
     if (kept?.to !== version || kept.migrates !== false) return true;
     if (!linksAgree(root, version)) return false;
     retireSwitch(home, kept);

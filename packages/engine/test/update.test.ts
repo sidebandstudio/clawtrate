@@ -4,7 +4,7 @@
 // `codesign` are stand-ins; only `tar` is the system's own.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import {
+import fs, {
   chmodSync,
   cpSync,
   existsSync,
@@ -21,6 +21,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
@@ -34,6 +35,7 @@ import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import {
   ATTEMPT_FILE,
+  BACK_FILE,
   backFromNewer,
   clearAttempt,
   HOME_LOCK,
@@ -47,6 +49,7 @@ import {
   retireAtCommit,
   retireSwitch,
   takeHomeLock,
+  writeBack,
   writeSwitch,
   type HomeLock,
   type Opened,
@@ -717,6 +720,120 @@ function withInstalls(s: Stand, version: string) {
 }
 
 const restarts = (s: Stand) => s.service.filter((command) => command.includes("restart")).length;
+
+/** Has the system fail `method` at `path`, from its `nth` call there on, until what it gives is called. */
+function failAt(method: "statSync" | "readFileSync" | "readlinkSync", path: string, nth = 1) {
+  const real = fs[method] as (...args: unknown[]) => unknown;
+  let met = 0;
+  const free = () => {
+    Object.assign(fs, { [method]: real });
+    syncBuiltinESMExports();
+    return met >= nth;
+  };
+  onTestFinished(() => void free());
+  Object.assign(fs, {
+    [method]: (...args: unknown[]) => {
+      if (args[0] === path && (met += 1) >= nth)
+        throw Object.assign(new Error("EBUSY: open"), { code: "EBUSY", syscall: "open", path });
+      return real(...args);
+    },
+  });
+  syncBuiltinESMExports();
+  return free;
+}
+
+describe("a look that fails during an update", () => {
+  it("#8670: keeps the version before when what `previous` names can't be told as it tidies", async () => {
+    const s = stand();
+    await installService(s);
+    serve(s, systemPackage("2.0.0"));
+    const free = failAt("statSync", join(s.root, "previous"));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(free()).toBe(true);
+    expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(await s.update(["--back", "--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(s.engine).toBe("1.0.0");
+  });
+
+  it("#8670: changes nothing while the version `previous` names can't be read", async () => {
+    const s = stand(["1.0.0", "0.9.0"]);
+    symlinkSync("0.9.0", join(s.root, "previous"));
+    await installService(s);
+    serve(s, systemPackage("2.0.0"));
+    s.up = (version) => version !== "2.0.0";
+    const free = failAt("readlinkSync", join(s.root, "previous"));
+    expect(await s.update(["--json"])).toBe("failed");
+    expect(free()).toBe(true);
+    expect(readlinkSync(join(s.root, "previous"))).toBe("0.9.0");
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(names(s.root)).toContain("0.9.0");
+    expect(restarts(s)).toBe(0);
+  });
+
+  for (const file of [SWITCH_FILE, BACK_FILE]) {
+    it(`#8670: an unfinished update whose ${file} can't be read is never taken for none`, async () => {
+      const s = stand(["1.0.0", "0.9.0", "0.8.0"]);
+      await installService(s);
+      mkdirSync(s.home, { recursive: true });
+      const pending = { from: "0.8.0", to: "0.9.0", kept: undefined, home: s.home, schema: BEFORE };
+      if (file === SWITCH_FILE) writeSwitch(pending);
+      else writeBack(pending);
+      serve(s, systemPackage("2.0.0"));
+      const free = failAt("readFileSync", join(s.home, file));
+      expect(await s.update(["--json"])).toBe("failed");
+      expect(free()).toBe(true);
+      expect(names(s.root)).toEqual(["0.8.0", "0.9.0", "1.0.0", "current"]);
+      expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+      expect(restarts(s)).toBe(0);
+    });
+  }
+
+  it("#8670: going back refuses while a running engine gives no answer about its record", async () => {
+    const s = stand(["1.0.0", "0.9.0"]);
+    symlinkSync("0.9.0", join(s.root, "previous"));
+    await installService(s);
+    const ask = () => Promise.reject(new Error("No answer came."));
+    await expect(runUpdate(s.options(["--back"], { ask }))).rejects.toThrow(
+      new Refusal(
+        "The engine's record couldn't be checked, so nothing is changed. Try again in a minute.",
+        "failed",
+      ),
+    );
+    expect(restarts(s)).toBe(0);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(await s.update(["--back", "--json"])).toBeUndefined();
+    expect(s.engine).toBe("0.9.0");
+  });
+
+  for (const [state, said] of [
+    ["one the version before reads", undefined],
+    ["one changed for this version", "record-newer"],
+    ["one that can't be read", "failed"],
+    ["one another program holds", "failed"],
+    ["not there", undefined],
+  ] as const) {
+    it(`#8670: going back with no engine running decides by the record: ${state}`, async () => {
+      const s = stand(["1.0.0", "0.9.0"]);
+      symlinkSync("0.9.0", join(s.root, "previous"));
+      writeFileSync(join(s.root, "0.9.0", "lib", "node"), standInNode("0.9.0", BEFORE));
+      await installService(s);
+      s.engine = undefined;
+      const path = seedRecord(s.home);
+      if (said === "record-newer") openDatabase(path).close();
+      if (state === "one that can't be read") writeFileSync(path, "No record. ".repeat(1000));
+      if (state === "not there") rmSync(path);
+      if (state === "one another program holds") {
+        const other = new DatabaseSync(path);
+        onTestFinished(() => void (other.isOpen && other.close()));
+        other.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+      }
+      expect(await s.update(["--back", "--json"])).toBe(said);
+      expect(readlinkSync(join(s.root, "current"))).toBe(said === undefined ? "0.9.0" : "1.0.0");
+      expect(restarts(s)).toBe(said === undefined ? 1 : 0);
+      expect(readSwitch(s.home)).toBeUndefined();
+    });
+  }
+});
 
 describe("update", () => {
   it("brings a packaged engine to the newest release, keeps the one before, and removes older ones", async () => {

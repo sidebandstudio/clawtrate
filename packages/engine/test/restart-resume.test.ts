@@ -2,7 +2,7 @@
 // place in its task's lane; one whose input may have gone ends stopped, as before. The cuts are
 // real: an engine of its own process, killed by its handle at each point (`resume-child.ts`).
 import { spawn } from "node:child_process";
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -11,6 +11,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -953,6 +954,34 @@ describe("only the engine an update ends on runs work", () => {
     await expect.poll(() => agent.counts.started).toBe(2);
     expect(existsSync(join(home, SWITCH_FILE))).toBe(false);
     expect(existsSync(join(root, UPDATE_LOCK))).toBe(false);
+  }, 30_000);
+
+  it("#8670: runs nothing while the update's switch can't be read, and its work once it can and is decided", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, root, pending } = await switchedWithoutMigrating(clock);
+    updateLock(root);
+    const { readFileSync } = fs;
+    const free = () => {
+      fs.readFileSync = readFileSync;
+      syncBuiltinESMExports();
+    };
+    onTestFinished(free);
+    fs.readFileSync = ((...args: Parameters<typeof readFileSync>) => {
+      if (args[0] !== join(home, SWITCH_FILE)) return readFileSync(...args);
+      throw Object.assign(new Error("EBUSY: open"), { code: "EBUSY", syscall: "open" });
+    }) as typeof readFileSync;
+    syncBuiltinESMExports();
+    const agent = scripted([say("From 2.0.0"), say("Check-in done")]);
+    const engine = await start(home, agent.agents, { clock, version: "2.0.0", programRoot: root });
+    await onFor(clock, 2 * 60_000);
+    expect(agent.counts).toEqual({ opened: 0, started: 0 });
+    free();
+    await onFor(clock, ACTIVATION_LOOK_MS);
+    expect(agent.counts).toEqual({ opened: 0, started: 0 });
+    retireSwitch(home, pending);
+    await onFor(clock, ACTIVATION_LOOK_MS);
+    await allEnded(engine, taskId, 1);
   }, 30_000);
 
   it("never runs while being sent back, even with the update gone", async () => {

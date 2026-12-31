@@ -40,7 +40,7 @@ import {
   REMOVED_THROUGH,
   removalSeam,
 } from "./earlier-answers.ts";
-import { openHomeRecord } from "./home.ts";
+import { openHomeRecord, readyRecord } from "./home.ts";
 import {
   blockedBy,
   CopyGoneError,
@@ -52,6 +52,7 @@ import {
   RECORD,
   isFull,
   type Needed,
+  recordId,
   NoSpaceError,
   noSpaceOr,
   removeExpired,
@@ -59,6 +60,7 @@ import {
   roomFor,
   schemaOf,
   SWITCH_FILE,
+  unlessGone,
 } from "./record-copy.ts";
 import { HomeInUseError } from "./home.ts";
 import { fileBlocked } from "./update-words.ts";
@@ -124,6 +126,8 @@ export interface Attempt {
   copyLink?: string;
   /** Why the last start failed, when it could say. */
   reason?: string;
+  /** The record as that start left it (`recordId`), where it had no room to change it. */
+  left?: string;
   /**
    * Set when a start held the record closed: the next start is a deliberate one (a restart, by a
    * person or the app), and tries again from a count of none.
@@ -180,7 +184,7 @@ export const readAttempt = (home: string): Attempt | undefined => ifReadable(() 
 function attemptIn(home: string): Attempt | undefined {
   const said = readNote(join(home, ATTEMPT_FILE));
   if (said === undefined) return undefined;
-  const { version, from, to, failures, copy, copyLink, reason, held } = said;
+  const { version, from, to, failures, copy, copyLink, reason, left, held } = said;
   // Any engine's own version word, a build from source's (`source`) included.
   const named = typeof version === "string" && /^[0-9A-Za-z.+-]{1,64}$/.test(version);
   if (!named || typeof copy !== "string") return undefined;
@@ -193,6 +197,7 @@ function attemptIn(home: string): Attempt | undefined {
     copy,
     ...(typeof copyLink === "string" && { copyLink }),
     ...(typeof reason === "string" && { reason: reason.slice(0, 500) }),
+    ...(typeof left === "string" && { left }),
     ...(held === true && { held: true }),
   };
 }
@@ -253,6 +258,12 @@ const pendingIn = (path: string): PendingSwitch | undefined => {
 
 export const readSwitch = (home: string): PendingSwitch | undefined =>
   ifReadable(() => pendingIn(join(home, SWITCH_FILE)));
+/** `readSwitch`, for a decision that rests on there being none: throws when it can't be read now. */
+export const switchIn = (home: string): PendingSwitch | undefined =>
+  pendingIn(join(home, SWITCH_FILE));
+/** The switch in `home`, or its being sent back. Throws when either can't be read now. */
+export const unfinishedIn = (home: string): PendingSwitch | undefined =>
+  switchIn(home) ?? pendingIn(join(home, BACK_FILE));
 export const writeSwitch = (pending: PendingSwitch): void =>
   writeWhole(join(pending.home, SWITCH_FILE), pending);
 export const readBack = (home: string): PendingSwitch | undefined =>
@@ -647,14 +658,26 @@ function pointLink(root: string, name: string, target: string): void {
  * start with `NoSpaceError`, the record whole. A note or a copy something else blocks holds it as it is.
  */
 export function openForStart(home: string, options: StartOpen): Opened {
-  const lock = takeHomeLock(home);
+  const lock = lockForStart(home, HOME_LOCK);
   try {
     // After taking the home, before reading the links. A stopped updater holds nothing.
-    if (existsSync(join(home, RETURN_LOCK))) takeHomeLock(home, RETURN_LOCK).release();
+    if (unlessBlocked(home, () => unlessGone(() => lstatSync(join(home, RETURN_LOCK)))))
+      lockForStart(home, RETURN_LOCK).release();
     return { ...openOrBlocked(home, options, lock), lock };
   } catch (error) {
     lock.release();
     throw error;
+  }
+}
+
+/** `takeHomeLock` for a start, which says so when a program that is no engine has the lock's file. */
+function lockForStart(home: string, name: string): HomeLock {
+  try {
+    return takeHomeLock(home, name);
+  } catch (error) {
+    // Busy: an engine holds the home, or an update moves its links.
+    const file = error instanceof HomeInUseError ? undefined : recordInUse(join(home, name), error);
+    throw file === undefined ? error : inUse(file);
   }
 }
 
@@ -697,6 +720,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
+  const asFound = recordId(home);
   const looked = peekRecord(recordPath);
   const peek = typeof looked === "string" ? undefined : looked;
   // A record at this version's schema and open to apps has nothing left to decide: a note that can't
@@ -794,7 +818,14 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
         throw noCopy(error, home, "The record couldn't be made ready to copy.");
       }
       // A start that repeats reuses the copy from before the first migration, never a newer one.
-      const own = mine !== undefined && unlessBlocked(home, () => ownCopy(home, mine!));
+      // Only on a record no app was let in to since: one migrated and never opened, or still as a
+      // start with no room left it. Any other, as one put back that the version before then
+      // opened, may hold more than the copy, and gets one of its own.
+      const unused =
+        mine !== undefined &&
+        ((schema > mine.from && openedFor(record) < schema) ||
+          (mine.left !== undefined && mine.left === asFound));
+      const own = unused && unlessBlocked(home, () => ownCopy(home, mine!));
       let copy = own ? mine!.copy : undefined;
       let copyLink = copy === undefined ? undefined : mine!.copyLink;
       if (copy === undefined) {
@@ -849,7 +880,8 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     if (!isFull(error)) throw error;
     const full = new NoSpaceError(error);
     try {
-      writeAttempt(home, { ...attempt, reason: full.message });
+      const left = recordId(home);
+      writeAttempt(home, { ...attempt, reason: full.message, ...(left && { left }) });
     } catch {
       // Its note stays as it was, without the reason.
     }
@@ -906,10 +938,10 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
 
 /**
  * The schema the record says and the one it was last opened to apps at, read without holding it;
- * the file of it that another program has; undefined for none, or one that can't be read.
+ * the file of it that another program has; undefined for none. Throws when it can't be read now.
  */
 function peekRecord(path: string): { schema: number; opened: number } | string | undefined {
-  if (!existsSync(path)) return undefined;
+  if (!readyRecord(path)) return undefined;
   let db: DatabaseSync | undefined;
   try {
     db = holdRaw(path);
@@ -917,7 +949,9 @@ function peekRecord(path: string): { schema: number; opened: number } | string |
   } catch (error) {
     db?.close();
     db = undefined;
-    return recordInUse(path, error);
+    const file = recordInUse(path, error);
+    if (file === undefined) throw error;
+    return file;
   } finally {
     db?.close();
   }
