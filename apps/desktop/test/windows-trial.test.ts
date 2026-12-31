@@ -1724,7 +1724,7 @@ describe("the question before a restart stops a working bot", () => {
       }
     // The same window with other words by the next look, before a press reached it.
     const turned = await follow([[QUESTION], [box(1, ASKS, { detail: LOSS })], "quits"], {
-      press: ["failed"],
+      press: ["unsent"],
     });
     expect(turned).toMatchObject({ ok: false, presses: [[1, 100]] });
     expect(turned.what).toContain(LOSS);
@@ -1752,26 +1752,33 @@ describe("the question before a restart stops a working bot", () => {
       ok: false,
       presses: [[1, 100]],
     });
+  });
+
+  it("#8609: presses again only after a press that was never sent, and fails after one that may have reached the question", async () => {
     const ways: Looks[] = [[[], "quits"], ["quits"], [[{ ...QUESTION, dialog: 2 }]]];
-    for (const press of ["failed", "throws"] as const) {
-      // One that failed proves nothing, however long the question stayed and however it went.
-      for (const then of ways) {
-        const said = await follow([[QUESTION], [QUESTION], [QUESTION], ...then], {
-          press: [press],
+    // Windows doesn't say that it was taken, or the call ended without an answer.
+    for (const press of ["unclear", "throws", "" as string as Press] as const)
+      for (const then of [...ways, [[QUESTION], [QUESTION], "quits"] as Looks])
+        expect(await follow([[QUESTION], ...then], { press: [press, "sent"] })).toMatchObject({
+          what: `it is uncertain whether "Quit and stop" in Clawtrate 9.9.9's question was pressed`,
+          ok: false,
+          presses: [[1, 100]],
         });
-        expect(said).toMatchObject({ what: GONE, ok: false });
-      }
-      expect(await follow([[QUESTION]], { press: [press] })).toMatchObject({
-        what: UNPRESSED,
-        ok: false,
-      });
-      // It is tried again until one is taken, and then no more.
-      const tried = await follow([[QUESTION], [QUESTION], [QUESTION], "quits"], {
-        press: [press, "sent"],
-      });
-      expect(tried).toMatchObject({ ok: true });
-      expect(tried.presses).toHaveLength(2);
+    const twice = [
+      [1, 100],
+      [1, 100],
+    ];
+    const tried = await follow([[QUESTION], [QUESTION], [QUESTION], "quits"], {
+      press: ["unsent", "sent"],
+    });
+    expect(tried).toMatchObject({ ...PASSED, presses: twice });
+    // One that was never sent answers nothing, however the question went.
+    for (const then of ways) {
+      const said = await follow([[QUESTION], [QUESTION], ...then], { press: ["unsent"] });
+      expect(said).toMatchObject({ what: GONE, ok: false, presses: twice });
     }
+    const never = await follow([[QUESTION]], { press: ["unsent"] });
+    expect(never).toMatchObject({ what: UNPRESSED, ok: false });
   });
 
   it("#8609: presses nothing in an app that has quit, or in a question that went or changed since it was read", async () => {
@@ -1877,6 +1884,10 @@ describe("the question before a restart stops a working bot", () => {
       [again, alone, same, click].toSorted((a, b) => a - b),
     );
     expect(press).toContain('if (!Open(dialog, process)) return "gone";');
+    // Only what ends before the send says that nothing was sent.
+    expect(press.indexOf("if (-not $one.whole) { 'unsent'; exit 0 }")).toBeLessThan(click);
+    expect(press.match(/unsent/g)).toHaveLength(1);
+    expect(press).toMatch(/SendMessageTimeout\(dialog, 0x0466.+\n\s+\? "sent" : "unclear";/);
     // PowerShell can print a list of one as that one.
     expect(
       parseQuestions(

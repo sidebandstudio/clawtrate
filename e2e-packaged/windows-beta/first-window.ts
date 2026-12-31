@@ -650,10 +650,11 @@ export function parseQuestions(text: string): Asked[] {
 }
 
 /**
- * What came of a press: Windows says the dialog took it (`sent`) or doesn't say so (`failed`), the
- * dialog had gone (`gone`), or it said something else by then or wasn't alone (`changed`).
+ * What came of a press. Nothing was sent when the dialog had gone (`gone`), said something else by
+ * then or wasn't alone (`changed`), or couldn't be read whole (`unsent`). Otherwise Windows says
+ * that the dialog took it (`sent`), or doesn't, and it may still have reached it (`unclear`).
  */
-export type Press = "sent" | "failed" | "gone" | "changed";
+export type Press = "sent" | "unsent" | "unclear" | "gone" | "changed";
 
 /** What a dialog says and offers, line by line, as `pressScript` reads it again. */
 const linesOf = ({ texts, buttons }: Asked): string =>
@@ -696,7 +697,7 @@ public static class DialogPress {
     IntPtr result;
     if (!Open(dialog, process)) return "gone";
     return SendMessageTimeout(dialog, 0x0466, new IntPtr(button), IntPtr.Zero, 2, 5000, out result) != IntPtr.Zero
-      ? "sent" : "failed";
+      ? "sent" : "unclear";
   }
 }
 '@
@@ -705,7 +706,7 @@ ${readDialogs(asker.pid)}
 if ($questions.Count -eq 0) { 'gone'; exit 0 }
 $one = $questions[0]
 if ($questions.Count -ne 1 -or $one.dialog -ne ${Number(asked.dialog)}) { 'changed'; exit 0 }
-if (-not $one.whole) { 'failed'; exit 0 }
+if (-not $one.whole) { 'unsent'; exit 0 }
 $lines = New-Object 'Collections.Generic.List[string]'
 foreach ($each in $one.texts) { $lines.Add([string]$each.id + '=' + $each.text) }
 foreach ($each in $one.buttons) { $lines.Add([string]$each.id + '=' + $each.name) }
@@ -767,8 +768,8 @@ export interface Restart extends Pace {
  * Follows a restart the person asked for until the app has quit, and answers its question as a
  * person would: once, and only the one it must ask. The check fails when that question doesn't
  * come, says anything else, has another dialog beside it, goes before it is answered or comes
- * again, and when an app that must ask nothing asks. Only a press the dialog took answers it, and
- * no press follows that one.
+ * again, and when an app that must ask nothing asks. Only a press the dialog took answers it. A
+ * second press follows only one that was never sent.
  */
 export async function followRestart(restart: Restart): Promise<Seen> {
   const { question, because, limits } = restart;
@@ -830,14 +831,17 @@ export async function followRestart(restart: Restart): Promise<Seen> {
         // The app can have quit since that look began.
         if (restart.quit()) return closed();
         const button = one.buttons.find(({ name }) => name === question.press)!.id;
-        const did = await restart.press(one, button, left()).catch(() => "failed" as const);
+        const did = await restart.press(one, button, left()).catch(() => "unclear" as const);
         presses.push(did);
         if (did === "gone") return closed();
         if (did === "changed") return end(`${app}'s question changed before the trial answered it`);
         if (did === "sent") {
           answered = true;
           deadline = now() + limits.quit;
-        }
+        } else if (did !== "unsent")
+          return end(
+            `it is uncertain whether "${question.press}" in ${app}'s question was pressed`,
+          );
       }
     } else if (asked && open !== null) {
       if (!answered) return closed();
