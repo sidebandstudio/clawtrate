@@ -108,3 +108,15 @@ it("#8653: the uninstaller removes files by name and folders only when empty, ne
     /\$\{if\} \$1 == "file"\s+\$\{orIf\} \$1 == "unknown"\s+StrCpy \$clawtrateBusy \$0/,
   );
 });
+
+it("#8653: the wizard takes a folder for empty only when Windows says that its listing ended", () => {
+  // A listing that fails half-way can't be made on a runner, so this reads the script.
+  const look = block("Function", "clawtrateLookInside");
+  expect(look).toMatch(
+    /FindNextFileW\(p r0, p r2\) i\.r3 \?e'\s+Pop \$1\s+\$\{if\} \$3 = 0\s+StrCpy \$3 "unknown"\s+; No more files\.\s+\$\{if\} \$1 = 18\s+StrCpy \$3 "nothing"\s+\$\{endIf\}\s+\$\{exitDo\}/,
+  );
+  // Only that answer ends the search for a folder, apart from an install that is replaced.
+  expect(block("Function", "clawtrateOwnFolder")).toMatch(
+    /Call clawtrateLookInside\s+Pop \$0\s+\$\{if\} \$0 == "nothing"\s+\$\{exitDo\}/,
+  );
+});

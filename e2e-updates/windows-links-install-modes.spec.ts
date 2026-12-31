@@ -504,11 +504,57 @@ if (refusal === null)
       const list = await deny(locked, "RD");
       try {
         // The installer makes its folder before anything else.
-        await wizard(locked, () =>
-          expect.poll(() => existsSync(join(locked, "Clawtrate")), { timeout: 60_000 }).toBe(true),
-        );
+        await wizard(locked, {
+          seen: () =>
+            expect
+              .poll(() => existsSync(join(locked, "Clawtrate")), { timeout: 60_000 })
+              .toBe(true),
+        });
       } finally {
         await list();
+      }
+    });
+
+    test("#8653: the wizard stops before it changes anything when Windows lists none of four folders", async () => {
+      const { user } = folders();
+      setup(older, "/S", "/currentuser", `/D=${user}`);
+      const state = () => [holds(user), whole(registered("HKCU")), whole(entry("HKCU"))];
+      const before = state();
+      const levels = [join(mkdtempSync(join(root, "locked-")), "Clawtrate locked")];
+      while (levels.length < 4) levels.push(join(levels.at(-1)!, "Clawtrate"));
+      put(levels[3]!, { "resources/app.asar": "theirs" });
+      const theirs = holds(levels[0]!);
+      const listed: (() => Promise<void>)[] = [];
+      try {
+        // From the inside out, and back the other way: icacls lists the folder around its own.
+        for (const level of levels.toReversed()) listed.unshift(await deny(level, "RD"));
+        await wizard(levels[0]!, {
+          says: "choose another folder",
+          seen: (child) => expect.poll(() => child.exitCode, { timeout: 60_000 }).toBe(2),
+        });
+      } finally {
+        for (const list of listed) await list();
+      }
+      expect(holds(levels[0]!)).toEqual(theirs);
+      expect(state()).toEqual(before);
+    });
+
+    test("#8653: the wizard keeps an install for this account out of a damaged one for all users", async () => {
+      const { machine } = folders();
+      setup(older, "/S", "/allusers", `/D=${machine}`);
+      const lost = join(machine, "Uninstall Clawtrate.exe");
+      const kept = join(dirname(machine), "kept.exe");
+      cpSync(lost, kept);
+      rmSync(lost);
+      try {
+        const state = () => [holds(machine), whole(registered("HKLM")), whole(entry("HKLM"))];
+        const before = state();
+        await wizard(machine);
+        expect(value(registered("HKCU"), "InstallLocation")).toBe(join(machine, "Clawtrate"));
+        await uninstall("HKCU");
+        expect(state()).toEqual(before);
+      } finally {
+        cpSync(kept, lost);
       }
     });
 
@@ -588,9 +634,12 @@ if (refusal === null)
 
     /**
      * Installs through the wizard's pages, with `dir` typed as the folder, up to the last page, or
-     * only until `seen`.
+     * only until `seen`. With `says` it waits for a message with those words and closes it.
      */
-    async function wizard(dir: string, seen?: () => Promise<void>) {
+    async function wizard(
+      dir: string,
+      { says = "", seen }: { says?: string; seen?: (child: ChildProcess) => Promise<void> } = {},
+    ) {
       const child = spawn(installer, ["/currentuser"], { stdio: "ignore" });
       try {
         await once(child, "spawn");
@@ -600,11 +649,12 @@ if (refusal === null)
             WIZARD_PID: String(child.pid),
             WIZARD_FOLDER: dir,
             WIZARD_END: seen ? "" : "1",
+            WIZARD_SAYS: says,
           },
           stdio: ["ignore", "inherit", "inherit"],
           timeout: 120_000,
         });
-        await seen?.();
+        await seen?.(child);
       } finally {
         await end(child);
       }
@@ -650,6 +700,25 @@ public static class Wizard {
     }, IntPtr.Zero);
     return found;
   }
+  [DllImport("user32", CharSet=CharSet.Unicode, EntryPoint="SendMessageW")]
+  static extern IntPtr Read(IntPtr window, uint message, IntPtr room, System.Text.StringBuilder text);
+  public static IntPtr Saying(int process, string words) {
+    IntPtr found = IntPtr.Zero;
+    EnumWindows((window, data) => {
+      int id;
+      GetWindowThreadProcessId(window, out id);
+      if (id == process && IsWindowVisible(window))
+        EnumChildWindows(window, (child, more) => {
+          var text = new System.Text.StringBuilder(2000);
+          Read(child, 0x000D, new IntPtr(text.Capacity), text);
+          if (text.ToString().Contains(words)) found = window;
+          return found == IntPtr.Zero;
+        }, IntPtr.Zero);
+      return found == IntPtr.Zero;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static void Close(IntPtr window) { PostMessageW(window, 0x0010, IntPtr.Zero, IntPtr.Zero); }
   public static void Type(IntPtr control, string text) { SendMessageW(control, 0x000C, IntPtr.Zero, text); }
   public static void Press(IntPtr control) { PostMessageW(control, 0x00F5, IntPtr.Zero, IntPtr.Zero); }
 }
@@ -666,6 +735,11 @@ Wait-For 'its folder page' { [Wizard]::Control($id, 1019) -ne [IntPtr]::Zero }
 [Wizard]::Type([Wizard]::Control($id, 1019), $env:WIZARD_FOLDER)
 Wait-For 'a button for that folder' { [Wizard]::Control($id, 1) -ne [IntPtr]::Zero }
 [Wizard]::Press([Wizard]::Control($id, 1))
+if ($env:WIZARD_SAYS) {
+  Wait-For 'its message' { [Wizard]::Saying($id, $env:WIZARD_SAYS) -ne [IntPtr]::Zero }
+  [Wizard]::Close([Wizard]::Saying($id, $env:WIZARD_SAYS))
+  exit 0
+}
 Wait-For 'the installation' { [Wizard]::Control($id, 1019) -eq [IntPtr]::Zero }
 if (-not $env:WIZARD_END) { exit 0 }
 $script:steady = 0

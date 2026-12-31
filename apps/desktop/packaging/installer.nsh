@@ -277,14 +277,64 @@
 
 ; After the folder page. As in the template, a folder without Clawtrate in its path gets a Clawtrate
 ; folder inside it. So does one that already holds other files, or that Windows doesn't list. The
-; folder of an install Windows knows of stays its folder, also when that install is damaged. A
-; silent install and /D= skip this.
+; folder of an install that this one replaces stays its folder, also when that install is damaged:
+; an install for one account leaves the one for all users alone. A silent install and /D= skip this.
 !macro customPageAfterChangeDir
+  ; What the install folder holds, on the stack: "nothing", also when it isn't there, "something", or
+  ; "unknown" when Windows doesn't say. NSIS's own FindNext doesn't tell the end from a failure.
+  Function clawtrateLookInside
+    Push $0
+    Push $1
+    Push $2
+    Push $3
+    StrCpy $1 "$INSTDIR\*.*"
+    StrCpy $3 "unknown"
+    ; A WIN32_FIND_DATAW, which has the name after 11 numbers.
+    System::Alloc 592
+    Pop $2
+    System::Call 'kernel32::FindFirstFileW(w r1, p r2) p.r0 ?e'
+    Pop $1
+    ${if} $0 = -1
+      ; No such file, no such path.
+      ${if} $1 = 2
+      ${orIf} $1 = 3
+        StrCpy $3 "nothing"
+      ${endIf}
+    ${else}
+      ${do}
+        System::Call '*$2(i, i, i, i, i, i, i, i, i, i, i, &w260 .r1)'
+        ${if} $1 != "."
+        ${andIf} $1 != ".."
+          StrCpy $3 "something"
+          ${exitDo}
+        ${endIf}
+        System::Call 'kernel32::FindNextFileW(p r0, p r2) i.r3 ?e'
+        Pop $1
+        ${if} $3 = 0
+          StrCpy $3 "unknown"
+          ; No more files.
+          ${if} $1 = 18
+            StrCpy $3 "nothing"
+          ${endIf}
+          ${exitDo}
+        ${endIf}
+      ${loop}
+      System::Call 'kernel32::FindClose(p r0)'
+    ${endIf}
+    System::Free $2
+    StrCpy $0 $3
+    Pop $3
+    Pop $2
+    Pop $1
+    Exch $0
+  FunctionEnd
+
   Page custom clawtrateOwnFolder
   Function clawtrateOwnFolder
     !insertmacro GetDParameter $R0
     ${ifNot} ${isUpdated}
     ${andIf} $INSTDIR != $R0
+      StrCpy $R2 $INSTDIR
       ${StrContains} $0 "${APP_FILENAME}" $INSTDIR
       ${if} $0 == ""
         StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
@@ -293,39 +343,26 @@
       StrCpy $R1 0
       ${do}
         ReadRegStr $0 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
-        ReadRegStr $1 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
         ${if} $INSTDIR == $0
-        ${orIf} $INSTDIR == $1
           ${exitDo}
         ${endIf}
-        ; Any folder that can be listed has "." in it.
-        FindFirst $0 $1 "$INSTDIR\*.*"
-        ${if} $1 == ""
-          StrCpy $1 $INSTDIR
-          System::Call 'kernel32::GetFileAttributesW(w r1) i.r1 ?e'
-          Pop $0
-          ${if} $1 = -1
-            ; No such file, no such path.
-            ${if} $0 = 2
-            ${orIf} $0 = 3
-              ${exitDo}
-            ${endIf}
+        ${if} $installMode == "all"
+          ReadRegStr $0 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+          ${if} $INSTDIR == $0
+            ${exitDo}
           ${endIf}
+        ${endIf}
+        Call clawtrateLookInside
+        Pop $0
+        ${if} $0 == "nothing"
+          ${exitDo}
+        ${endIf}
+        ${if} $0 == "unknown"
           IntOp $R1 $R1 + 1
           ${if} $R1 > 3
-            ${exitDo}
-          ${endIf}
-        ${else}
-          ${do}
-            ${if} $1 != "."
-            ${andIf} $1 != ".."
-              ${exitDo}
-            ${endIf}
-            FindNext $0 $1
-          ${loop}
-          FindClose $0
-          ${if} $1 == ""
-            ${exitDo}
+            MessageBox MB_OK|MB_ICONEXCLAMATION "Windows doesn't show what is in this folder:$\r$\n$R2$\r$\n$\r$\nRun the installer again and choose another folder." /SD IDOK
+            SetErrorLevel 2
+            Quit
           ${endIf}
         ${endIf}
         StrCpy $INSTDIR "$INSTDIR\${APP_FILENAME}"
