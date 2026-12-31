@@ -338,7 +338,12 @@ export const PING_INTERVAL_MS = 30_000;
 /** Bound the number of request bodies kept while another program holds a file. */
 const MAX_WAITING_SAVES = 32;
 const SAVE_WAITING = "Another save is still waiting for this file. Try again.";
-/** An answer while an installer is about to end this engine. An app of any version shows it as it is. */
+/**
+ * An answer while an installer is about to end this engine. Question and ordinary approval cards show
+ * these words, in older apps too. A Mac or PC's email, draft and blocked-Mac cards show a general line
+ * of their own. An approval's notification on an iPhone says that it still waits, or in older apps,
+ * wrongly, that it was answered or is no longer waiting.
+ */
 export const ANSWER_AFTER_UPDATE = "Clawtrate is updating. Try again in a moment.";
 interface FileSave {
   connection: Connection;

@@ -926,6 +926,8 @@ onSessionEnd(app, {
   },
   kept() {
     sessionAsked = false;
+    // The app quits all the same, so what it holds stays held.
+    if (quitting) return;
     // A restart under way may have a pause of its own.
     if (!restarting || !updateHolds) void engineProcess?.pauseRuns(false);
   },

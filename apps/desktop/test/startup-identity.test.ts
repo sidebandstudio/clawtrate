@@ -3503,6 +3503,15 @@ describe("leaving Clawtrate on Windows", () => {
     ]);
   });
 
+  it("#8652: a sign-out cancelled while Clawtrate quits for the installer lets no answer through", async () => {
+    const { options } = await onWindows();
+    await options.pauseRuns!(true, false, true);
+    options.quitAfterLaunch!();
+    sessionEnds();
+    sessionSettled(false);
+    expect(new Set(pauses())).toEqual(new Set(["engine.pauseRuns true and answers"]));
+  });
+
   it("#8652: an answer that came just before answers were held is in Restart's last look", async () => {
     const { options } = await onWindows();
     const reads = () => recorded.runtimeUse.filter((use) => use === "client.readNow").length;
