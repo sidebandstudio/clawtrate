@@ -54,7 +54,7 @@ export function EnableFreeModels({
       <p className="b-hint" role="status">
         {owner
           ? `This enables free models for any bot on ${connection.computer ?? "this computer"}. Don’t send anything private.`
-          : "Only the owner can enable free models. Choose another model or ask the owner."}
+          : "Only the owner can enable free models."}
       </p>
       {owner && (
         <button

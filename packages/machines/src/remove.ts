@@ -21,9 +21,6 @@ export const REMOVE_TIMEOUT_MS = 2 * 60_000;
 
 const REMOVE_STEPS: readonly RemoveStep[] = ["root", "home", "link", "program"];
 
-/** The line an administrator may run on the box to turn lingering off for `user`. */
-export const lingerOffCommandFor = (user: string): string => `loginctl disable-linger ${user}`;
-
 export async function remove(
   transport: Transport,
   name: string,
@@ -114,8 +111,8 @@ function isAdded(value: unknown): value is { httpsPort: number } {
 
 /**
  * `removed`, with lingering as the script read it: null where it read none (a Mac). An answer other
- * than its three words is `unknown`, and so is `on` with a user that fails the user pattern, since
- * no line can be built for it: `on` is said only with its `lingerOffCommand`.
+ * than its three words is `unknown`, and so is `on` with a user that fails the user pattern, as
+ * an unrecognised user tells us nothing about the account the engine ran on.
  */
 function removedWith(lines: Map<string, string>): RemoveResult {
   const commands = tailscaleOffCommands(lines.get("tunnel"));
@@ -129,7 +126,8 @@ function removedWith(lines: Map<string, string>): RemoveResult {
   return {
     state: "removed",
     lingering,
-    lingerOffCommand: lingering === "on" ? lingerOffCommandFor(user) : null,
+    // Other programs may rely on lingering. Leave it on and offer no command to disable it.
+    lingerOffCommand: null,
     ...left,
   };
 }

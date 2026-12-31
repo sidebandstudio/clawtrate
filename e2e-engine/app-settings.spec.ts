@@ -63,6 +63,7 @@ async function withPip(
   page: Page,
   engine: Engine,
   parts: (client: EngineClient) => readonly AppSettingsPart[],
+  ownMac = false,
 ) {
   // "#call <tool> <json>": the bot calls that engine tool, then says what it answered.
   engine.plays.push((text) => {
@@ -71,8 +72,13 @@ async function withPip(
     const input = JSON.parse(called[2]!) as Record<string, unknown>;
     return [{ type: "tool", id: `call-${called[1]}`, tool: called[1]!, input, tell: true }];
   });
-  const url = await engine.openAsOwner(page);
+  const url = await engine.openAsOwner(page, { ownMac });
   const client = engine.ownerHost().client as EngineClient;
+  if (ownMac)
+    client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, bundledEngine: true },
+    }));
   const stop = carryOn(client, parts(client), (work) => work(), HOME);
   for (const name of ["Pip", "Otto"])
     await command(url, ({ connection }) => ({
@@ -280,8 +286,17 @@ test("#3873: a bot sets this app's updates to Beta and back and downloads one wh
     await expect(
       page.getByText("Pip started downloading Clawtrate 1.4.0 on studio.", { exact: true }).first(),
     ).toBeVisible();
-    await expect(page.getByText(/only the person can restart to update/).first()).toBeVisible();
+    // The bot started a download. Only the person can restart, if the app offers it later.
+    await expect(
+      page
+        .getByText("The person can check Settings › Updates there and restart if offered.")
+        .first(),
+    ).toBeVisible();
     expect(at.state.kind).toBe("downloading");
+    expect(at.install).toEqual({
+      kind: "unavailable-in-this-build",
+      reason: "no-verified-download",
+    });
     // It is only told: there is nothing to undo.
     await expect(page.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
   } finally {
@@ -358,7 +373,7 @@ for (const width of [1440, 390]) {
     });
     try {
       const host = await speechHost(page, folder);
-      const { send, lines } = await withPip(page, engine, () => [host.part]);
+      const { send, lines } = await withPip(page, engine, () => [host.part], true);
       await page.setViewportSize({ width, height: 900 });
       const line = page.getByTestId("voice-key-line");
       const sheet = page.getByTestId("speech-sheet");
@@ -375,7 +390,7 @@ for (const width of [1440, 390]) {
 
       await ask();
       await expect(line.getByRole("status")).toHaveText(
-        "In Voice settings, paste your OpenAI API key and press Use OpenAI.",
+        "Dictate needs a key for OpenAI on this device.",
       );
       await line.getByRole("button", { name: "Open Voice settings" }).click();
       await field.fill(KEY);
@@ -386,7 +401,7 @@ for (const width of [1440, 390]) {
       await page.keyboard.press("Escape");
       await expect(sheet).toHaveCount(0);
       await leaveSettings();
-      await said("OpenAI refused the key. Paste another one on the same page.");
+      await said("OpenAI refused the key. This is for Clawtrate on studio.");
       // The line stays, and the next try waits on it.
       await expect(line).toHaveCount(1);
       await ask();
@@ -396,10 +411,9 @@ for (const width of [1440, 390]) {
       await sheet.getByRole("button", { name: "Use OpenAI" }).click();
       await expect(sheet).toHaveCount(0);
       await leaveSettings();
-      await said(
-        "Your OpenAI key works. Dictation uses it now. To get the Dictate button beside Send, " +
-          "turn on Show microphone on the same page.",
-      );
+      const hidden =
+        "The Dictate button is hidden because Show microphone is off. This is for Clawtrate on studio.";
+      await said(`Your OpenAI key works. Dictation uses it now. ${hidden}`);
       await expect(line).toHaveCount(0);
       // It is no line of the record: nothing to undo, and nothing after the page loads again.
       await expect(lines).toHaveCount(0);
@@ -410,20 +424,24 @@ for (const width of [1440, 390]) {
       await host.store.leave("device");
       await ask();
       await expect(line.getByRole("status")).toHaveText(
-        "Your OpenAI key is saved. In Voice settings, press Use OpenAI.",
+        "Your OpenAI key is saved, but Dictate isn't using it.",
       );
       await line.getByRole("button", { name: "Open Voice settings" }).click();
       await sheet.getByRole("button", { name: "Use OpenAI" }).click();
       await expect(sheet).toHaveCount(0);
       await leaveSettings();
       const saved = "Dictation uses the OpenAI key you saved earlier.";
-      const show = "To get the Dictate button beside Send, turn on Show microphone";
-      await said(`${saved} ${show} on the same page.`);
-      // Asked once more, there is no page to open.
+      await said(`${saved} ${hidden}`);
+      // Already in use. Wait for this reply's link, since the earlier refusal has one too.
+      const speechLinks = page
+        .getByTestId("transcript")
+        .getByRole("button", { name: "Open speech key" });
+      const before = await speechLinks.count();
       await ask();
-      await said(`${saved} To replace it, open Settings › Voice. ${show} in Settings › Voice.`);
+      await expect(speechLinks).toHaveCount(before + 1);
       await expect(line).toHaveCount(0);
       expect(host.sent).toHaveLength(2);
+      await expect(speechLinks.last()).toBeVisible();
 
       const shown = await page.evaluate(() => document.documentElement.outerHTML);
       await engine.close();

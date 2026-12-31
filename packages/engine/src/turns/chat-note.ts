@@ -12,7 +12,7 @@ import { wordsElsewhere } from "../briefs/commands.ts";
 import { cantBeGiven, keptFromBot, googleReadOnly } from "../connections/google-models.ts";
 import { readTask } from "../tools/read-task.ts";
 import type { EngineRecord } from "../record.ts";
-import type { KeptChatNote, Message, NewEvent, StateView, Task } from "../types.ts";
+import type { ChatNote, KeptChatNote, Message, NewEvent, StateView, Task } from "../types.ts";
 import type { ChatGiven, ChatGoing } from "../wire/frames.ts";
 import { replyWords } from "./commands.ts";
 import {
@@ -198,7 +198,7 @@ function whyNot(
   }
   // Its run asks for a Member's request too, whatever the bot is set to.
   const asks = target.permissions === "ask" || (state.team() && request?.allowed === "operate");
-  const member = asks ? undefined : memberIn(state, [chat.taskId]);
+  const member = asks ? undefined : memberIn(state, [chat.taskId], true);
   if (member !== undefined) {
     return `${target.name} makes changes without asking, and ${member} wrote here`;
   }
@@ -240,12 +240,16 @@ function chatPicked(state: StateView, requested: ChatRequested) {
   const { source, target, request, text, approved, asking } = requested;
   const chat = state.botTeamChat(source.id);
   if (chat?.open !== true || chat.taskId !== source.id) return undefined;
-  // One that waits can still be taken back. A bot's answer stays, whenever the lead reads it.
-  const waiting = [...state.waitingMessages(chat.taskId)].filter(
-    (id) => state.message(id)?.fromTask === undefined,
-  );
+  // One that waits can still be taken back, and one stopped before its bot had it was given to
+  // nobody. A bot's answer stays, whenever the lead reads it.
+  const ungiven = [
+    ...[...state.waitingMessages(chat.taskId)].filter(
+      (id) => state.message(id)?.fromTask === undefined,
+    ),
+    ...state.stoppedUngiven(chat.taskId),
+  ];
   const given = state.chatNotesGiven(chat.taskId, target.id);
-  const without = [...waiting, ...given.flatMap(({ read }) => read.map(({ id }) => id))];
+  const without = [...ungiven, ...given.flatMap(({ read }) => read.map(({ id }) => id))];
   // After a yes only what the card listed is looked up, however much was said since.
   const ids = approved?.ids;
   const found =
@@ -275,7 +279,7 @@ function chatPicked(state: StateView, requested: ChatRequested) {
   const left = (approved?.left ?? 0) + entries.length - kept.length;
   const withheld =
     ids !== undefined && kept.length === 0 && state.anySaidInChat(chat, [...without, ...ids]);
-  return { chat, waiting, about, more, kept, left, withheld };
+  return { chat, ungiven, about, more, kept, left, withheld };
 }
 
 /**
@@ -326,10 +330,16 @@ export function chatNoteEvents(
     const text = `${target.name} wasn't given what was said here: ${picked.why}.`;
     return [line(chat.taskId, to.chatOrdinal, text, {})];
   }
-  const { waiting, about, more, kept, left, withheld } = picked;
+  const { ungiven, about, more, kept, left, withheld } = picked;
   const counts = { messages: kept.length, left, ...(more && { more: true as const }) };
   const chatGiven: ChatGiven = { kind: "team-chat-given", ...counts };
-  const { said, ...speaker } = chatSpeaker(state, chat.taskId, waiting, chat.name);
+  const { said, ...speaker } = chatSpeaker(state, chat.taskId, ungiven, chat.name);
+  // Its run has begun and its program doesn't have it yet, so it can still be stopped before that.
+  const begun = state.runningTurn(chat.taskId);
+  const open =
+    begun?.handed === false && state.message(begun.messageId)?.fromTask === undefined
+      ? begun.messageId
+      : undefined;
   const googleFrom = googleReadOnly(
     state,
     kept.flatMap(({ id }) => writtenIn(state, chat.taskId, id) ?? []),
@@ -338,11 +348,27 @@ export function chatNoteEvents(
     line(to.taskId, to.ordinal, lineText(chat.name, target.name, chatGiven, withheld), {
       fromTask: chat.taskId,
       chatGiven,
-      chatNote: { read: kept.map(({ id, at }) => ({ id, at })), ...about, said },
+      chatNote: {
+        ...{ read: kept.map(({ id, at }) => ({ id, at })), ...about, said },
+        ...(open !== undefined && {
+          ifStopped: { id: open, ...speakerBut(state, chat, [...ungiven, open]) },
+        }),
+      },
       ...(googleFrom.length > 0 && { googleFrom }),
       ...speaker,
     }),
   ];
+}
+
+/** Who the note is from but for the messages `ungiven`; `alone`: nobody else spoke there. */
+function speakerBut(
+  state: StateView,
+  chat: { taskId: string; name: string },
+  ungiven: readonly string[],
+): Omit<NonNullable<ChatNote["ifStopped"]>, "id"> {
+  const { said, speaker } = chatSpeaker(state, chat.taskId, ungiven, chat.name);
+  const alone = state.wordsInChat(chat.taskId, ungiven).length === 0;
+  return { ...(alone ? { alone: true as const } : speaker && { speaker }), said };
 }
 
 /** Every line quoted, and no message kept for being the first. */
@@ -368,7 +394,7 @@ export function chatNoteText(
   const note = state.chatNote(messageId);
   const reader = note && state.task(note.taskId)?.botId;
   if (note === undefined || reader === undefined) return undefined;
-  const member = asks ? undefined : memberIn(state, [note.chatId]);
+  const member = asks ? undefined : memberIn(state, [note.chatId], true);
   if (member !== undefined) {
     const why =
       `What was said in the chat of the bot team "${plain(note.team)}" isn't given to you: this ` +

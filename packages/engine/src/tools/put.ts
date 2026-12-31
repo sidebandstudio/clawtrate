@@ -137,20 +137,21 @@ export type NamedFile = TaskFile & { from?: string };
  * The files a message sent to the task names, from their ids, or why they are refused. With
  * `sending` (`message.send`'s), an id may also name a held file (`StateView.heldFile`), which counts
  * against the task's room and the files waiting as a file of its size put now does; with `keeping`
- * (`file.keep`'s) none may. Every waiting file a message takes is named here, so here alone, with a
- * team, it takes none of someone else's.
+ * (`file.keep`'s) none may. With `again` they are all those of a run sent again, however many. Every
+ * waiting file a message takes is named here, so here alone, with a team, it takes none of someone
+ * else's.
  */
 export function messageFiles(
   state: StateView,
   taskId: string,
   ids: unknown,
-  sending?: { from: From | undefined; keeping?: true },
+  sending?: { from: From | undefined; keeping?: true; again?: true },
 ): { files: NamedFile[] } | { refused: string } {
   if (ids === undefined) return { files: [] };
   if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
     return { refused: "A message's files are named by their ids." };
   }
-  if (ids.length > MAX_MESSAGE_FILES) {
+  if (ids.length > MAX_MESSAGE_FILES && !sending?.again) {
     return { refused: `A message carries at most ${MAX_MESSAGE_FILES} files.` };
   }
   if (new Set(ids).size !== ids.length) return { refused: "A file is named twice." };

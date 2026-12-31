@@ -10,6 +10,7 @@ import {
   type ConnectionState,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { skillRemovalUpdate } from "../feature-update.tsx";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { OWN_MARK } from "../menu-rows.ts";
@@ -84,6 +85,7 @@ export function SkillsSection({
   agent,
   unused,
   commandsRev,
+  filesRev,
   runs,
   admin,
   connection,
@@ -104,6 +106,8 @@ export function SkillsSection({
   unused: readonly string[];
   /** The bot's `commandsRev`: the list is read again when its agent reports a new one. */
   commandsRev: number;
+  /** The bot's `filesRev`: another once a skill of its own changed, on any device. */
+  filesRev?: number | undefined;
   /** The bot's running tasks: read again as one starts or ends, which is when shared skills come. */
   runs: string;
   admin: boolean;
@@ -135,7 +139,7 @@ export function SkillsSection({
     return () => {
       live = false;
     };
-  }, [bridge, botId, commandsRev, runs, removed, reads]);
+  }, [bridge, botId, commandsRev, filesRev, runs, removed, reads]);
 
   const undo = async (skill: RemovedSkill) => {
     setUndoing(true);
@@ -495,6 +499,7 @@ function SkillEditor({
       });
     });
 
+  const update = skillRemovalUpdate(error, connection.computer);
   const { edit, since: later, another, settled } = overRead(kept, read);
   const since = working === "save" ? null : later;
   const { text, description } = edit ?? read ?? { text: "", description: "" };
@@ -613,8 +618,8 @@ function SkillEditor({
       )}
       {error && (
         <p className="b-field-error" role="alert">
-          {error}{" "}
-          {!read && (
+          {update?.line ?? error} {update?.button}
+          {!read && !update && (
             <button
               type="button"
               className="button"

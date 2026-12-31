@@ -199,6 +199,85 @@ it("#8300: a rename reads one task row even with 1500 chats", () => {
   }
 });
 
+it("#8579: each step of a run reads one task row, and lists the same as a full read", () => {
+  const path = recordPath();
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  const chats = Array.from({ length: 30 }, (_, i) => taskIdOf(createTask(record, `create-${i}`)));
+  const taskId = chats[7]!;
+  const list = (kept?: ShellTaskList) =>
+    record.shell(0, false, false, false, undefined, kept).tasks;
+  expect(list(record.taskList)).toHaveLength(30);
+  let n = 0;
+  const step = (kind: string, payload: Frame, made = kind) => {
+    const { events } = record.commit({ id: `run-${++n}`, at: 2000 + n, kind, payload });
+    expect(events.map((event) => event.kind)).toContain(made);
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    let listed;
+    let read;
+    try {
+      listed = list(record.taskList);
+      read = all.mock.contexts.flatMap((statement, i) =>
+        (statement as StatementSync).sourceSQL.includes("AS last_message_at")
+          ? (all.mock.results[i]!.value as { id: string }[]).map((row) => row.id)
+          : [],
+      );
+    } finally {
+      all.mockRestore();
+    }
+    expect(read, made).toEqual([taskId]);
+    expect(listed, made).toEqual(list());
+    return events[0]!.payload;
+  };
+  const say = { taskId, text: "Pack for the trip" };
+  const turnId = step("message.send", say, "message.sent").startsTurn;
+  step("turn.begin", { turnId, canSteer: true }, "turn.began");
+  step("turn.hand", { turnId, told: [] }, "turn.handed");
+  step("turn.message", { turnId, messageId: "note", text: "Looking.", whole: true }, "bot.message");
+  step("turn.progress", { turnId, messageIds: ["note"], progress: true }, "message.progress");
+  const { messageId } = step("message.send", { ...say, queue: true }, "message.sent");
+  step("queued.send-now", { messageId }, "message.steered");
+  step("message.hand", { messageId }, "message.handed");
+  step("turn.stop", { turnId }, "turn.stopping");
+  step("turn.end", { turnId, status: "stopped" }, "turn.ended");
+});
+
+it("#8987: a file put, taken off, kept or handed over reads one task row, and lists the same as a full read", () => {
+  const record = testRecord();
+  const chats = Array.from({ length: 30 }, (_, i) => taskIdOf(createTask(record, `create-${i}`)));
+  const taskId = chats[7]!;
+  const list = (kept?: ShellTaskList) =>
+    record.shell(0, false, false, false, undefined, kept).tasks;
+  list(record.taskList);
+  let n = 0;
+  const step = (kind: string, payload: Frame, made: string) => {
+    const { events } = record.commit({ id: `file-${++n}`, at: 2000 + n, kind, payload });
+    expect(events.map((event) => event.kind)).toEqual([made]);
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    let listed;
+    let read;
+    try {
+      listed = list(record.taskList);
+      read = all.mock.contexts.flatMap((statement, i) =>
+        (statement as StatementSync).sourceSQL.includes("AS last_message_at")
+          ? (all.mock.results[i]!.value as { id: string }[]).map((row) => row.id)
+          : [],
+      );
+    } finally {
+      all.mockRestore();
+    }
+    expect(read, made).toEqual([taskId]);
+    expect(listed, made).toEqual(list());
+    return events[0]!.payload.file as { id: string };
+  };
+  const file = { taskId, name: "trip.png", type: "image/png", size: 3, hash: "a".repeat(64) };
+  const { id } = step("file.put", file, "file.put");
+  step("file.keep", { taskId, fileIds: [id] }, "files.kept");
+  step("file.drop", { fileId: id }, "file.dropped");
+  step("file.send", { ...file, caption: "The map" }, "file.sent");
+});
+
 it("#8300: chats that begin anew at a start, and a Mac to use, are read again in full", () => {
   const path = recordPath();
   const record = testRecord(path);

@@ -452,7 +452,6 @@ const WHY: {
     title: "a run stopped for the bot's rules says so, and where to change them",
     error: { kind: "other", rules: true },
     line: "The agent couldn't enforce the bot's rules for this run.",
-    instead: "Review Rules in the bot's settings, then try again.",
     opens: `${OPENS} The message includes “The agent couldn't enforce the bot's rules for that run.”`,
   },
   {
@@ -460,7 +459,6 @@ const WHY: {
     title: "a run at the limit for free models says so, and what to do next",
     error: { kind: "usage-limit", free: true },
     line: "This run reached the limit for free models.",
-    instead: "Try again later or choose a model from another provider.",
     opens: `${OPENS} The message includes “That run reached the limit for free models.”`,
   },
   {
@@ -512,12 +510,18 @@ for (const size of SHOWN) {
         await recorded(page, error);
         await panel.getByTestId("help-check").click();
         await expect(panel.getByTestId("help-attempt")).toContainText(line);
+        if (error.free)
+          await expect(panel.getByTestId("help-attempt-fix")).toHaveText("Change model");
         const next = panel.getByTestId("help-attempt-instead");
         if (instead) await expect(next).toHaveText(instead);
         else await expect(next).toHaveCount(0);
         await expect(panel.getByTestId("help-ask-opens")).toHaveText(opens);
         await expect(panel.getByTestId("help-ask")).toHaveText("Ask Otto to fix this");
         await picture(panel, `get-help-engine-${name}-dark-${size.name}.png`);
+        if (error.rules) {
+          await panel.getByRole("button", { name: "Open Rules" }).click();
+          await expect(panel).toHaveCount(0);
+        }
       });
 
     test("#1649: Get help says when no bot can answer, and keeps its own repairs", async ({

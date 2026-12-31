@@ -26,8 +26,11 @@ export type CheckInTarget = "new-task" | "one-task";
 
 /** How long a routine the person deleted is kept, with its runs, so Undo can put it back. */
 export const REMOVED_KEEP_MS = 60 * 60 * 1000;
-/** A bot holds at most this many check-ins it scheduled itself. */
+/** A bot holds at most this many check-ins it scheduled itself, not counting those over (`isOver`). */
 export const MAX_BOT_CHECKINS = 10;
+export const BOT_CHECKINS_FULL =
+  `You already have ${MAX_BOT_CHECKINS} check-ins you scheduled, the most a bot may. ` +
+  "The person can remove one.";
 export type PauseReason = "person" | "imported" | "bot-removed" | "team" | "team-lost";
 /**
  * `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here.
@@ -324,7 +327,7 @@ export interface CheckInView extends RoutineFileView {
   lastRunWithTask(checkInId: string): CheckInRun | undefined;
   /** Whether the check-in has a run for that slot. */
   ranAt(checkInId: string, slot: number): boolean;
-  /** How many check-ins the bot has that it made itself. */
+  /** How many check-ins the bot has that it made itself, not counting those over (`isOver`). */
   botMadeCheckIns(botId: string): number;
   /** How many check-ins the bot has on. */
   checkInsOn(botId: string): number;
@@ -379,14 +382,17 @@ function wasTeamChat(db: DatabaseSync, taskId: string): boolean {
  * Whether a person's brief left a team chat for the task it keeps now (#6627). It names its chat as
  * it is made and never another, so only a task one of its own runs made can be a replacement: for
  * any other its creation isn't looked up. That lookup starts at the first team chat and ends at the
- * creation. A deleted task has no events left to say who made it, so its brief is looked up.
+ * creation. A deleted task has no events left to say who made it, so its brief is looked up. A task's
+ * creation is its first event: every run asks, and a chat routines write in has tens of thousands.
  */
 function leftTeamChat(db: DatabaseSync, id: string, taskId: string): boolean {
   const made = db
     .prepare(
       `SELECT max(json_extract(ran.payload_json, '$.run.checkInId') = ?) AS by_run
        FROM events made JOIN events ran ON ran.command_id = made.command_id
-       WHERE made.task_id = ? AND made.kind = 'task.created' AND ran.kind = 'checkin.ran'`,
+       WHERE made.sequence = (SELECT sequence FROM events
+           WHERE task_id = ? AND kind = 'task.created' ORDER BY sequence LIMIT 1)
+         AND ran.kind = 'checkin.ran'`,
     )
     .get(id, taskId);
   const there = db.prepare("SELECT 1 FROM tasks WHERE id = ?").get(taskId) !== undefined;
@@ -634,7 +640,10 @@ export function checkInView(db: DatabaseSync): CheckInView {
         db
           .prepare(
             `SELECT COUNT(*) AS made FROM check_ins
-             WHERE bot_id = ? AND made_by = 'bot' AND removed_at IS NULL`,
+             WHERE bot_id = ? AND made_by = 'bot' AND removed_at IS NULL
+               AND NOT (enabled = 0 AND EXISTS (SELECT 1 FROM check_in_runs
+                 WHERE check_in_id = check_ins.id
+                   AND slot = json_extract(check_ins.schedule_json, '$.at')))`,
           )
           .get(botId)?.made ?? 0,
       ),
@@ -649,6 +658,12 @@ export function checkInView(db: DatabaseSync): CheckInView {
       ),
   };
 }
+
+/** Whether it is a one-time check-in whose time came: it is off for good, and nobody paused it. */
+export const isOver = (
+  state: CheckInView,
+  { id, enabled, schedule }: Pick<CheckIn, "id" | "enabled" | "schedule">,
+): boolean => !enabled && schedule.kind === "once" && state.ranAt(id, schedule.at);
 
 /** Each bot with its count of check-ins on and the time of its next one. */
 export function withCheckIns<T extends { id: string }>(
@@ -672,6 +687,25 @@ export function withCheckIns<T extends { id: string }>(
       nextCheckInAt: orNull(row?.next_run_at, Number),
     };
   });
+}
+
+/** Once Undo expires, keep the source with the local bot that lost the routine until
+ * that landing either arrives or gives up its source. */
+const purgedOnLanding = (botId: string) => `purged-landing-routine:${botId}:`;
+
+export function endRoutineLanding(db: DatabaseSync, botId: string, abandonedSource?: string): void {
+  const prefix = purgedOnLanding(botId);
+  if (abandonedSource !== undefined) {
+    // A previous, completed move can have exactly the same source. A deletion without
+    // a row or a purge record tying it to this copy must stand.
+    db.prepare(
+      `DELETE FROM removed_check_in_sources WHERE instr(source_id, ?) = 1 AND source_id IN (
+         SELECT source_id FROM check_ins WHERE bot_id = ? AND removed_at IS NOT NULL
+         UNION ALL SELECT value FROM meta WHERE instr(key, ?) = 1
+       )`,
+    ).run(`${abandonedSource}:routine:`, botId, prefix);
+  }
+  db.prepare("DELETE FROM meta WHERE instr(key, ?) = 1").run(prefix);
 }
 
 /**
@@ -934,10 +968,18 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     const id = idOf(event);
     const row = db
       .prepare(
-        `SELECT team_target, task_id, started_by_task FROM check_ins
+        `SELECT team_target, task_id, started_by_task, bot_id, source_id FROM check_ins
          WHERE id = ? AND removed_at IS NOT NULL`,
       )
       .get(id);
+    if (typeof row?.source_id === "string") {
+      const botId = String(row.bot_id);
+      const source = db
+        .prepare("SELECT source FROM bots WHERE id = ? AND arrived IS NOT 1")
+        .get(botId)?.source;
+      if (typeof source === "string" && row.source_id.startsWith(`${source}:routine:`))
+        writeMeta(db, purgedOnLanding(botId) + id, row.source_id);
+    }
     if (row?.task_id != null) {
       const taskId = String(row.task_id);
       if (

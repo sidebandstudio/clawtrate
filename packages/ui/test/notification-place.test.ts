@@ -256,7 +256,7 @@ it.each(["reply", "question"] as const)(
     };
     await show({ ...state, tasksByBot: { otto: [row] } });
     expect(chatOnScreen).toHaveBeenLastCalledWith(null);
-    expect(showing).toHaveBeenLastCalledWith(null);
+    expect(showing).toHaveBeenLastCalledWith(null, null);
     expect(reads).toEqual([]);
     expect(badge()).toBe(1);
     // Closing and bringing the Mac window back still leaves Settings over the chat.
@@ -272,7 +272,7 @@ it.each(["reply", "question"] as const)(
     expect(badge()).toBe(1);
     await settings(false);
     expect(chatOnScreen).toHaveBeenLastCalledWith(KEY);
-    expect(showing).toHaveBeenLastCalledWith("otto");
+    expect(showing).toHaveBeenLastCalledWith("otto", KEY);
     expect(reads).toEqual([expect.objectContaining({ key: KEY, readThrough: 2 })]);
     expect(badge()).toBe(0);
   },
@@ -288,7 +288,7 @@ it("#7243: a chat visible beside another app reads a reply without keyboard focu
   const row = { ...state.tasksByBot.otto![0]!, updatedAt: 2, readThrough: 2, unread: true };
   await show({ ...state, tasksByBot: { otto: [row] } });
   expect(chatOnScreen).toHaveBeenLastCalledWith(KEY);
-  expect(showing).toHaveBeenLastCalledWith("otto");
+  expect(showing).toHaveBeenLastCalledWith("otto", KEY);
   expect(reads).toEqual([expect.objectContaining({ key: KEY, readThrough: 2 })]);
   expect(badge()).toBe(0);
 });
@@ -332,6 +332,25 @@ it.each(["dialog", "hidden window"] as const)(
     expect(badge()).toBe(0);
   },
 );
+
+it("#7243: a reply read on another device leaves the Dock while the window is still hidden", async () => {
+  const { state, show, badge } = await reopened();
+  const at = (updatedAt: number, unread: boolean) =>
+    show({
+      ...state,
+      tasksByBot: { otto: [{ ...state.tasksByBot.otto![0]!, updatedAt, unread }] },
+    });
+  Object.assign(document, { visibilityState: "hidden" });
+  onTestFinished(() => void Object.assign(document, { visibilityState: "visible" }));
+  await at(1, false);
+  await at(2, true);
+  expect(badge()).toBe(1);
+  await at(2, false);
+  expect(badge()).toBe(0);
+  // The next one counts again, also where the engine keeps following the chat as read.
+  await at(3, false);
+  expect(badge()).toBe(1);
+});
 
 it("#6600: a reply's notification chosen in its open chat keeps the reply in view when the earlier messages come", async () => {
   const { chat, replies, chooses, earlierPage } = await reopened();

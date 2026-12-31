@@ -25,6 +25,7 @@ import { markLine } from "../../../packages/machines/src/mark.ts";
 import { clockTime } from "../../../packages/ui/src/format.ts";
 import { OWN_MARK_WORDS as W } from "../../../packages/ui/src/setup/own-mark-words.ts";
 import { PAIRED_WORDS } from "../../../packages/ui/src/setup/paired-device-words.ts";
+import { sharedMachineInside } from "./machine-name.ts";
 import { phoneMachine } from "./presentation/gateway-state.ts";
 import type { Runtime } from "./runtime.ts";
 
@@ -338,16 +339,22 @@ const told = new Set<string>();
  * this iPhone; returns what stops listening.
  */
 export function sayMarks(
-  machines: readonly Pick<Runtime, "ownMark" | "client" | "redact" | "engineSession">[],
+  machines: readonly Pick<
+    Runtime,
+    "ownMark" | "client" | "redact" | "engineSession" | "machines"
+  >[],
   say: (text: string) => void,
 ): () => void {
-  const stops = machines.map(({ ownMark, client, redact, engineSession }) =>
-    ownMark?.onDeviceMarked(({ deviceId, name, app, missed }) => {
-      const { connection } = client.state;
+  const stops = machines.map((machine) =>
+    machine.ownMark?.onDeviceMarked(({ deviceId, name, app, missed }) => {
+      const { connection } = machine.client.state;
       const key = `${connection.gatewayId} ${deviceId}`;
       if (missed && told.has(key)) return;
       told.add(key);
-      say(W.otherMarked(name, redact(phoneMachine(connection, engineSession)), app));
+      const computer =
+        sharedMachineInside(machine) ??
+        machine.redact(phoneMachine(connection, machine.engineSession));
+      say(W.otherMarked(name, computer, app));
     }),
   );
   return () => {

@@ -1,15 +1,24 @@
+import { drawnWords } from "@clawtrate/engine/drawn-words";
 import { useCallback, useState } from "react";
 import { plainPreview, type Run, type TranscriptItem } from "@clawtrate/core";
 import { itemText } from "./message-words.ts";
 
 const REPLY_LIMIT = 200;
+/** Far more than is spoken: no more of a long reply is parsed. */
+const READ_CHARS = 2_000;
 
 export function spokenReply(run: Run, items: TranscriptItem[]): string | null {
   // A turn with several messages keeps its final words in history alone.
   const last = items.findLast((item) => item.role === "assistant" && item.runId === run.id);
   const text = run.text || (last && itemText(last));
   if (!text) return null;
-  const words = plainPreview(text.replace(/(`{3,}|~{3,})[\s\S]*?(?:\1|$)/gu, " code "));
+  const said = text.slice(0, READ_CHARS).replace(/(`{3,}|~{3,})[\s\S]*?(?:\1|$)/gu, " code ");
+  // `plainPreview` takes out marks that are words too, such as `my_file` or `5 > 3`: it is only for
+  // what the parser finds no words in, or can't read.
+  const words =
+    drawnWords(said, false, " · ")
+      ?.replace(/\s+/g, " ")
+      .replace(/^[ ·]+| $/g, "") || plainPreview(said);
   if (!words || words.length <= REPLY_LIMIT) return words;
   const sentence = words.match(/^.*?(?:[.!?](?=\s)|[。！？])/u)?.[0];
   if (sentence && sentence.length <= REPLY_LIMIT) return sentence;

@@ -20,6 +20,7 @@
       - button "Reply in a thread to Otto's message"
       - button "More for Otto's message"
     - paragraph: Otto couldn't continue after the engine restarted.
+    - paragraph: Send a message to pick up where it left off.
     - paragraph:
       - button "Review work"
     - status

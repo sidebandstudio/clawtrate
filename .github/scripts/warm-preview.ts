@@ -23,6 +23,7 @@ export function needsChrome(suite: string, shard: string, spec: string, list = u
   if (suite === "unit")
     return list(shard).some(
       (file) =>
+        file === "packages/engine/test/app-check.test.ts" ||
         file === "packages/engine/test/tools.test.ts" ||
         file === "packages/engine/test/page-preview-recovery.test.ts",
     );

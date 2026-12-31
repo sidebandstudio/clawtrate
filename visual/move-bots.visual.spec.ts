@@ -19,7 +19,8 @@ import {
 } from "./fixture.ts";
 
 // As this computer's engine says them, naming its computer and the one it joined.
-const CHANGED = "That bot changed while it moved, so it stayed on studio. Move it again to finish.";
+const CHANGED =
+  "That bot changed while it moved, so it stayed on studio. Remove its unfinished copy on office, then move it again.";
 const TURNED_OFF = "Running a bot on another computer isn't turned on yet.";
 const STOPPED = "The move stopped on studio. Move the bots again to finish.";
 
@@ -161,7 +162,7 @@ for (const theme of ["dark", "light"] as const) {
         await said(page, { id: "move-1", bots, moved: 0, state: "moving", waitsForAllow: true });
         const rows = sheet.getByTestId("move-bot");
         await expect(sheet.getByRole("status")).toHaveText(
-          "Allow it on office, in its Settings › Computers. The move goes on once it does.",
+          "The move continues once someone approves it on office.",
         );
         await expect(rows.nth(0)).toContainText("Waiting");
         await expect(rows.nth(2)).toContainText("Waiting");
@@ -199,6 +200,35 @@ for (const theme of ["dark", "light"] as const) {
         await expect(sheet).toHaveCount(0);
       });
 
+      if (theme === "dark")
+        test("#8671: a move stopped by a weekly limit names the destination without changing anything", async ({
+          page,
+        }) => {
+          const reason =
+            "The Clawtrate engine on office can't keep that bot's weekly limit, so the bot stays on studio.";
+          const settings = await open(page, theme, {
+            joined: true,
+            computer: "office.local",
+            move: {
+              id: "move-0",
+              bots: [
+                { id: "juniper", name: "Juniper" },
+                { id: "otto", name: "Otto" },
+                { id: "pip", name: "Pip" },
+              ],
+              moved: 1,
+              state: "stopped",
+              reason,
+            },
+          });
+          await settings.getByRole("button", { name: /^Move bots/ }).click();
+          const sheet = page.getByTestId("move-bots");
+          await expect(sheet.getByRole("alert")).toHaveText(reason);
+          await expect(sheet.getByRole("button", { name: /update|remove/i })).toHaveCount(0);
+          expect(await asked(page)).toEqual([]);
+          await picture(page, name("weekly-limit"));
+        });
+
       test("F-713 #4464 #4495: Move again leaves out a bot removed or left on another computer, and the rest go", async ({
         page,
       }) => {
@@ -233,8 +263,7 @@ for (const theme of ["dark", "light"] as const) {
         await expect(rows.nth(1)).toHaveText("PipMoved");
         await picture(page, name("removed"));
 
-        const reason =
-          "That bot is already on the computer it moved to, but studio has left that one. Open Clawtrate there, choose the bot's subscription and turn its routines on.";
+        const reason = "studio left the computer that bot moved to.";
         await said(page, {
           id: "move-1",
           bots: [{ ...bots[1]!, otherJoin: reason }, bots[2]!],
@@ -264,7 +293,7 @@ for (const theme of ["dark", "light"] as const) {
         await said(page, { id: "move-1", bots: closed, moved: 2, state: "moved" });
         const rows = sheet.getByTestId("move-bot");
         await expect(rows.nth(0)).toHaveText(
-          "OttoOtto takes messages from no other bot on office. You can change that in its settings.Moved",
+          "OttoOtto takes messages from no other bot on office.Moved",
         );
         await expect(rows.nth(1)).toHaveText("PipMoved");
         await picture(page, name("closed"));

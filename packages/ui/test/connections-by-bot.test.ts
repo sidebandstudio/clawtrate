@@ -2,6 +2,7 @@
 import type { GoogleAccount } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { botLine, botsToldApart, heldAccounts } from "../src/connections/bot-words.ts";
+import { isPaused } from "../src/connections/words.ts";
 
 const account = (id: string, more: Partial<GoogleAccount> = {}): GoogleAccount => ({
   id,
@@ -107,6 +108,27 @@ describe("Connections by bot", () => {
     ).toEqual({ text: "Gmail and Calendar", google: true, amber: false });
   });
 
+  it("#7379: By bot lists only the Google services offered here, keeping saved access removable", () => {
+    const calendar = { groups: ["calendar" as const], disconnect: true };
+    const mail = { groups: ["mail" as const], disconnect: true };
+    const both = account("desk", holding("read", "calendar-read"));
+    expect(botLine([both], "pip", calendar)?.text).toBe("Calendar");
+    expect(botLine([both], "pip", mail)?.text).toBe("Gmail");
+    const desk = account("desk", {
+      bots: [{ botId: "pip", allowed: ["read"], renew: [], send: "ask", stored: true }],
+    });
+    expect(botLine([desk], "pip", calendar)?.text).toBe("Gmail is unavailable here.");
+    expect(botLine([desk], "pip", calendar, ["slack"])?.text).toBe("Slack");
+    expect(heldAccounts([desk], "pip")).toEqual([desk]);
+    expect(botLine([desk], "pip", mail)?.text).toBe("Gmail");
+    // Paused is said of what it can use here.
+    const paused = account("desk", {
+      bots: [{ botId: "pip", allowed: ["read"], renew: [], stored: true, paused: true }],
+    });
+    expect(botLine([paused], "pip", calendar)?.text).toBe("Gmail is unavailable here.");
+    expect(botLine([paused], "pip", mail)?.text).toBe("Access paused");
+  });
+
   it("#4249: an Ask to send is access to Gmail, and one from before the bot changed is not", () => {
     const asking = (send: "ask" | "stale") =>
       account("desk", { bots: [{ botId: "pip", allowed: [], renew: [], send, stored: true }] });
@@ -136,6 +158,29 @@ describe("Connections by bot", () => {
     expect(line(stale)).toEqual(turnedOff);
     // What is in effect elsewhere is what the bot can use.
     expect(line(stale, account("club", holding("calendar-read")))?.text).toBe("Calendar");
+  });
+
+  it("#8823: a bot whose settings file can't be opened has its access paused, only where it has some", () => {
+    const paused = (id: string, more: Partial<GoogleAccount["bots"][number]> = {}) =>
+      account(id, {
+        bots: [
+          { botId: "pip", allowed: ["read"], renew: [], stored: true, paused: true, ...more },
+          { botId: "otto", allowed: ["read"], renew: [], stored: true },
+        ],
+      });
+    const said = { text: "Access paused", google: true, amber: true };
+    expect(line(paused("desk"))).toEqual(said);
+    expect(line(paused("desk", { allowed: [], send: "ask" }))).toEqual(said);
+    expect(botLine([paused("desk")], "pip", undefined, ["slack"])).toEqual(said);
+    expect(botLine([paused("desk")], "otto")?.text).toBe("Gmail");
+    // Nothing it has works anyway: that is what is said.
+    expect(line(paused("desk", { allowed: [] }))).toEqual(none);
+    expect(line(paused("desk", { allowed: [], renew: ["read"] }))).toEqual(turnedOff);
+    const off = { groups: [], disconnect: true };
+    expect(botLine([paused("desk")], "pip", off)?.text).toBe("Google is off in this version");
+    expect(botLine([paused("desk")], "pip", off, ["slack"])?.text).toBe("Slack");
+    expect(["pip", "otto"].map((id) => isPaused(paused("desk"), id))).toEqual([true, false]);
+    expect(isPaused(paused("desk", { allowed: [] }), "pip")).toBe(false);
   });
 
   it("#4249: an account that needs to sign in again gives no access, and another still does", () => {

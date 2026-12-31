@@ -47,6 +47,19 @@ const SIGNED_IN: AgentLook = {
 const tool = (id: string, name: string, input: Frame = {}): ScriptStep => ({
   ...{ type: "tool", id, tool: name, input, tell: true },
 });
+/** The scripted bot echoes the separate advice as well as the words of the action. */
+function linked(
+  e: Awaited<ReturnType<typeof engineWith>>,
+  words: string,
+  place: "updates" | "speech-key" | "appearance",
+  app = "local",
+  service = "openai",
+) {
+  const label = { updates: "Updates", appearance: "Appearance", "speech-key": "speech key" }[place];
+  const tail = place === "speech-key" ? "/" + service : "";
+  return `${words}\nEnd your reply with [Open ${label}](clawtrate-setting:place/${place}/${e.engine.engineId}/${app}${tail})`;
+}
+
 const goDark = tool("dark", "change_app_setting", { setting: "appearance", value: "dark" });
 
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
@@ -300,7 +313,7 @@ describe("#3873: a bot changes a setting of the app the person writes from", () 
     expect([askedEver(device), askedEver(e.app)]).toEqual([false, false]);
   });
 
-  it("#3873: an iPhone is told where the person can change it, and is asked nothing", async () => {
+  it("#3873: an iPhone reports its limits, and is asked nothing", async () => {
     const e = await engineWith({ [DARK]: [goDark] });
     await carries(e.app);
     const { device } = await e.pairDevice("iPhone");
@@ -314,24 +327,23 @@ describe("#3873: a bot changes a setting of the app the person writes from", () 
     e.app.send({ t: "follow", stream: "shell" });
     await until(e.app, (frame) => frame.t === "shell");
     await e.say(DARK);
-    expect(await e.said(1)).toBe(W.older("Studio", "Settings › Appearance"));
+    expect(await e.said(1)).toBe(linked(e, W.older("Studio"), "updates"));
     await carries(e.app, ["theme"]);
     await e.say(DARK);
-    expect(await e.said(2)).toBe(W.older("Studio", "Settings › Appearance"));
+    expect(await e.said(2)).toBe(linked(e, W.older("Studio"), "updates"));
     expect(askedEver(e.app)).toBe(false);
   });
 
   it("#3873: each thing the app didn't do is said, with no line", async () => {
     const e = await engineWith({ [DARK]: [goDark] });
     await carries(e.app);
-    const place = "Settings › Appearance";
     const ends: [Frame, string][] = [
       [{ set: { from: D, to: D } }, W.already("Appearance", "is", "Dark", "Studio")],
       [{ refused: "busy" }, W.busy("Studio")],
       [{ refused: "not-saved" }, W.notSaved("Studio")],
       [{ refused: "no-window" }, W.closed("Studio")],
       [{ refused: "no-answer" }, W.gone("Studio")],
-      [{ refused: "not-allowed" }, W.older("Studio", place)],
+      [{ refused: "not-allowed" }, linked(e, W.older("Studio"), "updates")],
       [{ refused: "not-found", choices: ["Dark"] }, W.noSuch("dark", "Studio", ["Dark"])],
       // A shape the engine doesn't know says nothing of what was done.
       [{ set: { from: L, to: { ...D, more: 1 } } }, W.gone("Studio")],
@@ -586,7 +598,7 @@ describe("#3873: a bot changes the notifications of the app the person writes fr
     const cases: [Frame, string][] = [
       [
         { setting: "notifications", value: "off", until: "hour" },
-        W.older("Studio", "Settings › Notifications"),
+        linked(e, W.older("Studio"), "updates"),
       ],
       [{ setting: "notifications", value: "on", until: "hour" }, W.badEnd],
       [{ setting: "notifications", value: "off", until: "friday" }, W.badEnd],
@@ -768,6 +780,14 @@ describe("#3873: a bot sets and looks for updates of the app the person writes f
     expect(await e.lines()).toEqual([]);
   });
 
+  it("#8501: starting a manual download only suggests restarting if the app offers it", () => {
+    const reply = W.started("The download started.");
+    expect(reply).toContain(
+      "The person can check Settings › Updates there and restart if offered.",
+    );
+    expect(reply).not.toContain("the button is");
+  });
+
   it("#8341: a downloaded update may already be with the system and have no restart button", () => {
     const reply = W.ready("1.4.0", "Studio");
     expect(reply).toContain("Clawtrate 1.4.0 was downloaded on Studio.");
@@ -835,7 +855,7 @@ describe("#3873: a bot sets and looks for updates of the app the person writes f
     const e = await engineWith({ [READ]: update() });
     await carries(e.app, ["appearance"]);
     await e.say(READ);
-    expect(await e.said(1)).toBe(W.older("Studio", "Settings › Updates"));
+    expect(await e.said(1)).toBe(linked(e, W.older("Studio"), "updates"));
     expect(askedEver(e.app)).toBe(false);
   });
 
@@ -929,8 +949,7 @@ describe("#3873: whose words may change a device", () => {
     });
     await e.say(DARK, e.app, theirs);
     expect(await e.said(2, theirs)).toBe(
-      "Someone else has written in this chat, so nothing was changed. The person can change it in " +
-        "Settings on Studio, or ask in a new chat with you.",
+      "Someone else has written in this chat, so nothing changed in Clawtrate on Studio.",
     );
     expect([askedEver(e.app), askedEver(sam)]).toEqual([false, false]);
     expect(await e.lines(e.app, theirs)).toEqual([]);
@@ -1179,15 +1198,14 @@ describe("#5132: a bot has the app show the way to the page for a speech service
     await carriesKey(e.app);
     const ends = {
       works: "Your OpenAI key works. Dictation uses it now.",
-      refused: "OpenAI refused the key. Paste another one on the same page.",
+      refused: "OpenAI refused the key.",
       unchecked: "The key is saved, but Clawtrate couldn't check it with OpenAI.",
       "no-credit": "Your OpenAI account is out of credit or over its limit. Check it with OpenAI.",
       "not-allowed": "OpenAI didn't allow this request. Check what this key may do with OpenAI.",
       kept: "Dictation uses the OpenAI key you saved earlier.",
-      "in-use":
-        "Dictation uses the OpenAI key you saved earlier. To replace it, open Settings › Voice.",
+      "in-use": "Dictation uses the OpenAI key you saved earlier.",
       closed: "The page was closed before a key was added.",
-      later: "No key was added yet. You can add one any time in Settings › Voice.",
+      later: "No key was added yet.",
     };
     for (const [n, [result, said]] of Object.entries(ends).entries()) {
       await e.say(ASK);
@@ -1197,7 +1215,12 @@ describe("#5132: a bot has the app show the way to the page for a speech service
         ...{ do: "open", setting: "speech_key", value: "openai", of: e.taskId },
       });
       const again = result === "refused" ? ` ${V.again}` : "";
-      expect(await e.said(n + 1)).toBe(`Tell the person: "${said}"${again}`);
+      const text = `Tell the person: "${said} This is for Clawtrate on Studio."${again}`;
+      expect(await e.said(n + 1)).toBe(
+        ["in-use", "closed", "later", "refused"].includes(result)
+          ? linked(e, text, "speech-key")
+          : text,
+      );
     }
     e.plays[ASK] = [openPage("elevenlabs")];
     await e.say(ASK);
@@ -1206,6 +1229,30 @@ describe("#5132: a bot has the app show the way to the page for a speech service
     const { messages, requests } = await e.shownTo(e.app);
     expect((messages as Frame[]).filter(({ role }) => role === "system")).toEqual([]);
     expect(requests).toEqual([]);
+  });
+
+  it("#8809: replacing a speech key names the requesting computer and links only to its service", async () => {
+    const e = await engineWith({ [ASK]: [openPage("elevenlabs")] });
+    const { device, id } = await e.pairDevice();
+    await carriesKey(device);
+    await e.say(ASK, device);
+    await answers(device, key("in-use"));
+    const said =
+      'Tell the person: "Dictation uses the ElevenLabs key you saved earlier. This is for Clawtrate on Laptop."';
+    expect(await e.said(1)).toBe(linked(e, said, "speech-key", id, "elevenlabs"));
+    expect(askedEver(e.app)).toBe(false);
+  });
+
+  it("#8809: an older Voice app gets its own Updates link without asking a second app for a key", async () => {
+    const e = await engineWith({ [ASK]: [openPage()] });
+    await carriesKey(e.app);
+    const { device, id } = await e.pairDevice();
+    await carries(device);
+    await e.say(ASK, device);
+    expect(await e.said(1)).toBe(
+      linked(e, "This version of Clawtrate on Laptop can't do this from the chat.", "updates", id),
+    );
+    expect([askedEver(device), askedEver(e.app)]).toEqual([false, false]);
   });
 
   it("#5132: an answer with anything beside its word is dropped whole, and no part of it is kept or told", async () => {
@@ -1247,22 +1294,20 @@ describe("#5132: a bot has the app show the way to the page for a speech service
     expect((await e.shownTo(e.app)).turns).toMatchObject([{ status: "running" }]);
     e.clock.advance(1);
     expect(await e.said(1)).toBe(
-      'Tell the person: "No key was added yet. You can add one any time in Settings › Voice."',
+      linked(
+        e,
+        'Tell the person: "Clawtrate did not confirm a new key before the wait ended. This is for Clawtrate on Studio."',
+        "speech-key",
+      ),
     );
     const late = { requestId, answer: key("works") };
     expect(await send(e.app, "call", "app-settings.answer", late)).toMatchObject({ ok: false });
     expect((await e.shownTo(e.app)).turns).toMatchObject([{ status: "finished" }]);
   });
 
-  it("#5132: with Show microphone off, a key that dictation can use comes with how to get its button, and no other end does", async () => {
+  it("#5132: with Show microphone off, a key that dictation can use explains the hidden button, and no other end does", async () => {
     const e = await engineWith({ [ASK]: [openPage()] });
     await carriesKey(e.app);
-    const more = "To get the Dictate button beside Send, turn on Show microphone";
-    const where: Record<string, string> = {
-      works: "on the same page",
-      kept: "on the same page",
-      "in-use": "in Settings › Voice",
-    };
     const all = [
       "works",
       "kept",
@@ -1278,7 +1323,8 @@ describe("#5132: a bot has the app show the way to the page for a speech service
       await e.say(ASK);
       await answers(e.app, key(result, false));
       const said = String(await e.said(n + 1));
-      if (where[result]) expect(said).toContain(` ${more} ${where[result]}."`);
+      if (["in-use", "works", "kept"].includes(result))
+        expect(said).toContain("The Dictate button is hidden because Show microphone is off.");
       else expect(said, result).not.toContain("Show microphone");
     }
   });
@@ -1342,20 +1388,18 @@ describe("#5132: a bot has the app show the way to the page for a speech service
     const e = await engineWith({ [ASK]: [openPage()] });
     await carries(e.app);
     await e.say(ASK);
-    expect(await e.said(1)).toBe(W.older("Studio", "Settings › Voice"));
+    expect(await e.said(1)).toBe(linked(e, W.older("Studio"), "updates"));
     const { device } = await e.pairDevice("iPhone");
     await carriesKey(device);
     await e.say(ASK, device);
-    expect(await e.said(2)).toBe(
-      'Tell the person: "Clawtrate keeps that key only on a Mac. Ask again in Clawtrate there."',
-    );
+    expect(await e.said(2)).toBe('Tell the person: "Clawtrate keeps that key only on a Mac."');
     expect([askedEver(e.app), askedEver(device)]).toEqual([false, false]);
     const { device: pc } = await e.pairDevice("Desk PC");
     await carriesKey(pc);
     await e.say(ASK, pc);
     await answers(pc, { refused: "not-here" });
     expect(await e.said(3)).toBe(
-      `Tell the person: "Clawtrate can't use a speech service on this computer."`,
+      `Tell the person: "Speech services are unavailable. This is for Clawtrate on Desk PC."`,
     );
   });
 

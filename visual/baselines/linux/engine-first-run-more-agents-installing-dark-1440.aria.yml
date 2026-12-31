@@ -44,9 +44,8 @@
       - list:
         - listitem:
           - paragraph: Installing Kiro…
-          - paragraph:
-            - text: With Kiro's own installer. It keeps going if you leave this page.
-            - button "Show command"
+          - paragraph: With Kiro's own installer. It keeps going if you leave this page.
+          - group: Other ways
         - listitem:
           - paragraph: Sign in
     - listitem:

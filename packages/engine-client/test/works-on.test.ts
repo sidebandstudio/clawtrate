@@ -197,7 +197,7 @@ describe("where a bot works", () => {
   });
 
   it("why a bot runs for nobody yet, and whom to ask, reaches the state in the engine's words", () => {
-    const cantChatWhy = "Ask a Manager or the owner to choose another agent for Ada.";
+    const cantChatWhy = "A Manager or the owner can choose another agent for Ada.";
     const now = shell();
     now.bots = now.bots.map((bot) => ({ ...bot, cantChat: true as const, cantChatWhy }));
     const [bot] = foldShell(initialState, now, read).bots;
@@ -375,6 +375,16 @@ describe("where a bot works", () => {
     expect(held.tasksByBot.pip?.[0]).toMatchObject({ status: "running", loadsTools: true });
     waits.tasks = [task] as never;
     expect(foldShell(held, waits, read).tasksByBot.pip?.[0]).not.toHaveProperty("loadsTools");
+  });
+
+  it("#7312: a task says the minutes before its run's time limit only as long as the shell does", () => {
+    const near = shell();
+    const task = { ...near.tasks[0]!, status: "running", cutOff: undefined };
+    near.tasks = [{ ...task, limitIn: 4 }] as never;
+    const held = foldShell(initialState, near, read);
+    expect(held.tasksByBot.pip?.[0]).toMatchObject({ status: "running", limitIn: 4 });
+    near.tasks = [task] as never;
+    expect(foldShell(held, near, read).tasksByBot.pip?.[0]).not.toHaveProperty("limitIn");
   });
 
   it("#3617: a task says it is another person's, and whose, only as long as the shell does", () => {

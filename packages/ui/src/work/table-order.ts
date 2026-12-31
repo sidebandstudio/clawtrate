@@ -13,21 +13,42 @@ export function nextSort(sort: Sort, column: number): Sort {
   return sort.direction === "ascending" ? { column, direction: "descending" } : null;
 }
 
-/** A cell that is a number as written: digits, a sign, a point, an exponent; nothing else. */
-const NUMBER = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+/**
+ * A number as a table writes one or a spreadsheet's format draws one: a sign or brackets for a loss
+ * on either side of a currency sign, thousands commas, an exponent, and a unit after it.
+ */
+const AMOUNT =
+  /^([+(-]?)(\p{Sc}?) ?([+(-]?)((?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d*)?|\.\d+)((?:[eE][+-]?\d+)?)( ?[^\d()+-]*)(\)?)$/u;
+
+/** A cell's number, in plain digits, and its unit ("$", "%", "USD"); null when it isn't one. */
+export function amountOf(cell: string): { digits: string; unit: string } | null {
+  const text = cell.trim();
+  // An accounting format draws zero as "$-".
+  if (/^\p{Sc}-$/u.test(text)) return { digits: "0", unit: text[0]! };
+  const match = AMOUNT.exec(text);
+  if (!match) return null;
+  const [, before, currency, after, number, exponent, unit, close] = match;
+  const sign = before! + after!;
+  if (sign.length > 1 || (sign === "(") !== (close === ")")) return null;
+  const digits = number!.replaceAll(",", "") + exponent;
+  return { digits: (sign && sign !== "+" ? "-" : "") + digits, unit: currency! + unit!.trim() };
+}
+
+/** A lone dash: zero, as many formats draw it, in a column of numbers. */
+const isDash = (cell: string) => cell.trim() === "-";
 
 const filled = (cell: string) => cell.trim() !== "";
 
-/** Whether every filled cell of `column` is a number; a column with none filled is text. */
+/** Whether every filled cell of `column` is a number in one unit; a column with none is text. */
 export function isNumberColumn(rows: string[][], column: number): boolean {
-  let any = false;
+  let unit: string | undefined;
   for (const row of rows) {
     const cell = row[column] ?? "";
-    if (!filled(cell)) continue;
-    if (!NUMBER.test(cell.trim())) return false;
-    any = true;
+    if (!filled(cell) || isDash(cell)) continue;
+    const amount = amountOf(cell);
+    if (!amount || (unit ??= amount.unit) !== amount.unit) return false;
   }
-  return any;
+  return unit !== undefined;
 }
 
 /** Two whole numbers too long for a number to hold apart, in order, read exactly. */
@@ -54,10 +75,10 @@ export function sortRows(rows: string[][], sort: Sort, all: string[][] = rows): 
     const leftEmpty = !filled(left);
     const rightEmpty = !filled(right);
     if (leftEmpty || rightEmpty) return Number(leftEmpty) - Number(rightEmpty);
-    const order = numbers
-      ? Number(left.trim()) - Number(right.trim()) || exactly(left.trim(), right.trim())
-      : collator.compare(left, right);
-    return order * way;
+    if (!numbers) return collator.compare(left, right) * way;
+    const first = amountOf(left)?.digits ?? "0";
+    const second = amountOf(right)?.digits ?? "0";
+    return (Number(first) - Number(second) || exactly(first, second)) * way;
   });
 }
 

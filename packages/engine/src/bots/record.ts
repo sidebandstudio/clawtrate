@@ -32,9 +32,10 @@ import {
 } from "@clawtrate/agents";
 import { PICTURE_REFUSED } from "@clawtrate/core";
 import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
-import { botChanged } from "../checkins/state.ts";
+import { botChanged, endRoutineLanding } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
+import { forgetFolderHeld, keepFolderHeld } from "./folder-held.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { unsaidApps } from "./unsaid-apps.ts";
 import { leaveBotApps } from "../apps/apps.ts";
@@ -73,6 +74,7 @@ import {
   checkPicture,
   checkSetting,
   folderFor,
+  numberedName,
   parseBot,
   BOT_CREATE_CONTENT_MAX_BYTES,
   PERMISSIONS,
@@ -386,6 +388,15 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
 
 /** How the source of a bot that came from a machine starts (`moveLander`). */
 export const MACHINE_SOURCE = "machine:";
+
+/** Only when an unfinished copy gives up its source for good. */
+export function forgetLandingRoutineRemovals(db: DatabaseSync, id: string): void {
+  const source = db
+    .prepare("SELECT source FROM bots WHERE id = ? AND status = 'removed' AND arrived IS NOT 1")
+    .get(id)?.source;
+  if (typeof source === "string" && source.startsWith(MACHINE_SOURCE))
+    endRoutineLanding(db, id, source);
+}
 
 /** Whether a bot is one a move here can still finish: its machine's session hasn't ended. */
 const ARRIVING = `(arrived IS NOT 1 AND source LIKE '${MACHINE_SOURCE}%' AND NOT EXISTS (
@@ -749,6 +760,21 @@ export const namedOther = (state: StateView, name: string, self?: string) =>
     ...state.folderChecks.values(),
   ].find((each) => each.id !== self && sameName(each.name, name));
 
+/**
+ * Whether another bot took the removed bot's name since it was removed, by a new bot or a rename. Two
+ * that had one name before, as an import can bring them, both keep it.
+ */
+function nameTakenSince(state: StateView, { id, name, removedEntry }: BotRow): boolean {
+  const removedAt = Number(removedEntry?.split("-").at(-1));
+  const took = (each: { id: string; name: string }) => each.id !== id && sameName(each.name, name);
+  const there = state.bots().filter((row) => row.status !== "removed");
+  return (
+    there.some(
+      (row) => took(row) && (row.createdAt >= removedAt || (row.previousName ?? name) !== name),
+    ) || state.botNamesComing().some((row) => took(row) && there.some(({ id }) => id === row.id))
+  );
+}
+
 /** Why a bot may not take a name another bot has, naming it as that bot has it. */
 const nameTaken = (other: { name: string }): string =>
   `Another bot is already called ${other.name}.`;
@@ -886,6 +912,12 @@ export function deletionUndone(state: StateView, botId: string): Decision {
   const put = restoration(row);
   return "refused" in put ? put : { ...put, made: [botId] };
 }
+
+/** Its settings file can't be opened now, or can be again (`folder-held.ts`). */
+const heldChanged = (botId: string, held: boolean) => ({
+  events: [{ kind: "bot.held", payload: { botId, held } }],
+  effects: [],
+});
 
 function settled(payload: Payload): Decision {
   return { events: [{ kind: "bot.settled", payload }], effects: [] };
@@ -1229,6 +1261,8 @@ function deletionLines(
   state: StateView,
   { id, payload }: Command,
   newId: () => string,
+  /** The name it comes back with, where that is another. */
+  back?: unknown,
 ): NewEvent[] {
   const { botId, work, ok, requestId, deletedBy } = payload as {
     botId: string;
@@ -1240,7 +1274,7 @@ function deletionLines(
   const row = state.bot(botId);
   if (row === undefined) return [];
   const setting = settingKey(BOT_DELETED, botId);
-  const name = nameInLine(row.name);
+  const name = nameInLine(typeof back === "string" ? back : row.name);
   if (work === "remove" && deletedBy !== undefined) {
     const { taskId } = deletedBy;
     const by = state.bot(deletedBy.botId);
@@ -1294,6 +1328,24 @@ function catchUp(state: StateView, command: Command, decided: Decision): Decisio
     ...decided,
     events: [...decided.events, { kind: "bot.requested", payload: { botId } }],
     effects: [...decided.effects, { kind: "bot.change", payload: { botId } }],
+  };
+}
+
+/**
+ * A bot put back after another took its name comes back with a number after it, in the same write:
+ * nobody sees two of one name, and a message finds each. Its file takes the name right after.
+ */
+function backWithNumber(state: StateView, { payload }: Command, decided: Decision): Decision {
+  const row = state.bot(String(payload.botId));
+  if ("refused" in decided || payload.work !== "restore" || payload.ok !== true) return decided;
+  if (row?.status !== "removed" || !nameTakenSince(state, row)) return decided;
+  const name = numberedName(row.name, (each) => namedOther(state, each, row.id) !== undefined);
+  const named = decided.events.map((event) =>
+    event.kind === "bot.settled" ? { ...event, payload: { ...event.payload, name } } : event,
+  );
+  return {
+    events: [...named, { kind: "bot.requested", payload: { botId: row.id } }],
+    effects: [...decided.effects, { kind: "bot.change", payload: { botId: row.id } }],
   };
 }
 
@@ -1769,6 +1821,10 @@ export const duplicateBot = (
             botId: bot.id,
             copyOf: source.id,
             copySource: { createdAt: source.createdAt, botSequence: source.botSequence },
+            // Who the shared skills are switched on by.
+            ...(command.from && {
+              from: { allowed: command.from.allowed, owner: command.from.owner },
+            }),
           },
         },
       ],
@@ -2254,6 +2310,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     const row = state.bot(botId);
     if (row?.status === "ready" && payload.unverified) return settled({ botId, unverified: true });
     if (row === undefined) return NOTHING;
+    const marked = state.folderHeld(botId) !== undefined;
+    if (payload.held) return row.status === "ready" && !marked ? heldChanged(botId, true) : NOTHING;
+    if (!payload.missing && marked) {
+      const open = heldChanged(botId, false);
+      // A full look finds a bot back that was missing its folder too, unless queued work has to.
+      if (row.failure !== "missing" || !payload.full || state.botWorkWaiting(botId)) return open;
+      const back = { kind: "bot.settled", payload: { botId, status: "ready", failure: null } };
+      return { ...open, events: [...open.events, back] };
+    }
     if (state.botWorkWaiting(botId)) {
       // The queued work settles the row, which stays ready for it. A folder found gone meanwhile is
       // kept on it, so Check again and that work check a folder put back as a returning one, until
@@ -2281,19 +2346,24 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // record the outcome of Undo without announcing a second removal.
       if (original.status === "removed") return settled({ botId, done: 1, alreadyRemoved: true });
     }
-    const decided = catchUp(state, command, settle(state, command, newId));
+    const done = catchUp(state, command, settle(state, command, newId));
+    const decided = backWithNumber(state, command, done);
     if ("refused" in decided) return decided;
-    return { ...decided, events: [...decided.events, ...deletionLines(state, command, newId)] };
+    const back = decided.events.find(({ kind }) => kind === "bot.settled")?.payload.name;
+    const lines = deletionLines(state, command, newId, back);
+    return { ...decided, events: [...decided.events, ...lines] };
   },
 
   /**
    * At start, the bots root as found (`found`, the valid bots; `present`, every folder) against
-   * the rows. A row whose work is still queued is left to it. A folder with the id of a removed
+   * the rows; `held`, those whose settings file can't be opened now, which is kept of any that is
+   * ready. A row whose work is still queued is left to it otherwise. A folder with the id of a removed
    * bot is moved to a new id and adopted, so both can be had. Nothing is deleted.
    */
   "bot.check"(state, command, newId) {
     const found = command.payload.found as Bot[];
     const present = new Set(command.payload.present as string[]);
+    const heldNow = new Set(command.payload.held as string[] | undefined);
     // Windows checks some folders later. Their answers must never settle another bot's row.
     const deferred = new Set(command.payload.deferred as string[] | undefined);
     const checked = command.payload.checked;
@@ -2305,9 +2375,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if (deferred.has(row.id) || (checked !== undefined && row.id !== checked)) continue;
       const bot = unknown.get(row.id);
       unknown.delete(row.id);
+      const own = bot !== undefined && bot.createdAt === row.createdAt;
+      const marked = state.folderHeld(row.id) !== undefined;
+      const closed = row.status === "ready" && !own && heldNow.has(row.id);
+      if (closed ? !marked : own && marked) events.push(...heldChanged(row.id, closed).events);
       if (state.botWorkWaiting(row.id)) {
-        // As for a read during queued work, keep the row for the write and the loss for turns.
-        if (row.status === "ready" && row.failure !== "missing" && !present.has(row.id)) {
+        // As for a read during queued work, keep the row for the write and the loss for turns: its
+        // folder gone, or another bot's at its path.
+        const lost = bot === undefined ? !present.has(row.id) : !own;
+        if (row.status === "ready" && row.failure !== "missing" && lost) {
           events.push({ kind: "bot.settled", payload: { botId: row.id, failure: "missing" } });
         }
         continue;
@@ -2326,7 +2402,6 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         continue;
       }
       let patch: Payload = {};
-      const own = bot !== undefined && bot.createdAt === row.createdAt;
       if ((row.status === "creating" || row.status === "failed") && own) {
         patch = { status: "ready", bot, failure: null, ...pictured(row, bot) };
       } else if (row.status === "ready" && row.failure === "missing" && own) {
@@ -2334,7 +2409,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         patch = { failure: null };
       } else if (row.status === "creating") {
         patch = { status: "failed", failure: "interrupted" };
-      } else if (row.status === "ready" && !own) {
+      } else if (row.status === "ready" && !own && !closed) {
         if (bot || !present.has(row.id)) patch = { status: "failed", failure: "missing" };
         // A present folder with unreadable settings can still run from the record.
         else if (isOffered(row.agent)) patch = { unverified: true };
@@ -2690,6 +2765,12 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (set.permissions === "full") forgetSaidWithout(db, id);
     forgetCommandsOf(db, id);
   },
+  /** What it was given stays, and gives it nothing while this holds. */
+  "bot.held"(db, event) {
+    const botId = String(event.payload.botId);
+    if (event.payload.held) keepFolderHeld(db, botId, event.sequence);
+    else forgetFolderHeld(db, botId);
+  },
   /** For its settings; the first with its chat's one line (`turn.asks-without`). */
   "bot.asks-without"(db, event) {
     const { botId, parts } = event.payload;
@@ -2834,6 +2915,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (is === "removed" || payload.failure === "missing" || payload.unverified) {
       db.prepare("DELETE FROM connection_grants WHERE bot_id = ?").run(id);
       forgetBotChat(db, id);
+      forgetFolderHeld(db, id);
     }
     if (is === "removed" && was !== "removed") botChanged(db, id, "removed", event.occurredAt);
     if ((is === "ready" || is === "failed") && was === "removed") {
@@ -2857,6 +2939,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   /** The bot and everything of its tasks go in one commit; their queued work is cancelled. */
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
+    forgetLandingRoutineRemovals(db, id);
     botChanged(db, id, "purged", event.occurredAt);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
     for (const task of db.prepare("SELECT id FROM tasks WHERE bot_id = ?").all(id)) {

@@ -129,8 +129,10 @@ export async function startEngineRuntime(
     showsNeedsPlan: true,
     showsWidgets: true,
     readsProgress: true,
+    showsLimit: true,
     showsServiceWaits: true,
     showsWorkspaces: true,
+    readsRoutineFiles: true,
     // The local owner's client notices an engine that stops answering on an open connection (#2576).
     liveness: true,
   });

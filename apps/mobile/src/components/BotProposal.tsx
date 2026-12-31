@@ -3,7 +3,7 @@
 // is made here. Once a bot was made from it, by Create on any device, the card says so with Open.
 import { botMainConversationKey } from "@clawtrate/core";
 import { useContext } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import { BOT_PROPOSAL_WORDS as W } from "../../../../packages/ui/src/bots/bot-proposal-words.ts";
 import type { SuggestedBot } from "../../../../packages/ui/src/bots/first-request.ts";
 import { OPEN } from "../../../../packages/ui/src/bots/line-words.ts";
@@ -12,7 +12,7 @@ import { unmarkedChangeWords } from "../../../../packages/ui/src/others-chat-wor
 import { makesBots } from "../../../../packages/ui/src/whose.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
-import { S, useTheme } from "../theme/index.ts";
+import { S, stacked, useTheme } from "../theme/index.ts";
 import type { ChatRow } from "../transcript.ts";
 import { CheckIcon } from "./icons.tsx";
 import { RequestFrame } from "./QuestionCard.tsx";
@@ -32,16 +32,23 @@ export function BotProposal({
   const state = useClawtrateState();
   const links = useContext(ThreadLinksContext);
   const { c } = useTheme();
+  const stack = stacked(useWindowDimensions().fontScale);
   const { connection, bots } = state;
   const { receipt } = line;
   if (receipt !== null) {
     const made = bots.find((each) => each.id === receipt.botId);
     return (
       <RequestFrame testID="bot-proposal">
-        <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+        <View
+          style={{
+            flexDirection: stack ? "column" : "row",
+            alignItems: stack ? "flex-start" : "center",
+            gap: S["space-2"],
+          }}
+        >
           <CheckIcon color={c.text} />
           {/* Removed since, or still being made: only that it was made is known. */}
-          <Txt style={{ flex: 1 }}>
+          <Txt style={!stack && { flex: 1 }}>
             {redact(made ? W.ready(made.name) : suggestedBotWords(line))}
           </Txt>
           {made && links && (

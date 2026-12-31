@@ -6,6 +6,11 @@ export interface ProgramExit {
   readonly lineTooLong?: true;
 }
 
+/** The program exited while the adapter was opening its session or waiting for an answer. */
+export class ProgramEndedError extends Error {
+  override readonly name = "ProgramEndedError";
+}
+
 /** Why `agent`'s program ended with an error, in words for the person. */
 export const programEndedWords = (agent: string, exit: ProgramExit): string =>
   exit.lineTooLong

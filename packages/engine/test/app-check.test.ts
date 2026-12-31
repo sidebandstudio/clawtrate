@@ -527,12 +527,20 @@ it.skipIf(!browserPath())(
 
 it("#6634: the guide keeps the entry as seen in an edit draft", () => {
   expect(MAKING).toContain("drinks.update(entry,");
+  expect(MAKING).toContain("drinks.remove(entry)");
   expect(MAKING).toContain("Keep the original entry");
 });
 
 it("#7420: the guide says that quitting Clawtrate loses what is typed and not added", () => {
   expect(MAKING).toContain("Quitting Clawtrate loses it, so never say it is saved.");
   expect(MAKING).not.toMatch(/survives? (a )?restart/);
+});
+
+it("#7833: the guide clears a form and its draft as the entry is added, not once it is saved", () => {
+  expect(MAKING).toContain(
+    "Reset the form in the same press that adds, never in then or after await",
+  );
+  expect(MAKING).toMatch(/setDraft\(\{\}\) clears it\. Do that as you add too/);
 });
 
 it.skipIf(!browserPath())(

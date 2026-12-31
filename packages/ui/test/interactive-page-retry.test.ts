@@ -4,7 +4,14 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { createRequire } from "node:module";
-import type { AppSummary, BridgeCommand, ClawtrateBridge } from "@clawtrate/core";
+import type {
+  AppLink,
+  AppSummary,
+  BridgeCommand,
+  ClawtrateBridge,
+  ClawtrateState,
+  PageValues,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -254,12 +261,12 @@ describe("what was set on a page whose frame was removed", () => {
       connection: { status: "connected", gatewayId: "home", target: 1 },
       apps: [app],
     };
-    let follow: () => void;
+    const subscribers = new Set<(next: typeof state) => void>();
     const bridge = {
       getState: () => state,
       subscribe(listener: (next: typeof state) => void) {
-        follow = () => listener(state);
-        return () => {};
+        subscribers.add(listener);
+        return () => subscribers.delete(listener);
       },
       async invoke(command: BridgeCommand) {
         if (command.type === "readAppSource") return { source: "<p>Budget</p>", collections: [] };
@@ -286,7 +293,7 @@ describe("what was set on a page whose frame was removed", () => {
     await say({ edited: true });
     await act(async () => {
       app.changed++;
-      follow();
+      for (const listener of subscribers) listener(state);
     });
     const buttons = () => all((node) => node.type === "button");
     expect(buttons().map(text)).toEqual(["Refresh"]);
@@ -399,6 +406,56 @@ describe("what was set on a page whose frame was removed", () => {
     expect(drops).toBe(false);
     await page.say({ typed: "more than can be told" });
     expect(drops).toBe(true);
+  });
+
+  it("#8498: Refresh names the saved field another device replaces, even after an earlier offer", async () => {
+    const { createAppSession } = await import("@clawtrate/core");
+    let saved: PageValues = [];
+    const link = {
+      values: async () => saved,
+      write: async () => ({ outcome: "taken" }),
+    } as unknown as AppLink;
+    const app = createAppSession({ appId: "trip", gatewayId: "home", values: saved, link });
+    let changed = 0;
+    const follow = (values: PageValues) =>
+      act(async () => {
+        saved = values;
+        app.follow({
+          connection: { status: "connected", gatewayId: "home" },
+          apps: [{ id: "trip", changed: ++changed }],
+        } as unknown as ClawtrateState);
+      });
+    await follow([]);
+    const onTyped = vi.fn();
+    const onRefresh = vi.fn();
+    const page = await open("", undefined, { result: undefined, app, onTyped, onRefresh });
+    const note = ["Note", "milk", false];
+    const typed = [note, ["Day", "Friday", false]];
+    await page.say({ edited: true });
+    await page.say({ typed });
+    saved = [
+      ["note", "milk"],
+      ["day", "Friday"],
+    ];
+    await page.say({ kept: saved });
+    expect(onTyped).toHaveBeenLastCalledWith(typed, []);
+    await follow([...saved, ["other", "milk"]]);
+    expect(onRefresh).toHaveBeenLastCalledWith(expect.any(Function));
+    expect(onTyped).toHaveBeenLastCalledWith(typed, []);
+    await follow([
+      ["note", "tea"],
+      ["day", "Friday"],
+      ["other", "milk"],
+    ]);
+    expect(onTyped).toHaveBeenLastCalledWith(typed, [note]);
+    await follow([["day", "Friday"]]);
+    expect(onTyped).toHaveBeenLastCalledWith(typed, [note]);
+    await follow([
+      ["note", "milk"],
+      ["day", "Friday"],
+    ]);
+    expect(onTyped).toHaveBeenLastCalledWith(typed, []);
+    app.close();
   });
 
   it("#3925 is given back when the page is met again, and the old frame never writes over it", async () => {

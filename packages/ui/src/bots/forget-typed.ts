@@ -127,13 +127,14 @@ export const engineToForget = (
 };
 
 /** What a message can hold besides its words, by the name each is kept under. */
-const HELD =
-  /^clawtrate\.draft-(?:files|engine-files|held-files|quotes|chips|tasks|sending)\.(.*)$/s;
-const heldKeys = (start: string) =>
-  storedNames("clawtrate.draft-").flatMap((name) => {
+const HELD = /^clawtrate\.draft-(?:files|quotes|chips|tasks|sending)\.(.*)$/s;
+const heldKeys = (start: string) => [
+  ...keysWithFiles(start),
+  ...storedNames("clawtrate.draft-").flatMap((name) => {
     const key = HELD.exec(name)?.[1];
     return key?.startsWith(start) ? [key] : [];
-  });
+  }),
+];
 
 /**
  * Whether a message for a bot of that engine is here and not sent, with words or with only what else
@@ -176,7 +177,6 @@ export function typedFor(engineId: string): TypedFor {
       ...words.filter((key) => !isForm(key)),
       // Chips, linked chats and older lists of file names can be all a message holds.
       ...heldKeys(start),
-      ...keysWithFiles(start),
       ...keysWithSends(start),
     ].map((key) => key.slice(start.length).split("|")[0]!),
     ...draftKeys(threadsOf(engineId))
