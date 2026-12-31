@@ -49,6 +49,12 @@ export interface BotTeamChat {
 export interface BotTeamChatView {
   /** Undefined for a task of no team's chat, and once the team is removed. */
   botTeamChat(taskId: string): BotTeamChat | undefined;
+  /**
+   * The message of the plan a run in the chat goes by: with `fromTask`, the one that started that
+   * task. For a new request, the newest plan until an answer comes back after it. Undefined
+   * for a task that was never a team's chat, whose messages aren't looked at.
+   */
+  planInChat(chatId: string, fromTask: string | undefined): string | undefined;
   /** Entries written to the lead alone while a team was removed. */
   leadOnlyInChat(taskId: string, id: string): boolean;
   /** For a message search hit, the chat that received these words from its helper. */
@@ -259,7 +265,22 @@ const TEAM_ANSWER = `SELECT CASE WHEN run.status = 'finished' AND run.id = ${lat
     JOIN turns run ON run.id = m.turn_id
   WHERE m.id = ? AND m.role = 'bot' AND h.tool IN ('message_bot', 'person')`;
 
+const IN_TEAM_CHAT = "task_id = (SELECT task_id FROM bot_team_chats WHERE task_id = ?1)";
+const IS_PLAN = "json_extract(line_json, '$.kind') = 'team-plan'";
+const PLAN_OF_TASK = `SELECT id FROM messages WHERE ${IN_TEAM_CHAT} AND ${IS_PLAN}
+  AND EXISTS (SELECT 1 FROM json_each(line_json, '$.receipt.steps') AS step
+    WHERE json_extract(step.value, '$.taskId') = ?2) LIMIT 1`;
+const PLAN_UNANSWERED = `SELECT id FROM (SELECT id, line_json FROM messages
+  WHERE ${IN_TEAM_CHAT} AND (from_task IS NOT NULL OR ${IS_PLAN})
+  ORDER BY ordinal DESC LIMIT 1) WHERE ${IS_PLAN}`;
+
 export const botTeamChatView = (db: DatabaseSync): BotTeamChatView => ({
+  planInChat(chatId, fromTask) {
+    const row = fromTask
+      ? stmt(db, PLAN_OF_TASK).get(chatId, fromTask)
+      : stmt(db, PLAN_UNANSWERED).get(chatId);
+    return row && String(row.id);
+  },
   teamAnswerIn(messageId) {
     const row = stmt(db, TEAM_ANSWER).get(messageId);
     return row === undefined ? undefined : row.chat === null ? null : String(row.chat);

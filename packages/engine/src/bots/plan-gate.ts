@@ -1,7 +1,7 @@
 // The rule follows the chat through handoffs, including a helper's retries. Only the
 // lead's own new work needs the stricter session. Replies keep its usual settings.
 import { guardMarks, mark } from "@clawtrate/agents";
-import type { Message, StateView } from "../types.ts";
+import type { StateView } from "../types.ts";
 
 export function planChat(state: StateView, taskId: string) {
   const chat = state.botTeamChat(taskId);
@@ -33,32 +33,23 @@ export function planningTurn(state: StateView, turnId: string | undefined): bool
 
 /** The receipt for this particular answer, even if another plan has since been started. */
 export function planReplyNote(
-  messages: readonly Message[],
+  state: StateView,
+  chatId: string,
   fromTask: string | undefined,
 ): string | undefined {
-  // Before the first answer, a new request also needs the person's edits.
-  const pending =
-    !fromTask && messages.findLast((m) => m.line?.kind === "team-plan" || m.fromTask)?.line;
-  if (!fromTask && !pending) return undefined;
-  for (const { line } of messages) {
-    if (
-      line?.kind !== "team-plan" ||
-      !line.receipt ||
-      (fromTask ? !line.receipt.steps.some((step) => step.taskId === fromTask) : line !== pending)
-    )
-      continue;
-    const { receipt } = line;
-    const summary = line.steps.map(({ id, brief }) => {
-      const sent = receipt.steps.find((step) => step.id === id);
-      return { assignedTo: sent?.name ?? null, brief };
-    });
-    const { open, close } = mark("clawtrate-note");
-    return [
-      open,
-      "The person started this plan. The record below shows the final assignments. They took out steps with no assignee. Do not do those steps or wait for them.",
-      guardMarks(JSON.stringify(summary)),
-      close,
-    ].join("\n");
-  }
-  return undefined;
+  const id = state.planInChat(chatId, fromTask);
+  const line = id === undefined ? undefined : state.message(id)?.line;
+  if (line?.kind !== "team-plan" || !line.receipt) return undefined;
+  const { receipt } = line;
+  const summary = line.steps.map(({ id, brief }) => {
+    const sent = receipt.steps.find((step) => step.id === id);
+    return { assignedTo: sent?.name ?? null, brief };
+  });
+  const { open, close } = mark("clawtrate-note");
+  return [
+    open,
+    "The person started this plan. The record below shows the final assignments. They took out steps with no assignee. Do not do those steps or wait for them.",
+    guardMarks(JSON.stringify(summary)),
+    close,
+  ].join("\n");
 }

@@ -6,7 +6,7 @@ import { planReplyNote } from "../src/bots/plan-gate.ts";
 import { writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -1586,8 +1586,32 @@ describe("reviewing a team's plan", () => {
     e.ends(lead, "finished");
     e.commit("botTeam.plan.start", { ...plan, steps: plan.steps.slice(0, 1) });
     e.says(e.chat, "How far along is June?");
-    const note = e.record().view((s) => planReplyNote(s.messages(e.chat), undefined));
+    const note = e.record().view((s) => planReplyNote(s, e.chat, undefined));
     expect(note).toContain('"assignedTo":null,"brief":"Book a visit."');
+  });
+
+  it("#8116: a run finds its started plan without reading the whole chat, and a new request until an answer came", () => {
+    const e = planned();
+    const lead = e.says(e.chat);
+    const plan = e.show(lead);
+    e.ends(lead, "finished");
+    const note = (fromTask?: string) => e.record().view((s) => planReplyNote(s, e.chat, fromTask));
+    expect(note()).toBeUndefined();
+    const task = e
+      .commit("botTeam.plan.start", { ...plan, steps: plan.steps.slice(0, 1) })
+      .events.find((event) => event.kind === "task.created")!.taskId!;
+    const removed = '"assignedTo":null,"brief":"Book a visit."';
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    onTestFinished(() => all.mockRestore());
+    expect(note()).toContain(removed);
+    expect(note(task)).toContain(removed);
+    expect(note("another")).toBeUndefined();
+    const read = all.mock.contexts.map((each) => (each as StatementSync).sourceSQL);
+    all.mockRestore();
+    expect(read).not.toContain("SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal");
+    e.answers(e.begin("june", task), "Three flats");
+    expect(note()).toBeUndefined();
+    expect(note(task)).toContain(removed);
   });
 
   it("#8116: a planning turn asks before a change, while a blocked handoff asks nothing", async () => {

@@ -4688,7 +4688,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const context = [
         owing ? history : undefined,
         assignment,
-        planReplyNote(messages, message.fromTask),
+        record.view((state) => planReplyNote(state, task.id, message.fromTask)),
         chatText,
         brief?.handoff,
         asksAnew ? requestFilesText(message) : undefined,
