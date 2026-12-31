@@ -674,6 +674,25 @@ export function withCheckIns<T extends { id: string }>(
   });
 }
 
+/** Once Undo expires, keep the source with the local bot that lost the routine until
+ * that landing either arrives or gives up its source. */
+const purgedOnLanding = (botId: string) => `purged-landing-routine:${botId}:`;
+
+export function endRoutineLanding(db: DatabaseSync, botId: string, abandonedSource?: string): void {
+  const prefix = purgedOnLanding(botId);
+  if (abandonedSource !== undefined) {
+    // A previous, completed move can have exactly the same source. A deletion without
+    // a row or a purge record tying it to this copy must stand.
+    db.prepare(
+      `DELETE FROM removed_check_in_sources WHERE instr(source_id, ?) = 1 AND source_id IN (
+         SELECT source_id FROM check_ins WHERE bot_id = ? AND removed_at IS NOT NULL
+         UNION ALL SELECT value FROM meta WHERE instr(key, ?) = 1
+       )`,
+    ).run(`${abandonedSource}:routine:`, botId, prefix);
+  }
+  db.prepare("DELETE FROM meta WHERE instr(key, ?) = 1").run(prefix);
+}
+
 /**
  * What a bot's change does to its check-ins, inside the change's transaction, at `at`. Removed,
  * the ones on are turned off with no next run; restored, those come back with their next run
@@ -934,10 +953,18 @@ export const CHECKIN_PROJECTORS: Record<string, Projector> = {
     const id = idOf(event);
     const row = db
       .prepare(
-        `SELECT team_target, task_id, started_by_task FROM check_ins
+        `SELECT team_target, task_id, started_by_task, bot_id, source_id FROM check_ins
          WHERE id = ? AND removed_at IS NOT NULL`,
       )
       .get(id);
+    if (typeof row?.source_id === "string") {
+      const botId = String(row.bot_id);
+      const source = db
+        .prepare("SELECT source FROM bots WHERE id = ? AND arrived IS NOT 1")
+        .get(botId)?.source;
+      if (typeof source === "string" && row.source_id.startsWith(`${source}:routine:`))
+        writeMeta(db, purgedOnLanding(botId) + id, row.source_id);
+    }
     if (row?.task_id != null) {
       const taskId = String(row.task_id);
       if (

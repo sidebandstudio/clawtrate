@@ -43,7 +43,12 @@ import {
   REFERENCES_FOLDER,
 } from "./bots/references.ts";
 import { FOLDER_UNCHECKED, recheckFolder } from "./bots/work.ts";
-import { skippedThrough, type CheckIn, type ListedCheckIn } from "./checkins/state.ts";
+import {
+  endRoutineLanding,
+  skippedThrough,
+  type CheckIn,
+  type ListedCheckIn,
+} from "./checkins/state.ts";
 import { isOfTeam } from "./checkins/team-target.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
@@ -1096,14 +1101,14 @@ export async function moveOut(
     const { bot, tasks, dropped } = leaving;
     // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.
     const unknown = dropped && leaving.joinKey === null;
-    // Kept before anything goes.
-    if (!dropped) own.landing(from, joinKey);
+    // The first try kept this before anything went. A retry on that join writes nothing here.
+    if (!dropped && leaving.joinKey !== joinKey) own.landing(from, joinKey);
     const landed = await ask({
       part: "bot",
       ...key,
       bot: unknown ? { agent: bot.agent } : bot,
       tasks,
-      ...(dropped ? { dropped } : { limits: MOVED_LIMITS }),
+      ...(dropped ? { dropped } : { limits: MOVED_LIMITS, fresh: true }),
     }).catch((error: unknown) => {
       // It has another one, and took nothing of this.
       if (!dropped && error instanceof Error && alreadyThere(error.message) !== undefined)
@@ -1392,6 +1397,21 @@ export function moveLander(options: {
         const { limits: named } = body;
         const all = Array.isArray(named) && MOVED_LIMITS.every((limit) => named.includes(limit));
         if (lands && !dropped && !all) throw new MoveRefused(updateFirst(machineName?.(machineId)));
+        // Both copies may have changed. Stop before the import can touch even the settings.
+        // Earlier senders omit fresh. After a drop this may be the only copy left.
+        if (body.fresh === true && !dropped && before?.arriving) {
+          if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
+          const original = inWords(typeof name === "string" ? name : before.name);
+          const copy = inWords(before.name);
+          const where =
+            copy === original
+              ? `An unfinished copy of ${original} from the last try is on ${HOME}.`
+              : `The unfinished copy of ${original} is called ${copy} on ${HOME}.`;
+          const again = copy === original ? original : "the original";
+          throw new MoveRefused(
+            `${where} Save anything you need from it. Remove it there, then move ${again} again. ${original} is still complete here.`,
+          );
+        }
         onlyOnce();
         // Dropped there once all of it landed here, so a person here removed it since: never made
         // again, empty.
@@ -1754,6 +1774,7 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
   // A sign-in chosen on the machine is never chosen here, as with `bot.relocated`: once that
   // machine goes, the bot needs one chosen here.
   "bot.arrived"(db, event) {
+    endRoutineLanding(db, String(event.payload.botId));
     db.prepare(
       `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0, arrived = 1
        WHERE id = ?`,

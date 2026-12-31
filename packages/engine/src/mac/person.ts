@@ -2,7 +2,7 @@ import { macTime, pause, type ComputerAction } from "../computer.ts";
 import type { macPipe } from "./preview.ts";
 
 /** The person has stopped once nobody has used the keyboard or the mouse for this long. */
-const QUIET_MS = 3000;
+const QUIET_MS = 15_000;
 /** The driver's own input can still arrive this long after it answers. */
 const MARGIN_MS = 200;
 /** On a busy Mac its keys and presses are counted later still. They are waited for this long. */
@@ -158,16 +158,19 @@ export function personWatch(read: ReadInputUse) {
     return person;
   }
 
+  /** Whether the person used the Mac less than `QUIET_MS` ago, or macOS still drops input. */
+  async function busy(signal: AbortSignal): Promise<boolean> {
+    await look(signal);
+    return (personAt !== undefined && macTime() - personAt < QUIET_MS) || dropping();
+  }
+
   return {
     /** With each picture, so that a session that opens or closes after it is noticed. */
     async looked(signal: AbortSignal): Promise<void> {
       changed(await read(signal).catch(() => undefined));
     },
-    /** Right before the driver sends something: whether the person has just used the Mac. */
-    async busy(signal: AbortSignal): Promise<boolean> {
-      await look(signal);
-      return (personAt !== undefined && macTime() - personAt < QUIET_MS) || dropping();
-    },
+    /** Right before the driver sends something. */
+    busy,
     sending(action: Sent) {
       owed = countsOf(action);
       text = action.action === "type";
@@ -204,15 +207,11 @@ export function personWatch(read: ReadInputUse) {
     over() {
       own = moves = macTime() + MARGIN_MS;
     },
-    /** While the bot waits, so any input is the person's. */
-    async quiet(signal: AbortSignal): Promise<boolean> {
-      await look(signal);
-      return !last || (last.idle >= QUIET_MS && !dropping());
-    },
     /**
-     * Whether the person did anything from `time` on, or a session opened or closed after it. In that
-     * very millisecond nobody can say which came first, and what they did may not be in the picture.
+     * Whether a picture from `time` is too old to go on from: the person had not stopped for
+     * `QUIET_MS` by then, or used the Mac after it, or a session opened or closed after it.
      */
-    since: (time: number) => (personAt ?? -1) >= time || (changes.at(-1) ?? -1) > time,
+    since: (time: number) =>
+      (personAt !== undefined && personAt + QUIET_MS > time) || (changes.at(-1) ?? -1) > time,
   };
 }

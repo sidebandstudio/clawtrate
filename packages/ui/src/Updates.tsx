@@ -19,7 +19,6 @@ import {
 } from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
-import { ENGINE_PROGRAM } from "./setup/machine-words.ts";
 import { Confirm } from "./bots/Dialog.tsx";
 import { shallowEqual, useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import {
@@ -35,7 +34,6 @@ import {
   type EngineResult,
 } from "./engine-update.ts";
 import { EngineScene } from "./EngineScene.tsx";
-import { Code } from "./setup/FirstRun.tsx";
 import {
   downloadBlocked,
   handoffLocked,
@@ -592,18 +590,6 @@ export function EngineUpdate({
               </button>
             ))}
           </div>
-        )}
-        {card.otherWays && (
-          <details className="b-disclosure">
-            <summary>
-              <ChevronIcon />
-              Other ways
-            </summary>
-            <div className="b-disclosure-body">
-              <small>Run this in Terminal on {card.otherWays}.</small>
-              <Code line={`${ENGINE_PROGRAM} update`} />
-            </div>
-          </details>
         )}
       </div>
     </div>

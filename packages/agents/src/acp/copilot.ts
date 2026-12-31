@@ -17,9 +17,18 @@
 // - A prompt whose text starts with one of its own commands runs it, whatever the case and the space
 //   before it: `/allow-all` or `/yolo` stops it asking for the rest of the session. A command
 //   counts only at the start of the prompt's first text.
+//
+// Not seen here, but reported of 1.0.114 and documented for its SDK (github.com/github/copilot-sdk,
+// docs/features/streaming-events.md, `session.error`):
+//
+// - Once the plan is used up, it says so in the reply's words, "Error: " and its message, and ends
+//   the turn. With which stop reason isn't documented, so any end but a Stop counts. A client that
+//   asked for `session.error` in its handshake is told first, with the kind "quota" and the same
+//   message. An older one doesn't know the event and sends none.
 
 import type { AgentModel } from "../adapter.ts";
-import type { AcpAgent } from "./launch.ts";
+import type { AcpAgent, SaidFailure } from "./launch.ts";
+import { isRecord, text } from "./protocol.ts";
 
 /** The most models a look keeps from a session's list; a list past it is cut there. */
 const MODELS_MAX = 500;
@@ -35,6 +44,22 @@ export function copilotModels(
   const ids = [...new Set(values.filter((value) => value.trim() !== ""))].slice(0, MODELS_MAX);
   if (ids.length === 0) return undefined;
   return ids.map((id) => ({ id, name: id, isDefault: id === current, efforts: [], fast: false }));
+}
+
+/**
+ * The plan used up, as Copilot's own `session.error` says it; undefined for any other event or kind
+ * of error, and for one of a helper of the bot's (`agentId`), whose bot goes on.
+ */
+export function copilotFailure({
+  type,
+  agentId,
+  data,
+}: Record<string, unknown>): SaidFailure | undefined {
+  if (type !== "session.error" || agentId != null || !isRecord(data)) return undefined;
+  if (data.errorType !== "quota") return undefined;
+  const message = text(data.message);
+  if (message === undefined) return { failure: { kind: "usage_limit" } };
+  return { failure: { kind: "usage_limit", message }, echo: `Error: ${message}` };
 }
 
 /** The variable Copilot reads "allow everything" from; any value but one that turns it on is off. */
@@ -62,6 +87,11 @@ export const COPILOT: AcpAgent = {
   },
   // None of its own commands is run from a message yet; each one named here would be.
   ownCommands: { only: [] },
+  failureEvent: {
+    subscribe: { "github.com/copilot": { events: ["session.error"] } },
+    method: "github.com/copilot/sessionEvent",
+    read: copilotFailure,
+  },
   // "Always allow" answers later asks too, past what the person answered: only the one-time
   // choices are offered.
   permissionKinds: ["allow_once", "reject_once"],

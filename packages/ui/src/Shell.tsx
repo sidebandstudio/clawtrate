@@ -777,6 +777,18 @@ export function Shell({
   const canOpenNewBot =
     ((interactive || multipleHomes) && makesBotsSomewhere(state)) || waitsForMark(state.connection);
   const [newBot, setNewBot] = useState<{ first: boolean; setUp?: AgentsPage["open"] } | null>(null);
+  const afterSubscription = useRef<{
+    first: boolean;
+    gateway: string | null;
+    home: typeof botHomeId;
+  } | null>(null);
+  useEffect(() => {
+    const back = afterSubscription.current;
+    if (!back || settingsShown) return;
+    afterSubscription.current = null;
+    if (back.gateway === state.connection.gatewayId && back.home === botHomeId)
+      setNewBot({ first: back.first });
+  }, [settingsShown, state.connection.gatewayId, botHomeId]);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
   /** Counts asks for that handoff, so one for the bot already open is taken too. */
@@ -3831,6 +3843,14 @@ export function Shell({
             setUp={newBot.setUp ?? null}
             canSetUp={interactive && engineAgents.length > 0}
             onClose={() => setNewBot(null)}
+            onSubscription={() => {
+              afterSubscription.current = {
+                first: newBot.first,
+                gateway: state.connection.gatewayId,
+                home: botHomeId,
+              };
+              setNewBot(null);
+            }}
             // A bot made on the plan, then undone: Delete bot… as anywhere, with its confirmation.
             onDeleteBot={(each) => {
               setNewBot(null);

@@ -284,6 +284,9 @@ export async function createDesktopBridge(
     gatewayWelcomeSeen: () => api.gatewayWelcomeSeen(),
     onChatLink: (listener) => api.onChatLink(listener),
     notifications: api.notifications,
+    ...(api.openTailscaleCertificates && {
+      openTailscaleCertificates: api.openTailscaleCertificates,
+    }),
     ...(api.speech ? { speech: api.speech } : {}),
     ...(api.call ? { callSpeech: api.call.speech, voice: api.call.voice } : {}),
     ...(api.haptic ? { haptic: api.haptic } : {}),
