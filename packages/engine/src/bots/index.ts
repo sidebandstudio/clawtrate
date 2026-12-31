@@ -19,6 +19,7 @@ import {
 import { opendir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { steadyPathFacts, type AgentCommand, type PathFacts } from "@clawtrate/agents";
+import { typedMarks } from "@clawtrate/core";
 import { checkFolderFile, holdFolder, verifyPaths } from "./hold-windows.ts";
 import {
   AGENTS,
@@ -1878,7 +1879,7 @@ const SKIPPED = new Set<string>(WORKSPACE_SEARCH_SKIPPED);
  */
 const fold = (text: string): string => {
   let folded = "";
-  for (const char of text.normalize("NFC")) folded += char.toLowerCase();
+  for (const char of typedMarks(text.normalize("NFC"))) folded += char.toLowerCase();
   return folded;
 };
 

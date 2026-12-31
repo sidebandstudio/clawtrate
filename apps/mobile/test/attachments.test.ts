@@ -1400,14 +1400,107 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
       "This device has no camera. Choose Photos or Files instead.",
     ]);
     await choose(drawn, "camera", new Error("Missing camera or camera roll permission"));
-    expect(texts(drawn, "attach-line")).toEqual(["Couldn't open Camera."]);
+    expect(texts(drawn, "attach-line")).toEqual(["Nothing was added from Camera. Try again."]);
     expect(chips(drawn)).toEqual([]);
     // The next pick starts afresh.
     await choose(drawn, "files", new Error("No view to present from"));
-    expect(texts(drawn, "attach-line")).toEqual(["Couldn't open Files."]);
+    expect(texts(drawn, "attach-line")).toEqual([
+      "Nothing was added from Files. Try again, or choose fewer at a time.",
+    ]);
     await choose(drawn, "files", files(chosen(drawn.pickers, "a.txt", "text/plain", 5)));
     expect(all(drawn, "attach-line")).toHaveLength(0);
     expect(chips(drawn)).toEqual(["file: a.txt, 5 B"]);
+  });
+
+  it("#8935: Send waits while iOS still hands over the chosen photos, so the words never go without them", async () => {
+    const { drawn, sent, kept } = await onEngine();
+    await type(drawn, "What is in these?");
+    const picked = deferred<Picked>();
+    drawn.pickers.photos = () => picked.promise;
+    await act(async () => pick(drawn, "photos"));
+    await press(one(drawn, "send"));
+    await act(() => sleep(50));
+    expect(sent()).toEqual([]);
+    expect(texts(drawn, "attach-line")).toEqual(["Adding your files…"]);
+    expect(one(drawn, "send").props).toMatchObject({
+      disabled: true,
+      accessibilityHint: "Adding your files…",
+    });
+    await act(async () =>
+      picked.resolve(files(chosen(drawn.pickers, "shot.png", "image/png", SHOT))),
+    );
+    expect(all(drawn, "attach-line")).toHaveLength(0);
+    await press(one(drawn, "send"));
+    await settle(() => kept().length === 1);
+    expect(kept()).toEqual([["What is in these?", ["shot.png"]]]);
+  });
+
+  it("#8935: Send is free again once a pick is closed or fails, and never waits for another chat's", async () => {
+    const { chat, drawn } = await onEngine();
+    const { key: other } = await act(() =>
+      chat.session.apply({ type: "newTask", botId: chat.botId, label: "Backups" }),
+    );
+    await settle(() => chat.me.client.state.tasksByBot[chat.botId]!.some((t) => t.key === other));
+    const task = (key: string) =>
+      chat.me.client.state.tasksByBot[chat.botId]!.find((each) => each.key === key)!;
+    await type(drawn, "Hello");
+    const held = () => one(drawn, "send").props.disabled;
+    for (const end of ["cancelled", "failed"]) {
+      const picked = deferred<Picked>();
+      drawn.pickers.files = () => picked.promise;
+      await act(async () => pick(drawn, "files"));
+      expect(held()).toBe(true);
+      await act(async () =>
+        end === "failed"
+          ? picked.reject(new Error("No view to present from"))
+          : picked.resolve({ status: "cancelled" }),
+      );
+      expect(held()).toBe(false);
+    }
+    drawn.pickers.photos = () => deferred<Picked>().promise;
+    await act(async () => pick(drawn, "photos"));
+    await drawn.update({ task: task(other) });
+    await type(drawn, "Back up now");
+    expect(held()).toBe(false);
+    expect(all(drawn, "attach-line")).toHaveLength(0);
+  });
+
+  it("#8935: Send still waits for the photos after the chat was left and opened again", async () => {
+    const { drawn, sent, kept } = await onEngine();
+    await type(drawn, "What is in these?");
+    const photos = deferred<Picked>();
+    drawn.pickers.photos = () => photos.promise;
+    await act(async () => pick(drawn, "photos"));
+    await drawn.update({ newTask: true });
+    await drawn.update({});
+    expect(one(drawn, "composer-field").props.value).toBe("What is in these?");
+    expect(one(drawn, "send").props.disabled).toBe(true);
+    // A second pick that fails first says so only once the photos are there.
+    await choose(drawn, "files", new Error("No view to present from"));
+    expect(texts(drawn, "attach-line")).toEqual(["Adding your files…"]);
+    await press(one(drawn, "send"));
+    expect(sent()).toEqual([]);
+    await act(async () =>
+      photos.resolve(files(chosen(drawn.pickers, "shot.png", "image/png", SHOT))),
+    );
+    expect(texts(drawn, "attach-line")).toEqual([
+      "Nothing was added from Files. Try again, or choose fewer at a time.",
+    ]);
+    await press(one(drawn, "send"));
+    await settle(() => kept().length === 1);
+    expect(kept()).toEqual([["What is in these?", ["shot.png"]]]);
+  });
+
+  it("#8936: photos iOS can't hand over say none was added and what to try, not that Photos didn't open", async () => {
+    const { drawn } = await onEngine();
+    await type(drawn, "What is in these?");
+    // One photo still in iCloud, with no network, fails the whole pick.
+    await choose(drawn, "photos", new Error("Failed to load the selected image"));
+    expect(texts(drawn, "attach-line")).toEqual([
+      "Nothing was added from Photos. Try again, or choose fewer at a time.",
+    ]);
+    expect(chips(drawn)).toEqual([]);
+    expect(one(drawn, "send").props.disabled).toBe(false);
   });
 
   it("#8489: a refused camera opens Clawtrate's page of iPhone Settings, and what was typed stays", async () => {

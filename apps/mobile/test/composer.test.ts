@@ -4,6 +4,7 @@
 // avatars and the strip are left out. Every name and text is invented.
 
 import {
+  createStore,
   MAX_ERROR_JSON_CHARS,
   type Bot,
   type BridgeCommand,
@@ -36,6 +37,7 @@ import {
   type BarProps,
 } from "../src/components/VerticalBar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
+import { machineLabel } from "../src/machine.ts";
 import {
   draftExcerpt,
   draftPlace,
@@ -1151,6 +1153,24 @@ describe("a new task on the engine (F-282)", () => {
     const picker = one(drawn, "new-task-bot");
     const height = S["avatar-pill"] + 2 * picker.props.style.paddingVertical;
     expect(height + 2 * picker.props.hitSlop).toBeGreaterThanOrEqual(44);
+  });
+
+  it("#8922: with several computers paired, the bot picker says whose bot gets the message", async () => {
+    const chat = await engineChat([]);
+    const drafts = createDrafts(memoryStorage(), chat.me.client.store);
+    const made = engineRuntimeOf(chat, drafts);
+    const engineSession = { host: "forge.example", computer: "Forge", named: true };
+    const machines = createStore<readonly Runtime[]>([]);
+    Object.assign(made.runtime, { machines, engineSession });
+    machines.set([made.runtime]);
+    const drawn = await draw(chat.me.client, { newTask: true }, drafts, made);
+    expect(texts(drawn, "new-task-bot")).toEqual(["Otto"]);
+    machines.set([made.runtime, { ...made.runtime }]);
+    await drawn.update({ newTask: true });
+    const named = machineLabel(made.runtime);
+    expect(named).toMatch(/ 1$/);
+    expect(texts(drawn, "new-task-bot")).toEqual([`Otto · ${named}`]);
+    expect(one(drawn, "new-task-bot").props.accessibilityLabel).toBe(`Choose bot, Otto, ${named}`);
   });
 
   it("keeps the bot picker's size in dark, its line drawn outside layout (#2817)", async () => {
