@@ -129,6 +129,7 @@ export async function startEngineRuntime(
     showsNeedsPlan: true,
     showsWidgets: true,
     readsProgress: true,
+    showsLimit: true,
     showsServiceWaits: true,
     showsWorkspaces: true,
     readsBack: true,

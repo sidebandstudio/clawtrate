@@ -25,9 +25,8 @@
       - list:
         - listitem:
           - paragraph: Installing OpenCode…
-          - paragraph:
-            - text: With OpenCode's own installer. It keeps going if you leave this page.
-            - button "Show command"
+          - paragraph: With OpenCode's own installer. It keeps going if you leave this page.
+          - group: Other ways
         - listitem:
           - paragraph: Use OpenCode's models
   - paragraph: You're set.

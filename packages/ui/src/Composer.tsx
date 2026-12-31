@@ -152,15 +152,25 @@ import {
   isHere,
   isOnlyHere,
   keepFiles,
+  keepRefused,
   keepsFilesAway,
   keptFilesOf,
   letGoFiles,
   letGoIds,
   limitPreviews,
+  mayHaveLeft,
+  moveStuck,
   onFilesChanged,
+  onStuckFiles,
+  refusedFilesOf,
+  restoredReading,
   savingFile,
   type Attached,
   storeFilesAgain,
+  stuckFilesOf,
+  sureOfFiles,
+  takesOff,
+  unsureFilesOf,
 } from "./kept-files.ts";
 import {
   addLateFiles,
@@ -171,6 +181,7 @@ import {
   type LateFiles,
 } from "./late-files.ts";
 import {
+  alreadyBack,
   askOf,
   keepSend,
   NO_ROOM,
@@ -181,6 +192,7 @@ import {
   type Became,
   type KeptSend,
   type KeptSendFile,
+  type MarkReturn,
 } from "./kept-sends.ts";
 import { addLinkWords, onLinkWords, takeLinkWords } from "./link-words.ts";
 import {
@@ -309,6 +321,7 @@ import {
   pageChip,
   pagedText,
   readingSent,
+  setReadingOff,
   useReadingAsk,
 } from "./work/reading-ask.ts";
 import { ARTIFACT_WORDS } from "./work/artifact.ts";
@@ -321,6 +334,7 @@ import { goneLinksNote, linkReach, showLinkBox, toldApart, tooManyLinks } from "
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { namedAfter, sentBy, takesChats } from "./whose.ts";
+import { isMac, shortcutKeys } from "./shortcut-keys.ts";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -599,6 +613,7 @@ export function followDraft(
   writeDraftChips(was, []);
   writeDraftTasks(was, []);
   writeDraftList(`clawtrate.draft-files.${was}`, []);
+  moveStuck(was, now);
   keepFiles(scope, from, []);
   const alone = there.text.trim() === "" && (mine.text.trim() !== "" || !there.handTo);
   const both = givenBack(there, mine);
@@ -658,7 +673,7 @@ export function keepEdit(
   message: Pick<OutgoingMessage, "id" | "quotes">,
   back: TakenBack,
   queueFor: string | null = null,
-  how: { id?: string; at?: number; left?: number } = {},
+  how: { id?: string; at?: number; left?: number; paragraph?: true } = {},
 ): KeptEdit | null {
   if (!keepsFilesAway(scope)) return null;
   const { words, quotes } = recalled(back.text);
@@ -676,6 +691,7 @@ export function keepEdit(
     ...(back.app && { app: back.app }),
     ...(queueFor !== null && { queueFor }),
     ...(left !== undefined && { left }),
+    ...(how.paragraph && { paragraph: true as const }),
     chips: [],
     tasks: back.links ?? [],
     files,
@@ -761,12 +777,15 @@ function readDraftList(key: string): string[] {
     return [];
   }
 }
-function writeDraftList(key: string, values: string[]): void {
+/** Whether the storage took it. */
+function writeDraftList(key: string, values: string[]): boolean {
   try {
     if (values.length > 0) localStorage.setItem(key, JSON.stringify(values));
     else localStorage.removeItem(key);
+    return true;
   } catch {
     // Storage may be unavailable; the draft still lives for this page.
+    return false;
   }
 }
 
@@ -814,16 +833,65 @@ function fileReminder(names: string[], files: Attached[], previous?: ReadonlySet
   return { missingFiles, counted };
 }
 
-function missingFileNote(names: string[]): string {
-  if (names.length === 1) return `${names[0]} wasn't kept. Add it again, or send without it.`;
-  const what = names.length === 2 ? names.join(" and ") : `${names.length} files`;
+/** `names` without one of each in `off`: two files can have one name. */
+function namesWithout(names: string[], off: string[]): string[] {
+  const left = [...names];
+  for (const name of off) {
+    const at = left.indexOf(name);
+    if (at !== -1) left.splice(at, 1);
+  }
+  return left;
+}
+
+function missingFileNote(names: string[], mayBeRemoved: boolean): string {
+  const what = names.length < 3 ? names.join(" and ") : `${names.length} files`;
+  if (mayBeRemoved) {
+    const [were, them] = names.length === 1 ? ["wasn't", "it"] : ["weren't", "them"];
+    return `${what} ${were} kept. You may have removed ${them}.`;
+  }
+  if (names.length === 1) return `${what} wasn't kept. Add it again, or send without it.`;
   return `${what} weren't kept. Add them again, or send without them.`;
 }
+
+/** Where the next start would have files back that left the message (`stuckFilesOf`), by name. */
+function stuckNote(names: string[]): string {
+  if (names.length === 1)
+    return `Removing ${names[0]} couldn't be saved. If Clawtrate closes, it may be back.`;
+  const what = names.length === 2 ? names.join(" and ") : `${names.length} files`;
+  return `Removing ${what} couldn't be saved. If Clawtrate closes, they may be back.`;
+}
+/** Where that couldn't even be written down (`takesOff`): they are on the message still, by name. */
+function refusedNote(names: string[]): string {
+  if (names.length === 1) return `${names[0]} couldn't be removed, so it's still attached.`;
+  const what = names.length === 2 ? names.join(" and ") : `${names.length} files`;
+  return `${what} couldn't be removed, so they're still attached.`;
+}
+/** The same of what couldn't go with the message anyway: it holds nothing else back. */
+function leftOutNote(names: string[]): string {
+  if (names.length === 1) return `${names[0]} couldn't be removed. Your message goes without it.`;
+  const what = names.length === 2 ? names.join(" and ") : `${names.length} files`;
+  return `${what} couldn't be removed. Your message goes without them.`;
+}
+/** After such a start: the message waits until the person has looked. */
+const UNSURE = {
+  note: "These files may include one you removed. Check them before you send.",
+  keep: "Keep these files",
+};
+/** The same with one file in the box. */
+const UNSURE_ONE = {
+  note: "This file may be one you removed. Check it before you send.",
+  keep: "Keep this file",
+};
 
 /** What a file's own chip says when nothing is left of it to send. */
 export const MISSING_CHIP = {
   gone: "Wasn't kept. Add it again.",
   sent: "Already sent. Add it again to send it twice.",
+};
+/** The same where the person may have removed it (`unsureFilesOf`): nothing asks for it again. */
+const MAYBE_REMOVED_CHIP = {
+  gone: "Wasn't kept. You may have removed it.",
+  sent: "Already sent. You may have removed it.",
 };
 
 /** What a file's own chip says when it could not be read. */
@@ -888,6 +956,7 @@ export const unkeptNote = (why: Attached["unkept"]): string | null =>
 /** Why a message waits for the files nothing is left of, by name; null when it has none. */
 export function missingFilesReason(
   files: readonly Pick<Attached, "name" | "missing">[],
+  mayBeRemoved = false,
 ): string | null {
   const named = (why: Attached["missing"]) =>
     files.flatMap((file) => (file.missing === why ? [file.name] : []));
@@ -899,7 +968,9 @@ export function missingFilesReason(
   ].filter(Boolean);
   if (parts.length === 0) return null;
   const them = gone.length + sent.length === 1 ? "it" : "them";
-  return `${parts.join(" ")} Add ${them} again, or remove ${them} to send without ${them}.`;
+  return mayBeRemoved
+    ? `${parts.join(" ")} Remove ${them} to send without ${them}.`
+    : `${parts.join(" ")} Add ${them} again, or remove ${them} to send without ${them}.`;
 }
 
 /**
@@ -912,8 +983,6 @@ const replacedIn = (home: string, draft: string, { start, end }: { start: number
 export type AddDraft = (words: string, keys: readonly string[]) => void;
 export type AttachFiles = (files: FileList | File[]) => void;
 
-/** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
-const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
 
@@ -1303,6 +1372,8 @@ export function Composer({
   const bridge = useBridge();
   const holdingId = useId();
   const missingId = useId();
+  const unsureId = useId();
+  const refusedId = useId();
   // A draft belongs to one task on one gateway, and stays where it was while storage has no room to
   // follow its conversation (`followDraft`).
   const draftKey = draftHome(`${gateway ?? ""}|${taskKey}`);
@@ -1338,6 +1409,14 @@ export function Composer({
   // The browser's storage refused these words: a restart brings back what is kept there still.
   const isRefused = () => unkeptDrafts().get(draftKey) === Infinity;
   const wordsUnkept = useSyncExternalStore(onUnkept, isRefused, isRefused);
+  const stuckNow = () => stuckFilesOf(draftKey);
+  const stuckFiles = useSyncExternalStore(onStuckFiles, stuckNow, stuckNow);
+  const unsureNow = () => unsureFilesOf(draftKey);
+  const unsureFiles = useSyncExternalStore(onStuckFiles, unsureNow, unsureNow);
+  const filesUnsure = unsureFiles.size > 0;
+  const mayBeRemoved = ({ key, info }: Attached) => unsureFiles.has(info?.id ?? key);
+  const refusedNow = () => refusedFilesOf(draftKey);
+  const stillOn = useSyncExternalStore(onStuckFiles, refusedNow, refusedNow);
   const [restoredApp, setRestoredApp] = useState(() => readDraftApp(draftKey));
   const [sentApp, setSentApp] = useState<string>();
   const besideApp = appId !== sentApp ? appId : undefined;
@@ -1490,13 +1569,17 @@ export function Composer({
   // chip), and a message takes the file with it.
   const openFile = useReadingAsk(gatewayId, taskKey);
   // After a weekly refusal the file is already in the box, even if another one is open now.
-  const readers = files.filter((file) => file.reading);
+  // One the person took off, where that couldn't be saved, is no question's any more.
+  const isStillOn = ({ key, info }: Attached) => stillOn.some(({ id }) => id === (info?.id ?? key));
+  const readers = files.filter((file) => file.reading && !isStillOn(file));
   const chooseFile =
     readers.length > 1
       ? "More than one message came back with a file. Keep one file and check the words before sending."
       : null;
   const returned = chooseFile ? undefined : readers[0];
-  const reading = readers.length > 0 ? null : openFile;
+  const isOpen = ({ reading }: Attached) => !!reading && reading.key === openFile?.file.key;
+  // One the person took off doesn't come back by itself from the view that still has it open.
+  const reading = readers.length > 0 || openFile?.isOff ? null : openFile;
   const page = returned?.reading ? returned.reading.page : reading?.chip ? reading.page : null;
   // Focus a visible field at once. Only a drawer has to give the window back
   // first, and its delayed focus must not steal a selection after a quick send.
@@ -1712,7 +1795,7 @@ export function Composer({
     text.length > 0 ||
     tokens.length > 0 ||
     taskKeys.length > 0 ||
-    files.some((file) => !isOnlyHere(file));
+    files.some((file) => !file.missing && !isOnlyHere(file));
   const [reminder, setReminder] = useState(() =>
     fileReminder(hasDraft ? readDraftList(namesKey) : [], files),
   );
@@ -1722,18 +1805,35 @@ export function Composer({
     else if (files.some((file) => replacesFile(file) && !counted.has(file.key)))
       setReminder(fileReminder(missingFiles, files, counted));
   }
+  const namesHad = useRef({ key: namesKey, names: [] as string[] });
   useEffect(() => {
     // Keep the name even when a read fails and the chip cannot survive a restart.
     // A refused folder has no file. Never keep a name from beside a secret.
     const lasting = files.filter((file) => {
       if (file.besideSecret || (file.error && !file.file)) return false;
+      // Another window took it off, so it isn't one to ask for at the next start.
+      if (unsureFiles.get(file.info?.id ?? file.key) === false) return false;
       if (file.info !== null) return !file.missing;
       // A send that did not arrive can return just a name, with no chip kept on disk.
       return isOnlyHere(file) && !missingFiles.includes(file.name);
     });
     const names = [...lasting.map((file) => file.name), ...missingFiles];
-    writeDraftList(namesKey, hasDraft ? names : []);
-  }, [namesKey, hasDraft, files, missingFiles]);
+    const had = namesHad.current.key === namesKey ? namesHad.current.names : [];
+    namesHad.current = { key: namesKey, names };
+    if (writeDraftList(namesKey, hasDraft ? names : [])) return;
+    // A full storage has no room for a name added since, but takes a shorter list. One taken off
+    // goes from it, or the next start asks for that file again. Another window's names stay (#8608).
+    const stored = readDraftList(namesKey);
+    let left = stored;
+    const off = namesWithout(had, names);
+    for (const name of off) {
+      // It may never have had the second of two files with one name: the one still here keeps its.
+      if (namesWithout(left, names).includes(name)) left = namesWithout(left, [name]);
+    }
+    // Refused too, it is tried again with the next change, or as the files' own list is taken.
+    if (left !== stored && !writeDraftList(namesKey, left))
+      namesHad.current.names = [...names, ...off];
+  }, [namesKey, hasDraft, files, missingFiles, stuckFiles, unsureFiles]);
   const putDraft = useCallback(
     (next: string) => {
       caretAt.current = next.length;
@@ -2026,20 +2126,21 @@ export function Composer({
   const storeDraft = useCallback(() => storeAgain(draftHome(draftNow.current), place), [place]);
   /** The words of a message that didn't go, back among those that did so before, as pressed. */
   const restoreSent = useCallback(
-    (at: number, words: string) => {
+    (at: number, words: string, mark?: (draft: string) => void, paragraph = false) => {
       const home = draftHome(draftNow.current);
       // boxTaken has checked who these words are for. Keep another window's message too,
       // before setText replaces the shared draft.
       const others = othersWords(home);
       const box = joined(readDraft(home), others);
       if (others) takeOver(home);
-      const back = cameBack(home, { at, text: words }, box);
+      const back = cameBack(home, { at, text: words, paragraph }, box);
       // Words being dictated go on where they were.
       const moved = (place: number) =>
         place < back.from ? place : Math.min(place, box.length) + back.text.length - box.length;
       const { start, end } = dictatedAt.current;
       dictatedAt.current = { ...dictatedAt.current, start: moved(start), end: moved(end) };
       const to = back.from + back.text.length - box.length;
+      mark?.(back.text);
       setText(back.text, {
         answers: null,
         message: true,
@@ -2051,16 +2152,16 @@ export function Composer({
   );
   /** Null once it is in its chat or back in the box, else why it is back while it waits for that. */
   const comeBack = useCallback(
-    (send: KeptSend, became: Became, behind: boolean) => {
+    (send: KeptSend, became: Became, behind: boolean, mark: MarkReturn) => {
       const home = draftHome(draftNow.current);
-      // Ended before the box was emptied: its words are there still.
+      // The app can end before the box is emptied, or while putting the message back.
+      const returned = alreadyBack(send, readDraft(home));
       const there =
-        !send.emptied &&
-        stillHolds(home, send.text) &&
+        ((!send.emptied && stillHolds(home, send.text)) || returned) &&
         readDraftHandTo(home)?.botId === send.handTo?.botId;
       if (became.found === "sent") {
         letGoIds(heldOf(send.files), bridge);
-        if (!there) return null;
+        if (!there || returned) return null;
         const at = { from: 0, to: 0 };
         setText(withoutSent(home, send.text), { answers: null, sent: send.text, at });
         setHandTo(null);
@@ -2084,8 +2185,9 @@ export function Composer({
       if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
       if (!there) {
         returnDraftApp(home, send.app);
-        if (send.text !== "") restoreSent(send.at, send.text);
         setHandTo(send.handTo);
+        if (send.text !== "")
+          restoreSent(send.at, send.text, (draft) => mark(draft, why), send.paragraph);
       }
       if (queuedOn !== null) queueAgain(queuedOn);
       const files = send.files.map(
@@ -2097,19 +2199,22 @@ export function Composer({
           name,
           mimeType,
           bytes,
+          reading: original,
           missing = "gone",
         }): Attached => {
-          const secret = besideSecret && { besideSecret };
-          if (info) return { ...attachedAs(info), onEngine: true, ...secret };
+          const context = besideSecret
+            ? { besideSecret: true as const }
+            : restoredReading(original);
+          if (info) return { ...attachedAs(info), onEngine: true, ...context };
           // The host says right after whether it is there still.
           if (held)
             return {
               ...attachedAs(held),
-              ...secret,
+              ...context,
               ...(unkept ? { unkept } : !besideSecret && { wasNamed: true as const }),
             };
           const lost = { id: randomId(), fileName: name, mimeType, sizeBytes: bytes };
-          return { ...attachedAs(lost), info: null, missing, ...secret };
+          return { ...attachedAs(lost), info: null, missing, ...context };
         },
       );
       changeFiles((current) => {
@@ -2256,12 +2361,12 @@ export function Composer({
   }, [dictation, speech]);
   const listening = dictating.phase !== "off";
   const dictationLine = dictating.phase === "off" ? dictating.line : null;
-  // What Done says of words never settled holds for the draft as it left it: a change of the words,
-  // a send or the switch turned off ends it.
-  const unsettled = dictationLine?.kind === "unconfirmed" || dictationLine?.kind === "unheard";
+  // What is said of a dictation that ended holds for the draft as it left it: a change of the words,
+  // a send or the switch turned off ends it. Access that was refused still is.
+  const passingLine = dictationLine !== null && dictationLine.kind !== "refused";
   useLayoutEffect(() => {
-    if (unsettled) return () => dictation?.clearLine();
-  }, [unsettled, text, dictation]);
+    if (passingLine) return () => dictation?.clearLine();
+  }, [passingLine, text, dictation]);
   // A recording that waits: with Dictate off it does so out of sight, and is back with it.
   const kept = (dictation && dictating.phase === "off" && dictating.kept) || null;
   const listensWith = useSpeechServices(bridge.speech?.services)?.dictation;
@@ -2671,7 +2776,7 @@ export function Composer({
   // changes what is refused. The request is the one the engine would build: the words as sent,
   // a command chip's text in front, and each file as the request names it.
   const refusalOf = (file: Attached) =>
-    (file.missing && MISSING_CHIP[file.missing]) ??
+    (file.missing && (mayBeRemoved(file) ? MAYBE_REMOVED_CHIP : MISSING_CHIP)[file.missing]) ??
     (file.unreadable && UNREAD_CHIP) ??
     file.error ??
     refusalFor({ size: file.bytes, type: file.mimeType, name: file.name }, ceilings);
@@ -2683,25 +2788,43 @@ export function Composer({
         ceilings,
       )
     : null;
-  const whole = messageRefusal(
-    {
-      sessionKey: taskKey,
-      text: composedText(tokens, quotes, withThreadLinks(text, linked)),
-      idempotencyKey: "x".repeat(36),
-      queueMode: view.mode === "steer" ? "steer" : "followup",
-      files: [
-        ...files.map((file) => ({
-          fileName: file.name,
-          mimeType: file.mimeType,
-          bytes: file.bytes,
-        })),
-        ...(readingFile
-          ? [{ fileName: readingFile.name, mimeType: readingFile.type, bytes: readingFile.bytes }]
-          : []),
-      ],
-    },
-    ceilings,
-  );
+  const wholeRefusal = (all: readonly Attached[]) =>
+    messageRefusal(
+      {
+        sessionKey: taskKey,
+        text: composedText(tokens, quotes, withThreadLinks(text, linked)),
+        idempotencyKey: "x".repeat(36),
+        queueMode: view.mode === "steer" ? "steer" : "followup",
+        files: [
+          ...all.map((file) => ({
+            fileName: file.name,
+            mimeType: file.mimeType,
+            bytes: file.bytes,
+          })),
+          ...(readingFile
+            ? [{ fileName: readingFile.name, mimeType: readingFile.type, bytes: readingFile.bytes }]
+            : []),
+        ],
+      },
+      ceilings,
+    );
+  const wholeRefused = wholeRefusal(files);
+  // A file that couldn't be removed never goes. One that could go holds Send until the person has
+  // chosen; one that can't as things are stays behind, and the rest goes without it.
+  const stillThere = files.filter(isStillOn);
+  const canGo = (file: Attached) =>
+    handTo === null && wholeRefused === null && refusalOf(file) === null;
+  const staysHolding = stillThere.filter(canGo);
+  const leftBehind = stillThere.filter((file) => !canGo(file));
+  const going = leftBehind.length > 0 ? files.filter((file) => !leftBehind.includes(file)) : files;
+  const whole = leftBehind.length > 0 ? wholeRefusal(going) : wholeRefused;
+  const namesOf = (all: readonly Attached[]) => all.map(({ name }) => name);
+  const refusedSays =
+    staysHolding.length > 0
+      ? refusedNote(namesOf(staysHolding))
+      : leftBehind.length > 0
+        ? leftOutNote(namesOf(leftBehind))
+        : null;
   const tooMuch = whole !== null;
   // The "/" menu's rows, when they have been read: they tell a typed command's kind.
   const slashRows = menuRows?.trigger === "/" ? menuRows.rows : null;
@@ -2711,17 +2834,34 @@ export function Composer({
   const linkRefused = taskKeys.map((key) => refusedLinks[key]?.reason).find(Boolean) ?? null;
   // A message to another bot takes words and links only: nothing else waits behind Send unsaid.
   const handCarries =
-    handTo !== null && (files.length > 0 || quotes.length > 0 || readingFile !== null);
+    handTo !== null && (going.length > 0 || quotes.length > 0 || readingFile !== null);
   const refused =
     chooseFile !== null ||
     secretStays !== null ||
     handCarries ||
     linkRefused !== null ||
     linksOver !== null ||
-    files.some((file) => refusalOf(file) !== null) ||
+    going.some((file) => refusalOf(file) !== null) ||
     readingRefused !== null ||
     tooMuch ||
     quotesRefused !== null;
+  /** Takes these off the message; false when one has to stay (`takesOff`), which the box then says. */
+  const removeFiles = (gone: readonly Attached[]): boolean => {
+    if (gone.some(isOpen)) setReadingOff(true);
+    const off = gone.filter((file) => takesOff(draftKey, file));
+    // What the host holds for them is free again at once.
+    const attachmentIds = off.flatMap(({ info, missing }) => (info && !missing ? [info.id] : []));
+    if (attachmentIds.length > 0) void bridge.send({ type: "releaseAttachments", attachmentIds });
+    setFiles((current) => current.filter(({ key }) => !off.some((each) => each.key === key)));
+    if (off.length === gone.length) {
+      focusRef.current?.focus();
+      return true;
+    }
+    const on = gone.filter((file) => !off.includes(file));
+    const could = on.filter(canGo);
+    onAnnounce(could.length > 0 ? refusedNote(namesOf(could)) : leftOutNote(namesOf(on)));
+    return false;
+  };
   // A file the limits admit is on its way to the host until the host holds it.
   const pending = (file: Attached) => !file.info && refusalOf(file) === null;
   // From when it is added until a restart would find it here. One that a limit refuses isn't saved,
@@ -2735,10 +2875,10 @@ export function Composer({
     refusalOf(file) === null &&
     unkeptNote(file.unkept) === null;
   const twins = toldApartFiles(files);
-  const uploading = files.some(pending);
+  const uploading = going.some(pending);
   // A chip waits while its skill is on its way onto the task, or off it again (Undo).
   const attaching = tokens.some((token) => token.attach || token.insert === detaching);
-  const hasContent = holdsContent({ text, files, tokens, quotes, linked });
+  const hasContent = holdsContent({ text, files: going, tokens, quotes, linked });
   const ready =
     !chooseBot &&
     !bot.missingFolder &&
@@ -2747,12 +2887,16 @@ export function Composer({
     !uploading &&
     !attaching &&
     !waitsForStop &&
+    !filesUnsure &&
+    staysHolding.length === 0 &&
     holding === null &&
     !engineAway;
   const canSend = hasContent && ready && !press;
-  const unreadAt = files.findIndex((file) => file.unreadable);
+  const unreadAt = files.findIndex((file) => file.unreadable && going.includes(file));
   const unread = files[unreadAt];
   const unreadPlace = twins[unreadAt]?.place;
+  const unreadName = unread && `${unread.name}${unreadPlace ? ` (${unreadPlace})` : ""}`;
+  const unsureSays = files.length === 1 ? UNSURE_ONE : UNSURE;
   const refusalReason =
     holding ??
     (engineAway ? away : null) ??
@@ -2765,12 +2909,19 @@ export function Composer({
         quotesRefused ??
         readingRefused ??
         whole ??
-        refusedFilesReason(files) ??
-        missingFilesReason(files) ??
+        refusedFilesReason(going) ??
+        missingFilesReason(
+          going,
+          going.some((file) => file.missing && mayBeRemoved(file)),
+        ) ??
         (unread
-          ? `Choose ${unread.name}${unreadPlace ? ` (${unreadPlace})` : ""} again, or remove it to send without it.`
+          ? mayBeRemoved(unread)
+            ? `Remove ${unreadName} to send without it.`
+            : `Choose ${unreadName} again, or remove it to send without it.`
           : "Remove the files that are too large to send."))
-      : null);
+      : null) ??
+    (staysHolding.length > 0 ? refusedSays : null) ??
+    (filesUnsure ? unsureSays.note : null);
 
   const teamName = team?.name ?? null;
   const openChat = team?.open ?? null;
@@ -2806,8 +2957,8 @@ export function Composer({
     for (const notice of notices)
       if (notice.title === STILL_IN_COMPOSER || (notice.week && "how" in notice.week))
         onDismissNotice(notice.id);
-    if (unsettled) dictation?.clearLine();
-  }, [notices, onDismissNotice, unsettled, dictation]);
+    if (passingLine) dictation?.clearLine();
+  }, [notices, onDismissNotice, passingLine, dictation]);
 
   // A page's edits, applied (#3866): one message of this task, sent as Send sends one, with its
   // notices, as a reply to the message of the version on screen. Whatever is in the field stays
@@ -2948,7 +3099,7 @@ export function Composer({
       // may begin like it.
       const theme =
         !secretly &&
-        files.length === 0 &&
+        going.length === 0 &&
         tokens.length === 0 &&
         quotes.length === 0 &&
         linked.length === 0 &&
@@ -2990,6 +3141,8 @@ export function Composer({
         return;
       }
       if (goes()) return;
+      // Another window may have taken one of these files off since: the box asks, and nothing goes.
+      if (mayHaveLeft(draftKey)) return;
       // Words alone, while a question that takes typed text is open, answer it as its own
       // "Type your own answer" does: no message waits behind the question to run after it. A quote
       // sent from its own box is a message, whatever `view` said before it was added.
@@ -3044,7 +3197,7 @@ export function Composer({
           onNotice({ title: "Couldn't send this answer.", reason: failed, back: true });
         return;
       }
-      if (how === "new-task" && (files.length > 0 || reading !== null)) {
+      if (how === "new-task" && (going.length > 0 || reading !== null)) {
         // Task creation takes no files yet; nothing is sent, and nothing is lost.
         onNotice({
           title: "Couldn't start a new task.",
@@ -3065,7 +3218,7 @@ export function Composer({
       if (
         how !== "new-task" &&
         (runId !== null || mayStop) &&
-        files.length === 0 &&
+        going.length === 0 &&
         tokens.length === 0 &&
         (quotes.length === 0 ||
           (teamName === null && reading === null && !quotes.some(({ reply }) => reply))) &&
@@ -3134,17 +3287,18 @@ export function Composer({
       const asKept = (file: Attached): KeptSendFile => ({
         ...{ name: file.name, mimeType: file.mimeType, bytes: file.bytes },
         info: file.onEngine && !file.missing ? file.info : null,
+        ...(!file.besideSecret && file.reading && { reading: file.reading }),
         ...(isHere(file) && file.info && { held: file.info }),
         ...(file.besideSecret && { besideSecret: true as const }),
         ...(isHere(file) && file.unkept && { unkept: file.unkept }),
         ...(file.missing && { missing: file.missing }),
       });
-      const isPrivate = files.some((file) => file.besideSecret);
+      const isPrivate = going.some((file) => file.besideSecret);
       const marks = engine && keepsFilesAway(gateway) && isPrivate;
       // Before the message, so that the disk has both at once.
       if (marks) {
-        const going = files.filter((file) => file.info);
-        const places = going.flatMap((file, place) => (file.besideSecret ? [place] : []));
+        const held = going.filter((file) => file.info);
+        const places = held.flatMap((file, place) => (file.besideSecret ? [place] : []));
         markPrivate(draftKey, sendId, places);
       }
       /** None of it went, so there is nothing of it to edit in the chat. */
@@ -3159,9 +3313,17 @@ export function Composer({
               chips: chips.map(({ kind, name, insert }) => ({ kind, name, insert })),
               tasks: keysNow,
               files: [
-                ...files.map(asKept),
+                ...going.map(asKept),
                 ...(withIt
-                  ? [{ name: withIt.name, mimeType: withIt.type, bytes: withIt.bytes, info: null }]
+                  ? [
+                      {
+                        name: withIt.name,
+                        mimeType: withIt.type,
+                        bytes: withIt.bytes,
+                        info: null,
+                        reading: { key: withIt.key, page },
+                      },
+                    ]
                   : []),
               ],
               quotes: send.quotes,
@@ -3179,7 +3341,8 @@ export function Composer({
         const back = !there && !keptSend?.dropped();
         if (back) {
           const said = { title: COULDNT_SEND, reason };
-          if (!boxTaken(goingTo, queuedOn)) restoreSent(pressed, words);
+          if (!boxTaken(goingTo, queuedOn))
+            restoreSent(pressed, words, (draft) => keptSend?.returning(draft, said));
           else if (keptSend?.waits(said, [])) return;
           else restoreMeant({ text: words, handTo: goingTo }, "failed send");
         }
@@ -3222,7 +3385,7 @@ export function Composer({
       // What is sent leaves the field now, before any wait: anything typed or added while the
       // reading view's file is handed over stays for the next message. A send that doesn't go
       // puts what it took back in front of it.
-      const taken = files;
+      const taken = going;
       // What is sent leaves the field: its words and its files. Anything typed or added after the
       // press stays, also in a composer drawn meanwhile where the draft went (a stand-in's, its
       // conversation arrived).
@@ -3297,11 +3460,13 @@ export function Composer({
         if (asBefore) {
           asPressed(home, pressed, before);
           const at = { from: 0, to: before.length - left.length };
+          setHandTo(goingTo);
+          keptSend?.returning(before, { title, reason });
           setText(before, { answers: null, message: true, at });
-          setHandTo(goingTo);
         } else if (!full) {
-          if (words !== "") restoreSent(pressed, words);
           setHandTo(goingTo);
+          if (words !== "")
+            restoreSent(pressed, words, (draft) => keptSend?.returning(draft, { title, reason }));
         } else if (words !== "") restoreMeant({ text: words, handTo: goingTo }, "failed send");
         if (queuedOn !== null) queueAgain(queuedOn);
         changeFiles((current) => {
@@ -3505,7 +3670,7 @@ export function Composer({
       attaching,
       refused,
       text,
-      files,
+      going,
       changeFiles,
       reminder,
       tokens,
@@ -4169,8 +4334,10 @@ export function Composer({
                   bridge.getState().botHomeId !== botHomeId
                 )
                   return;
+                // One the person took off, where that couldn't be saved, never comes back to go.
+                const isRefused = refusedFilesOf(draftKey).some(({ id }) => id === chip.key);
                 // A replacement of the same name is a new chip, even if the names repeat.
-                if (picture)
+                if (picture && !isRefused)
                   setFiles((current) =>
                     current.map((file) => (file.key === chip.key ? picture : file)),
                   );
@@ -4911,7 +5078,7 @@ export function Composer({
     entry: {
       kind: "item",
       label: "Start as new task",
-      hint: "⇧⌘↵",
+      hint: shortcutKeys("⇧⌘↵"),
       onSelect: () => pick("new-task"),
     },
   };
@@ -4922,7 +5089,12 @@ export function Composer({
       ? [
           {
             id: "send",
-            entry: { kind: "item", label: "Send", hint: "↵", onSelect: () => pick("send") },
+            entry: {
+              kind: "item",
+              label: "Send",
+              hint: shortcutKeys("↵"),
+              onSelect: () => pick("send"),
+            },
           },
           ...(handTo !== null || !newTasks ? [] : [newTaskRow]),
         ]
@@ -4935,7 +5107,7 @@ export function Composer({
                   entry: {
                     kind: "radio" as const,
                     label: holdLabel,
-                    hint: view.mode === "hold" ? "↵" : "",
+                    hint: view.mode === "hold" ? shortcutKeys("↵") : "",
                     checked: view.mode === "hold",
                     onSelect: () => pick("hold"),
                   },
@@ -4950,7 +5122,7 @@ export function Composer({
                     entry: {
                       kind: "radio" as const,
                       label: sendName("steer"),
-                      hint: "↵",
+                      hint: shortcutKeys("↵"),
                       checked: view.mode === "steer",
                       onSelect: () => pick("steer"),
                     },
@@ -4965,7 +5137,7 @@ export function Composer({
                   entry: {
                     kind: "radio" as const,
                     label: view.asMessage ? "Send as message" : sendName("queue"),
-                    hint: queues && (asking || decided === "queue") ? "↵" : "⌥↵",
+                    hint: shortcutKeys(queues && (asking || decided === "queue") ? "↵" : "⌥↵"),
                     checked: queues,
                     onSelect: () => pick("queue"),
                   },
@@ -5017,7 +5189,15 @@ export function Composer({
     privateAnswer,
     text,
     undefined,
-    holding !== null ? holdingId : missingFiles.length ? missingId : undefined,
+    holding !== null
+      ? holdingId
+      : staysHolding.length > 0
+        ? refusedId
+        : filesUnsure
+          ? unsureId
+          : missingFiles.length
+            ? missingId
+            : undefined,
   );
   const showMode = view.modeWord !== null && text.trim().length > 0 && handTo === null;
   // Only the engine says what a link lets its reader read; a link it refused lets it read nothing.
@@ -5065,7 +5245,66 @@ export function Composer({
             {rows}
             {missingFiles.length > 0 && (
               <div className="shelf-row" data-standing="" data-wrap="" role="status" id={missingId}>
-                <span className="shelf-text">{missingFileNote(missingFiles)}</span>
+                <span className="shelf-text">{missingFileNote(missingFiles, filesUnsure)}</span>
+              </div>
+            )}
+            {stuckFiles.length > 0 && (
+              <div className="shelf-row" data-standing="" data-wrap="" role="status">
+                <span className="shelf-text">
+                  {stuckNote(stuckFiles.map(({ fileName }) => fileName))}
+                </span>
+              </div>
+            )}
+            {refusedSays !== null && (
+              <div className="shelf-row" data-standing="" data-wrap="">
+                <span className="shelf-text" id={refusedId}>
+                  {refusedSays}
+                </span>
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={() => {
+                    removeFiles(stillThere);
+                  }}
+                >
+                  Try again
+                </button>
+                {staysHolding.length > 0 && (
+                  <button
+                    type="button"
+                    className="button"
+                    data-size="sm"
+                    onClick={() => {
+                      const all = stillOn.filter(({ id }) =>
+                        staysHolding.some(({ key, info }) => id === (info?.id ?? key)),
+                      );
+                      keepRefused(draftKey, all);
+                      if (staysHolding.some(isOpen)) setReadingOff(false);
+                      focusRef.current?.focus();
+                    }}
+                  >
+                    {staysHolding.length === 1 ? "Keep it" : "Keep them"}
+                  </button>
+                )}
+              </div>
+            )}
+            {filesUnsure && (
+              <div className="shelf-row" data-standing="" data-wrap="">
+                <span className="shelf-text" role="status" id={unsureId}>
+                  {unsureSays.note}
+                </span>
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={() => {
+                    sureOfFiles(draftKey);
+                    focusRef.current?.focus();
+                  }}
+                >
+                  {unsureSays.keep}
+                </button>
               </div>
             )}
           </div>
@@ -5389,15 +5628,7 @@ export function Composer({
                         className="chip-remove"
                         aria-label={`Remove ${file.name}${apart ? `, ${apart}` : ""}`}
                         onClick={() => {
-                          // What the host holds for it is free again at once.
-                          if (file.info && !file.missing)
-                            void bridge.send({
-                              type: "releaseAttachments",
-                              attachmentIds: [file.info.id],
-                            });
-                          setFiles((current) => current.filter((each) => each.key !== file.key));
-                          if (twin) onAnnounce(`Removed ${named}`);
-                          focusRef.current?.focus();
+                          if (removeFiles([file]) && twin) onAnnounce(`Removed ${named}`);
                         }}
                       >
                         <CloseIcon />
@@ -5602,7 +5833,7 @@ export function Composer({
                 className="icon-button stop-button"
                 data-all={stopsAll ? "" : undefined}
                 aria-label={stopName}
-                title={`${stopName} (⌘.)`}
+                title={`${stopName} (${shortcutKeys("⌘.")})`}
                 data-testid="stop"
                 onClick={() => act(stop)}
               >
@@ -5762,7 +5993,12 @@ export function Composer({
               />
             ) : (
               <DictationNote
-                line={{ kind: "failed", message: recordingFor(kept.kept.service), started: true }}
+                line={{
+                  kind: "failed",
+                  message: recordingFor(kept.kept.service),
+                  started: true,
+                  resumeWith: kept.kept.service,
+                }}
                 openSettings={undefined}
                 onDiscard={() => dictation?.drop()}
               />

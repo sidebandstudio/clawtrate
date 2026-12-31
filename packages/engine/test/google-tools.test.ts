@@ -569,6 +569,156 @@ it("#3634: search refreshes a token expiring between the list and the last heade
   }
 });
 
+/** bot-1 reading Gmail on the stand-in's account, on a computer in Berlin. */
+async function mail() {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  onTestFinished(() => void vi.unstubAllEnvs());
+  const s = await setup(["mail"]);
+  const desk = await s.connect(DESK);
+  for (const capability of ["read", "draft"])
+    expect(s.grant(desk, "bot-1", capability)).toBe("accepted");
+  const read = async (input: Frame) => {
+    const { text, refused } = await s.call("bot-1", "read_gmail", { account: DESK, ...input });
+    expect(refused).toBe(false);
+    return JSON.parse(text) as { message: Record<string, string> } & Record<string, unknown>;
+  };
+  const body = async (payload: object) => {
+    s.fake.messages = [{ id: "m1", payload }];
+    return (await read({ message_id: "m1" })).message.body;
+  };
+  return { s, read, body };
+}
+const base64url = (words: string | Buffer) => Buffer.from(words).toString("base64url");
+const textIn = (mimeType: string, words: string, charset = "utf-8") => ({
+  mimeType,
+  filename: "",
+  headers: [{ name: "Content-Type", value: `${mimeType}; charset="${charset}"` }],
+  body: { data: base64url(words) },
+});
+
+it("#8582: a bot reads accents, Japanese and Chinese right in mail not written in UTF-8", async () => {
+  const { s, body } = await mail();
+  // Gmail gives text in the message as UTF-8 and leaves the sender's charset in the header.
+  for (const [charset, words] of [
+    ["iso-8859-1", "Grüße aus Köln"],
+    ["windows-1252", "Señor, it’s €20"],
+    ["windows-1251", "Спасибо"],
+    ["iso-2022-jp", "港は九時に開きます"],
+    ["shift_jis", "港は九時に開きます"],
+    ["gb18030", "码头九点开门"],
+  ] as const) {
+    expect(await body(textIn("text/plain", words, charset))).toBe(words);
+    expect(await body(textIn("text/html", `<p>${words}</p>`, charset))).toBe(words);
+  }
+  // Text it stores apart comes as the sender wrote it: here two bytes that UTF-8 could mean too.
+  s.fake.stored = { apart: base64url(Buffer.from([0xd2, 0xbb])) };
+  const apart = { ...textIn("text/plain", "", "gbk"), body: { attachmentId: "apart", size: 2 } };
+  expect(await body(apart)).toBe("一");
+});
+
+it("#8582: a bot reads what comes after a picture in a mail, not only what comes before it", async () => {
+  const { body } = await mail();
+  const picture = {
+    mimeType: "image/jpeg",
+    filename: "IMG_1.jpeg",
+    headers: [{ name: "Content-Disposition", value: 'inline; filename="IMG_1.jpeg"' }],
+    body: { attachmentId: "picture", size: 9 },
+  };
+  const parts = (type: string, ...each: object[]) => ({
+    mimeType: `multipart/${type}`,
+    filename: "",
+    headers: [],
+    parts: each,
+  });
+  const before = "The gate is broken.";
+  const after = "Please don't come before noon.";
+  const plain = (words: string) => textIn("text/plain", words);
+  const html = (words: string) => textIn("text/html", `<html><body>${words}</body></html>`);
+  expect(await body(parts("mixed", plain(before), picture, plain(after)))).toBe(
+    `${before}\n${after}`,
+  );
+  // A mail that begins with its picture.
+  expect(await body(parts("mixed", plain("\r\n\r\n"), picture, plain(after)))).toBe(after);
+  // The same text in two forms is read once.
+  const rich = parts("mixed", html(before), picture, html(after));
+  expect(await body(parts("alternative", plain(`${before}\n${after}`), rich))).toBe(
+    `${before}\n${after}`,
+  );
+  expect(await body(rich)).toMatch(/^The gate is broken\.\s+Please don't come before noon\.$/);
+  // A plain form that says nothing doesn't hide the one that does.
+  expect(await body(parts("alternative", plain(" \r\n"), html(after)))).toBe(after);
+});
+
+it("#8583: a bot asked for today's mail finds what came since midnight here, not in California", async () => {
+  const { s, read } = await mail();
+  const asked: (string | null)[] = [];
+  const { fetch } = globalThis;
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith("/messages")) asked.push(searchParams.get("q"));
+    return fetch(url, init);
+  });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  s.fake.messages = [];
+  const seconds = (time: string) => Date.parse(time) / 1000;
+  await read({ query: "from:ferry@example.com after:2026/12/24 before:2026-12-25" });
+  // The clocks change that day.
+  await read({ query: "is:unread -before:2026/3/30" });
+  await read({ query: "after:1798066800 newer_than:2d subject:(due 2026/12/24)" });
+  expect(asked).toEqual([
+    `from:ferry@example.com after:${seconds("2026-12-24T00:00:00+01:00")} before:${seconds("2026-12-25T00:00:00+01:00")}`,
+    `is:unread -before:${seconds("2026-03-30T00:00:00+02:00")}`,
+    "after:1798066800 newer_than:2d subject:(due 2026/12/24)",
+  ]);
+});
+
+it("#8583: a bot knows when more mail matches than the 20 it was given", async () => {
+  const { s, read } = await mail();
+  s.fake.messages = Array.from({ length: 25 }, (_, at) => ({ id: `m${at}`, payload: {} }));
+  const first = await read({ query: "is:unread" });
+  expect(first.messages).toHaveLength(MAX_MESSAGES);
+  expect(first).toMatchObject({ more_possible: true, left_out: 0 });
+  expect(await read({ query: "is:unread", max: 5 })).toMatchObject({ more_possible: true });
+  s.fake.messages.length = MAX_MESSAGES;
+  expect(await read({ query: "is:unread" })).toMatchObject({ more_possible: false });
+});
+
+it("#8584: a bot knows where a mail asks for its answer and who else got it", async () => {
+  const { s, read } = await mail();
+  const headers = [
+    { name: "From", value: "Harbour forms <forms@example.com>" },
+    { name: "To", value: DESK },
+    { name: "Cc", value: "Dock <dock@example.com>" },
+    { name: "Reply-To", value: "Ferry <ferry@example.com>" },
+  ];
+  s.fake.messages = [
+    { id: "m1", payload: { ...textIn("text/plain", "Is noon free?"), headers } },
+    { id: "m2", payload: { ...textIn("text/plain", "Hello"), headers: headers.slice(0, 2) } },
+  ];
+  expect((await read({ message_id: "m1" })).message).toMatchObject({
+    from: "Harbour forms <forms@example.com>",
+    cc: "Dock <dock@example.com>",
+    reply_to: "Ferry <ferry@example.com>",
+  });
+  const { message } = await read({ message_id: "m2" });
+  expect(message).not.toHaveProperty("cc");
+  expect(message).not.toHaveProperty("reply_to");
+});
+
+it("#8586: a bot can write to an address with an apostrophe, and such an account connects", async () => {
+  const { s } = await mail();
+  const to = "pat.o'brien@example.com";
+  const draft = { account: DESK, to: [to], subject: "Noon", body: "Is noon free?" };
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toMatchObject({ refused: false });
+  const raw = Buffer.from(s.fake.drafts[0]!, "base64url").toString();
+  expect(raw).toContain(`To: ${to}\r\n`);
+  await s.connect(to);
+  expect(s.record.shell().connections!.find(({ address }) => address === to)).toMatchObject({
+    state: "connected",
+    confirmed: true,
+  });
+});
+
 it("#3634: a message's own text stored apart is read from Gmail, never a file stored apart", async () => {
   const s = await setup();
   const desk = await s.connect(DESK);
@@ -2234,6 +2384,29 @@ it("#5392: both calendar reads ask Google's own server, and a bot gets the same 
     { eventId: "ev1" },
     { ...asked, pageSize: MAX_EVENTS },
   ]);
+});
+
+it("#8585: a bot can tell a meeting its person declined, a free one and a cancelled one from one that takes the time", async () => {
+  const { s, read } = await calendars();
+  const at = { start: { date: "2026-12-24" }, end: { date: "2026-12-25" } };
+  const guests = (own: string, other: string) => [
+    { email: "ferry@example.com", responseStatus: other },
+    { email: DESK, self: true, responseStatus: own },
+  ];
+  s.fake.events = [
+    { id: "on", ...at, attendees: guests("accepted", "declined"), status: "confirmed" },
+    { id: "no", ...at, attendees: guests("declined", "accepted") },
+    { id: "home", ...at, availability: "AVAILABILITY_FREE", eventType: "WORKING_LOCATION" },
+    { id: "off", ...at, availability: "AVAILABILITY_BUSY", status: "cancelled" },
+  ];
+  const marks = (event: object) =>
+    ["declined", "free", "cancelled"].filter((mark) => Reflect.get(event, mark) === true);
+  const { events } = JSON.parse((await read()).text) as { events: object[] };
+  expect(events.map(marks)).toEqual([[], ["declined"], ["free"], ["cancelled"]]);
+  const { event } = JSON.parse((await read({ event_id: "off" })).text) as { event: object };
+  expect(marks(event)).toEqual(["cancelled"]);
+  const { description } = googleTools(s.accounts.use).find(({ name }) => name === "read_calendar")!;
+  expect(description).toContain("its end is the day after its last");
 });
 
 it("#5935: a list says how many events it doesn't name and whether there may be others", async () => {

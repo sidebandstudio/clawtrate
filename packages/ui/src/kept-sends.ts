@@ -28,6 +28,8 @@ export type KeptSendFile = {
   mimeType: string;
   bytes: number;
   info: AttachmentInfo | null;
+  /** The reading view's file and optional page, including while a refusal waits beside the box. */
+  reading?: { key: string; page: number | null };
   /** The app holds it under this id, on this device, while the engine doesn't have it. */
   held?: AttachmentInfo;
   /** Added while a secret was asked for: `held` in memory alone, and kept without its name. */
@@ -50,6 +52,8 @@ export type KeptSend = {
    * `id` is the one it goes out under. It is "sent" while it stays in the chat.
    */
   edit?: string;
+  /** Stop and settle separates each returned message from the next with a blank line. */
+  paragraph?: true;
   app?: string;
   /**
    * Taken out by a Stop and settle that isn't over, from an engine that doesn't say when it was
@@ -58,6 +62,8 @@ export type KeptSend = {
   left?: number;
   /** The box was emptied of it. Until then the box holds it still. */
   emptied?: true;
+  /** Length of the draft about to receive these words, while both copies can be on disk. */
+  back?: number;
   /**
    * A new bot's first request (#6638): when its engine made that bot. Its id may be another bot's
    * by the next start, which is never given these words (`endSends`).
@@ -258,6 +264,9 @@ export function keepSend(key: string, send: KeptSend) {
       }
       seekRoom();
     },
+    returning(words: string, why: Why) {
+      if (kept && !ended && !mine.dropped) markReturn(name, now, words, why);
+    },
     /** Its engine answered, or its words are back in the box. */
     settled() {
       if (ended) return;
@@ -294,6 +303,21 @@ export function keepSend(key: string, send: KeptSend) {
       return true;
     },
   };
+}
+
+/** Before writing the draft, mark this send alone. A separately typed copy can have the
+ * very same words. Don't keep a second copy of the rest of the draft to tell them apart. */
+function markReturn(name: string, send: KeptSend, words: string, why: Why): void {
+  if (!send.text || send.edit !== undefined || send.request) return;
+  const back = words.length;
+  if (put(name, { ...send, back, said: why })) return;
+  // At the quota, use the space of the emptied flag. The host can still say why it came back.
+  const { emptied: _, ...rest } = send;
+  put(name, { ...rest, back });
+}
+
+export function alreadyBack(send: KeptSend, words: string): boolean {
+  return send.back === words.length && words.includes(send.text);
 }
 
 function put(name: string, send: KeptSend): boolean {
@@ -339,6 +363,7 @@ function read(name: string): KeptSend | null {
     if (typeof kept?.id !== "string" || typeof kept.text !== "string") return null;
     return {
       ...kept,
+      ...(kept.back !== undefined && { emptied: true as const }),
       tasks: texts(kept.tasks),
       files: kept.files.map((file) => ({
         ...file,
@@ -535,7 +560,8 @@ async function alone(id: string, work: () => void | Promise<void>): Promise<void
 const ASK_AGAIN_MS = 5_000;
 const ASK_AGAIN_MAX_MS = 60_000;
 type Ask = (send: KeptSend) => Promise<Became>;
-type Settle = (send: KeptSend, became: Became, behind: boolean) => Why | null;
+export type MarkReturn = (words: string, why: Why) => void;
+type Settle = (send: KeptSend, became: Became, behind: boolean, mark: MarkReturn) => Why | null;
 /**
  * What a page that ended left on its way for the drafts `keys`, and what waits there for a free box.
  * `ask` says what became of a message, each by itself, as one may still be on its way; one it can't
@@ -618,7 +644,9 @@ async function recoverOnce(
         });
       return false;
     }
-    const said = settle(send, became, isBehind(keys, send));
+    const said = settle(send, became, isBehind(keys, send), (words, why) =>
+      markReturn(name, send, words, why),
+    );
     unwritten.delete(send.id);
     if (said === null) {
       // Only now: the draft it is in is on the disk first. A full store has room for both after it.

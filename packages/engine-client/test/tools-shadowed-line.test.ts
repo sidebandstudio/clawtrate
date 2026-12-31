@@ -46,8 +46,7 @@ describe("the line that says a bot can't use Clawtrate's tools", () => {
       const bot = message!.text.slice(0, message!.text.indexOf(" can't"));
       expect(drawn(items[0]!, bot)).toBe(message!.text);
       expect(message!.text).toBe(
-        `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
-          `Rename or remove that server in ${program}'s settings.`,
+        `${bot} can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in ${program}.`,
       );
     },
   );

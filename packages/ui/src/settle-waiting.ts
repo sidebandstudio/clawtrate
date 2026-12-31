@@ -57,6 +57,7 @@ export async function takeBackBeforeSettling(
         return keepEdit(scope, key, { ...back, id: messageId }, back, null, {
           ...(same && { id: same.id }),
           at: written,
+          paragraph: true,
           ...(back.at === undefined && { left }),
         });
       },

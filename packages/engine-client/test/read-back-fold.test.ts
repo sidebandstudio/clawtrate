@@ -164,3 +164,19 @@ it("#5979: the line of a message too large to show stays on its side of the gap 
   // And the first of the newest part keeps it in that part.
   expect(ids(applyEvents(apart("m11"), [cancel(11)]))).toEqual(["m1", "m2", "m3", line, "m12"]);
 });
+
+it("#5979: a failed run above the gap never says how many messages Try again sends, as more of them may be let go", () => {
+  const failed = (n: number) =>
+    applyEvents(empty, [
+      person(n, { startsTurn: "u1", byClient: true }),
+      event("turn.began", { turnId: "u1", canSteer: true }),
+      person(n + 1, { turnId: "u1", status: "steered", byClient: true }),
+      event("turn.ended", { turnId: "u1", status: "failed" }),
+      person(12),
+    ]);
+  const sends = (record: TaskRecord) => transcriptOf("t1", record, 5).runs[0]!.sendsAgain;
+  const gap = { after: 2, before: 10 };
+  expect(sends(failed(1))).toBe(2);
+  expect(sends({ ...failed(1), gap })).toBe(0);
+  expect(sends({ ...failed(10), gap })).toBe(2);
+});

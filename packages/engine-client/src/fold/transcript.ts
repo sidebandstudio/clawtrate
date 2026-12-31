@@ -59,7 +59,7 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS } from "@clawtrate/engine/wire";
+import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS, saidInto } from "@clawtrate/engine/wire";
 import { scheduleOf } from "../schedule.ts";
 import {
   answeredByStanding,
@@ -1521,8 +1521,12 @@ function foldTurn(
   started: (item: WorkItem) => string | null,
   sentAgain = false,
   onNo?: Run["endedOnNo"],
+  sendsAgain?: number,
 ): Run {
-  const from = [work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo];
+  const from = [
+    ...[work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo],
+    sendsAgain,
+  ];
   const prev = folded.get(turn);
   if (prev !== undefined && alike(prev.from, from)) return prev.run;
   const made = runOf(turn, work, requests, reply, messaged, started);
@@ -1531,6 +1535,7 @@ function foldTurn(
     ...(limit === undefined ? {} : { turnLimit: limit }),
     ...(gave ? { gaveBack: true as const } : {}),
     ...(sentAgain ? { sentAgain: true as const } : {}),
+    ...(sendsAgain === undefined ? {} : { sendsAgain }),
     ...(onNo === undefined ? {} : { endedOnNo: onNo }),
   };
   folded.set(turn, { from, run });
@@ -1628,6 +1633,8 @@ function staticFoldOf(
   // What the ids the messages here were sent under begin with: of one that is another sent again,
   // what that one's are known by (`sendAgainPrefix`).
   const sentUnder = new Set<string>();
+  // The runs the person said more into, or answered a question of.
+  const saidMore = new Set<string>();
 
   const brief = briefOf(record);
   const running = record.turns.find((turn) => turn.status === "running");
@@ -1659,6 +1666,7 @@ function staticFoldOf(
         if (message.status === "streaming") storedStreamingByTurn.set(message.turnId, message);
       }
       if (message.status === "steered") lastSteerByTurn.set(message.turnId, message);
+      if (message.role === "person") saidMore.add(message.turnId);
     }
 
     // An answer to a question goes on in the thread of the run that asked.
@@ -1735,6 +1743,18 @@ function staticFoldOf(
     messagedOf(item, record.task, botNames, listedIndex, repliedFrom);
   const started = (item: WorkItem) => startedOf(item, record.task, listedIndex);
 
+  /** How many messages go with `messageId` when it is sent again; undefined for it alone. */
+  const sendsWith = (messageId: string): number | undefined => {
+    const attempts = startedBy.get(messageId) ?? [];
+    const first = record.messages[messageFirstIndex.get(messageId) ?? -1];
+    // What was let go below it may hold more of them, or one that has gone again since.
+    if (first && record.gap && first.ordinal < record.gap.before) return 0;
+    if (first === undefined || !attempts.some((id) => saidMore.has(id))) return undefined;
+    const went = (id: string) => sentUnder.has(sendAgainPrefix(id));
+    const { length } = saidInto(first, new Set(attempts), record.messages, went);
+    return length > 1 ? length : undefined;
+  };
+
   const staticRuns: Run[] = [];
   const gaveBackByTurn: boolean[] = [];
   const messagedByTurn: (Messaged | null)[][] = [];
@@ -1762,6 +1782,10 @@ function staticFoldOf(
     const sentAgain =
       (turn.status === "failed" || turn.status === "stopped") &&
       sentUnder.has(sendAgainPrefix(turn.messageId));
+    const sendsAgain =
+      (turn.status === "failed" || turn.status === "stopped") && !sentAgain
+        ? sendsWith(turn.messageId)
+        : undefined;
     gaveBackByTurn.push(gave);
     messagedByTurn.push(messagedList);
     startedByTurn.push(startedList);
@@ -1780,6 +1804,7 @@ function staticFoldOf(
           started,
           sentAgain,
           endedOnNo(turn, work, reqs, record.messages),
+          sendsAgain,
         ),
         turn,
         repliesByTurn.get(turn.id) ?? [],

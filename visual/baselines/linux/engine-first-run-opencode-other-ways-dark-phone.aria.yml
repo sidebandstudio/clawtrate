@@ -23,7 +23,7 @@
           - button "Use OpenCode's models"
           - group:
             - text: Other ways
-            - paragraph: To use another provider, run this command in Terminal, then press Check again.
+            - paragraph: After signing in to another provider, press Check again.
             - code: opencode auth login
             - button "Copy"
             - button "Check again"

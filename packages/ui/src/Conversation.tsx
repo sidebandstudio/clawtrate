@@ -323,6 +323,7 @@ import {
 import { foldCalls } from "./calls.ts";
 import { CallRow, type OpenedCalls } from "./CallRow.tsx";
 import { CallLayer, CallProvider } from "./Call.tsx";
+import { shortcutKeys } from "./shortcut-keys.ts";
 
 /** No task confirmed: a conversation drawn without the shell's confirmations. */
 const NO_CONFIRMATIONS: Confirmations = new Map();
@@ -936,6 +937,7 @@ const TranscriptView = memo(function TranscriptView({
         mac,
         announce: onAnnounce,
         loadsTools: task.loadsTools,
+        limitIn: task.limitIn,
         team: teamQuiet,
       }),
     [
@@ -2376,6 +2378,8 @@ type LiveOptions = {
   announce?: ((text: string) => void) | undefined;
   /** The run waits while OpenCode loads the person's own tools. */
   loadsTools?: boolean | undefined;
+  /** The minutes before the engine's time limit stops the run, once few are left (#7312). */
+  limitIn?: number | undefined;
   /** The calls that have just ended and still say they run (`useQuickSteps`). */
   quick?: ReadonlySet<string>;
   /**
@@ -2664,6 +2668,7 @@ export function buildLive(
     // does is still under a line of its own.
     const phrase =
       !options.team ||
+      (options.limitIn !== undefined && status.nothingNew !== undefined) ||
       !!status.thought ||
       !!options.pausedOn ||
       !!options.personAtMac ||
@@ -4240,7 +4245,7 @@ export function Conversation({
                 className="icon-button"
                 aria-pressed={panelOpen}
                 aria-label={panelOpen ? "Hide work panel" : "Show work panel"}
-                title={`${panelOpen ? "Hide" : "Show"} work panel (⌘\\)`}
+                title={`${panelOpen ? "Hide" : "Show"} work panel (${shortcutKeys("⌘\\")})`}
                 onClick={onTogglePanel}
               >
                 <PanelIcon />

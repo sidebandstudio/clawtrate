@@ -389,17 +389,17 @@ describe("a removal that leaves an address on Tailscale", () => {
       ...more,
     } as MachineResult);
 
-  it("#5139: says plainly that the address may stay, with the command that removes it behind its i", () => {
+  it("#5139: says the address may stay and warns about a different program using it", () => {
     expect(removed({ tailscaleOffCommands: [off(443)] })).toEqual({
-      line: "Removed Clawtrate from homelab. Your bots and their files stay there, and its address on Tailscale may too.",
+      line: "Clawtrate was removed from homelab, but your bots, their files and possibly its Tailscale address remain.",
       lingerOffCommand: null,
       tailscaleOff: {
-        line: "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run this on homelab: ",
+        line: "Another program on homelab may now use this address. Check before removing it. ",
         commands: [off(443)],
       },
     });
     expect(removed({ tailscaleOffCommands: [off(8443), off(443)] }).tailscaleOff?.line).toBe(
-      "If the address is still there, it points to a port Clawtrate no longer uses. To remove it, run these on homelab: ",
+      "Another program on homelab may now use this address. Check before removing it. ",
     );
   });
 
@@ -411,13 +411,13 @@ describe("a removal that leaves an address on Tailscale", () => {
       tailscaleOffCommands: [off(443)],
     });
     expect(both.lingerOffCommand).toBe(linger);
-    expect(both.tailscaleOff?.line).toMatch(/^If the address is still there, /);
+    expect(both.tailscaleOff?.line).toMatch(/^Another program on homelab/);
     expect(both.tailscaleOff?.commands).toEqual([off(443)]);
   });
 
   it("#5139: says nothing of Tailscale when the removal named no command, or none of the package's", () => {
     const plain = {
-      line: "Removed Clawtrate from homelab. Your bots and their files stay there.",
+      line: "Clawtrate was removed from homelab, but your bots and their files stay there.",
       lingerOffCommand: null,
     };
     for (const more of [

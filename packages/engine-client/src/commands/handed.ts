@@ -198,8 +198,8 @@ async function handedPages(
   return { files, whole: false };
 }
 
-// task.handed lists only bot files. A citation that names none of them may name a document you
-// sent. Read without steps, leaving the chat's scroll position alone.
+// task.handed lists only bot files. A quote keeps a name that a document you sent can share
+// with one of those files. Read without steps, leaving the chat's scroll position alone.
 async function namedDocuments(
   client: EngineClient,
   key: string,
@@ -405,17 +405,12 @@ export const HANDED_COMMANDS = {
       const end = Math.max(asked, placeOf(until) ?? asked);
       const read = await handedPages(viewer.client, key, end);
       if (!read.whole) throw new Error(LIST_FAILED);
-      const askedAbout = (file: HandedFile) => file.ordinal < asked;
-      let found = read.files.filter((file) => quoteTitle(entryOf(file).name) === title);
-      // shortcut: beside a bot's file, your own of that name counts only where it is loaded. The
-      // whole chat is read for it only without one. Ask the engine once it lists both.
-      const own = found.some(askedAbout)
-        ? new Map<string, HandedFile>()
-        : await namedDocuments(viewer.client, key, command.stamp, title, end);
+      const bot = read.files.filter((file) => quoteTitle(entryOf(file).name) === title);
+      const own = await namedDocuments(viewer.client, key, command.stamp, title, end);
       heldTo(viewer.client, command.stamp);
-      found = [...found, ...own.values()].sort((a, b) => b.ordinal - a.ordinal);
+      const found = [...bot, ...own.values()].sort((a, b) => b.ordinal - a.ordinal);
       // One sent since `before` counts only beside one sent before it: that one was asked about.
-      const files = found.some(askedAbout) ? found : [];
+      const files = found.some((file) => file.ordinal < asked) ? found : [];
       const shown = files.slice(0, MAX_HANDED_FILES);
       keep(viewer.client, command.stamp, key, shown);
       return {

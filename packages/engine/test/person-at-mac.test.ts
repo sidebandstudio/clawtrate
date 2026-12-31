@@ -55,7 +55,7 @@ describe("#4626: a bot using the Mac waits for the person", () => {
     ["press of another button", "other"],
     ["scroll", "scroll"],
     ["pointer move", undefined],
-  ] as const)("#4626: the person's %s holds the bot until 3 quiet seconds", async (_, kind) => {
+  ] as const)("#4626: the person's %s holds the bot until 15 quiet seconds", async (_, kind) => {
     const { does, use, landed } = await looked();
     use(kind);
     now += 500;
@@ -68,7 +68,7 @@ describe("#4626: a bot using the Mac waits for the person", () => {
       { action: "scroll", ...at, direction: "down", amount: 3 },
     ] as const)
       expect(await does(action)).toEqual(person);
-    now += 2000;
+    now += 14_000;
     expect(await does(quiet)).toEqual(person);
     now += 499;
     expect(await does(quiet)).toEqual(person);
@@ -111,7 +111,7 @@ describe("#4626: a bot using the Mac waits for the person", () => {
     now += 1000;
     expect(await does(type(line.slice(32)))).toEqual(person);
     // Quiet again, but what they typed isn't in the bot's picture (#7296).
-    now += 3000;
+    now += 15_000;
     expect(await does(type(line.slice(32)))).toEqual({ status: "stale" });
     expect(await does(shot)).toMatchObject({ status: "picture" });
     // In the last piece all of the text went in. Only what comes next waits.
@@ -494,27 +494,51 @@ describe("#4626: a bot using the Mac waits for the person", () => {
       });
       expect(await at.does(type(LONG))).toEqual({ ...person, typed: { count: 32 } });
       expect(at.landed).toHaveLength(2);
-      now += 3000;
+      now += 15_000;
       expect(await at.does(quiet)).toEqual({ status: "stale" });
     });
   });
 
-  it("#4626: what the person did before the bot's latest picture only makes it wait", async () => {
+  it.each([
+    ["just over 15 seconds", 15_001],
+    ["ten minutes", 600_000],
+  ])(
+    "#7341: a bot that hasn't looked since the person used the Mac has to look first, also after %s",
+    async (_, later) => {
+      const { does, use, landed } = await looked();
+      use("key");
+      now += later;
+      for (const action of [key, click, type("hello"), { action: "move", ...at }] as const)
+        expect(await does(action)).toEqual({ status: "stale" });
+      expect(landed).toEqual([]);
+      // Nothing to wait for: it is told at once to look.
+      expect(await does(quiet)).toEqual({ status: "stale" });
+      expect(await does(shot)).toMatchObject({ status: "picture" });
+      for (const action of [key, click, type("hello")]) {
+        expect(await does(action)).toEqual(sent);
+        now += 5000;
+      }
+    },
+  );
+
+  it("#7341: a picture taken before the 15 seconds are over doesn't count", async () => {
     const { does, use } = await looked();
     use("left");
     now += 400;
     await does(shot);
     now += 400;
     expect(await does(click)).toEqual(person);
-    now += 2200;
-    expect(await does(quiet)).toEqual({ status: "ready" });
+    now += 14_200;
+    expect(await does(quiet)).toEqual({ status: "stale" });
+    expect(await does(click)).toEqual({ status: "stale" });
+    await does(shot);
     expect(await does(click)).toEqual(sent);
-    // Anything after that picture may have changed the screen.
+    // The same again after the next thing the person does.
     now += 400;
     use();
     now += 100;
     expect(await does(click)).toEqual(person);
-    now += 3000;
+    now += 15_000;
     expect(await does(quiet)).toEqual({ status: "stale" });
   });
 
@@ -667,7 +691,7 @@ describe("#4830: macOS drops all input as a screen sharing session opens or clos
     expect(landed).toHaveLength(2);
   });
 
-  it("#4830: a person who uses the keyboard during that wait holds the bot for their 3 seconds as ever", async () => {
+  it("#4830: a person who uses the keyboard during that wait holds the bot for their 15 seconds as ever", async () => {
     const { mac, use, does } = await sharing(0);
     mac.sessions = 1;
     expect(await does(key)).toEqual(person);
@@ -675,7 +699,7 @@ describe("#4830: macOS drops all input as a screen sharing session opens or clos
     use("key");
     now += 1000;
     expect(await does(quiet)).toEqual(person);
-    now += 1999;
+    now += 13_999;
     expect(await does(quiet)).toEqual(person);
     now += 1;
     expect(await does(quiet)).toEqual({ status: "stale" });
@@ -802,7 +826,9 @@ describe("#4626: an app and an added Mac's engine of different ages", () => {
       now += 1;
       expect(await says(shot)).toMatchObject({ result: { status: "picture" } });
       expect(await says(action)).toEqual(again());
-      now += 3000;
+      now += 15_000;
+      expect(await says(action)).toEqual(again());
+      expect(await says(shot)).toMatchObject({ result: { status: "picture" } });
       expect(await says(action)).toEqual({ id, result: sent });
       now += 20_000;
     }
@@ -903,7 +929,7 @@ describe("#4626: an app and an added Mac's engine of different ages", () => {
     expect(await engine.perform(quiet, signal)).toEqual(person);
     expect(menu.mock.lastCall?.[0]).toMatchObject({ kind: "bot", name: "Ada", waiting: true });
     engine.activity!(actor);
-    now += 3000;
+    now += 15_000;
     expect(await engine.perform(quiet, signal)).toEqual({ status: "stale" });
     expect(menu.mock.lastCall?.[0]).not.toHaveProperty("waiting");
     expect(ended).not.toHaveBeenCalled();

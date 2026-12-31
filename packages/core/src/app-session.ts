@@ -722,7 +722,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
       let current = initial ?? [];
       let editing = false;
       let edited = unfinished;
-      let offered = false;
+      let offered: PageValues | undefined;
       function refresh() {
         if (!open || closed || !offered) return;
         edited = false;
@@ -732,14 +732,15 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         const changed = JSON.stringify(displayed) !== JSON.stringify(values);
         if (!changed && !offered) return;
         if (editing || edited) {
-          if (edited && !offered) {
-            offered = true;
+          // A second change can replace a different field while Refresh is already in view.
+          if (edited && offered !== values) {
+            offered = values;
             onRefresh?.(refresh);
           }
           return;
         }
         displayed = current = values;
-        offered = false;
+        offered = undefined;
         onRefresh?.(null);
       }
       const frame = { say, show };

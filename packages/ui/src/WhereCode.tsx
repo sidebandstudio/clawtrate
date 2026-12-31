@@ -12,7 +12,7 @@ export const WHERE_WORDS = {
   otherWays: "Other ways",
   get: "Where to get the code",
   getLine:
-    "On the other computer, open Clawtrate and go to Settings › Computers › This Mac or This PC › Connect a phone or computer. Press Make a code, then Copy code.",
+    "In Clawtrate on the other computer, use Connect a phone or computer to make and copy a code.",
   getThere: "No Clawtrate there yet? Get it at clawtrate.dev.",
   overSsh: "Over SSH",
   overSshLine: "For a server, or a computer you already use with ssh.",

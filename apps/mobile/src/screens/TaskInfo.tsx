@@ -381,7 +381,7 @@ function Folder({
   pages: Map<string, { connectedAt: number; page: WorkspacePage }>;
   preview: boolean;
 }) {
-  const { send, redact } = useRuntime();
+  const { send, redact, engine } = useRuntime();
   const [sort, setSort] = useState<Sort>("name");
   const load = useCallback(
     () => send({ type: "listWorkspace", botId: bot.id, path, offset: 0 }),
@@ -450,9 +450,12 @@ function Folder({
         })}
       {page && page.nextOffset < page.totalEntries && (
         <>
-          <Txt color="text-muted">
-            {page.entries.length} of {page.totalEntries} items
-          </Txt>
+          {/* The engine gives no count before a folder's last page. */}
+          {!engine && (
+            <Txt color="text-muted">
+              {page.entries.length} of {page.totalEntries} items
+            </Txt>
+          )}
           <Button
             label="Show more"
             onPress={() =>
@@ -703,9 +706,13 @@ function Reader({
       )}
       {read.loading && <Txt color="text-muted">Opening…</Txt>}
       {!value && !online && <Txt color="text-muted">{notConnected(machine)}</Txt>}
-      {body?.kind === "note" && value?.status !== "failed" && value?.status !== "missing" && (
-        <Txt>{redact(body.text)}</Txt>
-      )}
+      {body?.kind === "note" &&
+        value?.status !== "failed" &&
+        value?.status !== "missing" &&
+        // Preview, above, is how a document is seen.
+        !(document && value?.status === "content" && value.kind === "document") && (
+          <Txt>{redact(body.text)}</Txt>
+        )}
       {body?.kind === "text" && (
         <View testID="task-file-text">
           {body.markdown ? (
