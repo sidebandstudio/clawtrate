@@ -565,6 +565,18 @@ describe("Send again on a run stopped before its bot had the message", () => {
     expect(given()).toHaveLength(1);
   });
 
+  it.each([
+    ["the turn limit stopped", { stopReason: "limit" }],
+    ["a restart stopped", { failureKind: "engine-restarted" }],
+    ["a restart didn't carry on", { recovery: { generation: 1, outcome: "not-resumed", at: 1 } }],
+    ["failed", { status: "failed" }],
+  ] as const)("#8692: one %s says so in its own words", async (_, more) => {
+    const { me, key, messageId } = await stoppedEarly();
+    const turn = me.client.record(key)!.turns.find((each) => each.messageId === messageId)!;
+    expect(foldedRun(turn, [], [], null)).toHaveProperty("notGiven", true);
+    expect(foldedRun({ ...turn, ...more }, [], [], null)).not.toHaveProperty("notGiven");
+  });
+
   it("#8692: one stopped early once more is offered itself, and the first one isn't", async () => {
     const { me, session, key, messageId, given, ends } = await stoppedEarly();
     const copy = (await session.apply({ type: "sendAgain", key, messageId })).messageId;

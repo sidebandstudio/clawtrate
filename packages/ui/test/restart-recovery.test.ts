@@ -15,7 +15,6 @@ import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { SendsAll } from "../src/bots/UsedUp.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { questionNote, resolvedView } from "../src/cards/model.ts";
 import { recoveryReasonLine, restartNoteOf, turnErrorOf } from "../src/live.ts";
@@ -105,6 +104,7 @@ async function mount(
     computer: "this Mac",
     connectedAt: NOW,
     retryTargets,
+    sendsRunAgain: true as const,
     canOperate: kept !== "connection",
     ...(kept === "device" && { onlyReads: true as const }),
     ...(engine !== null && { gatewayId: engine }),
@@ -336,8 +336,11 @@ describe("a run stopped before its bot had the message", () => {
   );
 
   it("#8692: with more said into it, says how many messages Send again sends", async () => {
-    const html = renderToStaticMarkup(createElement(SendsAll, { count: 2, press: "Send again" }));
-    expect(html).toContain("Send again sends both messages from this run.");
+    const { said } = await drawn(early({ sendsAgain: 2 }));
+    expect(said).toEqual([
+      `${STOPPED_BEFORE_IT_REACHED} Send again`,
+      "Send again sends both messages from this run.",
+    ]);
   });
 });
 
