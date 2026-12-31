@@ -75,10 +75,18 @@ function writeSetting(
   holds: (now: { text: string; hash: string | null }) => string,
   job?: string,
 ): void {
-  const { botsRoot, botId, taskId } = context;
+  const { botId, taskId } = context;
   // In the folder that was checked as it was read, or not at all.
   const write = (written: string, was: string | null) =>
-    writeBotFile(botsRoot, botId, SETTING_FILES[setting], written, was, undefined, read.own);
+    writeBotFile(
+      context.botsRoot,
+      botId,
+      SETTING_FILES[setting],
+      written,
+      was,
+      undefined,
+      read.own,
+    );
   let hash: string;
   try {
     hash = write(text, read.hash);
