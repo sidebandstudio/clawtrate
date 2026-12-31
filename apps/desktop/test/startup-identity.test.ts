@@ -3379,6 +3379,27 @@ describe("leaving Clawtrate on Windows", () => {
     expect(recorded.quits).toBe(0);
   });
 
+  it("#8655: Restart to Update says how much to free when the update doesn't fit, and holds nothing", async () => {
+    const room = await import("../src/main/update/windows-room.ts");
+    const look = vi.spyOn(room, "windowsShortfall").mockResolvedValue(null);
+    onTestFinished(() => look.mockRestore());
+    const { window, options } = await onWindows();
+    const file = { path: "setup.exe" } as Parameters<NonNullable<typeof options.hasRoom>>[0];
+    expect(await options.hasRoom!(file)).toBe(true);
+    expect(recorded.sheet).not.toHaveBeenCalled();
+    look.mockResolvedValue({ drive: "C:", bytes: 120 * 1024 * 1024 });
+    // Answered while its words still show.
+    expect(await options.hasRoom!(file)).toBe(false);
+    expect(look).toHaveBeenLastCalledWith("setup.exe");
+    expect(recorded.sheet).toHaveBeenCalledExactlyOnceWith(
+      window,
+      expect.objectContaining({
+        message: "There isn't enough room on drive C: for the update.",
+        detail: "Free up about 150 MB there, then choose Restart to Update again.",
+      }),
+    );
+  });
+
   it("#8609: once the installer has started, the app quits for it without asking again", async () => {
     const { window, options } = await onWindows([open]);
     options.quitAfterLaunch!();

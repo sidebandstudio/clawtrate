@@ -1,0 +1,185 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, win32 } from "node:path";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import * as tree from "../../src/main/update-tree-fs.ts";
+import {
+  installerSizes,
+  noRoomWords,
+  updateShortfall,
+  windowsShortfall,
+  type Drive,
+} from "../../src/main/update/windows-room.ts";
+
+vi.mock("../../src/main/update-tree-fs.ts", { spy: true });
+
+const MB = 1024 * 1024;
+let dir: string;
+let installer: string;
+let app: string;
+let temporary: string;
+
+/** One LZMA2 chunk of `packed` bytes that unpacks to `size`; `fresh` also carries its properties. */
+function chunk(size: number, packed: number, fresh = false): Buffer {
+  const head = Buffer.alloc(fresh ? 6 : 5);
+  head[0] = (fresh ? 0xe0 : 0x80) | ((size - 1) >> 16);
+  head.writeUInt16BE((size - 1) & 0xffff, 1);
+  head.writeUInt16BE(packed - 1, 3);
+  return Buffer.concat([head, Buffer.alloc(packed, 0xff)]);
+}
+/** A chunk kept as it is. */
+const plain = (size: number) => Buffer.concat([Buffer.from([1, 0, size - 1]), Buffer.alloc(size)]);
+const END = Buffer.from([0]);
+
+/** An archive as 7-Zip lays it out: its start, the streams, then the packed list and its record. */
+function archive(streams: Buffer, says = streams.length): Buffer {
+  const list = Buffer.alloc(20, 0);
+  const record = Buffer.alloc(24);
+  // The number takes two more bytes, as in a real installer it takes three or four.
+  record.set([0x17, 0x06, 0xc0 | (says >> 16), says & 0xff, (says >> 8) & 0xff, 0x01, 0x09, 20]);
+  const start = Buffer.alloc(32);
+  start.set([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c, 0, 4]);
+  start.writeBigUInt64LE(BigInt(streams.length + list.length), 12);
+  start.writeBigUInt64LE(BigInt(record.length), 20);
+  return Buffer.concat([start, streams, list, record]);
+}
+/** The archive in an installer, after a program that itself holds an archive's signature. */
+function setup(inside: Buffer): Buffer {
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(inside.length);
+  const program = Buffer.concat([Buffer.alloc(500, 7), inside.subarray(0, 8), Buffer.alloc(500)]);
+  return Buffer.concat([program, length, inside, Buffer.alloc(300, 9)]);
+}
+/** 40 chunks of 2 MB, less than the largest a chunk can be, and two short streams beside them. */
+const big = 40 * 2 * MB;
+const streams = Buffer.concat([
+  ...[chunk(70_000, 300, true), END],
+  ...[chunk(2 * MB, 65_536, true), ...Array.from({ length: 39 }, () => chunk(2 * MB, 9)), END],
+  ...[plain(200), END],
+]);
+const APP = 70_000 + big + 200;
+const ARCHIVE = archive(streams).length;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "clawtrate-room-"));
+  installer = join(dir, "setup.exe");
+  app = join(dir, "app");
+  temporary = join(dir, "temporary");
+  mkdirSync(join(app, "resources"), { recursive: true });
+  mkdirSync(temporary);
+  writeFileSync(installer, setup(archive(streams)));
+  // The old app: 12 MB, some of it in a folder.
+  writeFileSync(join(app, "Clawtrate.exe"), Buffer.alloc(8 * MB, 1));
+  writeFileSync(join(app, "resources", "app.asar"), Buffer.alloc(4 * MB, 1));
+  sized(1);
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+const OLD = 12 * MB;
+/** What each file takes on the drive, as a share of its size, whatever this computer's disk does. */
+function sized(share: number) {
+  const { lstat } = tree;
+  vi.mocked(tree.lstat).mockImplementation((async (path: string) => {
+    const size = path.endsWith("app.asar") ? 4 * MB : 8 * MB;
+    return { size, blocks: (size * share) / 512 };
+  }) as unknown as typeof lstat);
+}
+/** One drive, or two, with this many bytes free. */
+const drives =
+  (forApp: number, forTemporary?: number): Drive =>
+  async (folder) =>
+    folder === app || forTemporary === undefined
+      ? { id: 1, free: forApp }
+      : { id: 2, free: forTemporary };
+const look = (read: Drive) => updateShortfall(installer, app, temporary, read);
+
+it("#8655: the new app's size is read from the installer without unpacking it", async () => {
+  expect(await installerSizes(installer)).toEqual({ archive: ARCHIVE, app: APP });
+});
+
+it.each([
+  ["no archive", () => Buffer.alloc(5000, 7)],
+  ["an archive that is cut short", () => setup(archive(streams)).subarray(0, 20_000)],
+  ["streams that end after the archive says", () => setup(archive(streams, streams.length - 3))],
+  ["a stream of another kind", () => setup(archive(Buffer.concat([Buffer.from([9]), streams])))],
+  [
+    "a list that isn't packed",
+    () => {
+      const inside = archive(streams);
+      inside[inside.length - 24] = 1;
+      return setup(inside);
+    },
+  ],
+])("#8655: an update goes on when its installer holds %s", async (_, file) => {
+  writeFileSync(installer, file());
+  expect(await installerSizes(installer)).toBeNull();
+  expect(await look(drives(0))).toBeNull();
+});
+
+it("#8655: with one drive, an update is refused only below what its last way in takes", async () => {
+  const least = ARCHIVE + APP - OLD;
+  expect(await look(drives(least))).toBeNull();
+  const short = await look(drives(least - 1));
+  // What it asks for is enough for the usual way, with both copies of the new app.
+  expect(short!.bytes).toBe(ARCHIVE + 2 * APP - OLD - (least - 1));
+});
+
+it("#8655: with two drives, each is held to what the update takes there", async () => {
+  const unpacked = ARCHIVE + APP;
+  const more = APP - OLD;
+  expect(await look(drives(more, unpacked))).toBeNull();
+  expect((await look(drives(more, unpacked - 1)))!.bytes).toBe(1);
+  expect((await look(drives(more - 5, unpacked)))!.bytes).toBe(5);
+});
+
+it("#8655: with room to spare the old app isn't measured", async () => {
+  expect(await look(drives(ARCHIVE + APP))).toBeNull();
+  expect(tree.readdir).not.toHaveBeenCalled();
+});
+
+it("#8655: an update goes on when the free space or the old app can't be read, or Windows compresses it", async () => {
+  expect(await look(drives(0))).not.toBeNull();
+  expect(await look(() => Promise.reject(new Error("no drive")))).toBeNull();
+  sized(0.6);
+  expect(await look(drives(0))).toBeNull();
+  sized(1);
+  vi.mocked(tree.readdir).mockRejectedValueOnce(new Error("no folder"));
+  expect(await look(drives(0))).toBeNull();
+});
+
+it("#8655: this computer's drives can be read", async () => {
+  // Far less than any computer that runs this has free.
+  expect(await updateShortfall(installer, app, temporary)).toBeNull();
+  const free = vi.fn<Drive>(async () => ({ id: 1, free: 0 }));
+  const { drive } = (await look(free))!;
+  expect(drive).toMatch(process.platform === "win32" ? /^[a-z]:$/i : /^\/$/);
+});
+
+it("#8655: the running app's folder is looked at, and TMP before TEMP as the installer does", async () => {
+  const read = vi.fn<Drive>(async () => ({ id: 1, free: Number.MAX_SAFE_INTEGER }));
+  vi.stubEnv("TEMP", "second");
+  vi.stubEnv("TMP", "first");
+  await windowsShortfall(installer, read);
+  vi.stubEnv("TMP", "");
+  await windowsShortfall(installer, read);
+  const running = win32.dirname(process.execPath);
+  expect(read.mock.calls).toEqual([["first"], [running], ["second"], [running]]);
+  vi.stubEnv("TEMP", "");
+  expect(await windowsShortfall(installer, async () => ({ id: 1, free: 0 }))).toBeNull();
+});
+
+it.each([
+  [1, "50"],
+  [50 * MB, "50"],
+  [50 * MB + 1, "100"],
+  [391 * MB, "400"],
+])("#8655: %i bytes short is said in words, rounded up", (bytes, said) => {
+  expect(noRoomWords({ drive: "C:", bytes })).toEqual({
+    message: "There isn't enough room on drive C: for the update.",
+    detail: `Free up about ${said} MB there, then choose Restart to Update again.`,
+  });
+});

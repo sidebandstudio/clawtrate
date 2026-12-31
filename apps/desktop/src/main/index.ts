@@ -110,6 +110,7 @@ import { createSendsGoing } from "./sends-going.ts";
 import { typedOnDisk } from "./typed-on-disk.ts";
 import { allDraftsOf, draftChangesOf, unsentWords } from "./unsent-words.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
+import { noRoomWords, windowsShortfall } from "./update/windows-room.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
 import {
@@ -1777,6 +1778,7 @@ async function startInterface(): Promise<void> {
       if (on && thisMac && engine && startsOnly) return caughtUp([engine.local]);
     },
     ...(process.platform === "darwin" && { asksPassword }),
+    ...(process.platform === "win32" && { hasRoom: windowsHasRoom }),
     ...(place && { misplaced }),
     changed(snapshot) {
       if (window && !window.isDestroyed())
@@ -2825,6 +2827,17 @@ async function showWindowsQuit({ buttons, ...question }: QuitDialog): Promise<nu
   } finally {
     owner.removeListener("closed", gone);
   }
+}
+
+/** Before Restart to Update on Windows. Says how much to free where the update can't fit. */
+async function windowsHasRoom({ path }: { path: string }): Promise<boolean> {
+  const short = await windowsShortfall(path);
+  if (!short) return true;
+  const said = { type: "warning", ...noRoomWords(short), signal: goes.signal } as const;
+  const owner = windowsOwner();
+  // Not waited for: the update is ready again behind it.
+  void (owner ? dialog.showMessageBox(owner, said) : dialog.showMessageBox(said)).catch(() => {});
+  return false;
 }
 
 /**

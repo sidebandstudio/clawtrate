@@ -2059,6 +2059,46 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("#8655: with too little room for the update nothing is handed over, and it stays ready for another Restart", async () => {
+  const installer = installStandIn();
+  const quitAfterLaunch = vi.fn();
+  const pauseRuns = vi.fn(async () => {});
+  const hasRoom = vi.fn(async (_file: { path: string; size: number }) => false);
+  const service = await start({ installer, quitAfterLaunch, pauseRuns, hasRoom });
+  const id = await offer(service);
+  await service.download(id);
+  const ready = {
+    state: { kind: "verified", offerId: id },
+    install: { kind: "restart-available", offerId: id },
+  };
+  expect(await service.restart(id, () => undefined)).toMatchObject({
+    outcome: "accepted",
+    snapshot: ready,
+  });
+  // It is the checked download that is looked at.
+  expect(hasRoom.mock.lastCall![0]).toMatchObject({ size: fixture.body.length });
+  expect(installer.launch).not.toHaveBeenCalled();
+  expect(quitAfterLaunch).not.toHaveBeenCalled();
+  expect(await store().get("attempt")).toBeNull();
+  // Room was made.
+  hasRoom.mockResolvedValue(true);
+  await service.restart(id, () => undefined);
+  expect(installer.launch).toHaveBeenCalledOnce();
+  expect(quitAfterLaunch).toHaveBeenCalledOnce();
+});
+
+it("#8655: a look at the room that fails doesn't hold the update", async () => {
+  const installer = installStandIn();
+  const service = await start({
+    installer,
+    hasRoom: () => Promise.reject(new Error("no answer")),
+  });
+  const id = await offer(service);
+  await service.download(id);
+  await service.restart(id);
+  expect(installer.launch).toHaveBeenCalledOnce();
+});
+
 describe("a Windows restart whose question doesn't hold the app", () => {
   type Answer = "stop" | "cancel" | "again" | undefined;
   /** A verified update on Windows; the restart's questions are answered by the test, in turn. */
