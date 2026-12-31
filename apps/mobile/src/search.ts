@@ -105,6 +105,8 @@ export function createSearch({ send, read }: SearchDeps) {
   let timer: ReturnType<typeof setTimeout> | null = null;
   // One message search in flight: the next waits for it, or for its 8 seconds.
   let lane: Promise<void> = Promise.resolve();
+  // Counts the searches begun: one from before the latest would write older results.
+  let searches = 0;
 
   const set = (change: Partial<SearchState>) => {
     state = { ...state, ...change };
@@ -178,7 +180,10 @@ export function createSearch({ send, read }: SearchDeps) {
     mode: "start" | "older" | "refresh" = "start",
   ) {
     const on = state.on;
-    const valid = () => gen === state.generation && sameConnection(on, read().connection);
+    if (mode === "start") searches++;
+    const search = searches;
+    const valid = () =>
+      gen === state.generation && search === searches && sameConnection(on, read().connection);
     const refresh = mode === "refresh";
     let after: SearchedTo | undefined;
     if (mode === "older") {
@@ -302,7 +307,7 @@ export function createSearch({ send, read }: SearchDeps) {
     while (hidden() && gen === state.generation) await untilVisible();
     const on = state.on;
     if (gen !== state.generation || !sameConnection(on, read().connection)) return;
-    botState(gen, botId, { state: "pending" }, on);
+    botState(gen, botId, { state: "pending", added: undefined }, on);
     try {
       const reply = await withDeadline(
         send({ type: "searchMessages", query: q, botId }),

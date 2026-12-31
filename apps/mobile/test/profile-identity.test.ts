@@ -55,6 +55,7 @@ vi.mock("react-native", () => ({
   ScrollView: "ScrollView",
   useWindowDimensions: () => dimensions,
 }));
+vi.mock("react-native-svg", () => ({ default: "Svg", SvgAst: "SvgAst", parse: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
 vi.mock("../src/components/SwipeBack.tsx", () => ({

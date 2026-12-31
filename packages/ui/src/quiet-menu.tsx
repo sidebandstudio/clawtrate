@@ -25,6 +25,7 @@ import { useMinuteClock } from "./cards/context.tsx";
 import { BellIcon, BellOffIcon } from "./icons.tsx";
 import type { MenuEntry } from "./Menu.tsx";
 import {
+  botNotificationKey,
   botNotifyOff,
   botOffUntil,
   botRefusal,
@@ -38,6 +39,7 @@ import {
   taskNotifyTarget,
   taskOffUntil,
   taskRefusal,
+  tellChoiceKept,
   useNotificationsSnapshot,
 } from "./notify.ts";
 import type { DialogSpec } from "./RailActions.tsx";
@@ -76,6 +78,22 @@ function quietBot(
     return its?.find(({ until }) => until !== null) ?? its?.[0] ?? null;
   }
   return botNotifyOff(snapshot, id) ? { until: botOffUntil(snapshot, id) } : null;
+}
+
+/**
+ * Until when a bot of the computer `homeId` is off for a while, in what the host then has: that is of
+ * the computer on screen by then, `current`, and has the others' under `elsewhere`.
+ */
+function botOffUntilIn(
+  kept: NotificationsSnapshot,
+  id: string,
+  homeId: string | undefined,
+  current: string | undefined,
+): number | null {
+  const its = kept.elsewhere?.find(
+    (each) => each.id === id && each.homeId === homeId && each.until !== null,
+  );
+  return its?.until ?? (homeId === current ? botOffUntil(kept, id) : null);
 }
 
 /** A task's own, on the engine `gatewayId`; null while it is on or as its bot's. */
@@ -122,7 +140,8 @@ export function useQuiet({
   /** A choice the host didn't keep. */
   refuse: (text: string) => void;
 }) {
-  const host = useBridge().notifications;
+  const bridge = useBridge();
+  const host = bridge.notifications;
   const snapshot = useNotificationsSnapshot(host);
   const at = new Date(now);
 
@@ -203,11 +222,18 @@ export function useQuiet({
     const target = task && taskNotifyTarget(task, tasksRead ?? null, connection);
     const refusal = (failure: unknown) =>
       target ? taskRefusal(failure) : botRefusal(failure, bot.name);
+    const keyNow = () =>
+      target ? taskIdentity(target) : botNotificationKey(bridge.getState(), bot.id);
     /** Off until an end, kept and said; rejects with the words to show. */
     const pause = async (offFor: OffFor) => {
+      const key = keyNow();
+      const { botHomeId } = bridge.getState();
       try {
         const kept = await host.setOffFor(target ? { task: target } : { botId: bot.id }, offFor);
-        const until = target ? taskOffUntil(kept, taskIdentity(target)) : botOffUntil(kept, bot.id);
+        tellChoiceKept(host, key);
+        const until = target
+          ? taskOffUntil(kept, key)
+          : botOffUntilIn(kept, bot.id, botHomeId, bridge.getState().botHomeId);
         if (until !== null) announce(offUntilAnnouncement(`for ${name}`, until, kept.clock));
       } catch (failure) {
         throw new Error(refusal(failure), { cause: failure });
@@ -220,9 +246,13 @@ export function useQuiet({
         target && (taskNotifyChoice(snapshot, target) === "on" || botNotifyOff(snapshot, bot.id))
           ? "on"
           : "bot";
+      const key = keyNow();
       const kept = target ? host.setTask(target, on ? back : "off") : host.setBot(bot.id, on);
       void kept.then(
-        () => announce(`Notifications ${on ? "on" : "off"} for ${name}`),
+        () => {
+          tellChoiceKept(host, key);
+          announce(`Notifications ${on ? "on" : "off"} for ${name}`);
+        },
         (failure: unknown) => refuse(refusal(failure)),
       );
     };

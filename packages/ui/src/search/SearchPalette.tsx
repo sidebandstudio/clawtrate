@@ -149,6 +149,15 @@ export type SearchTarget =
   /** Bring your bots over, on the machine searched. */
   | { kind: "bring-over" };
 
+/** At most this many pages per search or press, even when none can be reopened. */
+const SETTLED_PAGES = 3;
+
+function nextHiddenPage(page: MessageSearch, active: ReadonlyMap<string, Task>) {
+  return page.settled?.some((task) => !task.cantChange && !active.has(task.key))
+    ? undefined
+    : page.settledNext;
+}
+
 type Idle = { status: "idle" } | { status: "searching" } | { status: "offline" };
 type RoutinesState =
   | Idle
@@ -548,8 +557,8 @@ export function SearchPalette({
   const [activeKey, setActiveKey] = useState<string | null>(null);
   /** The person moved the active row, by key or pointer, since the text last changed. */
   const chose = useRef(false);
-  /** The selected result can disappear while its chat is checked or its computer is away. */
-  const selected = useRef<Pick<Row, "chat" | "remote">>({});
+  /** The selected result can disappear: its message or chat is gone, or its computer is away. */
+  const selected = useRef<Partial<Pick<Row, "chat" | "remote" | "kind">>>({});
   const [opening, setOpening] = useState<Opening | null>(null);
   const [fileNote, setFileNote] = useState<string | null>(null);
   const [said, setSaid] = useState("");
@@ -677,10 +686,12 @@ export function SearchPalette({
   // Every change to the text, and every change of connection, starts a new generation: a reply,
   // retry or open from an earlier one is dropped before it changes anything (search.md §6).
   const generation = useRef(0);
-  const latest = useRef({ query, state, connected, kept, rawMessages });
+  const latest = useRef({ query, state, connected, kept, rawMessages, taskByKey });
   useEffect(() => {
-    latest.current = { query, state, connected, kept, rawMessages };
+    latest.current = { query, state, connected, kept, rawMessages, taskByKey };
   });
+  /** Counts the searches begun: a refresh from before the latest one would write older results. */
+  const searches = useRef(0);
   const lanes = useRef({ messages: Promise.resolve(), routines: Promise.resolve() });
   const pool = useRef<{ busy: number; queue: Array<() => void> }>({ busy: 0, queue: [] });
   /** The pause after typing before a query is asked: one at a time, cleared by every restart. */
@@ -760,6 +771,50 @@ export function SearchPalette({
     [],
   );
 
+  /** A page of matching titles can be empty for this team member even when more follow. */
+  const searchSettled = useCallback(
+    async (gen: number, q: string, start: SearchedTo, pages = SETTLED_PAGES) => {
+      if (gen !== generation.current) return;
+      const mark = (settledMore: "loading" | "failed") =>
+        setMessages((now) => (now.status === "done" ? { ...now, settledMore } : now));
+      mark("loading");
+      let after = start;
+      for (let part = 1; part <= pages && gen === generation.current; part++) {
+        const stamped = stampFor(gen);
+        if (!stamped) return;
+        const page: MessageSearch | null = await withDeadline(
+          bridge.invoke({
+            type: "searchMessages",
+            query: q,
+            botId: null,
+            settled: true,
+            settledAfter: after,
+            ...stamped,
+          }),
+          where,
+        ).catch(() => null);
+        if (gen !== generation.current) return;
+        if (!page || (page.settledNext?.at === after.at && page.settledNext.id === after.id)) {
+          mark("failed");
+          return;
+        }
+        const more = part < pages && nextHiddenPage(page, latest.current.taskByKey);
+        setMessages((now) => {
+          if (now.status !== "done") return now;
+          const tasks = new Map(now.reply.settled?.map((task) => [task.key, task] as const));
+          for (const task of page.settled ?? []) tasks.set(task.key, task);
+          const reply = { ...now.reply, settled: [...tasks.values()] };
+          if (page.settledNext) reply.settledNext = page.settledNext;
+          else delete reply.settledNext;
+          return { ...now, reply, settledMore: more ? "loading" : null };
+        });
+        if (!more) return;
+        after = more;
+      }
+    },
+    [bridge, stampFor, where],
+  );
+
   const messagePage = useCallback(
     (gen: number, q: string, after?: SearchedTo) => {
       const stamped = stampFor(gen);
@@ -823,7 +878,11 @@ export function SearchPalette({
 
   const searchMessages = useCallback(
     async (gen: number, q: string, refresh = false) => {
-      if (!refresh) setMessages({ status: "searching" });
+      if (!refresh) {
+        searches.current += 1;
+        setMessages({ status: "searching" });
+      }
+      const search = searches.current;
       await lanes.current.messages;
       if (gen !== generation.current) return;
       const listed = () =>
@@ -837,7 +896,7 @@ export function SearchPalette({
           () => latest.current.rawMessages,
           (after) => messagePage(gen, q, after),
         ).catch(() => null);
-        if (fresh && gen === generation.current) {
+        if (fresh && gen === generation.current && search === searches.current) {
           const keys = listed();
           setMessages((now) => refreshedMessages(now, fresh, keys));
         }
@@ -847,12 +906,14 @@ export function SearchPalette({
         const reply = await messagePage(gen, q);
         if (!reply || gen !== generation.current) return;
         setMessages({ status: "done", reply, listed: listed(), each: null });
+        const next = nextHiddenPage(reply, latest.current.taskByKey);
+        if (next) void searchSettled(gen, q, next, SETTLED_PAGES - 1);
         if (reply.searchedTo) void searchOlder(gen, q, reply.searchedTo, false);
       } catch (error) {
         if (gen === generation.current) setMessages({ status: "failed", error: reason(error) });
       }
     },
-    [messagePage, searchOlder],
+    [messagePage, searchOlder, searchSettled],
   );
 
   const routinePage = useCallback(
@@ -1123,7 +1184,7 @@ export function SearchPalette({
           if (gen !== generation.current) return;
           const stamped = stampFor(gen);
           if (stamped === null) return;
-          set(botId, { state: "pending" });
+          set(botId, { state: "pending", added: undefined });
           try {
             const reply = await withDeadline(
               bridge.invoke({ type: "searchMessages", query: q, botId, settled: true, ...stamped }),
@@ -1158,7 +1219,7 @@ export function SearchPalette({
         );
       const stamped = stampFor(gen);
       if (stamped === null) return;
-      set({ state: "pending" });
+      set({ state: "pending", added: undefined });
       withDeadline(
         bridge.invoke({ type: "searchMessages", query: q, botId, settled: true, ...stamped }),
         where,
@@ -1676,17 +1737,30 @@ export function SearchPalette({
           open: () => reopen(rowKey, task, title, () => onOpen({ kind: "task", botId, key })),
         });
       });
+    const settledNext = messages.status === "done" && messages.reply.settledNext;
+    const more = messages.status === "done" && messages.settledMore;
+    const taskLines: string[] = discoveryFailed ? [SEARCH_WORDS.tasksStale] : [];
+    if (more === "failed") taskLines.push("Couldn't load more settled chats.");
     out.push({
       id: "tasks",
       name: "Tasks",
       count: taskRows.length + settledRows.length,
-      lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
+      lines: taskLines,
+      ...(more === "failed" && { tone: "danger" as const }),
       sections: [
         { line: null, rows: rankRows(taskRows) },
         ...(settledRows.length > 0 ? [{ line: null, rows: rankRows(settledRows) }] : []),
       ],
-      actions: [],
-      searching: false,
+      actions:
+        settledNext && more !== "loading"
+          ? [
+              action("tasks:more", "Show more settled chats", () => {
+                setShown((now) => new Set([...now, "tasks"]));
+                void searchSettled(gen, query, settledNext);
+              }),
+            ]
+          : [],
+      searching: more === "loading",
     });
 
     out.push(messagesGroup());
@@ -2306,6 +2380,7 @@ export function SearchPalette({
     searchMessages,
     reopen,
     searchOlder,
+    searchSettled,
     searchEach,
     retryEachBot,
     searchFileBots,
@@ -2338,7 +2413,8 @@ export function SearchPalette({
               )
             : null,
         readsOn: older !== undefined,
-        saysHowFar: below !== undefined,
+        saysHowFar:
+          below !== undefined || (messages.status === "done" && !!messages.reply.settledNext),
         discoveryFailed: state.discovery.status === "error",
         connected,
         notSearched: "Messages, files and routines",
@@ -2477,19 +2553,20 @@ export function SearchPalette({
   const held = options
     .flatMap((row) => (row.aside ? [row, row.aside] : [row]))
     .find((row) => row.key === (activeKey ?? preferred));
-  // If a chat or computer goes away, Enter waits for the same row or a new choice.
+  // If a chosen message, a chat or a computer goes away, Enter waits for the same row or a new choice.
   // Another computer can have the same chat key as this one.
   const away =
     !held &&
     activeKey !== null &&
     (selected.current.remote ||
+      (chose.current && selected.current.kind === "message") ||
       (selected.current.chat !== undefined && !taskByKey.has(selected.current.chat)));
   const active = held ?? (away || showUnread ? null : (options[0] ?? null));
   // The active row is held by identity, so a group filling in above it does not move it; only an
   // exact match arriving first takes its place, until the person moves it themselves.
   const first = options[0];
   const select = useCallback((row: Row) => {
-    selected.current = row.remote ? { remote: true } : { chat: row.chat };
+    selected.current = row.remote ? { remote: true } : { chat: row.chat, kind: row.kind };
     setActiveKey(row.key);
   }, []);
   useEffect(() => {

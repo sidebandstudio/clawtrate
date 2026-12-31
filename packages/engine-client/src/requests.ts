@@ -21,6 +21,7 @@ import {
   LINK_GONE,
   type AppRecord,
   type AskEndKind,
+  type BotEdit,
   type ClientFrame,
   type Payload,
   type RefusalKind,
@@ -163,9 +164,14 @@ const SETTINGS = new Set([
 /** Fields that already hold a command to what the person saw. */
 const HELD = ["effortWas", "labelWas", "was", "seen", "ifChange", "removedAt"];
 
-/** Whether it could put back an old choice. A list's `edit` changes only what was pressed in it. */
-const overwrites = ({ kind, payload }: Pick<Request, "kind" | "payload">): boolean =>
-  SETTINGS.has(kind) && payload.edit === undefined;
+/**
+ * Whether it could put back an old choice. A list's `edit` changes only what was pressed in it, but
+ * for the folders a bot may write in, which it gives whole.
+ */
+const overwrites = ({ kind, payload }: Pick<Request, "kind" | "payload">): boolean => {
+  const edit = payload.edit as BotEdit | undefined;
+  return SETTINGS.has(kind) && (edit === undefined || edit.rules?.writeOnly !== undefined);
+};
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
 export function canRepeat(

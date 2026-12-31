@@ -1,8 +1,10 @@
 import { gatewayStamp } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import { rosterScope } from "../src/roster.ts";
 import { ALL_BOTS_FROM } from "../src/RailParts.tsx";
+import { Menu, type MenuEntry } from "../src/Menu.tsx";
+import { OWN_ORDER } from "../src/row-drag.ts";
 import {
   act,
   botRow,
@@ -175,6 +177,46 @@ describe("the rail's structure", () => {
     await type("ott");
     await type("");
     expect(botRow(tree, pip)).toBeDefined();
+    await act(async () => tree.unmount());
+  });
+
+  it("#7424: a bot moved while another sort shows says the list is in your order now, and Undo brings the sort and the earlier order back", async () => {
+    storage.clear();
+    vi.stubGlobal("CSS", { escape: (text: string) => text });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const me = await peer((await engine([])).address);
+    const [ada, ben, cleo] = [await bot(me, "Ada"), await bot(me, "Ben"), await bot(me, "Cleo")];
+    const key = `clawtrate.roster:${rosterScope(me.client.state.connection)}`;
+    const own = { pinned: [], hidden: [], sections: [], sort: "name", manual: [cleo, ada, ben] };
+    storage.set(key, JSON.stringify(own));
+    const tree = await drawRail(me);
+    const order = () =>
+      tree.root.findAllByProps({ "data-testid": "bot" }).map((row) => row.props["data-bot"]);
+    const kept = () => JSON.parse(storage.get(key)!) as typeof own;
+    const notice = () => tree.root.findAllByProps({ "data-testid": "rail-notice" })[0];
+    const move = async (id: string, label: string) => {
+      const [row] = tree.root.findAllByProps({ "data-testid": "bot", "data-bot": id });
+      await act(async () =>
+        (row!.props.onContextMenu as (event: object) => void)({
+          ...{ preventDefault() {}, currentTarget: {}, clientX: 0, clientY: 0 },
+        }),
+      );
+      const menu = tree.root.findAll(({ type }) => type === Menu)[0]!;
+      const entry = (menu.props.entries as MenuEntry[]).find(
+        (each) => each.kind === "item" && each.label === label,
+      ) as Extract<MenuEntry, { kind: "item" }>;
+      await act(async () => entry.onSelect());
+    };
+    expect(order()).toEqual([ada, ben, cleo]);
+    await move(ada, "Move down");
+    expect(order()).toEqual([ben, ada, cleo]);
+    expect(kept()).toMatchObject({ sort: "manual", manual: [ben, ada, cleo] });
+    expect(textOf(notice()!)).toContain(OWN_ORDER);
+
+    await press(notice()!.findAllByProps({ children: "Undo" })[0]!);
+    expect(notice()).toBeUndefined();
+    expect(order()).toEqual([ada, ben, cleo]);
+    expect(kept()).toMatchObject({ sort: "name", manual: [cleo, ada, ben] });
     await act(async () => tree.unmount());
   });
 

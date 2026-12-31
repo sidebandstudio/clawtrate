@@ -168,6 +168,8 @@ export type EachBot = {
   botId: string;
   state: "queued" | "pending" | "done" | "failed";
   reply?: MessageSearch;
+  /** What refreshes found in it since it was asked, which its own reply can lack. */
+  added?: MessageSearch | undefined;
   error?: string;
 };
 
@@ -192,6 +194,7 @@ export type MessagesState =
       each: { bots: EachBot[] } | null;
       /** On the engine, what was read after `reply`, older each time, and whether more is on its way. */
       older?: SearchedOlder;
+      settledMore?: "loading" | "failed" | null;
       /** New rows above the phone's cut since the last change of query. */
       added?: number;
     };
@@ -262,12 +265,30 @@ export function refreshedMessages(
   const older = first.searchedTo && { replies, reading: false };
   const fresh = wholeReply(first, older);
   const held = known(now);
+  // A message refresh reads only the first page of titles. Once we have asked
+  // for more, keep the titles and their cursor together, even across a gap in messages.
+  const settledMore = now.status === "done" ? now.settledMore : undefined;
+  const titles = now.status === "done" && settledMore !== undefined ? now.reply : first;
+  const withTitles = (page: MessageSearch) => {
+    const reply = { ...page };
+    if (titles.settled) reply.settled = titles.settled;
+    if (titles.settledNext) reply.settledNext = titles.settledNext;
+    else delete reply.settledNext;
+    return reply;
+  };
   // Nothing in common: there may be a gap between the two, so the list starts over.
   if (
     now.status !== "done" ||
     ((older || !fresh.truncated) && !fresh.hits.some((hit) => held.has(hitKey(hit))))
   )
-    return { status: "done", reply: first, listed, each: null, ...(older && { older }) };
+    return {
+      status: "done",
+      reply: withTitles(first),
+      listed,
+      each: null,
+      ...(older && { older }),
+      ...(settledMore !== undefined && { settledMore }),
+    };
 
   const found = new Map(fresh.hits.map((hit) => [hitKey(hit), hit]));
   const update = (page: MessageSearch): MessageSearch => ({
@@ -282,16 +303,26 @@ export function refreshedMessages(
     ...(older || now.older ? now.reply : first),
     hits: now.reply.hits,
     titles: now.reply.titles,
-    ...(first.settled && { settled: first.settled }),
   });
   return {
     ...now,
-    reply: { ...reply, hits: [...added, ...reply.hits] },
+    reply: withTitles({ ...reply, hits: [...added, ...reply.hits] }),
     listed: new Set([...now.listed, ...listed]),
     added: (now.added ?? 0) + added.length,
     ...(now.older && { older: { ...now.older, replies: now.older.replies.map(update) } }),
     each: now.each && {
-      bots: now.each.bots.map((bot) => (bot.reply ? { ...bot, reply: update(bot.reply) } : bot)),
+      bots: now.each.bots.map((bot) => ({
+        ...bot,
+        ...(bot.reply && { reply: update(bot.reply) }),
+        added: {
+          ...fresh,
+          hits: [
+            ...fresh.hits.filter((hit) => hit.botId === bot.botId),
+            ...(bot.added?.hits.filter((hit) => !found.has(hitKey(hit)) && beyond(hit, fresh)) ??
+              []),
+          ],
+        },
+      })),
     },
   };
 }
@@ -394,12 +425,11 @@ export function messagesGroup(
             reply,
           },
         ];
-      // A refresh may have found more in this bot since it was asked.
-      const first = reply.hits.filter((hit) => hit.botId === bot.botId);
-      const held = new Set(first.map(hitKey));
+      const added = bot.added?.hits ?? [];
+      const held = new Set(added.map(hitKey));
       const r = {
         ...bot.reply!,
-        hits: [...first, ...bot.reply!.hits.filter((hit) => !held.has(hitKey(hit)))],
+        hits: [...added, ...bot.reply!.hits.filter((hit) => !held.has(hitKey(hit)))],
         titles: { ...bot.reply!.titles, ...reply.titles },
       };
       const flags = replyFlags(r);

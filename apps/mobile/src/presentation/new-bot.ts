@@ -272,7 +272,7 @@ export function useNewBotDraft(
 }
 
 export function useRefreshAccounts(
-  send: (command: { type: "refreshAccounts" }) => Promise<unknown>,
+  send: (command: { type: "refreshAccounts"; named: true }) => Promise<unknown>,
   connected: boolean,
   connectedAt: number | null,
 ) {
@@ -282,7 +282,7 @@ export function useRefreshAccounts(
     if (refreshing.current) return;
     refreshing.current = true;
     setReadingAccounts(true);
-    void send({ type: "refreshAccounts" })
+    void send({ type: "refreshAccounts", named: true })
       .catch(() => {})
       .finally(() => {
         refreshing.current = false;
@@ -290,7 +290,7 @@ export function useRefreshAccounts(
       });
   };
   useEffect(() => {
-    if (connected) void send({ type: "refreshAccounts" }).catch(() => {});
+    if (connected) void send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [connected, connectedAt, send]);
   return { readingAccounts, refresh };
 }

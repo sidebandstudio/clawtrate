@@ -1302,6 +1302,23 @@ describe("New bot on iPhone", () => {
     expect(ui.host("new-bot-create").props.disabled).toBe(false);
   });
 
+  it("#8522: an account you added is checked as New bot opens, and Create turns on once it is", async () => {
+    const work = { ...account, id: "openai:work", title: "Work" };
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [{ ...work, ownSignIn: "unchecked" }],
+    });
+    expect(ui.send).toHaveBeenCalledWith({ type: "refreshAccounts", named: true });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    expect(ui.text()).toContain("hasn't been checked yet, so it can't run this bot.");
+    await ui.setAccounts([{ ...work, ownSignIn: "ready" }]);
+    expect(ui.host("new-bot-create").props.disabled).toBe(false);
+    expect(ui.text()).not.toContain("hasn't been checked yet");
+  });
+
   it("#5572: on the engine an account whose agent can't answer says why on its row and can't be chosen, and one chosen that stops answering keeps Create off and says why", async () => {
     const plan = (provider: string, status: string) => ({
       ...account,
@@ -1683,7 +1700,10 @@ describe("New bot on iPhone", () => {
     const reading = Promise.withResolvers<void>();
     ui.refreshResult(reading.promise);
     await ui.press("new-bot-refresh-accounts");
-    expect(ui.send).toHaveBeenCalledExactlyOnceWith({ type: "refreshAccounts" });
+    expect(ui.send).toHaveBeenCalledExactlyOnceWith({
+      type: "refreshAccounts",
+      named: true,
+    });
     expect(ui.host("new-bot-refresh-accounts").props.accessibilityLabel).toBe(READING_ACCOUNTS);
     expect(ui.host("new-bot-refresh-accounts").props.accessibilityState).toEqual({
       disabled: true,

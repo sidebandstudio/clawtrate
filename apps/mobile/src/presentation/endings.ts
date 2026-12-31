@@ -257,7 +257,15 @@ export function turnErrorPlan(
 ) {
   const there = run.error?.worksOn;
   const ranOn = there === undefined ? on : ranOnComputer(machines, there);
-  const said = turnErrorOf(run, ending, transcript, transcript.sessionKey, bot, onEngine(ranOn));
+  const said = turnErrorOf(
+    run,
+    ending,
+    transcript,
+    transcript.sessionKey,
+    bot,
+    onEngine(ranOn),
+    "Conversation",
+  );
   // Only the person's own message: a routine's or another bot's is never sent again as theirs.
   const anchor = transcript.items.find((item) => item.id === run.anchorItemId);
   const routineId = on === undefined ? null : (anchor?.routineId ?? null);
