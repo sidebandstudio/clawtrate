@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { devRunDir } from "../apps/desktop/src/host/runtime.ts";
 import { stopChild } from "../e2e/global-setup.ts";
+import { answerRow } from "./answers.ts";
 import { cleanUpEngine, engineRecord, startEngineHost } from "./global-setup.ts";
 import { seedBot } from "./seed.ts";
 
@@ -22,6 +23,12 @@ const tasksOf = (page: Page, bot: string) => page.getByRole("list", { name: `${b
 const botRow = (page: Page, bot: string) =>
   page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${bot}(,|$)`) });
 const said = (page: Page, text: string) => transcript(page).getByText(text, { exact: true });
+/** Scrolls to a choice and presses it once it takes a press: one that just moved waits (#7286). */
+async function pressStill(choice: Locator) {
+  await choice.scrollIntoViewIfNeeded();
+  await choice.focus();
+  await choice.click();
+}
 
 /** The scripted replies: to a message that asks for nothing, to an approval, to a question. */
 const HELLO = "Hello from the scripted bot.";
@@ -436,12 +443,13 @@ test("#6447: after Stop, Review and the shortcut go to the question the next run
   await expect(north).toBeFocused();
   await expect(north).toBeInViewport({ ratio: 1 });
   // A choice on the earlier one sends nothing by itself.
-  await earlier.getByRole("radio", { name: "South bed" }).click();
+  await pressStill(earlier.getByRole("radio", { name: "South bed" }));
   await expect(earlier.getByRole("button", { name: "Send as new message" })).toBeEnabled();
   await expect(shelf(page).filter({ hasText: "South bed" })).toHaveCount(0);
-  await north.click();
+  await pressStill(north);
   await expect(said(page, WATERED)).toHaveCount(1);
-  await expect(said(page, "North bed")).toHaveCount(1);
+  // Said once. The earlier question still offers a choice of the same name.
+  await expect(answerRow(page, "North bed")).toHaveCount(1);
   await expect(cards).toHaveCount(1);
   await expect(cards).toContainText("This run ended. Your answer goes as a new message.");
   await expect(field(page)).toHaveValue("Order more seeds");
