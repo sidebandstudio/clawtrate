@@ -69,13 +69,7 @@ import {
   stepLine,
   toSetUp,
 } from "./first-run-words.ts";
-import {
-  anotherRuns,
-  isOver,
-  sameComputer,
-  shownAttempt,
-  useLocalStops,
-} from "./local-sign-in-stop.ts";
+import { anotherRuns, sameComputer, shownAttempt, useLocalStops } from "./local-sign-in-stop.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
 import { sameSignIn } from "./run-sign-in.ts";
@@ -938,10 +932,10 @@ export function AwaySignIn({
   /** While it waits and once it didn't finish: another agent for who can't sign in here. */
   instead?: ReactNode;
   /**
-   * Chosen in place of the sign-in whose page opens here: Cancel, with the mark of the one it ended,
+   * Chosen in place of the sign-in whose page opens here: Cancel, with the mark of the one to end,
    * and one that failed, with why where the engine says it, go back to that one's own step.
    */
-  onBack?: (back: { cancelled: string | undefined } | { failed: string | undefined }) => void;
+  onBack?: (back: { cancel: string | undefined } | { failed: string | undefined }) => void;
 }) {
   const bridge = useBridge();
   const { agent } = row;
@@ -979,10 +973,6 @@ export function AwaySignIn({
   /** A sign-in being replaced after a new connection: the hello it is replaced for, until it is. */
   const replacing = useRef<number | null>(null);
   const [starting, setStarting] = useState(false);
-  /** A Cancel whose stop had no answer: nothing starts and nothing goes back until it is over. */
-  const [unstopped, setUnstopped] = useState<
-    (Parameters<typeof isOver>[0] & { asking: boolean }) | null
-  >(null);
   /** This step's sign-in has ended there: leaving stops nothing. */
   const [over, setOver] = useState(false);
   useEffect(() => {
@@ -990,17 +980,13 @@ export function AwaySignIn({
   }, [over]);
   /** Whether the step is on screen; false once it has left. */
   const shown = useRef(false);
-  /** Whether it was answered. */
-  const stop = (): Promise<boolean> => {
+  const stop = () => {
     live.current = false;
     // Back still stops the code step, but another computer must never receive its stop.
-    if (repair && !repair.canStop()) return Promise.resolve(true);
+    if (repair && !repair.canStop()) return Promise.resolve();
     return bridge
       .invoke({ type: "stopAgentSignIn", agent, away: true, ...named, ...page.current })
-      .then(
-        () => true,
-        () => false,
-      );
+      .catch(() => {});
   };
   /** Ends what is held: what was typed goes with it. */
   const drop = () => {
@@ -1008,7 +994,7 @@ export function AwaySignIn({
     setCode("");
   };
   const start = (open: boolean) => {
-    if (pending.current !== null || unstopped || (repair && !repair.current())) return;
+    if (pending.current !== null || (repair && !repair.current())) return;
     repair?.note();
     replacing.current = null;
     pending.current = hello;
@@ -1082,39 +1068,17 @@ export function AwaySignIn({
   const cancel = () => {
     repair?.note();
     const mine = ++tries.current;
-    const ending = unstopped ?? {
-      attempt: held?.id,
-      starting: false,
-      before: row.lastSignInId,
-      ran: row.signingIn,
-    };
-    if (unstopped) setUnstopped({ ...unstopped, asking: true });
+    // The page it goes back to ends it, and says so until the engine confirms it.
+    if (onBack && held?.id !== undefined && (!repair || repair.canStop())) {
+      live.current = false;
+      return onBack({ cancel: held.id });
+    }
     drop();
     setStarting(true);
-    void stop().then((answered) => {
-      if (tries.current !== mine) return;
-      setStarting(false);
-      if (answered) return stopped(ending.attempt);
-      // It may still run there: leaving asks once more.
-      live.current = true;
-      setUnstopped({ ...ending, asking: false });
+    void stop().then(() => {
+      if (tries.current === mine) setStarting(false);
     });
   };
-  const stopped = (cancelled: string | undefined) => {
-    setUnstopped(null);
-    onBack?.({ cancelled });
-  };
-  // The engine's row can say it too: that one's own end, or another that runs in its place.
-  const isStopped =
-    unstopped !== null && (isOver(unstopped, row) || anotherRuns(row, unstopped.attempt));
-  useEffect(() => {
-    if (!isStopped) return;
-    tries.current += 1;
-    live.current = false;
-    setStarting(false);
-    stopped(unstopped?.attempt);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as it is over
-  }, [isStopped]);
   useEffect(() => {
     if (end === "failed") onBack?.({ failed: why });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as it fails
@@ -1220,19 +1184,6 @@ export function AwaySignIn({
     </span>
   );
   const title = W.signInOn(where);
-  if (unstopped)
-    return (
-      <StopStep
-        {...(n !== undefined && { n })}
-        pending={unstopped.asking}
-        primary={primary}
-        checkAgain={() => {
-          setUnstopped({ ...unstopped, checked: { lookedAt: row.lookedAt } });
-          checkAgain();
-        }}
-        cancel={cancel}
-      />
-    );
   if (end === "no-key-store")
     return (
       <NoKeyStore
@@ -1278,7 +1229,7 @@ export function AwaySignIn({
             {W.newCode}
           </Button>
           {onBack && (
-            <Button primary={false} onClick={() => onBack({ cancelled: undefined })}>
+            <Button primary={false} onClick={() => onBack({ cancel: undefined })}>
               {W.cancel}
             </Button>
           )}
@@ -1528,14 +1479,15 @@ export function SubscriptionSignIn({
     );
   };
   const shown = shownAttempt(own, mine);
-  /** Ends the sign-in shown or none: then the page says what runs now. */
-  const cancel = () => {
+  /** Ends that sign-in or none: then the page says what runs now. */
+  const end = (attempt: string | undefined) => {
     presses.current += 1;
     repair?.note();
-    stops.cancel(ownRow(row, account), shown, starting.current ?? undefined);
+    stops.cancel(ownRow(row, account), attempt, starting.current ?? undefined);
     starting.current = null;
     change(GONE);
   };
+  const cancel = () => end(shown);
   const ending = useRef<string | undefined>(undefined);
   const startOver = (next: Next) => {
     ending.current = shown;
@@ -1583,11 +1535,11 @@ export function SubscriptionSignIn({
         profileId={profileId}
         step={null}
         {...(mine.codeWay && {
-          onBack: (back) =>
-            change({
-              codeWay: undefined,
-              ...("failed" in back && { signIn: "failed", signInLine: back.failed }),
-            }),
+          onBack: (back) => {
+            change({ codeWay: undefined });
+            if ("failed" in back) change({ signIn: "failed", signInLine: back.failed });
+            else if (back.cancel !== undefined) end(back.cancel);
+          },
         })}
       />
     );
@@ -2098,11 +2050,11 @@ export function FirstRun({
       },
     );
   };
-  const cancel = (agent: EngineAgentKind) => {
+  const cancel = (agent: EngineAgentKind, attempt?: string) => {
     const row = find(agent);
     // Never another computer's: the page can be a moment behind.
     if (!row || (stamp && !sameComputer(stamp, bridge.getState().connection))) return;
-    const id = shownAttempt(row, done[agent]);
+    const id = attempt ?? shownAttempt(row, done[agent]);
     const press = signIns.current[agent] ?? 0;
     // Pressed again, it is still of the first one.
     const cancelled = stops.of(agent)
@@ -2489,19 +2441,15 @@ export function FirstRun({
           instead={instead}
           checkAgain={() => checkAgain(agent)}
           {...(mine.codeWay && {
-            onBack: (back) =>
-              mark(agent, {
-                codeWay: undefined,
-                ...("failed" in back
-                  ? { signIn: "failed", signInLine: back.failed }
-                  : {
-                      cancelled: {
-                        press: signIns.current[agent] ?? 0,
-                        id: back.cancelled,
-                        before: row.lastSignInId,
-                      },
-                    }),
-              }),
+            onBack: (back) => {
+              mark(agent, { codeWay: undefined });
+              if ("failed" in back) mark(agent, { signIn: "failed", signInLine: back.failed });
+              else if (back.cancel !== undefined) cancel(agent, back.cancel);
+              else {
+                const press = signIns.current[agent] ?? 0;
+                mark(agent, { cancelled: { press, id: undefined, before: row.lastSignInId } });
+              }
+            },
           })}
         />
       );

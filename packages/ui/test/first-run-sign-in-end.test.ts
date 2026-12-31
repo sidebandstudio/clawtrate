@@ -101,6 +101,7 @@ function mount(
   const refusals: ((refused: Error) => void)[] = [];
   const calls: string[] = [];
   const codes: Record<string, unknown>[] = [];
+  const stopped: Record<string, unknown>[] = [];
   let codeTaken = true;
   /** Stops held until the test lets each go, while `holding`. */
   let holding = false;
@@ -123,6 +124,7 @@ function mount(
         codes.push(command);
         return codeTaken ? Promise.resolve(undefined) : Promise.reject(new Error("No code waited"));
       }
+      if (command.type === "stopAgentSignIn") stopped.push(command);
       if (command.type === "stopAgentSignIn" && holding)
         return new Promise<undefined>((resolve, reject) => {
           stops.push(() => resolve(undefined));
@@ -158,6 +160,7 @@ function mount(
   const page = {
     calls,
     codes,
+    stopped,
     /** From now, a code finds nothing that waits for it. */
     refuseCodes() {
       codeTaken = false;
@@ -635,24 +638,6 @@ describe("a sign-in by a code that is cancelled", () => {
       expect(count(page.calls, "signInAgent")).toBe(2);
       expect(count(page.calls, "stopAgentSignIn")).toBe(1);
     });
-});
-
-it("#8994: a code sign-in on another computer whose Cancel isn't confirmed starts no other until a look finds none", async () => {
-  const page = mount(true, row());
-  pages.push(page);
-  await page.open();
-  await page.press(W.signIn);
-  await page.answer(0, started(true, "attempt-1"));
-  page.holdStops();
-  await page.press(W.cancel);
-  await page.loseStop(0);
-  expect(page.status()).toBe(W.stopUnconfirmed);
-  expect(page.buttons()).toEqual([W.checkAgain, W.cancel]);
-  await page.press(W.checkAgain);
-  expect(page.status()).toBe(W.stopUnconfirmed);
-  await page.give(row({ lookedAt: 5 }));
-  expect(page.has(W.signIn)).toBe(true);
-  expect(count(page.calls, "signInAgent")).toBe(1);
 });
 
 describe("a sign-in on another computer, around its answer", () => {
@@ -1421,6 +1406,12 @@ describe("a sign-in here whose page may not have opened", () => {
       await page.loseStop(1);
       expect(page.buttons()).toEqual([W.checkAgain, W.cancel]);
       expect(page.calls.slice(calls)).toEqual(["stopAgentSignIn", "stopAgentSignIn"]);
+      // A look on the way changes nothing of it.
+      await page.press(W.checkAgain);
+      await page.give({ ...runs(), state: "looking" });
+      await page.give(runs());
+      expect(page.buttons()).toEqual([W.checkAgain, W.cancel]);
+      expect(page.every()).not.toContain(W.openPageAgain);
       // Its own end confirms it, and only a press starts another.
       await page.give(over({ lastSignInId: "attempt-2" }));
       expect(page.failedLine()).toBe(W.youCancelledIt);
@@ -1539,8 +1530,28 @@ describe("a sign-in here whose page may not have opened", () => {
     await page.giveOwn({ ownSigningInId: null, ...ended }, ["ownSigningIn"]);
     await page.answer(1, started(true, "attempt-2", "SYNTHETIC-CODE"));
     expect(page.codeShown()).toBe("SYNTHETIC-CODE");
+    page.holdStops();
     await page.press(W.cancel);
+    await page.loseStop(0);
+    expect(page.status()).toBe(W.stopUnconfirmed);
+    expect(page.has(W.tryAgain)).toBe(false);
+    await page.press(W.cancel);
+    await page.releaseStop(1);
     expect(page.has(W.tryAgain)).toBe(true);
+  });
+
+  it("#8994: Cancel on the code step names that sign-in to the engine, as Cancel of the page's own does", async () => {
+    const page = await pressed();
+    await page.give(slow());
+    await page.press(W.signInWithCode);
+    await page.give(over());
+    await page.answer(1, started(true, "attempt-2", "SYNTHETIC-CODE"));
+    await page.press(W.cancel);
+    expect(page.stopped.at(-1)).toEqual({
+      type: "stopAgentSignIn",
+      agent: "codex",
+      attempt: "attempt-2",
+    });
   });
 });
 

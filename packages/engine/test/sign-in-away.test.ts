@@ -1169,6 +1169,22 @@ describe("a sign-in on this computer, with the link its program prints", () => {
     expect(await start).toEqual({ result: "started", id: expect.any(String) });
   });
 
+  it("#8994: the owner's stop ends a sign-in by code by the mark its start gave, and that one only", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const start = await ask(engine.me, "agent.sign-in.away", { agent: "codex" });
+    const { id } = start.value as { id: string };
+    const stop = (attempt: string) => ask(engine.me, "agent.sign-in.stop", { attempt });
+    expect(await stop(randomUUID())).toEqual({ value: { result: "none" } });
+    expect(engine.entry("codex")).toMatchObject({ signingIn: true, signingInId: id });
+    expect(await stop(id)).toEqual({ value: { result: "stopped" } });
+    await until(() =>
+      expect(engine.entry("codex")).toMatchObject({
+        ...{ signingIn: false, lastSignIn: "not-finished", lastSignInId: id },
+      }),
+    );
+  });
+
   it("#8994: once its program has ended the row no longer says that it waits, before the look after it is in", async () => {
     const engine = await awayEngine({ here: true });
     claudeScript(engine.folder, [LINK], { status: 1 });
