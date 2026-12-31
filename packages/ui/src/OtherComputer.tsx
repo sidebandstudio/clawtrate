@@ -145,6 +145,10 @@ export const OTHER_WORDS = {
   engineStopped: "Clawtrate's engine stopped responding",
   engineStoppedShort: "Engine stopped responding",
   restartEngine: "Restart engine",
+  /** A full disk keeps that engine closed: its host looks again by itself, and Try again at once. */
+  diskFull: "The disk is full",
+  diskFullOn: (name: string) => `The disk is full on ${name}`,
+  diskFullLine: "Make some room and your bots come back by themselves.",
   notResponding: "Not responding",
   /** The rail's own word for this state; and for a wait before its long stage. */
   trying: "Reconnecting…",
@@ -492,10 +496,20 @@ export function waitStage(
   // It tries nothing more by itself, or only quietly: what stopped it, and Try again, at once;
   // never a try shown as under way. This computer's own engine, seen away past the host's limit.
   if (wait?.gaveUp || connection.status === "error") return "unreached";
+  // A full disk keeps this computer's own engine closed: its host looks again only now and then.
+  if (connection.diskFull) return "unreached";
   if (wait === undefined && connection.engine && seen.long) return "unreached";
   if (trying) return "trying";
   const slow = wait ? now - wait.since >= SLOW_MS : seen.slow;
   return slow ? "slow" : "opening";
+}
+
+/** What a full disk is said as: where the window lists several computers, with the name of this one. */
+export function diskFullTitle(homes: readonly BotHome[] | undefined): string {
+  const home = homes?.find((each) => each.current);
+  return home && homes!.length > 1
+    ? OTHER_WORDS.diskFullOn(homeInside(home))
+    : OTHER_WORDS.diskFull;
 }
 
 /** The card once the host stopped trying: the cause, and the one thing that fixes it. */

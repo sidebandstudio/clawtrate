@@ -2,9 +2,10 @@
 // open bot at work beside one calm line in place of the strip's warning, the line changing once,
 // at 15 seconds, through every try; a chat with nothing kept showing its bot at work; and only once
 // the host stopped trying, what stopped it and Try again, which starts a new wait. Reduced motion
-// holds the bot still with the same words. Dark at 1440 and at phone width, and light at 1440.
+// holds the bot still with the same words. A full disk that keeps this Mac's own engine closed is
+// said at once, by the computer's name where several are listed. Dark at 1440 and at phone width, and light at 1440.
 import { test, type Page } from "@playwright/test";
-import { GIVE_UP_MS, type ClawtrateState } from "../packages/core/src/index.ts";
+import { GIVE_UP_MS, type BotHome, type ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -158,16 +159,17 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
 test.describe("This Mac's own engine away", () => {
   test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
 
-  /** This Mac's engine, as `connection` says it, with no wait of the host's. */
+  /** This Mac's engine, as `connection` says it, with no wait of the host's; its disk full only where it says so. */
   const thisMac = (page: Page, connection: Connection) =>
     page.evaluate((connection) => {
       const { clawtrateFixture } = window as unknown as {
         clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
       };
-      clawtrateFixture.setState((state) => ({
-        ...state,
-        connection: { ...state.connection, engine: true, computer: "this Mac", ...connection },
-      }));
+      clawtrateFixture.setState((state) => {
+        const { diskFull: _, ...was } = state.connection;
+        const engine = { engine: true, computer: "this Mac" } as const;
+        return { ...state, connection: { ...was, ...engine, ...connection } };
+      });
     }, connection);
 
   test("still connecting once the window has seen it away for 15 seconds, through every try; a new wait after it was back", async ({
@@ -241,6 +243,65 @@ test.describe("This Mac's own engine away", () => {
         await page.clock.runFor(1_000);
         await expect(page.locator(".app")).not.toHaveAttribute("data-connection", "lost");
         await expect(page.locator('[data-testid="status-strip"][data-scene]')).toHaveCount(0);
+      });
+
+      test("#8836: a full disk: what helps and Try again at once, the unsent words kept, and all as before once there is room", async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed`);
+        const box = page.getByTestId("composer-input");
+        await box.fill("Not sent yet");
+        await thisMac(page, { status: "reconnecting", retryAt: null, diskFull: true });
+        await expect(strip(page).locator("strong")).toHaveText("The disk is full");
+        await expect(strip(page)).toContainText(
+          "Make some room and your bots come back by themselves.",
+        );
+        await expect(strip(page)).not.toHaveAttribute("data-scene");
+        await expect(strip(page).getByRole("button")).toHaveText(["Try again"]);
+        await expect(box).toHaveText("Not sent yet");
+        await expect(page.getByTestId("transcript-turn")).not.toHaveCount(0);
+        await picture(page, `engine-reconnect-disk-full-dark-${size.name}.png`);
+
+        // One of several computers: which one it is.
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: {
+              setState(change: (state: ClawtrateState) => ClawtrateState): void;
+            };
+          };
+          clawtrateFixture.setState((state) => {
+            const here: BotHome = {
+              ...{ id: "here", name: "This Mac", kind: "here", current: true, connected: false },
+              gatewayId: state.connection.gatewayId,
+              ...{ bots: state.bots, tasksByBot: state.tasksByBot },
+            };
+            const studio: BotHome = {
+              ...{ id: "studio", name: "Studio", kind: "code", current: false, connected: true },
+              ...{ gatewayId: "studio-engine", bots: state.bots.slice(0, 1), tasksByBot: {} },
+            };
+            return { ...state, botHomeId: here.id, botHomes: [here, studio] };
+          });
+        });
+        await expect(strip(page).locator("strong")).toHaveText("The disk is full on this Mac");
+        await picture(page, `engine-reconnect-disk-full-several-dark-${size.name}.png`);
+
+        // Try again asks for a start at once, and the line says it connects meanwhile.
+        await page.evaluate(() =>
+          (window as unknown as { clawtrateFixture: { hold(): void } }).clawtrateFixture.hold(),
+        );
+        await strip(page).getByRole("button", { name: "Try again" }).click();
+        // The host's own answer to it: it tries.
+        await thisMac(page, { status: "reconnecting" });
+        await expect(strip(page).locator("strong")).toHaveText("Connecting to this Mac…");
+        await page.evaluate(() =>
+          (
+            window as unknown as { clawtrateFixture: { release(): void } }
+          ).clawtrateFixture.release(),
+        );
+        await thisMac(page, { status: "connected", connectedAt: NOW.getTime() });
+        await expect(page.getByText("The disk is full")).toHaveCount(0);
+        await expect(box).toHaveText("Not sent yet");
+        await expect(box).toBeEditable();
       });
     });
   }

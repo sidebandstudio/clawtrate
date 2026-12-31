@@ -726,7 +726,7 @@ describe("the app's own engine after an app update that changes its record", () 
         // An end with nothing sent fails here at once.
         expect(await Promise.race([full.main.answer(), full.closed]), start).toEqual({
           ...{ type: "failed", code: "HELD", why: "blocked", failures: 0 },
-          ...{ reason: "The disk is full.", record: true },
+          ...{ reason: "The disk is full.", record: true, diskFull: true },
         });
         full.main.emit("message", { data: { type: "stop" } });
         await expect(full.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "blocked" });

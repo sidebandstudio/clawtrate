@@ -1826,6 +1826,7 @@ const connection = object<ConnectionState>()({
   paired: FLAG,
   engine: FLAG,
   bundledEngine: FLAG,
+  diskFull: FLAG,
   computer: NAME,
   otherComputer: object<OtherComputer>()({
     name: NAME,
