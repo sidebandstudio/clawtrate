@@ -334,7 +334,11 @@ it("#6218: a Stop of a run that only waits leaves its message in the chat, on ea
       return chat?.runs[1]?.state === "stopped" && chat;
     });
     expect(outbox).toEqual([]);
-    const said = items.filter((item) => item.kind === "message" && item.role === "user");
-    expect(said).toMatchObject([{ text: "Water the ferns" }, { text }]);
+    const said = items.flatMap((item) =>
+      item.role === "user"
+        ? item.blocks.map((block) => (block.kind === "text" ? block.text : block.kind))
+        : [],
+    );
+    expect(said).toEqual(["Water the ferns", text]);
   }
 });
