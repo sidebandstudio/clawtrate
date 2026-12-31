@@ -58,8 +58,8 @@ import {
   branchReplies,
   routineWords,
   wholeMessageText,
-  wordsToCopy,
 } from "../../../../packages/ui/src/message-words.ts";
+import { wordsToCopy } from "../../../../packages/ui/src/words-to-copy.ts";
 import { quotedAs } from "../../../../packages/ui/src/whose.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";

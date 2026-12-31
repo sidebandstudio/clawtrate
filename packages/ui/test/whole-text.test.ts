@@ -20,7 +20,7 @@ import {
   WholeTextReads,
   type WholeReads,
 } from "../src/whole-text.tsx";
-import { wordsToCopy } from "../src/message-words.ts";
+import { wordsToCopy } from "../src/words-to-copy.ts";
 import { GATEWAY_CUT_NOTE, OVERSIZED_PLACEHOLDER } from "@clawtrate/core";
 
 const WHOLE = `${"The report covers the disk, the logs and the backups. ".repeat(400)}The end.`;
@@ -472,6 +472,20 @@ it("#8740: Copy gives a link that only Clawtrate opens as its words, and leaves 
     "[Trail plan](clawtrate://thread/engine-1/task-1)",
     "[notes](/srv/shared/notes.txt)",
     "a[0](x) and [ ] open",
+    `Write \`[file](${file})\`.\n\n\`\`\`\n[file](${file})\n\`\`\``,
+    `<${file}> and \\[no link](x) ${file}`,
   ])
     expect(wordsToCopy(kept)).toBe(kept);
+  expect(wordsToCopy(`[Plan](${file} "Plan ](final)") and [Plan [v [2]]](${file}).`)).toBe(
+    "Plan and Plan [v [2]].",
+  );
+  // A part of it that begins or ends inside a link.
+  const text = `Print [the list](${file}) today.`;
+  const part = (from: string, to: string) =>
+    wordsToCopy(text, text.indexOf(from), text.indexOf(to) + to.length);
+  expect(part("list", "today")).toBe("list today");
+  expect(part("Print", "the")).toBe("Print the");
+  expect(part("list", "engine")).toBe("list");
+  expect(part("the", "list")).toBe("the list");
+  expect(part("engine", "engine")).toBe("engine");
 });

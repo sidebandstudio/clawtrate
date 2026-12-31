@@ -114,8 +114,8 @@ import {
   BRANCH_TASK,
   branchReplies,
   type MessageRef,
-  wordsToCopy,
 } from "./message-words.ts";
+import { wordsToCopy } from "./words-to-copy.ts";
 
 // The words and the message a Copy takes live in `message-words.ts`, which the phone reads too.
 export { itemText, messageOf, REACTIONS, userCut, type MessageRef };

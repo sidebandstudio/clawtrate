@@ -8,7 +8,8 @@
 // else (#3224). The sheet keeps the selection and the comment while the chat stays (a Duo fold).
 
 import { taskLinkMarkdown, type Task } from "@clawtrate/core";
-import { CUT_WORDS, wordsToCopy } from "../../../../packages/ui/src/message-words.ts";
+import { wordsToCopy } from "../../../../packages/ui/src/words-to-copy.ts";
+import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
 import { useEffect, useRef, useState } from "react";
 import { MAX_QUOTE_CHARS } from "@clawtrate/core";
@@ -376,7 +377,7 @@ export function SelectText({
               onPress={() => {
                 if (canUse?.() === false) return;
                 void copyAndSay(
-                  wordsToCopy(selectedText(result.text, selection)),
+                  selectedText(result.text, selection, wordsToCopy),
                   result.failure === undefined ? W.copied : W.copiedShown,
                 );
               }}

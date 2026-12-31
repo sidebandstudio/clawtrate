@@ -426,6 +426,16 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await settle(() => native.copied.length === 2);
     const words = "Print the watering list before Friday.";
     expect(native.copied).toEqual([words, words]);
+    // A selection that starts inside the link's words and goes on past it.
+    const text = `Print ${link} before Friday.`;
+    await act(async () =>
+      one(drawn, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: text.indexOf("list]"), end: text.length } },
+      }),
+    );
+    await press(one(drawn, "select-copy"));
+    await settle(() => native.copied.length === 3);
+    expect(native.copied[2]).toBe("list before Friday.");
   });
 
   it("F-243: a deleted message can't be copied from an open menu", async () => {
