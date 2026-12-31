@@ -1092,13 +1092,18 @@ const nameOf = (state: StateView, people: readonly (string | null)[], taskId: st
 
 /**
  * Whose words the first of the chats that holds a Member's has; undefined for none. With no team,
- * only those from Slack or Discord are said with less than the owner's rights.
+ * only those from Slack or Discord are said with less than the owner's rights. `butStopped` is as in
+ * `StateView.membersIn`.
  */
-export function memberIn(state: StateView, taskIds: readonly string[]): string | undefined {
+export function memberIn(
+  state: StateView,
+  taskIds: readonly string[],
+  butStopped = false,
+): string | undefined {
   if (!wordsCount(state)) return undefined;
   const team = state.team();
   for (const taskId of taskIds) {
-    const there = state.membersIn(taskId).filter((each) => team || each === SEVERAL);
+    const there = state.membersIn(taskId, butStopped).filter((each) => team || each === SEVERAL);
     if (there.length > 0) return nameOf(state, there, taskId);
   }
   return undefined;

@@ -12,7 +12,7 @@ import { wordsElsewhere } from "../briefs/commands.ts";
 import { cantBeGiven, keptFromBot, googleReadOnly } from "../connections/google-models.ts";
 import { readTask } from "../tools/read-task.ts";
 import type { EngineRecord } from "../record.ts";
-import type { KeptChatNote, Message, NewEvent, StateView, Task } from "../types.ts";
+import type { ChatNote, KeptChatNote, Message, NewEvent, StateView, Task } from "../types.ts";
 import type { ChatGiven, ChatGoing } from "../wire/frames.ts";
 import { replyWords } from "./commands.ts";
 import {
@@ -198,7 +198,7 @@ function whyNot(
   }
   // Its run asks for a Member's request too, whatever the bot is set to.
   const asks = target.permissions === "ask" || (state.team() && request?.allowed === "operate");
-  const member = asks ? undefined : memberIn(state, [chat.taskId]);
+  const member = asks ? undefined : memberIn(state, [chat.taskId], true);
   if (member !== undefined) {
     return `${target.name} makes changes without asking, and ${member} wrote here`;
   }
@@ -334,6 +334,12 @@ export function chatNoteEvents(
   const counts = { messages: kept.length, left, ...(more && { more: true as const }) };
   const chatGiven: ChatGiven = { kind: "team-chat-given", ...counts };
   const { said, ...speaker } = chatSpeaker(state, chat.taskId, ungiven, chat.name);
+  // Its run has begun and its program doesn't have it yet, so it can still be stopped before that.
+  const begun = state.runningTurn(chat.taskId);
+  const open =
+    begun?.handed === false && state.message(begun.messageId)?.fromTask === undefined
+      ? begun.messageId
+      : undefined;
   const googleFrom = googleReadOnly(
     state,
     kept.flatMap(({ id }) => writtenIn(state, chat.taskId, id) ?? []),
@@ -342,11 +348,27 @@ export function chatNoteEvents(
     line(to.taskId, to.ordinal, lineText(chat.name, target.name, chatGiven, withheld), {
       fromTask: chat.taskId,
       chatGiven,
-      chatNote: { read: kept.map(({ id, at }) => ({ id, at })), ...about, said },
+      chatNote: {
+        ...{ read: kept.map(({ id, at }) => ({ id, at })), ...about, said },
+        ...(open !== undefined && {
+          ifStopped: { id: open, ...speakerBut(state, chat, [...ungiven, open]) },
+        }),
+      },
       ...(googleFrom.length > 0 && { googleFrom }),
       ...speaker,
     }),
   ];
+}
+
+/** Who the note is from but for the messages `ungiven`; `alone`: nobody else spoke there. */
+function speakerBut(
+  state: StateView,
+  chat: { taskId: string; name: string },
+  ungiven: readonly string[],
+): Omit<NonNullable<ChatNote["ifStopped"]>, "id"> {
+  const { said, speaker } = chatSpeaker(state, chat.taskId, ungiven, chat.name);
+  const alone = state.wordsInChat(chat.taskId, ungiven).length === 0;
+  return { ...(alone ? { alone: true as const } : speaker && { speaker }), said };
 }
 
 /** Every line quoted, and no message kept for being the first. */
@@ -372,7 +394,7 @@ export function chatNoteText(
   const note = state.chatNote(messageId);
   const reader = note && state.task(note.taskId)?.botId;
   if (note === undefined || reader === undefined) return undefined;
-  const member = asks ? undefined : memberIn(state, [note.chatId]);
+  const member = asks ? undefined : memberIn(state, [note.chatId], true);
   if (member !== undefined) {
     const why =
       `What was said in the chat of the bot team "${plain(note.team)}" isn't given to you: this ` +
@@ -380,11 +402,9 @@ export function chatNoteText(
       "message you are given needs it.";
     return [HISTORY_OPEN, why, HISTORY_CLOSE].join("\n\n");
   }
-  // A note saved by an older engine can include entries for the lead alone. One whose run had begun
-  // when it was saved can have been stopped since, before its bot was given it.
-  const ungiven = state.stoppedUngiven(note.chatId);
+  // A note saved by an older engine can include entries for the lead alone.
   const entries = note.read.flatMap((each) =>
-    ungiven.has(each.id) || state.leadOnlyInChat(note.chatId, each.id)
+    state.leadOnlyInChat(note.chatId, each.id)
       ? []
       : (entryOf(state, note.chatId, each, { reader, taskId: note.taskId }, elsewhere) ?? []),
   );

@@ -448,8 +448,11 @@ export interface StateView
   broughtFrom(taskId: string): { product: "openclaw" | "hermes"; goesOn: boolean } | undefined;
   /** The place of the last message before the new conversation a chat brought over began (`import/anew.ts`). */
   anewFrom(taskId: string): number | undefined;
-  /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
-  membersIn(taskId: string): (string | null)[];
+  /**
+   * The people of `peopleIn` whose words there were said with less than `manage`, a Member's.
+   * `butStopped`: but for messages stopped before any bot had them (`stoppedUngiven`).
+   */
+  membersIn(taskId: string, butStopped?: boolean): (string | null)[];
   /**
    * Who allowed or declined an approval in these turns, once each; null for nobody's device, but for
    * an answer from before the team began.
@@ -812,6 +815,12 @@ export interface ChatNote {
   /** The person was asked first, so it stops at what their card listed. */
   asked?: true;
   said: SaidThere;
+  /**
+   * The chat's message whose run had begun when the line was written, and whose program hadn't been
+   * given it. Once that run is stopped so, the line is from who spoke but for it: `speaker` and
+   * `said`, or `alone` when nobody else had.
+   */
+  ifStopped?: { id: string; speaker?: Payload; alone?: true; said: SaidThere };
 }
 
 /** A line that says a bot is given an open chat, with the task it is in and the chat's. */

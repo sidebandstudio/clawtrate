@@ -497,7 +497,7 @@ describe("#4322: whose words a bot asked from an open chat is given", () => {
       const put = e.commit("file.put", { ...info, hash: "a".repeat(64) }, SAM);
       const files = [(put.events[0]!.payload.file as { id: string }).id];
       e.commit("message.send", { taskId: chat, text: "Kept", files }, SAM);
-      const { turnId } = began ? e.begin("pip", chat) : e.turns(chat).at(-1)!;
+      const turnId = began ? e.begin("pip", chat).turnId : e.turns(chat).at(-1)!.id;
       if (began) e.commit("turn.requeue", { turnId });
       e.commit("turn.stop", { turnId });
       expect(e.turns(chat).at(-1)).toMatchObject({ status: "stopped", handed: false });
@@ -527,20 +527,79 @@ describe("#4322: whose words a bot asked from an open chat is given", () => {
     }
   });
 
-  it("#6218: a message stopped before its bot had it goes to no bot that was asked in between, also after a restart", () => {
+  /** A run in the chat that begins on `from`'s message, and is stopped before its bot has that. */
+  const stopsBefore = (e: Homes, chat: string, from: From, asked: () => void = () => {}) => {
+    const { turnId } = e.says(chat, "Begun", from);
+    asked();
+    e.commit("turn.requeue", { turnId });
+    e.commit("turn.stop", { turnId });
+    expect(e.messages(chat).map(({ text }) => text)).toContain("Begun");
+  };
+
+  it("#6218: a message stopped before its bot had it goes to no bot that was asked in between, nor counts for it, also after a restart", () => {
     for (const restarts of [false, true]) {
       const e = homes();
       const chat = e.chat();
       e.answers(e.says(chat, "First"), "Yes");
-      const begun = e.says(chat, "Begun");
-      const run = e.hands(chat, "june", "Go");
-      expect(e.lineIn(run.taskId)!.chatGiven).toMatchObject({ messages: 3 });
-      e.commit("turn.requeue", { turnId: begun.turnId });
-      e.commit("turn.stop", { turnId: begun.turnId });
+      let run!: At;
+      stopsBefore(e, chat, SAM, () => {
+        run = e.hands(chat, "june", "Go");
+        expect(e.lineIn(run.taskId)!.chatGiven).toMatchObject({ messages: 3 });
+      });
       if (restarts) e.reopen();
       expect(entries(e.given(run)).map(([, text]) => text)).toEqual(["First", "Yes"]);
-      expect(e.messages(chat).map(({ text }) => text)).toContain("Begun");
+      expect(rights(e, run)).toMatchObject({ signsIn: true, manage: true, others: false });
     }
+  });
+
+  it("#6218: what else its writer said there still counts, also when that is left out for its size", () => {
+    const e = homes();
+    const chat = e.chat();
+    e.answers(e.says(chat, "Near the park", SAM), "Yes");
+    const long = "x".repeat(HANDOFF_MESSAGE_CHARS);
+    for (let sent = 0; sent <= HANDOFF_MAX_CHARS; sent += long.length)
+      e.answers(e.says(chat, long), "Yes");
+    let run!: At;
+    stopsBefore(e, chat, SAM, () => (run = e.hands(chat, "june", "Go")));
+    const note = e.given(run);
+    expect(note).toContain("xxx");
+    expect(note).not.toContain("Near the park");
+    expect(note).not.toContain("Begun");
+    expect(rights(e, run)).toMatchObject({ signsIn: false, manage: false, others: true });
+  });
+
+  it("#6218: with nothing else said, the bot is given nothing and is held to who asked it alone", () => {
+    for (const from of [OWNER, SAM]) {
+      const e = homes();
+      const chat = e.chat();
+      let run!: At;
+      stopsBefore(e, chat, KIT, () => (run = e.hands(chat, "june", "Go", from)));
+      expect(e.given(run)).toBeUndefined();
+      const direct = e.says(e.plain("june"), "Go", from, "june");
+      expect(rights(e, run)).toEqual(rights(e, direct));
+    }
+  });
+
+  it("#6218: a Member's message stopped before its bot had it keeps the chat from no bot that makes changes without asking", () => {
+    const e = homes();
+    e.db.exec("UPDATE bots SET permissions = 'full' WHERE id = 'june'");
+    const chat = e.chat();
+    e.answers(e.says(chat, "First"), "Yes");
+    // Asked before the Member wrote, and after.
+    const before = e.hands(chat, "june", "Go");
+    stopsBefore(e, chat, SAM);
+    const after = e.hands(chat, "june", "And now?");
+    for (const run of [before, after]) {
+      const note = e.given(run, false);
+      expect(note).toContain("First");
+      expect(note).not.toContain("sam");
+    }
+    expect(e.messages(chat).filter(({ role }) => role === "system")).toEqual([]);
+    e.answers(e.says(chat, "Budget is 900", SAM), "Yes");
+    expect(e.given(e.hands(chat, "june", "And now?"), false)).toBeUndefined();
+    expect(e.messages(chat).at(-1)!.text).toBe(
+      "June wasn't given what was said here: June makes changes without asking, and sam wrote here.",
+    );
   });
 
   it("#6218: a bot's answer stays among what was said, also when the lead's run on it was stopped before it read it", () => {
