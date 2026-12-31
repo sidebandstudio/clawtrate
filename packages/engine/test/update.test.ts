@@ -971,6 +971,40 @@ describe("#8908: a start while the engine goes back", () => {
       expect(schemaAt(path)).toBe(SCHEMA_VERSION);
     });
 
+  it("#8908: an engine that holds the record closed and is then too busy to say so: the refusal claims no change, and the next try goes back", async () => {
+    const { s, path, before } = await unchanged(true);
+    const { ask } = s.options();
+    let asked = 0;
+    const busy = (home: string): Promise<ControlAnswer> =>
+      (asked += 1) === 1 ? ask(home) : Promise.resolve({ ok: false, reason: "busy" });
+    await expect(runUpdate(s.options(["--back", "--json"], { ask: busy }))).rejects.toThrow(
+      new Refusal(
+        "The engine's record couldn't be checked, so nothing is changed. Try again in a minute.",
+        "failed",
+      ),
+    );
+    expect(asked).toBe(2);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(restarts(s)).toBe(0);
+    expect(readSwitch(s.home)).toBeUndefined();
+    expect(await s.update(["--back", "--json"])).toBeUndefined();
+    expect(s.engine).toBe("1.0.0");
+    stopEngine(s);
+    expect(rowsAt(path)).toEqual(before);
+  });
+
+  it("#8908: an engine that has changed the record by the second question, and still starts, says so", async () => {
+    const { s } = await unchanged(true);
+    const { ask } = s.options();
+    let asked = 0;
+    const settling = (home: string): Promise<ControlAnswer> =>
+      (asked += 1) === 1 ? ask(home) : Promise.resolve({ ok: false, reason: "settling" });
+    expect(await s.update(["--back", "--json"], { ask: settling })).toBe("record-newer");
+    expect(asked).toBe(2);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(restarts(s)).toBe(0);
+  });
+
   for (const held of [false, true])
     it(`#8908: a refusal lets the next start in: ${held ? "held closed" : "not running"}`, async () => {
       const { s, path } = await unchanged(held);
@@ -1020,6 +1054,18 @@ setInterval(() => locks, 1000);`,
       stopEngine(s);
       expect(schemaAt(path)).toBe(current === "2.0.0" ? SCHEMA_VERSION : BEFORE);
     });
+
+  it("#8908: a start that has nothing left to change in the record isn't ended", async () => {
+    const { s, path } = await unchanged(false);
+    startsAgain(s);
+    stopEngine(s);
+    expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    const pending = { from: "2.0.0", to: "1.0.0", kept: "1.0.0", home: s.home };
+    writeSwitch({ ...pending, schema: SCHEMA_VERSION, migrates: false });
+    swapLink(s.root, "current", "1.0.0");
+    startsAgain(s);
+    expect(s.engine).toBe("2.0.0");
+  });
 
   it("#8908: an engine that knows neither lock can still change the record, and 2.0.0 then runs on it", async () => {
     const { s, path, before } = await unchanged(false);

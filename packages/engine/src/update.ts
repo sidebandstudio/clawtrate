@@ -2168,6 +2168,9 @@ async function goBack(
         if (decides && !held.ok) {
           locks.push(takeHomeLock(service.home, RETURN_LOCK));
           held = await options.ask(service.home);
+          // Any other word, as from one too busy to answer, says nothing of the record.
+          if (!held.ok && held.reason !== "held" && held.reason !== "settling")
+            throw refuse("failed", RECORD_UNKNOWN);
         }
       } catch (error) {
         // What it said before it ended no longer counts.
