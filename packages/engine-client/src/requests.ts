@@ -151,6 +151,7 @@ type Support = Pick<
   | "sendsAsRun"
   | "copySource"
   | "retryTargets"
+  | "sendsSaidAgain"
 > & { repeatsSince?: boolean };
 
 /** Commands that set something to what was pressed, whatever it is by the time they arrive. */
@@ -201,6 +202,8 @@ export function canRepeat(
     return false;
   if (kind === "message.send" && payload.asRun !== undefined && now.sendsAsRun !== true)
     return false;
+  // All said into another's run would go as its first message alone.
+  if (kind === "message.send" && payload.said === true && now.sendsSaidAgain !== true) return false;
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
   if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;

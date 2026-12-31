@@ -19,6 +19,8 @@ const RESET = 50_000;
 const HOUR = 60 * 60_000;
 const ME: From = { allowed: "owner", owner: true };
 const NOOR: From = { allowed: "manage", owner: false, person: "noor" };
+/** A phone never marked as the owner's, nor as anyone's of a team. */
+const PHONE: From = { allowed: "manage", owner: false, device: "phone" };
 const MOVED =
   "This bot has moved to another plan or computer since. Send your message and files again as a new message.";
 
@@ -52,10 +54,10 @@ function engine(before?: { path: string; taskId: string }) {
   };
   const task = (title?: string) =>
     String(ok("task.create", { botId: "ada", ...(title && { title }) }).events[0]!.taskId);
-  const taskId = before?.taskId ?? task();
+  let taskId = before?.taskId ?? task();
   const messages = () => record.snapshot(taskId).messages;
-  const send = (text: string, more: Payload = {}) =>
-    ok("message.send", { taskId, text, ...more }).receipt.made[0]!;
+  const send = (text: string, more: Payload = {}, how: Parameters<typeof commit>[2] = {}) =>
+    ok("message.send", { taskId, text, ...more }, how).receipt.made[0]!;
   /** The message's turn begins, on a program that takes messages as it works. */
   const begin = (messageId: string) => {
     const turnId = record.view((state) => state.turnsOfMessage(messageId)).at(-1)!.id;
@@ -66,8 +68,8 @@ function engine(before?: { path: string; taskId: string }) {
   const gave = () =>
     void db.exec("UPDATE effects SET status = 'succeeded' WHERE status IN ('pending', 'running')");
   /** Sent into the running turn, and given to its program. */
-  const into = (text: string, more: Payload = {}) => {
-    const messageId = send(text, more);
+  const into = (text: string, more: Payload = {}, how: Parameters<typeof commit>[2] = {}) => {
+    const messageId = send(text, more, how);
     ok("message.hand", { messageId });
     gave();
     return messageId;
@@ -78,6 +80,27 @@ function engine(before?: { path: string; taskId: string }) {
     ok("turn.request", { turnId, ...card, status: "open" });
     ok("request.answer", { turnId, requestId: "q", answer: { text } }, { from });
     gave();
+  };
+  /** A run that a routine or another bot begins, on a program that takes messages, in a new chat. */
+  const begun = (by: "routine" | "bot", from = ME) => {
+    let events;
+    if (by === "routine") {
+      const schedule = { kind: "every", ms: HOUR, anchor: 0 };
+      const routine = { botId: "ada", name: "Morning", text: "Plan the day", schedule };
+      const checkInId = ok("checkin.create", routine, { from }).receipt.made[0]!;
+      ({ events } = ok("checkin.run", { checkInId }, { from }));
+    } else {
+      db.exec(`INSERT INTO bots
+        (id, name, picture_json, agent, permissions, created_at, status, subscription)
+        VALUES ('bo', 'Bo', 'null', 'codex', 'full', 0, 'ready', 'codex')`);
+      taskId = String(ok("task.create", { botId: "bo" }).events[0]!.taskId);
+      const asking = begin(send("Ask Ada"));
+      const startedBy = { botId: "bo", taskId, turnId: asking, tool: "message_bot" };
+      ({ events } = ok("task.start", { botId: "ada", text: "Plan the day", startedBy }));
+    }
+    const sent = events.find(({ kind }) => kind === "message.sent")!;
+    taskId = String(sent.taskId);
+    return begin(String(sent.payload.messageId));
   };
   const fails = (turnId: string, more: Payload = {}) =>
     ok("turn.end", { turnId, status: "failed", failureKind: "process-ended", ...more });
@@ -105,8 +128,9 @@ function engine(before?: { path: string; taskId: string }) {
   const olderAgain = (messageId: string, attempt = 1) =>
     commit("message.send", own(messageId), { id: sendAgainId(messageId, attempt) }).receipt;
   return {
-    ...{ db, record, taskId, commit, ok, task, send, begin, gave, into, answers, fails, file },
+    ...{ db, record, commit, ok, task, send, begin, begun, gave, into, answers, fails, file },
     ...{ again, olderAgain, messages },
+    chat: () => taskId,
     /** The next start of the engine on this record. */
     restarts: () => {
       record.close();
@@ -200,7 +224,7 @@ describe("Try again sends everything the person said into a run that failed", ()
     }
     // What the person sends themselves keeps its limit.
     const files = Array.from({ length: 11 }, (_, n) => e.file(`c${n}`));
-    const mine = e.commit("message.send", { taskId: e.taskId, text: "Mine", files }).receipt;
+    const mine = e.commit("message.send", { taskId: e.chat(), text: "Mine", files }).receipt;
     expect(mine.error).toBe("A message carries at most 10 files.");
   });
 
@@ -317,6 +341,35 @@ describe("Try again sends everything the person said into a run that failed", ()
     theirs.e.again(theirs.first, {}, NOOR);
     expect(theirs.e.said()).not.toContain("Mine\n\nMine too");
   });
+
+  it("#6288: what the owner's unmarked phone said before the team goes along, and nothing nobody is known to have said", () => {
+    const start = () => {
+      const e = engine();
+      const first = e.send("One", {}, { from: PHONE });
+      const turnId = e.begin(first);
+      e.into("Two", {}, { from: PHONE });
+      e.into("Three");
+      e.into("Whose?", {}, { from: PHONE, at: 2000 });
+      addPerson(e.db, "noor", "owner", 1500);
+      e.fails(turnId);
+      return { e, first };
+    };
+    const mine = start();
+    expect(mine.e.again(mine.first).error).toBeNull();
+    expect(mine.e.said().at(-1)).toBe("One\n\nTwo\n\nThree");
+    const theirs = start();
+    theirs.e.again(theirs.first, {}, NOOR);
+    expect(theirs.e.said().at(-1)).toBe("One");
+    // Two that nobody is known to have said may be two people's.
+    const e = engine();
+    const first = e.send("Whose?", {}, { from: PHONE, at: 2000 });
+    const turnId = e.begin(first);
+    e.into("And whose?", {}, { from: PHONE, at: 2001 });
+    addPerson(e.db, "noor", "owner", 1500);
+    e.fails(turnId);
+    e.again(first, {}, PHONE);
+    expect(e.said().at(-1)).toBe("Whose?");
+  });
 });
 
 describe("the whole run goes once", () => {
@@ -395,6 +448,167 @@ describe("the whole run goes once", () => {
   });
 });
 
+describe("what the person said into a run that a routine or another bot began", () => {
+  const BEGAN = "Plan the day";
+  const NOT_THEIRS = "Only your own message is tried again.";
+  /** Such a run, given "One" with a file and "Two", which failed. */
+  function into(by: "routine" | "bot" = "routine") {
+    const e = engine();
+    const turnId = e.begun(by);
+    const first = e.into("One", { files: [e.file("a")] });
+    const second = e.into("Two", { files: [e.file("b")] });
+    return { e, first, second, turnId };
+  }
+
+  it.each(["routine", "bot"] as const)(
+    "#6288: goes again as one message with its files, in a run of its own, without what began it: %s",
+    (by) => {
+      const { e, first, turnId } = into(by);
+      e.fails(turnId);
+      // Nothing goes until the person presses.
+      expect(e.said()).toEqual([BEGAN, "One", "Two"]);
+      expect(e.turns().map((turn) => turn.status)).toEqual(["failed"]);
+
+      const { error, made } = e.again(first);
+      expect(error).toBeNull();
+      expect(e.said()).toEqual([BEGAN, "One", "Two", "One\n\nTwo"]);
+      const sent = e.messages().at(-1)!;
+      expect(sent).toMatchObject({ id: made[0], checkInId: null, fromBot: null });
+      expect(sent.files.map(({ name }) => name)).toEqual(["a.txt", "b.txt"]);
+      expect(e.turns().map((turn) => turn.status)).toEqual(["failed", "queued"]);
+      expect(e.turns().at(-1)!.messageId).toBe(sent.id);
+    },
+  );
+
+  it("#6288: one message alone goes behind the run that goes on, never into it", () => {
+    const e = engine();
+    const turnId = e.begun("routine");
+    const only = e.into("Only");
+    e.fails(turnId);
+    e.begin(e.send("Newer"));
+    const copy = e.again(only).made[0]!;
+    expect(e.turns().map((turn) => turn.status)).toEqual(["failed", "running", "queued"]);
+    expect(e.turns().at(-1)!.messageId).toBe(copy);
+  });
+
+  it("#6288: goes once, whichever of its messages is named and after a restart", () => {
+    const { e, first, second, turnId } = into();
+    e.fails(turnId);
+    const later = e.restarts();
+    const copy = later.again(second).made[0]!;
+    expect(later.said().at(-1)).toBe("One\n\nTwo");
+    expect(later.again(first).made).toEqual([copy]);
+    const last = later.restarts();
+    for (const id of [first, second]) expect(last.again(id).made).toEqual([copy]);
+    expect(last.said()).toHaveLength(4);
+  });
+
+  it("#6288: takes along the answer given before it, with its question", () => {
+    const e = engine();
+    const turnId = e.begun("routine");
+    e.answers(turnId, "The left one");
+    const typed = e.into("Then rest");
+    e.fails(turnId);
+    expect(e.again(typed).error).toBeNull();
+    expect(e.said().at(-1)).toBe('Answer to "Which bed?": The left one\n\nThen rest');
+  });
+
+  it("#6288: waits until it is known whether the bot got it", () => {
+    const e = engine();
+    const turnId = e.begun("routine");
+    const only = e.send("Only");
+    e.ok("message.hand", { messageId: only });
+    e.fails(turnId);
+    expect(e.again(only).error).toContain("Try again in a moment");
+    expect(e.said()).toEqual([BEGAN, "Only"]);
+    e.gave();
+    expect(e.again(only).error).toBeNull();
+  });
+
+  it("#6288: a run that ended well sends nothing along", () => {
+    const { e, first, turnId } = into();
+    e.ok("turn.end", { turnId, status: "finished" });
+    e.again(first);
+    expect(e.said().at(-1)).toBe("One");
+  });
+
+  it("#6288: goes to no plan the card didn't name", () => {
+    const { e, first, turnId } = into();
+    e.fails(turnId);
+    const home = join(tempDir("try-again-"), "Work");
+    mkdirSync(home);
+    const plan = { agent: "codex", name: "Work", home };
+    const work = String(e.ok("subscription.add", plan).receipt.made[0]);
+    e.ok("bot.update", { botId: "ada", subscription: work });
+    expect(e.again(first).error).toBe(MOVED);
+    expect(e.said()).toHaveLength(3);
+    const retryOn = { subscription: work, worksOn: null };
+    expect(e.again(first, { retryOn }).error).toBeNull();
+    expect(e.said().at(-1)).toBe("One\n\nTwo");
+  });
+
+  it("#6288: with a team, each person sends only their own words again", () => {
+    const start = () => {
+      const e = engine();
+      addPerson(e.db, "noor", "owner");
+      const turnId = e.begun("routine");
+      const mine = e.into("Mine");
+      e.into("Mine too");
+      e.answers(turnId, "Theirs", NOOR);
+      e.fails(turnId);
+      return { e, mine };
+    };
+    const own = start();
+    expect(own.e.again(own.mine).error).toBeNull();
+    expect(own.e.said().at(-1)).toBe("Mine\n\nMine too");
+    // Someone else's press sends nothing of mine.
+    const other = start();
+    expect(other.e.again(other.mine, {}, NOOR).error).toBe(NOT_THEIRS);
+    expect(other.e.said()).toEqual([BEGAN, "Mine", "Mine too", "Theirs"]);
+  });
+
+  it("#6288: what the owner's unmarked phone said into it before the team goes along, and nothing nobody is known to have said", () => {
+    const start = () => {
+      const e = engine();
+      const turnId = e.begun("routine");
+      const first = e.into("One", {}, { from: PHONE });
+      e.into("Two", {}, { from: PHONE });
+      e.into("Three");
+      const whose = e.into("Whose?", {}, { from: PHONE, at: 2000 });
+      e.into("And whose?", {}, { from: PHONE, at: 2001 });
+      addPerson(e.db, "noor", "owner", 1500);
+      e.fails(turnId);
+      return { e, first, whose };
+    };
+    const mine = start();
+    expect(mine.e.again(mine.first).error).toBeNull();
+    expect(mine.e.said().at(-1)).toBe("One\n\nTwo\n\nThree");
+    const theirs = start();
+    expect(theirs.e.again(theirs.first, {}, NOOR).error).toBe(NOT_THEIRS);
+    // Two that nobody is known to have said may be two people's.
+    const nobodys = start();
+    expect(nobodys.e.again(nobodys.whose, {}, PHONE).error).toBe(NOT_THEIRS);
+    for (const { e } of [theirs, nobodys]) expect(e.said().at(-1)).toBe("And whose?");
+  });
+
+  it("#6288: what nobody is known to have said isn't sent once everyone else left, whatever an app asks", () => {
+    const e = engine();
+    const turnId = e.begun("routine");
+    const whose = e.into("Whose?", { files: [e.file("a")] }, { from: PHONE, at: 2000 });
+    const mine = e.into("Mine");
+    addPerson(e.db, "noor", "owner", 1500);
+    e.fails(turnId);
+    e.db.exec("UPDATE people SET removed_at = 3000");
+    const later = e.restarts();
+    expect(later.again(whose).error).toBe(NOT_THEIRS);
+    expect(later.said()).toEqual([BEGAN, "Whose?", "Mine"]);
+    expect(later.turns()).toHaveLength(1);
+    // The person's own beside it goes, alone.
+    expect(later.again(mine).error).toBeNull();
+    expect(later.said().at(-1)).toBe("Mine");
+  });
+});
+
 describe("where the whole run goes", () => {
   /** Ada works on another plan than the run failed on. */
   function moved() {
@@ -459,7 +673,7 @@ describe("where the whole run goes", () => {
     const turnId = e.begin(first);
     e.into("Two");
     e.fails(turnId, { failureKind: "usage-limit", failureMessage: "Used up.", resetsAt: RESET });
-    e.ok("message.at-reset", { taskId: e.taskId, turnId });
+    e.ok("message.at-reset", { taskId: e.chat(), turnId });
     const later = e.restarts();
     const effect = { payload: { turnId } } as unknown as Effect;
     const fire = () => retryEffectHandlers(later.record)["message.at-reset"]!(effect);

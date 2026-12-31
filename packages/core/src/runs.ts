@@ -700,6 +700,11 @@ export type Run = {
   sentAgain?: true;
   /** On the engine: how many of the person's messages Try again sends, when more than one. */
   sendsAgain?: number;
+  /**
+   * On the engine, on a failed run that a routine or another bot began: the first of the messages
+   * this person sent into it, and how many go again by it. None once they went.
+   */
+  said?: { messageId: string; count: number };
   /** The other computer the failed run ran on, even when its error doesn't name one. */
   failedOn?: string;
   /** Highest per-run `agent` event seq seen, for gap detection. */

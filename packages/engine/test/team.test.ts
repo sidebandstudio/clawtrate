@@ -1528,6 +1528,21 @@ describe("#3617: what each role may ask for", () => {
     expect((await read(me))[3]).toBeUndefined();
   });
 
+  it("#6288: each app is told that nobody is known to have sent a message, also once everyone else left", async () => {
+    const e = engine();
+    const { kit, me } = await apps(e);
+    const taskId = e.chat(e.ada, OWNERS);
+    for (const from of [OWNERS, PHONES]) e.send(taskId, from);
+    const read = async (peer: Peer) =>
+      (await snapshotOf(peer, taskId)).messages.map((each) => each.senderUnknown);
+    for (const peer of [kit, me]) expect(await read(peer)).toEqual([undefined, true]);
+    e.db.exec("UPDATE people SET removed_at = 5");
+    expect(await read(me)).toEqual([undefined, true]);
+    // From before the team began, it is the owner's.
+    e.db.exec("UPDATE people SET added_at = 1000000");
+    expect(await read(me)).toEqual([undefined, undefined]);
+  });
+
   it("#3617: a search tells each app who sent each message it finds", async () => {
     const e = engine();
     const { sam, me } = await apps(e);

@@ -32,6 +32,8 @@ type How = {
   asRun?: string | undefined;
   retryOn?: RetryTarget | undefined;
   withoutApp?: string;
+  /** The message was said into a run a routine or another bot began (`Run.said`). */
+  said?: true;
 };
 
 /** A copy sent; `kept` the engine's refusal to remove the one that never ran, `failed` a removal
@@ -106,9 +108,12 @@ function personMessage(viewer: Viewer, key: string, id: string): Message {
 function goingWith(client: EngineClient, key: string, message: Message): Message[] {
   const record = client.record(key);
   if (client.state.connection.sendsRunAgain !== true || record === undefined) return [message];
-  const runs = record.turns.filter((turn) => turn.messageId === message.id);
+  // One said into a routine's or another bot's run goes with what else was said there.
+  const began = record.turns.find(({ id }) => id === message.turnId)?.messageId ?? message.id;
+  const runs = record.turns.filter((turn) => turn.messageId === began);
   const went = (id: string) => copyOf(client, key, { id }) !== undefined;
-  return saidInto(message, new Set(runs.map(({ id }) => id)), record.messages, went);
+  const messages = record.messages.filter((each) => began === message.id || !each.senderUnknown);
+  return saidInto(message, new Set(runs.map(({ id }) => id)), messages, went);
 }
 
 /**
@@ -119,7 +124,7 @@ function sendCopy(
   client: EngineClient,
   key: string,
   message: Message,
-  { pastWeekLimit, asRun, retryOn, withoutApp }: How,
+  { pastWeekLimit, asRun, retryOn, withoutApp, said }: How,
   id: string,
 ): Promise<string> {
   const all = goingWith(client, key, message);
@@ -154,6 +159,7 @@ function sendCopy(
         // The engine takes one copy of it, whichever device sends one and under whatever id. It also
         // keeps whether that one was an instruction: a copy of an answer doesn't say so itself.
         again: message.id,
+        ...(said && { said }),
         ...(app && { app }),
         ...(message.quotes?.length && { quotes: message.quotes }),
         ...(message.files.length === 0 ? {} : { files: message.files.map((file) => file.id) }),
@@ -206,8 +212,10 @@ function endedTurnsMessage(viewer: Viewer, key: string, runId: string): Message 
 
 const sendAgain = (viewer: Viewer, key: string, messageId: string, how: How = {}) => {
   const message = personMessage(viewer, key, messageId);
+  const runs = viewer.client.state.transcripts[key]?.runs;
+  const said = runs?.some((run) => run.said?.messageId === messageId) && { said: true as const };
   return once(viewer.client, key, message, async () => ({
-    messageId: await sentAgain(viewer.client, key, message, how),
+    messageId: await sentAgain(viewer.client, key, message, { ...how, ...said }),
   }));
 };
 

@@ -27,7 +27,14 @@ import { ranOnComputer } from "./bots/works-on-words.ts";
 import { SERVICE_NAMES } from "./connections/service-words.ts";
 import { NoPlan } from "./bots/NoPlan.tsx";
 import { didAnything, firstFailurePlan, NO_PLAN_WORDS, wayOn } from "./bots/no-plan.ts";
-import { type AtReset, SendsAll, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
+import {
+  type AtReset,
+  SendsAll,
+  sendsAllWords,
+  UsedUp,
+  useNowUntil,
+  WaitsForReset,
+} from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { useWeekOutlasts, WeekStopped } from "./usage/WeekRetry.tsx";
 import { WEEK_LIMIT_WORDS } from "./usage/week-limit-words.ts";
@@ -698,7 +705,7 @@ function RunEndingCard({
   /** Sends the message `messageId` again: a private file in it is known in the new one too. */
   const goAgain = (messageId: string | null, go: () => Promise<unknown>, omitApp?: string) => {
     const key = draftHome(`engine:${connection?.gatewayId}|${taskKey}`);
-    const together = run.sendsAgain !== undefined;
+    const together = run.sendsAgain !== undefined || (run.said?.count ?? 0) > 1;
     const first =
       messageId === null ? undefined : beforeAgain(bridge, key, taskKey, messageId, together);
     void (first ? first.then(go) : go())
@@ -801,9 +808,6 @@ function RunEndingCard({
   // Its row on the Mac says "Stopped" for a moment, in this line's place.
   const saysStopped = useStoppedWord(run.id);
   if (!ending || saysStopped) return null;
-  // With a team, a message is sent again only by the one who sent it, in a chat of theirs, to a bot
-  // that takes theirs.
-  const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
   // Whoever has the chat's message box, as the conversation decides it (`interactive`).
   const writes =
     connection !== undefined &&
@@ -811,12 +815,19 @@ function RunEndingCard({
     connection.onlyReads !== true &&
     !othersChat &&
     takesChats(bot);
+  // Of a run a routine or another bot began, only what the person said into it goes again.
+  const own = writes && connection?.sendsSaidAgain === true ? run.said : undefined;
+  const askedId = own?.messageId ?? run.anchorItemId;
+  // With a team, a message is sent again only by the one who sent it, in a chat of theirs, to a bot
+  // that takes theirs.
+  const elses = othersChat || isElses(transcript, askedId) || !takesChats(bot);
   // Only the person's own message goes again: never another bot's, nor its bot's own brief.
   const asked = transcript.items[rowAt(transcript.items, run.anchorItemId)];
   // A service question belongs to its original thread. Resending here would start a separate run.
   const askThere = asked?.via && `Ask again in ${SERVICE_NAMES[asked.via]}.`;
-  const persons = asked && !askThere && isPersonsOwn(asked, []) ? asked.id : null;
-  const about = asked?.app;
+  const persons =
+    own?.messageId ?? (asked && !askThere && isPersonsOwn(asked, []) ? asked.id : null);
+  const about = (own ? transcript.items[rowAt(transcript.items, askedId)] : asked)?.app;
   const withoutApp = about && apps && !apps.some((app) => app.id === about) ? about : undefined;
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
   // on it: a press then would be kept and go later, without a press.
@@ -842,7 +853,19 @@ function RunEndingCard({
   // `restarted`, and is drawn as it was.
   const restart = restartNoteOf(run, bot.name);
   // An engine from before sends the first message alone, so no number is named for it.
-  const sends = connection?.sendsRunAgain === true ? run.sendsAgain : undefined;
+  const sendsAgain = connection?.sendsRunAgain === true ? run.sendsAgain : undefined;
+  // The bot was given what was said into a run, and may have done it. The run's own reason can say so.
+  const checked = own && run.error?.message.includes("before you send it again.");
+  const sends = !own
+    ? sendsAllWords(sendsAgain)
+    : checked
+      ? undefined
+      : `Check what ${runNow ? "this routine" : bot.name} did before you send it again.`;
+  const sendWord = !own
+    ? "Try again"
+    : own.count > 1
+      ? `Send your ${own.count} messages again`
+      : "Send your message again";
   // A run waiting on its question says nothing here: its card, which stays answerable, and the
   // bar that says it asked, say it.
   if (ending.kind === "stopped" && restart?.kind === "waiting") return null;
@@ -850,7 +873,7 @@ function RunEndingCard({
     // A run with no message of its own here (one a history window began inside) has nothing to send.
     // Only a run whose message never reached its agent offers to send it again.
     const again = restart === undefined || restart.sendAgain;
-    const available = again && !elses && !runNow && !run.sentAgain ? persons : null;
+    const available = again && !elses && (own || !runNow) && !run.sentAgain ? persons : null;
     const messageId = connection?.engine && !retryOn ? null : available;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = (pastWeek = false) => {
@@ -884,13 +907,13 @@ function RunEndingCard({
                   disabled={retrying || behind}
                   onClick={() => sendAgain()}
                 >
-                  Try again
+                  {sendWord}
                 </button>
               </>
             )}
             {again && runNow?.plain && <> {runNow.plain}</>}
           </p>
-          {messageId && !refusing && <SendsAll count={sends} />}
+          {messageId && !refusing && <SendsAll words={sends} />}
           {again && askThere && <p>{askThere}</p>}
           {available && update && <p>{update}</p>}
           {again && runNow?.under}
@@ -1097,7 +1120,7 @@ function RunEndingCard({
   // is in the chat, it isn't offered again (`Run.sentAgain`).
   const again = connection?.engine === true ? persons : null;
   const available: Resend | null =
-    askThere || elses || runNow || run.sentAgain
+    askThere || elses || (runNow && !own) || run.sentAgain
       ? null
       : again === null
         ? planned.resend
@@ -1133,6 +1156,7 @@ function RunEndingCard({
     connection?.sendsAtReset === true &&
     connection.canOperate &&
     available !== null &&
+    !own &&
     transcript.runs.at(-1)?.id === run.id;
   // One that waits stands until the engine says what became of it: by this clock its time may have
   // come while the engine still sends it.
@@ -1193,7 +1217,7 @@ function RunEndingCard({
       ...(omitApp && { withoutApp: omitApp }),
     };
     const go = (): Promise<unknown> =>
-      notRun
+      notRun && !own
         ? bridge.invoke({
             type: "retryNotRun",
             key: taskKey,
@@ -1218,7 +1242,7 @@ function RunEndingCard({
                 attachmentIds: [],
                 ...(resend.replyToId ? { replyToId: resend.replyToId } : {}),
               });
-    goAgain(run.anchorItemId, go, omitApp);
+    goAgain(askedId, go, omitApp);
   };
   const refusedOver = (send: typeof tryAgain) =>
     atLimit && (
@@ -1278,7 +1302,11 @@ function RunEndingCard({
                     ? WEEK_LIMIT_WORDS.hadReached(bot.name)
                     : `${bot.name} couldn't run`,
             );
-  const againWord = withoutApp ? "Send without app" : gaveUp ? RUNS_ON_WORDS.tryNow : "Try again";
+  const againWord = withoutApp
+    ? "Send without app"
+    : gaveUp && !own
+      ? RUNS_ON_WORDS.tryNow
+      : sendWord;
   const pressAgain = () => tryAgain(false, withoutApp);
   const sendsAll = resend !== null && !refusing ? sends : undefined;
   /** The card's own Try again, for a card that draws it itself; null where nothing can be sent. */
@@ -1321,6 +1349,7 @@ function RunEndingCard({
         way={way}
         retryUpdate={askThere ?? retryUpdate}
         runNow={runNow}
+        sendsAll={own && sendsAll}
         help={askHelp}
         retry={retryOf()}
       />
@@ -1415,7 +1444,7 @@ function RunEndingCard({
     const retries = ready || there !== undefined;
     // An account that named no paid plan may have one: its message can go again beside the check.
     const goesAgain = retries || unpaid !== undefined;
-    const unpaidAgain = unpaid && resend && !refusing && runNow === undefined && (
+    const unpaidAgain = unpaid && resend && !refusing && (
       <button
         ref={retryRef}
         type="button"
@@ -1446,7 +1475,7 @@ function RunEndingCard({
           </p>
         )}
         {goesAgain && refusedOver(unpaid ? tryAgain : tryHere)}
-        {goesAgain && <SendsAll count={sendsAll} className="fr-line" />}
+        {goesAgain && <SendsAll words={sendsAll} className="fr-line" />}
         {goesAgain && runNow?.button && <div className="fr-acts">{runNow.button}</div>}
         {goesAgain && runNow?.under}
         {(retries ? resend !== null && !refusing : canRepair || askHelp || unpaidAgain) && (
@@ -1457,13 +1486,13 @@ function RunEndingCard({
                 type="button"
                 className="button"
                 data-size="sm"
-                data-variant="primary"
+                data-variant={retries && runNow?.button ? undefined : "primary"}
                 disabled={retries && (retrying || behind)}
                 onClick={
                   retries ? () => tryHere() : missing ? () => requestAgentsPage(agent) : checkAgain
                 }
               >
-                {retries ? "Try again" : missing ? FR.setUp : unpaid ? FR.checkAgain : FR.signIn}
+                {retries ? sendWord : missing ? FR.setUp : unpaid ? FR.checkAgain : FR.signIn}
               </button>
             )}
             {unpaidAgain}
@@ -1516,6 +1545,7 @@ function RunEndingCard({
       !retrying &&
       !refusing &&
       resend?.kind === "again" &&
+      !own &&
       !bot.arriving &&
       binding.account === used.account.id
         ? worked
@@ -1842,7 +1872,7 @@ function RunEndingCard({
         </p>
       )}
       {updates && <AgentUpdate agent={binding?.provider} className="turn-error-reason" />}
-      {tries && <SendsAll count={sendsAll} className="turn-error-reason" />}
+      {tries && <SendsAll words={sendsAll} className="turn-error-reason" />}
       {runNow?.under}
       {(resend ||
         runNow?.button ||
@@ -1880,13 +1910,14 @@ function RunEndingCard({
             </button>
           )}
           {!tryFirst && (repeated ? ways.slice(0, 1) : ways).map(wayButton)}
+          {retryIsFirst ? runNow?.button : runNow?.plain}
           {tries && (
             <button
               ref={retryRef}
               type="button"
               className="button"
               data-size="sm"
-              data-variant={retryIsFirst ? "primary" : undefined}
+              data-variant={retryIsFirst && !runNow?.button ? "primary" : undefined}
               disabled={
                 changingComputerUse ||
                 retrying ||
@@ -1898,7 +1929,6 @@ function RunEndingCard({
               {againWord}
             </button>
           )}
-          {retryIsFirst ? runNow?.button : runNow?.plain}
           {openRules && (
             <button
               type="button"

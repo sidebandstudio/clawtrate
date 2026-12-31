@@ -255,6 +255,18 @@ describe("how many messages Try again sends", () => {
   });
 });
 
+it("#6288: what was said into another bot's run never waits for the reset, and goes once its bot moved", async () => {
+  const given = {
+    item: { sender: "bot" },
+    run: { said: { messageId: "m2", count: 1 } },
+    on: { sendsSaidAgain: true },
+  };
+  expect((await drawn(given)).names().join()).not.toMatch(/again/iu);
+  const moved = await drawn({ ...given, other: "moved" });
+  await moved.press("Send your message again");
+  expect(moved.sent).toMatchObject([{ type: "sendAgain", messageId: "m2" }]);
+});
+
 describe("a message sent again at its plan's reset", () => {
   it("#5276: the used-up card offers it, and a press sends no message now", async () => {
     const card = await drawn();

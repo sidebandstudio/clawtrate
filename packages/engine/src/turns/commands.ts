@@ -63,7 +63,7 @@ import { emojiOf, giverOf, type KeptReaction, marksOf } from "../tasks/marks.ts"
 import { stillHere, writesIn } from "../devices/writes.ts";
 import type { Said } from "../earlier-answers.ts";
 import { senderOf } from "./sender.ts";
-import { asOne, goesWhole, saidIntoRun } from "./again.ts";
+import { asOne, goesWhole, saidIntoOthers, saidIntoRun } from "./again.ts";
 import { wasInstruction } from "./repeats-answer.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
@@ -1771,7 +1771,12 @@ const PERSON: Record<string, Decider> = {
     if (task.archivedAt !== null) return { refused: ARCHIVED };
     // The message it sends again. Once a copy of that is in this task, from whichever device, this one
     // is that copy: also when the first one was removed, as its run never started.
-    const named = text(command, "again") ?? state.againById(taskId, command.id);
+    const given = text(command, "again") ?? state.againById(taskId, command.id);
+    // One said into a routine's or another bot's run goes with the rest said there, by the first.
+    const into = given === undefined ? undefined : state.message(given);
+    const others = into?.taskId === taskId ? saidIntoOthers(state, command, into) : undefined;
+    if (others && "refused" in others) return others;
+    const named = others?.said[0]!.id ?? given;
     const copy = named === undefined ? undefined : state.sentAgain(named);
     if (copy !== undefined && state.message(copy)?.taskId === taskId)
       return { events: [], effects: [], made: [copy] };
@@ -1803,7 +1808,7 @@ const PERSON: Record<string, Decider> = {
     }
     const held = as.length > 0 || target !== undefined;
     if (!as.every((each) => runsAsItRan(state, taskId, each))) return { refused: NOT_AS_IT_RAN };
-    if (!held && state.retriesAfterMove(taskId, command.id, again))
+    if (!held && state.retriesAfterMove(taskId, command.id, others?.began ?? again))
       return {
         // A task refusal crosses the desktop bridge with just its own words.
         refusedFor: taskId,
@@ -1812,10 +1817,11 @@ const PERSON: Record<string, Decider> = {
       };
     // All the person said into that run goes along, from the record (`turns/again.ts`).
     const first = again === undefined ? undefined : state.message(again);
-    const said = first === undefined ? [] : saidIntoRun(state, command, first);
-    const all = goesWhole(said)
-      ? asOne(state, task, command, said, command.payload.app)
-      : undefined;
+    const said = others?.said ?? (first === undefined ? [] : saidIntoRun(state, command, first));
+    const all =
+      others || goesWhole(said)
+        ? asOne(state, task, command, said, command.payload.app)
+        : undefined;
     if (all !== undefined && "refused" in all) return all;
     const checked =
       all ?? checkedMessage(state, taskId, command.payload, { task, from: command.from });

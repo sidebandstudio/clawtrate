@@ -377,6 +377,13 @@ export interface Message {
    */
   from?: PersonShown;
   /**
+   * With a team, on a message a person sent: nobody is known to have sent it. Unlike `from`, it says
+   * so also once nobody else is left.
+   */
+  senderUnknown?: true;
+  /** The message this one sends again (`message.send`'s `again`), while the engine keeps it. */
+  again?: string;
+  /**
    * On a message brought over in the person's place: it isn't known who wrote it, so no app calls it
    * the person's own. Also on one with no `from`, where the label over the message before it stands
    * for it too. An app from before this leaves it alone.
@@ -731,6 +738,10 @@ export interface AnsweredRequest {
 /** How much of the message it answers a reply keeps. */
 export const REPLY_PREVIEW_CHARS = 512;
 
+/** Whether a client sent it into one of the runs: no routine's, other bot's or engine's own words. */
+const sentInto = (turnIds: ReadonlySet<string>, { role, commandId, turnId }: Message): boolean =>
+  role === "person" && commandId !== null && turnId !== null && turnIds.has(turnId);
+
 /**
  * What a person said into the run of their message `first`, that one first and the rest in order:
  * what Try again sends, by the engine's own rule, so that an app can say how many go. `turnIds`: the
@@ -746,15 +757,24 @@ export function saidInto(
   const more = messages.filter(
     (each) =>
       each.id !== first.id &&
-      each.role === "person" &&
-      // A client sent it: no routine's, no other bot's and none of the engine's own words.
-      each.commandId !== null &&
-      each.turnId !== null &&
-      turnIds.has(each.turnId) &&
+      sentInto(turnIds, each) &&
       each.from?.you === first.from?.you &&
       !went(each.id),
   );
   return [first, ...more];
+}
+
+/**
+ * The first of a person's `messages` said into the runs `turnIds`, which a routine or another bot
+ * began: all they said there is sent again by it (`saidInto`). Undefined where they said nothing, or
+ * only answered the bot's questions.
+ */
+export function firstSaidInto(
+  turnIds: ReadonlySet<string>,
+  messages: readonly Message[],
+): Message | undefined {
+  const said = messages.filter((each) => sentInto(turnIds, each));
+  return said.some(({ answers }) => answers === undefined) ? said[0] : undefined;
 }
 
 /** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */
@@ -5488,6 +5508,12 @@ export type ServerFrame =
        * person said into its run (`saidInto`). An engine without this sends the first one alone.
        */
       sendsRunAgain?: true;
+      /**
+       * `again` may name what a person said into a run a routine or another bot began: all they said
+       * there goes in a run of its own, and not what began it (`firstSaidInto`). An app says
+       * `said: true` beside it, to send it to no engine that would take that one message alone.
+       */
+      sendsSaidAgain?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
       /** A person can schedule a message in a bot team's own chat (`checkin.team.create`). */

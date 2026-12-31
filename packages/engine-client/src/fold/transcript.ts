@@ -59,7 +59,12 @@ import type {
   Turn,
   WorkItem,
 } from "@clawtrate/engine/wire";
-import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS, saidInto } from "@clawtrate/engine/wire";
+import {
+  RESTARTED_LINE,
+  ROUTINE_SCHEDULE_KINDS,
+  firstSaidInto,
+  saidInto,
+} from "@clawtrate/engine/wire";
 import { scheduleOf } from "../schedule.ts";
 import {
   answeredByStanding,
@@ -1513,10 +1518,11 @@ function foldTurn(
   sentAgain = false,
   onNo?: Run["endedOnNo"],
   sendsAgain?: number,
+  said?: Run["said"],
 ): Run {
   const from = [
     ...[work, requests, reply, messagedList, startedList, limit, gave, sentAgain, onNo],
-    sendsAgain,
+    ...[sendsAgain, said?.messageId, said?.count],
   ];
   const prev = folded.get(turn);
   if (prev !== undefined && alike(prev.from, from)) return prev.run;
@@ -1527,6 +1533,7 @@ function foldTurn(
     ...(gave ? { gaveBack: true as const } : {}),
     ...(sentAgain ? { sentAgain: true as const } : {}),
     ...(sendsAgain === undefined ? {} : { sendsAgain }),
+    ...(said === undefined ? {} : { said }),
     ...(onNo === undefined ? {} : { endedOnNo: onNo }),
   };
   folded.set(turn, { from, run });
@@ -1614,6 +1621,8 @@ function staticFoldOf(
   // What the ids the messages here were sent under begin with: of one that is another sent again,
   // what that one's are known by (`sendAgainPrefix`).
   const sentUnder = new Set<string>();
+  // And those the engine says were sent again, also where the one that did was sent again itself.
+  const againOf = new Set<string>();
   // The runs the person said more into, or answered a question of.
   const saidMore = new Set<string>();
 
@@ -1623,6 +1632,7 @@ function staticFoldOf(
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
     if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
+    if (message.again !== undefined) againOf.add(message.again);
     if (message.commandId) sentUnder.add(message.commandId.slice(0, SEND_AGAIN_PREFIX_CHARS));
     const passed = passedOver.get(message.id);
     const run = stepless.get(message.turnId ?? "") ?? stepless.get(message.id);
@@ -1731,6 +1741,26 @@ function staticFoldOf(
     return length > 1 ? length : undefined;
   };
 
+  /** What this person said into `turn`, the last try of a run a routine or another bot began. */
+  const saidOf = (turn: Turn): Run["said"] => {
+    const began = record.messages[messageFirstIndex.get(turn.messageId) ?? -1];
+    const attempts = startedBy.get(turn.messageId) ?? [];
+    if (began === undefined || (senderOf(began) === null && began.id !== brief)) return undefined;
+    if (attempts.at(-1) !== turn.id || !attempts.some((id) => saidMore.has(id))) return undefined;
+    const ids = new Set(attempts);
+    const mine = record.messages.filter(
+      ({ from, writerUnknown, senderUnknown }) =>
+        !writerUnknown && !senderUnknown && (from === undefined || from.you === true),
+    );
+    const first = firstSaidInto(ids, mine);
+    const went = (id: string) => againOf.has(id) || sentUnder.has(sendAgainPrefix(id));
+    if (first === undefined || went(first.id)) return undefined;
+    const all = saidInto(first, ids, mine, went);
+    // One the bot may not have yet waits for a run of its own.
+    if (all.some(({ handed }) => handed === false)) return undefined;
+    return { messageId: first.id, count: all.length };
+  };
+
   const staticRuns: Run[] = [];
   const gaveBackByTurn: boolean[] = [];
   const messagedByTurn: (Messaged | null)[][] = [];
@@ -1762,6 +1792,7 @@ function staticFoldOf(
       (turn.status === "failed" || turn.status === "stopped") && !sentAgain
         ? sendsWith(turn.messageId)
         : undefined;
+    const said = turn.status === "failed" || turn.status === "stopped" ? saidOf(turn) : undefined;
     gaveBackByTurn.push(gave);
     messagedByTurn.push(messagedList);
     startedByTurn.push(startedList);
@@ -1781,6 +1812,7 @@ function staticFoldOf(
           sentAgain,
           endedOnNo(turn, work, reqs, record.messages),
           sendsAgain,
+          said,
         ),
         turn,
         repliesByTurn.get(turn.id) ?? [],

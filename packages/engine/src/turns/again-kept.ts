@@ -16,6 +16,8 @@ const SQL_COPY = `SELECT messages.id FROM meta
 const SQL_COPY_BY_ID = `SELECT id FROM messages
   WHERE task_id = (SELECT task_id FROM messages WHERE id = ?1)
     AND command_id >= ?2 AND command_id < ?2 || '~' LIMIT 1`;
+const SQL_SENDS = `SELECT ids.value AS id, meta.value AS again FROM json_each(?) AS ids
+  JOIN meta ON meta.key = '${AGAIN}' || ids.value`;
 const SQL_ENDED = `SELECT DISTINCT message_id AS id FROM turns
   WHERE task_id = ? AND status IN ('failed', 'stopped')`;
 
@@ -32,6 +34,17 @@ export function sentAgain(db: DatabaseSync, messageId: string): string | undefin
     stmt(db, SQL_COPY_BY_ID).get(messageId, sendAgainPrefix(messageId));
   return row === undefined ? undefined : String(row.id);
 }
+
+/** Which message each of these sends again, of those that send one. */
+export const sendsAgain = (
+  db: DatabaseSync,
+  messageIds: readonly string[],
+): ReadonlyMap<string, string> =>
+  new Map(
+    stmt(db, SQL_SENDS)
+      .all(JSON.stringify(messageIds))
+      .map(({ id, again }) => [String(id), String(again)]),
+  );
 
 /**
  * The message of the task that the command `commandId` sends again, where an app from before `again`

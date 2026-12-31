@@ -109,6 +109,7 @@ export function welcomed(
     routineRestore: frame.routineRestore === true,
     sendsAtReset: frame.sendsAtReset === true,
     sendsRunAgain: frame.sendsRunAgain === true,
+    sendsSaidAgain: frame.sendsSaidAgain === true,
     routineGuards: frame.routineGuards === true,
     routineFiles: frame.routineFiles === true,
     teamRoutines: frame.teamRoutines === true,

@@ -137,6 +137,8 @@ export type ConnectionState = {
   sendsAtReset?: boolean;
   /** Try again takes along all the person said into a run (its welcome's `sendsRunAgain`). */
   sendsRunAgain?: boolean;
+  /** So does what they said into a routine's or another bot's run (its welcome's `sendsSaidAgain`). */
+  sendsSaidAgain?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
   /**

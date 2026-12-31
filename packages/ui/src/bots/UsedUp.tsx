@@ -112,11 +112,17 @@ export function WaitsForReset({
 }
 
 /** By a Try again that sends more than one message: how many (`Run.sendsAgain`). */
-export function SendsAll({ count, className }: { count: number | undefined; className?: string }) {
-  if (count === undefined) return null;
+export const sendsAllWords = (count: number | undefined): string | undefined =>
+  count === undefined
+    ? undefined
+    : `Try again sends ${count === 2 ? "both" : `all ${count}`} messages from this run.`;
+
+/** What is said by the button that sends again. */
+export function SendsAll({ words, className }: { words: string | undefined; className?: string }) {
+  if (words === undefined) return null;
   return (
     <p className={className} data-testid="sends-all">
-      Try again sends {count === 2 ? "both" : `all ${count}`} messages from this run.
+      {words}
     </p>
   );
 }
@@ -160,8 +166,8 @@ export function UsedUp({
   atReset?: AtReset | null;
   /** The try promised for the reset that didn't happen, and why; null for none. */
   notTried?: string | null;
-  /** How many messages either Try again sends, when more than one. */
-  sendsAll?: number | undefined;
+  /** What is said by either Try again (`SendsAll`). */
+  sendsAll?: string | undefined;
   /** On a routine's run: Run now, where a person's message is sent again. */
   runNow?: RunNowParts | undefined;
   announce?: ((text: string) => void) | undefined;
@@ -327,7 +333,7 @@ export function UsedUp({
         <p className="fr-line">{retryUpdate}</p>
       )}
       {((canRetry && !retry.refusing) || again) && (
-        <SendsAll count={sendsAll} className="fr-line" />
+        <SendsAll words={sendsAll} className="fr-line" />
       )}
       {canRetry && retry.atLimit}
       {runNow?.under}
@@ -343,7 +349,7 @@ export function UsedUp({
               type="button"
               className="button"
               data-size="sm"
-              {...(outlasts.words === null && { "data-variant": "primary" })}
+              {...(outlasts.words === null && !runs && { "data-variant": "primary" })}
               data-testid="used-up-retry"
               disabled={retry.busy || retry.held === true}
               onClick={retry.send}
