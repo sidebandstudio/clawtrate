@@ -25,7 +25,7 @@ import { gfm } from "../../../packages/engine/src/gfm.ts";
 import { endBareAddresses } from "../../../packages/engine/src/bare-addresses.ts";
 import { questionTree } from "../../../packages/engine/src/question-words.ts";
 import { readReplyTags } from "../../../packages/engine/src/reply-tags.ts";
-import { addressBeside } from "../../../packages/ui/src/link-paths.ts";
+import { addressBeside, isFileLink } from "../../../packages/ui/src/link-paths.ts";
 import { inLines } from "../../../packages/ui/src/message-lines.ts";
 import { FILE_LINK } from "./file-links.ts";
 import { REDACTED } from "./host/secrets.ts";
@@ -686,7 +686,10 @@ function markdownTree(text: string) {
   return fromMarkdown(text, { extensions: GFM_EXTENSIONS, mdastExtensions: GFM_MDAST_EXTENSIONS });
 }
 
-/** Keep complete lines of fenced code out of the next parse of this reply. */
+/**
+ * Keep complete lines of fenced code out of the next parse of this reply. A file's path waits for
+ * the reply's end: only then does the engine say which files it handed over, and those show none.
+ */
 export function createStreamingMarkdown() {
   let last: { text: string; source: string; code: string[] } | undefined;
   return (text: string): Block[] => {
@@ -694,7 +697,13 @@ export function createStreamingMarkdown() {
     // can invalidate even the first line of a block.
     const previous = last && text.slice(0, last.text.length) === last.text ? last : undefined;
     last = undefined;
-    if (!previous && !text.includes("```") && !text.includes("~~~") && !UNDERLINE.test(text))
+    if (
+      !previous &&
+      !text.includes("```") &&
+      !text.includes("~~~") &&
+      !text.includes("]") &&
+      !UNDERLINE.test(text)
+    )
       return parseMarkdown(text);
     const source = previous ? previous.source + text.slice(previous.text.length) : text;
     const tree = markdownTree(source);
@@ -702,6 +711,7 @@ export function createStreamingMarkdown() {
     let short = "";
     let from = 0;
     const visit = (node: Nodes) => {
+      if ("url" in node && !node.url.startsWith(FILE_LINK) && isFileLink(node.url)) node.url = "";
       if ("children" in node) {
         for (const child of node.children) visit(child);
         return;

@@ -29,6 +29,7 @@ import {
   Image,
   Pressable,
   ScrollView,
+  type ScrollViewProps,
   View,
   type ViewStyle,
 } from "react-native";
@@ -406,7 +407,11 @@ function Folder({
     version,
   );
   const cached = pages.get(path);
-  const page = preview && cached?.connectedAt === scope.connectedAt ? cached.page : folder.value;
+  // What was read before stands in until the folder is read again, so its place is there to keep.
+  const page =
+    (preview || !folder.value) && cached?.connectedAt === scope.connectedAt
+      ? cached.page
+      : folder.value;
   useLayoutEffect(() => {
     if (preview || !folder.value || folder.readOn === null) return;
     pages.set(path, { connectedAt: folder.readOn, page: folder.value });
@@ -824,6 +829,23 @@ function useSentInChat(
   };
 }
 
+/** A page that opens where it was left: Back to a long folder, from a file in it, keeps its place. */
+function KeptPlace({
+  places,
+  at,
+  ...props
+}: ScrollViewProps & { places: Map<string, number>; at: string }) {
+  const [y] = useState(() => places.get(at) ?? 0);
+  return (
+    <ScrollView
+      {...props}
+      contentOffset={{ x: 0, y }}
+      scrollEventThrottle={16}
+      onScroll={({ nativeEvent }) => places.set(at, nativeEvent.contentOffset.y)}
+    />
+  );
+}
+
 export function TaskInfo({
   state,
   opened,
@@ -870,6 +892,7 @@ export function TaskInfo({
     task ? [] : [{ path: "", name: "Files" }],
   );
   const [pages] = useState(() => new Map<string, { connectedAt: number; page: WorkspacePage }>());
+  const [places] = useState(() => new Map<string, number>());
   const [file, setFile] = useState<FileSelection | null>(() =>
     searchFile
       ? {
@@ -958,7 +981,14 @@ export function TaskInfo({
   const rootTitle = task === undefined ? "Files" : "this task's files";
   const back = start ? returnTo : `Back to ${parent?.name ?? rootTitle}`;
   const parentBack = (file ? folders.at(-2) : folders.at(-3))?.name ?? rootTitle;
+  const pageKey = (folder: { path: string } | undefined, file: FileSelection | null) =>
+    JSON.stringify([
+      folder?.path,
+      file?.source,
+      file?.source === "attachment" ? file.artifactId : file?.path,
+    ]);
   const goBack = () => {
+    if (!pickingModel) places.delete(pageKey(folder, file));
     if (pickingModel) setPickingModel(false);
     else if (attachment || searchFile) onClose();
     else if (file) setFile(null);
@@ -991,7 +1021,6 @@ export function TaskInfo({
   // either way, and the page keeps clear of it.
   const rail = useVerticalBar();
   const vertical = rail && !navBar;
-  const fileKey = file?.source === "attachment" ? file.artifactId : file?.path;
 
   const page = (
     folder: { path: string; name: string } | undefined,
@@ -999,9 +1028,12 @@ export function TaskInfo({
     backLabel: string,
     preview = false,
   ) => {
+    const key = pageKey(folder, file);
     const content = (
-      <ScrollView
-        key={JSON.stringify([folder?.path, file?.source, fileKey])}
+      <KeptPlace
+        key={key}
+        places={places}
+        at={key}
         keyboardShouldPersistTaps="handled"
         {...indicators}
         // Under the bar no page title parts the first line from it.
@@ -1282,7 +1314,7 @@ export function TaskInfo({
             />
           </>
         ) : null}
-      </ScrollView>
+      </KeptPlace>
     );
     return (
       <ScreenFrame
@@ -1335,7 +1367,7 @@ export function TaskInfo({
         />
       )}
       <SwipeBack
-        page={pickingModel ? "model" : JSON.stringify([folder?.path, file?.source, fileKey])}
+        page={pickingModel ? "model" : pageKey(folder, file)}
         left={left}
         onBack={ownScreen && start && !pickingModel ? undefined : goBack}
         onPreview={start && !pickingModel ? onPreviewChat : undefined}
