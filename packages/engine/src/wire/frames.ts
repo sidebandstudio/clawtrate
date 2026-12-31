@@ -3920,6 +3920,8 @@ export interface ShellAgent {
    * then.
    */
   updateTo?: string;
+  /** The same, where any later version within its first number will do too. */
+  updateFrom?: string;
   /** Update was pressed, and waits for the bots at work on the program here to finish. */
   updateWaits?: true;
   /** While that update runs, with `installing`, which an app from before this field goes by. */
@@ -4862,6 +4864,8 @@ export interface Shell {
   subscriptions: ShellSubscription[];
   /** Account metadata and bot grants, for the owner alone. */
   connections?: ShellConnection[];
+  /** To the owner with a team and no account yet: would each read need approval? */
+  connectionReadsAsk?: boolean;
   /** Slack and Discord; absent for anyone who can't link a bot, and from an engine that offers neither. */
   serviceLinks?: ShellServiceLinks;
   /** The engine's own settings; absent from an engine before them. */

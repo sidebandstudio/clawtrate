@@ -227,7 +227,9 @@ test("#3857: a trip file given to a bot answers the train time, opens as given, 
   await confirm.getByRole("button", { name: "Remove file" }).click();
   await expect(row(page, "trip.txt")).toHaveCount(0);
   expect(existsSync(join(folder, "references", "trip.txt"))).toBe(false);
-  await expect(remembered).toContainText("trip.txt was removed. This stays until you remove it.");
+  await expect(remembered).toContainText(
+    "trip.txt isn't in Otto's files. The memory is still here.",
+  );
   await picture(page, "7-removed", has(page));
 
   // The next session is told it has no file now, and the answer doesn't claim it checked one.
@@ -596,7 +598,9 @@ test("#3857: an About you memory never says this bot's file was removed, nor cou
     .getByRole("radio", { name: /^About you/ })
     .click();
   await knowledge(page).getByRole("button", { name: "Remember for Otto" }).click();
-  await expect(knowledge(page).getByRole("status")).toHaveText("Saved to Otto's memory.");
+  await expect(knowledge(page).getByRole("status")).toHaveText(
+    "Saved to About you for every bot that uses your profile.",
+  );
   const shared = has(page)
     .locator('[data-kind="memory"]')
     .filter({ hasText: "Prefers the night ferry." });
@@ -618,7 +622,7 @@ test("#3857: an About you memory never says this bot's file was removed, nor cou
   );
   await confirm.getByRole("button", { name: "Remove file" }).click();
   await expect(row(page, "voyage.txt")).toHaveCount(0);
-  await expect(shared).not.toContainText("was removed");
+  await expect(shared).not.toContainText("isn't in Otto's files");
 
   // While Otto doesn't use the profile, About you isn't Otto's to list.
   await seedCommand(own.url, (stamp) => ({ type: "setBotUsesProfile", botId, on: false, stamp }));

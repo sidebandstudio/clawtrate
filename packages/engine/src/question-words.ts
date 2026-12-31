@@ -7,6 +7,7 @@ import type { Code, Nodes, Paragraph, PhrasingContent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
+import { endBareAddresses } from "./bare-addresses.ts";
 
 const INLINE_ONLY = {
   disable: {
@@ -62,6 +63,7 @@ export function questionTree(text: string): Root | null {
       extensions: [gfm(), INLINE_ONLY],
       mdastExtensions: [gfmFromMarkdown()],
     });
+    endBareAddresses(tree);
     tree.children = tree.children.map((block) =>
       block.type === "code" ? codeLines(block, text) : block,
     );

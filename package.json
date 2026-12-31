@@ -38,6 +38,7 @@
     "brand:strip": "node tools/brand/src/strip-logo.ts",
     "brand:creatures": "node tools/brand/src/make-creatures.ts",
     "brand:cards": "node tools/brand/src/make-cards.ts",
+    "brand:lines": "node tools/brand/src/make-opening-lines.ts",
     "credits:build": "node tools/credits/src/generate.ts"
   },
   "devDependencies": {

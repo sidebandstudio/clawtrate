@@ -134,6 +134,7 @@ const LEFT_OUT = {
     'Shell.tsx writePreference("workTab"',
     'apps/nav.ts writePreference("app"',
     "bots/setup-offers.ts writePreference(key(scope)",
+    "routines/calendar.ts writePreference(DISMISSED",
     "selection.ts writeIdSet(`unfolded:${key}`",
     "selection.ts writeIdSet(`unfolded:${scope}`",
     'selection.ts writePreference("firstHome"',

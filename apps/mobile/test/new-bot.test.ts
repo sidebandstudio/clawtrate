@@ -51,6 +51,7 @@ import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
 import { Creature } from "../src/components/Creature.tsx";
+import { keepSheetMotion } from "../src/components/motion.ts";
 import { BotJob } from "../src/components/BotJob.tsx";
 import { BotJobInput } from "../src/components/BotJobInput.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -825,6 +826,40 @@ describe("New bot on iPhone", () => {
     }
     expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
+
+  it.each([
+    [true, false],
+    [false, true],
+  ])(
+    "#8956: with Reduce Motion %s, the job field's focus sweeps the page to it %s",
+    async (reduce, animated) => {
+      vi.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(reduce);
+      const stop = keepSheetMotion();
+      const scrollTo = vi.fn();
+      const ui = await sheet("openai/model", true, {
+        nodes: (node) => {
+          if (node.type === "ScrollView")
+            return {
+              measureInWindow: (done: (...at: number[]) => void) => done(0, 100, 390, 300),
+              getInnerViewRef: () => ({}),
+              scrollTo,
+            };
+          return (node.props as { testID?: string }).testID === "new-bot-job"
+            ? {
+                isFocused: () => true,
+                measureInWindow: (done: (...at: number[]) => void) => done(0, 300, 390, 250),
+                measureLayout: (_content: object, done: (...at: number[]) => void) =>
+                  done(0, 200, 390, 250),
+              }
+            : null;
+        },
+      });
+      await act(async () => ui.host("new-bot-job").props.onFocus());
+      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ animated }));
+      stop();
+      vi.mocked(AccessibilityInfo.isReduceMotionEnabled).mockRestore();
+    },
+  );
 
   it("#7848: Change picture shows Color and gives VoiceOver the same group name", async () => {
     const ui = await sheet("openai/model");

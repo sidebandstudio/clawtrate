@@ -23,6 +23,8 @@ export interface CodexAccount {
   readonly limits: RateLimitSnapshot | null;
   /** Null when Codex gave no list: not signed in, an older Codex, an error, or none in time. */
   readonly models: AgentModel[] | null;
+  /** What Codex called itself, its version in it, as it said it. */
+  readonly userAgent: unknown;
 }
 
 /** The version in the name Codex gives itself. Shown and kept, so nothing but a version is one. */
@@ -81,7 +83,7 @@ export async function readCodexAccount(
           clock.sleep(MODELS_READ_MS).then(() => null),
         ])
       : null;
-    return { version: versionIn(userAgent), signedIn, account, limits, models };
+    return { version: versionIn(userAgent), signedIn, account, limits, models, userAgent };
   } finally {
     rpc.detach();
   }
