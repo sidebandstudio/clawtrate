@@ -86,7 +86,10 @@ function pathsOpened(before: OwnFiles, after: OwnFiles): string[] {
   const shut = new Set(hiddenIn(after));
   const opened = new Set(
     hiddenIn(before).filter(
-      (place) => before.files.get(place)!.seen !== undefined && !isIn(place, shut),
+      // Folders further down are kept without their times.
+      (place) =>
+        (before.files.get(place)!.seen !== undefined || place.startsWith(BELOW)) &&
+        !isIn(place, shut),
     ),
   );
   return [...after.files].flatMap(([path, file]) =>

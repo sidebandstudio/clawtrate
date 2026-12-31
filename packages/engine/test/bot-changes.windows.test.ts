@@ -1071,6 +1071,24 @@ it("#6174: an Always allow the owner takes away during someone's run is the owne
   expect(await e.changes(e.me)).toMatchObject([{ what: "allowed", by: ME }]);
 });
 
+it("#6174: what a run changes in the instructions of a folder further down, that was shut as it began and was never looked at, is found in it", async () => {
+  const e = await engine();
+  mkdirSync(e.file("projects/x"), { recursive: true });
+  e.write("projects/x/AGENTS.md", "Before.\n");
+  e.record.keepLastLook(e.otto, null);
+  const folder = holds(e.file("projects/x"));
+  open.add(folder);
+  const run = e.runs(THEOS);
+  expect(refused).toContain(folder);
+  open.clear();
+  e.write("projects/x/AGENTS.md", "By the run.\n");
+  run.ends();
+  expect(rowsOf(e, "instructions")).toEqual([["theo", "found in a run"]]);
+  e.looks();
+  e.runs(KITS).ends();
+  expect(rowsOf(e, "instructions")).toEqual([["theo", "found in a run"]]);
+});
+
 /** `peer` asks for a save that is refused, as what it was made from isn't what is there now. */
 const isRefused = async (
   { otto }: Awaited<ReturnType<typeof engine>>,
