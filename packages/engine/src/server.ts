@@ -2761,7 +2761,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const sentOf = (
     { holds, more, room: asked, since }: Connection,
     part: Set<string>,
-    { tasks: all, botTeams, apps }: ShellFrame,
+    { tasks: all, botTeams, apps, serviceLinks }: ShellFrame,
     rows: ReadonlyMap<string, string>,
   ): ShellTask[] => {
     if (holds) {
@@ -2772,6 +2772,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const now = new Set([
       ...(botTeams ?? []).map(({ chatId }) => chatId),
       ...(apps ?? []).map(({ taskId }) => taskId),
+      ...(serviceLinks?.waiting ?? []).map(({ taskId }) => taskId),
     ]);
     for (const { id, isMain, running, status, lastSequence, askedFromChat } of all)
       if (isMain || running || ["queued", "waiting"].includes(status) || lastSequence > since)

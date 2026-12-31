@@ -3262,6 +3262,7 @@ export function Chat({
       selected,
       state.bots,
       state.tasksByBot,
+      tasksToCome(state),
       transcript?.runs,
       widgets,
       byId,

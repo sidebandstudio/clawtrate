@@ -396,12 +396,6 @@ export const TASK_LIST_COMMANDS = {
       if (next) found.settledNext = next;
       if (command.settledAfter) return found;
     }
-    // The list holds every task that is not archived: a hit in any other is left out and counted,
-    // but for one the engine says is archived when those are asked for too, and one of a list still
-    // on its way.
-    const shown = new Set(
-      Object.values(client.state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
-    );
     const excluded = new Set<string>();
     let after: SearchedTo | null = command.after ?? null;
     for (let pages = 1; ; pages += 1) {
@@ -411,6 +405,12 @@ export const TASK_LIST_COMMANDS = {
         limit: MESSAGE_SEARCH_LIMIT - found.hits.length,
         ...(after === null ? {} : { after }),
       })) as { hits: Hit[]; next: SearchedTo | null; quick?: true };
+      // The list holds every task that is not archived: a hit in any other is left out and counted,
+      // but for one the engine says is archived when those are asked for too, and one of a list still
+      // on its way.
+      const shown = new Set(
+        Object.values(client.state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
+      );
       for (const hit of hits) {
         const role = ROLES[hit.role];
         if (role === undefined) continue;

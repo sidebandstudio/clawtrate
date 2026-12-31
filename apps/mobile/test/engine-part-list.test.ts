@@ -171,6 +171,19 @@ it("#8767: Search says that it still looks, never that there is nothing, and fin
   expect(search(client.state, "nowhere").status.join()).toContain("No results");
 });
 
+it("#8767: Search finds a message in a chat that comes while the engine still looks", async () => {
+  const { client, apply, made, rest } = await partly();
+  const read = client.read.bind(client);
+  client.read = async (kind, payload) => {
+    const answer = await read(kind, payload);
+    if (kind === "messages.search") await rest();
+    return answer;
+  };
+  const found = await apply({ type: "searchMessages", query: "kumquat", botId: null });
+  expect(client.state.discovery.partial).toBe(false);
+  expect(found).toMatchObject({ hits: [{ sessionKey: made[2] }], archivedExcluded: 0 });
+});
+
 it("#8767: away in the middle, Search is done and says that only the most recent tasks were looked at", async () => {
   const { client, away } = await partly();
   await away();
