@@ -1,0 +1,324 @@
+// More answers from other bots waiting in a chat than one run can be given (#8946): each run gives
+// the oldest that fit, and only those count as given. Through a whole engine with scripted agents:
+// Pip asks June many times, and June answers when the test says, in time for none to start a run.
+import { basename, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { startEngine } from "../src/index.ts";
+import { MAX_TASKS_PER_TURN } from "../src/tools/tool.ts";
+import { fitHandoff, HANDOFF_MESSAGE_CHARS } from "../src/turns/handoff.ts";
+import { wordsMayManage } from "../src/turns/speaker.ts";
+import { MAX_REPLY_CHARS } from "../src/tools/message-bot.ts";
+import type * as Scopes from "../src/wire/scopes.ts";
+import { testRecord } from "./helpers.ts";
+import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+// No app may schedule a retry yet; this test's owner may.
+vi.mock("../src/wire/scopes.ts", async (actual) => {
+  const real = await actual<typeof Scopes>();
+  return {
+    ...real,
+    commandScope: (kind: string) =>
+      kind === "turn.retry.schedule" ? "operate" : real.commandScope(kind),
+  };
+});
+
+const MINUTE = 60_000;
+/** June's answer `n`, as long as one may be. */
+const answer = (n: number): string =>
+  `Answer ${n}: ${"word ".repeat(2000)}`.slice(0, MAX_REPLY_CHARS);
+const upTo = (last: number, first = 1) =>
+  Array.from({ length: last - first + 1 }, (_, index) => first + index);
+
+/** An engine with the bots Pip and June, their team, and what each of Pip's runs was given. */
+async function engine() {
+  const home = join(tempDir("engine-late-answers-"), "home");
+  const clock = manualClock();
+  clock.advance(60 * MINUTE);
+  const given: { context: string; history: string }[] = [];
+  const scripts: ScriptStep[][] = [];
+  /** June's runs, each held until it is told what to answer. */
+  const runs: ((words: string) => void)[] = [];
+  /** Holds Pip's next session back while it opens. */
+  let gate: Promise<void> | undefined;
+  const adapter: AgentAdapter = {
+    kind: "scripted",
+    capabilities: () => ({
+      ...new ScriptedAgent({ turns: [] }).capabilities(),
+      canSteer: false,
+      asksEveryTime: true,
+    }),
+    async openSession(input) {
+      const isJune = basename(input.cwd) === "june";
+      if (!isJune) await gate;
+      const turns: ScriptStep[][] = [];
+      let words: string[] = [];
+      const sleep = () =>
+        new Promise<void>((resolve) => {
+          const said = words;
+          if (isJune) runs.push((text) => (said.push(text), resolve()));
+        });
+      const session = await new ScriptedAgent({ turns, clock: { sleep } }).openSession(input);
+      return {
+        subscribe: (listener) => session.subscribe(listener),
+        startTurn: (turn) => {
+          words = [];
+          if (isJune)
+            turns.push([
+              { type: "pause", ms: 1 },
+              { type: "say", pieces: words },
+            ]);
+          else {
+            given.push({ context: turn.context ?? "", history: turn.history ?? "" });
+            turns.push(scripts.shift() ?? []);
+          }
+          return session.startTurn(turn);
+        },
+        steerTurn: (steer) => session.steerTurn(steer),
+        interruptTurn: () => session.interruptTurn(),
+        respond: (request) => session.respond(request),
+        close: () => session.close(),
+      };
+    },
+  };
+
+  let peer!: Peer;
+  let close = async (): Promise<void> => {};
+  const start = async () => {
+    const running = await startEngine({
+      ...{ home, ownerSecret: SECRET, env: {}, clock },
+      agents: new Map([["codex", adapter]]),
+    });
+    close = () => running.close();
+    peer = await owner(running.port);
+  };
+  onTestFinished(() => close());
+  await start();
+  const until = async (match: (frame: Frame) => boolean): Promise<Frame> => {
+    for (;;) {
+      const frame = await peer.next();
+      if (match(frame)) return frame;
+    }
+  };
+
+  let ids = 0;
+  const command = async (kind: string, payload: Frame): Promise<string> => {
+    const id = `command-${++ids}`;
+    peer.send({ t: "command", id, kind, payload });
+    const frame = await until((each) => each.id === id);
+    expect(frame.ok, `${kind}: ${String(frame.reason)}`).toBe(true);
+    return (frame.made as string[])[0]!;
+  };
+  peer.send({ t: "follow", stream: "shell" });
+  for (const name of ["Pip", "June"]) {
+    const botId = await command("bot.create", {
+      ...{ name, job: "", agent: "codex", permissions: "full" },
+    });
+    await until(
+      (frame) =>
+        frame.t === "shell" &&
+        (frame.bots as Frame[]).some((each) => each.id === botId && each.status === "ready"),
+    );
+  }
+  peer.send({ t: "unfollow", stream: "shell" });
+  const teamId = await command("botTeam.create", {
+    ...{ name: "Homes", goal: "Find a flat.", leadBotId: "pip" },
+    members: [
+      { botId: "pip", role: "" },
+      { botId: "june", role: "Reads the listings" },
+    ],
+  });
+
+  /** The task as an app is shown it now. */
+  const shown = async (taskId: string) => {
+    peer.send({ t: "follow", stream: "task", taskId });
+    const { turns, messages } = await until((each) => each.t === "task.snapshot");
+    peer.send({ t: "unfollow", stream: "task", taskId });
+    const cameBack = (messages as Frame[]).filter((each) => each.fromBot === "june");
+    return { turns: turns as { id: string; status: string }[], cameBack };
+  };
+  const became = (taskId: string, turnId: string, status: string) =>
+    vi.waitFor(async () =>
+      expect((await shown(taskId)).turns.find(({ id }) => id === turnId)?.status).toBe(status),
+    );
+  /** The person writes, and that run plays `steps`. */
+  const send = async (taskId: string, steps: ScriptStep[] = []) => {
+    scripts.push(steps);
+    // What a run is given is told apart by when it was.
+    clock.advance(1000);
+    await command("message.send", { taskId, text: "What do you have?" });
+    return (await shown(taskId)).turns.at(-1)!.id;
+  };
+  return {
+    ...{ command, shown, became, send, clock, home },
+    chat: () => command("botTeam.chat", { teamId }),
+    task: () => command("task.create", { botId: "pip" }),
+    /** Pip asks June `count` times, in as many runs as that takes, and plays `last` in the last. */
+    async asks(taskId: string, count: number, last: ScriptStep) {
+      const asked = upTo(count).map((n): ScriptStep => ({
+        ...{ type: "tool", id: `ask-${n}`, tool: "message_bot" },
+        input: { bot: "June", message: `Question ${n}` },
+      }));
+      while (asked.length > MAX_TASKS_PER_TURN) {
+        const turnId = await send(taskId, asked.splice(0, MAX_TASKS_PER_TURN));
+        await became(taskId, turnId, "finished");
+      }
+      return send(taskId, [...asked, last]);
+    },
+    /** June answers the `count` questions, oldest first. */
+    async answers(taskId: string, count: number) {
+      for (const n of upTo(count)) {
+        await vi.waitFor(() => expect(runs.length).toBeGreaterThanOrEqual(n));
+        runs[n - 1]!(answer(n));
+        await vi.waitFor(async () => expect((await shown(taskId)).cameBack).toHaveLength(n));
+      }
+    },
+    /** The person writes, and the answers that run's bot was given, each as often as it was. */
+    async gives(taskId: string, steps?: ScriptStep[], status = "finished") {
+      const turnId = await send(taskId, steps);
+      await became(taskId, turnId, status);
+      return { turnId, ...this.last() };
+    },
+    /** What Pip's last run was given: which answers, and how many it was told wait. */
+    last() {
+      const { context, history } = given.at(-1)!;
+      const found = `${context}\n${history}`.matchAll(/Answer (\d+):/gu);
+      return {
+        answers: [...found].map(([, n]) => Number(n)),
+        wait: Number(/(\d+) more came after these/u.exec(context)?.[1] ?? 0),
+      };
+    },
+    async restart(change?: (open: DatabaseSync) => void) {
+      await close();
+      if (change) {
+        const open = new DatabaseSync(join(home, "record.sqlite"));
+        change(open);
+        open.close();
+      }
+      await start();
+    },
+    async stop() {
+      await close();
+    },
+    /** Pip's sessions wait to open until the function this gives is called. */
+    held() {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      gate = promise;
+      return resolve;
+    },
+  };
+}
+
+const HOLD: ScriptStep = { type: "pause", ms: 1 };
+
+/** A team's chat in which `count` answers wait: they came while Pip was at work, then a Stop. */
+async function stoppedChat(count: number) {
+  const e = await engine();
+  const chat = await e.chat();
+  const turnId = await e.asks(chat, count, HOLD);
+  await e.answers(chat, count);
+  await e.command("botTeam.stop", { taskId: chat });
+  await e.became(chat, turnId, "stopped");
+  const { turns } = await e.shown(chat);
+  expect(turns.at(-1)!.id).toBe(turnId);
+  return { e, chat };
+}
+
+it.each(["", ", with a restart before each"])(
+  "#8946: twelve long answers that wait in a bot team's chat are all given, oldest first, over three runs%s",
+  async (how) => {
+    const { e, chat } = await stoppedChat(12);
+    const next = async () => {
+      if (how) await e.restart();
+      return e.gives(chat);
+    };
+    expect(await next()).toMatchObject({ answers: upTo(5), wait: 7 });
+    const second = await next();
+    expect(second.wait).toBe(2);
+    expect(second.answers.filter((n) => n > 5)).toEqual(upTo(10, 6));
+    const third = await next();
+    expect(third.wait).toBe(0);
+    expect(third.answers.filter((n) => n > 10)).toEqual([11, 12]);
+  },
+);
+
+it("#8946: answers that wait don't count as given to a run stopped before its bot had them", async () => {
+  const { e, chat } = await stoppedChat(7);
+  const open = e.held();
+  await e.restart();
+  const turnId = await e.send(chat);
+  await e.became(chat, turnId, "running");
+  await e.command("turn.stop", { turnId });
+  open();
+  await e.became(chat, turnId, "stopped");
+  expect(await e.gives(chat)).toMatchObject({ answers: upTo(5), wait: 2 });
+  expect(await e.gives(chat)).toMatchObject({ answers: [6, 7], wait: 0 });
+  expect(await e.gives(chat)).toMatchObject({ answers: [], wait: 0 });
+});
+
+it("#8946: a run tried again after a usage limit is given the same answers again, and the run after it the rest", async () => {
+  const e = await engine();
+  const task = await e.task();
+  const limited = (): ScriptStep => {
+    const resetsAt = new Date(e.clock.now() + MINUTE).toISOString();
+    return { type: "end", outcome: "failed", failure: { kind: "usage_limit", resetsAt } };
+  };
+  const again = async (turnId: string) => {
+    e.clock.advance(MINUTE);
+    const newest = async () => (await e.shown(task)).turns.at(-1)!.id;
+    await vi.waitFor(async () => expect(await newest()).not.toBe(turnId));
+    return newest();
+  };
+  const first = await e.asks(task, 7, limited());
+  await e.became(task, first, "failed");
+  await e.command("turn.retry.schedule", { turnId: first });
+  await e.answers(task, 7);
+  expect((await e.shown(task)).turns.at(-1)!.id).toBe(first);
+  const retry = await again(first);
+  await e.became(task, retry, "finished");
+  expect(e.last()).toEqual({ answers: upTo(5), wait: 2 });
+
+  const cut = await e.gives(task, [limited()], "failed");
+  expect(cut).toMatchObject({ answers: [6, 7], wait: 0 });
+  await e.command("turn.retry.schedule", { turnId: cut.turnId });
+  await e.became(task, await again(cut.turnId), "finished");
+  expect(e.last()).toEqual({ answers: [6, 7], wait: 0 });
+  expect(await e.gives(task)).toMatchObject({ answers: [], wait: 0 });
+});
+
+it("#8946: a Member's words in an answer that waits hold the run that is given it, not the one before", async () => {
+  const { e, chat } = await stoppedChat(7);
+  await e.restart((open) => {
+    open.exec(`INSERT INTO people (id, name, role, added_at) VALUES ('kit', 'Kit', 'member', 1)`);
+    open.exec(`UPDATE messages SET person_id = 'kit', allowed = 'operate'
+      WHERE from_task IS NOT NULL AND text LIKE 'Answer 7:%'`);
+  });
+  const [before, given] = [await e.gives(chat), await e.gives(chat)];
+  expect([before.answers, given.answers]).toEqual([upTo(5), [6, 7]]);
+  await e.stop();
+  const record = testRecord(join(e.home, "record.sqlite"));
+  onTestFinished(() => record.close());
+  const may = ({ turnId }: { turnId: string }) =>
+    record.view((state) => wordsMayManage(state, turnId));
+  expect([may(before), may(given)]).toEqual([true, false]);
+});
+
+it("#8946: an answer of the person's that is the first of those that wait counts among those that are given", () => {
+  const entries = upTo(7).map((n) => ({
+    ...{ id: `${n}`, who: n === 1 ? "The person" : "The bot June", text: answer(n) },
+    ...{ at: n, files: [] },
+  }));
+  const parts = { intro: "", files: [], earlier: false, moreFiles: false, readTask: false };
+  const fit = fitHandoff({ ...parts, entries, timeZone: "UTC", oldest: true })!;
+  const given = [...fit.text.matchAll(/Answer (\d+):/gu)].map(([, n]) => Number(n));
+  expect([given, fit.kept]).toEqual([upTo(5), 5]);
+});
+
+it("#8946: an answer longer than a run is given of one is given cut, and counts as given", async () => {
+  const { e, chat } = await stoppedChat(1);
+  expect(answer(1).length).toBeGreaterThan(HANDOFF_MESSAGE_CHARS);
+  expect(await e.gives(chat)).toMatchObject({ answers: [1], wait: 0 });
+  expect(await e.gives(chat)).toMatchObject({ answers: [], wait: 0 });
+});

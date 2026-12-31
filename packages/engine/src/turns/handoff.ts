@@ -127,6 +127,8 @@ export interface HandoffParts {
    * message is kept for being the first: a bot team's open chat (`chat-note.ts`).
    */
   readonly quoted?: boolean;
+  /** The oldest that fit are kept, none for being the first: the rest go with a later run. */
+  readonly oldest?: boolean;
 }
 
 /**
@@ -220,6 +222,11 @@ function leftOutLine(
   parts: HandoffParts,
 ): string | undefined {
   if (left.length === 0 && !earlier) return undefined;
+  if (parts.oldest) {
+    const [more, are, them] =
+      left.length === 1 ? ["1 more", "is", "it"] : [`${left.length} more`, "are", "them"];
+    return `${more} came after these and ${are} left out here. You are given ${them} with your next run in this task.`;
+  }
   const older = earlier ? ", and older ones before them," : "";
   const said =
     left.length === 0
@@ -242,12 +249,12 @@ function leftOutLine(
  */
 export const buildHandoff = (parts: HandoffParts): string | undefined => fitHandoff(parts)?.text;
 
-/** `buildHandoff`, with how many of the newest messages it has besides the opening request. */
+/** `buildHandoff`, with how many of the messages it has besides the opening request. */
 export function fitHandoff(parts: HandoffParts): { text: string; kept: number } | undefined {
-  const { entries, timeZone, quoted: inQuotes = false } = parts;
+  const { entries, timeZone, quoted: inQuotes = false, oldest = false } = parts;
   // The opening request: what the task is for, kept whatever came after it.
   const [first] = entries;
-  const inWindow = !parts.earlier && !inQuotes && opens(first) && !first?.brought;
+  const inWindow = !parts.earlier && !inQuotes && !oldest && opens(first) && !first?.brought;
   // One given apart may be among the entries, after what was brought over: it is said once.
   const given = parts.opening;
   const opening = given ? (entries.find(({ id }) => id === given.id) ?? given) : inWindow && first;
@@ -282,9 +289,9 @@ export function fitHandoff(parts: HandoffParts): { text: string; kept: number } 
   const pinned = opening && take(openingText);
   const texts = new Map<HandoffEntry, string>();
   const kept = new Set<HandoffEntry>();
-  /** Keeps the newest of these that fit; whether all did. */
-  const keepNewest = (among: readonly HandoffEntry[]): boolean => {
-    for (const entry of among.toReversed()) {
+  /** Keeps the newest of these that fit, or the oldest; whether all did. */
+  const keep = (among: readonly HandoffEntry[]): boolean => {
+    for (const entry of oldest ? among : among.toReversed()) {
       const text = rendered(entry, timeZone, inQuotes);
       if (!take(text)) return false;
       texts.set(entry, text);
@@ -292,8 +299,7 @@ export function fitHandoff(parts: HandoffParts): { text: string; kept: number } 
     }
     return true;
   };
-  if (keepNewest(rest.filter((entry) => !entry.brought)))
-    keepNewest(rest.filter((entry) => entry.brought));
+  if (keep(rest.filter((entry) => !entry.brought))) keep(rest.filter((entry) => entry.brought));
   const { size } = kept;
   if (pinned) {
     texts.set(opening, openingText);
@@ -698,12 +704,17 @@ export const LATE_ANSWERS_INTRO =
 /**
  * The replies `replies` that came back to a task with no turn, as its next turn gives them: through
  * `buildHandoff`, each as the bot that wrote it, with the task it was written in, and an answer of
- * the person's as theirs. Undefined for none. From the record.
+ * the person's as theirs. The oldest that fit, and it says how many wait for the run after. Undefined
+ * for none. From the record.
  */
-export function lateRepliesHandoff(
+export const lateRepliesHandoff = (...of: Parameters<typeof fitLateReplies>): string | undefined =>
+  fitLateReplies(...of)?.text;
+
+/** `lateRepliesHandoff`, with how many of the replies it gives: only those count as given. */
+export function fitLateReplies(
   record: EngineRecord,
   input: { replies: readonly Message[]; timeZone: string; readRepliesFrom: string | undefined },
-): string | undefined {
+): { text: string; kept: number } | undefined {
   const bots = record.view((state) => state.bots());
   // The news of T3 Code threads says what it is in its own sentence.
   const others = input.replies.filter((message) => message.t3Code === undefined);
@@ -734,7 +745,8 @@ export function lateRepliesHandoff(
       : answers
         ? LATE_ANSWERS_INTRO
         : LATE_REPLIES_INTRO;
-  return buildHandoff({
+  return fitHandoff({
+    oldest: true,
     intro: [...(others.length > 0 ? [intro] : []), ...t3].join(" "),
     entries: input.replies.map((message) => ({
       id: message.id,

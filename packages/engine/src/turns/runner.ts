@@ -177,7 +177,7 @@ import type { ReplyFiles } from "../tools/reply-files.ts";
 import type { TaskFiles } from "./files.ts";
 import type { UsageReading } from "./usage.ts";
 import { chatNoteText, taskHistory } from "./chat-note.ts";
-import { briefHandoff, lateRepliesHandoff } from "./handoff.ts";
+import { briefHandoff, fitLateReplies } from "./handoff.ts";
 import { requestFilesText } from "./request-files.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { ChatReadOf } from "@clawtrate/core/chat-service";
@@ -4545,12 +4545,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Written before the program is given the input, so a message it may have is never deleted.
       const told = (note?.unlinked ?? []).map(({ messageId, taskId }) => ({ messageId, taskId }));
       // Replies that came back after a wait ended, with no turn of their own: an ordinary turn
-      // gives them, and they count as given from then on.
+      // gives the oldest that fit, and only they count as given. The rest wait for the next.
       const late =
         command || message.via !== undefined
           ? []
           : record.view((state) => repliesGiven(state, turn.id, held.forWords));
-      const replies = late.map((each) => each.id);
+      // What was said in the bot team's open chat it was asked from goes first, on its own.
+      const chatNote = late.find((each) => each.chatGiven !== undefined);
+      const cameBack = late.filter((each) => each !== chatNote);
+      const lateHandoff = fitLateReplies(record, {
+        replies: cameBack,
+        timeZone: zone(),
+        readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
+      });
+      const waits = cameBack.slice(lateHandoff?.kept ?? 0).map((each) => each.id);
+      const replies = late.map((each) => each.id).filter((id) => !waits.includes(id));
       const givenBefore = late.some((each) => record.view((state) => state.given(each.id)));
       // Its files are there before that commit: a restart half-way through them runs it again, and
       // one that can't be put there leaves the message not given.
@@ -4607,8 +4616,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             })
           : held.history;
       const owing = history !== undefined && held.resumedOwing;
-      // What was said in the bot team's open chat it was asked from goes first, on its own.
-      const chatNote = late.find((each) => each.chatGiven !== undefined);
       const chatText =
         chatNote &&
         record.view((state) =>
@@ -4627,15 +4634,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // A new request, not an answer that came back nor news of a T3 Code thread.
       const asksAnew =
         brief !== undefined && message.fromTask === undefined && message.t3Code === undefined;
-      const cameBack = late.filter((each) => each !== chatNote);
-      const lateHandoff =
-        cameBack.length === 0
-          ? undefined
-          : lateRepliesHandoff(record, {
-              replies: cameBack,
-              timeZone: zone(),
-              readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
-            });
       // And told, as its input goes, what the record holds now of what was frozen: never more.
       const briefRoutine = message.checkInId === null ? undefined : handedBrief(record, briefIds);
       const started =
@@ -4673,7 +4671,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         chatText,
         brief?.handoff,
         asksAnew ? requestFilesText(message) : undefined,
-        lateHandoff,
+        lateHandoff?.text,
         briefRoutine && briefRunText(briefRoutine),
         note?.context,
         later && !isNew ? broughtLaterNote(task.id) : undefined,
