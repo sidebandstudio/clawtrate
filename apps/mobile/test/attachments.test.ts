@@ -73,6 +73,8 @@ const native = vi.hoisted(() => ({
   free: 64_000_000_000,
 }));
 
+const announced = vi.hoisted((): string[] => []);
+
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
   const motion = (await import("./animated-native.ts")).animatedNative();
@@ -98,7 +100,7 @@ vi.mock("react-native", async () => {
     },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
-      announceForAccessibilityWithOptions: () => {},
+      announceForAccessibilityWithOptions: (words: string) => announced.push(words),
       sendAccessibilityEvent: () => {},
     },
     ActionSheetIOS: {
@@ -1417,10 +1419,12 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     await type(drawn, "What is in these?");
     const picked = deferred<Picked>();
     drawn.pickers.photos = () => picked.promise;
+    announced.length = 0;
     await act(async () => pick(drawn, "photos"));
     await press(one(drawn, "send"));
     await act(() => sleep(50));
     expect(sent()).toEqual([]);
+    expect(announced).toEqual(["Adding your files…"]);
     expect(texts(drawn, "attach-line")).toEqual(["Adding your files…"]);
     expect(one(drawn, "send").props).toMatchObject({
       disabled: true,

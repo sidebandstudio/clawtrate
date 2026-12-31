@@ -31,6 +31,11 @@ export const NOT_A_PICTURE = "This isn't a picture this app opens.";
 export const TOO_LARGE = "This picture is larger than this app opens.";
 export const NOT_NOW = "Try again in a moment.";
 export const NO_ANSWER = "The default app took too long to answer.";
+export const NO_ROOM =
+  "There isn't enough room on this computer's disk. Free some space, then try again.";
+export const NOT_WRITTEN =
+  "Clawtrate couldn't save a copy. Use the picture menu to save it in another folder.";
+export const NO_APP = "The default app didn’t open the picture.";
 /** How long the system may take to open one picture, before the next one gets its turn (#1412). */
 export const OPEN_DEADLINE_MS = 20_000;
 
@@ -116,6 +121,8 @@ export function pictureFileName(title: unknown): string {
 }
 
 const refused = (message: string): OpenPictureResult => ({ status: "failed", message });
+const isFull = (error: unknown) =>
+  ["ENOSPC", "EDQUOT"].includes((error as NodeJS.ErrnoException | null)?.code ?? "");
 const identity = (file: Stats) => [file.dev, file.ino, file.birthtimeMs].join(":");
 
 // Check the actual bytes even for a same-size edit. Never open a link or another
@@ -135,8 +142,14 @@ async function unchanged(path: string, id: string, bytes: Uint8Array) {
   }
 }
 
+// Takes away a file this process made. A link or another file that took its name stays.
+async function removeOwn(path: string, id: string) {
+  const info = await lstat(path);
+  if (info.isFile() && identity(info) === id) await rm(path);
+}
+
 /** A receipt holds a number and file identity, never a path supplied to the opener. */
-async function savePicture(root: string, folder: string, name: string, bytes: Uint8Array) {
+export async function savePicture(root: string, folder: string, name: string, bytes: Uint8Array) {
   const dir = await realpath(folder);
   const candidate = (n: number) => join(dir, n === 1 ? name : numberedFileName(name, n));
   const hash = createHash("sha256")
@@ -163,14 +176,20 @@ async function savePicture(root: string, folder: string, name: string, bytes: Ui
       throw error;
     });
     if (!file) continue;
-    let id: string;
+    let made: Stats | null = null;
     try {
       await file.writeFile(bytes);
       await file.sync();
-      id = identity(await file.stat());
-    } finally {
+      made = await file.stat();
       await file.close();
+    } catch (error) {
+      // The unfinished file goes again (#8968). Whatever fails here, the first error is the reason.
+      made ??= await file.stat().catch(() => null);
+      await file.close().catch(() => {});
+      if (made) await removeOwn(path, identity(made)).catch(() => {});
+      throw error;
     }
+    const id = identity(made);
     // A missing receipt can cost a second copy, never an overwrite.
     const temp = join(root, randomUUID());
     try {
@@ -245,10 +264,8 @@ export class OpenedPictures {
         const folder = await this.host.choose();
         if (!folder) return { status: "cancelled" };
         path = await savePicture(this.root, folder, name, bytes);
-      } catch {
-        return refused(
-          "Clawtrate couldn't save a copy. Use the picture menu to save it in another folder.",
-        );
+      } catch (error) {
+        return refused(isFull(error) ? NO_ROOM : NOT_WRITTEN);
       }
     }
     const saved: SavedPicture = {
@@ -269,7 +286,7 @@ export class OpenedPictures {
     if (!answer) return { status: "opened", saved };
     return {
       status: "failed",
-      message: answer === NO_ANSWER ? NO_ANSWER : "The default app didn’t open the picture.",
+      message: answer === NO_ANSWER ? NO_ANSWER : NO_APP,
       saved,
     };
   }

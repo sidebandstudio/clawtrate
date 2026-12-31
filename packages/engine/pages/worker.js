@@ -711,10 +711,12 @@ if (asApp) {
       (a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : 1),
     ));
   };
-  const put = ({ id, collection: key, values, createdAt, updatedAt, by }) => {
+  const put = ({ id, collection: key, values, createdAt, updatedAt, by, revision }) => {
     const collection = collections.get(key) ?? { records: new Map(), items: null };
     collections.set(key, collection);
-    collection.records.set(id, Object.freeze({ ...values, id, createdAt, updatedAt, by }));
+    const item = { ...values, id, createdAt, updatedAt, by };
+    Object.defineProperty(item, "$revision", { value: revision });
+    collection.records.set(id, Object.freeze(item));
     collection.items = null;
   };
   const drop = (id) => {
@@ -733,13 +735,19 @@ if (asApp) {
           if (entry === undefined || entry === null)
             return refused(set, "There is no entry to update.");
           const id = typeof entry === "string" ? entry : entry.id;
-          const op = { op: "update", id, set };
+          const op = { op: "update", collection: key ?? null, id, set };
           if (typeof entry !== "string")
             op.seen = Object.fromEntries(Object.keys(set).map((key) => [key, entry[key] ?? null]));
           await write(op);
           return collections.get(key)?.records.get(id) ?? null;
         },
-        remove: async (id) => void (await write({ op: "remove", id })),
+        remove: async (entry) => {
+          if (typeof entry === "string") await write({ op: "remove", id: entry, collection: key });
+          else {
+            if (!entry?.$revision) throw new TypeError("Open the entry again before deleting it.");
+            await write({ op: "remove", id: entry.id, collection: key, revision: entry.$revision });
+          }
+        },
         subscribe: listen,
       });
     return actions.get(key);

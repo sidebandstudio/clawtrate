@@ -77,6 +77,28 @@ export const AGENT_FACTS: Readonly<
   },
 };
 
+/**
+ * Whether an install's command is npm's on a Windows PC, which comes with Node.js. Only `npm.cmd`
+ * says so: up to v0.2.243 an engine on a Mac or Linux gave a line that starts with `npm` too.
+ */
+export const usesNpm = (command: string): boolean => /^npm\.cmd /u.test(command);
+
+/**
+ * An agent that isn't there and whose row leads with npm's command: OpenCode on Windows. Its maker's
+ * page there is a list of loose files, which no look finds where a person unpacks them.
+ */
+export const leadsWithCommand = (
+  row: Pick<EngineAgent, "agent" | "state" | "canInstall" | "installCommand">,
+): boolean =>
+  row.agent === "opencode" &&
+  row.state === "not-found" &&
+  !row.canInstall &&
+  usesNpm(row.installCommand ?? "");
+
+/** Whether an install's command is for Windows' PowerShell: the row says nothing else of its system. */
+export const onWindows = (command: string | null): boolean =>
+  command !== null && (usesNpm(command) || /\| iex$/u.test(command));
+
 /** Agents with a separate setup row when the engine cannot start the next step. */
 export const BY_HAND: readonly EngineAgentKind[] = ["opencode", "kiro", "copilot"];
 
@@ -161,8 +183,9 @@ export const FIRST_RUN_WORDS = {
    */
   homebrewAhead:
     "Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.",
-  updateYourself: (name: string, version: string) =>
-    `Clawtrate can't update this copy of ${name}. Update it to version ${version} the way you installed it, then press Check again.`,
+  /** `later`: any later version will do too. */
+  updateYourself: (name: string, version: string, later = false) =>
+    `Clawtrate can't update this copy of ${name}. Update it to version ${version}${later ? " or later" : ""} the way you installed it, then press Check again.`,
   ready: "Ready",
   needsPlan: "Needs a paid plan",
   setUp: "Set up",
@@ -198,6 +221,17 @@ export const FIRST_RUN_WORDS = {
   otherWays: "Other ways",
   runCommand: (maker: string, shell: string) =>
     `Run ${maker}'s command in ${shell}, then press Check again.`,
+  /** In its place for npm's command (`usesNpm`): this, `nodeSite`, then `afterNode`. */
+  needsNode: "If you don't have Node.js, install it from",
+  nodeSite: "nodejs.org",
+  afterNode: (maker: string) =>
+    `first. Then run ${maker}'s command in PowerShell and press Check again.`,
+  /**
+   * On Windows, once Check again found nothing: Clawtrate keeps the PATH it was started with. There
+   * `computer` is "this PC", and elsewhere that computer's name, or "your computer".
+   */
+  openAgain: (computer: string) =>
+    `If you just installed it, quit Clawtrate${computer === "this PC" ? "" : ` on ${computer}`} and open it again.`,
   /** OpenCode's own sign-in, which takes any provider. */
   anotherProvider: (_shell: string) => "After signing in to another provider, press Check again.",
   slow: "Installing is taking longer than usual.",
@@ -302,8 +336,8 @@ export const FIRST_RUN_WORDS = {
 export const UPDATE_WITH_GET = {
   updateByHand: "After the update, press Check again.",
   homebrewAhead: "Homebrew offers OpenCode 2, but bots need OpenCode 1.",
-  updateYourself: (name: string, version: string) =>
-    `Clawtrate can't update this copy of ${name} to version ${version}.`,
+  updateYourself: (name: string, version: string, later = false) =>
+    `Clawtrate can't update this copy of ${name} to version ${version}${later ? " or later" : ""}.`,
 };
 
 /**

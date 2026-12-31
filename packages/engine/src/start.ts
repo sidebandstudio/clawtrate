@@ -5,6 +5,7 @@ import type { ChatServiceConfig } from "./chat/service-config.ts";
 import { chatCallers, ChatServices } from "./chat/service.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { uptime } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type AgentAdapter, asksNotYet, unusedSkills } from "@clawtrate/agents";
@@ -169,6 +170,7 @@ import {
   type TurnClock,
   type TurnRunner,
 } from "./turns/runner.ts";
+import { awakeTime, readAwake } from "./turns/awake.ts";
 import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult, Decider } from "./types.ts";
 import { DECIDERS } from "./commands.ts";
@@ -236,7 +238,10 @@ export interface StartEngineOptions {
   agents: ReadonlyMap<string, AgentAdapter>;
   /** Only tests opt in while remote turns are off. */
   remoteTurns?: boolean;
-  /** The environment an agent's program is started with: nothing else reaches it. */
+  /**
+   * The environment an agent's program is started with: nothing else reaches it. Read at each start
+   * of one, so a change its owner makes in it holds for the next.
+   */
   env: Readonly<Record<string, string>>;
   /** Where other products' homes are looked for; without it, importing is not available. */
   importFrom?: ImportFrom;
@@ -383,6 +388,8 @@ export const RUNS_PAUSED_MS = 2 * 60_000;
 export const SYSTEM_CLOCK: TurnClock = {
   now: Date.now,
   elapsed: () => performance.now(),
+  awake: readAwake,
+  up: () => uptime() * 1000,
   after(ms, fn) {
     const timer = setTimeout(fn, ms);
     timer.unref();
@@ -945,17 +952,24 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const resolveBot = createBotResolver({ record, botsRoot, rules, elsewhereRules, profile });
     // Ends with the record: what a turn changed in its bot's memory files is that turn's.
     watchMemory({ record, botsRoot, profile }, clock.now, later);
-    namer = createNamer({ record, agents, resolveBot, env: { ...env }, now: clock.now });
+    namer = createNamer({ record, agents, resolveBot, env, now: clock.now });
     const questionLog = log ?? logTo(process.stderr);
     if (copied() === undefined) await recoverQuestionFolders(folder, questionLog);
     else later(() => void recoverQuestionFolders(folder, questionLog));
+    // Whether a run found running may go on is held to the time this computer was awake since. The
+    // start doesn't wait for that, which can take seconds: only such a run does (`pastLimit`).
+    record.awake = awakeTime(clock);
+    const wasRunning = record.view((state) =>
+      state.unfinishedTurns().some(({ id }) => state.awakeAt(id) !== undefined),
+    );
+    if (wasRunning) void record.awake.look();
     asker = createAsker({
       home: folder,
       log: questionLog,
       ...options.questionTimers,
       record,
       agents,
-      env: { ...env },
+      env,
       now: clock.now,
     });
     // The agents' tools, on the socket's listener; handed-over files and a person's are kept in
@@ -984,7 +998,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       record,
       limitReads,
       agents,
-      env: { ...env },
+      env,
       cwd: folder,
       clock,
       ...(setUp === undefined ? {} : { setUp }),
@@ -1017,7 +1031,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ? undefined
         : {
             find: () => findT3({ env, home: setUp.home, platform: process.platform }),
-            env: { ...env, HOME: setUp.home },
+            get env() {
+              return { ...env, HOME: setUp.home };
+            },
             cwd: setUp.home,
           });
     tools = createToolEndpoint({
@@ -1485,7 +1501,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         loading,
         near,
         clock,
-        env: { ...env },
+        env,
         situation,
         tools,
         files: (taskFiles = createTaskFiles(folder, record, files, botsRoot)),
@@ -1562,6 +1578,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         record,
         clock,
         recheckBot: (botId, signal) => recheckFolder(record, botsRoot, botId, signal),
+        bootedAt: scheduledFrom - uptime() * 1000,
         // A bot asks before a step on this Mac's screen: a later answer would find another screen.
         mayEnd: (turnId) => turns.onlyAsks(turnId) && tools?.usedMac(turnId) !== true,
         lostFiles,

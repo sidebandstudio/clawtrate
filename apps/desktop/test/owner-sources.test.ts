@@ -295,6 +295,10 @@ const ALLOWED: Record<string, string> = {
     "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
   "apps/desktop/src/main/speech-request.ts:TOO_FAST":
     "static, the services' codes for a pace that is too fast",
+  "apps/desktop/src/main/opening-window.ts:openingWindow>placed":
+    "per window, the logo and at most one line; both go with the cover, once its page is there",
+  "apps/desktop/src/main/opening-window.ts:openingWindow>timers":
+    "per window, its two waits; cleared once its page is there, a start fails or the window closes",
   "apps/desktop/src/main/window-used.ts:MODIFIERS": "static, the four keys held with another",
   "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.bots":
     "static, an empty list copied on write",
@@ -328,6 +332,7 @@ const ALLOWED: Record<string, string> = {
     "the missed requests on computers that answered, kept only while choosing what to notify in this pass",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
   "packages/core/src/routines.ts:ROUTINE_SKIPS": "static, the five reasons an engine skips a run",
+  "packages/core/src/routines.ts:MISSED_WHYS": "static, the two reasons nothing ran a routine",
   "packages/core/src/routines.ts:RUN_WAITS": "static, the five things a run waits for",
   "packages/core/src/routines.ts:ROUTINE_FAILURES": "static, the eleven kinds of failed run",
   "packages/core/src/routines.ts:initialRoutinesState.routines":
@@ -427,6 +432,10 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/engine/scripted-agents.ts:SCRIPTED_TOOLS":
     "static, the nine made-up tools a scripted session says it has",
   "apps/desktop/src/engine/login-path.ts:NAMES": "static, the four names read from a login shell",
+  "apps/desktop/src/engine/login-path.ts:KEPT":
+    "static, the three names kept of a login shell's answer",
+  "apps/desktop/src/engine/login-path.ts:STARTS":
+    "static, the calls of an adapter that start its program or look for it",
   "apps/desktop/src/engine/login-path.ts:DEBUG_TRAP_SHELLS": "static, five shell names",
   "apps/desktop/src/engine/mode.ts:REAL_KINDS": "static, the two agent kinds a run may name",
   "apps/desktop/src/main/update/computer-versions.ts:computerVersions>saved":

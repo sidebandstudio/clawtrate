@@ -3,6 +3,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
+import { ENGINE_UNCONFIRMED } from "@clawtrate/core";
 import { FOLLOW_LOOK_MS, type AgentWork, type SubscriptionLook } from "./agents/setup.ts";
 import {
   appSettingChange,
@@ -1531,17 +1532,22 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       : undefined;
     const you = record.view((state) => viewerShown(state, viewer));
     const personAt = tools?.personAtMac?.task();
+    const checking = ({ running }: ShellTask) =>
+      running !== undefined && tools?.checkingApps?.has(running.turnId);
     const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
     const limitOf = (id: string) => (connection.limitIn ? near?.minutes(id) : undefined);
     const rows =
       personAt === undefined &&
       usedIn === undefined &&
-      !tasks.some(({ id }) => loading?.has(id) || limitOf(id) !== undefined)
+      !tasks.some(
+        (task) => checking(task) || loading?.has(task.id) || limitOf(task.id) !== undefined,
+      )
         ? tasks
         : tasks.map((task) => ({
             ...task,
             ...(task.id === personAt && { personAtMac: true as const }),
             ...(task.id === usedIn && { usesMac: true as const, ...tools?.macSession?.seen() }),
+            ...(checking(task) && { checkingApp: true as const }),
             ...(loading?.has(task.id) && { loadsTools: true as const }),
             ...(limitOf(task.id) !== undefined && { limitIn: limitOf(task.id)! }),
           }));
@@ -1602,7 +1608,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           viewer,
         ),
         ...(managing && doesOwners(viewer.standing) && lastEndedImportId && { lastEndedImportId }),
-        ...(seesAccounts(connection) && accounts && { connections: accounts }),
+        ...(sees && accounts && { connections: accounts }),
+        // No account yet to carry readsAsk. A team may have just its owner left.
+        ...(sees &&
+          accounts?.length === 0 &&
+          you && {
+            connectionReadsAsk: record.view((state) => state.severalPeople()),
+          }),
         ...(connection.apps &&
           apps && {
             apps: connection.appsStay ? apps : apps.filter((app) => app.botId),
@@ -3283,7 +3295,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           // A press taken while another task has the Mac would end the wait with nothing looked at.
           const inUse =
             request.status === "open" && request.action?.macBlocked !== undefined && !declines
-              ? tools?.macInUse?.(request.turnId)
+              ? tools?.macInUse?.(request.turnId, watchesMac(connection))
               : undefined;
           if (inUse !== undefined) return { t: "result", id, ok: false, reason: inUse };
           // Its card stays as it is while the bot's settings file can't be opened, to be pressed again.
@@ -3362,8 +3374,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         // A Stop reaches its bot also while nothing can be written, and is written after.
         if (kind !== "turn.stop" || !isRefusedWrite(error) || options.stopUnsaved?.(sent) !== true)
           throw error;
-        // Nothing of it is in the record yet for the app to wait for.
-        return { t: "result", id, ok: true, committed: false, sequence: 0, made: [], at: sent.at };
+        // Until then it can be lost, so the app never hears that it is done.
+        return { t: "result", id, ok: false, reason: ENGINE_UNCONFIRMED, kind: "unconfirmed" };
       }
       const { committed, receipt, events } = done;
       if (committed && receipt.status === "accepted") {
@@ -3421,6 +3433,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const { refusedFor, refusedKind, refusedDetail } = receipt;
         const error = receipt.error ?? "refused";
         const reason = error === STILL_ARRIVING ? stillArriving(payload.botId) : error;
+        // A replay can arrive after the brief has moved or been replaced. A receipt
+        // never points to the replacement or reveals a routine in a different chat.
+        const briefId = refusedDetail?.briefId;
+        const showBrief =
+          kind === "checkin.create" &&
+          receipt.kind === kind &&
+          scopes.includes("read") &&
+          typeof briefId === "string" &&
+          typeof payload.taskId === "string" &&
+          payload.purpose === "brief" &&
+          record.view((state) => {
+            const existing = state.checkIn(briefId);
+            return (
+              existing?.purpose === "brief" &&
+              existing.botId === payload.botId &&
+              existing.target === "one-task" &&
+              existing.taskId === payload.taskId
+            );
+          });
         if (refusedKind === "app-record-changed") {
           // As it is now, for the writer to look at: the receipt keeps no value.
           const { appId } = payload;
@@ -3442,6 +3473,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           id,
           ok: false,
           reason,
+          ...(showBrief && { briefId }),
           ...(refusedFor !== null && { taskId: refusedFor }),
           ...(refusedKind !== null && { kind: refusedKind }),
           ...(refusedKind === "week-limit" &&
@@ -3753,7 +3785,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   // An app of the owner's on this computer that follows the shell and can't carry requests: an
   // older one, said apart from none open. A device can't be told apart from a phone, so only this one.
-  computerRequests?.olderApp(() => {
+  computerRequests?.unavailableApp((from) => {
+    if (from !== THIS_COMPUTER) return { mac: devices.name(from) };
     for (const connection of connections) {
       const { scopes, deviceId } = connection;
       if (
@@ -3763,9 +3796,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         !connection.refused &&
         isLocalOwner(connection, scopes, deviceId)
       )
-        return { mac: names.own() };
+        return { mac: names.own(), older: true };
     }
-    return undefined;
+    return { mac: names.own() };
   });
   /** Makes `connection` one the engine may ask, once, until it closes; asked only while `isCarrier`. */
   const carries = (connection: Connection): void => {
@@ -6017,6 +6050,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   });
   const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
   const unsubscribeSession = tools?.macSession?.subscribe(queueShell);
+  const unsubscribeChecking = tools?.checkingApps?.subscribe(queueShell);
   const unsubscribeLoading = loading?.subscribe(queueShell);
   const unsubscribeTrying = live?.onTrying((taskId, turnId, trying) => {
     for (const connection of connections)
@@ -6045,6 +6079,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeCopied?.();
     unsubscribePerson?.();
     unsubscribeSession?.();
+    unsubscribeChecking?.();
     unsubscribeLoading?.();
     unsubscribeTrying?.();
     devices.close();

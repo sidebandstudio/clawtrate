@@ -82,7 +82,16 @@ import {
   settingsDotTone,
   Top,
 } from "../components/Top.tsx";
-import { Button, Dot, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
+import {
+  Button,
+  Dot,
+  dotColor,
+  Name,
+  RoundButton,
+  Txt,
+  UnreadDot,
+  foldState,
+} from "../components/ui.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { GATEWAY_APPEARANCE, gatewayState, phoneMachine } from "../presentation/gateway-state.ts";
 import { StateMark } from "../components/StateMark.tsx";
@@ -383,7 +392,7 @@ function ChatsToggle({ bot, open, onToggle }: { bot: Bot; open: boolean; onToggl
       accessibilityLabel={redact(
         [`${bot.name}'s chats`, sharedMachineLabel(runtime)].filter(Boolean).join(", "),
       )}
-      accessibilityState={{ expanded: open }}
+      {...foldState(open)}
       onPress={() => onToggle()}
       style={({ pressed }) => ({
         width: TOUCH.taskRow,
@@ -1301,7 +1310,7 @@ function HomeInner({
         testID="hidden-toggle"
         accessibilityRole="button"
         accessibilityLabel={`${hiddenToggleWords(everyBotHidden, hiddenOpen)}, ${model.hidden.length}${hiddenUnread ? ", unread" : ""}`}
-        accessibilityState={{ expanded: hiddenOpen }}
+        {...foldState(hiddenOpen)}
         onPress={() => setHiddenOpen((was) => !was)}
         style={({ pressed }) => ({
           minHeight: TOUCH.taskRow,
@@ -1880,9 +1889,14 @@ function HomeInner({
                     ))}
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Name weight="strong" size={S["text-base"]} numberOfLines={1}>
+                    {/* Not `Name`, which cuts a word longer than its line. */}
+                    <Txt
+                      weight="strong"
+                      size={S["text-base"]}
+                      numberOfLines={stack ? undefined : 1}
+                    >
                       {redact(team.name)}
-                    </Name>
+                    </Txt>
                     <Txt size={S["text-md"]} color="text-muted" numberOfLines={stack ? 2 : 1}>
                       {detail}
                     </Txt>

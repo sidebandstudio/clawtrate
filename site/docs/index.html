@@ -1386,17 +1386,22 @@
               before turning them on.
             </p>
             <p>
-              If an import stops partway, check the same source again to bring over the rest.
-              Nothing already here is copied twice. A bot with the same name as one you have stays
-              separate and gets a label.
+              If an import stops partway, choose <b>Finish</b> to bring over the rest. If Clawtrate
+              can’t tell what’s left, it shows <b>Check again</b> instead. Nothing already here is
+              copied twice. A bot with the same name as one you have stays separate and gets a
+              label.
             </p>
             <p>
               Check the same source again for new messages in chats you brought over. Select the
               bots that say <b>Check for new messages</b> and choose <b>Bring over what’s new</b>.
+              The result says how many new messages came for each bot, or
+              <b>No new messages came over</b>.
             </p>
             <p>
-              A bot you bring over doesn’t ask before changes. To change that, turn on
-              <b>Ask before changes</b> in the bot’s settings.
+              Before you bring bots over, leave <b>Let it work without asking</b> or choose
+              <b>Ask me first</b>. The choice covers every new bot in the group. Bots already here
+              keep their setting. To change it for one bot later, use <b>Ask before changes</b> in
+              the bot’s settings.
             </p>
             <p>
               A bot that doesn’t ask before changes can’t read a group chat brought over from
@@ -1484,6 +1489,10 @@
               refer to another task, drag it into the message or pick it with <b>@</b>.
             </p>
             <p>
+              A chat holds up to 1 GB of files, and each file can be up to 32 MB. When a chat is
+              full, send the file in a new task.
+            </p>
+            <p>
               To let a bot read another chat, open the bot’s task. Choose
               <b>Link in this chat</b> from the other chat’s menu or from its result in
               <b>Search</b>. Sending the link can let the bot read later messages there too.
@@ -1547,6 +1556,18 @@
             <p>
               To ask about a message, choose <b>Reply in a thread</b> on it. The bot’s answers
               appear in that thread too. To open it again, choose the reply count under the message.
+            </p>
+            <p>
+              To keep an answer, choose <b>More</b> → <b>Save answer</b> under it. To read it later,
+              open <b>Search</b> and choose <b>Saved</b>. <b>Remove</b> takes it off that list and
+              leaves the chat as it is.
+            </p>
+            <p>
+              To go on from an earlier answer in a second task, choose <b>More</b> →
+              <b>New task from here</b> under it. The new task starts with the conversation up to
+              that answer, at most its last 198 messages, and their files. The first task stays as
+              it is, and nothing runs until you send a message. A bot team’s chat doesn’t offer
+              this.
             </p>
             <p>
               While a bot works, a line at the end of the chat says what it’s doing, such as
@@ -1642,9 +1663,10 @@
               can choose <b>Undo</b> until the time the run was due.
             </p>
             <p>
-              You can also start from a text message you sent to a bot. Under it, choose
-              <b>More</b> → <b>Make routine</b>. The form opens with its words, and nothing is saved
-              until you create the routine. A message with files or a quote doesn’t offer this.
+              You can also start from a message you sent to a bot. Under it, choose <b>More</b> →
+              <b>Make routine</b>. The form opens with its words and files, and nothing is saved
+              until you create the routine. If a file is missing, choose it again or remove it
+              first. A message with a quote doesn’t offer this.
             </p>
             <p>
               A routine can keep up to 10 files to use in each run. Choose <b>Add a file</b> when
@@ -1800,12 +1822,23 @@
               and you review the suggested setup before saving.
             </p>
             <p>
+              For a quicker start, choose <b>Research and write</b>, <b>Look after my website</b> or
+              <b>Plan a trip</b> under <b>Start with</b> in <b>New team</b>. That fills in a goal,
+              roles and an example task you can edit. The choices show while the team’s name and
+              goal are empty.
+            </p>
+            <p>
               In a team’s chat, messages go to the lead bot, or to any teammate you name with
               <b>@</b>. Each bot keeps its own permissions; joining shares no logins, accounts,
               memory or other chats. In some team chats, though, any bot on the team may see the
               messages there, including details from your accounts. To check, click the team’s name
               at the top of the chat to open <b>Who can see this?</b> From there, choose
               <b>Bot teams</b> to open its settings and <b>Edit team</b> or <b>Remove team</b>.
+            </p>
+            <p>
+              To send a team a message later, open its chat and choose <b>Schedule a message…</b> at
+              the top. Pick one time or a repeating schedule. The answer comes in the same chat. The
+              message is words only, so it can’t bring files.
             </p>
           </section>
           <section class="sec" id="other-machines" aria-labelledby="other-machines-title">
@@ -1949,7 +1982,8 @@
             </p>
             <p>
               If another bot starts work after you confirm <b>Restart to Update</b>, Clawtrate asks
-              again before it stops that bot.
+              again before it stops that bot. It also asks before you lose a recording that hasn’t
+              become text yet.
             </p>
             <p>
               If it says “Couldn’t install”, quit Clawtrate, drag it from Downloads to Applications
@@ -2358,6 +2392,11 @@
               it keeps happening.
             </p>
             <p>
+              While a bot uses This Mac, its chat shows a small live picture of the screen. Select
+              it to watch or take control. To close it in that chat, choose
+              <b>Hide the picture in this chat</b>. <b>Show the picture</b> brings it back.
+            </p>
+            <p>
               If you keep using the Mac, the bot ends its run and asks you to tell it when it can go
               on.
             </p>
@@ -2708,6 +2747,10 @@
               For one task, open <b>Details</b> in the Work pane and choose <b>On</b> or
               <b>Off</b> under <b>Notifications</b>. The choice with the bot’s name, such as
               <b>Otto’s own</b>, follows the bot’s switch again.
+            </p>
+            <p>
+              When a run stops at its time limit, its chat is marked unread and you get a
+              notification that says “Stopped at the time limit.”
             </p>
             <p>
               Turn on <b>Quiet hours</b> to pause notifications every day between two times you set.
@@ -3373,6 +3416,11 @@
               to a message, choose <b>Open the task at its latest</b>.
             </p>
             <p>
+              When replies are waiting to be read, choose <b>Unread</b> before you type. It lists
+              them from all your bots and connected computers, oldest first. Questions and approvals
+              stay in <b>Needs you</b>.
+            </p>
+            <p>
               While Clawtrate isn’t connected to the bots’ computer, Search leaves out messages and
               files, and says so.
             </p>
@@ -4005,6 +4053,12 @@
               Reports are public. Take out tokens, private hostnames, IP addresses, usernames and
               real chats before you post. For a vulnerability,
               <a href="#report-a-security-issue">report a security issue</a> instead.
+            </p>
+            <p>
+              To write to the Clawtrate team privately instead, open <b>Get help</b>, choose
+              <b>Report a problem</b> and edit the report. <b>Write to us privately</b> copies it
+              and opens our contact page. Paste it there and send it. The report isn’t sent by
+              itself.
             </p>
           </section>
         </article>

@@ -77,7 +77,7 @@ import { dragThread, LINK_CHAT_WORDS, linksHere } from "../thread-links.ts";
 import { couldnt, TASK_FAILED, TASK_MENU_WORDS } from "../task-menu.ts";
 import { runsBots } from "../whose.ts";
 import { shortcutKeys } from "../shortcut-keys.ts";
-import { findIn, indexLinks, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
+import { findIn, linkIndex, nameRank, rankGroups, rankRows, textRank } from "./match.ts";
 import {
   announcement,
   asksRoutines,
@@ -473,6 +473,9 @@ const ALLOWED_FOUND_BY = ["always allow"];
 /** What a bot's own settings call it, macOS's two permissions, and the button that pauses a bot. */
 const COMPUTER_USE_FOUND_BY = ["mac access", "screen recording", "accessibility", "take control"];
 
+/** The same one each time: a new empty list would match every name again on each word of a reply. */
+const NO_UNREAD: never[] = [];
+
 export function SearchPalette({
   state,
   unreadSeen,
@@ -630,7 +633,7 @@ export function SearchPalette({
     [others, botHomes],
   );
   const unread = useMemo(() => {
-    if (!unreadSeen || choosing || query) return [];
+    if (!unreadSeen || choosing || query) return NO_UNREAD;
     const hidden = state.sidebar?.prefs?.hidden ?? readRoster(rosterScope(state.connection)).hidden;
     const here = botHomes?.find((home) => home.current);
     const replies = unreadReplies(
@@ -1461,7 +1464,8 @@ export function SearchPalette({
     [bridge],
   );
 
-  const links = useMemo(() => indexLinks(state.transcripts), [state.transcripts]);
+  const [linksOf] = useState(linkIndex);
+  const links = useMemo(() => linksOf(state.transcripts), [linksOf, state.transcripts]);
 
   const computerUse = computerUseShown(state, bridge);
   const t3CodeShown = t3CodeListed(useT3Code(state), state.connection);

@@ -493,6 +493,45 @@ describe("quitting while bots also run in the background on this Mac", () => {
     expect(shown[1]?.detail).toContain("A recording is waiting in Pip's chat.");
   });
 
+  it("#7171: Restart names a waiting update once and checks for another computer with the same name", () => {
+    const home = {
+      id: "desk",
+      name: "Office",
+      connected: false,
+      current: false,
+      bots: [],
+      tasksByBot: {},
+      engineUpdate: { phase: "waiting" as const },
+    };
+    const now = { own: null, background: null, computers: { botHomes: [home] } };
+    const { ask, shown } = quits(now, [1, 0]);
+    const restart = restartQuestion(
+      () => null,
+      () => ask(true),
+      ask.losses,
+    );
+    expect(restart()).toBeUndefined();
+    expect(shown[0]?.message).toBe("Quitting cancels the update waiting for Office. Quit anyway?");
+    expect(restart()).toBeUndefined();
+    expect(shown).toHaveLength(1);
+    home.id = "laptop";
+    expect(restart()).toBe("cancel");
+    expect(shown).toHaveLength(2);
+  });
+
+  it("#7171: Quit asks about a busy bot and an unconfirmed update together, without claiming it was cancelled", () => {
+    const now = {
+      own: engine({ Otto: ["running"] }),
+      background: null,
+      computers: { engineUpdate: { phase: "updating" as const } },
+    };
+    const { ask, shown } = quits(now, [2]);
+    expect(ask()).toBe("cancel");
+    expect(shown).toHaveLength(1);
+    expect(shown[0]?.message).toContain("Otto is still working.");
+    expect(shown[0]?.detail).toContain("The update on another computer isn't confirmed yet.");
+  });
+
   it("#7165: an app entry typed after the window answered needs a fresh yes, and a saved one doesn't", () => {
     const now = { own: null, background: null, entries: 1 };
     const { ask: askQuit, shown } = quits(now, [1, 1]);

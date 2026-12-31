@@ -111,7 +111,6 @@ import {
   type BriefRead,
   MAX_ROUTINE_RUN_TEXT_CHARS,
   type Routine,
-  type RoutineFile,
   type RoutineSchedule,
   type RoutinesState,
 } from "./routines.ts";
@@ -764,6 +763,7 @@ export const RUN: Bound = flagged<Run>()({
   stopErrorAt: NUMBER,
   stopUnconfirmed: FLAG,
   sentAgain: FLAG,
+  notGiven: FLAG,
   sendsAgain: NUMBER,
   failedOn: ID,
   lastSeq: NUMBER,
@@ -1194,6 +1194,11 @@ const engineLine = union<EngineLine, "kind">("kind")({
     agent: ENUM,
   }),
   "folder-tools-off": object<Extract<EngineLine, { kind: "folder-tools-off" }>>()({ kind: ENUM }),
+  "google-access": object<Extract<EngineLine, { kind: "google-access" }>>()({
+    kind: ENUM,
+    botId: ID,
+    botSequence: NUMBER,
+  }),
   "folder-asks-each": object<Extract<EngineLine, { kind: "folder-asks-each" }>>()({ kind: ENUM }),
   "folder-settings-off": object<Extract<EngineLine, { kind: "folder-settings-off" }>>()({
     kind: ENUM,
@@ -1526,6 +1531,9 @@ const missedRun = object<MissedRun>()({
   dueAt: NUMBER,
   timeZone: NAME,
   wallAt: NUMBER,
+  sinceWallAt: NUMBER,
+  days: NUMBER,
+  why: ENUM,
   plan: object<NonNullable<MissedRun["plan"]>>()({ id: BRIEF_ID, name: NAME, until: NUMBER }),
 });
 const limitLowered = object<LimitLowered>()({
@@ -1591,6 +1599,7 @@ const item = flagged<TranscriptItem>()({
   unfinishedIn: BRIEF_ID,
   settingChange: object<NonNullable<TranscriptItem["settingChange"]>>()({
     changeId: ID,
+    rulesBotId: ID,
     setting: ENUM,
     installAgent: ENUM,
     undone: FLAG,
@@ -2260,6 +2269,7 @@ const task = flagged<Task>()({
   routineRun: object<TaskRoutineRun>()({ id: ID, endedAt: NUMBER, failed: FLAG, brief: FLAG }),
   personAtMac: FLAG,
   loadsTools: FLAG,
+  checkingApp: FLAG,
   limitIn: NUMBER,
   usesMac: FLAG,
   sawMac: FLAG,
@@ -2624,7 +2634,8 @@ const routineSchedule = object<RoutineSchedule>()({
   at: NAME,
   name: NAME,
 });
-const routine = object<Routine>()({
+// As the host's state holds one: with its files' ids, never `files`.
+const routine = object<Omit<Routine, "files">>()({
   change: ID,
   id: ID,
   botId: ID,
@@ -2667,19 +2678,9 @@ const routine = object<Routine>()({
   purpose: ENUM,
   reads: list(BRIEF_READS.length, object<BriefRead>()({ kind: ENUM })),
   deliver: object<BriefDelivery>()({ chat: FLAG, phone: FLAG }),
-  files: list(
-    MAX_ROUTINE_FILES,
-    object<RoutineFile>()({
-      // Both file ids are engine UUIDs. The source id lets a lost save reply be matched.
-      id: id(38),
-      from: id(38),
-      // At most 255 UTF-8 bytes, all double quotes in the longest JSON encoding.
-      name: text(255 * 2 + 2),
-      type: text("application/vnd.clawtrate.page".length + 2),
-      size: scalar(8), // At most 32 MiB per file.
-      lost: scalar(4), // Only true, or absent.
-    }),
-  ),
+  // Engine UUIDs. The files' names are read with the routine (`RoutineWhole`).
+  fileIds: list(MAX_ROUTINE_FILES, id(38)),
+  lostFiles: scalar(4),
   cantReword: FLAG,
   whose: object<NonNullable<Routine["whose"]>>()({ name: NAME, owner: FLAG }),
   runningAt: NUMBER,
@@ -2844,6 +2845,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       updateCommand: text(512),
       homebrewAhead: FLAG,
       updateTo: text(100),
+      updateFrom: text(100),
       signingIn: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,
@@ -2887,6 +2889,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   reviewsStarts: FLAG,
   projectFolders: FLAG,
   connections: object<ConnectionsState>()({
+    readsAsk: FLAG,
     reviewed: NUMBER,
     accounts: list(
       MAX_GOOGLE_ACCOUNTS,

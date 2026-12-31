@@ -105,6 +105,7 @@ export function SetUpTaskDialog({
   accounts,
   bots,
   first,
+  start = null,
   offer,
   reviewed,
   stamp,
@@ -118,6 +119,8 @@ export function SetUpTaskDialog({
   bots: readonly Bot[];
   /** The bot chosen as it opens. */
   first: string | null;
+  /** Opens on this job for this bot, and on the account just signed in to where there is one. */
+  start?: { job: Job; botId: string; accountId: string | null } | null;
   offer: GoogleOffer | undefined;
   reviewed: number;
   stamp: HelloStamp;
@@ -140,10 +143,25 @@ export function SetUpTaskDialog({
   onGone: (failed: TaskFailed | null) => void;
   onClose: () => void;
 }) {
-  const [step, setStep] = useState<Step>({ step: "jobs" });
+  const [step, setStep] = useState<Step>(() => {
+    if (!start || !jobsFor(accounts, offer).includes(start.job)) return { step: "jobs" };
+    const { job, botId } = start;
+    const usable = choicesFor(accounts, job, offer).filter(({ needs }) => needs === null);
+    const on =
+      usable.find(({ account }) => account.id === start.accountId) ??
+      (usable.length === 1 ? usable[0] : undefined);
+    const bot = bots.find(({ id }) => id === botId);
+    // With one account and a bot that can use it there is nothing to choose.
+    return on && bot && bot.google?.access === undefined
+      ? {
+          ...{ step: "review", job, reads: false, botId, accountId: on.account.id },
+          ...{ drawn: null, note: null, failed: null },
+        }
+      : { step: "pick", job };
+  });
   /** The first one that can once a job is opened, then whichever the person chooses. */
-  const [botId, setBotId] = useState<string | null>(null);
-  const [accountId, setAccountId] = useState<string | null>(null);
+  const [botId, setBotId] = useState<string | null>(start?.botId ?? null);
+  const [accountId, setAccountId] = useState<string | null>(start?.accountId ?? null);
   /** The bot and account reading was turned on for: no other pair takes that choice over. */
   const [readsOn, setReadsOn] = useState<string | null>(null);
   const [adding, setAdding] = useState<Extract<SignInFor, { kind: "add" }> | null>(null);
