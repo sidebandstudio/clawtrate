@@ -74,6 +74,7 @@ import {
 } from "./tasks/state.ts";
 import { settingsChanged } from "./bots/changes.ts";
 import { botsDeleted, deletedSaid } from "./bots/deleted.ts";
+import { inItsTurn } from "./bots/own-changes.ts";
 import {
   accountsEnded,
   chatsStillUsing,
@@ -1397,7 +1398,10 @@ export class EngineRecord {
     // Who sent a client's messages and routines is the server's word, never the payload's.
     const team = state.team();
     const events = [...decision.events, ...changed].map((event) =>
-      this.#append(command, stamped(command.kind, command.from, event, team)),
+      this.#append(
+        command,
+        inItsTurn(state, command, stamped(command.kind, command.from, event, team)),
+      ),
     );
     for (const event of helpers?.restored() ?? []) events.push(this.#append(command, event));
     // A line about words taken back goes as a waiting message does, so every app drops it.

@@ -117,6 +117,16 @@ export interface Task {
   cantDelete?: true;
 }
 
+/**
+ * On the line of what a bot changed of itself: the turn it did that in, and `setup` when that turn
+ * was asked to set the bot up (`message.send`'s `setup`). Absent on one made outside a turn, and from
+ * an engine before it: an app then draws the line by itself, and never guesses its turn.
+ */
+export interface MadeInTurn {
+  turnId?: string;
+  setup?: true;
+}
+
 /** A bot's change to one of Clawtrate's settings, as its line keeps it (`Message.change`). */
 export interface SettingChange {
   /** The change's own command: `setting.undo` names it. */
@@ -245,7 +255,7 @@ export interface Message {
     to: number;
     undone: boolean;
     replacedBy?: string;
-  };
+  } & MadeInTurn;
   /**
    * On the line that says its bot lowered its own weekly limit to `to` tokens with
    * `set_week_limit`, or set a first one (`from` null): as `limitLowered` is for its daily run
@@ -259,7 +269,7 @@ export interface Message {
     to: number;
     undone: boolean;
     replacedBy?: string;
-  };
+  } & MadeInTurn;
   /**
    * On a message the engine wrote in a bot team's chat, or a task under it: the run it asked
    * `fromBot` for, in `fromTask`, ended without finishing. Its text says so in plain words; it is
@@ -1442,6 +1452,7 @@ export type TaskLine =
       kind: "skill-learned";
       botId: string;
       turnId: string;
+      setup?: true;
       changeId: string;
       name: string;
       change: "made" | "changed";
@@ -1553,7 +1564,7 @@ export type TaskLine =
    * turned on (`asking`). `bot.setting.undo` naming `changeId` puts back what was there while the
    * setting is as the change left it; `undone` once it has.
    */
-  | {
+  | ({
       kind: "bot-setting-changed";
       botId: string;
       changeId: string;
@@ -1561,13 +1572,13 @@ export type TaskLine =
       job?: string;
       jobCut?: boolean;
       undone: boolean;
-    }
+    } & MadeInTurn)
   /**
    * `mac-view-only`: the task's bot changed itself to View only (`MacLevel`). `computer.level.undo`
    * naming `changeId` puts back what was there, while the level is as the change left it; `undone`
    * once it has.
    */
-  | { kind: "mac-view-only"; botId: string; changeId: string; undone: boolean }
+  | ({ kind: "mac-view-only"; botId: string; changeId: string; undone: boolean } & MadeInTurn)
   /**
    * `asking-turned-off`: the person turned the task's bot's Ask before changes off, on the card it
    * asked with (`AgentRequest.stopAsking`), from its next run. `by`: the owner, or a paired device
@@ -1604,7 +1615,7 @@ export type TaskLine =
    * the Undo, null where the model offers none. `replacedBy` is the engine's own: the command that
    * changed the setting after this change, which Undo never replaces.
    */
-  | {
+  | ({
       kind: "run-setting-changed";
       botId: string;
       changeId: string;
@@ -1614,8 +1625,8 @@ export type TaskLine =
       to: string;
       undone: boolean;
       replacedBy?: string;
-    }
-  | {
+    } & MadeInTurn)
+  | ({
       kind: "run-setting-changed";
       botId: string;
       changeId: string;
@@ -1624,7 +1635,7 @@ export type TaskLine =
       to: false;
       undone: boolean;
       replacedBy?: string;
-    }
+    } & MadeInTurn)
   /**
    * `skill-left`: the engine left something in a place of the bot's skills as it was. `reason` is
    * `in-the-way` for something that is not the link the engine makes, at a name it makes one or at

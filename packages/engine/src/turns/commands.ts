@@ -395,6 +395,8 @@ export function sendToTask(
     again?: string;
     /** Whether what it sends again was an instruction (`turns/repeats-answer.ts`). */
     instruction?: boolean;
+    /** It asks the bot to set itself up, as its app said. */
+    setup?: true;
     /** The task's bot, for a task the same write makes; kept in no event. */
     botId?: string;
     /** Who the words the engine carries are from (`turns/speaker.ts`). */
@@ -1948,6 +1950,9 @@ const PERSON: Record<string, Decider> = {
       ...(again !== undefined && { again }),
       ...(named !== undefined && {
         instruction: all ? all.instruction : wasInstruction(state, taskId, named),
+      }),
+      ...((command.payload.setup === true || (again !== undefined && state.asksSetup(again))) && {
+        setup: true as const,
       }),
     };
     const running = state.runningTurn(taskId);
