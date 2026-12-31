@@ -68,7 +68,13 @@ import {
   stepLine,
   toSetUp,
 } from "./first-run-words.ts";
-import { anotherRuns, sameComputer, shownAttempt, useLocalStops } from "./local-sign-in-stop.ts";
+import {
+  anotherRuns,
+  isOver,
+  sameComputer,
+  shownAttempt,
+  useLocalStops,
+} from "./local-sign-in-stop.ts";
 import { ServerIcon } from "./machine-icons.tsx";
 import { MACHINE_WORDS } from "./machine-words.ts";
 import { sameSignIn } from "./run-sign-in.ts";
@@ -929,6 +935,10 @@ export function AwaySignIn({
   /** A sign-in being replaced after a new connection: the hello it is replaced for, until it is. */
   const replacing = useRef<number | null>(null);
   const [starting, setStarting] = useState(false);
+  /** A Cancel whose stop had no answer: nothing starts and nothing goes back until it is over. */
+  const [unstopped, setUnstopped] = useState<
+    (Parameters<typeof isOver>[0] & { asking: boolean }) | null
+  >(null);
   /** This step's sign-in has ended there: leaving stops nothing. */
   const [over, setOver] = useState(false);
   useEffect(() => {
@@ -936,13 +946,17 @@ export function AwaySignIn({
   }, [over]);
   /** Whether the step is on screen; false once it has left. */
   const shown = useRef(false);
-  const stop = () => {
+  /** Whether it was answered. */
+  const stop = (): Promise<boolean> => {
     live.current = false;
     // Back still stops the code step, but another computer must never receive its stop.
-    if (repair && !repair.canStop()) return Promise.resolve();
+    if (repair && !repair.canStop()) return Promise.resolve(true);
     return bridge
       .invoke({ type: "stopAgentSignIn", agent, away: true, ...named, ...page.current })
-      .catch(() => {});
+      .then(
+        () => true,
+        () => false,
+      );
   };
   /** Ends what is held: what was typed goes with it. */
   const drop = () => {
@@ -950,7 +964,7 @@ export function AwaySignIn({
     setCode("");
   };
   const start = (open: boolean) => {
-    if (pending.current !== null || (repair && !repair.current())) return;
+    if (pending.current !== null || unstopped || (repair && !repair.current())) return;
     repair?.note();
     replacing.current = null;
     pending.current = hello;
@@ -1024,15 +1038,39 @@ export function AwaySignIn({
   const cancel = () => {
     repair?.note();
     const mine = ++tries.current;
-    const cancelled = held?.id;
+    const ending = unstopped ?? {
+      attempt: held?.id,
+      starting: false,
+      before: row.lastSignInId,
+      ran: row.signingIn,
+    };
+    if (unstopped) setUnstopped({ ...unstopped, asking: true });
     drop();
     setStarting(true);
-    void stop().then(() => {
+    void stop().then((answered) => {
       if (tries.current !== mine) return;
       setStarting(false);
-      onBack?.({ cancelled });
+      if (answered) return stopped(ending.attempt);
+      // It may still run there: leaving asks once more.
+      live.current = true;
+      setUnstopped({ ...ending, asking: false });
     });
   };
+  const stopped = (cancelled: string | undefined) => {
+    setUnstopped(null);
+    onBack?.({ cancelled });
+  };
+  // The engine's row can say it too: that one's own end, or another that runs in its place.
+  const isStopped =
+    unstopped !== null && (isOver(unstopped, row) || anotherRuns(row, unstopped.attempt));
+  useEffect(() => {
+    if (!isStopped) return;
+    tries.current += 1;
+    live.current = false;
+    setStarting(false);
+    stopped(unstopped?.attempt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as it is over
+  }, [isStopped]);
   useEffect(() => {
     if (end === "failed") onBack?.({ failed: why });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as it fails
@@ -1138,6 +1176,19 @@ export function AwaySignIn({
     </span>
   );
   const title = W.signInOn(where);
+  if (unstopped)
+    return (
+      <StopStep
+        {...(n !== undefined && { n })}
+        pending={unstopped.asking}
+        primary={primary}
+        checkAgain={() => {
+          setUnstopped({ ...unstopped, checked: { lookedAt: row.lookedAt } });
+          checkAgain();
+        }}
+        cancel={cancel}
+      />
+    );
   if (end === "no-key-store")
     return (
       <NoKeyStore

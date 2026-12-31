@@ -88,7 +88,10 @@ export const anotherRuns = (row: EngineAgent, attempt: string | undefined): bool
  * Whether the engine's row says that sign-in is over. Only what it says counts: an engine that
  * started again has no look and no end to tell of, and that is no word that this one stopped.
  */
-function isOver(stop: Stop, row: EngineAgent): boolean {
+export function isOver(
+  stop: Pick<Stop, "attempt" | "starting" | "before" | "ran" | "checked">,
+  row: EngineAgent,
+): boolean {
   if (row.state === "ready" || row.state === "needs-plan") return true;
   // Its own end, also while one started since runs.
   if (stop.attempt !== undefined && row.lastSignInId === stop.attempt) return true;

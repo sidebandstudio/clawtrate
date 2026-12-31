@@ -637,6 +637,24 @@ describe("a sign-in by a code that is cancelled", () => {
     });
 });
 
+it("#8994: a code sign-in on another computer whose Cancel isn't confirmed starts no other until a look finds none", async () => {
+  const page = mount(true, row());
+  pages.push(page);
+  await page.open();
+  await page.press(W.signIn);
+  await page.answer(0, started(true, "attempt-1"));
+  page.holdStops();
+  await page.press(W.cancel);
+  await page.loseStop(0);
+  expect(page.status()).toBe(W.stopUnconfirmed);
+  expect(page.buttons()).toEqual([W.checkAgain, W.cancel]);
+  await page.press(W.checkAgain);
+  expect(page.status()).toBe(W.stopUnconfirmed);
+  await page.give(row({ lookedAt: 5 }));
+  expect(page.has(W.signIn)).toBe(true);
+  expect(count(page.calls, "signInAgent")).toBe(1);
+});
+
 describe("a sign-in on another computer, around its answer", () => {
   it("finishes with nothing seen running: the code goes, no failure", async () => {
     const page = mount(true, row());
@@ -1376,6 +1394,54 @@ describe("a sign-in here whose page may not have opened", () => {
     await page.answer(2, { result: "started", id: "attempt-3", link: LINK });
     await page.give(slow({ signingInId: "attempt-3" }));
     expect(page.every()).toContain(W.openPageAgain);
+  });
+
+  for (const seen of [false, true])
+    it(`#8994: Cancel on the code step whose stop isn't confirmed says so and offers no start until it is over (${seen ? "shown running" : "not shown running yet"})`, async () => {
+      const page = await pressed();
+      await page.give(slow());
+      await page.press(W.signInWithCode);
+      await page.give(over());
+      await page.answer(1, started(true, "attempt-2", "SYNTHETIC-CODE"));
+      const runs = () => waits({ signingInId: "attempt-2", lastSignInId: "attempt-1" });
+      if (seen) await page.give(runs());
+      const calls = page.calls.length;
+      page.holdStops();
+      await page.press(W.cancel);
+      await page.loseStop(0);
+      expect(page.status()).toBe(W.stopUnconfirmed);
+      expect(page.codeShown()).toBe(null);
+      expect(page.buttons()).toEqual([W.checkAgain, W.cancel]);
+      // Shown running only now, it is still that one.
+      await page.give(runs());
+      expect(page.status()).toBe(W.stopUnconfirmed);
+      // Cancel asks once more; with no answer again, nothing has changed.
+      await page.press(W.cancel);
+      expect(page.status()).toBe(W.stoppingSignIn);
+      await page.loseStop(1);
+      expect(page.buttons()).toEqual([W.checkAgain, W.cancel]);
+      expect(page.calls.slice(calls)).toEqual(["stopAgentSignIn", "stopAgentSignIn"]);
+      // Its own end confirms it, and only a press starts another.
+      await page.give(over({ lastSignInId: "attempt-2" }));
+      expect(page.failedLine()).toBe(W.youCancelledIt);
+      expect(count(page.calls, "signInAgent")).toBe(2);
+      await page.press(W.signIn);
+      expect(count(page.calls, "signInAgent")).toBe(3);
+    });
+
+  it("#8994: Cancel again on the code step goes back once the engine answers it", async () => {
+    const page = await pressed();
+    await page.give(slow());
+    await page.press(W.signInWithCode);
+    await page.give(over());
+    await page.answer(1, started(true, "attempt-2", "SYNTHETIC-CODE"));
+    page.holdStops();
+    await page.press(W.cancel);
+    await page.loseStop(0);
+    await page.press(W.cancel);
+    await page.releaseStop(1);
+    expect(page.failedLine()).toBe(W.youCancelledIt);
+    expect(page.has(W.signIn)).toBe(true);
   });
 
   it("#8994: a code that couldn't be got goes back to the page's sign-in, with why", async () => {
