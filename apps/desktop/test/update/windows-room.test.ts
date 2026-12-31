@@ -252,7 +252,7 @@ describe("a folder that Windows compresses", () => {
 
   it("#8655: is tried with one small file, which never stays", async () => {
     await look(drives(0));
-    const [[file, bytes, options]] = vi.mocked(writeFile).mock.calls;
+    const [file, bytes, options] = vi.mocked(writeFile).mock.calls[0]!;
     expect(String(file).startsWith(join(temporary, "clawtrate-room-"))).toBe(true);
     expect((bytes as Buffer).length).toBe(65_536);
     // Windows compresses a file as it lands on the drive.
