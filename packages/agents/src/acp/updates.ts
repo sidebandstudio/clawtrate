@@ -9,7 +9,7 @@ import type {
   WorkItemKind,
   WorkItemStatus,
 } from "../adapter.ts";
-import { cleanText } from "../text.ts";
+import { cleanText, resultText } from "../text.ts";
 import { usageCount } from "../usage.ts";
 import { isRecord, text } from "./protocol.ts";
 
@@ -21,8 +21,6 @@ const KINDS: Readonly<Record<string, WorkItemKind>> = {
   edit: "file_change",
   delete: "file_change",
   move: "file_change",
-  search: "search",
-  fetch: "search",
   think: "thinking",
 };
 
@@ -49,6 +47,37 @@ function changes(kind: WorkItemKind, locations: unknown): ChangedFile[] | undefi
 /** A read's title: it is recorded as Claude Code records one, its file as its detail. */
 const READ_TITLE = "Read";
 
+/**
+ * A call as Claude Code records the same one, by the kind the agent reported and its input: the
+ * tool's name, and what it was on as its detail. An agent's title can change to what it is on, so
+ * `title` tells the two searches of files apart only until then. Undefined for any other call.
+ */
+function namedCall(
+  reported: string | undefined,
+  input: unknown,
+  title: string,
+): { title: string; detail: string | undefined } | undefined {
+  const { url, pattern, subagent_type: helper, description } = isRecord(input) ? input : {};
+  if (reported === "fetch" && text(url)) return { title: "WebFetch", detail: text(url) };
+  if (reported === "search" && text(pattern))
+    return { title: /^glob$/i.test(title) ? "Glob" : "Grep", detail: text(pattern) };
+  // OpenCode reports the work it hands a helper as thinking.
+  if (reported === "think" && text(helper)) return { title: "Agent", detail: text(description) };
+  return undefined;
+}
+
+/** Whether the agent searched the web: its protocol has one kind for that and a search of files. */
+const searchesWeb = (reported: string | undefined, input: unknown): boolean =>
+  (reported === "search" || reported === "fetch") &&
+  isRecord(input) &&
+  text(input.query) !== undefined;
+
+/** Why a call failed, in the agent's words. */
+const reasonOf = (content: unknown): string | undefined =>
+  (Array.isArray(content) &&
+    resultText(content.map((part: unknown) => (isRecord(part) ? part.content : undefined)))) ||
+  undefined;
+
 /** A tool call's work item, by its turn and the agent's id for the call. */
 export const toolItemId = (turnId: string, callId: string): string => `${turnId}:tool:${callId}`;
 
@@ -69,8 +98,8 @@ export class TurnUpdates {
   #thought: WorkItemEvent | null = null;
   #thoughts = 0;
   readonly #tools = new Map<string, WorkItemEvent>();
-  /** The calls the agent itself reported as reads. */
-  readonly #reads = new Set<string>();
+  /** The kind the agent itself last reported each call as. */
+  readonly #reported = new Map<string, string>();
 
   readonly #question: QuestionChunk | undefined;
 
@@ -144,38 +173,37 @@ export class TurnUpdates {
         const events = [...this.#closeMessage(), ...this.#closeThought()];
         // An update of a call never announced still shows, under what it says of itself.
         const known = this.#tools.get(callId);
-        const kind = known?.kind ?? KINDS[text(update.kind) ?? ""] ?? "tool_call";
-        // A call is a read only when the agent reported it as one. A later report that leaves
-        // the kind out keeps what the call was.
-        const reported = text(update.kind);
-        const read =
-          kind === "tool_call" &&
-          (reported === undefined ? this.#reads.has(callId) : reported === "read");
-        if (read) this.#reads.add(callId);
-        else this.#reads.delete(callId);
-        const title = read
-          ? READ_TITLE
-          : cleanText(text(update.title) ?? "", WORK_TITLE_MAX_CHARS) ||
-            known?.title ||
-            "Tool call";
-        const named = pathsOf(update.locations);
-        const reads = !read ? undefined : named.length > 0 ? named : known?.reads;
-        const path = read ? (named[0] ?? known?.detail) : undefined;
+        // A later report that leaves the kind out keeps what the call was.
+        const reported = text(update.kind) ?? this.#reported.get(callId);
+        if (reported !== undefined) this.#reported.set(callId, reported);
+        const input = update.rawInput ?? known?.input;
+        const said = cleanText(text(update.title) ?? "", WORK_TITLE_MAX_CHARS);
+        const named = namedCall(reported, input, known?.title ?? said);
+        const kind =
+          named !== undefined
+            ? "tool_call"
+            : (known?.kind ??
+              (searchesWeb(reported, input) ? "search" : KINDS[reported ?? ""]) ??
+              "tool_call");
+        // A call is a read only when the agent reported it as one.
+        const read = kind === "tool_call" && reported === "read";
+        const title = named?.title ?? (read ? READ_TITLE : said || known?.title || "Tool call");
+        const paths = pathsOf(update.locations);
+        const reads = !read ? undefined : paths.length > 0 ? paths : known?.reads;
+        const ended = status(update.status) ?? known?.status ?? "running";
+        const detail =
+          ended === "failed" ? reasonOf(update.content) : (named?.detail ?? reads?.[0]);
         const fileChanges = changes(kind, update.locations) ?? known?.changes;
         const item: WorkItemEvent = {
           type: "work_item",
           turnId: this.#turnId,
           id: toolItemId(this.#turnId, callId),
           kind,
-          status: status(update.status) ?? known?.status ?? "running",
+          status: ended,
           title,
-          ...(path === undefined ? {} : { detail: path }),
+          ...(detail === undefined ? {} : { detail }),
           ...(reads === undefined ? {} : { reads }),
-          ...(update.rawInput !== undefined
-            ? { input: update.rawInput }
-            : known?.input !== undefined
-              ? { input: known.input }
-              : {}),
+          ...(input === undefined ? {} : { input }),
           ...(fileChanges === undefined ? {} : { changes: fileChanges }),
         };
         const shown = asEnded(item);
@@ -194,7 +222,13 @@ export class TurnUpdates {
     const known = this.#tools.get(callId);
     const ended = status(update.status);
     if (known?.status !== "running" || ended === undefined || ended === "running") return [];
-    const shown = asEnded({ ...known, status: ended });
+    const { detail: was, ...call } = known;
+    const detail = ended === "failed" ? reasonOf(update.content) : was;
+    const shown = asEnded({
+      ...call,
+      status: ended,
+      ...(detail === undefined ? {} : { detail }),
+    });
     this.#tools.set(callId, shown);
     return [shown];
   }

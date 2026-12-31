@@ -96,4 +96,18 @@ describe("a Codex turn that failed because Codex is signed out", () => {
       message: "Your access token could not be refreshed.",
     });
   });
+
+  it.each(["httpConnectionFailed", "responseTooManyFailedAttempts"])(
+    "#8974: is not signed in either when the service refused its sign-in or key with a 401 (%s)",
+    (code) => {
+      const message = "unexpected status 401 Unauthorized: Incorrect API key provided";
+      const failed = (httpStatusCode: number) =>
+        turnFailure(
+          { ...limit, message, codexErrorInfo: { [code]: { httpStatusCode } } as never },
+          [],
+        );
+      expect(failed(401)).toEqual({ kind: "not_signed_in", message });
+      expect(failed(500).kind).toBe("other");
+    },
+  );
 });

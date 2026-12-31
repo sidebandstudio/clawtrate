@@ -361,6 +361,85 @@ describe("the Codex adapter", () => {
     play.player.finish();
   });
 
+  /** The simple recording with `frames` of its conversation put in before the `nth` `label`. */
+  async function withFrames(label: string, nth: number, frames: [method: string, params: Frame][]) {
+    const original = loadRecording("simple/codex_transcript.ndjson");
+    const ids = {
+      threadId: "01a0d5eb-f0c0-7481-a417-5e8871805cbc",
+      turnId: "01a0d5eb-f176-71d0-8e1c-a459700443de",
+    };
+    let seen = 0;
+    const entries = original.entries.flatMap((each) => {
+      if (each.type !== "emit_inbound" || each.label !== label || ++seen !== nth) return [each];
+      const put = frames.map(([method, params]) => ({
+        type: "emit_inbound" as const,
+        label: "put in",
+        frame: { method, params: { ...ids, ...params } },
+      }));
+      return [...put, each];
+    });
+    const play = playCodex({ ...original, entries });
+    const session = await play.open();
+    await session.startTurn(turn(recordedText(play.recording, "turn/start")));
+    await play.events.until(ended);
+    await play.events.until(closed);
+    play.player.finish();
+    return play.events;
+  }
+
+  /** Codex's word that it asks its model again, as its source writes it at rust-v0.171.0. */
+  const retry = (message: string, codexErrorInfo: unknown, more: Frame = {}): [string, Frame] => [
+    "error",
+    {
+      error: { message, codexErrorInfo, additionalDetails: "The words.", misalignment: null },
+      willRetry: true,
+      ...more,
+    },
+  ];
+
+  it("#8970: says each time Codex asks its model again, and that it is over before the answer", async () => {
+    const compacting = { item: { type: "contextCompaction", id: "c1" } };
+    // The second `item/started` is the answer's own; the first is the person's message.
+    const events = await withFrames("item/started", 2, [
+      retry("Reconnecting... 1/5", { httpConnectionFailed: { httpStatusCode: null } }),
+      retry("Reconnecting... 2/5", { responseStreamConnectionFailed: { httpStatusCode: 429 } }),
+      retry("Reconnecting... 3/5", "serverOverloaded"),
+      retry("Reconnecting... 4/5", "other"),
+      // Not an answer of its model's.
+      ["item/started", compacting],
+      // A helper's, and one that gives no numbers.
+      retry("Reconnecting... 1/5", "other", { threadId: "helper" }),
+      retry("Reconnecting... waiting for network", "other"),
+    ]);
+    expect(events.of("trying_again")).toEqual(
+      [
+        { attempt: 1, of: 5, reason: "connection" },
+        { attempt: 2, of: 5, reason: "rate_limit" },
+        { attempt: 3, of: 5, reason: "busy" },
+        { attempt: 4, of: 5 },
+        null,
+      ].map((trying) => ({ type: "trying_again", turnId: "turn-1", trying })),
+    );
+    const types = events.list.map(({ type }) => type);
+    expect(types.lastIndexOf("trying_again")).toBeLessThan(types.indexOf("message"));
+    expect(events.of("turn_ended")).toMatchObject([{ outcome: "finished" }]);
+  });
+
+  it("#8971: says that Codex shortened the conversation, with its id", async () => {
+    const item = { type: "contextCompaction", id: "c1" };
+    const events = await withFrames("item/started", 2, [
+      ["item/started", { item }],
+      ["item/completed", { item }],
+      // A helper's own conversation.
+      ["item/completed", { item, threadId: "helper" }],
+    ]);
+    const agentSessionId = "01a0d5eb-f0c0-7481-a417-5e8871805cbc";
+    expect(events.of("session").filter(({ status }) => status === "ready")).toMatchObject([
+      { agentSessionId },
+      { agentSessionId, compacted: true },
+    ]);
+  });
+
   it("reports the limits Codex sends, and nothing again while they stay the same", async () => {
     // Hand-made: the update comes during the turn that then fails on the limit.
     const play = playCodex("usage_limit");

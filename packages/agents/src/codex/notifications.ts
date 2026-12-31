@@ -2,6 +2,7 @@
 
 import type { AgentEvent, NoticeEvent, TokensUsed } from "../adapter.ts";
 import { lessTokens, usageCount } from "../usage.ts";
+import { tryingAgain } from "./failure.ts";
 import { workItem } from "./items.ts";
 import type { AccountRateLimitsUpdatedNotification } from "./protocol/v2/AccountRateLimitsUpdatedNotification.ts";
 import type { AgentMessageDeltaNotification } from "./protocol/v2/AgentMessageDeltaNotification.ts";
@@ -67,8 +68,16 @@ export function notificationEffect(
     const events = usageEvents(params as ThreadTokenUsageUpdatedNotification, at);
     return events.length === 0 ? null : { events };
   }
-  const { turn } = at;
-  if (!turn || (params as { threadId?: unknown }).threadId !== at.threadId) return null;
+  const { turn, threadId } = at;
+  if (threadId === null || (params as { threadId?: unknown }).threadId !== threadId) return null;
+  if (
+    method === "item/completed" &&
+    (params as ItemCompletedNotification).item.type === "contextCompaction"
+  ) {
+    const agentSessionId = threadId;
+    return { notices: [{ type: "session", status: "ready", agentSessionId, compacted: true }] };
+  }
+  if (!turn) return null;
   // Codex's id for the turn comes from turn/start's answer or turn/started, never from a frame
   // that only names a turn: a late frame of the turn before would name that one.
   const ours = (codexTurnId: string) => turn.codexId === codexTurnId;
@@ -86,8 +95,15 @@ export function notificationEffect(
     }
     case "error": {
       const { turnId, error, willRetry } = params as ErrorNotification;
-      if (ours(turnId) && !willRetry) turn.lastError = error;
-      return null;
+      if (!ours(turnId)) return null;
+      if (!willRetry) {
+        turn.lastError = error;
+        return null;
+      }
+      const trying = tryingAgain(error);
+      if (trying === undefined || turn.stopping) return null;
+      turn.tryingAgain = true;
+      return { events: [{ type: "trying_again", turnId: turn.id, trying }] };
     }
     case "model/rerouted": {
       // The vendored protocol has no type for it. It names no effort, so none is confirmed.
@@ -106,8 +122,12 @@ export function notificationEffect(
       if (item.type === "collabAgentToolCall" || item.type === "subAgentActivity")
         turn.helped = true;
       const completed = method === "item/completed";
+      const answers = !completed && !DOES_NOTHING.has(item.type);
       return {
-        events: itemEvents(turn, item, completed, at.hide, at.engineServer, at.receipts === true),
+        events: [
+          ...(answers ? answeredAgain(turn) : []),
+          ...itemEvents(turn, item, completed, at.hide, at.engineServer, at.receipts === true),
+        ],
       };
     }
     case "item/agentMessage/delta": {
@@ -115,11 +135,23 @@ export function notificationEffect(
       if (!ours(turnId)) return null;
       const text = (turn.messages.get(itemId) ?? "") + delta;
       turn.messages.set(itemId, text);
-      return { events: [{ type: "message", turnId: turn.id, id: itemId, text, streaming: true }] };
+      return {
+        events: [
+          ...answeredAgain(turn),
+          { type: "message", turnId: turn.id, id: itemId, text, streaming: true },
+        ],
+      };
     }
     default:
       return null;
   }
+}
+
+/** Ends what `trying_again` said, ahead of the first of what the turn's model answered. */
+function answeredAgain(turn: Turn): AgentEvent[] {
+  if (!turn.tryingAgain) return [];
+  turn.tryingAgain = false;
+  return [{ type: "trying_again", turnId: turn.id, trying: null }];
 }
 
 /** Its input counts what was read again too. */
