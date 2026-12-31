@@ -299,6 +299,28 @@ export function moveStuck(from: string, to: string): void {
   if (gone.length > 0) setStuck(to, [...stuckFilesOf(to), ...gone]);
   setRefused(to, [...refusedFilesOf(to), ...refusedFilesOf(from)]);
 }
+/**
+ * Whether the browser says all it keeps of the files of the draft `key`. What another window did to
+ * them is known here then, and goes with them to another draft. Without a storage there is nothing.
+ */
+export const canReadFiles = (key: string): boolean => catchUp(key) !== null || !hasRead;
+/**
+ * Keeps `files`, those of the drafts `from` and `to`, for `to`, with what is asked of either, while
+ * `from` still has its own. False where the browser didn't take that: `to` is then as it was.
+ */
+export function joinFiles(from: string, to: string, files: readonly Attached[]): boolean {
+  if (!hasRead || !keepsFilesAway(to.slice(0, to.indexOf("|")))) return true;
+  const [there, asked] = [kept.get(to) ?? [], unsureFilesOf(to)];
+  const named = [from, to].flatMap((key) => without(savedAt(key)?.files ?? [], stuckFilesOf(key)));
+  setUnsure(to, new Map([...asked, ...unsureFilesOf(from)]));
+  setKept(to, files);
+  const now = savedAt(to);
+  if (now && without(named, now.files).length === 0 && (now.asks || !asksOf(to, now.files)))
+    return true;
+  setUnsure(to, asked);
+  setKept(to, there);
+  return false;
+}
 const isAsked = (key: string): boolean => valuesAt([ORDER + key])?.[0] === ASK;
 /**
  * The order that gave way to what this window asks of the draft `key`: another window's file that it

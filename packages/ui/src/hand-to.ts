@@ -33,15 +33,16 @@ export function sentHere(handTo: HandTo, text: string): { text: string; caret: n
 // as the words, so they never come back for another bot than the one chosen, also when that bot is
 // gone meanwhile (the engine then refuses the send). With none kept, a draft goes to the task's own.
 export function readDraftHandTo(key: string): HandTo | null {
-  return parsed(draftRecipient(key));
+  return handToIn(draftRecipient(key));
 }
 
 /** The bot chosen with the words in storage, even after this window cleared its own choice. */
 export function keptHandTo(key: string): HandTo | null {
-  return parsed(keptChoices(key).to);
+  return handToIn(keptChoices(key).to);
 }
 
-function parsed(raw: string | null): HandTo | null {
+/** The bot that `raw` names, as a draft's choice is kept. */
+export function handToIn(raw: string | null): HandTo | null {
   try {
     const kept = JSON.parse(raw ?? "null") as HandTo | null;
     const whole = [kept?.botId, kept?.name, kept?.insert].every((each) => typeof each === "string");

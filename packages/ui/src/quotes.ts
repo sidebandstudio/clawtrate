@@ -300,13 +300,17 @@ export const quotesKeptAt = (gatewayId: string | null, taskKey: string): boolean
   return entryAt(key) !== undefined;
 };
 
+/** The passages kept at `from` as they are to be kept at `to`, after any that are kept there. */
 export function quoteCopy(gatewayId: string | null, from: string, to: string) {
   const key = keyOf({ gatewayId, taskKey: from });
   if (!key || sending.has(key)) return [];
   const target = `${gatewayId}\n${to}`;
   stayed.delete(target);
-  const { quotes } = storedAt(key);
-  return quotes.length ? [[keptAt(target), JSON.stringify({ quotes })] as const] : [];
+  const [{ quotes }, there] = [storedAt(key), storedAt(target)];
+  if (quotes.length === 0) return [];
+  const added = quotes.filter(({ id }) => !there.quotes.some((each) => each.id === id));
+  const all = { session: there.session, quotes: [...there.quotes, ...added] };
+  return [[keptAt(target), JSON.stringify(all)] as const];
 }
 
 /**

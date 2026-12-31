@@ -1656,3 +1656,173 @@ it.each([
     await app.exit();
   },
 );
+
+const THERE = (name: string) => name.replace("|t1", "|t2");
+/** The files the storage names in the other chat. */
+const namedThere = () => JSON.parse(kept.get(THERE(LIST)) ?? "[]") as AttachmentInfo[];
+/** An unsent draft in the other chat, with hedge.txt saved. */
+async function draftThere(dir: string, words: string) {
+  const app = await start(dir, "t2");
+  if (words) await app.type(words);
+  await app.add("hedge.txt", "The hedge.");
+  await waitUntil(() => namedThere().length === 1 && app.has(namedThere()[0]!.id), "it is saved");
+  await settled();
+  await app.exit();
+}
+
+it.each([
+  ["in the same window", false],
+  ["after a restart", true],
+])(
+  "#8676: a draft that moves to a chat with an unsent file and no words shows that file and sends it (%s)",
+  async (_, restarts) => {
+    const dir = join(tempDir("moved-draft-"), "waiting-files");
+    await draftThere(dir, "");
+    let app = await start(dir);
+    await app.type("Water these");
+    await app.follow("t2");
+    expect(app.chips()).toEqual([expect.stringContaining("hedge.txt")]);
+    expect(namedThere().map(({ fileName }) => fileName)).toEqual(["hedge.txt"]);
+    if (restarts) {
+      await app.exit();
+      app = await start(dir, "t2");
+    }
+    await app.press();
+    expect(app.sent).toEqual([{ text: "Water these", files: ["The hedge."] }]);
+    await app.exit();
+  },
+);
+
+it("#8676: both drafts' words and files and the question about a file are there, wherever the app closes in the move", async () => {
+  const dir = join(tempDir("moved-draft-"), "waiting-files");
+  await draftThere(dir, "And the hedge");
+  await asksNext(dir);
+  const app = await start(dir);
+  const ends = [new Map(kept)];
+  const { setItem, removeItem } = localStorage;
+  localStorage.setItem = (name, value) => {
+    setItem(name, value);
+    ends.push(new Map(kept));
+  };
+  localStorage.removeItem = (name) => {
+    removeItem(name);
+    ends.push(new Map(kept));
+  };
+  const { followDraft } = await import("../src/Composer.tsx");
+  followDraft("engine:garden", "garden", "t1", "t2");
+  Object.assign(localStorage, { setItem, removeItem });
+  await app.exit();
+  expect(ends.length).toBeGreaterThan(5);
+  for (const [at, end] of ends.entries()) {
+    kept.clear();
+    for (const [name, value] of end) kept.set(name, value);
+    vi.resetModules();
+    const again = await import("../src/Composer.tsx");
+    const { isUnsure, keptFilesOf } = await import("../src/kept-files.ts");
+    const { readDraft } = await import("../src/kept-drafts.ts");
+    again.followDraft("engine:garden", "garden", "t1", "t2");
+    const files = keptFilesOf("engine:garden", "t2").map(({ name }) => name);
+    expect([at, readDraft(THERE(DRAFT)), files.toSorted(), isUnsure(THERE(DRAFT))]).toEqual([
+      at,
+      "And the hedge\n\nWater these",
+      ["beds.txt", "hedge.txt", "plan.txt", "pond.txt"],
+      true,
+    ]);
+  }
+});
+
+it.each([
+  ["anything longer", null, 3],
+  ["the list of files", LIST, 3],
+  // Of several files a start asks without it too, so only one alone needs it.
+  ["the question", ORDER, 1],
+  ["the words", `clawtrate.draft-entry.${DRAFT}`, 3],
+])(
+  "#8676: both drafts stay whole where they are while the storage doesn't take %s, and are one once it does",
+  async (_, part, count) => {
+    const dir = join(tempDir("moved-draft-"), "waiting-files");
+    const there = await start(dir, "t2");
+    await there.type("And the hedge");
+    await there.exit();
+    await asksNext(dir);
+    let app = await start(dir);
+    if (count === 1) {
+      for (const name of ["pond.txt", "beds.txt"]) await app.takeOff(name);
+      await app.exit();
+      app = await start(dir);
+    }
+    const says = [count === 1 ? CHECK_ONE : CHECK];
+    const was = [...kept].toSorted();
+    if (part === null) full = true;
+    else refuses = (name) => name === THERE(part);
+    await app.follow("t2");
+    expect(app.chips()).toHaveLength(count);
+    expect(app.lost()).toEqual(says);
+    expect([...kept].toSorted()).toEqual(was);
+    await app.exit();
+    full = false;
+    working();
+
+    const later = await start(dir);
+    await later.follow("t2");
+    expect(named()).toEqual([]);
+    expect(later.lost()).toEqual(says);
+    if (count > 1) await later.takeOff("plan.txt");
+    await later.keepThese();
+    await later.press();
+    expect(later.sent[0]!.text).toBe("And the hedge\n\nWater these");
+    expect(later.sent[0]!.files.toSorted()).toEqual(
+      count === 1 ? ["The old plan."] : ["Beds first.", "The pond last."],
+    );
+    await later.exit();
+  },
+);
+
+it.each([
+  ["an empty chat", ""],
+  ["a chat with a draft", "And the hedge"],
+])(
+  "#8676: a file another window took off isn't written back by a move to %s that can't read the order at first",
+  async (_, words) => {
+    const dir = join(tempDir("moved-draft-"), "waiting-files");
+    if (words) {
+      const there = await start(dir, "t2");
+      await there.type(words);
+      await there.exit();
+    }
+    // The second window opened without the order, so it never compared what it shows.
+    const { first, second } = await twoWindows(dir, (name) => name === ORDER);
+    disk.held = true;
+    await first.takeOff("plan.txt");
+    await first.exit();
+    disk.held = false;
+
+    const readable = unreadable((name) => name === ORDER, 1);
+    await second.follow("t2");
+    readable();
+    expect(namedThere().map(({ fileName }) => fileName)).toEqual(["beds.txt"]);
+    expect(second.lost()).toEqual([CHECK]);
+    await second.press();
+    expect(second.sent).toEqual([]);
+    await second.exit();
+  },
+);
+
+it("#8676: a draft whose files can't be read doesn't move until they can", async () => {
+  const dir = join(tempDir("moved-draft-"), "waiting-files");
+  const { first, second } = await twoWindows(dir);
+  await first.exit();
+  const was = [...kept].toSorted();
+  const readable = unreadable((name) => name === ORDER);
+  await second.follow("t2");
+  readable();
+  expect([...kept].toSorted()).toEqual(was);
+  await second.exit();
+
+  const later = await start(dir);
+  await later.follow("t2");
+  expect(named()).toEqual([]);
+  await later.press();
+  expect(later.sent[0]!.files.toSorted()).toEqual(["Beds first.", "The old plan."]);
+  await later.exit();
+});
