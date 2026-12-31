@@ -1918,7 +1918,7 @@ describe("#8693: Stop of a bot team's chat while a run waits again after its pro
     expect(e.messages(chat).find(({ handedTo }) => handedTo)?.handedTo?.end).toBe("stopped");
   });
 
-  it("#8693: a reply whose run waits again is kept for the lead's next run", () => {
+  it("#8693: a reply whose run waits again is kept for the lead's next run, and no line says who stopped it", () => {
     const e = homes();
     const chat = e.chat();
     const lead = e.says(chat, "Find a flat");
@@ -1927,7 +1927,8 @@ describe("#8693: Stop of a bot team's chat while a run waits again after its pro
     e.answers(june, "Two flats.");
     e.answers(lead, "June is on it.");
     e.commit("turn.requeue", { turnId: e.begin("pip", chat).turnId });
-    e.commit("botTeam.stop", { taskId: chat });
+    e.commit("botTeam.stop", { taskId: chat }, KIT);
+    expect(e.messages(chat).filter(({ role }) => role === "system")).toEqual([]);
     const next = e.says(chat, "And?");
     expect(e.turns(chat).map(({ id }) => id)).toEqual([lead.turnId, next.turnId]);
     const late = e.record().view((state) => state.lateReplies(next.turnId));
