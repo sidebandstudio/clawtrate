@@ -1656,3 +1656,92 @@ it.each([
     await app.exit();
   },
 );
+
+const THERE = (name: string) => name.replace("|t1", "|t2");
+/** The names of the files the storage has for the other chat. */
+const namedThere = () =>
+  (JSON.parse(kept.get(THERE(LIST)) ?? "[]") as AttachmentInfo[]).map(({ fileName }) => fileName);
+/** hedge.txt waits in the other chat, with no words. */
+async function fileThere(dir: string) {
+  const app = await start(dir, "t2");
+  await app.add("hedge.txt", "The hedge.");
+  const isSaved = () => {
+    const [file] = JSON.parse(kept.get(THERE(LIST)) ?? "[]") as AttachmentInfo[];
+    return file !== undefined && app.has(file.id);
+  };
+  await waitUntil(isSaved, "it is saved");
+  await settled();
+  await app.exit();
+}
+
+it.each([
+  ["words", "in the same window", false, false],
+  ["words", "after a restart", false, true],
+  ["words and a file", "in the same window", true, false],
+  ["words and a file", "after a restart", true, true],
+])(
+  "#8676: %s that move to a chat with an unsent file and no words show beside that file and go with it (%s)",
+  async (_what, _when, hasFile, restarts) => {
+    const dir = join(tempDir("moved-draft-"), "waiting-files");
+    await fileThere(dir);
+    let app = await start(dir);
+    await app.type("Water these");
+    if (hasFile) {
+      await app.add("plan.txt", "The old plan.");
+      await waitUntil(() => named().length === 1 && app.has(named()[0]!.id), "it is saved");
+      await settled();
+    }
+    await app.follow("t2");
+    const names = hasFile ? ["hedge.txt", "plan.txt"] : ["hedge.txt"];
+    expect(app.chips()).toEqual(names.map((name) => expect.stringContaining(name)));
+    // As the box goes on being used, its own list still has every one.
+    await app.type("Water these now");
+    expect(namedThere()).toEqual(names);
+    if (restarts) {
+      await app.exit();
+      app = await start(dir, "t2");
+      expect(app.chips()).toHaveLength(names.length);
+    }
+    expect(app.lost()).toEqual([]);
+    await app.press();
+    const files = hasFile ? ["The hedge.", "The old plan."] : ["The hedge."];
+    expect(app.sent).toEqual([{ text: "Water these now", files }]);
+    await app.exit();
+  },
+);
+
+it("#8676: files that wait there and may include a removed one are asked of before the message goes", async () => {
+  const dir = join(tempDir("moved-draft-"), "waiting-files");
+  await asksNext(dir);
+  // The other chat has them, without the words.
+  for (const [name, value] of [...kept]) {
+    kept.delete(name);
+    if (!name.startsWith("clawtrate.draft-entry.")) kept.set(THERE(name), value);
+  }
+  const app = await start(dir);
+  await app.type("Water these");
+  await app.follow("t2");
+  expect(app.chips()).toHaveLength(3);
+  expect(app.lost()).toEqual([CHECK]);
+  await app.press();
+  expect(app.sent).toEqual([]);
+  await app.exit();
+});
+
+it("#8676: a file whose list can't be read as a draft moves there is still kept, and shows with it at the next start", async () => {
+  const dir = join(tempDir("moved-draft-"), "waiting-files");
+  await fileThere(dir);
+  const app = await start(dir);
+  await app.type("Water these");
+  const readable = unreadable((name) => name === THERE(LIST));
+  await app.follow("t2");
+  readable();
+  expect(namedThere()).toEqual(["hedge.txt"]);
+  await app.exit();
+
+  const later = await start(dir);
+  await later.follow("t2");
+  await later.press();
+  expect(later.sent).toEqual([{ text: "Water these", files: ["The hedge."] }]);
+  await later.exit();
+});
