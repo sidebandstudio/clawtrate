@@ -50,6 +50,7 @@ export class EngineRefusal extends Error {
   readonly kind: RefusalKind | AskEndKind | undefined;
   readonly connectionId: string | undefined;
   readonly weekLimit: WeekLimitRefused | undefined;
+  readonly briefId: string | undefined;
   readonly oldest: string | undefined;
   /** With `app-record-changed`: the record that moved on, as it is now. */
   readonly record: { id: string; now: AppRecord | null } | undefined;
@@ -63,6 +64,7 @@ export class EngineRefusal extends Error {
     weekLimit?: WeekLimitRefused,
     oldest?: string,
     record?: { id: string; now: AppRecord | null },
+    briefId?: string,
   ) {
     super(reason);
     this.name = "EngineRefusal";
@@ -74,6 +76,7 @@ export class EngineRefusal extends Error {
     this.weekLimit = weekLimit;
     this.oldest = oldest;
     this.record = record;
+    this.briefId = briefId;
   }
 }
 
@@ -468,6 +471,7 @@ export function createRequests(
             frame.t === "result" && frame.recordId !== undefined && frame.record !== undefined
               ? { id: frame.recordId, now: frame.record }
               : undefined,
+            frame.t === "result" && typeof frame.briefId === "string" ? frame.briefId : undefined,
           ),
         );
       }

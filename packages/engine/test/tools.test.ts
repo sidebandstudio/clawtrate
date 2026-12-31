@@ -2872,6 +2872,26 @@ if (process.argv[2] === "serve") {
     },
   );
 
+  it("#7300: the bot that has the Mac is one to answer only while it waits for an answer", async () => {
+    const e = await engine({ computerHost: standInMac(PNG.toString("base64")).host });
+    for (const botId of ["ada", "bo"]) e.commit("computer.permission", { botId, on: true });
+    const ada = await e.working();
+    const shot = { action: "screenshot" };
+    expect((await (await e.client(ada.token)).call("computer", shot)).error).toBe(false);
+    const bo = await e.client((await e.working("bo")).token);
+    const told = async () => (await bo.call("computer", shot)).text;
+    expect(await told()).toMatch(/^Ada is using .+\. Stop Ada first\.$/);
+    const request = { turnId: e.record.snapshot(ada.taskId).turns[0]!.id, requestId: "question" };
+    const options = [{ id: "yes", label: "Yes" }];
+    e.commit("turn.request", {
+      ...{ ...request, kind: "question", prompt: "Which one?", options },
+      status: "open",
+    });
+    expect(await told()).toMatch(/^Ada is using .+\. Answer or stop Ada first\.$/);
+    e.commit("request.answer", { ...request, answer: { optionId: "yes" } });
+    expect(await told()).toMatch(/^Ada is using .+\. Stop Ada first\.$/);
+  });
+
   /** An approval and a bot's access, both answered by any input that lands in Clawtrate. */
   async function clawtrateOnScreen(sendLabel: string) {
     const pressed = vi.fn(() => {

@@ -33,7 +33,7 @@ const row = (file: ChatFile, sentAt: number | null): SentRow => ({
  * the conversation's older part isn't loaded: once it is all there, it holds every file itself.
  */
 export function sentList(
-  transcript: Transcript | undefined,
+  transcript: Pick<Transcript, "items" | "hasMore"> | undefined,
   listed: HandedFileList | null,
 ): SentList {
   if (!transcript) return { rows: [], total: 0 };

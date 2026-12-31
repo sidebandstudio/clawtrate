@@ -209,6 +209,14 @@ export interface Message {
     timeZone: string;
     /** Scheduled local calendar and clock fields encoded with Date.UTC, for readers missing this zone. */
     wallAt: number;
+    /**
+     * With several missed since the routine was last due (#6703): the first's local time, as
+     * `wallAt` is the last's, and on how many days they were. Both absent for one alone.
+     */
+    sinceWallAt?: number;
+    days?: number;
+    /** Why nothing ran, where the engine knows one reason for all of them. */
+    why?: MissedWhy;
     /** With `routine-plan-out`: the plan by its id, what it was called then, and when it resets. */
     plan?: { id: string; name: string; until: number };
   };
@@ -1224,6 +1232,12 @@ export const LINK_TOO_MANY = `A message links at most ${MAX_MESSAGE_LINKS} threa
 export const LINK_TWICE = "A thread is linked twice.";
 /** The message's own task. */
 export const LINK_OWN_TASK = "A message can't link its own thread.";
+/** Why nothing ran a routine when it was due, as a missed run's reason says it (`skipped-missed`). */
+export const MISSED_REASONS = {
+  asleep: "The computer was asleep when it was due.",
+  closed: "Clawtrate was closed when it was due.",
+} as const;
+export type MissedWhy = keyof typeof MISSED_REASONS;
 /** Why a routine's run that came due at its bot's weekly limit is skipped (`skipped-run-limit`). */
 export const WEEK_SKIPPED = "Its bot had used its tokens for the week.";
 /**
@@ -1680,6 +1694,8 @@ export type TaskLine =
    * settings of Claude Code's. Once a task. The sentence is `folderAsksEachText`.
    */
   | { kind: "folder-asks-each" }
+  /** The bot that couldn't use Google. No account, address or grant travels with this line. */
+  | { kind: "google-access"; botId: string; botSequence: number }
   /**
    * `folder-settings-off`: the bot asks before changes and works without settings in its folder that
    * don't go with it, and without what `missing` names of the folder, and some or all of its
@@ -1907,6 +1923,11 @@ export type TurnStatus = "queued" | "running" | "finished" | "stopped" | "failed
 export const RULES_CHOICE = "rules";
 /** A turn's `failureChoice` when what is used up is its agent's own free models, not the agent. */
 export const FREE_MODELS_CHOICE = "free-models";
+/** A usage limit confirmed for one Claude Code model family alone. */
+export const isModelLimitChoice = (
+  choice: unknown,
+): choice is "seven_day_opus" | "seven_day_sonnet" =>
+  choice === "seven_day_opus" || choice === "seven_day_sonnet";
 /** `not-found`: the bot's agent program is not on the engine's computer. */
 /** `model-refused`: the agent's program would not run the turn's model, effort or speed. */
 /**
@@ -2047,7 +2068,8 @@ export interface Turn {
    * (an agent's own model id, which may name its provider). For `model-refused`, the model the turn
    * asked for, when it named one. For `other`, `RULES_CHOICE` when a rule of the bot's its agent
    * can't be held to stopped it: what to change is the bot's rules. For `usage-limit`,
-   * `FREE_MODELS_CHOICE` when it is the limit of the agent's own free models. Not there for any
+   * `FREE_MODELS_CHOICE` for the agent's own free models, or the weekly window for a single
+   * Claude Code model family (`isModelLimitChoice`). Not there for any
    * other failure.
    */
   failureChoice?: string;
@@ -4207,6 +4229,8 @@ export interface ShellTask extends Task {
    * Never in the record, so a restart ends it. An app from before it ignores it.
    */
   loadsTools?: true;
+  /** Only while the engine checks an app for the task's running turn. */
+  checkingApp?: true;
   /**
    * In the last minutes before the time limit stops its run: how many whole minutes are left, as the
    * engine counts them. Absent while the run waits for the person. To an app that asks alone
@@ -5765,6 +5789,8 @@ export type ServerFrame =
       kind?: RefusalKind;
       /** With `week-limit`: what the box needs. */
       weekLimit?: WeekLimitRefused;
+      /** The brief that prevented a second create in this chat, if still there. */
+      briefId?: string;
       /** For readers with `app-record-changed`: the record's id, and what it is now, null for one removed. */
       recordId?: string;
       record?: AppRecord | null;

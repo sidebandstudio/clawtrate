@@ -15,7 +15,7 @@ import { awayWait } from "../bots/works-on-words.ts";
 import { focusUnmoved } from "../chat-focus.ts";
 import { haptic } from "../haptics.ts";
 import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
-import { STARTED_BY_HAND, outcomeOf } from "./History.tsx";
+import { STARTED_BY_HAND, outcomeOf, useAway } from "./History.tsx";
 import { runRevision, runTask, TURN_ENDED } from "./runHistory.ts";
 import { useKeyedRead } from "./read.ts";
 import {
@@ -205,6 +205,7 @@ export function Calendar({
   const bridge = useBridge();
   const engine = useClawtrateSelector((state) => state.connection.engine === true);
   const workMachines = useClawtrateSelector((state) => state.workMachines);
+  const away = useAway();
   const listedNow = useClawtrateSelector((state) => state.routines.routines);
   const tasks = {
     bots: useClawtrateSelector((state) => state.bots),
@@ -534,7 +535,14 @@ export function Calendar({
                 {mine.map((chip) => {
                   const bot = ownerOf(bots, chip.routine.botId);
                   const { run } = chip;
-                  const outcome = run && outcomeOf(run, awayWait(workMachines, run));
+                  const outcome =
+                    run &&
+                    outcomeOf(
+                      run,
+                      awayWait(workMachines, run),
+                      null,
+                      away[run.missed ?? "unknown"],
+                    );
                   const went =
                     outcome && `${run.manual ? `${STARTED_BY_HAND} · ` : ""}${outcome.text}`;
                   const time = timeName(chip.at);

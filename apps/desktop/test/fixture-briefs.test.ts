@@ -259,6 +259,7 @@ describe("#3365: the fixture's briefs", () => {
     expect(await view.apply({ type: "createBriefRoutine", input, stamp })).toEqual({
       status: "refused",
       error: "That chat already has a brief routine.",
+      existingBrief: named.routine,
     });
     expect(
       await view.apply({

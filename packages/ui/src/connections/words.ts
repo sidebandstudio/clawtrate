@@ -29,7 +29,7 @@ export const ACCESS_WORDS = {
   listNote: "Access to an account is separate for every bot. A new bot starts with none.",
   /** To a Member, who is shown no account: who connects one, for `bot` or for each. */
   askOwner: (bot = "each bot") =>
-    `Ask the owner to connect an account, such as Gmail, and choose what ${bot} can do with it.`,
+    `Only the owner can connect an account and choose what ${bot} can do with it.`,
   bot: "Bot",
   taskBlocked: (bot: string, job: Job) =>
     `${bot} can't ${job === "calendar" ? "read Calendar" : "use Gmail"} on this model. Choose another bot.`,
