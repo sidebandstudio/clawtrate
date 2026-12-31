@@ -17,6 +17,7 @@ import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   CLOSED_MS,
+  ATTEMPT_FILE,
   openForStart,
   readAttempt,
   writeAttempt,
@@ -635,6 +636,43 @@ describe("the app's own engine after an app update that changes its record", () 
       main.emit("message", { data: { type: "stop" } });
       await expect(closed).rejects.toMatchObject({ code });
     }
+    free();
+    const clock = handClock();
+    const again = serve({ home: where, secret: secret() }, () => ({ clock }));
+    expect(await movedUntilAnswered(again.main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
+    await again.main.ready();
+    again.main.emit("close");
+    await again.closed;
+  });
+
+  it("#5672: sends which file keeps it closed, and opens at the next start once it is let go", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    await first.main.ready();
+    first.main.emit("close");
+    await first.closed;
+    fromBefore(where);
+    const note = join(where, ATTEMPT_FILE);
+    const { readFileSync } = fs;
+    const free = () => {
+      fs.readFileSync = readFileSync;
+      syncBuiltinESMExports();
+    };
+    onTestFinished(free);
+    fs.readFileSync = ((...args: Parameters<typeof readFileSync>) => {
+      if (args[0] !== note) return readFileSync(...args);
+      throw Object.assign(new Error("held"), { code: "EBUSY", syscall: "open", path: note });
+    }) as typeof readFileSync;
+    syncBuiltinESMExports();
+    const held = serve({ home: where, secret: secret() });
+    // An end with nothing sent fails here at once.
+    expect(await Promise.race([held.main.answer(), held.closed])).toMatchObject({
+      code: "HELD",
+      why: "blocked",
+      reason: `Another program is using ${note}.`,
+    });
+    held.main.emit("message", { data: { type: "stop" } });
+    await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "blocked" });
     free();
     const clock = handClock();
     const again = serve({ home: where, secret: secret() }, () => ({ clock }));

@@ -40,6 +40,8 @@
     return values;
   };
   const MAX_APP_OPS = 50;
+  // As many as the app itself takes from one press (`MOST_WRITES` in packages/core/src/app-session.ts).
+  const MOST_WRITES = 200;
   const MAX_APP_WRITE_BYTES = 3 * 1024 * 1024;
   // What a page opened as an app asks of its records (#6634): each change rebuilt from the
   // fields its kind has, its values plain and short. Null is anything else. The host checks it all
@@ -383,7 +385,7 @@
     const next = new Map();
     let count = 0;
     function visit(item, depth, inSvg) {
-      if (++count > 5000 || depth > 64) throw Error();
+      if (++count > (asApp ? 250_000 : 5000) || depth > 64) throw Error();
       if (typeof item === "string") return document.createTextNode(item);
       const [id, rawTag, values, children, fields] = item;
       const tag = inSvg ? svgNames.get(rawTag.toLowerCase()) : rawTag;
@@ -1264,11 +1266,12 @@
       if (msg.kept) {
         const kept = pageValuesOf(msg.kept);
         if (kept) {
-          wrote = keepsValues;
-          if (!synced) tell({ kept });
+          const full = msg.full === true;
+          if (!full) wrote = keepsValues;
+          if (!synced) tell({ kept, ...(full && { full }) });
           const field = nodes.get(msg.field);
           // shortcut: a page that writes something else as a choice changes loses that choice to a restart, ask the page itself once that happens to somebody
-          if (keepsValues && field?.matches(choice) && edits.get(field) === msg.edit)
+          if (!full && keepsValues && field?.matches(choice) && edits.get(field) === msg.edit)
             checkFields(field);
         }
       }
@@ -1282,16 +1285,16 @@
         const appEntry = entryOf(msg.appWrite.ops, field);
         if (appEntry?.fields && toldTyped === "null") tellTyped(copyLimit);
         const error =
-          ++writes > 50
+          ++writes > MOST_WRITES
             ? "This app writes too often."
             : "An entry has only text up to 4000 characters, numbers, true, false and null.";
-        if (appWrite && writes <= 50) {
+        if (appWrite && writes <= MOST_WRITES) {
           if (field && editedFields.has(field) && edits.get(field) === msg.edit)
             savingFields.set(n, { field, edit: msg.edit, key: fieldKey(field) });
           tell({ appWrite, ...(appEntry && { appEntry }) });
         } else {
           worker.postMessage({ appReply: { n, error } });
-          if (appEntry) tell({ appRefusal: writes > 50 ? "fast" : cause, appEntry });
+          if (appEntry) tell({ appRefusal: writes > MOST_WRITES ? "fast" : cause, appEntry });
         }
       }
       if (!resting && msg.focus) nodes.get(msg.focus)?.focus({ preventScroll: true });
@@ -1318,7 +1321,7 @@
       }
       if (typeof msg.tree === "string") {
         try {
-          if (msg.tree.length > 1500000) throw Error();
+          if (msg.tree.length > (asApp ? 20_000_000 : 1_500_000)) throw Error();
           if (msg.tree !== serial) {
             draw(msg.tree);
             serial = msg.tree;

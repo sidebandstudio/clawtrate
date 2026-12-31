@@ -2059,6 +2059,46 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("#8655: with too little room for the update nothing is handed over, and it stays ready for another Restart", async () => {
+  const installer = installStandIn();
+  const quitAfterLaunch = vi.fn();
+  const pauseRuns = vi.fn(async () => {});
+  const hasRoom = vi.fn(async (_file: { path: string; size: number }) => false);
+  const service = await start({ installer, quitAfterLaunch, pauseRuns, hasRoom });
+  const id = await offer(service);
+  await service.download(id);
+  const ready = {
+    state: { kind: "verified", offerId: id },
+    install: { kind: "restart-available", offerId: id },
+  };
+  expect(await service.restart(id, () => undefined)).toMatchObject({
+    outcome: "accepted",
+    snapshot: ready,
+  });
+  // It is the checked download that is looked at.
+  expect(hasRoom.mock.lastCall![0]).toMatchObject({ size: fixture.body.length });
+  expect(installer.launch).not.toHaveBeenCalled();
+  expect(quitAfterLaunch).not.toHaveBeenCalled();
+  expect(await store().get("attempt")).toBeNull();
+  // Room was made.
+  hasRoom.mockResolvedValue(true);
+  await service.restart(id, () => undefined);
+  expect(installer.launch).toHaveBeenCalledOnce();
+  expect(quitAfterLaunch).toHaveBeenCalledOnce();
+});
+
+it("#8655: a look at the room that fails doesn't hold the update", async () => {
+  const installer = installStandIn();
+  const service = await start({
+    installer,
+    hasRoom: () => Promise.reject(new Error("no answer")),
+  });
+  const id = await offer(service);
+  await service.download(id);
+  await service.restart(id);
+  expect(installer.launch).toHaveBeenCalledOnce();
+});
+
 describe("a Windows restart whose question doesn't hold the app", () => {
   type Answer = "stop" | "cancel" | "again" | undefined;
   /** A verified update on Windows; the restart's questions are answered by the test, in turn. */
@@ -2070,8 +2110,8 @@ describe("a Windows restart whose question doesn't hold the app", () => {
       log.push("launch");
       return null;
     });
-    const pauseRuns = vi.fn(async (on: boolean, startsOnly?: boolean) => {
-      log.push(`pause ${on}${startsOnly ? " starts" : ""}`);
+    const pauseRuns = vi.fn(async (on: boolean, startsOnly?: boolean, holdsAnswers?: boolean) => {
+      log.push(`pause ${on}${startsOnly ? " starts" : ""}${holdsAnswers ? " and answers" : ""}`);
       if (on) return paused(startsOnly === true);
     });
     const service = await start({ installer, quitAfterLaunch, pauseRuns });
@@ -2153,7 +2193,8 @@ describe("a Windows restart whose question doesn't hold the app", () => {
     expect((await restarted).outcome).toBe("accepted");
     expect(log).toEqual([
       ...["ask", "pause true starts", "ask", "pause true starts", "ask"],
-      ...["pause true", "ask", "launch"],
+      // #8652: from the last look on, no answer sets a bot to work.
+      ...["pause true and answers", "ask", "launch"],
     ]);
     expect(quitAfterLaunch).toHaveBeenCalledOnce();
   });
@@ -2166,7 +2207,7 @@ describe("a Windows restart whose question doesn't hold the app", () => {
     await (
       await answer(undefined)
     )();
-    expect(log).toEqual(["ask", "pause true starts", "ask", "pause true", "ask"]);
+    expect(log).toEqual(["ask", "pause true starts", "ask", "pause true and answers", "ask"]);
     expect(await store().get("attempt")).not.toBeNull();
     await answer("cancel");
     expect((await restarted).outcome).toBe("accepted");
@@ -2199,6 +2240,20 @@ describe("a Windows restart whose question doesn't hold the app", () => {
       expect(quitAfterLaunch).not.toHaveBeenCalled();
     },
   );
+
+  it("#8652: an installer that doesn't start has answers work again at once", async () => {
+    const { restarted, answer, installer, log } = await asked();
+    vi.mocked(installer.launch).mockResolvedValue("installer-failed");
+    await (
+      await answer("stop")
+    )();
+    await (
+      await answer(undefined)
+    )();
+    await answer(undefined);
+    await restarted;
+    expect(log.slice(-3)).toEqual(["pause true and answers", "ask", "pause false"]);
+  });
 
   it.each([1, 2])(
     "#8609: when question %i fails the update stays ready and Restart can be pressed again",

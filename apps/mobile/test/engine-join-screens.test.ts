@@ -45,6 +45,7 @@ const sheets = vi.hoisted(() => ({
 }));
 /** Each address the app asked the system to open. */
 const opened = vi.hoisted(() => [] as string[]);
+const appChanges = vi.hoisted(() => new Set<(state: string) => void>());
 /** What went on the clipboard. */
 const copied = vi.hoisted(() => [] as string[]);
 const announced = vi.hoisted(() => [] as string[]);
@@ -73,7 +74,13 @@ vi.mock("react-native", async () => {
       ) => void sheets.shown.push({ options, chosen }),
       dismissActionSheet: () => {},
     },
-    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AppState: {
+      currentState: "active",
+      addEventListener: (_event: string, changed: (state: string) => void) => {
+        appChanges.add(changed);
+        return { remove: () => appChanges.delete(changed) };
+      },
+    },
     AccessibilityInfo: {
       announceForAccessibilityWithOptions: (words: string) => void announced.push(words),
       sendAccessibilityEvent: () => {},
@@ -391,6 +398,34 @@ describe("joining an engine, on screen", () => {
       opened.length = 0;
       await press(renderer, "open-iphone-settings");
       expect(opened).toEqual(["app-settings:"]);
+    }
+  });
+
+  it("#8716: back from iPhone Settings with the camera on, Scan opens again, and a code already typed stays", async () => {
+    const back = () =>
+      act(async () => {
+        for (const change of [...appChanges]) change("active");
+      });
+    for (const typed of [false, true]) {
+      const prepareScan = vi.fn<Runtime["prepareScan"]>(async () => "camera-off");
+      const renderer = await draw(
+        createElement(SetupCodeEntry, { source: "scan", onBack: () => {} }),
+        { engine: true, setupCodes: engineCodes("paired"), prepareScan },
+      );
+      const field = () =>
+        renderer.root.findAll(
+          (node) => typeof node.type === "string" && node.props.testID === "setup-code-field",
+        );
+      if (typed) await act(async () => field()[0]!.props.onChangeText("half a code"));
+      await press(renderer, "open-iphone-settings");
+      await back();
+      expect(prepareScan).toHaveBeenCalledTimes(typed ? 1 : 2);
+      expect(ids(renderer)).toContain("open-iphone-settings");
+      prepareScan.mockResolvedValue("ready");
+      await press(renderer, "open-iphone-settings");
+      await back();
+      expect(ids(renderer).includes("scan-setup-code-paste")).toBe(!typed);
+      if (typed) expect(field()[0]!.props.value).toBe("half a code");
     }
   });
 

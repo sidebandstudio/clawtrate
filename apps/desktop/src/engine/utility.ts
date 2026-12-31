@@ -69,17 +69,17 @@ export interface EnginePortTaken {
 /**
  * Sent back when the engine holds its record closed and does not start: it changed the record for
  * this version and failed to start after it three times in a row (`failing`), or could not keep a
- * copy of it first (`no-copy`), or the disk was full while it changed the record or put it back
+ * copy of it first (`no-copy`), or can't read or change a file it needs to go on (`blocked`), or the disk was full while it changed the record or put it back
  * (`no-space`). Its code alone, never the engine's words. The process then waits
  * for the main process's stop, as for a taken port; the next start tries again.
  */
 export interface EngineHeld {
   type: "failed";
   code: "HELD";
-  why: "failing" | "no-copy" | "no-space";
+  why: "failing" | "no-copy" | "blocked" | "no-space";
   /** Its starts that failed in a row (`failing`). */
   failures?: number;
-  /** The last failure's reason (`failing`), or why the copy could not be made (`no-copy`). */
+  /** The last failure's reason (`failing`), why the copy could not be made (`no-copy`), or what blocks it. */
   reason?: string;
   /** For a copy the disk had no room for: the bytes it needed, and the bytes free. */
   needed?: number;
@@ -157,6 +157,7 @@ export interface PauseRuns {
   type: "pause-runs";
   on: boolean;
   startsOnly?: true;
+  holdsAnswers?: true;
 }
 
 /** The agents a start names; a start that names none, or something else, gets the scripted one. */
@@ -256,7 +257,8 @@ function heldOf(error: unknown): EngineHeld | undefined {
   if (code === "NO_SPACE" || (code === "ENGINE_HELD" && full && copyGone !== true)) {
     return { type: "failed", code: "HELD", why: "no-space" };
   }
-  if (code !== "ENGINE_HELD" || (why !== "failing" && why !== "no-copy")) return undefined;
+  if (code !== "ENGINE_HELD") return undefined;
+  if (why !== "failing" && why !== "no-copy" && why !== "blocked") return undefined;
   const whole = (value: unknown): value is number => Number.isSafeInteger(value);
   return {
     type: "failed",
@@ -400,7 +402,7 @@ export function serveEngine(
         // An engine that didn't start is said below.
         void engine.then(
           (started) => {
-            started.pauseRuns?.(on, asked.startsOnly === true);
+            started.pauseRuns?.(on, asked.startsOnly === true, asked.holdsAnswers === true);
             if (on) main.postMessage({ type: "runs-paused" });
           },
           () => {},

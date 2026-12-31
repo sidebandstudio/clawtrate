@@ -12,7 +12,7 @@ import type { MenuItemConstructorOptions, MessageBoxOptions, Rectangle } from "e
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { duplexPair } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
@@ -524,7 +524,10 @@ vi.mock("../src/engine/process.ts", async (importOriginal) => {
           recorded.runtimeUse.push("engine.stop");
           await recorded.engineStop;
         },
-        pauseRuns: async (on: boolean) => void recorded.runtimeUse.push(`engine.pauseRuns ${on}`),
+        pauseRuns: async (on: boolean, _startsOnly?: boolean, holdsAnswers?: boolean) =>
+          void recorded.runtimeUse.push(
+            `engine.pauseRuns ${on}${holdsAnswers ? " and answers" : ""}`,
+          ),
       };
     },
   };
@@ -3379,6 +3382,37 @@ describe("leaving Clawtrate on Windows", () => {
     expect(recorded.quits).toBe(0);
   });
 
+  it("#8655: Restart to Update says how much to free when the update doesn't fit, and holds nothing", async () => {
+    const room = await import("../src/main/update/windows-room.ts");
+    const look = vi.spyOn(room, "updateShortfall").mockResolvedValue(null);
+    onTestFinished(() => {
+      look.mockRestore();
+      vi.unstubAllEnvs();
+    });
+    const { window, options } = await onWindows();
+    vi.stubEnv("TEMP", "second");
+    vi.stubEnv("TMP", "first");
+    const file = { path: "setup.exe" } as Parameters<NonNullable<typeof options.hasRoom>>[0];
+    expect(await options.hasRoom!(file)).toBe(true);
+    expect(recorded.sheet).not.toHaveBeenCalled();
+    look.mockResolvedValue({ drive: "C:", bytes: 120 * 1024 * 1024 });
+    // Answered while its words still show.
+    expect(await options.hasRoom!(file)).toBe(false);
+    const running = dirname(process.execPath);
+    expect(look).toHaveBeenLastCalledWith("setup.exe", running, "first");
+    vi.stubEnv("TMP", "");
+    look.mockResolvedValue(null);
+    await options.hasRoom!(file);
+    expect(look).toHaveBeenLastCalledWith("setup.exe", running, "second");
+    expect(recorded.sheet).toHaveBeenCalledExactlyOnceWith(
+      window,
+      expect.objectContaining({
+        message: "There isn't enough room on drive C: for the update.",
+        detail: "Free up about 150 MB there, then choose Restart to Update again.",
+      }),
+    );
+  });
+
   it("#8609: once the installer has started, the app quits for it without asking again", async () => {
     const { window, options } = await onWindows([open]);
     options.quitAfterLaunch!();
@@ -3471,6 +3505,65 @@ describe("leaving Clawtrate on Windows", () => {
     // A pause of the updater's is let go of again too.
     await options.pauseRuns!(false);
     expect(pauses()).toHaveLength(3);
+  });
+
+  it("#8652: a sign-out the person cancels while Restart checks the file lets runs start at once", async () => {
+    const { options, restarting } = await onWindows();
+    const end = restarting();
+    await turn();
+    sessionEnds();
+    sessionSettled(false);
+    expect(pauses()).toEqual(["engine.pauseRuns true", "engine.pauseRuns false"]);
+    // A pause of Restart's own is left to it.
+    await options.pauseRuns!(true);
+    sessionEnds();
+    sessionSettled(false);
+    expect(pauses().slice(2)).toEqual(["engine.pauseRuns true", "engine.pauseRuns true"]);
+    await options.pauseRuns!(false);
+    expect(pauses().at(-1)).toBe("engine.pauseRuns false");
+    await end();
+  });
+
+  it("#8652: the end of the session leaves answers to the installer's start, and a failed one has them work again", async () => {
+    const { options } = await onWindows();
+    void options.pauseRuns!(true, false, true);
+    sessionEnds();
+    await options.pauseRuns!(false);
+    expect(pauses()).toEqual([
+      "engine.pauseRuns true and answers",
+      "engine.pauseRuns true and answers",
+      // The session may still end, so the runs wait on.
+      "engine.pauseRuns true",
+    ]);
+  });
+
+  it("#8652: a sign-out cancelled while Clawtrate quits for the installer lets no answer through", async () => {
+    const { options } = await onWindows();
+    await options.pauseRuns!(true, false, true);
+    options.quitAfterLaunch!();
+    sessionEnds();
+    sessionSettled(false);
+    expect(new Set(pauses())).toEqual(new Set(["engine.pauseRuns true and answers"]));
+  });
+
+  it("#8652: an answer that came just before answers were held is in Restart's last look", async () => {
+    const { options } = await onWindows();
+    const reads = () => recorded.runtimeUse.filter((use) => use === "client.readNow").length;
+    await options.pauseRuns!(true);
+    const before = reads();
+    // Nothing is known of an engine that doesn't answer, so the installer doesn't start.
+    expect(await options.pauseRuns!(true, false, true)).toBe(false);
+    expect(reads()).toBe(before + 1);
+  });
+
+  it("#8652: answers work while Restart's last look asks its question", async () => {
+    const { options, restart, answer } = await onWindows([open]);
+    const ask = await restart();
+    void options.pauseRuns!(true, false, true);
+    const asked = ask();
+    expect(pauses()).toEqual(["engine.pauseRuns true and answers", "engine.pauseRuns true"]);
+    await answer(1);
+    expect(await asked).toBe("cancel");
   });
 
   it("#8609: a crashed page doesn't hide a bot at work, and what only the page knew isn't asked about", async () => {

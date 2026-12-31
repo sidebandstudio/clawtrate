@@ -43,6 +43,7 @@ import {
   type EffectHandler,
   type EffectReport,
 } from "../worker.ts";
+import { folderChanged, lookAtFolder } from "./look-at-folder.ts";
 import type { Bot, BotFileEntry, FoundBot, NewBot, OwnFolder, PathFacts } from "./index.ts";
 import {
   clearUnfinishedCreate,
@@ -441,7 +442,10 @@ export function checkBots(options: {
   record.recoverRemovals(botsRoot, at);
   const { bots, notBots } = findBots(botsRoot);
   const present = bots.map(({ bot }) => bot.id);
+  // Whose settings file is there and can't be opened now (`folder-held.ts`).
+  const held: string[] = [];
   for (const { folder, reason } of notBots) {
+    if (reason === "unavailable") held.push(folder);
     // The listing rejects a valid bot under another id just as it rejects broken settings.
     if (reason === "invalid") {
       const row = record.view((state) => state.bot(folder));
@@ -453,7 +457,7 @@ export function checkBots(options: {
     record.commit({
       id: `bots-check:${randomUUID()}`,
       kind: "bot.check",
-      payload: { found, present, ...scope },
+      payload: { found, present, held, ...scope },
       at,
     });
   };
@@ -461,8 +465,13 @@ export function checkBots(options: {
     try {
       return [repairBot(botsRoot, bot.id, seen)];
     } catch {
-      // Its id stays taken. The next start tries again.
-      return [];
+      // Its id stays taken. The next start tries again. A bot that is ready is still its own while
+      // its settings file says so, or can't be opened to say.
+      const row = record.view((state) => state.bot(bot.id));
+      if (row?.status !== "ready" || row.failure === "missing") return [];
+      const identity = folderIdentity(botsRoot, row, bot.id, seen);
+      if (identity === "held") held.push(bot.id);
+      return identity === "own" ? [bot] : [];
     }
   };
   const found: Bot[] = [];
@@ -575,19 +584,6 @@ async function returningFolder(
     throw new BotError("unavailable", asMessage(FOLDER_UNCHECKED));
   }
   throw new BotError("not-found", "no such bot");
-}
-
-function folderChanged(
-  record: EngineRecord,
-  botId: string,
-  identity: ReturnType<typeof folderIdentity>,
-): void {
-  record.commit({
-    id: `bot-folder:${randomUUID()}`,
-    kind: "bot.folder",
-    payload: { botId, missing: identity === "missing", unverified: identity === "unverified" },
-    at: Date.now(),
-  });
 }
 
 /**
@@ -737,8 +733,7 @@ export function createBotResolver(options: {
     if (settings === undefined) return undefined;
     const row = record.view((state) => state.bot(botId));
     if (!row) return undefined;
-    const identity = folderIdentity(botsRoot, row);
-    if (look && identity !== "own") folderChanged(record, botId, identity);
+    const identity = look ? lookAtFolder(record, botsRoot, row) : folderIdentity(botsRoot, row);
     if (identity === "missing") return undefined;
     const { worksOn } = sent ?? row;
     const elsewhere = worksElsewhere(worksOn);
@@ -800,6 +795,7 @@ export function createBotResolver(options: {
       ...(loaded !== undefined && { loadedInstructions: loaded }),
       ...(unread.size > 0 && { unread: [...unread] }),
       ...(rules === "" ? {} : { rules }),
+      ...(identity === "held" && { withoutAccounts: true as const }),
     };
   };
   const resolve: BotResolver = async (botId, taskId, sent) => setupOf(botId, taskId, true, sent);
@@ -808,6 +804,8 @@ export function createBotResolver(options: {
     const row = record.view((state) => state.bot(botId));
     const folder = join(botsRoot, botId);
     if (row?.status !== "ready" || existsSync(folder)) return undefined;
+    // One that can't be looked at now isn't known to be gone.
+    if (folderIdentity(botsRoot, row) === "held") return undefined;
     const { title, reason } = missingFolderWords(row.name, fromHome(folder, homedir()));
     return `${title} ${reason}`;
   };

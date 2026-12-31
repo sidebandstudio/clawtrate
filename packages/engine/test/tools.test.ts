@@ -5530,6 +5530,17 @@ if (process.argv[2] === "serve") {
     }
   });
 
+  it("#8786: a wait for a bot whose run ends with no words says so", async () => {
+    const e = await engine({ says: " " });
+    const { call } = await e.client((await e.working("ada")).token);
+    const reply = call("message_bot", { bot: "Bo", message: "Look", wait: true });
+    await vi.waitFor(() => expect(e.held).toHaveLength(2));
+    e.release();
+    expect((await reply).text).toMatch(
+      /^Started task \S+ of Bo\. Its turn finished without a reply\.$/,
+    );
+  });
+
   it("waits on at most a few replies across the engine; past them returns the new task at once", async () => {
     const e = await engine();
     const { call } = await e.client((await e.working("ada")).token);
@@ -6249,6 +6260,44 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
     }
     e.release();
     await e.worker.drain();
+  });
+
+  it("#8787: reaches the bots a stopped bot asked in turn, which would set it going again", async () => {
+    const e = await engine();
+    e.commit("bot.create", { name: "Cy", job: "", agent: "codex", permissions: "full" });
+    await e.worker.drain();
+    const ada = await adaWorking(e);
+    const toBo = startedIn((await ada.call("message_bot", { bot: "Bo", message: "Look" })).text);
+    const bo = await e.client(await e.sessionOf(toBo));
+    const toCy = startedIn((await bo.call("message_bot", { bot: "Cy", message: "Look" })).text);
+    await e.sessionOf(toCy);
+    const boTurn = String(firstTurn(e, toBo)?.id);
+
+    e.commit("turn.stop", { turnId: ada.turnId });
+    await vi.waitFor(() => expect(firstTurn(e, toCy)?.status).toBe("stopped"));
+    await e.worker.drain();
+    expect(reached(e, ada.taskId, ada.turnId)).toEqual([
+      { taskId: toBo, botId: "bo", stop: "stopped" },
+    ]);
+    expect(reached(e, toBo, boTurn)).toEqual([{ taskId: toCy, botId: "cy", stop: "stopped" }]);
+    expect(e.record.snapshot(toBo).turns).toHaveLength(1);
+  });
+
+  it("#8788: a call waiting for a bot whose chat is deleted returns, saying so", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    const said = ada.call("message_bot", { bot: "Bo", message: "Look", wait: true });
+    said.catch(() => undefined);
+    const started = () =>
+      e.record.shell().tasks.find(({ botId, isMain }) => botId === "bo" && !isMain);
+    await vi.waitFor(() => expect(started()).toBeDefined());
+    const toBo = started()!.id;
+    await e.sessionOf(toBo);
+    e.commit("task.delete", { taskId: toBo });
+    expect(await said).toEqual({
+      text: `Started task ${toBo} of Bo. That task was deleted before it answered, so there is no reply.`,
+      error: false,
+    });
   });
 
   it("F-296: a second Stop, a Stop of a turn already ended and a time limit's stop reach nothing more", async () => {

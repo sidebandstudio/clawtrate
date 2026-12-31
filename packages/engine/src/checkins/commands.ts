@@ -65,6 +65,7 @@ import {
 } from "./schedule.ts";
 import {
   BRIEF_READS,
+  isOver,
   MAX_BOT_CHECKINS,
   REMOVED_KEEP_MS,
   skippedThrough,
@@ -623,7 +624,10 @@ export function restoreBlocked(
   state: StateView,
   checkIn: CheckIn,
 ): { full: boolean; brief: CheckIn | undefined } {
-  const full = checkIn.madeBy === "bot" && state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS;
+  const full =
+    checkIn.madeBy === "bot" &&
+    !isOver(state, checkIn) &&
+    state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS;
   // A brief that named its chat isn't put back beside one made for that chat since.
   const chat = checkIn.purpose === "brief" && checkIn.target === "one-task" ? checkIn.taskId : null;
   const there = chat === null ? undefined : state.briefOfTask(chat);
