@@ -83,6 +83,62 @@ test("#8546: a second failed install keeps the reason and opens Get help without
 });
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`a sign-in that waits at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#8994: a sign-in whose page may not have opened shows the command to run in PowerShell, and Copy copies it", async ({
+      page,
+    }) => {
+      const command = String.raw`& "$env:USERPROFILE\.local\bin\claude.exe" auth login`;
+      const install = { installCommand: "irm https://example.invalid/install.ps1 | iex" };
+      const waits = { ...install, signingIn: true, signingInId: "one" };
+      const codex = row("codex", "not-signed-in", install);
+      await firstRun(page, [row("claude", "not-signed-in", waits), codex], "this PC");
+      const claude = agentRow(page, "claude");
+      await expect(claude).toContainText("Waiting for Claude Code");
+      const line = claude.getByText("No page opened? Run this in PowerShell instead.");
+      await expect(line).toHaveCount(0);
+      const slow = { ...waits, signInSlow: true as const, signInCommand: command };
+      await agents(page, [row("claude", "not-signed-in", slow), codex], "this PC");
+      await expect(line).toBeVisible();
+      await page.evaluate(() => {
+        Object.assign(window, { copied: [] });
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: async (text: string) => {
+              (window as unknown as { copied: string[] }).copied.push(text);
+            },
+          },
+        });
+      });
+      await claude.getByRole("button", { name: "Copy" }).click();
+      const copied = await page.evaluate(() => (window as unknown as { copied: string[] }).copied);
+      expect(copied).toEqual([command]);
+      await expect(claude.getByRole("button", { name: "Copy" })).toBeVisible();
+      await picture(page, "no-page-opened", size.name);
+    });
+
+    test("#8994: once Codex's command was shown, its sign-in's end says to finish there, and Check again leads", async ({
+      page,
+    }) => {
+      const slow = { signInSlow: true as const, signInCommand: "codex login" };
+      const waits = { signingIn: true, signingInId: "one", ...slow };
+      const claude = row("claude", "not-found");
+      await firstRun(page, [claude, row("codex", "not-signed-in", waits)]);
+      const codex = agentRow(page, "codex");
+      await expect(codex).toContainText("No page opened? Run this in Terminal instead.");
+      const over = { signingInId: null, lastSignIn: "not-finished", lastSignInId: "one" } as const;
+      await agents(page, [claude, row("codex", "not-signed-in", over)]);
+      await expect(codex).toContainText(
+        "Signing in with the command? Finish there, then press Check again.",
+      );
+      const buttons = codex.getByRole("button");
+      await expect(buttons).toHaveText(["Check again", "Try again", "Get help"]);
+      await expect(buttons.first()).toHaveAttribute("data-variant", "primary");
+      await picture(page, "signing-in-by-hand", size.name);
+    });
+  });
+
   test.describe(`on Windows at ${size.name}`, () => {
     test.use(contextFor(size));
 

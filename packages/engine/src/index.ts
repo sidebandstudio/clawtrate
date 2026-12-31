@@ -222,6 +222,7 @@ export {
   SIGN_IN_LIMIT_MS,
   SIGN_IN_FIND_MS,
   SIGN_IN_LOOK_MS,
+  SIGN_IN_SLOW_MS,
   SIGN_IN_OUTPUT_MAX_CHARS,
   setUpStarter,
   spawnAwayProgram,

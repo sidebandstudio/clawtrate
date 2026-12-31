@@ -254,11 +254,15 @@ export const FIRST_RUN_WORDS = {
   signingInFor: (subscription: string) =>
     `${subscription} is already signing in. Finish that first.`,
   waitingFor: (name: string) => `Waiting for ${name}`,
+  /** Under that once it has waited a while, before the agent's own command. */
+  noPageOpened: (shell: string) => `No page opened? Run this in ${shell} instead.`,
   /** After Cancel on this computer, until the engine answers; then where no answer came. */
   stoppingSignIn: "Stopping the sign-in…",
   stopUnconfirmed: "Sign-in may still be running.",
   stopUnconfirmedLine: "Couldn't confirm that it stopped, so check again or cancel it again.",
   signInDidnt: "Sign-in didn't finish.",
+  /** Under that, where signing in with the command ends the sign-in that waited, as Codex's does. */
+  signingInByHand: "Signing in with the command? Finish there, then press Check again.",
   /** Under that, after the person's own Cancel. */
   youCancelledIt: "You cancelled it.",
   /** On home, after Skip for now: the same as the page says, by the program's name. */

@@ -121,15 +121,19 @@ export function installLine(agent: KnownAgent, platform: NodeJS.Platform): strin
  * Windows, npm puts a `.ps1` and a `.cmd` beside each other for a program it installs. PowerShell
  * takes the first, which Windows' default policy for scripts blocks. `cmd` takes the other, or the
  * `.exe` of a copy that came another way. Kiro has no npm package, and a `program` the look found
- * outside `node_modules` didn't come from npm.
+ * outside `node_modules` didn't come from npm. One where Claude Code's installer puts it is named by
+ * its place (`claudeByPlace`), as `env`, the agents' environment, says it.
  */
 export const signInCommand = (
   agent: KnownAgent,
   platform: NodeJS.Platform,
   program?: string,
+  env: Readonly<Record<string, string>> = {},
 ): string => {
   const command = SIGN_IN_COMMANDS[agent];
   if (platform !== "win32" || agent === "kiro") return command;
+  const placed = program === undefined ? undefined : claudeByPlace(program, env);
+  if (placed !== undefined) return command.replace(/^claude/u, () => placed);
   return program === undefined || /[\\/]node_modules[\\/]/iu.test(program)
     ? `cmd /c ${command}`
     : command;
@@ -145,6 +149,24 @@ function variable(
     ? Object.entries(env).findLast(([key]) => key.toUpperCase() === name)?.[1]
     : env[name];
   return value?.trim() || undefined;
+}
+
+/**
+ * How PowerShell starts the Claude Code at `program`, on Windows, where that is the `claude.exe` its
+ * maker's installer puts in the person's own folder; none for any other copy. That installer leaves
+ * its folder off the PATH and only says so (code.claude.com/docs/en/troubleshoot-install, "Verify
+ * your PATH"), so there PowerShell may not know `claude`. It holds no name of the person's.
+ */
+export function claudeByPlace(
+  program: string,
+  env: Readonly<Record<string, string>>,
+): string | undefined {
+  const profile = variable(env, "USERPROFILE", true);
+  if (profile === undefined) return undefined;
+  const placed = win32.join(profile, ".local", "bin", "claude.exe");
+  return win32.normalize(program).toLowerCase() === placed.toLowerCase()
+    ? String.raw`& "$env:USERPROFILE\.local\bin\claude.exe"`
+    : undefined;
 }
 
 /**

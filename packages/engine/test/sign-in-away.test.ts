@@ -41,6 +41,7 @@ import {
   ENGINE_PROTOCOL,
   LOOK_AGAIN_MS,
   SIGN_IN_LOOK_MS,
+  SIGN_IN_SLOW_MS,
   SIGN_IN_ADDRESS_WAIT_MS,
   subscriptionDeciders,
   type ShellAgent,
@@ -680,6 +681,18 @@ describe("Claude Code's sign-in from another computer", () => {
       expect(engine.entry("claude")).toMatchObject({ signingIn: false, lastSignIn: "finished" }),
     );
     expect(engine.entry("claude").state).toBe("ready");
+  });
+
+  it("#8994: a sign-in by code never says that it has waited, whose page opens where the person is", async () => {
+    const engine = await awayEngine();
+    claudeScript(engine.folder, [ADDRESS]);
+    const phone = await engine.device();
+    expect(await ask(phone.peer, "agent.sign-in.away", { agent: "claude" })).toMatchObject({
+      value: { result: "started", way: "paste" },
+    });
+    engine.clock.advance(SIGN_IN_SLOW_MS);
+    expect(engine.entry("claude")).toMatchObject({ signingIn: true });
+    expect(engine.entry("claude")).not.toHaveProperty("signInSlow");
   });
 
   it("carries each subscription's own sign-in and plan once read; a named one never takes its default's", async () => {

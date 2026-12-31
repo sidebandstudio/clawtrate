@@ -40,7 +40,10 @@ vi.mock("../src/bots/Dialog.tsx", async () => {
 vi.mock("../src/setup/Welcome.tsx", () => ({ Welcome: () => null }));
 vi.mock("../src/AgentLogo.tsx", () => ({ AgentLogo: () => null }));
 vi.mock("../src/Avatar.tsx", () => ({ Creature: () => null }));
-vi.mock("../src/copied.tsx", () => ({ useCopied: () => ({}), CopyFace: () => null }));
+vi.mock("../src/copied.tsx", () => ({
+  useCopied: () => ({}),
+  CopyFace: ({ children }: { children: unknown }) => children,
+}));
 vi.mock("../src/CommandText.tsx", async () => {
   const react = await import("react");
   return { CommandText: () => react.createElement("span") };
@@ -246,6 +249,27 @@ function mount(
         retry: buttons.includes(away ? W.tryAgain : W.signIn),
       };
     },
+    /** Every line of the page. */
+    texts() {
+      return tree!.root
+        .findAllByType("p")
+        .map((each) => each.children.filter((part) => typeof part === "string").join(""));
+    },
+    /** The page's buttons, in order, but the row's own and those of the page's foot. */
+    buttons() {
+      const words = [W.cancel, W.copy, W.signIn, W.tryAgain, W.checkAgain] as string[];
+      return tree!.root
+        .findAllByType("button")
+        .map((each) => words.find((word) => spoken(each).includes(word)))
+        .filter((each) => each !== undefined);
+    },
+    /** Those that lead. */
+    leads() {
+      return tree!.root
+        .findAllByType("button")
+        .filter((each) => each.props["data-variant"] === "primary" && !each.props.disabled)
+        .map(spoken);
+    },
     /** The failed step's line, under its title. */
     failedLine() {
       const [step] = (
@@ -260,6 +284,9 @@ function mount(
   };
   return page;
 }
+/** All the words in it. */
+const spoken = (node: Instance | string): string =>
+  typeof node === "string" ? node : node.children.map(spoken).join("");
 const pages: { leave(): Promise<void> }[] = [];
 afterEach(async () => {
   for (const page of pages.splice(0)) await page.leave().catch(() => {});
@@ -1030,6 +1057,122 @@ describe("a sign-in here, cancelled and started again (a constructed order)", ()
     expect(page.seen()).toEqual({ code: false, waiting: true, failed: false, retry: false });
     await page.give(row({ lastSignIn: "not-finished", lastSignInId: "attempt-2" }));
     expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
+  });
+});
+
+describe("a sign-in here whose page may not have opened", () => {
+  const waits = (change: Partial<EngineAgent> = {}) =>
+    row({ signingIn: true, signingInId: "attempt-1", ...change });
+  const slow = (change: Partial<EngineAgent> = {}) =>
+    waits({ signInSlow: true, signInCommand: "codex login", ...change });
+  const over = (change: Partial<EngineAgent> = {}) =>
+    row({
+      ...{ signingInId: null, lastSignIn: "not-finished", lastSignInId: "attempt-1" },
+      ...change,
+    });
+  const LINE = "No page opened? Run this in Terminal instead.";
+  const BY_HAND = "Signing in with the command? Finish there, then press Check again.";
+  const open = async (first: EngineAgent, away = false) => {
+    const page = mount(away, first);
+    pages.push(page);
+    await page.open();
+    return page;
+  };
+
+  for (const [agent, command] of [
+    ["claude", "claude auth login"],
+    ["codex", "codex login"],
+  ] as const)
+    it(`#8994: ${command} stands under the wait once the engine says it goes on, with Copy and Cancel, and goes with it`, async () => {
+      const page = await open(waits({ agent }));
+      expect(page.texts()).not.toContain(LINE);
+      expect(page.codeShown()).toBeNull();
+      await page.give(slow({ agent, signInCommand: command }));
+      expect(page.texts()).toContain(LINE);
+      expect(page.codeShown()).toBe(command);
+      expect(page.buttons()).toEqual([W.cancel, W.copy]);
+      // Another one that began since has its own wait.
+      await page.give(waits({ agent, signingInId: "attempt-2" }));
+      expect(page.texts()).not.toContain(LINE);
+      await page.give(row({ agent, state: "ready", signingInId: null }));
+      expect(page.texts()).not.toContain(LINE);
+      expect(page.codeShown()).toBeNull();
+    });
+
+  it("#8994: on a Windows PC it names PowerShell", async () => {
+    const page = await open(slow({ installCommand: "irm https://example.invalid/i.ps1 | iex" }));
+    expect(page.texts()).toContain("No page opened? Run this in PowerShell instead.");
+  });
+
+  it("#8994: a page opened on a sign-in that has waited shows it at once, and one opened after its end tells of no command", async () => {
+    const page = await open(slow());
+    expect(page.texts()).toContain(LINE);
+    await page.leave();
+    await page.open();
+    expect(page.texts()).toContain(LINE);
+    await page.leave();
+    page.hold(waits());
+    await page.open();
+    await page.give(over());
+    expect(page.failedLine()).toBe(W.signInDidntOpens("ChatGPT account"));
+  });
+
+  it("#8994: a sign-in by code never shows it", async () => {
+    const page = await open(slow(), true);
+    expect(page.texts()).not.toContain(LINE);
+    expect(page.codeShown()).toBeNull();
+  });
+
+  it("#8994: once Codex's command was shown, a sign-in that ended says to finish there, and Check again leads before Try again", async () => {
+    const page = await open(slow());
+    await page.give(over());
+    expect(page.failedLine()).toBe(BY_HAND);
+    expect(page.buttons().slice(0, 2)).toEqual([W.checkAgain, W.tryAgain]);
+    expect(page.leads()).toEqual([W.checkAgain]);
+    await page.press(W.checkAgain);
+    expect(page.calls).toEqual(["refreshAccounts"]);
+    expect(page.failedLine()).toBe(BY_HAND);
+    // Another try is a sign-in like any other, whose own end says what it always said.
+    await page.press(W.tryAgain);
+    expect(count(page.calls, "signInAgent")).toBe(1);
+    await page.answer(0, started(false, "attempt-2"));
+    await page.give(waits({ signingInId: "attempt-2" }));
+    await page.give(over({ lastSignInId: "attempt-2" }));
+    expect(page.failedLine()).toBe(W.signInDidntOpens("ChatGPT account"));
+  });
+
+  it("#8994: the same end says what it always said where the command was not shown, for Claude Code, and after a start that failed", async () => {
+    const early = await open(waits());
+    await early.give(over());
+    expect(early.failedLine()).toBe(W.signInDidntOpens("ChatGPT account"));
+    const claude = await open(slow({ agent: "claude", signInCommand: "claude auth login" }));
+    await claude.give(over({ agent: "claude" }));
+    expect(claude.failedLine()).not.toBe(BY_HAND);
+    const failed = await open(slow());
+    await failed.give(over());
+    await failed.press(W.tryAgain);
+    await failed.answer(0, { result: "failed", reason: "could-not-start", line: "Not now." });
+    expect(failed.failedLine()).toBe("Not now.");
+  });
+
+  it("#8994: after the person's own Cancel neither sentence shows", async () => {
+    const page = await open(slow());
+    page.holdStops();
+    await page.press(W.cancel);
+    expect(page.texts()).not.toContain(LINE);
+    await page.give(over());
+    await page.releaseStop(0);
+    expect(page.failedLine()).toBe(W.youCancelledIt);
+    expect(page.texts()).not.toContain(BY_HAND);
+  });
+
+  it("#8994: a named subscription's page shows no command, which would sign in the agent's own account", async () => {
+    const named = { ...ACCOUNTS[1]!, ownSigningIn: true, ownSigningInId: "attempt-1" };
+    const page = mount(false, slow(), false, named as GatewayAccount);
+    pages.push(page);
+    await page.open();
+    expect(page.texts()).not.toContain(LINE);
+    expect(page.codeShown()).toBeNull();
   });
 });
 

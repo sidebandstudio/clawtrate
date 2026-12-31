@@ -1784,6 +1784,8 @@ export type EngineAgent = {
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;
+  /** That sign-in has waited a while on its own page here: `signInCommand` is the way by hand. */
+  signInSlow?: true;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
   /**

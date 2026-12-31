@@ -155,6 +155,8 @@ export const NPM_ASK_MS = 10_000;
 export const LOCK_TRY_MS = 10_000;
 /** How often a sign-in under way looks again, and for how long at most it is waited on. */
 export const SIGN_IN_LOOK_MS = 5_000;
+/** How long a sign-in on this computer goes on before its row says so (`signInSlow`). */
+export const SIGN_IN_SLOW_MS = 20_000;
 /** How long the looks go on once a sign-in's program says it completed, before it has failed. */
 export const SIGN_IN_DONE_WAIT_MS = 30_000;
 export const SIGN_IN_LIMIT_MS = 10 * 60_000;
@@ -741,6 +743,8 @@ interface SignIn {
       }
     | undefined;
   away?: Away;
+  /** One on this computer that has waited `SIGN_IN_SLOW_MS`. */
+  slow?: true;
   over: boolean;
   cancel: (() => void)[];
   /** Ends every wait of it at once. */
@@ -1332,11 +1336,14 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         installCommand: line,
         // For the person to copy, where they run it or an app can't start it.
         signInCommand:
-          canSignIn || !everyApp ? signInCommand(agent, platform, startsHere.get(agent)) : null,
+          canSignIn || !everyApp
+            ? signInCommand(agent, platform, startsHere.get(agent), env)
+            : null,
         installing: installersRunning.has(agent) || following.has(agent),
         ...progress.get(agent),
         installUnfinished: seen?.installUnfinished ?? false,
         signingIn: signIns.get(agent)?.child !== undefined,
+        ...(everyApp && !away && signIns.get(agent)?.slow && { signInSlow: true }),
         lastSignIn: lastSignIns.get(agent)?.end ?? null,
         lastSignInId: lastSignIns.get(agent)?.id ?? null,
         signingInId: signIns.get(agent)?.child === undefined ? null : signIns.get(agent)!.id,
@@ -2291,6 +2298,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           )
         : clock.after(AWAY_SIGN_IN_LIMIT_MS, () => endSignIn(target, signIn, "expired", false)),
     );
+    if (signIn.away === undefined)
+      signIn.cancel.push(
+        clock.after(SIGN_IN_SLOW_MS, () => {
+          signIn.slow = true;
+          changed();
+        }),
+      );
     const next = (): void => {
       if (signIn.over) return;
       signIn.cancel.push(

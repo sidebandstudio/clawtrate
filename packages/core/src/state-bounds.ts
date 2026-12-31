@@ -2846,6 +2846,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       updateTo: text(100),
       updateFrom: text(100),
       signingIn: FLAG,
+      signInSlow: FLAG,
       lastSignIn: ENUM,
       lastSignInId: ID,
       signingInId: ID,

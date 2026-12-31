@@ -102,6 +102,8 @@ interface Done {
   cancelled?:
     | { press: number; id: string | undefined; before: EngineAgent["lastSignInId"] }
     | undefined;
+  /** The mark of the sign-in under which the command to run instead was last on this page. */
+  byHand?: string | undefined;
   /** The choice of OpenCode's models is pending, or why it was refused. */
   freeModels?: "pending" | { line: string | undefined } | undefined;
   /** Presses of Sign in on another computer: each starts the sign-in by code. */
@@ -523,6 +525,28 @@ function SignInCommand({ row, shell = "Terminal" }: { row: EngineAgent; shell?: 
     <OtherWays line={W.runCommand(AGENT_FACTS[row.agent].maker, shell)}>
       <Code line={row.signInCommand} />
     </OtherWays>
+  );
+}
+
+/** Under a sign-in that has waited a while: its page may not have opened, so the command to run. */
+function NoPageOpened({
+  command,
+  shell,
+  onShown,
+}: {
+  command: string;
+  shell: string;
+  onShown: () => void;
+}) {
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as it comes on the page
+  useEffect(onShown, []);
+  return (
+    <>
+      <p className="fr-line" role="status">
+        {W.noPageOpened(shell)}
+      </p>
+      <Code line={command} />
+    </>
   );
 }
 
@@ -2058,6 +2082,37 @@ export function FirstRun({
             >
               {W.cancel}
             </Button>
+          </div>
+          {row.signInSlow && row.signInCommand !== undefined && (
+            <NoPageOpened
+              key={row.signingInId}
+              command={row.signInCommand}
+              shell={shell}
+              onShown={() => mark(agent, { byHand: row.signingInId ?? undefined })}
+            />
+          )}
+        </Step>
+      );
+    // Run by hand, Codex's own sign-in ends the one that waited (`bind_server` in its login's
+    // server.rs), and so would another try end the person's: the look leads.
+    else if (
+      agent === "codex" &&
+      mine.byHand !== undefined &&
+      mine.byHand === row.lastSignInId &&
+      row.lastSignIn === "not-finished" &&
+      mine.signIn !== "failed" &&
+      !cancelledHere(row)
+    )
+      second = (
+        <Step n={2} at="now" title={W.signInDidnt} line={W.signingInByHand}>
+          <div className="fr-acts">
+            <Button primary={primary} onClick={() => checkAgain(agent)}>
+              {W.checkAgain}
+            </Button>
+            <Button primary={false} onClick={() => signIn(agent)}>
+              {W.tryAgain}
+            </Button>
+            <GetHelpButton quiet={false} />
           </div>
         </Step>
       );
