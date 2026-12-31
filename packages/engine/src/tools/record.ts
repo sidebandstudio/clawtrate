@@ -15,7 +15,7 @@ import {
 import { cronWords, everyWords, zoneCity } from "../checkins/schedule-words.ts";
 import { soonAfterRun } from "../checkins/bot-changes.ts";
 import { NO_TEAM_FILES, teamChatRefusal, teamRunRefusal } from "../checkins/team-target.ts";
-import { MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
+import { BOT_CHECKINS_FULL, MAX_BOT_CHECKINS, type CheckIn } from "../checkins/state.ts";
 import { keptFromBot, notSentTo, passGoogleRead } from "../connections/google-models.ts";
 import { guardMark } from "../situation.ts";
 import { cutAtWord, titleFrom } from "../tasks/commands.ts";
@@ -904,11 +904,7 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
     const depth = (task.startedBy?.depth ?? 0) + 1;
     if (depth > MAX_TASK_CHAIN) return { refused: CHAIN_FULL };
     if (state.botMadeCheckIns(bot.id) >= MAX_BOT_CHECKINS) {
-      return {
-        refused:
-          `You already have ${MAX_BOT_CHECKINS} check-ins you scheduled, the most a bot may. ` +
-          "The person can remove one.",
-      };
+      return { refused: BOT_CHECKINS_FULL };
     }
     const given = { ...(command.payload.schedule as Payload) };
     if (given.kind === "every") given.anchor = command.at;

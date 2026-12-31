@@ -175,11 +175,19 @@ describe("#4704: on iPhone, an update that waits for the bots before its restart
       "Garden Mac",
     );
 
+  it("#8877: says how long it waits for runs and that the restart stops the rest, as the Mac does", () => {
+    const on = { computer: "Garden Mac", working: [], connected: true };
+    const line =
+      "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress.";
+    expect(updateView(waiting, on).line).toBe(`${line} Update now stops them immediately.`);
+    expect(updateView(waiting, { ...on, connected: false }).line).toBe(line);
+  });
+
   it("says it waits for the bots, offers Update now while connected, and claims no restart when the connection drops", () => {
     const on = { computer: "Garden Mac", working: [], connected: true };
     expect(updateView(waiting, on)).toEqual({
       title: "Updating Clawtrate on Garden Mac…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress. Update now stops them immediately.",
       secondary: [
         {
           id: "engine-update-now",

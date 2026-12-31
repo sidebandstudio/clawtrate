@@ -1659,7 +1659,7 @@ it("#4187: once the card for an account closed with the accounts, the run's time
   await f.card(turnId);
   expect(f.answer(turnId, beside(f, turnId, COMMAND), "allow_once")).toBeNull();
   await vi.waitFor(() => expect(f.calls(turnId)[0]!.status).toBe("failed"), WAIT);
-  f.clock.advance(4 * 60_000);
+  f.clock.work(4 * 60_000);
   await f.over(turnId);
   expect(f.record.view((state) => state.turn(turnId))).toMatchObject({ stopReason: "limit" });
 });

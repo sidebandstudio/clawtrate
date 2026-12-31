@@ -703,17 +703,13 @@ describe("check-ins", () => {
       expect(runs(e.record, id).map((run) => run.status)).toEqual([status]);
     });
 
-    it("#5276: one time only, it is off and stays, and Run now runs it", async () => {
+    it("#8850: one time only, it is sent all the same, so its chat and a notification say it failed", async () => {
       const e = engine();
       const id = create(e, { kind: "once", at: T0 + HALF });
       usedUp(e, T0 + 2 * HALF);
       await due(e, 1);
-      const held = checkIn(e.record, id);
-      expect(held).toMatchObject({ enabled: false, lastStatus: "skipped-run-limit" });
-      // Neither of its bot's own limits stopped it.
-      expect(held).not.toHaveProperty("notRun");
-      expect(e.command("checkin.run", { checkInId: id }).receipt.error).toBeNull();
-      expect(sent(e.record, id)).toHaveLength(1);
+      expect(checkIn(e.record, id)).toMatchObject({ enabled: false, lastStatus: "sent" });
+      expect([chats(e), sent(e.record, id).length]).toEqual([1, 1]);
     });
   });
 

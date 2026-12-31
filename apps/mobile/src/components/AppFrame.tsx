@@ -282,12 +282,12 @@ function Page({
     if (show !== null && said !== null) AccessibilityInfo.announceForAccessibility(said);
   }, [said, show]);
 
-  const keep = (pairs: PageValues) => {
+  const keep = (pairs: PageValues, full = false) => {
     const kept = session.keepsValues ? pairs : changes.current?.(app.values(), pairs);
     if (!kept) return;
     draft.current = new Map(pairs);
     app.keep(kept);
-    frame.current?.receive({ kept });
+    frame.current?.receive({ kept, full });
   };
   const page = useRef<ComponentRef<typeof View>>(null);
   const focus = useContext(AppFieldContext);
@@ -342,7 +342,7 @@ function Page({
     } else if (data.appWrite !== undefined) frame.current?.receive({ appWrite: data.appWrite });
     else if (kept) {
       if (pending.current) pending.current.kept = kept;
-      else keep(kept);
+      else keep(kept, data.full === true);
     } else if (data.started === true) {
       if (pending.current?.kept !== undefined) keep(pending.current.kept);
       pending.current = null;

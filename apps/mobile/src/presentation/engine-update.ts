@@ -19,6 +19,7 @@ import {
   updateNoRoom,
   updateUnexpected,
   updateUnfinished,
+  updateWaits,
 } from "../../../../packages/engine/src/update-words.ts";
 import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
@@ -255,7 +256,7 @@ export function updateView(
       return {
         title: `Updating Clawtrate on ${computer}…`,
         line: update.waitsForBots
-          ? "Waiting for the bots to finish before restarting. Updating now stops them."
+          ? updateWaits(connected)
           : "Downloading and checking the new version.",
         // Not while the connection is lost: Update now couldn't reach the engine.
         secondary: update.waitsForBots && connected ? [NOW] : [],

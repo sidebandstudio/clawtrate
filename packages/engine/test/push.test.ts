@@ -2624,6 +2624,32 @@ describe("notifications to a closed device", () => {
     expect(parsed(sender).map(({ kind }) => kind)).toEqual(["failed", "routine"]);
   });
 
+  it("#8850: says that a reminder due while its bot's plan is used up failed", async () => {
+    const sender = await standInSender();
+    const HALF = 1_800_000;
+    const failure = {
+      kind: "usage_limit" as const,
+      message: "Used up.",
+      resetsAt: new Date(4 * HALF).toISOString(),
+    };
+    const out: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+    const { engine, me, clock } = await engineWith([[out], [out]], { pushUrl: sender.url });
+    const { botId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    for (const at of [HALF, 2 * HALF])
+      await command(me, "checkin.create", {
+        botId,
+        name: "Pills",
+        text: "Remind me to take my pills.",
+        schedule: { kind: "once", at },
+      });
+    clock.advance(HALF);
+    await sender.received(1);
+    clock.advance(HALF);
+    await sender.received(2);
+    expect(parsed(sender).map(({ kind }) => kind)).toEqual(["failed", "failed"]);
+  });
+
   it("sends a routine's reply once, and its question, approval and failure; a routine with no reply and a stopped turn send nothing", async () => {
     const sender = await standInSender();
     // Each run is a task of its own, its session the next; the person's task opens last.

@@ -62,10 +62,10 @@ import {
   guardMark,
   broughtLaterNote,
   lateAnswerNote,
+  ownZone,
   ROUTINE_REPLY_NOTE,
   routineRunNote,
   SPOKEN_NOTE,
-  usableTimeZone,
   type Situation,
   type Told,
 } from "../situation.ts";
@@ -105,6 +105,7 @@ import { refusedAccess } from "../tools/google.ts";
 import { hidesPaths } from "../tools/key-review.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
 import { worksElsewhere } from "../bots/bot.ts";
+import { MISSED_GRACE_MS } from "../checkins/schedule.ts";
 import { scheduledTeamOf, teamRunRefusal } from "../checkins/team-target.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
@@ -513,7 +514,8 @@ export interface TurnRunnerOptions {
    * has left only once a look found that very one signed in. Without it, none is held to that. One
    * for which no paid plan was named is looked at again after a run on it failed.
    */
-  signIns?: Pick<AgentWork, "isSignedIn" | "lookAt"> & Partial<Pick<AgentWork, "lookAtUnpaid">>;
+  signIns?: Pick<AgentWork, "isSignedIn" | "lookAt"> &
+    Partial<Pick<AgentWork, "lookAtUnpaid" | "ran">>;
   /**
    * Undefined when the bot is gone; for a turn, given its task. With `current`, the engine's own
    * (`createBotResolver`): a setup it resolved is held to the record's settings for the bot now
@@ -1421,6 +1423,8 @@ interface Running {
   waitingSince?: number | undefined;
   /** How long it waited on a person before that: its time limit doesn't count it. */
   waited: number;
+  /** Its age as last looked at, which tells how long the computer slept since. */
+  agedAt: number;
   /** Tells the worker its lane waits on a person, or no longer does. */
   rest?: ((resting: boolean) => void) | undefined;
   /** The lines about the bot's skills said so far this turn. */
@@ -1518,6 +1522,7 @@ function newRunning(id: string, taskId: string): Running {
     stirred: false,
     waits: new Map(),
     waited: 0,
+    agedAt: 0,
     skillLines: 0,
     beside: new Set(),
     warnings: { said: 0, more: 0 },
@@ -1584,10 +1589,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const elapsed = () => clock.elapsed?.() ?? clock.now();
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
-  /** The zone a handoff's times are told in, the situation's: checked once. */
-  const timeZone = usableTimeZone(
-    clock.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
-  );
+  /** The zone a handoff's times are told in, the situation's. */
+  const zone = () => ownZone(clock.timeZone);
   /**
    * Each session being opened, until it is open (or, after a close began or its task was deleted,
    * closed again).
@@ -2260,6 +2263,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         void options.signIns?.lookAtUnpaid?.(subscriptionId).catch(() => {});
     }
     const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
+    const refused = failure?.kind === "not_signed_in";
+    const { startedAt } = turn;
+    if (here && sameAccount && startedAt !== undefined && (refused || status === "finished"))
+      options.signIns?.ran?.(session.subscription, { startedAt, refused });
     const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
     if (all && here && sameAccount) {
       commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
@@ -2688,9 +2695,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const waits = asks && !turn.stirred && others <= unknown.length;
     const since = turn.waitingSince;
     if (turn.age && waits !== (since !== undefined)) {
-      if (since === undefined) turn.waitingSince = turn.age();
+      const age = ageOf(turn, turn.age);
+      if (since === undefined) turn.waitingSince = age;
       else {
-        const age = turn.age();
         turn.waited += age - since;
         turn.waitingSince = undefined;
         if (near && !turn.ended && !turn.limitReached)
@@ -2722,6 +2729,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return blocked;
     });
 
+  /**
+   * The turn's age now. Two looks much further apart than the checks are of a computer that slept,
+   * when nobody worked: that goes with what it waited, unless it waits, which leaves it out already.
+   */
+  const ageOf = (turn: Running, read: () => number): number => {
+    const age = read();
+    const since = age - turn.agedAt;
+    if (turn.waitingSince === undefined && since >= 2 * TURN_LIMIT_CHECK_MS)
+      turn.waited += since - TURN_LIMIT_CHECK_MS;
+    turn.agedAt = age;
+    return age;
+  };
+
   const showLimit = (turn: Running, left: number) => {
     const says = turn.waitingSince === undefined && !turn.stopRequested;
     const soon = says && left > 0 && left <= LIMIT_SAID_FROM_MS;
@@ -2729,14 +2749,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
   /**
    * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
-   * whole run from when it began, time the computer slept included, but for the time it waited on
-   * a person's answer.
+   * whole run from when it began, but for the time it waited on a person's answer and the time the
+   * computer slept.
    */
   const checkLimits = (): void => {
     const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
     for (const turn of [...active.values()]) {
       if (turn.ended || turn.limitReached || !turn.age) continue;
-      const left = limit - ((turn.waitingSince ?? turn.age()) - turn.waited);
+      const age = ageOf(turn, turn.age);
+      const left = limit - ((turn.waitingSince ?? age) - turn.waited);
       showLimit(turn, left);
       if (left > 0) continue;
       turn.limitReached = true;
@@ -2747,9 +2768,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
   };
   /**
-   * The check, every `TURN_LIMIT_CHECK_MS` while a turn runs, as the check-in scheduler ticks: a
-   * timer does not count time asleep, so the clock is read each time. It stops with the last
-   * turn and lives only in this process.
+   * The check, every `TURN_LIMIT_CHECK_MS` while a turn runs, as the check-in scheduler ticks. It
+   * stops with the last turn and lives only in this process.
    */
   let cancelLimitCheck: (() => void) | undefined;
   const watchLimits = (): void => {
@@ -3517,9 +3537,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const reskilled =
       skills !== undefined && (kept.skills === undefined || skillsChanged(kept.skills, skills));
     // A session belongs to the folder it was opened in: another confirmed in its place opens anew.
+    // So does another sign-in there: a program that runs goes on with the one it started on.
     return (
       kept.key === keyOf(bot, machine) &&
       kept.home === confirmedHome(bot) &&
+      (machine !== undefined || kept.account === limitReads?.account(kept.subscription)) &&
       !drops(kept.choice, choice) &&
       !remodel &&
       !reskilled &&
@@ -3701,7 +3723,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       : taskHistory(record, {
           taskId: task.id,
           before: messageId,
-          timeZone,
+          timeZone: zone(),
           readTask: granted !== undefined,
           elsewhere,
           asks: opensAsking(bot) === true,
@@ -4197,7 +4219,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         id: turn.id,
         botId: task.botId,
         taskId: task.id,
-        timeZone,
+        timeZone: zone(),
         now: clock.now(),
       });
       const { instructions } = limited;
@@ -4290,6 +4312,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
     turn.age = turnAge(clock, turn.startedAt);
+    turn.agedAt = turn.age();
     watchLimits();
     // A brief routine's run: what it may read is frozen as its turn begins, before its session
     // opens, so nothing that happens while it opens can widen it.
@@ -4546,7 +4569,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? taskHistory(record, {
               taskId: task.id,
               before: message.id,
-              timeZone,
+              timeZone: zone(),
               readTask: held.revoke !== undefined,
               elsewhere,
               asks,
@@ -4559,13 +4582,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const chatNote = late.find((each) => each.chatGiven !== undefined);
       const chatText =
         chatNote &&
-        record.view((state) => chatNoteText(state, chatNote.id, { timeZone, elsewhere, asks }));
+        record.view((state) =>
+          chatNoteText(state, chatNote.id, { timeZone: zone(), elsewhere, asks }),
+        );
       // Another bot's brief, or its reply that came back, goes in a handoff of its own, ahead of
       // the note: never that bot's conversation.
       const brief = briefHandoff(record, {
         taskId: task.id,
         message,
-        timeZone,
+        timeZone: zone(),
         readTask: held.revoke !== undefined,
         machine: held.machine,
         withChat: chatText !== undefined,
@@ -4579,7 +4604,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? undefined
           : lateRepliesHandoff(record, {
               replies: cameBack,
-              timeZone,
+              timeZone: zone(),
               readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
             });
       // And told, as its input goes, what the record holds now of what was frozen: never more.
@@ -4609,6 +4634,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         checkInId === null
           ? undefined
           : record.view((state) => accountsLeftOut(state, checkInId, task.id));
+      const sent =
+        checkInId === null ? undefined : record.view((state) => state.lastSentRun(checkInId));
+      const due = sent?.firedAt === message.createdAt ? sent.slot : undefined;
+      const now = clock.now();
       const context = [
         owing ? history : undefined,
         assignment,
@@ -4621,7 +4650,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         later && !isNew ? broughtLaterNote(task.id) : undefined,
         checkInId === null
           ? undefined
-          : routineRunNote(briefRoutine ? "brief" : ownCheckIn ? "check-in" : "routine"),
+          : routineRunNote(
+              briefRoutine ? "brief" : ownCheckIn ? "check-in" : "routine",
+              due !== undefined && now - due > MISSED_GRACE_MS
+                ? { due, now, timeZone: zone() }
+                : undefined,
+            ),
         personRoutine ? ROUTINE_REPLY_NOTE : undefined,
         accountsNote,
         lateNote(message, turn.id),
@@ -4762,7 +4796,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const lateNote = ({ answers }: Message, turnId: string): string | undefined => {
     if (!answers || answers.turnId === turnId) return undefined;
     const question = record.view((state) => state.request(answers.turnId, answers.requestId));
-    return question && lateAnswerNote(question.createdAt, clock.now(), timeZone);
+    return question && lateAnswerNote(question.createdAt, clock.now(), zone());
   };
 
   /** The running turn the effect names, if this process is running it. */

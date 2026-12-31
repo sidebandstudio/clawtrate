@@ -415,6 +415,8 @@ export interface StateView
   newsAfter(taskId: string, sequence: number): boolean;
   /** Oldest live Slack or Discord choice by task, when the engine offers those services. */
   serviceChoices?: () => ReadonlyMap<string, "start" | "post">;
+  /** Whether messages of the task are still on their way here in a move (`MachineHub`). */
+  chatArriving?: (taskId: string) => boolean;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
   /** Whether a person or a bot said something there after `sequence` (`tasks/said-after.ts`). */

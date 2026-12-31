@@ -159,6 +159,24 @@ it("#6130: a waiting notes save finishes while the same chat exists", async () =
   expect(e.read()).toBe(text);
 });
 
+it("#6377: a chat's notes save that waited behind another one goes through once its turn comes", async () => {
+  const e = await setUp("memory/tasks/id-1.md", "EBUSY");
+  expect(createTask(e.record).receipt.made[0]).toBe("id-1");
+  const first = e.save();
+  await e.ping();
+  const next = "Keep both.\n";
+  const name = "memory/tasks/id-1.md";
+  const second = e.peer.call("bot.file.write", { botId, name, text: next, hash: hashText(text) });
+  await e.ping();
+  // It waits for the first one, and was not tried on the file yet.
+  expect(e.attempts).toEqual([0]);
+  e.clock.advance(100);
+  expect(await first).toMatchObject({ ok: true });
+  e.clock.advance(100);
+  expect(await second).toMatchObject({ ok: true });
+  expect(e.read()).toBe(next);
+});
+
 it.each(["MEMORY.md", "AGENTS.md", "skills/notes/SKILL.md"])(
   "#6117: saving %s waits for another program to let go while the engine still answers",
   async (name) => {
