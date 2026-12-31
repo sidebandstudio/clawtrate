@@ -562,6 +562,81 @@ describe("a message whose connection is lost before its answer", () => {
     expect(sends(me).flat()).toHaveLength(2);
   });
 
+  for (const arrived of [false, true])
+    it(`#7421: Try again after ten minutes offline makes just one copy when the first press ${arrived ? "arrived" : "was lost"}`, async () => {
+      // Lose the first id in one case, and the unnumbered one after four refusals in the other.
+      let tries = 0;
+      const lose = arrived ? 5 : 1;
+      let dropping = false;
+      const { me, key, server } = await idle({
+        rewrite(frame) {
+          if (dropping && isSend(frame) && ++tries < lose)
+            (frame.payload as Frame).files = [randomUUID()];
+        },
+        withhold: (frame) => dropping && isSend(frame) && tries === lose,
+      });
+      const messageId = me.client.record(key)!.messages[0]!.id;
+      const again = () => me.apply({ type: "sendAgain", key, messageId });
+      dropping = true;
+      const first = endOf(again());
+      await expect.poll(() => sends(me)[0]!.length).toBe(1 + lose);
+      const held = sends(me)[0]!.at(-1)!;
+      await drop(me);
+      dropping = false;
+      me.clock.advance(SENDS_ITSELF_MS);
+      expect(unsureSend(await first)).toBe(true);
+      await back(me);
+      await until(me.client, (state) => !state.transcripts[key]?.behind);
+      // Keep the result out of the app's copy of the chat. Only the engine knows it arrived.
+      if (arrived) {
+        me.hold.when = (frame) => frame.t === "task.events";
+        expect(await letThrough(server.address, held)).toMatchObject({ ok: true });
+      }
+      const [one, two] = await Promise.all([again(), again()]);
+      expect(one).toEqual(two);
+      expect(settles(me).map((frame) => frame.id)).toEqual([messageSettleIdOf(String(held.id))]);
+      // A late delivery of the original cannot add a second message.
+      expect(await letThrough(server.address, held)).toMatchObject({ ok: arrived });
+      me.hold.when = null;
+      me.client.reload(key);
+      await until(me.client, () => said(me, key)?.length === 2);
+      expect(said(me, key)).toEqual(["Hi", "Hi"]);
+      expect(
+        me.client
+          .record(key)!
+          .messages.filter((message) => message.role === "person")
+          .at(-1)?.id,
+      ).toBe(one.messageId);
+    });
+
+  it("#7421: a lost check of Try again still holds the first send until the engine settles it", async () => {
+    let withhold = true;
+    const { me, key, line } = await idle({
+      withhold: (frame) => withhold && frame.kind === "message.settle",
+    });
+    const messageId = me.client.record(key)!.messages[0]!.id;
+    const again = () => endOf(me.apply({ type: "sendAgain", key, messageId }));
+    line.dead = true;
+    const first = again();
+    await expect.poll(() => sends(me)[0]!.length).toBe(2);
+    await drop(me);
+    me.clock.advance(SENDS_ITSELF_MS);
+    expect(unsureSend(await first)).toBe(true);
+    line.dead = false;
+    await back(me);
+    const check = again();
+    await expect.poll(() => settles(me).length).toBe(1);
+    await drop(me);
+    expect(unsureSend(await check)).toBe(true);
+    expect(sends(me).flat()).toHaveLength(2);
+    withhold = false;
+    await back(me);
+    expect(await again()).toBeNull();
+    expect(settles(me)[1]).toEqual(settles(me)[0]);
+    await until(me.client, () => said(me, key)?.length === 2);
+    expect(said(me, key)).toEqual(["Hi", "Hi"]);
+  });
+
   it("#5864: while it waits the person takes it back, and it never goes", async () => {
     const { me, key, line, server } = await idle();
     line.dead = true;

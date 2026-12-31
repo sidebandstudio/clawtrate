@@ -6,11 +6,14 @@
 // after a restart and on every device, and one pressed twice, wherever, goes once. The engine takes
 // along what else the person said into that run, from its record (`sendsRunAgain`).
 import {
+  gatewayStamp,
+  sameStamp,
   SENT_AGAIN,
   sendAgainId,
   sendAgainPrefix,
   unsureSend,
   type BridgeCommand,
+  type GatewayStamp,
   type RetryTarget,
   type RunRawRead,
 } from "@clawtrate/core";
@@ -49,7 +52,11 @@ const COUNTED_ATTEMPTS = 4;
 class CopyGone extends Error {}
 
 /** The sends again under way, or whose outcome is unknown, by the message they send again. */
-const retries = new WeakMap<EngineClient, Map<string, Promise<Retried>>>();
+type Retry = {
+  pending?: Promise<Retried>;
+  unsure?: { id: string; stamp: GatewayStamp; error: unknown };
+};
+const retries = new WeakMap<EngineClient, Map<string, Retry>>();
 
 /** The copy of `message` in the chat, sent from any device: by the id it went under. */
 const copyOf = (
@@ -66,25 +73,19 @@ function once(
   client: EngineClient,
   key: string,
   message: Message,
-  send: () => Promise<Retried>,
+  send: (retry: Retry) => Promise<Retried>,
 ): Promise<Retried> {
   const id = `${key}:${message.id}`;
   let held = retries.get(client);
   if (held === undefined) retries.set(client, (held = new Map()));
-  const known = held.get(id);
-  if (known !== undefined) return known;
-  const sent = send().then(
-    (retried) => {
-      held.delete(id);
-      return retried;
-    },
-    (error: unknown) => {
-      if (!(error instanceof OutcomeUnknownError || unsureSend(error))) held.delete(id);
-      throw error;
-    },
-  );
-  held.set(id, sent);
-  return sent;
+  const retry: Retry = held.get(id) ?? {};
+  if (retry.pending) return retry.pending;
+  retry.pending = send(retry).finally(() => {
+    delete retry.pending;
+    if (!retry.unsure) held.delete(id);
+  });
+  held.set(id, retry);
+  return retry.pending;
 }
 
 /** The person's message `id` in the task. */
@@ -179,17 +180,37 @@ async function sentAgain(
   key: string,
   message: Message,
   how: How,
+  retry: Retry,
 ): Promise<string> {
+  // A lost answer can be for any attempt, including one with an id of its own. Only the
+  // same engine can close that id. Until it does, even another lost check allows no new send.
+  const check = retry.unsure;
+  if (check) {
+    const here = () => client.sendsNow() && sameStamp(check.stamp, client.state.connection);
+    if (!here()) throw check.error;
+    const made = await client.settleSend(key, check.id).catch(() => null);
+    if (!here() || made === null) throw check.error;
+    // The chat can lag behind its receipt. Keep checking that id until the copy is there.
+    if (made !== false) {
+      if (copyOf(client, key, message)) delete retry.unsure;
+      return made;
+    }
+    delete retry.unsure;
+  }
   const there = copyOf(client, key, message);
   if (there !== undefined) return there.id;
-  for (let attempt = 1; attempt <= COUNTED_ATTEMPTS; attempt += 1) {
+  const stamp = gatewayStamp(client.state.connection);
+  for (let attempt = 1; ; attempt += 1) {
+    const counted = attempt <= COUNTED_ATTEMPTS;
+    const id = sendAgainId(message.id, counted ? attempt : undefined);
     try {
-      return await sendCopy(client, key, message, how, sendAgainId(message.id, attempt));
+      return await sendCopy(client, key, message, how, id);
     } catch (error) {
-      if (!(error instanceof CopyGone || error instanceof EngineRefusal)) throw error;
+      if (error instanceof OutcomeUnknownError || unsureSend(error))
+        retry.unsure = { id, stamp, error };
+      if (!counted || !(error instanceof CopyGone || error instanceof EngineRefusal)) throw error;
     }
   }
-  return sendCopy(client, key, message, how, sendAgainId(message.id));
 }
 
 /**
@@ -206,8 +227,8 @@ function endedTurnsMessage(viewer: Viewer, key: string, runId: string): Message 
 
 const sendAgain = (viewer: Viewer, key: string, messageId: string, how: How = {}) => {
   const message = personMessage(viewer, key, messageId);
-  return once(viewer.client, key, message, async () => ({
-    messageId: await sentAgain(viewer.client, key, message, how),
+  return once(viewer.client, key, message, async (retry) => ({
+    messageId: await sentAgain(viewer.client, key, message, how, retry),
   }));
 };
 
@@ -226,8 +247,8 @@ async function retryNotRun(command: NotRun, viewer: Viewer): Promise<void> {
   const key = viewer.mine(command.key);
   const message = endedTurnsMessage(viewer, key, command.runId);
   const { client } = viewer;
-  const retried = await once(client, key, message, async () => {
-    const messageId = await sentAgain(client, key, message, command);
+  const retried = await once(client, key, message, async (retry) => {
+    const messageId = await sentAgain(client, key, message, command, retry);
     try {
       await client.command("message.delete", { messageId: message.id });
       return { messageId };

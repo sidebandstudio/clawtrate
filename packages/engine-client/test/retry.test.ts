@@ -147,7 +147,7 @@ describe("Try again on a turn that failed, on the engine", () => {
     expect(frames(me, "message.send")).toHaveLength(2);
   });
 
-  it("never sends again a Try again whose send may have gone out", async () => {
+  it("#7421: the next press finds the accepted copy after the answer was lost", async () => {
     const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
     const command = me.client.command.bind(me.client);
     let cut = true;
@@ -159,9 +159,10 @@ describe("Try again on a turn that failed, on the engine", () => {
       return going.then(() => Promise.reject(new OutcomeUnknownError()));
     };
     await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow();
-    await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow();
+    const copy = await session.apply({ type: "sendAgain", key, messageId });
     expect(frames(me, "message.send")).toHaveLength(2);
     await until(me.client, () => persons(me, key).length === 2);
+    expect(copy.messageId).toBe(persons(me, key)[1]!.id);
   });
 
   it("#6093: sends once also when the chat is read again or the connection drops in between, and no longer offers it", async () => {
