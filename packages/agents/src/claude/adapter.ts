@@ -25,7 +25,7 @@ import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import {
   CantAnswerOnlyError,
   CantAskEveryTimeError,
-  hasRefusedLauncher,
+  notingLauncher,
   ProgramNeedsError,
   programNeedsLine,
   THESE_FILES,
@@ -342,17 +342,13 @@ export class ClaudeAdapter implements AgentAdapter {
    * limits when `readLimits` says so. Signed out on macOS, the keychain list too.
    */
   async look(input: LookInput): Promise<AgentLook> {
-    const { claudePath, platform = process.platform, files = THESE_FILES } = this.#options;
-    const executable = await findClaude(input.env, claudePath, platform, files).catch(
+    const { claudePath, platform, files } = this.#options;
+    const noted = notingLauncher("claude", files ?? THESE_FILES);
+    const executable = await findClaude(input.env, claudePath, platform, noted.files).catch(
       () => undefined,
     );
-    if (executable === undefined) {
-      const refused =
-        platform === "win32" &&
-        claudePath === undefined &&
-        (await hasRefusedLauncher("claude", input.env, files, input.signal));
-      return { found: false, ...(refused && { launcherRefused: true }) };
-    }
+    if (executable === undefined)
+      return { found: false, ...(noted.met() && { launcherRefused: true }) };
     const start = this.#options.startProgram ?? spawnProgram;
     const env = claudeEnv(input.env, input.home);
     const stamp = stampOf(executable);

@@ -24,7 +24,7 @@ import {
 import { botInstalls } from "./install-agent.ts";
 import { botNamed } from "./message-bot.ts";
 import type { SettingTarget } from "../setting-refusal.ts";
-import { agentRow, opensSignIn, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
+import { agentRow, opensSignIn, refusedCopy, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
 import { defineTool, NO_TURN, refuse, type ToolContext, type ToolPrograms } from "./tool.ts";
 
 /** What the engine's own look has besides the programs, once its server listens (`readHelp`). */
@@ -116,9 +116,10 @@ const ENDED: Readonly<Record<FailureKind, (program: string) => string>> = {
 };
 
 /** A free-text reason stays in the chat. It may contain the program's own words. */
-function endOf(turn: Turn, program: string): string {
+function endOf(turn: Turn, program: string, refused = false): string {
   if (turn.stopReason === "limit") return "Clawtrate stopped it at its time limit";
   const kind = turn.failureKind ?? "other";
+  if (kind === "not-found" && refused) return `Clawtrate found no ${program} it could start`;
   if (kind === "other" && turn.failureMessage?.trim()) return "the chat it ran in shows the reason";
   return ENDED[kind](program);
 }
@@ -153,7 +154,7 @@ function cantStart(state: StateView, bot: BotRow): { line: string; choose?: true
 
 /** The program, on the engine's computer. */
 function program(
-  { agent, state }: HelpAnswer["agents"][number],
+  { agent, state, launcherRefused }: HelpAnswer["agents"][number],
   context: ToolContext,
   programs: ToolPrograms,
   answer: HelpAnswer,
@@ -165,17 +166,15 @@ function program(
   const say: Partial<Record<AgentState, () => void>> = {
     ready: () => found.fine.push(`${name} is installed ${on} and signed in.`),
     "needs-plan": () => found.wrong.push(`${name} is signed in ${on} but needs a paid plan.`),
-    "not-found": () => {
-      const row = agentRow(programs, agent);
+    "not-found": () =>
       found.wrong.push(
-        row?.launcherRefused
-          ? `${name} is ${on}, but Clawtrate can't start that copy. Only the person can install one it can start.`
+        launcherRefused
+          ? `${refusedCopy(agent)}. Only the person can install one it can start.`
           : `${name} isn't installed ${on}. ` +
-              (botInstalls(agent) && row?.canInstall === true
+              (botInstalls(agent) && agentRow(programs, agent)?.canInstall === true
                 ? `install_agent, agent ${agent}, installs it.`
                 : "Only the person can install it."),
-      );
-    },
+      ),
     "not-signed-in": () =>
       found.wrong.push(
         `${name} is signed out ${on}. ` +
@@ -399,7 +398,7 @@ export const checkBot = defineTool({
       ...(turn
         ? [
             `Its newest run that ${limit ? "was cut short" : "failed"}, ` +
-              `${at(turn.endedAt ?? turn.createdAt)}: ${endOf(turn, AGENT_NAMES[row.agent])}.` +
+              `${at(turn.endedAt ?? turn.createdAt)}: ${endOf(turn, AGENT_NAMES[row.agent], answer.agents[0]?.launcherRefused)}.` +
               (failed.since ? " A later run of it finished." : ""),
           ]
         : []),

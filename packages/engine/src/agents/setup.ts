@@ -503,7 +503,7 @@ const OUTCOME_OF: Readonly<Record<SignInEnd, SignInOutcome>> = {
 /** A subscription's look: its program's state, its own models as kept, and its sign-in's. */
 export interface SubscriptionLook extends Pick<
   ShellAgent,
-  "models" | "modelsListed" | "modelsAt" | "sameCopy"
+  "models" | "modelsListed" | "modelsAt" | "launcherRefused" | "sameCopy"
 > {
   subscription: string;
   agent: BotAgent;
@@ -1304,7 +1304,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.signedOutBecause === undefined
           ? {}
           : { signedOutBecause: seen.signedOutBecause }),
-        ...(!looking && seen.launcherRefused && { launcherRefused: true }),
+        ...(seen?.launcherRefused && { launcherRefused: true }),
         ...(looking || seen.onlyFree === undefined ? {} : { freeModels }),
         ...(looking || seen.version === undefined ? {} : { version: seen.version }),
         ...(looking || seen.needs === undefined ? {} : { programNeeds: seen.needs }),

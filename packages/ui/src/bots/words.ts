@@ -239,6 +239,12 @@ export const uncheckedAgent = (account: GatewayAccount): string =>
 export const notThere = (account: GatewayAccount, computer: string): string =>
   `${account.launcherRefused ? "Can't start" : "Not"} on ${computer}`;
 
+/** On the engine, whether `agent` is there and can't be started: kept through a look, as its row isn't. */
+export const cantStart = (accounts: readonly GatewayAccount[], agent: string): boolean =>
+  accounts.some(
+    (each) => each.provider === agent && each.status === "not-found" && each.launcherRefused,
+  );
+
 /** An agent with nothing but free models of its own, which nobody chose yet. */
 export const NOT_SET_UP = "Not set up";
 

@@ -407,8 +407,8 @@ export interface ProgramSeen {
 
 export type AgentLook =
   /**
-   * `launcherRefused`: on Windows, a `.cmd` or `.bat` of the program's name is on the PATH, and it
-   * is none Clawtrate starts (`hasRefusedLauncher`).
+   * `launcherRefused`: on Windows, a `.cmd` of the program's name is on the PATH, and it is none
+   * Clawtrate starts (`notingLauncher`).
    */
   | { readonly found: false; readonly launcherRefused?: true }
   /**

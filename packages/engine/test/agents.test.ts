@@ -4012,6 +4012,8 @@ describe("a sign-in on Windows", () => {
     clock.advance(LOOK_AGAIN_MS);
     const looked = call("agents.look", { subscription: "codex", fresh: true });
     await settle();
+    // Kept while that look runs, for what reads the row then.
+    expect(entry("codex")).toMatchObject({ launcherRefused: true });
     clock.advance(LOOK_DEADLINE_MS);
     await looked;
     expect(entry("codex")).toMatchObject({
@@ -4136,6 +4138,34 @@ describe("a sign-in on Windows", () => {
     const other = await windowsWork(windowsComputer({ claude: CLAUDE_EXE, codex: CODEX_EXE }));
     expect(other.entry("claude").signInCommand).toBe("claude auth login");
     expect(other.entry("codex").signInCommand).toBe("codex login");
+  });
+
+  it("#5684: a PATH folder that answers slowly still ends in not found, never in a check that timed out", async () => {
+    let asked = 0;
+    const isFile = () => {
+      asked += 1;
+      return new Promise<boolean>((resolve) => void clock.after(6_000, () => resolve(false)));
+    };
+    const files = { isFile, real: async () => undefined, head: async () => undefined };
+    const adapter = new CodexAdapter({
+      version: "0.0.0",
+      host: { platform: "win32", arch: "x64", files },
+    });
+    const { work, clock, entry } = setUpWork({
+      platform: "win32",
+      windows: windowsComputer({}),
+      env: { Path: "\\\\gone\\tools" },
+      agents: new Map([["codex", adapter]]),
+    });
+    const looked = work.lookAll();
+    for (let step = 0; step < 4; step += 1) {
+      await settle();
+      clock.advance(6_000);
+    }
+    await looked;
+    expect(asked).toBe(2);
+    expect(entry("codex")).toMatchObject({ state: "not-found" });
+    expect(entry("codex")).not.toHaveProperty("checkFailed");
   });
 
   it("#2108: starts the .exe a session would start, directly, for each agent and a named subscription", async () => {
