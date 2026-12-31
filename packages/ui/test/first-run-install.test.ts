@@ -66,7 +66,12 @@ afterEach(async () => {
 });
 
 /** The page with one agent row; each install is answered when the test says. */
-async function mount(first = row(), computer = "Fixture", look = () => Promise.resolve()) {
+async function mount(
+  first = row(),
+  computer = "Fixture",
+  look = () => Promise.resolve(),
+  more: Partial<Parameters<typeof FirstRun>[0]> = {},
+) {
   const answers: ((end: AgentInstallEnd) => void)[] = [];
   const calls: string[] = [];
   bridge = {
@@ -84,6 +89,7 @@ async function mount(first = row(), computer = "Fixture", look = () => Promise.r
       computer,
       onClose: () => {},
       onStart: () => {},
+      ...more,
     });
   await act(() => {
     tree = create(view(first));
@@ -341,5 +347,57 @@ describe("an install on the first-run page", () => {
   it("#6602: a stalled install says the step it is at only when its installer named one", () => {
     expect(W.slowLine("place")).toBe("It's still being put in place. It may finish by itself.");
     expect(W.slowLine()).toBe("Its installer is still running. It may finish by itself.");
+  });
+});
+
+describe("#8989: Check again under a program that doesn't start", () => {
+  const STILL =
+    "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.";
+  const command = "irm https://claude.ai/install.ps1 | iex";
+  const broken: Partial<EngineAgent> = {
+    ...{ agent: "claude", state: "unchecked", doesntStart: true, canInstall: false },
+    installCommand: command,
+  };
+  const same: Partial<EngineAgent> = { ...broken, sameCopy: true };
+
+  it("#8989: that found the same copy says the old one comes first, and one that found another copy or no answer doesn't", async () => {
+    const page = await mount(row(same), "this PC");
+    // Not before anybody pressed.
+    expect(page.words()).not.toContain(STILL);
+    await page.press(W.checkAgain);
+    expect(page.words()).toContain(STILL);
+    await page.give(broken);
+    expect(page.words()).toContain("Claude Code is installed, but it doesn't start.");
+    expect(page.words()).not.toContain(STILL);
+    await act(() => tree!.unmount());
+    const away = await mount(row(same), "this PC", () => Promise.reject(new Error("away")));
+    await away.press(W.checkAgain);
+    expect(away.words()).not.toContain(STILL);
+  });
+
+  it("#8989: a copy that can't be started says so too, in place of opening Clawtrate again", async () => {
+    const { doesntStart: _, ...there } = same;
+    const refused = { ...there, state: "not-found", launcherRefused: true } as const;
+    const page = await mount(row(refused), "this PC");
+    await page.press(W.checkAgain);
+    expect(page.words()).toContain(STILL);
+    expect(page.words()).not.toContain("quit Clawtrate");
+  });
+
+  it("#8989: Sign in under a failed run says it doesn't start, with its command, and Check again checks that run's plan", async () => {
+    const checkAgain = vi.fn();
+    const repair = {
+      account: { id: "claude:claude", provider: "claude", subscription: "claude" } as never,
+      ...{ status: "unchecked" as const, checkAgain, note: () => {} },
+      ...{ current: () => true, canStop: () => true },
+    };
+    const page = await mount(row(same), "this PC", () => Promise.resolve(), { repair });
+    expect(page.words()).toContain("Claude Code is installed, but it doesn't start.");
+    expect(page.words()).toContain(command);
+    expect(page.words()).not.toContain(STILL);
+    await page.press(W.checkAgain);
+    expect(checkAgain).toHaveBeenCalledOnce();
+    expect(page.calls).toEqual([]);
+    expect(page.words()).toContain(STILL);
   });
 });

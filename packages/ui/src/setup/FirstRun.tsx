@@ -58,6 +58,8 @@ import {
   SIGN_IN_ACCOUNTS,
   UPDATE_WITH_GET,
   usesNpm,
+  isBroken,
+  isOnWindows,
   leadsWithCommand,
   NOT_THE_APP,
   installs,
@@ -483,6 +485,47 @@ export function AgentUpdate({
         </div>
       )}
       {(get || byHand) && <UpdateByHand row={row} how={byHand} />}
+    </div>
+  );
+}
+
+/**
+ * Under a line that says an agent doesn't start: the command that installs that copy again, and
+ * Get help, as that may not be enough. On Windows its maker's page leads to another program first.
+ */
+function InstallAgain({
+  row,
+  primary,
+  checkAgain,
+  stillBroken,
+}: {
+  row: EngineAgent;
+  primary: boolean;
+  checkAgain: () => void;
+  /** Check again found the same copy as before. */
+  stillBroken: boolean;
+}) {
+  const command = row.installCommand;
+  return (
+    <div className="fr-by-hand">
+      {command && (
+        <>
+          <p className="fr-line">{W.installAgain(row)}</p>
+          <Code line={command} primary={primary} />
+        </>
+      )}
+      <div className="fr-acts">
+        {!isOnWindows(row) && <GetAgent agent={row.agent} primary={primary && !command} />}
+        <Button primary={false} onClick={checkAgain}>
+          {W.checkAgain}
+        </Button>
+        <GetHelpButton quiet={false} />
+      </div>
+      {stillBroken && (
+        <p className="fr-line" role="status">
+          {W.oldCopyFirst}
+        </p>
+      )}
     </div>
   );
 }
@@ -1727,7 +1770,10 @@ export function FirstRun({
   const checkAgain = (agent: EngineAgentKind) => {
     const row = engineAgentOf(bridge, agent);
     if (row) stops.check(row);
-    if (repair) return repair.checkAgain();
+    if (repair) {
+      mark(agent, { missed: true });
+      return repair.checkAgain();
+    }
     const before = signIns.current[agent];
     const on = bridge.getState().connection.hello;
     void bridge
@@ -1741,12 +1787,15 @@ export function FirstRun({
           mark(agent, { install: undefined, signIn: undefined, missed });
       });
   };
-  const openAgain = ({ agent, state, installCommand }: EngineAgent) =>
-    state === "not-found" &&
-    done[agent]?.missed &&
-    onWindows(installCommand) && (
+  /** Check again found the very copy the look before it found. */
+  const foundAgain = (row: EngineAgent) =>
+    done[row.agent]?.missed === true && row.sameCopy === true;
+  const openAgain = (row: EngineAgent) =>
+    row.state === "not-found" &&
+    done[row.agent]?.missed &&
+    onWindows(row.installCommand) && (
       <p className="fr-line" role="status">
-        {W.openAgain(machineName({ computer }))}
+        {foundAgain(row) ? W.oldCopyFirst : W.openAgain(machineName({ computer }))}
       </p>
     );
   // The rows listed, and those folded under More agents.
@@ -1872,10 +1921,7 @@ export function FirstRun({
       : title;
   };
 
-  const shell =
-    computer === "this PC" || agents.some((each) => onWindows(each.installCommand))
-      ? "PowerShell"
-      : "Terminal";
+  const shell = computer === "this PC" || agents.some(isOnWindows) ? "PowerShell" : "Terminal";
   /** OpenCode's own sign-in, to any provider: its command behind Other ways, with `more` under it. */
   const ownSignIn = (row: EngineAgent, more?: ReactNode) =>
     row.signInCommand && (
@@ -2172,7 +2218,7 @@ export function FirstRun({
           primary={lead === agent}
           fold={fold}
           checkAgain={() => checkAgain(agent)}
-          stillOld={done[agent]?.missed === true && row.sameCopy === true}
+          stillOld={foundAgain(row)}
         />
       );
     const missing = state === "not-found";
@@ -2269,6 +2315,24 @@ export function FirstRun({
   /** A row; `fold` marks one under More agents, coming in or going. */
   const rowOf = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
+    if (isBroken(row))
+      return (
+        <li key={agent} className="fr-agent" data-agent={agent} data-state={state} data-fold={fold}>
+          <div className="fr-row">
+            <AgentLogo logo={ENGINE_AGENT_LOGOS[agent]} className="fr-mark" />
+            <div className="fr-grow">
+              <p className="fr-name">{AGENT_FACTS[agent].name}</p>
+              <p className="fr-line">{W.doesntStart(AGENT_FACTS[agent].name)}</p>
+            </div>
+          </div>
+          <InstallAgain
+            row={row}
+            primary={lead === agent}
+            checkAgain={() => checkAgain(agent)}
+            stillBroken={foundAgain(row)}
+          />
+        </li>
+      );
     // One the engine can install, or sign in to, is set up like any other for that step.
     const mine = done[agent] ?? {};
     const byEngine =
@@ -2440,6 +2504,18 @@ export function FirstRun({
             />
           ) : showStep ? (
             <ol className="fr-card">{openSteps(row)}</ol>
+          ) : isBroken(row) && status !== "looking" ? (
+            <div className="fr-card">
+              <p className="fr-line" role="status">
+                {W.doesntStart(AGENT_FACTS[row.agent].name)}
+              </p>
+              <InstallAgain
+                row={row}
+                primary
+                checkAgain={() => checkAgain(row.agent)}
+                stillBroken={foundAgain(row)}
+              />
+            </div>
           ) : (
             <div className="fr-card fr-row">
               <p className="fr-grow fr-line" role="status">

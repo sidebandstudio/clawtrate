@@ -147,7 +147,7 @@ export const engineCheck = (reached: "answered" | "not-connected" | "no-answer")
 
 /** A program on the engine's computer; `account`, the subscription its sign-in or install is for. */
 function programCheck(
-  { agent, state, version }: HelpProgram,
+  { agent, state, version, doesntStart, launcherRefused }: HelpProgram,
   viewer: HelpViewer,
   account: string,
 ): HelpCheck {
@@ -156,6 +156,19 @@ function programCheck(
   const repairs = manage && viewer.cantRunComputer !== true;
   const instead = manage ? fixOn(computer) : NOT_YOURS;
   const found = version === undefined ? "" : ` The engine found version ${version}.`;
+  if (doesntStart || launcherRefused)
+    return {
+      ...check(
+        "program",
+        "problem",
+        doesntStart
+          ? `${name} is installed on ${computer}, but it doesn't start.`
+          : `Clawtrate found ${name} on ${computer} but can't start this copy.`,
+        "Bots on it can't answer until it's installed again.",
+        LOOK_SOURCE,
+      ),
+      ...repair("install", repairs, instead, account),
+    };
   switch (state) {
     case "ready":
       return check(

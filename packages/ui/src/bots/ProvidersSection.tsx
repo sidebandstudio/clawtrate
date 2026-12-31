@@ -351,20 +351,23 @@ export function useProvidersSection({
   const missing = (agent: AddAgent) => rowOf(agent)?.state === "not-found";
   const cantStart = (agent: AddAgent) => rowOf(agent)?.launcherRefused;
   // An agent with its Set up, which opens first run's page at that agent.
+  const setUpButton = (agent: EngineAgentKind) => (
+    <button
+      type="button"
+      className="button"
+      data-page="agents"
+      data-agent={agent}
+      aria-label={`${FIRST_RUN_WORDS.setUp} ${ENGINE_AGENT_NAMES[agent]}`}
+      onClick={() => {
+        if (requestAgentsPage(agent, "providers")) onClose();
+      }}
+    >
+      {FIRST_RUN_WORDS.setUp}
+    </button>
+  );
   const setUpRow = (agent: AddAgent, line: string) => (
     <SettingsRow key={agent} agent={agent} title={ENGINE_AGENT_NAMES[agent]} line={line}>
-      <button
-        type="button"
-        className="button"
-        data-page="agents"
-        data-agent={agent}
-        aria-label={`${FIRST_RUN_WORDS.setUp} ${ENGINE_AGENT_NAMES[agent]}`}
-        onClick={() => {
-          if (requestAgentsPage(agent, "providers")) onClose();
-        }}
-      >
-        {FIRST_RUN_WORDS.setUp}
-      </button>
+      {setUpButton(agent)}
     </SettingsRow>
   );
 
@@ -405,7 +408,12 @@ export function useProvidersSection({
           announce={announce}
           onOpen={go}
           beside={(each) =>
-            each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
+            each.homeChanged
+              ? confirmButton(each)
+              : admin && isAgentsOwn(each) && each.status === "unchecked" && each.doesntStart
+                ? // That page has the command that installs it again, and Get help.
+                  setUpButton(each.provider as EngineAgentKind)
+                : signInButton(each, each.id === firstSignIn)
           }
           onUsage={onUsage && (() => onUsage())}
           missing={

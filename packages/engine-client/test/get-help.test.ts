@@ -156,6 +156,30 @@ describe("Get help on the engine", () => {
     expect(program).not.toHaveProperty("fix");
   });
 
+  it("#8989: Get help says that a program doesn't start, or that Clawtrate can't start this copy, and offers to install it again", () => {
+    const program = (more: object, viewer = OWNER) =>
+      engineHelpChecks(
+        { agents: [{ agent: "claude", signInCommand: null, ...more }] } as never,
+        viewer,
+      ).find((each) => each.id === "program")!;
+    const broken = { state: "unknown", doesntStart: true };
+    expect(program(broken)).toMatchObject({
+      outcome: "problem",
+      line: "Claude Code is installed on this Mac, but it doesn't start.",
+      reason: "Bots on it can't answer until it's installed again.",
+      fix: "install",
+    });
+    expect(program({ state: "not-found", launcherRefused: true })).toMatchObject({
+      outcome: "problem",
+      line: "Clawtrate found Claude Code on this Mac but can't start this copy.",
+      fix: "install",
+    });
+    expect(program(broken, { ...OWNER, cantRunComputer: true })).toMatchObject({
+      instead: "Fix this on this Mac.",
+    });
+    expect(program({ state: "unknown" })).not.toHaveProperty("fix");
+  });
+
   it("#8867: a missing paid plan is said in the line beside its problem mark, not only behind its i", () => {
     const { line, reason } = engineHelpChecks(
       { agents: [{ agent: "claude", state: "needs-plan", signInCommand: null }] },

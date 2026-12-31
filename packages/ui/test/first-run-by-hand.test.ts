@@ -15,6 +15,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { fullDate } from "../src/format.ts";
+import { HelpProvider } from "../src/help-context.tsx";
 import { firstAnswer } from "../src/setup/first-answer.ts";
 import { FirstRun, foldedAgents } from "../src/setup/FirstRun.tsx";
 import { FIRST_RUN_WORDS as W, toSetUp } from "../src/setup/first-run-words.ts";
@@ -453,6 +454,62 @@ describe("#8657: an install by npm's command, on a Windows computer", () => {
     expect(mac.says).toContain("Get OpenCode");
     expect(mac.row).not.toMatch(/nodejs|Install OpenCode/u);
     expect(mac.folded).toContain("Run OpenCode's command in Terminal, then press Check again.");
+  });
+});
+
+describe("#8989: Claude Code that is there and doesn't start", () => {
+  const shown = (installCommand: string, computer: string, more: Partial<EngineAgent> = {}) => {
+    const broken = { ...row("claude", "unchecked"), doesntStart: true as const, installCommand };
+    const html = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(HelpProvider, {
+          open: () => {},
+          children: createElement(FirstRun, {
+            agents: [{ ...broken, ...more }],
+            ...{ accounts: [], computer, first: false },
+            ...{ onStart: () => {}, onClose: () => {} },
+          }),
+        }),
+      }),
+    ).replaceAll("&#x27;", "'");
+    const own = html.slice(html.indexOf('data-agent="claude"'));
+    // The command's own parts are one command.
+    return own
+      .replace(/<\/?span[^>]*>/gu, "")
+      .replace(/<[^>]+>/gu, "|")
+      .replace(/\|+/gu, "|");
+  };
+  const LINE = "|Claude Code|Claude Code is installed, but it doesn't start.|";
+
+  it("#8989: on Windows, by any of its commands, its row has the command that installs it again, Check again and Get help, and no Get", () => {
+    for (const command of [
+      "irm https://claude.ai/install.ps1 | iex",
+      "winget install Anthropic.ClaudeCode --force",
+      "npm.cmd install -g @anthropic-ai/claude-code",
+    ])
+      for (const computer of ["this PC", "studio"])
+        expect(shown(command, computer)).toContain(
+          `${LINE}Run this in PowerShell to install it again, then press Check again.|${command}|Copy|Check again|Get help|`,
+        );
+  });
+
+  it("#8989: on a Mac the command is for Terminal, npm's too, and Get stays", () => {
+    for (const command of [
+      "curl -fsSL https://claude.ai/install.sh | bash",
+      "npm install -g @anthropic-ai/claude-code",
+    ])
+      expect(shown(command, "this Mac")).toContain(
+        `${LINE}Run this in Terminal to install it again, then press Check again.|${command}|Copy|Get Claude Code|Check again|Get help|`,
+      );
+  });
+
+  it("#8989: while it is being installed, and without the engine's word for it, its row is as before", () => {
+    const command = "curl -fsSL https://claude.ai/install.sh | bash";
+    expect(shown(command, "this Mac", { installing: true })).not.toContain("doesn't start.");
+    const before = shown(command, "this Mac", { doesntStart: undefined } as never);
+    expect(before).toContain("Couldn't check Claude Code");
+    expect(before).not.toContain("doesn't start.");
   });
 });
 

@@ -2275,6 +2275,28 @@ describe("Setting up an agent in New bot", () => {
     }
   });
 
+  it("#8989: a Claude Code that doesn't start says so on iPhone, with the command that installs it again, and Check again that finds the same copy says so", async () => {
+    for (const [command, where] of [
+      ["irm https://claude.ai/install.ps1 | iex", "PowerShell"],
+      ["curl -fsSL https://claude.ai/install.sh | bash", "Terminal"],
+    ] as const) {
+      const row = {
+        ...{ agent: "claude", state: "unchecked", doesntStart: true, sameCopy: true },
+        ...{ canInstall: false, installCommand: command },
+      } as EngineAgent;
+      const ui = await open([row]);
+      expect(ui.text()).toContain("Claude Code is installed, but it doesn't start.");
+      expect(ui.text()).toContain(
+        `Run this in ${where} to install it again, then press Check again.`,
+      );
+      expect(ui.host("setup-copy-claude").props.accessibilityLabel).toBe(`Copy ${command}`);
+      expect(ui.text()).not.toContain("Couldn't check");
+      expect(ui.text()).not.toContain("still finds the old copy");
+      await ui.press("setup-check");
+      expect(ui.text()).toContain("Clawtrate still finds the old copy first.");
+    }
+  });
+
   it("#8714: setting up an agent on iPhone leads with its button, and a command stands only under Other ways, closed", async () => {
     const ui = await open([
       { ...missing, installUnfinished: true },

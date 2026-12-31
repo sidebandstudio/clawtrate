@@ -1,6 +1,7 @@
 // A Claude Code and a Codex launcher on a Windows PC that Clawtrate doesn't start (#5684), against
 // approved baselines, dark, at 1440 and at phone width: setup, Providers and the card of a run that
-// found no program. The agents' rows are as the engine's client folds them.
+// found no program; and a Claude Code that starts and ends with an error (#8989), in setup and
+// Providers. The agents' rows are as the engine's client folds them.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineAgent } from "../packages/core/src/index.ts";
 import { signedOutRun } from "./engine-subscriptions.ts";
@@ -30,6 +31,16 @@ const there = (agent: "claude" | "codex", refused = true): EngineAgent =>
     ...(refused && { launcherRefused: true }),
   });
 
+/** Claude Code on that PC, there and not starting; `same`: Check again found that very copy. */
+const broken = (same = false): EngineAgent =>
+  row("claude", "unchecked", {
+    canInstall: false,
+    canSignIn: false,
+    installCommand: LINES.claude,
+    doesntStart: true,
+    ...(same && { sameCopy: true }),
+  });
+
 /** Settings, Providers on that PC, with each row's own subscription as the engine's client has it. */
 async function openProviders(page: Page, rows: EngineAgent[]) {
   await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=closed`);
@@ -43,12 +54,14 @@ async function openProviders(page: Page, rows: EngineAgent[]) {
       accounts: {
         ...state.accounts,
         ...{ status: "ready", error: null },
-        accounts: rows.map(({ agent, state: found, launcherRefused }) => ({
+        accounts: rows.map(({ agent, state: found, launcherRefused, doesntStart }) => ({
           ...{ id: `${agent}:${agent}`, provider: agent, label: "Default", type: null },
-          ...{ status: found === "ready" ? "ok" : "not-found", expiresAt: null },
+          status: found === "ready" ? "ok" : found === "unchecked" ? found : "not-found",
+          expiresAt: null,
           kind: "subscription" as const,
           ...{ made: null, keptBy: null, logoutSupported: false, subscription: agent },
           ...(launcherRefused && { launcherRefused }),
+          ...(doesntStart && { doesntStart }),
         })),
       },
     }));
@@ -112,6 +125,36 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Needs a paid Claude plan. Not on this PC.",
         "Works with any ChatGPT plan, even the free one. Clawtrate can't start the copy on this PC.",
       ]);
+    });
+
+    test("#8989: setup says that Claude Code doesn't start, above the command that installs it again, and Check again that finds the same copy says so", async ({
+      page,
+    }) => {
+      await firstRun(page, [broken(), row("codex", "ready")], PC);
+      const shown = agentRow(page, "claude");
+      await expect(shown.locator(".fr-line")).toHaveText([
+        "Claude Code is installed, but it doesn't start.",
+        "Run this in PowerShell to install it again, then press Check again.",
+      ]);
+      await expect(shown.locator("code")).toHaveText(LINES.claude);
+      await expect(shown.getByRole("button")).toHaveText(["Copy", "Check again", "Get help"]);
+      await picture(page, `does-not-start-setup-dark-${size.name}.png`);
+      await shown.getByRole("button", { name: "Check again" }).click();
+      expect(await calls(page)).toEqual([{ type: "refreshAccounts", fresh: true }]);
+      await agents(page, [broken(true), row("codex", "ready")], PC);
+      await expect(shown.getByRole("status")).toHaveText(
+        "Clawtrate still finds the old copy first. Update it the way you installed it, or remove it.",
+      );
+    });
+
+    test("#8989: Providers says that Claude Code doesn't start, and Set up opens its command there", async ({
+      page,
+    }) => {
+      const settings = await openProviders(page, [broken(), row("codex", "ready")]);
+      await expect(settings).toContainText("Claude Code is installed, but it doesn't start.");
+      await picture(page, `does-not-start-providers-dark-${size.name}.png`);
+      await settings.getByRole("button", { name: "Set up Claude Code" }).click();
+      await expect(agentRow(page, "claude").locator("code")).toHaveText(LINES.claude);
     });
 
     test("#5684: the card of a run that found no program says it, and Set up opens setup there", async ({
