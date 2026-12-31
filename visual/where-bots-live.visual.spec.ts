@@ -837,7 +837,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       await open(page);
       const shown = await added(page, "studio");
-      const reach = { state: "sign-in-failed", why: "keys-only", user: "maria", identity: "none" };
+      const reach = { state: "sign-in-failed", why: "keys-only", identity: "none" };
       await machineRun(page, run("studio", "connected", "stopped", { reach }));
       await expect(shown.getByRole("button", { name: /Copy/ })).toHaveCount(0);
       await expect(

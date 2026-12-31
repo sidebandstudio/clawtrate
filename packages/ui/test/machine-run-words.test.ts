@@ -48,12 +48,20 @@ const page = (run: MachineRun, here = "this Mac") => {
 
 describe("a run's results on the page", () => {
   it("#8738: a PC without a key for this computer offers a code and keeps the name editable", () => {
-    const reach = { state: "sign-in-failed", why: "keys-only", user: "maria", identity: "none" };
+    const reach = { state: "sign-in-failed", why: "keys-only", identity: "none" };
     const shown = page(stopped({ reach }), "this PC");
     expect(shown).toContain("This PC has no SSH key for homelab yet.");
     expect(shown).toContain("Connect with a code");
     expect(shown).toContain("Check name and user");
     expect(shown).not.toMatch(/Copy|Other ways|this Mac/);
+  });
+
+  it("#8738: an unverified key still offers a code without the account name", () => {
+    const reach = { state: "sign-in-failed", why: "keys-only", identity: "unavailable" };
+    const shown = page(stopped({ reach }));
+    expect(shown).toContain("Clawtrate couldn't check this Mac's SSH key.");
+    expect(shown).toContain("Connect with a code");
+    expect(shown).not.toMatch(/Copy|Where does it go|Other ways/);
   });
 
   it("#8738: when another method is accepted the key refusal keeps Try again and offers no command", () => {

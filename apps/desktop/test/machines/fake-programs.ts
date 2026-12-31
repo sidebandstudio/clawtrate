@@ -57,14 +57,16 @@ if (program === "taskkill") {
   appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ program, args, input }) + "\n");
   if (said.code) process.exit(said.code);
   process.kill(Number(args[args.indexOf("/PID") + 1]), "SIGTERM");
-} else if (args.includes("-W")) {
+} else if (program === "ssh" && args.includes("-W")) {
   appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ program, args, input }) + "\n");
   held(through);
 } else process.stdin.on("data", (chunk) => (input += chunk)).on("end", () => {
   appendFileSync(join(dir, "calls.jsonl"), JSON.stringify({ program, args, input }) + "\n");
   for (const [ms, text] of said.drip || []) setTimeout(() => process.stderr.write(text), ms);
   if (program === "ssh-keygen") return keygen();
-  if (args.includes("-L")) seen();
+  if (program === "ssh-add" && said.socket && process.env.SSH_AUTH_SOCK !== said.socket)
+    return (process.exitCode = 1);
+  if (program === "ssh" && args.includes("-L")) seen();
   const takes = args.find((arg) => arg.startsWith("UserKnownHostsFile="));
   if (takes) {
     const file = takes.slice("UserKnownHostsFile=".length).replace(/^"(.*)"$/, "$1");

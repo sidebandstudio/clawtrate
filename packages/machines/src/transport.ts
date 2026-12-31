@@ -503,8 +503,13 @@ export type ReachFailure =
   | {
       readonly state: "sign-in-failed";
       readonly why: "keys-only";
+      readonly identity: "none" | "unavailable";
+    }
+  | {
+      readonly state: "sign-in-failed";
+      readonly why: "keys-only";
       readonly user: string;
-      readonly identity: PublicIdentity | "none" | "unavailable";
+      readonly identity: PublicIdentity;
     }
   | { readonly state: "unreachable" }
   | {

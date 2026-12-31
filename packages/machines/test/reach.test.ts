@@ -260,10 +260,10 @@ describe("reach", () => {
         end,
       ].join("\r\n");
       const transport = fakeTransport({ ...ALL_GOOD, triedKeys: { code: 255, stderr } });
-      const requests: string[] = [];
-      transport.publicIdentity = async (settings, fingerprint) => {
+      const requests: { fingerprint: string; agent: boolean | undefined }[] = [];
+      transport.publicIdentity = async (settings, fingerprint, _call, agent) => {
         expect(settings).toBe(RESOLVED);
-        requests.push(fingerprint);
+        requests.push({ fingerprint, agent });
         return identity;
       };
       const result = await reach(transport, "studio", { forAdd: true });
@@ -274,7 +274,7 @@ describe("reach", () => {
     it("#8738: a computer taking only keys gets the first of several offers on the original attempt", async () => {
       expect(await add("publickey", [first + " explicit agent", second])).toEqual({
         result: { state: "sign-in-failed", why: "keys-only", user: "sam", identity },
-        requests: [first],
+        requests: [{ fingerprint: first, agent: true }],
       });
     });
 
@@ -288,14 +288,14 @@ describe("reach", () => {
 
     it("#8738: no offered key leaves Add with a code and no public line", async () => {
       expect(await add("publickey", [])).toEqual({
-        result: { state: "sign-in-failed", why: "keys-only", user: "sam", identity: "none" },
+        result: { state: "sign-in-failed", why: "keys-only", identity: "none" },
         requests: [],
       });
     });
 
     it("#8738: an unverified first offer never substitutes a later key", async () => {
       expect(await add("publickey", ["unreadable", second])).toEqual({
-        result: { state: "sign-in-failed", why: "keys-only", user: "sam", identity: "unavailable" },
+        result: { state: "sign-in-failed", why: "keys-only", identity: "unavailable" },
         requests: [],
       });
     });

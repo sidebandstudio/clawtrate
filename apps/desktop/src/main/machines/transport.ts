@@ -214,13 +214,17 @@ export function machineTransport(options: MachineTransportOptions): Transport {
       }
       // An agent can offer an identity with no file on this computer. Ask only for
       // public lines, and only accept the very same fingerprint.
-      if (
-        !agent ||
-        Date.now() >= deadline ||
-        /^identityagent (?!SSH_AUTH_SOCK\r?$)/m.test(settings)
-      )
-        return null;
-      const listed = await callProgram("ssh-add", ["-L"], here, remaining());
+      if (!agent || Date.now() >= deadline) return null;
+      // ssh-add inherits the default socket but doesn't read the host's IdentityAgent.
+      // Only use the local settings, never an agent name from the remote diagnostic.
+      const configured = /^identityagent (.+)$/m.exec(settings)?.[1];
+      let source = here;
+      if (configured && configured !== "SSH_AUTH_SOCK" && configured !== "$SSH_AUTH_SOCK") {
+        const socket = tilde(configured);
+        if (!isAbsolute(socket) || /[%$]/.test(socket) || socket.includes("\0")) return null;
+        source = { ...here, env: { ...env, SSH_AUTH_SOCK: socket } };
+      }
+      const listed = await callProgram("ssh-add", ["-L"], source, remaining());
       if (listed.code !== 0 || listed.cut || listed.timedOut) return null;
       for (const entry of listed.stdout.split("\n")) {
         const line = matchingKey(entry.trimEnd(), fingerprint);

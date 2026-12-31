@@ -183,7 +183,7 @@ export async function reach(
         isWhole(tried) &&
         tried.code === SSH_FAILED &&
         keyLocked(tried.stderr);
-      if (locked) return { ...failure, why: "passphrase" };
+      if (locked) return { state: "sign-in-failed", why: "passphrase" };
       if (!options.forAdd || said.includes(KEY_ACCEPTED) || said.includes(SSH_KEY_REFUSED))
         return failure;
       return addRefusal(transport, settings, resolved.stdout, said, detailed !== null, signal);
@@ -230,7 +230,7 @@ async function addRefusal(
   if (!methods.includes("publickey")) return failure;
   if (methods.length > 1) return { ...failure, why: "other-methods" };
 
-  const stopped = { ...failure, why: "keys-only", user } as const;
+  const stopped = { ...failure, why: "keys-only" } as const;
   const start = said.lastIndexOf("debug1: Next authentication method: publickey");
   if (!detailed || start < 0) return { ...stopped, identity: "unavailable" };
   const attempts = said.slice(start);
@@ -252,7 +252,8 @@ async function addRefusal(
           offered.endsWith(" agent"),
         )
       : null;
-  return { ...stopped, identity: key ?? "unavailable" };
+  // Only the instructions beside a verified key need to name the account.
+  return key ? { ...stopped, identity: key, user } : { ...stopped, identity: "unavailable" };
 }
 
 /** What `ssh` looks a host up by: with a host key alias, the alias alone, without the port. */
@@ -327,7 +328,8 @@ export function keepsNoKey(settings: Resolved): boolean {
 export function sshFailure(stderr: string): ReachFailure {
   const lines = sshLines(stderr);
   const found = SSH_PHRASES.find(({ phrase }) => lines.includes(phrase));
-  if (found) return { state: found.state };
+  if (found?.state === "sign-in-failed") return { state: "sign-in-failed" };
+  if (found?.state === "unreachable") return { state: "unreachable" };
   return { state: "ssh-failed", ...(lines.includes(SSH_KEY_REFUSED) && { hostKey: true }) };
 }
 

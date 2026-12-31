@@ -410,9 +410,9 @@ export function stopWords(
           checkSsh: run.name,
           ...tryAgain,
         };
-      if (why === "keys-only" && user && identity) {
+      if (why === "keys-only" && identity) {
         const retry = { button: "checkAgain", checkSsh: run.name } as const;
-        if (typeof identity === "string")
+        if (typeof identity === "string" || !user)
           return {
             ...retry,
             byCode: true,

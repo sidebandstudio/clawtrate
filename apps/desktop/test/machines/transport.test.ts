@@ -373,7 +373,29 @@ describe("this computer's public key for Add", () => {
     };
     const transport = machineTransport({ env, home: fake.home });
     expect(await transport.publicIdentity!("", fingerprint, call, true)).toEqual({ line: second });
-    expect(fake.calls().map(({ program }) => program)).toEqual(["ssh-add", "ssh-keygen"]);
+    expect(fake.calls()).toEqual([
+      { program: "ssh-add", args: ["-L"], input: "" },
+      { program: "ssh-keygen", args: ["-l", "-E", "sha256", "-f", "-"], input: second + "\n" },
+    ]);
+    expect(fake.forwards()).toEqual([]);
+  });
+
+  it("#8738: an agent selected for one computer supplies its public key without changing the default socket", async () => {
+    const fake = fakes(["ssh-add", "ssh-keygen"]);
+    const socket = join(fake.home, "Agent Keys", "agent.sock");
+    const env = {
+      ...fake.env(),
+      SSH_AUTH_SOCK: join(fake.home, "default.sock"),
+      FAKE_SSH_ADD: JSON.stringify({ socket, stdout: second + " agent comment\r\n" }),
+    };
+    const transport = machineTransport({ env, home: fake.home, platform: "darwin" });
+    const read = (agent: string) =>
+      transport.publicIdentity!("identityagent " + agent + "\r\n", fingerprint, call, true);
+    expect(await read("none")).toBeNull();
+    expect(fake.calls()).toEqual([]);
+    expect(await read("~/Agent Keys/agent.sock")).toEqual({ line: second });
+    expect(await read(socket)).toEqual({ line: second });
+    expect(env.SSH_AUTH_SOCK).toBe(join(fake.home, "default.sock"));
   });
 
   it("#8738: a missing public file or one holding something else never supplies a key", async () => {
