@@ -134,7 +134,7 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - paragraph: Spare laptop disconnected. We couldn't confirm how this run ended.
+    - paragraph: Spare laptop disconnected. We couldn't confirm how this run ended. Check what Otto did before you send it again.
     - status
   - status: That computer is no longer in your list. Edit this message to send it where the bot works now, or cancel it.
   - text: Then send me a summary.
@@ -143,5 +143,5 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
-  - status: Spare laptop disconnected. We couldn't confirm how this run ended.
+  - status: Spare laptop disconnected. We couldn't confirm how this run ended. Check what Otto did before you send it again.
 - status

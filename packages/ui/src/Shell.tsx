@@ -2,6 +2,7 @@ import {
   appBadge,
   botMainConversation,
   callSteps,
+  CONNECTION_CHANGED,
   gatewayStamp,
   mapSessionRow,
   NO_SUCH_TASK,
@@ -100,7 +101,7 @@ import { useChatCovered } from "./open-over-window.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
 import { ChatOrigin, useChatOrigin } from "./chat-origin.ts";
-import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
+import { canFocus, focusChat, focusUnmoved, tabStops } from "./chat-focus.ts";
 import { DraftReturn } from "./draft-return.ts";
 import { leaveDraft, messageBox, resumeDraft, takeCaret } from "./draft-caret.ts";
 import {
@@ -1068,6 +1069,7 @@ export function Shell({
       ? (state.engineAgents ?? [])
       : [];
   // `first`: opened by the welcome's Get started, as the first run; `from`: Providers' Sign in.
+  const [setupRefused, setSetupRefused] = useState(false);
   const [agentsPage, setAgentsPage] = useState<AgentsPage | false | null>(null);
   useEffect(() => setAgentsPageHandler((open, from) => setAgentsPage(pageOf(open, from))), []);
   // Opened from Providers: kept to the engine it was opened on, and closed by itself once the
@@ -1194,8 +1196,9 @@ export function Shell({
   // Export <Bot> and Import a bot.
   const [exporting, setExporting] = useState<CopySelection | null>(null);
   const [importing, setImporting] = useState(false);
-  // The first run and Bring your bots over wait out of sight while Settings is shown.
-  const waitingDialogOpen = agentsPageOpen || bringOpen !== null;
+  // Keep the review in place when a dialog opens Settings.
+  const waitingDialogOpen =
+    agentsPageOpen || bringOpen !== null || duplicating !== null || exporting !== null || importing;
   // Another device that joined as this person: its notice, and what Remove on it asks.
   const joined = useJoinedDevice(themeNotice.tell, setChatNote);
   const unsent = useLeftWords(read, bridge, deletedChat?.task.key);
@@ -1207,9 +1210,6 @@ export function Shell({
     searchOpen ||
     newBot !== null ||
     deletingOpen ||
-    duplicating !== null ||
-    exporting !== null ||
-    importing ||
     (waitingDialogOpen && !settingsShown);
   // Every dialog the shell opens itself: none opens over another, by a shortcut or by itself.
   const starters = useStarterOffer(
@@ -1457,11 +1457,7 @@ export function Shell({
       } else if (event.key === "Tab" && drawerKeys && !deletingOpen && panelRef.current) {
         // The drawer keeps focus inside itself, between the controls Tab can reach: a disabled one
         // (a select still loading) is never its first or last stop.
-        const items = [
-          ...panelRef.current.querySelectorAll<HTMLElement>("button, a[href], [tabindex]"),
-        ].filter(
-          (element) => element.tabIndex >= 0 && !element.matches(":disabled") && canFocus(element),
-        );
+        const items = tabStops(panelRef.current);
         const first = items[0];
         const last = items.at(-1);
         const active = document.activeElement;
@@ -2591,6 +2587,11 @@ export function Shell({
     );
   const firstLoaded = transcript?.items[0]?.id;
   const showNotice = themeNotice.show;
+  useEffect(() => {
+    if (!setupRefused || (agentsPageOpen && !whereFirst)) return;
+    showNotice({ text: CONNECTION_CHANGED, tone: "info" });
+    setSetupRefused(false);
+  }, [setupRefused, agentsPageOpen, whereFirst, showNotice]);
   useEffect(() => {
     // Offline, or not read again yet, it waits.
     if (unloaded === null || further === "unavailable") return;
@@ -3893,6 +3894,7 @@ export function Shell({
               // What the page pressed for one computer says nothing of the next. The first run is
               // one page through Skip for now and Resume.
               key={`${state.connection.target}:${agentsPage && !agentsPage.first ? `open:${agentsPage.open}` : "first"}`}
+              refusal={[setupRefused, setSetupRefused]}
               home={skipped ? { slot: signInSlot, onWaiting: setSignInWaits } : undefined}
               agents={engineAgents}
               accounts={state.accounts.accounts}
@@ -3990,15 +3992,6 @@ export function Shell({
             onDismiss={bringOver.dismissNotice}
           />
         )}
-        {exporting && (
-          <ExportBot
-            bot={exporting}
-            accounts={state.accounts.accounts}
-            version={info.version}
-            on={engineMachine(state.connection)}
-            onClose={() => setExporting(null)}
-          />
-        )}
         {unsent.open && (
           <DeletedChat
             gone={unsent.open}
@@ -4007,36 +4000,47 @@ export function Shell({
             onAnnounce={setChatNote}
           />
         )}
-        {importing && (
-          <ImportBot
-            connection={state.connection}
-            accounts={state.accounts}
-            onClose={(open, said) => {
-              setImporting(false);
-              if (open) {
-                selection.selectBot(open);
-                openDetail();
-              }
-              if (said) setChatNote(said);
-            }}
-          />
-        )}
-        {duplicating && (
-          <DuplicateBot
-            bot={duplicating}
-            bots={state.bots}
-            connection={state.connection}
-            accounts={state.accounts.accounts}
-            onClose={(open, said) => {
-              setDuplicating(null);
-              if (open) {
-                selection.selectBot(open);
-                openDetail();
-              }
-              if (said) setChatNote(said);
-            }}
-          />
-        )}
+        <DialogsWait.Provider value={settingsShown}>
+          {exporting && (
+            <ExportBot
+              bot={exporting}
+              accounts={state.accounts.accounts}
+              version={info.version}
+              on={engineMachine(state.connection)}
+              onClose={() => setExporting(null)}
+            />
+          )}
+          {importing && (
+            <ImportBot
+              connection={state.connection}
+              accounts={state.accounts}
+              onClose={(open, said) => {
+                setImporting(false);
+                if (open) {
+                  selection.selectBot(open);
+                  openDetail();
+                }
+                if (said) setChatNote(said);
+              }}
+            />
+          )}
+          {duplicating && (
+            <DuplicateBot
+              bot={duplicating}
+              bots={state.bots}
+              connection={state.connection}
+              accounts={state.accounts.accounts}
+              onClose={(open, said) => {
+                setDuplicating(null);
+                if (open) {
+                  selection.selectBot(open);
+                  openDetail();
+                }
+                if (said) setChatNote(said);
+              }}
+            />
+          )}
+        </DialogsWait.Provider>
         {joined.question}
         {deleting && (
           <DeleteBot

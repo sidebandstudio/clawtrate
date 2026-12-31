@@ -1434,6 +1434,34 @@ describe("steps", () => {
     const line = lineOf(callFromStep(stepOf(recorded(done)), ended));
     expect([line.verb, line.object]).toEqual(["Read", "a.ts"]);
   });
+
+  it("#8972: reads an ACP agent's search of files as that, not as a search of the web", () => {
+    const updates = new TurnUpdates("u");
+    const call = { toolCallId: "c1", title: "grep", kind: "search" };
+    updates.apply({ sessionUpdate: "tool_call", ...call, status: "pending", rawInput: {} });
+    const searching = updates.apply({
+      ...{ sessionUpdate: "tool_call_update", ...call, status: "in_progress" },
+      rawInput: { pattern: "TODO", path: "src" },
+    });
+    const running = callFromStep(stepOf(recorded(searching)), working);
+    expect(lineOf(running).running).toBe("Using grep");
+    const done = updates.apply({
+      ...{ sessionUpdate: "tool_call_update", toolCallId: "c1", title: "TODO" },
+      status: "completed",
+    });
+    const line = lineOf(callFromStep(stepOf(recorded(done)), ended));
+    expect([line.kind, line.object, line.detail]).toEqual(["tool", "grep", "TODO"]);
+  });
+
+  it("#8973: says why an ACP agent's step failed", () => {
+    const failed = new TurnUpdates("u").apply({
+      ...{ sessionUpdate: "tool_call", toolCallId: "c1", title: "a.ts", kind: "edit" },
+      status: "failed",
+      content: [{ type: "content", content: { type: "text", text: "oldString not found" } }],
+    });
+    const line = lineOf(callFromStep(stepOf(recorded(failed)), ended));
+    expect([line.outcome, line.detail]).toEqual(["failed", "oldString not found"]);
+  });
 });
 
 describe("approvals", () => {

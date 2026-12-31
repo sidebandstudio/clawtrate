@@ -449,7 +449,7 @@ export function useHoldPlace(
 
     // Watching the content too covers late reflows, such as fonts arriving, and every
     // change of content: a step becoming a card, a card arriving or resolving above.
-    const observer = new ResizeObserver(() => {
+    const resized = () => {
       // A fold a jump just opened grows the content: the jump puts the view, not the end or the
       // place read before it. What it landed on was read after the fold opened, and holds.
       letGo();
@@ -463,7 +463,8 @@ export function useHoldPlace(
         } else restore(0);
       }
       record();
-    });
+    };
+    const observer = new ResizeObserver(resized);
     // The resize observer runs at the next frame, and a press released before it lands where the
     // drawing pushed the rows (#3144). What is drawn into the content while following, such as a
     // diagram or a page preview, puts the end back in the same task.
@@ -565,6 +566,7 @@ export function useHoldPlace(
         record();
       },
       pressedIn,
+      resized,
     });
     record();
     observer.observe(element);

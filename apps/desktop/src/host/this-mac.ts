@@ -1980,6 +1980,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
+      readsRoutineFiles: true,
       liveness: true,
     });
     let attempt = 0;

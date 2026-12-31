@@ -154,7 +154,7 @@ export const isRoutineRunGuard = (value: unknown): value is string =>
   typeof value === "string" && /^[0-9a-f]{64}$/u.test(value);
 
 /** Only an explicit review can return a guard. It never belongs to a listed routine. */
-export type RoutineDetail = Routine & { runGuard?: string };
+export type RoutineDetail = RoutineWhole & { runGuard?: string };
 
 export type Routine = {
   /** Last change recorded by the engine, for Undo. */
@@ -248,7 +248,16 @@ export type Routine = {
   reads?: BriefRead[];
   /** A brief's: where it goes. */
   deliver?: BriefDelivery;
-  /** On an engine that keeps them: the files each run is given; absent for none. */
+  /**
+   * On an engine that keeps them: the ids of the files each run is given, and how many of those are
+   * gone; absent for none. Their names are read for one routine at a time (`RoutineWhole`).
+   */
+  fileIds?: string[];
+  lostFiles?: number;
+  /**
+   * The files themselves: in one routine's read, and in the state only of an app that doesn't read
+   * them as a routine opens, such as the iPhone's, which then has no `fileIds`.
+   */
   files?: RoutineFile[];
   /**
    * On an engine several people share, its words are another person's: they can't be changed here,
@@ -264,6 +273,28 @@ export type Routine = {
   gated: boolean;
   updatedAt: number | null;
 };
+
+/** A routine as one read gives it, with the files it keeps. */
+export type RoutineWhole = Routine;
+
+/** The routine with these files, in order, and what the state holds of them. */
+export function withRoutineFiles(
+  routine: RoutineWhole,
+  files: RoutineFile[] | undefined,
+): RoutineWhole {
+  const { files: _files, fileIds: _ids, lostFiles: _lost, ...bare } = routine;
+  if (files === undefined || files.length === 0) return bare;
+  const lost = files.filter((file) => file.lost).length;
+  return {
+    ...{ ...bare, files, fileIds: files.map((file) => file.id) },
+    ...(lost > 0 && { lostFiles: lost }),
+  };
+}
+
+/** The routine as the Mac's state holds it: its files left out, their ids kept. */
+export function withoutRoutineFiles({ files: _, ...routine }: RoutineWhole): Routine {
+  return routine;
+}
 
 export type RoutinesState = {
   status: "idle" | "loading" | "loaded" | "error";
@@ -684,6 +715,8 @@ export type RoutineFields = {
    * an editor that doesn't show them.
    */
   files?: RoutineFile[];
+  /** With no `files`: the ids of those it has, where they weren't read. Never the same as none. */
+  fileIds?: string[];
 };
 
 export type NewRoutine = RoutineFields & { botId: string };
@@ -736,7 +769,7 @@ export type RoutineWrite =
    * The change this write made, as its Undo must name it, or null if it changed nothing.
    * Absent on a gateway or an engine without the corresponding guard.
    */
-  | { status: "saved"; routine: Routine; change?: string | null }
+  | { status: "saved"; routine: RoutineWhole; change?: string | null }
   /**
    * Nothing was sent: this connection has no admin access, no connection, no
    * confirmed gateway identity yet, or the viewer that asked has gone away.
@@ -749,7 +782,7 @@ export type RoutineWrite =
    * It was changed elsewhere since the editor opened: nothing was written, or, where `current` is
    * newer than this write, it changed again after it.
    */
-  | { status: "conflict"; current: Routine }
+  | { status: "conflict"; current: RoutineWhole }
   | { status: "deleted" };
 
 /** What a read shows of a save whose answer never came. Reads only. */
@@ -757,11 +790,11 @@ export type RoutineSaveCheck =
   /** No routine from this draft, or the edited routine is gone. */
   | { status: "missing" }
   /** It reads as the save would leave it: maybe this save, maybe the same change made elsewhere. */
-  | { status: "matches"; routine: Routine }
+  | { status: "matches"; routine: RoutineWhole }
   /** It reads as it did before the save, which may not have been applied yet. */
   | { status: "unchanged" }
   /** Neither: something else changed it. */
-  | { status: "changed"; routine: Routine };
+  | { status: "changed"; routine: RoutineWhole };
 
 /** A save in doubt as it was sent: a create's fields, or an edit as `update` was given it. */
 export type SentRoutine =
@@ -774,7 +807,7 @@ export type SentRoutine =
  * for display, so an instruction the save wrote is compared in full, and one
  * it left alone as both sides show it.
  */
-export function savedAs(routine: Routine, text: string, sent: SentRoutine): RoutineSaveCheck {
+export function savedAs(routine: RoutineWhole, text: string, sent: SentRoutine): RoutineSaveCheck {
   let wrote = "input" in sent ? sent.input : sent.expected;
   let wholeText = true;
   if (!("input" in sent)) {
@@ -883,31 +916,48 @@ export function sameSchedule(a: RoutineSchedule, b: RoutineSchedule): boolean {
 }
 
 /** Its fields, with the version they were read at (`change`), which no field comparison reads. */
-export function fieldsOf(routine: Routine): RoutineFields & Pick<Routine, "change"> {
+export function fieldsOf(routine: RoutineWhole): RoutineFields & Pick<Routine, "change"> {
   return {
     name: routine.name,
     text: routine.text,
     schedule: routine.schedule,
     target: routine.target,
     delivery: routine.delivery,
-    ...(routine.files === undefined ? {} : { files: routine.files }),
+    ...filesIn(routine),
     ...(routine.change === undefined ? {} : { change: routine.change }),
   };
 }
 
+type Files = Pick<RoutineFields, "files" | "fileIds">;
+
+/** What is known of its files: the files, else their ids; nothing for none. */
+export const filesIn = ({ files, fileIds }: Files): Files =>
+  files !== undefined ? { files } : fileIds?.length ? { fileIds } : {};
+
+/** Whether it has files that weren't read. */
+export const filesUnread = ({ files, fileIds }: Files): boolean =>
+  files === undefined && (fileIds?.length ?? 0) > 0;
+
 /** An edit with the files of what it was made from, when it says nothing of them. */
-export const withFilesOf = (original: RoutineFields, edit: RoutineFields): RoutineFields =>
-  edit.files === undefined && original.files !== undefined
-    ? { ...edit, files: original.files }
-    : edit;
+export function withFilesOf(original: RoutineFields, edit: RoutineFields): RoutineFields {
+  if (edit.files !== undefined) return edit;
+  const { fileIds: _, ...said } = edit;
+  return { ...said, ...filesIn(original) };
+}
+
+type FileId = Pick<RoutineFile, "id" | "from">;
 
 /** The same files in the same order: a saved one is also the file it was copied from, never a namesake. */
-export const sameRoutineFiles = (a: RoutineFile[] = [], b: RoutineFile[] = []): boolean =>
+export const sameRoutineFiles = (a: readonly FileId[] = [], b: readonly FileId[] = []): boolean =>
   a.length === b.length &&
   a.every((file, at) => {
     const other = b[at]!;
     return file.id === other.id || file.from === other.id || file.id === other.from;
   });
+
+/** Its files by their ids, which name exact bytes, whether they were read or not. */
+export const fileIdsIn = ({ files, fileIds = [] }: Files): readonly FileId[] =>
+  files ?? fileIds.map((id) => ({ id }));
 
 /** The fields of `b` that differ from `a`. */
 export function changedFields(a: RoutineFields, b: RoutineFields): Array<keyof RoutineFields> {
@@ -915,7 +965,7 @@ export function changedFields(a: RoutineFields, b: RoutineFields): Array<keyof R
     key === "schedule"
       ? !sameSchedule(a.schedule, b.schedule)
       : key === "files"
-        ? !sameRoutineFiles(a.files, b.files)
+        ? !sameRoutineFiles(fileIdsIn(a), fileIdsIn(b))
         : a[key] !== b[key],
   );
 }

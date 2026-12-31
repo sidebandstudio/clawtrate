@@ -142,6 +142,7 @@ export {
   forgottenItem,
   replacedItem,
   ROOT_MEMORY,
+  MEMORY_FORMAT_UPDATE,
   type MemoryChange,
   type RememberedEntry,
   type MemoryDocument,
