@@ -38,7 +38,7 @@ import {
   type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
-import { Menu, type MenuEntry } from "../Menu.tsx";
+import { allAbout, Menu, type MenuEntry } from "../Menu.tsx";
 import { Select, useAnnouncer } from "../bots/parts.tsx";
 import {
   DeleteRoutine,
@@ -2112,12 +2112,16 @@ function PageActions({
             top: more.getBoundingClientRect().bottom + 6,
           }}
           trigger={more}
-          entries={routineEntries(
-            routine,
-            actions,
-            { edit: onEdit, remove: onDelete, removesNow },
-            () => setMore(null),
-            narrow ? [...(held || over ? [] : ["pause" as const]), "edit", "delete"] : ["delete"],
+          inPlace="close"
+          entries={allAbout(
+            routine.id,
+            routineEntries(
+              routine,
+              actions,
+              { edit: onEdit, remove: onDelete, removesNow },
+              () => setMore(null),
+              narrow ? [...(held || over ? [] : ["pause" as const]), "edit", "delete"] : ["delete"],
+            ),
           )}
           onClose={(refocus) => {
             if (refocus) more.focus();

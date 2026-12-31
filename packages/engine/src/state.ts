@@ -24,7 +24,7 @@ import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { anewFrom } from "./import/anew.ts";
 import { broughtFrom, IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { MOVE_PROJECTORS } from "./move.ts";
-import { broughtMarks, keptWriter, labelShown, ownersOwn } from "./moved-writer.ts";
+import { BROUGHT_OVER, broughtMarks, keptWriter, labelShown, ownersOwn } from "./moved-writer.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
@@ -461,6 +461,13 @@ const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
 const SQL_ON_THEIR_OWN =
   "SELECT id FROM tasks WHERE bot_id = ? AND (model IS NOT NULL OR effort IS NOT NULL) ORDER BY rowid";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
+const SQL_SAID_IN = `SELECT * FROM messages
+  WHERE task_id = ? AND turn_id = ? ORDER BY ordinal`;
+const SQL_LAST_FINISHED = `SELECT id, message_id FROM turns
+  WHERE task_id = ? AND status = 'finished' AND id <> ? ORDER BY rowid DESC LIMIT ?`;
+const SQL_LAST_SAID = `SELECT * FROM messages WHERE task_id = ?
+  AND (id IN (SELECT value FROM json_each(?)) OR turn_id IN (SELECT value FROM json_each(?)))
+  ORDER BY ordinal`;
 // Found by the lines' own sources (`import/record.ts`), so no message above them is read.
 const OWN = `task_id = :taskId AND ordinal > COALESCE((SELECT MAX(ordinal) FROM messages
   WHERE task_id = :taskId AND source >= 'import-line:' AND source < 'import-line;'), -1)`;
@@ -531,6 +538,18 @@ const SQL_OVERTAKEN = `SELECT 1 FROM messages AS own
         AND next.ordinal > own.ordinal ORDER BY next.ordinal LIMIT 1))`;
 const SQL_BEGAN_WITH = `SELECT check_in_id FROM messages
            WHERE task_id = ? AND role = 'person' ORDER BY ordinal LIMIT 1`;
+// Each part stops at the first message it needs. Only the last goes through what was brought over.
+const ABOVE = "FROM messages WHERE task_id = own.task_id AND ordinal < own.ordinal";
+const SQL_NO_LINE = `SELECT
+    (SELECT json_extract(line_json, '$.kind') = 'branched-from' ${ABOVE}
+      ORDER BY ordinal DESC LIMIT 1)
+    OR (SELECT via IS NOT NULL AND work IS NULL ${ABOVE} AND role = 'person'
+      ORDER BY ordinal DESC LIMIT 1)
+    OR (EXISTS (SELECT 1 ${ABOVE} AND source >= 'import-line:' AND source < 'import-line;')
+      AND NOT EXISTS (SELECT 1 ${ABOVE} AND role = 'person' AND NOT ${BROUGHT_OVER})) AS yes
+  FROM messages AS own WHERE id = ?`;
+const SQL_BOT_SAID_SINCE = `SELECT 1 FROM messages
+  WHERE task_id = ? AND role = 'bot' AND ordinal > ? LIMIT 1`;
 /** `unknownSince` of a message, but for one brought over, which reads as the owner's. */
 const UNKNOWN_WORDS = `(messages.source IS NULL
              AND ${unknownSince("messages.person_id", "messages.created_at")})`;
@@ -735,6 +754,10 @@ export function stateView(
   movingBots: ReadonlySet<string> = new Set(),
 ): StateView {
   const turns = turnView(db);
+  const beganWith = (taskId: string): string | null => {
+    const id = stmt(db, SQL_BEGAN_WITH).get(taskId)?.check_in_id;
+    return id == null ? null : String(id);
+  };
   return {
     modelsThere,
     movingBots,
@@ -768,6 +791,17 @@ export function stateView(
     messages(taskId) {
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
+    },
+    saidIn: ({ id, taskId }) => toMessages(db, stmt(db, SQL_SAID_IN).all(taskId, id)),
+    lastSaid(taskId, except, most) {
+      const finished = stmt(db, SQL_LAST_FINISHED).all(taskId, except, most + 1);
+      const last = finished.slice(0, most);
+      const rows = stmt(db, SQL_LAST_SAID).all(
+        taskId,
+        JSON.stringify(last.map((turn) => turn.message_id)),
+        JSON.stringify(last.map((turn) => turn.id)),
+      );
+      return { messages: toMessages(db, rows), earlier: finished.length > last.length };
     },
     branchMessages(taskId, through, reset, limit) {
       const rows = db
@@ -852,9 +886,9 @@ export function stateView(
       const row = stmt(db, SQL_TASK_BY_ID).get(taskId);
       if (row === undefined) return false;
       const { isMain, startedBy } = toTask(row);
-      const routine = stmt(db, SQL_BEGAN_WITH).get(taskId)?.check_in_id != null;
-      return isMain || (startedBy === null && !routine);
+      return isMain || (startedBy === null && beganWith(taskId) === null);
     },
+    beganWith,
     saidWithout: (botId) => readMeta(db, saidWithoutOf(botId)),
     speakerOf(id) {
       return speakerFrom(stmt(db, SQL_SPEAKER).get(id));
@@ -1028,6 +1062,13 @@ export function stateView(
     repeatsAnswer: (messageIds) => repeatsAnswer(db, messageIds),
     broughtFrom: (taskId) => broughtFrom(db, taskId),
     anewFrom: (taskId) => anewFrom(db, taskId),
+    lineFor(taskId, messageId) {
+      const from = anewFrom(db, taskId);
+      return {
+        noLine: stmt(db, SQL_NO_LINE).get(messageId)?.yes === 1,
+        anew: from !== undefined && stmt(db, SQL_BOT_SAID_SINCE).get(taskId, from) === undefined,
+      };
+    },
     membersIn: (taskId) =>
       stmt(db, SQL_MEMBERS_IN)
         .all(taskId)

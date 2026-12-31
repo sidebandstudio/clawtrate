@@ -2441,9 +2441,9 @@ async function startInterface(): Promise<void> {
       if (window && !window.isDestroyed())
         window.webContents.send("clawtrate:notifications:changed", snapshot);
     },
-    chosen() {
+    chosen(late) {
       if (quitting) return;
-      openWindow();
+      if (!late || !window) openWindow();
       if (window && !window.isDestroyed()) window.webContents.send("clawtrate:notifications:open");
     },
     comeForward: openWindow,

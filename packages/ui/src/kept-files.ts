@@ -372,11 +372,12 @@ export function mayHaveLeft(key: string): boolean {
   return isUnsure(key);
 }
 
-/** When a list of the draft `key` is written: first the one with what left first, and can't go yet. */
-function turnOf(key: string, list: readonly AttachmentInfo[]): number {
-  const gone = stuckFilesOf(key);
-  const at = gone.findIndex(({ id }) => list.some((each) => each.id === id));
-  return at < 0 ? gone.length : at;
+/** The lists of the draft `key`, first the one with what left it first and can't go yet. */
+function inTurn<T extends { was: readonly AttachmentInfo[] }>(key: string, lists: readonly T[]) {
+  const gone = stuckFilesOf(key).map(({ id }) => id);
+  const turn = ({ was }: T) =>
+    gone.findIndex((id) => was.some((each) => each.id === id)) + 1 || gone.length + 1;
+  return lists.toSorted((a, b) => turn(a) - turn(b));
 }
 
 /**
@@ -403,14 +404,13 @@ export function takesOff(key: string, file: Attached): boolean {
     const rest = without(saved.files, gone);
     if (!saved.files.some(({ id }) => id === info.id)) done = true;
     else {
+      const lists = saved.lists.map((was, at) => ({ was, name: names[at]! }));
       /** What left before would be alone, with nothing to ask of it. */
       let isAlone = false;
       if (!asks || rest.length !== 1 || putAsk(key))
-        for (const [list, name] of saved.lists
-          .map((each, at) => [each, names[at]!] as const)
-          .toSorted(([a], [b]) => turnOf(key, a) - turnOf(key, b))) {
-          const left = without(list, gone);
-          if (left.length === list.length || put(name, left)) continue;
+        for (const { was, name } of inTurn(key, lists)) {
+          const left = without(was, gone);
+          if (left.length === was.length || put(name, left)) continue;
           isAlone = rest.length === 0 && stuck.has(key) && !putAsk(key);
           if (isAlone) break;
         }
@@ -579,9 +579,8 @@ function setKept(key: string, files: readonly Attached[]): void {
   // Of one file alone a start asks only where the storage took that.
   const stays = lists.reduce((count, { now }) => count + now.length, 0);
   let holds = asks && !asked && stays === 1;
-  // Only with that gone, or asked of, may the last file beside it go.
-  const inTurn = lists.toSorted((a, b) => turnOf(key, a.was) - turnOf(key, b.was));
-  for (const { name, was, now } of inTurn) {
+  // Only with what left before gone, or asked of, may the last file beside it go.
+  for (const { name, was, now } of inTurn(key, lists)) {
     const others = holds ? without(was, now) : [];
     if (others.length > 0) {
       put(name, [...others, ...now]);

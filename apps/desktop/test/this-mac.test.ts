@@ -345,6 +345,8 @@ async function withOwn(
   });
   const quit = async () => {
     runtime.client.stop();
+    // As the app's own quit: a folder removed under its last save can stay.
+    await runtime.written();
     await local.stop();
   };
   onTestFinished(quit);
@@ -1766,6 +1768,42 @@ describe("what keeps the app from joining by itself again", () => {
     await quit();
     await offers(at, "device-removed", devices);
   });
+
+  it.each([
+    ["the connection there stops", ({ engine }: ThisMac) => engine!.stop()],
+    ["the waits there end", ({ quit }: ThisMac) => quit()],
+  ] as const)(
+    "#8645: a quit waits until the session the engine ended is out of the file, as %s",
+    async (_, quits) => {
+      const at = mac();
+      const { owner, devices } = await background(at.home);
+      const sealed = sealedComputerStore(at.kept, fakeBox());
+      const removing = Promise.withResolvers<void>();
+      const slow = Promise.withResolvers<void>();
+      const store: typeof sealed = {
+        ...sealed,
+        async save(kept, requireSave) {
+          if (kept === null) {
+            removing.resolve();
+            await slow.promise;
+          }
+          return sealed.save(kept, requireSave);
+        },
+      };
+      const { here, client } = await start(at, { store });
+      await connected(client!);
+      await owner.call("device.revoke", { deviceId: (await devices())[0]!.id });
+      await removing.promise;
+      let over = false;
+      const quitting = quits(here).then(() => (over = true));
+      // Time for a quit that doesn't wait to be over.
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      expect(over).toBe(false);
+      slow.resolve();
+      await quitting;
+      expect(existsSync(at.kept)).toBe(false);
+    },
+  );
 
   it("#4124: a device removed at the engine while the app was closed isn't joined again", async () => {
     const at = mac();

@@ -1335,7 +1335,6 @@ interface Held {
 /** What a turn was begun with: what each session it is given to is opened and asked with. */
 interface Begun {
   readonly task: Task;
-  readonly messages: readonly Message[];
   /** The turn's own. */
   readonly message: Message;
   readonly bot: BotSetup;
@@ -3475,7 +3474,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /** The start text of a session of `task`, a turn's and a preview's alike. */
   const startOf = (
     task: Task,
-    messages: readonly Message[],
     bot: BotSetup,
     adapter: AgentAdapter | undefined,
     machine: string | undefined,
@@ -3484,7 +3482,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // An agent that asks as its own settings say is given no mode, and its start text names none.
     const ownPermissions = adapter?.capabilities().ownPermissions === true;
     const { permissions: _permissions, ...unmoded } = bot;
-    return situation?.start(task, messages, ownPermissions ? unmoded : bot, machine, resumed);
+    return situation?.start(task, ownPermissions ? unmoded : bot, machine, resumed);
   };
 
   // A new model, effort or speed goes with the turn; only a dropped one opens the session anew.
@@ -3589,7 +3587,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   const sessionFor = async (
     task: Task,
-    messages: readonly Message[],
     messageId: string,
     bot: BotSetup,
     adapter: AgentAdapter,
@@ -3650,9 +3647,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const onlyAnswers = bot.onlyAnswers !== undefined;
     const ownPermissions = adapter.capabilities().ownPermissions === true;
     const elsewhere = worksElsewhere(machine);
-    const start = onlyAnswers
-      ? undefined
-      : startOf(task, messages, bot, adapter, machine, resume !== null);
+    const start = onlyAnswers ? undefined : startOf(task, bot, adapter, machine, resume !== null);
     const ownAndRules = [bot.instructions, bot.rules ?? ""].filter((part) => part !== "");
     // The token is made here and lives only as long as this session. Its calls of the engine's
     // tools are told to this session's turns alone.
@@ -3702,20 +3697,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           elsewhere,
           asks: opensAsking(bot) === true,
         });
-    const earlier = messages.slice(
-      0,
-      messages.findIndex((each) => each.id === messageId),
-    );
-    const before = earlier.findLast((each) => each.role === "person");
-    const noLine =
-      earlier.at(-1)?.line?.kind === "branched-from" ||
-      (before?.via !== undefined &&
-        record.view((state) => state.workOf(before.id)) === undefined) ||
-      (earlier.some(({ line }) => line?.kind === "fresh-start") &&
-        !earlier.some((each) => each.role === "person" && !each.broughtOver));
-    const from = record.view((state) => state.anewFrom(task.id));
-    const anew =
-      from !== undefined && !messages.some(({ role, ordinal }) => role === "bot" && ordinal > from);
+    const { noLine, anew } = record.view((state) => state.lineFor(task.id, messageId));
     const ownFolder = onlyAnswers ? mkdtempSync(join(tmpdir(), "clawtrate-answer-")) : undefined;
     // Read last, so a change from here on, even while it opens, is one the next turn finds.
     const outdated = outdatings.get(task.botId) ?? 0;
@@ -3886,7 +3868,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       checkHome(turn, bot);
       return sessionFor(
         task,
-        messages,
         messageId,
         bot,
         adapter,
@@ -3997,9 +3978,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     deferIfPaused?: () => void,
     waitedForModels = false,
   ): Promise<void> => {
-    const { queuedTask, messages, waiting, attempt } = record.view((state) => ({
+    const { queuedTask, waiting, attempt } = record.view((state) => ({
       queuedTask: state.task(turn.taskId),
-      messages: state.messages(turn.taskId),
       waiting: state.turn(turn.id),
       attempt: state.attempt(turn.id),
     }));
@@ -4007,7 +3987,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const resuming =
       waiting?.status === "running" && attempt?.phase === "queued" && attempt.recoveredAt !== null;
     const queued = waiting?.status === "queued" || resuming ? waiting : undefined;
-    const message = messages.find((each) => each.id === queued?.messageId);
+    const message = queued && record.view((state) => state.message(queued.messageId));
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;
     if (appGone(message)) return finish(turn, "failed", { kind: "other" }, APP_GONE);
@@ -4312,7 +4292,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     return give(turn, {
       task,
-      messages,
       message,
       bot,
       adapter,
@@ -4329,7 +4308,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /** Opens the begun turn's session, gives it its input, and waits until the turn ends. */
   const give = async (turn: Running, first: Begun): Promise<void> => {
     let begun = first;
-    const { task, messages, message, adapter, choice, machine, resuming, resumedOn } = begun;
+    const { task, message, adapter, choice, machine, resuming, resumedOn } = begun;
     const { briefIds } = begun;
     let { bot } = begun;
     const asks = briefIds.asksChanges === true;
@@ -4385,7 +4364,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       };
       const opened = await sessionFor(
         task,
-        messages,
         message.id,
         bot,
         adapter,
@@ -5144,7 +5122,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
     },
     async preview(taskId, title, profile = true) {
-      const { task: found, messages } = record.snapshot(taskId);
+      const { task: found } = record.snapshot(taskId, 1);
       if (found === undefined) return undefined;
       const task = title === undefined ? found : { ...found, title };
       const bot = await (resolveBot.preview ?? resolveBot)(task.botId, task.id);
@@ -5161,7 +5139,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? kept
           : carriedOn(task, bot, adapter, confirmedHome(bot), machine);
       const resumed = "resume" in goesOn ? goesOn.resume !== null : goesOn.resumed;
-      const start = startOf(task, messages, bot, adapter, machine, resumed);
+      const start = startOf(task, bot, adapter, machine, resumed);
       if (start === undefined) return undefined;
       const told =
         "resume" in goesOn ? (goesOn.resume === null ? start.told : undefined) : goesOn.told;

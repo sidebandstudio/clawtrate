@@ -11,6 +11,7 @@ import {
   keptFilesOf,
   mayHaveLeft,
   refusedFilesOf,
+  storeFilesAgain,
   stuckFilesOf,
   sureOfFiles,
   takesOff,
@@ -19,6 +20,7 @@ import {
 import { endStale, keepsSend, keepSend, leavesSends } from "../src/kept-sends.ts";
 
 const TASK = "agent:otto:disk";
+const ORDERS = "clawtrate.draft-file-order.";
 const FILE = attachedAs({
   id: "host-1",
   fileName: "photo.png",
@@ -446,4 +448,78 @@ describe("#8642: the copy of a message that is over, which the storage doesn't l
     followHeldFiles({ info: { kind: "desktop" }, invoke, send: invoke } as never)();
     expect(invoke).toHaveBeenCalledWith({ type: "sweepAttachments", attachmentIds: [plan.id] });
   });
+});
+
+it("#8642: whatever writes and removals the storage refuses, in whichever order, a file taken off is gone or asked of, and one still in the box stays saved", () => {
+  const kept = new Map<string, string>();
+  const parts = ["held-files", "engine-files", "file-order"];
+  /** What is refused now: a write of each part, then its removal. */
+  let refused: boolean[] = [];
+  const fails = (name: string, at: number) => {
+    if (refused[parts.findIndex((part) => name.includes(`-${part}.`)) + at])
+      throw new Error("Refused");
+  };
+  vi.stubGlobal("localStorage", {
+    getItem: (name: string) => kept.get(name) ?? null,
+    setItem: (name: string, value: string) => {
+      fails(name, 0);
+      kept.set(name, value);
+    },
+    removeItem: (name: string) => {
+      fails(name, parts.length);
+      kept.delete(name);
+    },
+  });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  // The same series each time.
+  let seed = 7;
+  const pick = (count: number) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return Math.floor((seed / 2 ** 31) * count);
+  };
+  for (let run = 0; run < 4000; run += 1) {
+    const [scope, task] = ["engine:walk", `t${run}`];
+    const key = `${scope}|${task}`;
+    const listed = (part: string): string[] =>
+      JSON.parse(kept.get(`clawtrate.draft-${part}.${key}`) ?? "[]");
+    const steps: string[] = [];
+    const removed = new Set<string>();
+    let box: ReturnType<typeof attachedAs>[] = [];
+    let saved: string[] = [];
+    kept.clear();
+    refused = [];
+    for (let step = 0; step < 8; step += 1) {
+      const does = step < 2 ? 0 : pick(6);
+      if (step > 1 && pick(2) === 0) refused = parts.concat(parts).map(() => pick(3) === 0);
+      if (does === 0) {
+        const file = attachedAs({ ...FILE.info!, id: `${step}`, fileName: `${step}.txt` });
+        box = [...box, { ...file, ...(pick(2) ? { onEngine: true } : { onDisk: true }) }];
+      } else if (does < 3 && box.length > 0) {
+        const file = box[pick(box.length)]!;
+        if (takesOff(key, file)) {
+          removed.add(file.key);
+          box = box.filter((each) => each !== file);
+        }
+      } else if (does === 3 && !mayHaveLeft(key)) box = [];
+      else if (does === 4) storeFilesAgain(key);
+      else if (does === 5) sureOfFiles(key);
+      if (does < 4) keepFiles(scope, task, box);
+      steps.push(`${does} ${refused.map(Number).join("")}`);
+
+      const files = ["held-files", "engine-files"].flatMap((part) =>
+        listed(part).map((file) => (file as unknown as { id: string }).id),
+      );
+      const [order, least] = [listed("file-order"), kept.has(ORDERS + key) ? 1 : 2];
+      const asks =
+        files.length >= (order.length === 0 ? least : 2) && files.some((id) => !order.includes(id));
+      const back = asks ? [] : files.filter((id) => removed.has(id));
+      const lost = box.filter((file) => saved.includes(file.key) && !files.includes(file.key));
+      expect({ back, lost: lost.map((file) => file.key) }, steps.join(", ")).toEqual({
+        ...{ back: [], lost: [] },
+      });
+      saved = files;
+    }
+    refused = [];
+    keepFiles(scope, task, []);
+  }
 });
