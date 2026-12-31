@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { WebSocket } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { SHOPPING_COLLECTIONS, SHOPPING_HTML } from "../../../tools/sample-apps.ts";
 import {
   ScriptedAgent,
@@ -1330,6 +1330,53 @@ export async function serveTwoEngines() {
     await close();
     throw error;
   }
+}
+
+/**
+ * The engine at `url` as one from before `field` would be: a way to it that leaves that field out
+ * of all it says. `host` is its address, for a code. Closed, it is as if Clawtrate was closed there.
+ */
+export async function engineWithout(url: string, field: string) {
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await new Promise<void>((resolve, reject) => {
+    server.once("listening", resolve);
+    server.once("error", reject);
+  });
+  const host = `127.0.0.1:${(server.address() as { port: number }).port}`;
+  server.on("connection", (app) => {
+    // The engine takes a code only at the address it was made for.
+    const engine = new WebSocket(url, { headers: { Host: host } });
+    const early: string[] = [];
+    app.on("message", (data) => {
+      if (engine.readyState === WebSocket.OPEN) engine.send(String(data));
+      else early.push(String(data));
+    });
+    engine.on("open", () => {
+      for (const message of early) engine.send(message);
+    });
+    engine.on("message", (data) =>
+      app.send(
+        JSON.stringify(
+          JSON.parse(String(data), (key, value: unknown) => (key === field ? undefined : value)),
+        ),
+      ),
+    );
+    for (const [one, other] of [
+      [app, engine],
+      [engine, app],
+    ] as const) {
+      one.on("close", () => other.terminate());
+      one.on("error", () => other.terminate());
+    }
+  });
+  return {
+    host,
+    close: () =>
+      new Promise<void>((resolve) => {
+        for (const client of server.clients) client.terminate();
+        server.close(() => resolve());
+      }),
+  };
 }
 
 /**

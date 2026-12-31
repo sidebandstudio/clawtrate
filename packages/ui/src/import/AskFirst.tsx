@@ -6,12 +6,13 @@ import type {
   ImportBotPreview,
   ReviewedStart,
 } from "@clawtrate/core";
+import { featureUpdate } from "../feature-update.tsx";
 import { asksNotYetFact } from "../bots/asks-not-yet.ts";
 import { AskFirstChoice } from "../bots/AskFirstChoice.tsx";
 import { DECIDES_WORDS, decidesItself } from "../bots/decides-itself.ts";
 import { DecidesItselfRow } from "../bots/DecidesItself.tsx";
 import { ROUTINE_WAITS } from "../bots/rule-words.ts";
-import { ASK_FIRST_LABEL, cantAskLine, NEW_BOT_ASKS, worksFreeLine } from "../bots/words.ts";
+import { cantAskLine, NEW_BOT_ASKS, worksFreeLine } from "../bots/words.ts";
 import { agentWord } from "../bots/works-on-words.ts";
 import type { BringRun } from "./run.ts";
 import { BRING_WORDS } from "./words.ts";
@@ -61,7 +62,7 @@ export function askingOf(
     const on = held.filter((bot) => bot.agent === agent);
     return cantAskLine(account(agent), where, on.length > 1 ? "these bots" : on[0]!.bot.name) ?? [];
   })[0];
-  const why = tooOld ? `Update Clawtrate on ${where} to use ${ASK_FIRST_LABEL}.` : (cant ?? null);
+  const why = tooOld ? featureUpdate("import", where).line : (cant ?? null);
   const off = unheld || tooOld || (held.length > 0 && notYet.length === held.length);
   const reason =
     automatic && !off
@@ -72,6 +73,7 @@ export function askingOf(
       : null;
   return {
     asks,
+    tooOld,
     showChoice: held.length > 0 || unheld,
     decides,
     off,

@@ -89,7 +89,7 @@ import { useSheetAnimation } from "./motion.ts";
 import { ScreenFrame } from "./ScreenFrame.tsx";
 import { HoldStackBack } from "./SwipeBack.tsx";
 import { SheetHeader } from "./SheetHeader.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, SHEET_TURNS, Txt, useSpoken, foldState } from "./ui.tsx";
 
 type Send = <C extends BridgeCommand>(command: C) => Promise<BridgeResultFor<C>>;
 
@@ -396,6 +396,7 @@ function NameField({
   onSubmit?: () => void;
 }) {
   const { c } = useTheme();
+  useSpoken(error);
   return (
     <View style={{ gap: S["space-2"] }}>
       <Txt size={S["text-sm"]} color="text-faint">
@@ -573,7 +574,7 @@ function Unfold({ id, title, lines }: { id: string; title: string; lines: readon
       <Pressable
         testID={`${id}-toggle`}
         accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
+        {...foldState(open)}
         onPress={() => setOpen((was) => !was)}
         style={{ flexDirection: "row", alignItems: "center", gap: 6, minHeight: TOUCH.taskRow }}
       >
@@ -621,6 +622,15 @@ export function ImportSheet({
     [],
   );
   const offer = copyOffer(state.connection);
+  const failed =
+    phase.at === "choose"
+      ? phase.refused && `${REFUSED_LEAD} ${refusedRest(phase.refused)}`
+      : phase.at === "review"
+        ? phase.note
+        : phase.at === "unconfirmed"
+          ? phase.line
+          : null;
+  useSpoken(failed && redact(failed));
 
   // The file read in core's order; nothing of a refused file is used or shown but its reason.
   const choose = async (given?: PickedFile) => {
@@ -726,9 +736,9 @@ export function ImportSheet({
     body = (
       <>
         <Txt color="text-muted">{IMPORT_INTRO}</Txt>
-        {phase.refused && (
+        {failed && (
           <Txt testID="import-refused" color="danger" accessibilityRole="alert">
-            {redact(`${REFUSED_LEAD} ${refusedRest(phase.refused)}`)}
+            {redact(failed)}
           </Txt>
         )}
         <Button

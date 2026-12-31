@@ -5,9 +5,9 @@ import type { Bot, GoogleAccount, GoogleOffer } from "@clawtrate/core";
 import type { ReactNode } from "react";
 import { NodesIcon } from "../icons.tsx";
 import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsPage } from "../settings/parts.tsx";
-import { CONNECT_WORDS } from "./connect-words.ts";
+import { CONNECT_WORDS, grantedGroups, unavailableHere } from "./connect-words.ts";
 import { Faces, GoogleMark } from "./parts.tsx";
-import { accountNeeds, ACCESS_WORDS, googleOff, hasAccess, isPaused } from "./words.ts";
+import { accountNeeds, ACCESS_WORDS, googleOff, isPaused } from "./words.ts";
 
 /** What a connection's row opens, for the way back to put the keyboard on it again. */
 export const connectionPage = (id: string) => `connection:${id}`;
@@ -101,7 +101,9 @@ export function GoogleRow({
   // Only from an engine that says whether each grant still works, and only those that do.
   const holding =
     account.grantsKnown && !googleOff(account, offer)
-      ? bots.filter((bot) => hasAccess(account, bot.id))
+      ? bots.filter((bot) =>
+          grantedGroups(account, bot.id).some((group) => !unavailableHere(offer, group)),
+        )
       : null;
   const own = accountNeeds(account, offer);
   const paused = own ? [] : (holding ?? []).filter((bot) => isPaused(account, bot.id));

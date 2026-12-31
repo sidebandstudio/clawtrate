@@ -1130,6 +1130,24 @@ it.each(ALL)(
   },
 );
 
+it.each(ALL)(
+  "#8634: $tool names the permission boundary without sending the person to Settings",
+  async ({ tool, input, capability }) => {
+    const s = await setup();
+    const { call, cards } = await s.chat();
+    const result = await call(tool, input, DESK);
+    expect(result.refused).toBe(true);
+    expect(result.text).toContain(
+      capability === "send"
+        ? "Only the owner can let this bot ask to send. Each email needs approval."
+        : "Only the owner can give this bot access.",
+    );
+    expect(result.text).not.toContain("Settings");
+    expect(cards()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
+  },
+);
+
 /** A call that leaves the account out. */
 const UNNAMED = { account: undefined };
 const modeOf = (capability: string) => (capability === "send" ? "ask" : "allow");

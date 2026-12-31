@@ -614,13 +614,16 @@ export function noticesBetween(
   const news = new Set(after.taskNews === before.taskNews ? [] : after.taskNews);
   for (const [botId, tasks] of Object.entries(after.tasksByBot)) {
     const withBot = view.focused && view.onScreenBot === botId;
-    const earlier = before.tasksByBot[botId] ?? [];
+    const rows = before.tasksByBot[botId];
+    // The same rows, as on each word of a reply: only a run between two lists is news.
+    if (rows === tasks && news.size === 0) continue;
+    const earlier = new Map(rows?.map((each) => [each.key, each]));
     for (const task of tasks) {
       // Without its session's id, choosing it couldn't prove it opens this very task.
       if (task.sessionId === null) continue;
       if (withBot && view.onScreenTask === task.key) continue;
       if (!taskNotifies(view, gatewayId, botId, task)) continue;
-      const was = earlier.find((each) => each.key === task.key);
+      const was = earlier.get(task.key);
       if (was && was.sessionId !== task.sessionId) continue;
       // A whole run can fit between two lists, or a task's first one: then it ran before this. A
       // request says itself whether it is another one.

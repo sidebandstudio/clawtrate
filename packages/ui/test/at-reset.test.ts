@@ -186,6 +186,11 @@ async function drawn(given: Given = {}) {
   const createNodeMock = ({ props }: { props: Record<string, unknown> }) => ({
     focus: () => void focused.push(props["data-testid"]),
     querySelector: () => null,
+    hasAttribute: () => false,
+    dataset: {},
+    getClientRects: () => [],
+    showModal: () => {},
+    close: () => {},
   });
   let tree!: Renderer;
   await act(async () => {
@@ -705,6 +710,46 @@ describe("#6472: a message to go again at the reset, for a bot paused for the we
     expect(card.names()).toEqual(["Change limit", "Try again", TRY, "View in Providers"]);
     await card.press("Try again");
     expect(card.names()).toEqual(["Change limit", "Send once anyway", TRY, "View in Providers"]);
+  });
+
+  describe.each([
+    ["stopped before its bot had it", "Send again", { notGiven: true as const }],
+    ["a restart stopped", "Try again", { restarted: true as const }],
+  ])("#8692: a message %s, refused at the limit", (_, again, how) => {
+    const refuse = Object.assign(new Error("Ada has used its tokens this week."), {
+      weekLimit: { botId: "ada", botName: "Ada", tokens: 1000, resetsAt: MONDAY, mayChange: true },
+    });
+    const refused = async () => {
+      const run = { state: "stopped" as const, error: null, ...how };
+      const card = await drawn({ limit, week, run, refuse });
+      expect(card.names()).toEqual([again]);
+      await card.press(again);
+      return card;
+    };
+
+    it("#8692: offers Send once anyway only until another device sent it", async () => {
+      const card = await refused();
+      for (const presses of [2, 3]) {
+        expect(card.names()).toEqual(["Change limit", "Send once anyway"]);
+        await card.press("Send once anyway");
+        expect(card.sent).toHaveLength(presses);
+        expect(card.sent.at(-1)).toMatchObject({ messageId: "m1", pastWeekLimit: true });
+      }
+      expect(card.ofWeek()).toHaveLength(1);
+      await card.becomes({ sentAgain: true });
+      expect(card.names()).toEqual([]);
+      expect(card.ofWeek()).toEqual([]);
+    });
+
+    it("#8692: a limit being changed stays open as another device sends it", async () => {
+      const card = await refused();
+      await card.press("Change limit");
+      const open = card.names().filter((name) => name !== "Send once anyway");
+      expect(open.length).toBeGreaterThan(1);
+      await card.becomes({ sentAgain: true });
+      expect(card.names()).toEqual(open.filter((name) => name !== "Change limit"));
+      expect(card.ofWeek()).toEqual([]);
+    });
   });
 
   it("#6472: another reason is said as before, at the limit too", async () => {

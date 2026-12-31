@@ -1482,7 +1482,7 @@ it("#3634: Google's refusal fails the attempt with plain words and none of its r
   s.fake.apiStatus = 500;
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
     refused: true,
-    text: `Google could not be reached for ${DESK}. Try again later.`,
+    text: `Google could not be reached for ${DESK}.`,
   });
   s.fake.apiStatus = 200;
   expect(await s.call("bot-1", "read_calendar", { account: DESK, event_id: "../send" })).toEqual({
@@ -1642,7 +1642,7 @@ it("#3668: a network failure while refreshing leaves the account usable for the 
   s.fake.refreshStatus = 0;
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
-    text: `Google could not be reached for ${DESK}. Try again later.`,
+    text: `Google could not be reached for ${DESK}.`,
   });
   expect(s.record.shell().connections![0]!.state).toBe("connected");
   s.fake.refreshStatus = 200;
@@ -1696,7 +1696,7 @@ it("#3668: an unavailable Keychain is refused plainly, with nothing sent to Goog
   };
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
     refused: true,
-    text: `Clawtrate can't read the sign-in for ${DESK} from the Keychain right now. Try again later, and tell the owner if it keeps failing.`,
+    text: `Clawtrate can't read the sign-in for ${DESK} from the Keychain right now.`,
   });
   expect(s.fake.api).toEqual([]);
   expect(s.fake.refreshes).toBe(0);
@@ -2439,11 +2439,11 @@ async function calendars() {
 }
 const NOT_REACHED = {
   refused: true,
-  text: `Google could not be reached for ${DESK}. Try again later.`,
+  text: `Google could not be reached for ${DESK}.`,
 };
 const LIMITED = {
   refused: true,
-  text: "Google is limiting calendar requests right now. Try again later.",
+  text: "Google is limiting calendar requests right now.",
 };
 /** Sets the clock alone: timers and the network go on. */
 const clockAt = (time: string) => {

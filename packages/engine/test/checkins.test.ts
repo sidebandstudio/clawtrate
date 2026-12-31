@@ -183,6 +183,29 @@ describe("check-ins", () => {
     }
   });
 
+  it("#8985: a run in a chat with months of runs looks up the chat's creation, not all its events", async () => {
+    const path = recordPath();
+    const e = engine(path);
+    create(e, { kind: "every", ms: HOUR, anchor: T0 }, { target: "one-task" });
+    const db = new DatabaseSync(path);
+    const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+    try {
+      for (const hour of [1, 2]) {
+        e.clock.set(T0 + hour * HOUR);
+        e.scheduler.tick();
+        await e.worker.drain();
+      }
+      const query = prepare.mock.calls.find(([sql]) => sql.includes("AS by_run"))![0];
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${query}`).all();
+      expect(plan.map((step) => step.detail)).toContain(
+        "SEARCH made USING INTEGER PRIMARY KEY (rowid=?)",
+      );
+    } finally {
+      prepare.mockRestore();
+      db.close();
+    }
+  });
+
   it("#8337: waking during a file check sends one late interval run without a second catch-up", async () => {
     const e = engine();
     const id = create(e, { kind: "every", ms: HOUR, anchor: T0 });

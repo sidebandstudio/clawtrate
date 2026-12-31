@@ -29,6 +29,7 @@ export function BotNotes({
   name,
   connection,
   visible,
+  activity,
   onRead,
   onOpen,
 }: {
@@ -37,6 +38,7 @@ export function BotNotes({
   connection: ConnectionState;
   /** The list is read again each time it is. */
   visible: boolean;
+  activity: string;
   /** The list read last is drawn. */
   onRead: () => void;
   onOpen: (note: MemoryFile, row: HTMLElement) => void;
@@ -60,7 +62,7 @@ export function BotNotes({
     return () => {
       active = false;
     };
-  }, [bridge, botId, online, visible, revision, connection.connectedAt]);
+  }, [bridge, botId, online, visible, revision, activity, connection.connectedAt]);
   useEffect(onRead, [notes]); // eslint-disable-line react-hooks/exhaustive-deps
   if (notes.length === 0 && error === null) return null;
   return (
@@ -115,12 +117,16 @@ export function NotePage({
   botId,
   name,
   note,
+  visible,
+  revision,
   announce,
   onBack,
 }: {
   botId: string;
   name: string;
   note: MemoryFile;
+  visible: boolean;
+  revision: string;
   announce: (message: string) => void;
   onBack: () => void;
 }) {
@@ -144,6 +150,8 @@ export function NotePage({
       <ReadingContext.Provider value={nothing}>
         <Reader
           bridge={bridge}
+          visible={visible}
+          revision={revision}
           source={{
             ...{ kind: "workspace", botId, path: note.path, name: `${file}.md` },
             ...{ folder, size: null, key: null },

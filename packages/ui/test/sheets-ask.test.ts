@@ -933,6 +933,21 @@ describe("a routine's sheet", () => {
     },
   );
 
+  it("#8500: a restored routine warns about files its words name when its own were still being read", async () => {
+    const main = { botId: "pip", key: "main", isMain: true } as Task;
+    const routine = { ...ROUTINE, fileIds: ["p1"] };
+    const routines = { ...initialRoutinesState, status: "loaded" as const, routines: [routine] };
+    const state = stateOf({ routineFiles: true }, { tasksByBot: { pip: [main] }, routines });
+    const target: EditorTarget = { mode: "edit", routine };
+    const page = await editor(target, state);
+    await page.type("e-text", "Read Beds.txt");
+    expect(page.sent.some(({ type }) => type === "readRoutineFiles")).toBe(false);
+    await restart();
+    const back = await editor(target, state);
+    expect(back.value("e-text")).toBe("Read Beds.txt");
+    expect(back.byId("editor-files-unchecked")).toHaveLength(1);
+  });
+
   it("#7036: after a restart the form says when a file needs choosing again", async () => {
     const page = await withFiles();
     await page.type("e-text", "Read Beds.txt");

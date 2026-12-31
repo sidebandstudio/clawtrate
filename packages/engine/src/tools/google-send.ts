@@ -791,7 +791,7 @@ export function sendGmail(use: GoogleUse) {
           log("failed");
           if (halt) return refuse(halted);
           return refuse(
-            `Clawtrate couldn't use the sign-in for ${named()}, so the email was not sent. Tell the owner if it keeps failing.`,
+            `Clawtrate couldn't use the sign-in for ${named()}, so the email was not sent.`,
           );
         }
         // From here to the request nothing is waited for, so nothing can come between these checks

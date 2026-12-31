@@ -15,7 +15,7 @@ import { OPEN, TASK, onEngine, type Fixture } from "./link-chips-helpers.ts";
 const AT = NOW.getTime();
 const TO = "ferry@example.com and 2 others";
 /** What the engine answers when Google can't be reached before the draft's request goes. */
-const REASON = "Google could not be reached for desk@example.com. Try again later.";
+const REASON = "Google could not be reached for desk@example.com.";
 
 const message = (fields: Partial<Message> & Pick<Message, "id" | "role" | "text">): Message => ({
   taskId: TASK,
