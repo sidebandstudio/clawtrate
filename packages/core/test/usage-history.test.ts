@@ -42,6 +42,19 @@ const ROWS = [
 ];
 
 describe("the Usage page's view of what runs used", () => {
+  it("#8279: a bot named Deleted Bots has its own line and trend apart from purged bots", () => {
+    const live = "deleted-bots";
+    const used = history([row(5, { botId: live }), row(6, { botId: null })]);
+    const input = { measure: "total", grouping: "bot", accounts: null } as const;
+    const view = usageView(used, input);
+    expect(view.bots.map((line) => line.key)).toEqual([live, DELETED_BOTS]);
+    expect(view.lines).toEqual(view.bots);
+    expect(usageView(used, { ...input, bot: live }).lines[0]?.values.slice(-2)).toEqual([111, 0]);
+    expect(usageView(used, { ...input, bot: DELETED_BOTS }).lines[0]?.values.slice(-2)).toEqual([
+      0, 111,
+    ]);
+  });
+
   it("#4655: days before counting began are unknown, not 0", () => {
     const view = usageView(history([row(6, {})]), {
       measure: "total",
@@ -123,6 +136,24 @@ describe("the Usage page's view of what runs used", () => {
       usageView(history([row(6, {})]), { measure: "total", grouping: "account", accounts: null })
         .byModel[0],
     ).not.toHaveProperty("costed");
+  });
+
+  it("#6504: runs that gave a cost and no tokens are counted apart in the totals, for the runs shown", () => {
+    const used = history([
+      row(6, { counted: 3, runs: 3, costOnly: 2 }),
+      row(5, { botId: "bo", costOnly: 1, tokens: { read: 0, reread: 0, written: 0 } }),
+      row(4, { botId: "cy" }),
+    ]);
+    const totals = (bot?: string) =>
+      usageView(used, {
+        measure: "total",
+        grouping: "bot",
+        accounts: null,
+        ...(bot !== undefined && { bot }),
+      }).totals;
+    expect(totals()).toMatchObject({ runs: 5, costOnly: 3, total: 222 });
+    expect(totals("bo")).toMatchObject({ runs: 1, costOnly: 1, unreported: 0, total: 0 });
+    expect(totals("cy")).not.toHaveProperty("costOnly");
   });
 
   it("#4655: chosen accounts, by bot, in one measure, and one bot's own trend", () => {

@@ -1,7 +1,7 @@
 // Several computers at once: machines reached over SSH, each over a made-up transport in front of
 // a real engine in this process, and computers paired by setup code, each a real engine here. Each
 // is its own entry: adding one never replaces another, and what one does leaves the others alone.
-import type { ClawtrateState } from "@clawtrate/core";
+import { initialState, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import {
@@ -10,6 +10,7 @@ import {
   engineLink,
   type EngineSocket,
   type PairedDevice,
+  RESUME_MS,
 } from "@clawtrate/engine-client";
 import type { Answer, Transport } from "@clawtrate/machines";
 import { once } from "node:events";
@@ -20,6 +21,7 @@ import { join } from "node:path";
 import { setTimeout as later } from "node:timers/promises";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
+import { manualClock } from "../../../../packages/engine-client/test/engine.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   sealedMachineStore,
@@ -283,6 +285,44 @@ async function four() {
 }
 
 describe("several computers", () => {
+  it.each(["the one in use", "the one in the background"])(
+    "#6092: as this computer wakes each connection over SSH is asked, and only a dead one is replaced: %s",
+    async (dead) => {
+      const clock = manualClock();
+      const { transport, fakes } = await twoBoxes();
+      const runtime = await app(
+        await thisMac(),
+        transport,
+        keptFiles(),
+        undefined,
+        undefined,
+        [],
+        {},
+        { clock },
+      );
+      await addMachine(runtime, "box");
+      await addMachine(runtime, "mini");
+      await switchTo(runtime, "mini", "Bea");
+      const clients = await connectedEach(runtime);
+      const gone = dead === "the one in use" ? "mini" : "box";
+      const fine = gone === "mini" ? "box" : "mini";
+      fakes[gone].forwards.at(-1)!.front.freeze();
+
+      runtime.afterWake();
+      // The engine answers in order: with this one here, the answer to the wake's question is too.
+      await clients[fine]!.read("devices.list", {});
+      const statuses = new Set<string>();
+      clients[fine]!.store.subscribe(() => statuses.add(clients[fine]!.state.connection.status));
+      const away = until(clients[gone]!.store, (state) => state.connection.status !== "connected");
+      clock.advance(RESUME_MS);
+      await away;
+      await connectedEach(runtime);
+      expect(fakes[gone].forwards).toHaveLength(2);
+      expect(fakes[fine].forwards).toHaveLength(1);
+      expect([...statuses].filter((status) => status !== "connected")).toEqual([]);
+    },
+  );
+
   it("keeps two machines over SSH and two computers by setup code, each reachable on its own", async () => {
     const { box, mini, studio, office, files, runtime } = await four();
 
@@ -340,6 +380,19 @@ describe("several computers", () => {
     const away = { ...state, connection: { ...state.connection, status: "reconnecting" as const } };
     expect(botHome("box", "box", "ssh", false, state).engineVersion).toBe(said.box);
     expect(botHome("box", "box", "ssh", false, away).engineVersion).toBeUndefined();
+  });
+
+  it("#6441: a computer's entry says that it restarts only while a try still waits for it", () => {
+    const at = (status: "reconnecting" | "error"): ClawtrateState => ({
+      ...initialState,
+      connection: { ...initialState.connection, status },
+      engineUpdate: { phase: "restarting" },
+    });
+    const said = (status: "reconnecting" | "error", gaveUp: boolean) =>
+      botHome("box", "box", "ssh", false, at(status), gaveUp).engineUpdate?.phase;
+    expect(said("reconnecting", false)).toBe("restarting");
+    expect(said("reconnecting", true)).toBeUndefined();
+    expect(said("error", false)).toBeUndefined();
   });
 
   it("#4658: a computer's entry says where its own engine's update stands, and follows it", async () => {
@@ -1883,6 +1936,37 @@ describe("#4082: remove any computer in the list", () => {
     expect(await studio.devices()).toHaveLength(1);
   });
 
+  it("#7437: a temporary pairing can be saved without another code or another device", async () => {
+    const { transport } = await twoBoxes();
+    const files = keptFiles();
+    const sealer = awayBox();
+    sealer.state.up = false;
+    const runtime = await app(
+      await thisMac(),
+      transport,
+      files,
+      sealedComputerStore(files.computers, sealer.box),
+    );
+    const studio = await codeComputer("studio", "Cy");
+    await runtime.connect(await studio.link());
+    const homeId = idOf(runtime, "studio");
+    const devices = (await studio.devices()).map((device) => device.id);
+    expect(devices).toHaveLength(1);
+    const save = () => pressCode(runtime, { type: "otherComputerSave", homeId });
+    expect(homeOf(runtime, homeId)?.unsavedPairing).toBe(true);
+    expect(await save()).toBe(false);
+    expect(homeOf(runtime, homeId)?.unsavedPairing).toBe(true);
+    expect(existsSync(files.computers)).toBe(false);
+    sealer.state.up = true;
+    expect(await save()).toBe(true);
+    expect(homeOf(runtime, homeId)?.unsavedPairing).toBeUndefined();
+    await runtime.close();
+    const again = await app(await thisMac(), transport, files);
+    await until(again.client.store, () => homeOf(again, homeId)?.connected);
+    expect(homeOf(again, homeId)?.unsavedPairing).toBeUndefined();
+    expect((await studio.devices()).map((device) => device.id)).toEqual(devices);
+  });
+
   it("#4082: a computer by setup code added while secure storage is away is removed at once, and lets this Mac go", async () => {
     const { transport } = await twoBoxes();
     const studio = await codeComputer("studio", "Cy");
@@ -1897,11 +1981,14 @@ describe("#4082: remove any computer in the list", () => {
     );
     expect(await studio.devices()).toHaveLength(1);
 
-    expect(
-      await pressCode(runtime, { type: "otherComputerForget", homeId: idOf(runtime, "studio") }),
-    ).toEqual({ state: "removed" });
+    const homeId = idOf(runtime, "studio");
+    expect(await pressCode(runtime, { type: "otherComputerForget", homeId })).toEqual({
+      state: "removed",
+    });
     expect(entries(runtime)).toEqual([]);
     expect(await studio.devices()).toEqual([]);
+    sealer.state.up = true;
+    expect(await pressCode(runtime, { type: "otherComputerSave", homeId })).toBe(false);
     expect(existsSync(files.computers)).toBe(false);
   });
 
@@ -3519,6 +3606,16 @@ describe("#4227: a removal that stops halfway, or whose answer is lost", () => {
     expect(await remove(again)).toEqual({ state: "remove-failed", at: "program" });
     fakes.box.say.down = true;
     expect(await remove(again)).toEqual(unreached);
+  });
+
+  it("#7436: an ended session cannot remove a new installation at the old name", async () => {
+    const { fakes, runtime, boxId, mini } = await endedAway();
+    fakes.box.say.engineId = mini.engine.engineId;
+    expect(await press(runtime, { type: "machineRemove", homeId: boxId })).toEqual({
+      state: "installation-unverified",
+    });
+    expect(fakes.box.calls).not.toContain("uninstall");
+    expect(listed(runtime).box?.removal).toEqual({ state: "installation-unverified" });
   });
 
   it("#4269: a Remove for a computer that is off, whose session had ended, says it couldn't be reached", async () => {

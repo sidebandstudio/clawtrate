@@ -68,7 +68,9 @@ describe("a new bot a bot suggested, in the app", () => {
     await other.apply({ type: "openSession", key });
     await until(other.client, () => cardIn(other, key));
     const { botId } = await create("Willow");
-    const receipt = { botId, name: "Willow" };
+    const made = await until(me.client, (state) => state.bots.find((each) => each.id === botId));
+    expect(made.createdAt).toEqual(expect.any(Number));
+    const receipt = { botId, name: "Willow", createdAt: made.createdAt };
     for (const each of [me, other]) {
       await until(each.client, () => cardIn(each, key)?.line.receipt);
       expect(cardIn(each, key)?.line.receipt).toEqual(receipt);
@@ -92,6 +94,10 @@ describe("a new bot a bot suggested, in the app", () => {
     expect(cardIn(me, key)).toEqual(card);
     const { botId } = await create("Fern");
     await until(me.client, () => cardIn(me, key)?.line.receipt);
-    expect(cardIn(me, key)?.line.receipt).toEqual({ botId, name: "Fern" });
+    expect(cardIn(me, key)?.line.receipt).toEqual({
+      botId,
+      name: "Fern",
+      createdAt: expect.any(Number),
+    });
   });
 });

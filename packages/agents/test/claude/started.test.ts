@@ -1,0 +1,223 @@
+// How a session says that its Claude Code started (`AgentSession.started`), so that a message goes
+// only to one that did (#6186). A stand-in for the SDK's query answers the start request, or ends
+// before it; no program is used.
+import type { Options, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { afterAll, describe, expect, it, vi } from "vitest";
+import type { OpenSessionInput } from "../../src/adapter.ts";
+import type { RunQuery } from "../../src/claude/launch.ts";
+import { AsyncQueue } from "../../src/claude/queue.ts";
+import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
+import { ClaudeAdapter, START_ANSWER_MS } from "../../src/index.ts";
+import { claude, OWN, saysVersion, Watched } from "./harness.ts";
+
+// No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
+vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
+  query: () => {
+    throw new Error("a test reached the Agent SDK's real query");
+  },
+}));
+afterAll(() => claude.remove());
+
+const NOT_FOUND = "No conversation found with session ID: s1\n";
+const settled = async () => {
+  for (let i = 0; i < 20; i += 1) await new Promise((done) => setImmediate(done));
+};
+
+/** An opened session on a stand-in, each start of it, and whether it said that it started. */
+async function opened(
+  more: Partial<OpenSessionInput> = {},
+  { version = ASKS_EVERY_TIME_FROM, answers = true } = {},
+) {
+  const programs: {
+    answer(): void;
+    says(frame: object): void;
+    /** Its output ends; its answer to the start request may still come. */
+    goesQuiet(stderr: string): void;
+    ends(stderr?: string): void;
+    resume: unknown;
+  }[] = [];
+  const waits: { ms: number; over: () => void }[] = [];
+  const run: RunQuery = ({ options }) => {
+    const { stderr, resume } = options as Options;
+    const out = new AsyncQueue<SDKMessage>();
+    const start = Promise.withResolvers<object>();
+    start.promise.catch(() => {});
+    const ends = (words = "") => {
+      stderr?.(words);
+      start.reject(new Error("Claude Code process exited with code 1"));
+      out.end();
+    };
+    programs.push({
+      resume,
+      ends,
+      answer: () => start.resolve({ commands: [] }),
+      says: (frame) =>
+        out.push({ session_id: "s1", uuid: "u1", ...frame } as unknown as SDKMessage),
+      goesQuiet: (words) => {
+        stderr?.(words);
+        out.end();
+      },
+    });
+    return {
+      [Symbol.asyncIterator]: () => out[Symbol.asyncIterator](),
+      interrupt: async () => undefined,
+      setModel: async () => {},
+      applyFlagSettings: async () => {},
+      supportedModels: async () => [],
+      ...(answers && { initializationResult: () => start.promise }),
+      close: () => ends(),
+    } as unknown as ReturnType<RunQuery>;
+  };
+  const adapter = new ClaudeAdapter({
+    run,
+    log: () => {},
+    clock: { sleep: (ms) => new Promise((over) => waits.push({ ms, over })) },
+    startProgram: saysVersion(() => version),
+  });
+  const watched = new Watched(
+    await adapter.openSession({
+      ...{ ...OWN, instructions: "" },
+      ...more,
+    }),
+  );
+  const { session } = watched;
+  const at = { started: false };
+  void session.started!().then(() => (at.started = true));
+  await settled();
+  const last = () => watched.events.at(-1);
+  return { at, last, programs, session, waits, watched };
+}
+
+const CLOSED = { type: "session", status: "closed" };
+
+describe("a session says that its Claude Code started", () => {
+  it("#6186: once it answered the start request", async () => {
+    const e = await opened();
+    expect(e.at.started).toBe(false);
+    e.programs[0]!.answer();
+    await settled();
+    expect(e.at.started).toBe(true);
+    expect(e.last()).not.toMatchObject(CLOSED);
+    // And at once from then on.
+    await e.session.started!();
+  });
+
+  it("#6186: at once when it is asked for no such answer", async () => {
+    const e = await opened({}, { answers: false });
+    expect(e.at.started).toBe(true);
+  });
+
+  it("#6186: no longer waits once it ended first, and is closed by then", async () => {
+    const e = await opened();
+    const closedBefore = e.session.started!().then(() => e.last());
+    e.programs[0]!.ends();
+    expect(await closedBefore).toEqual(CLOSED);
+  });
+
+  it("#6186: no longer waits once it is closed", async () => {
+    const e = await opened();
+    await e.session.close();
+    await settled();
+    expect(e.at.started).toBe(true);
+  });
+
+  it("#6186: or after a while without an answer, still open", async () => {
+    const e = await opened();
+    const [wait] = e.waits.filter(({ ms }) => ms === START_ANSWER_MS);
+    wait!.over();
+    await settled();
+    expect(e.at.started).toBe(true);
+    expect(e.last()).not.toMatchObject(CLOSED);
+  });
+
+  it.each<[string, Partial<OpenSessionInput>]>([
+    ["", {}],
+    [" and its folder is looked at again", { permissionMode: "ask" }],
+  ])("#6186: by its next start when its conversation is gone%s", async (_, more) => {
+    const e = await opened({ resumeSessionId: "s1", ...more });
+    expect(e.programs[0]!.resume).toBe("s1");
+    e.programs[0]!.ends(NOT_FOUND);
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    await settled();
+    expect(e.at.started).toBe(false);
+    e.programs[1]!.answer();
+    await settled();
+    expect(e.at.started).toBe(true);
+    expect(e.last()).not.toMatchObject(CLOSED);
+  });
+
+  it("#6186: and asked again after its next start, not before that one answered", async () => {
+    const e = await opened({ resumeSessionId: "s1" });
+    e.programs[0]!.answer();
+    await settled();
+    expect(e.at.started).toBe(true);
+    e.programs[0]!.ends(NOT_FOUND);
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    const next = { started: false };
+    void e.session.started!().then(() => (next.started = true));
+    await settled();
+    expect(next.started).toBe(false);
+    e.programs[1]!.answer();
+    await settled();
+    expect(next.started).toBe(true);
+  });
+
+  it("#6186: and a late answer from the one before doesn't count for its next start", async () => {
+    const e = await opened({ resumeSessionId: "s1" });
+    e.programs[0]!.goesQuiet(NOT_FOUND);
+    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
+    e.programs[0]!.answer();
+    await settled();
+    const next = { started: false };
+    void e.session.started!().then(() => (next.started = true));
+    await settled();
+    expect([e.at.started, next.started]).toEqual([false, false]);
+    e.programs[1]!.answer();
+    await settled();
+    expect([e.at.started, next.started]).toEqual([true, true]);
+  });
+
+  it("#6186: and one that told only of a hook says that the turn given to it may have been taken", async () => {
+    const e = await opened();
+    void e.session.startTurn({ turnId: "t1", text: "Hello", files: [] });
+    e.programs[0]!.says({ type: "system", subtype: "hook_started" });
+    await settled();
+    e.programs[0]!.ends();
+    expect(await e.watched.ended("t1")).toMatchObject({
+      failure: { kind: "process_ended", unsure: true },
+    });
+  });
+
+  it("#6186: and its end says that it refused the model when no turn has come yet", async () => {
+    const e = await opened();
+    e.programs[0]!.ends("error: option '--model <model>' is invalid\n");
+    expect(await e.watched.closed()).toEqual({ ...CLOSED, failure: { kind: "model_refused" } });
+  });
+
+  it.each([
+    ["never answered", false, { kind: "process_ended", unsure: true }],
+    ["answered", true, { kind: "process_ended" }],
+  ])(
+    "#6186: and a turn given to one that %s says whether it may have it",
+    async (_, up, failure) => {
+      const e = await opened();
+      if (up) e.programs[0]!.answer();
+      void e.session.startTurn({ turnId: "t1", text: "Hello", files: [] });
+      await settled();
+      e.programs[0]!.ends();
+      const end = await e.watched.ended("t1");
+      expect(end).toEqual({ type: "turn_ended", turnId: "t1", outcome: "failed", failure });
+    },
+  );
+
+  it("#6186: and one too old says so to the turn that comes", async () => {
+    const e = await opened({}, { version: "2.1.325" });
+    e.programs[0]!.ends();
+    await settled();
+    expect(e.at.started).toBe(true);
+    await e.session.startTurn({ turnId: "t1", text: "Hello", files: [] });
+    expect(await e.watched.ended("t1")).toMatchObject({
+      failure: { kind: "process_ended", tooOld: true },
+    });
+  });
+});

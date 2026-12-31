@@ -11,12 +11,13 @@
 
 import {
   actionWords,
-  drawsDraftCard,
   askUserQuestionId,
   callFromBlock,
   callSteps,
   callsOf,
   callFromStep,
+  draftDiscarded,
+  drawsDraftCard,
   groupFeed,
   isTerminal,
   kindOf,
@@ -31,6 +32,7 @@ import {
   staysInView,
   type Thought,
   segmentFromStep,
+  splitDrafts,
   replyRow,
   textPlaced,
   type FeedEntry,
@@ -46,6 +48,7 @@ import {
   type ChatPicture,
   type RoutineBrief,
   waitsForWords,
+  widgetsByRun,
 } from "@clawtrate/core";
 import {
   createContext,
@@ -68,10 +71,11 @@ import {
 } from "../cards/index.ts";
 import { LIVE_FOLD, openLiveFold, runLine, runOfWorkingLine } from "../folds.ts";
 import { scrollToMessage } from "../reading-line.ts";
+import { DraftCompare, draftKey, type DraftChoice } from "../cards/DraftCompare.tsx";
 import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
-import { MessageBoundary, MessageWords } from "../MessageBoundary.tsx";
+import { MessageBoundary, MessageWords, tooDeep } from "../MessageBoundary.tsx";
 import { MessageUnit, useMessageEnv } from "../Messages.tsx";
 import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
@@ -95,6 +99,7 @@ import {
 import { useEngineMachine } from "../bridge.tsx";
 import { callSelector, type CallRef } from "../work/links.tsx";
 import { callsClawtrateTool, failedCallEndedOn, failedCallKept } from "../live.ts";
+import { WidgetCard } from "../widgets/WidgetCard.tsx";
 import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
 import { BriefReply } from "../brief/BriefReply.tsx";
 import { drawnBrief } from "../brief/words.ts";
@@ -128,6 +133,7 @@ type Groups = FeedGroup<FeedRef>[];
 type Placed = { pictures: ReadonlySet<string>; files: ReadonlySet<ChatFile> };
 
 type Feeds = {
+  widgets: Map<string, string[]>;
   /** The groups of each assistant history item, by item id, and the pictures drawn with a bubble. */
   items: Map<string, { groups: Groups; revision: number; placed: Placed }>;
   /** The groups of each run drawn from the engine, by run id. */
@@ -759,6 +765,7 @@ export function ActionScope({
   taskKey,
   transcript,
   engineRuns,
+  drawnReplies,
   lost,
   readOnly,
   effort = null,
@@ -770,6 +777,7 @@ export function ActionScope({
   taskKey: string;
   transcript: Transcript;
   engineRuns: Run[];
+  drawnReplies?: readonly string[];
   lost: boolean;
   readOnly: boolean;
   /** The reasoning effort the task asks for, for the run line's record. */
@@ -1066,6 +1074,7 @@ export function ActionScope({
       toolRuns,
       reasonsInView,
       keptCalls: endedOn,
+      widgets: widgetsByRun(transcript.runs),
     } satisfies Feeds;
   }, [
     transcript,
@@ -1079,6 +1088,33 @@ export function ActionScope({
     thinkingShown,
     onEngine,
   ]);
+
+  const choices = useMemo(() => {
+    const drafts = new Map<string, DraftChoice>();
+    // A reply in the window may still have given its words to the live run or to a brief.
+    if (onEngine && !lost && drawnReplies) {
+      for (const id of drawnReplies) {
+        if (placement.incoming.has(id)) continue;
+        for (const group of feeds.items.get(id)?.groups ?? []) {
+          if (group.type !== "bubble" || group.ref.t !== "text") continue;
+          const { messageId, text, cut, brief } = group.ref;
+          if (!messageId || cut || brief || draftDiscarded(transcript.reactions?.[messageId]))
+            continue;
+          const parts = splitDrafts(text);
+          if (!parts.some((part) => part.type === "draft")) continue;
+          if (parts.some((part) => part.type === "text" && tooDeep(part.text))) continue;
+          parts.forEach((part, index) => {
+            if (part.type === "draft")
+              drafts.set(draftKey(messageId, index, part.draft), {
+                draft: part.draft,
+                number: drafts.size + 1,
+              });
+          });
+        }
+      }
+    }
+    return drafts;
+  }, [feeds, onEngine, lost, drawnReplies, placement, transcript.reactions]);
 
   const placed = useMemo(() => {
     const keys = new Set<string>();
@@ -1144,7 +1180,9 @@ export function ActionScope({
   return (
     <ActionEnvContext.Provider value={env}>
       <PlacedCardsContext.Provider value={placed}>
-        <FeedsContext.Provider value={feeds}>{children}</FeedsContext.Provider>
+        <FeedsContext.Provider value={feeds}>
+          <DraftCompare choices={choices}>{children}</DraftCompare>
+        </FeedsContext.Provider>
       </PlacedCardsContext.Provider>
     </ActionEnvContext.Provider>
   );
@@ -1472,6 +1510,9 @@ export function RunLine({
       {notes.length > 0 && <SkillNoteLine notes={notes} taskKey={taskKey} botName={botName} />}
       {ctx?.quiet && isTerminal(run.state) && <ChangeLines run={run} />}
       <MemoryReceipts run={run} />
+      {feeds?.widgets.get(run.id)?.map((id) => (
+        <WidgetCard key={id} id={id} readOnly={env?.readOnly ?? true} />
+      ))}
     </>
   );
   // Without commands shown there is no run line at all (#3888).
@@ -1501,6 +1542,8 @@ export function RunLine({
         runId={run.id}
         line={line}
         model={run.model}
+        reportedEffort={run.reportedEffort}
+        asked={run.asked}
         fold={fold}
         single={calls.length === 1 ? calls[0] : undefined}
       >
@@ -1538,7 +1581,12 @@ export function WorkingLine({
       <div className="run-actions">
         <Groups groups={held.groups} revision={held.revision} reply={() => null} />
       </div>
-      <RunRecord runId={run.id} model={run.model} />
+      <RunRecord
+        runId={run.id}
+        model={run.model}
+        reportedEffort={run.reportedEffort}
+        asked={run.asked}
+      />
     </>
   ) : !blocked && feeds?.toolRuns.has(run.id) ? (
     <LiveActions runId={run.id} callId={callId} />

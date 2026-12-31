@@ -511,6 +511,75 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     expect(e.started("bo")).toHaveLength(2);
   });
 
+  it("#6522: a retry finds the original indented brief even after the sender trims it", async () => {
+    const e = retried();
+    const a = e.ada();
+    const message = `    ${ASK}\n`;
+    await e.call(a.taskId, a.turnId, messageBot, { bot: "Bo", message });
+    const [bo] = e.started("bo");
+    expect(e.record().snapshot(bo!.id).messages[0]!.text).toBe(message);
+    e.limit(a.turnId);
+
+    const retry = e.retry(a.turnId);
+    const found = await e.call(a.taskId, retry, messageBot, { bot: "Bo", message: ASK });
+    expect(found).toEqual({ text: `Started task ${bo!.id} of Bo.` });
+    expect(e.started("bo")).toHaveLength(1);
+  });
+
+  it("#6522: of two briefs that differ only in their first line's indentation, a retry gets each its own answer, whichever it asks first", async () => {
+    const steps = "run: build\n    then: test";
+    for (const order of [
+      [0, 1],
+      [1, 0],
+    ]) {
+      const e = retried();
+      e.folders();
+      e.writeFile("job.yml", steps);
+      const a = e.ada();
+      const asked = [`    ${steps}`, steps].map((message) => ({
+        ...{ bot: "Bo", message, wait: true },
+        files: ["job.yml"],
+      }));
+      for (const [i, input] of asked.entries()) {
+        const first = e.call(a.taskId, a.turnId, messageBot, input);
+        await expect.poll(() => e.started("bo").length).toBe(i + 1);
+        e.end(e.started("bo")[i]!.id, "finished", `Answer ${i}`);
+        expect((await first).text).toBe(`Answer ${i}`);
+      }
+      e.limit(a.turnId);
+
+      const retry = e.retry(a.turnId);
+      for (const i of order)
+        expect(await e.call(a.taskId, retry, messageBot, asked[i]!)).toEqual({
+          text: `Answer ${i}`,
+        });
+      expect(e.started("bo")).toHaveLength(2);
+    }
+  });
+
+  it("#6522: a retry with another first-line indentation, or like two earlier requests, asks again", async () => {
+    const steps = "run: build\n    then: test";
+    const e = retried();
+    const a = e.ada();
+    const send = (turnId: string, message: string) =>
+      e.call(a.taskId, turnId, messageBot, { bot: "Bo", message });
+    for (const message of [`    ${steps}`, ASK, `${ASK}\n`]) await send(a.turnId, message);
+    const [indented, plain, broken] = e.started("bo");
+    e.limit(a.turnId);
+
+    const retry = e.retry(a.turnId);
+    expect((await send(retry, steps)).startedTaskId).toBe(e.started("bo")[3]!.id);
+    expect((await send(retry, ` ${ASK}`)).startedTaskId).toBe(e.started("bo")[4]!.id);
+    // None of them was taken for the ones the first attempt made.
+    for (const [message, task] of [
+      [`    ${steps}`, indented],
+      [`${ASK}\n`, broken],
+      [ASK, plain],
+    ] as const)
+      expect(await send(retry, message)).toEqual({ text: `Started task ${task!.id} of Bo.` });
+    expect(e.started("bo")).toHaveLength(5);
+  });
+
   it("#3863: a retry that asks something different, or asks a different bot, makes a new request", async () => {
     const e = retried();
     const a = e.ada();
@@ -1105,6 +1174,17 @@ describe("a message reads Replied only once the bot that asked was given the rep
     expect(says(e, bo)).toBeUndefined();
   });
 
+  it("#6493: the limit of a turn that answers a reply leaves alone the run it asked with no wait, though that reply doesn't come back", async () => {
+    const { e, taskId, turnId } = await answering();
+    await e.call(taskId, turnId, messageBot, { bot: "Bo", message: ASK });
+    const blocked = e.firstTurn(e.started("bo")[0]!.id);
+    e.ok("turn.begin", { turnId: blocked, subscriptionId: "codex" });
+    const card = { requestId: "card", kind: "approval", prompt: "Read?", options: [] };
+    e.ok("turn.request", { turnId: blocked, ...card, status: "open" });
+    const { events } = e.ok("turn.limit", { turnId, blocked: [blocked] });
+    expect(events.map(({ kind }) => kind)).toEqual(["turn.stopping"]);
+  });
+
   it("#3844: a reply that came after a restart ended the wait never reads Replied", () => {
     const e = retried();
     const a = e.ada();
@@ -1185,6 +1265,56 @@ describe("the reply to a call whose wait ended before it came (#4259)", () => {
       }
     },
   );
+
+  const NO = [{ id: "decline", label: "Deny" }];
+  /** Bo's run for `taskId` begun and waiting on an approval. */
+  const asking = (e: Retried, taskId: string) => {
+    const turnId = e.firstTurn(taskId);
+    e.ok("turn.begin", { turnId, subscriptionId: "codex" });
+    const card = { requestId: "card", kind: "approval", prompt: "Read?", options: NO };
+    e.ok("turn.request", { turnId, ...card, status: "open" });
+    return turnId;
+  };
+
+  it("#6493: an engine restarted while the limit stops a run and the one it waits on ends both, with the approval closed and nothing told twice", async () => {
+    const e = retried();
+    const made = e.ok("checkin.create", {
+      botId: "ada",
+      name: "Morning",
+      text: "Plan the day",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const { events } = e.ok("checkin.run", { checkInId: made.receipt.made[0] });
+    const sent = events.find(({ kind }) => kind === "message.sent")!;
+    const a = { taskId: String(sent.taskId), turnId: String(sent.payload.startsTurn) };
+    e.ok("turn.begin", { turnId: a.turnId, subscriptionId: "codex" });
+    void e.call(a.taskId, a.turnId, messageBot, input).catch(() => undefined);
+    const bo = e.started("bo")[0]!.id;
+    const turnId = asking(e, bo);
+    e.ok("turn.limit", { turnId: a.turnId, blocked: [turnId] });
+    e.restart();
+    e.ok("turns.recover", {});
+    const { turns, requests } = e.record().snapshot(bo);
+    expect(turns).toMatchObject([{ status: "stopped", failureKind: null, stopReason: null }]);
+    expect(requests).toMatchObject([{ status: "closed" }]);
+    expect(e.record().snapshot(a.taskId).turns).toMatchObject([
+      { status: "stopped", handoffs: [{ taskId: bo, botId: "bo", stop: "stopped" }] },
+    ]);
+    expect(chat(e, a.taskId)).toEqual({ replies: [], runs: 1 });
+  });
+
+  it("#6493: the limit of a retry leaves alone the run an earlier attempt asked for, as a person's Stop does", async () => {
+    const { e, a, bo, retryTurn } = await retriedWait();
+    const again = e.call(a.taskId, retryTurn, messageBot, input);
+    const turnId = asking(e, bo);
+    const { events } = e.ok("turn.limit", { turnId: retryTurn, blocked: [turnId] });
+    expect(events.map(({ kind }) => kind)).toEqual(["turn.stopping"]);
+    e.ok("request.answer", { turnId, requestId: "card", answer: { optionId: "decline" } });
+    expect((await again).text).toMatch(/did not come in time/);
+    e.ok("turn.end", { turnId: retryTurn, status: "stopped" });
+    e.end(bo, "finished", "Build 41.");
+    expect(chat(e, a.taskId)).toMatchObject({ replies: ["Build 41."] });
+  });
 
   it("#4259: a stop of a later run leaves the reply its own run", async () => {
     const { e, a, bo } = await gaveUp();

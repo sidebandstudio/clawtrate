@@ -51,6 +51,8 @@ interface Given {
   connection?: Partial<ClawtrateState["connection"]>;
   /** The programs that ask as their own settings say. */
   asksItself?: string[];
+  /** The programs whose bots can't ask before changes here yet. */
+  cantAsk?: string[];
   /** The chat of Otto's that the run is of has a model of its own. Otto's is what Claude Code picks. */
   chatsModel?: boolean;
   /** The model the run was refused, where the app has the run; null for what Claude Code picks. */
@@ -70,6 +72,7 @@ function stateWith({
   on = ON,
   connection = {},
   asksItself = [],
+  cantAsk = [],
   chatsModel = false,
   refused,
 }: Given): ClawtrateState {
@@ -81,6 +84,7 @@ function stateWith({
     })),
     agents: [...new Set(Object.values(on).map(([agent]) => agent))].map((agent) => ({
       ...{ agent, state: states[agent] ?? "ready", modelsListed: false, models: [] },
+      ...(cantAsk.includes(agent) && { asksNotYet: true }),
     })),
   } as unknown as Shell;
   const state: ClawtrateState = {
@@ -216,6 +220,16 @@ it("#1649: a bot whose program puts up cards of its own for each step isn't aske
   expect(asked({ asksItself: ["claude"] })).toBe("Juniper");
   // Some can answer, so nothing is said of none.
   expect(asked({ asksItself: ["claude", "codex"] })).toBeNull();
+});
+
+it("a bot that is to ask before changes isn't asked where its program can't do that yet, and one with full access is", () => {
+  const asks = { permissions: "ask" as const };
+  expect(asked({ cantAsk: ["claude"], bots: { Otto: asks, Pip: asks } })).toBe("Juniper");
+  expect(asked({ cantAsk: ["claude"], bots: { Otto: asks } })).toBe("Pip");
+  expect(
+    asked({ cantAsk: ["claude", "codex"], bots: { Otto: asks, Pip: asks, Juniper: asks } }),
+  ).toBe("none");
+  expect(asked({ bots: { Otto: asks } })).toBe("Otto");
 });
 
 it("#1649: with no bot that can answer, the panel says so", () => {

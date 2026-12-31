@@ -7,7 +7,8 @@
     ".": "./src/index.ts",
     "./text": "./src/text.ts",
     "./schedule-words": "./src/schedule-words.ts",
-    "./rules": "./src/rules.ts"
+    "./rules": "./src/rules.ts",
+    "./opencode-free": "./src/acp/opencode-free.ts"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.test.json"

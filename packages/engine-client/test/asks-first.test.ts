@@ -1,5 +1,6 @@
 // "Ask before changes" on the engine: a bot's `permissions` folded from the record, and a press
 // that writes the one value pressed, against a real engine in this process.
+import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import type { ComputerAction, ComputerResult } from "@clawtrate/engine";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -188,6 +189,33 @@ describe("asking before changes on the engine", () => {
     await press(me, botId, "ask");
     expect(updates(me).slice(1)).toEqual([{ botId, permissions: "ask" }]);
     await until(other.client, () => permissionsOf(other, botId) === "ask");
+  });
+
+  it("#6490: a choice made for one bot never reaches another made under its id, also when it is replaced on the way", async () => {
+    const { address } = await engine([]);
+    let late = false;
+    const me = await peer(address, {
+      rewrite: (frame) => {
+        const payload = frame.payload as { madeAt?: number };
+        if (late && frame.kind === "bot.update") payload.madeAt! -= 1;
+      },
+    });
+    const botId = await bot(me);
+    const { createdAt } = me.client.state.bots.find((each) => each.id === botId)!;
+    const choose = (at: number) =>
+      me.apply({
+        ...{ type: "setBotPermissions", botId, permissions: "full", createdAt: at },
+        stamp: stamp(me.client),
+      });
+    await expect(choose(createdAt! - 1)).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    expect(updates(me)).toEqual([]);
+    late = true;
+    await expect(choose(createdAt!)).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    expect(permissionsOf(me, botId)).toBe("ask");
+    late = false;
+    await choose(createdAt!);
+    expect(updates(me).at(-1)).toEqual({ botId, permissions: "full", madeAt: createdAt });
+    await until(me.client, () => permissionsOf(me, botId) === "full");
   });
 
   it("#3747: New bot's choice reaches the engine: a bot made to work without asking is full", async () => {

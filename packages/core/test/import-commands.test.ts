@@ -27,6 +27,71 @@ describe("a bringing over's start, stop and undo from a window", () => {
     expect(parseBridgeCommand(command)).not.toHaveProperty("stamp");
   });
 
+  it("#7363: the window names only chosen bots as already here", () => {
+    const start = {
+      type: "importStart",
+      home: "openclaw-0123456789abcdef",
+      agent: "codex",
+      bots: ["openclaw:home:pebble", "openclaw:home:scout"],
+      existing: ["openclaw:home:pebble"],
+    };
+    expect(parseBridgeCommand(start)).toEqual(start);
+    expect(() => parseBridgeCommand({ ...start, existing: ["openclaw:home:other"] })).toThrow();
+  });
+
+  it("#6462: takes any agent the engine knows, for all the bots or by bot, and no other name", () => {
+    const start = {
+      type: "importStart",
+      home: "openclaw-0123456789abcdef",
+      bots: ["openclaw:home:pebble", "openclaw:home:scout"],
+    };
+    const by = (scout: unknown) => ({
+      "openclaw:home:pebble": "claude",
+      "openclaw:home:scout": scout,
+    });
+    for (const agent of ["claude", "codex", "opencode", "kiro", "copilot"]) {
+      expect(parseBridgeCommand({ ...start, agent })).toEqual({ ...start, agent });
+      expect(parseBridgeCommand({ ...start, agent: by(agent) })).toEqual({
+        ...start,
+        agent: by(agent),
+      });
+    }
+    for (const bad of ["OpenCode", "opencode:free", "", null, 7]) {
+      expect(() => parseBridgeCommand({ ...start, agent: bad })).toThrow();
+      expect(() => parseBridgeCommand({ ...start, agent: by(bad) })).toThrow("invalid agent");
+    }
+  });
+
+  it("#6462: carries what an OpenCode bot was seen to start on, and refuses it in any other shape", () => {
+    const start = (scout: unknown) => ({
+      type: "importStart",
+      home: "openclaw-0123456789abcdef",
+      bots: ["openclaw:home:pebble", "openclaw:home:scout"],
+      agent: { "openclaw:home:pebble": "claude", "openclaw:home:scout": scout },
+    });
+    const rest = {
+      ...{ engine: "engine-1", subscription: "opencode", effort: null, permissions: "full" },
+    };
+    const whole = { ...rest, agent: "opencode", model: "opencode/demo-free", note: "Free." };
+    for (const seen of [
+      whole,
+      { ...rest, agent: "opencode", model: "studio/standard", effort: "high" },
+      { ...rest, agent: "opencode", model: "opencode/typed", unlisted: true },
+      { ...rest, agent: "claude", subscription: "w1", model: null, permissions: "ask" },
+    ])
+      expect(parseBridgeCommand(start(seen))).toEqual(start(seen));
+    // Any part of it missing, or not what it is, is no choice.
+    for (const part of ["engine", "agent", "subscription", "model", "effort", "permissions"]) {
+      const { [part]: _gone, ...less } = whole as Record<string, unknown>;
+      expect(() => parseBridgeCommand(start(less)), part).toThrow("invalid agent");
+      expect(() => parseBridgeCommand(start({ ...whole, [part]: 7 })), part).toThrow(
+        "invalid agent",
+      );
+    }
+    for (const bad of [{ note: 1 }, { model: "" }, { model: "x".repeat(2_000) }])
+      expect(() => parseBridgeCommand(start({ ...whole, ...bad }))).toThrow("invalid agent");
+  });
+
   it.each([{ gatewayId: 3, target: 2, connectedAt: 30 }, "engine-1", { target: -1 }])(
     "refuses a stamp that isn't one: %j",
     (bad) => {

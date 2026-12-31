@@ -257,7 +257,7 @@ describe("F-115: what a bot's file row says on iPhone", () => {
 
   it("F-115: a failed read says why in core's words and offers Try again", () => {
     const why = "This file was listed elsewhere, so it wasn't read. Look again, then try again.";
-    expect(view({ status: "failed", message: why })).toEqual({
+    expect(view({ status: "failed", message: why, retryable: true })).toEqual({
       state: "failed",
       note: `Couldn't save it. ${why}`,
       action: "try-again",
@@ -415,6 +415,31 @@ describe("F-115: a row that has left the screen", () => {
     return { send, sent };
   }
 
+  it("#8326: Save offers Try again for a failed read only when the file may still be there", async () => {
+    const sheet = sheetThatCloses();
+    for (const gone of [true, false]) {
+      const message = gone ? "This file is gone." : "The file didn't load.";
+      const { send } = stubSend({ status: "failed", message, ...(gone && { gone: true }) });
+      const phases: BotFilePhase[] = [];
+      await saveBotFile(
+        send,
+        source,
+        drawnOn,
+        KEY,
+        file(),
+        sheet.share,
+        (phase) => phases.push(phase),
+        here(),
+        (text) => text,
+      );
+      expect(botFileView(file(), phases.at(-1)!, true, true)).toMatchObject({
+        note: `Couldn't save it. ${message}`,
+        action: gone ? null : "try-again",
+      });
+    }
+    expect(sheet.offered).toEqual([]);
+  });
+
   it("F-115: one gone before the read asks for nothing", async () => {
     const { send, sent } = stubSend({ status: "failed", message: "unused" });
     const sheet = sheetThatCloses();
@@ -557,6 +582,7 @@ describe("F-115: why a Save failed, on iPhone", () => {
     expect(last).toEqual({
       status: "failed",
       message: "The gateway didn't give this file: bad token [hidden]",
+      retryable: true,
     });
     expect(JSON.stringify(phases)).not.toContain(TOKEN);
     expect(botFileView(file(), last, true).note).not.toContain(TOKEN);

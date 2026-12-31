@@ -41,16 +41,16 @@
       - tab "Pip"
       - tab "Quartermaster of the Family Calendar and Errands"
     - tabpanel "Juniper":
-      - text: Read Gmail Reads messages without asking each time.
-      - switch "Read Gmail" [checked]
-      - text: Save drafts
+      - text: Read Gmail, Juniper, desk@example.com Reads messages without asking each time.
+      - switch "Read Gmail, Juniper, desk@example.com" [checked]
+      - text: Save drafts, Juniper, desk@example.com
       - button "About Save drafts"
       - text: Write drafts in Gmail without sending them.
-      - switch "Save drafts"
-      - text: Read calendar Reads events without asking each time.
-      - switch "Read calendar"
+      - switch "Save drafts, Juniper, desk@example.com"
+      - text: Read calendar, Juniper, desk@example.com Reads events without asking each time.
+      - switch "Read calendar, Juniper, desk@example.com"
       - text: Send email Not available yet. Off
-      - button "Remove Juniper's access"
+      - button "Remove Juniper's access, desk@example.com": Remove Juniper's access
   - dialog "Google":
     - heading "Google" [level=2]
     - button "Close"

@@ -91,6 +91,23 @@ export function checkName(name: unknown): string {
   return trimmed;
 }
 
+/** `name` with the first number from 2 after it that makes one not `taken`, cut to `max` for it. */
+export function numberedName(
+  name: string,
+  taken: (name: string) => boolean,
+  max = NAME_MAX_CHARS,
+): string {
+  for (let n = 2; ; n++) {
+    let stem = "";
+    for (const character of name) {
+      if (stem.length + character.length + ` ${n}`.length > max) break;
+      stem += character;
+    }
+    const numbered = `${stem.trimEnd()} ${n}`;
+    if (!taken(numbered)) return numbered;
+  }
+}
+
 /**
  * A bot's label, on every path that sets one: made one line and cut to `BOT_LABEL_MAX_CHARS`
  * characters as a person sees them (`cleanText`); null, or nothing left once cleaned, is none.

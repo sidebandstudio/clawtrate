@@ -2,6 +2,7 @@
 import {
   canRemoveFolder,
   JOB_CHANGED,
+  JOB_TOO_LONG,
   EDIT_PERSONALITY,
   LabelChangedError,
   labelChangedElsewhere,
@@ -14,12 +15,14 @@ import {
   reviewOf,
 } from "@clawtrate/core";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { BOT_COMMANDS } from "../src/commands/bots.ts";
 import { CHANGED_SINCE_READ, RETRY_FIRST_MS, type BotPurged } from "../src/index.ts";
+import { NotAvailable } from "../src/errors.ts";
+import { EngineRefusal } from "../src/requests.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 describe("the bots others deleted", () => {
@@ -39,6 +42,37 @@ describe("the bots others deleted", () => {
 });
 
 describe("a bot's files on the engine", () => {
+  it("#7549: a later change read back after saving instructions is a conflict", async () => {
+    const stamp = { gatewayId: "engine", target: 1 };
+    const content = "Use the new calendar.";
+    const sent = { hash: "1".repeat(64), text: content };
+    let next: { hash: string | null; text: string } = sent;
+    const viewer = {
+      client: {
+        state: { connection: stamp },
+        call: async () => ({ hash: sent.hash }),
+        read: async () => next,
+      },
+    } as unknown as Parameters<typeof BOT_COMMANDS.writeBotInstruction>[1];
+    const save = (content: string) =>
+      BOT_COMMANDS.writeBotInstruction(
+        {
+          type: "writeBotInstruction",
+          botId: "wren",
+          name: "SOUL.md",
+          content,
+          expectedHash: null,
+          stamp,
+        },
+        viewer,
+      );
+    await expect(save(content)).resolves.toMatchObject({ outcome: "written", file: sent });
+    next = { hash: "2".repeat(64), text: "Check the weather first." };
+    await expect(save(content)).resolves.toMatchObject({ outcome: "changed", file: next });
+    next = { hash: null, text: "" };
+    await expect(save("")).resolves.toMatchObject({ outcome: "changed", file: { missing: true } });
+  });
+
   it("F-714: a failed folder creation keeps the reserved ID for a confirmed retry", async () => {
     const { address, home } = await engine([]);
     const me = await peer(address);
@@ -91,6 +125,12 @@ describe("a bot's files on the engine", () => {
       stamp: at,
       expected: opened,
     });
+    expect((await me.apply({ type: "readBotJob", botId })).job).toBe("Weeds the beds.");
+
+    // #8490: never the first 400 characters of it.
+    await expect(
+      me.apply({ type: "setBotJob", botId, job: "Weeds. ".repeat(80), stamp: at }),
+    ).rejects.toThrow(JOB_TOO_LONG);
     expect((await me.apply({ type: "readBotJob", botId })).job).toBe("Weeds the beds.");
 
     const memory = await me.apply({ type: "readMemory", botId, path: "MEMORY.md" });
@@ -154,6 +194,44 @@ describe("a bot's files on the engine", () => {
 
     const third = await peer((await engine([], { home: first.home })).address);
     expect((await third.apply(read)).content).toBe("- Plant beans.");
+  });
+
+  it("#7071: saving a bot's skill returns the hash of the file that save wrote", async () => {
+    const me = await peer((await engine([])).address);
+    const botId = await bot(me);
+    const read = { type: "readBotSkill", botId, name: "notes" } as const;
+    const skill = { botId, name: read.name, description: "Notes", stamp: stamp(me.client) };
+    await me.apply({ type: "addBotSkill", ...skill, text: "Before." });
+    const { hash, made } = await me.apply(read);
+    const saved = await me.apply({
+      type: "saveBotSkill",
+      ...skill,
+      hash,
+      ...(made !== undefined && { made }),
+      text: "After.",
+    });
+    const after = await me.apply(read);
+    expect(after.hash).not.toBe(hash);
+    expect(saved).toEqual({ hash: after.hash });
+  });
+
+  it("#7071: a matching skill hash cannot replace a different folder's copy", async () => {
+    const me = await peer((await engine([])).address);
+    const botId = await bot(me);
+    const skill = { botId, name: "notes", description: "Notes", stamp: stamp(me.client) };
+    await me.apply({ type: "addBotSkill", ...skill, text: "Before." });
+    const read = { type: "readBotSkill", botId, name: skill.name } as const;
+    const { hash } = await me.apply(read);
+    await expect(
+      me.apply({
+        type: "saveBotSkill",
+        ...skill,
+        hash,
+        made: "1",
+        text: "After.",
+      }),
+    ).rejects.toThrow(CHANGED_SINCE_READ);
+    expect((await me.apply(read)).hash).toBe(hash);
   });
 
   it("#5249: lists and opens notes and skills under names in any language, and saves, removes and puts back such a skill", async () => {
@@ -312,6 +390,170 @@ describe("a bot's files on the engine", () => {
       }),
     ).rejects.toThrow();
     expect(await texts()).toEqual(["Likes milk."]);
+  });
+
+  it("#6382: an edit of a memory names what it was read from, and is sent once and to that engine alone", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const file = join(home, "bots", botId, "MEMORY.md");
+    writeFileSync(file, "- See [the plan](https://example.com/plan).\n- Likes tea.\n");
+    const [plan] = (await me.apply({ type: "listMemoryItems", botId })).items;
+    const about = { botId, id: plan!.id, revision: plan!.revision!, stamp: stamp(me.client) };
+    expect(await me.apply({ type: "readMemoryItemSource", ...about })).toEqual({
+      text: "See [the plan](https://example.com/plan).",
+      revision: about.revision,
+    });
+    const text = "See [the plan](https://example.com/plan-2).";
+    const edit = { type: "editMemoryItemSource", ...about, text } as const;
+    const other = { ...about.stamp, gatewayId: "other" };
+    await expect(me.apply({ ...edit, stamp: other })).rejects.toThrow();
+    await me.apply(edit);
+    expect(readFileSync(file, "utf8")).toBe(`- ${text}\n- Likes tea.\n`);
+    await expect(me.apply({ ...edit, text: "See it." })).rejects.toThrow(
+      "That memory changed since it was listed.",
+    );
+
+    // An engine that doesn't know the call is never asked the older way.
+    const sent: string[] = [];
+    const older = {
+      client: {
+        state: me.client.state,
+        call: async (kind: string) => {
+          sent.push(kind);
+          throw new Error("unknown call");
+        },
+      },
+    } as unknown as Parameters<typeof BOT_COMMANDS.editMemoryItemSource>[1];
+    await expect(BOT_COMMANDS.editMemoryItemSource(edit, older)).rejects.toThrow("unknown call");
+    expect(sent).toEqual(["bot.memory.edit"]);
+  });
+
+  it("#6451: a new memory is sent as typed, and an engine from before never puts its lines on one", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const at = stamp(me.client);
+    const text = "Oak shelf.\n  See [the plan](https://example.com/plan).";
+    const own = { type: "addMemoryItem", botId, scope: "bot", stamp: at, typed: true } as const;
+    const about = { type: "addProfileItem", stamp: at, typed: true } as const;
+    await me.apply({ ...own, text });
+    await me.apply({ ...about, text });
+    const files = [join(home, "bots", botId, "MEMORY.md"), join(home, "profile", "USER.md")];
+    for (const file of files) expect(readFileSync(file, "utf8")).toBe(`- ${text}\n`);
+
+    const sent: string[] = [];
+    let refusal: Error = new NotAvailable();
+    const older = {
+      client: {
+        state: me.client.state,
+        call: async (kind: string) => {
+          sent.push(kind);
+          if (kind.endsWith(".write")) throw refusal;
+        },
+      },
+    } as unknown as Parameters<typeof BOT_COMMANDS.addMemoryItem>[1];
+    const keep = "to keep line breaks, spacing, links and formatting";
+    await expect(BOT_COMMANDS.addMemoryItem({ ...own, text }, older)).rejects.toThrow(keep);
+    await expect(BOT_COMMANDS.addProfileItem({ ...about, text }, older)).rejects.toThrow(keep);
+    expect(sent.splice(0)).toEqual(["bot.memory.write", "profile.memory.write"]);
+    await BOT_COMMANDS.addMemoryItem({ ...own, text: "Likes tea." }, older);
+    expect(sent.splice(0)).toEqual(["bot.memory.write", "bot.memory.add"]);
+    // Any other refusal stands.
+    const reason = "A memory needs some text.";
+    refusal = new EngineRefusal(reason);
+    await expect(BOT_COMMANDS.addMemoryItem({ ...own, text: "x" }, older)).rejects.toThrow(reason);
+    expect(sent).toEqual(["bot.memory.write"]);
+  });
+
+  describe.each([
+    { where: "a bot's memory", type: "addMemoryItem" },
+    { where: "About you", type: "addProfileItem" },
+  ] as const)("#6451: a new memory in $where on an engine from before", ({ type }) => {
+    /** A real engine that knows only the call it had before, with `before` in the file. */
+    async function older(before: string) {
+      const { address, home } = await engine([]);
+      const me = await peer(address, {
+        rewrite: (frame) => {
+          if (/^(?:bot|profile)\.memory\.write$/.test(String(frame.kind))) frame.kind += ".later";
+        },
+      });
+      const botId = await bot(me, "Ada", "Helps with the garden.");
+      mkdirSync(join(home, "profile"), { recursive: true });
+      const file =
+        type === "addMemoryItem"
+          ? join(home, "bots", botId, "MEMORY.md")
+          : join(home, "profile", "USER.md");
+      writeFileSync(file, before);
+      const typed = { typed: true, stamp: stamp(me.client) } as const;
+      return {
+        add: (text: string) =>
+          type === "addMemoryItem"
+            ? me.apply({ type, botId, scope: "bot", text, ...typed })
+            : me.apply({ type, text, ...typed }),
+        file: () => readFileSync(file, "utf8"),
+      };
+    }
+
+    it.each([
+      ["another address", "See [the plan](https://example.com/two)."],
+      ["an address with a title", 'See [the plan](https://example.com/one "Plan").'],
+      ["bold", "See **the plan**."],
+      ["code", "See `the plan`."],
+      ["a comment", "See the plan.<!-- new -->"],
+      ["spaces before it", "  See my plan."],
+      ["a space after it", "See my plan. "],
+      ["a tab before it, among blank lines", "\n\tSee my plan.\n"],
+    ])("#6451: with %s it is refused, not said to be saved", async (_what, text) => {
+      const before = "- See [the plan](https://example.com/one).\n";
+      const e = await older(before);
+      await expect(e.add(text)).rejects.toThrow(
+        "Update Clawtrate on your bots' machine to keep line breaks, spacing, links and formatting.",
+      );
+      expect(e.file()).toBe(before);
+    });
+
+    it.each([
+      ["Likes tea.", "Likes tea."],
+      ["\r\nLikes tea.\r\n\r\n", "Likes tea."],
+      ["Weekly list: https://example.com/weekly_list?a=1", undefined],
+      ["Costs $5 * 2 (not [6]), 3 < 4", undefined],
+      ["- Likes tea.", undefined],
+    ])("#6451: plain words on one line are still saved: %j", async (text, line = text) => {
+      const e = await older("- Runs on Fridays.\n");
+      await e.add(text);
+      expect(e.file()).toBe(`- Runs on Fridays.\n\n- ${line}\n`);
+    });
+  });
+
+  it("#6390: a memory is removed as it was listed, and what the removal answers puts it back once", async () => {
+    const { address, home } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me, "Ada", "Helps with the garden.");
+    const file = join(home, "bots", botId, "MEMORY.md");
+    const before = "- See [the plan](https://example.com/plan).\n- Likes tea.\n";
+    writeFileSync(file, before);
+    const [plan] = (await me.apply({ type: "listMemoryItems", botId })).items;
+    const at = stamp(me.client);
+    const removal = { botId, id: plan!.id, revision: plan!.revision!, stamp: at };
+    const other = { ...at, gatewayId: "other" };
+    await expect(
+      me.apply({ type: "removeMemoryItem", ...removal, stamp: other }),
+    ).rejects.toThrow();
+    const cut = await me.apply({ type: "removeMemoryItem", ...removal });
+    expect(cut.text).toBe("- See [the plan](https://example.com/plan).\n");
+    expect(readFileSync(file, "utf8")).toBe("- Likes tea.\n");
+
+    const undo = { type: "putMemoryItemBack", botId, ...cut, stamp: at } as const;
+    await expect(me.apply({ ...undo, stamp: other })).rejects.toThrow();
+    // Refused while the file is another, in the words a screen shows, and still good after.
+    writeFileSync(file, "- Likes coffee.\n");
+    await expect(me.apply(undo)).rejects.toThrow("This file changed since it was read.");
+    expect(readFileSync(file, "utf8")).toBe("- Likes coffee.\n");
+    writeFileSync(file, "- Likes tea.\n");
+    await me.apply(undo);
+    await me.apply(undo);
+    expect(readFileSync(file, "utf8")).toBe(before);
   });
 
   it("F-627: a short edit cannot overwrite a full personality, even with its current digest", async () => {
@@ -507,6 +749,16 @@ describe("Undo of a delete that kept the bot's folder", () => {
     expect(sent()).toHaveLength(1);
   });
 
+  it("#7389: with its name taken meanwhile in another window the bot is back with a number, and says so", async () => {
+    const { address, me, botId, tasks, undo } = await deleted();
+    const other = await peer(address);
+    await connected(other.client);
+    await bot(other, "Ada");
+    expect(await undo()).toEqual({ kind: "restored", name: "Ada 2" });
+    expect(me.client.state.bots.map((each) => each.name).toSorted()).toEqual(["Ada", "Ada 2"]);
+    expect(me.client.state.tasksByBot[botId]).toEqual(tasks);
+  });
+
   it("#4726: with another folder in its place the bot stays deleted, and Undo works once that is gone", async () => {
     const { home, me, botId, undo, sent } = await deleted();
     const place = join(home, "bots", botId);
@@ -566,7 +818,7 @@ describe("Undo of a delete that kept the bot's folder", () => {
     });
     expect(await undo()).toEqual({
       kind: "refused",
-      message: "Not connected to the engine.",
+      message: "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
       again: true,
     });
     me.clock.advance(RETRY_FIRST_MS);
@@ -663,7 +915,9 @@ describe("deleting a bot whose task is running", () => {
         deleteFiles,
         purgeFailed: false,
       });
-      expect(sent(me)).toEqual([["bot.remove", { botId, stopWork: true }]]);
+      // How many apps the dialog named, where they go for good.
+      const said = { botId, stopWork: true, ...(deleteFiles && { reviewedApps: 0 }) };
+      expect(sent(me)).toEqual([["bot.remove", said]]);
       expect((await me.apply({ type: "readBotDelete", botId })).listed).toBe(false);
       // A bot whose folder is kept keeps its tasks on the engine: the turn's end is read back.
       if (!deleteFiles) expect(me.client.record(key)?.turns[0]?.status).toBe("stopped");

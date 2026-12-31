@@ -531,6 +531,45 @@ describe("a restart after the engine was killed", () => {
     ).toEqual([[1, "ended", null]]);
   }, 30_000);
 
+  it.each([
+    ["question", "open", "waiting"],
+    ["approval", "closed", "stopped"],
+  ] as const)(
+    "#6302: a run's %s is %s at the next start, once its engine closed the normal way",
+    async (kind, status, task) => {
+      const { home, taskId } = await seeded();
+      const first = await start(
+        home,
+        scripted([[{ type: "ask", id: "q1", kind, prompt: "This one?" }]], undefined, "talk-1")
+          .agents,
+      );
+      const peer = await owner(first.port);
+      peer.send({ t: "follow", stream: "shell" });
+      await command(peer, "message.send", { taskId, text: "Plan the week" });
+      await until(
+        peer,
+        (frame) =>
+          frame.t === "shell" &&
+          (frame.tasks as Frame[]).some((each) => each.id === taskId && each.status === "waiting"),
+      );
+      await first.close();
+
+      const { agents, counts } = scripted([say("Thanks")], undefined, "talk-1");
+      const again = await start(home, agents);
+      await owner(again.port);
+      await again.close();
+      const record = openRecord(join(home, "record.sqlite"));
+      try {
+        const shown = record.snapshot(taskId);
+        expect(shown.requests).toMatchObject([{ id: "q1", kind, status }]);
+        expect(shown.task).toMatchObject({ status: task });
+        expect(counts.started).toBe(0);
+      } finally {
+        record.close();
+      }
+    },
+  );
+
   it("after its turn ended: gives it nothing again", async () => {
     const { home, taskId } = await seeded();
     queued(home, taskId, ["First"]);
@@ -663,11 +702,6 @@ describe("a turn put back by a restart", () => {
       "stopped",
     ],
     [
-      "its bot moved to another model",
-      ({ home, botId }, now) => committed(home, "bot.update", { botId, model: "another" }, now),
-      "stopped",
-    ],
-    [
       "its task deleted",
       ({ home, taskId }, now) => committed(home, "task.delete", { taskId }, now),
       undefined,
@@ -695,7 +729,21 @@ describe("a turn put back by a restart", () => {
     }, 30_000);
   }
 
-  it("never goes when its bot moves to another model while its session opens: ended as a restart ends it", async () => {
+  it("#6726: goes again on the model it was sent for when its bot moved to another before the restart", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, botId } = await quitWhileOpening(clock);
+    committed(home, "bot.update", { botId, model: "another" }, clock.now());
+    const again = scripted([say("Back")]);
+    const engine = await start(home, again.agents, { clock });
+    await allEnded(engine, taskId, 1);
+    await engine.close();
+    expect(again.counts.started).toBe(1);
+    expect(again.agent.opened.map((each) => each.model)).toEqual([undefined]);
+    expect(kept(home).turns.map((turn) => turn.status)).toEqual(["finished"]);
+  }, 30_000);
+
+  it("#6726: goes on, on the model it was sent for, when its bot moves to another while its session opens", async () => {
     const clock = manualClock();
     clock.jump(1_000_000);
     const { home, taskId, botId } = await quitWhileOpening(clock);
@@ -706,16 +754,15 @@ describe("a turn put back by a restart", () => {
     const again = scripted([say("Back")], () => (reached(), held));
     const engine = await start(home, again.agents, { clock });
     await opening;
-    // Moved while its session opens, after it resumed on the old model.
+    // Moved while its session opens, after it resumed on the model it was sent for.
     const peer = await owner(engine.port);
     await command(peer, "bot.update", { botId, model: "another" });
     release();
     await allEnded(engine, taskId, 1);
     await engine.close();
-    expect(again.counts).toEqual({ opened: 1, started: 0 });
-    expect(kept(home).turns.map((turn) => [turn.status, turn.failure_kind])).toEqual([
-      ["stopped", "engine-restarted"],
-    ]);
+    expect(again.counts).toEqual({ opened: 1, started: 1 });
+    expect(again.agent.opened.map((each) => each.model)).toEqual([undefined]);
+    expect(kept(home).turns.map((turn) => turn.status)).toEqual(["finished"]);
   }, 30_000);
 
   it("writes its reply under ids of its own attempt, never an earlier attempt's, and is said resumed", async () => {
@@ -871,6 +918,26 @@ describe("only the engine an update ends on runs work", () => {
     await allEnded(engine, taskId, 1);
     await onFor(clock, TICK_MS);
     await expect.poll(() => agent.counts.started).toBe(2);
+  }, 30_000);
+
+  it("#6441: the shell says that a message waits for the update that still watches this start, until it decides", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, root, pending } = await switchedWithoutMigrating(clock);
+    updateLock(root);
+    const agent = scripted([say("First done"), say("Second done")]);
+    const engine = await start(home, agent.agents, { clock, version: "2.0.0", programRoot: root });
+    const peer = await owner(engine.port);
+    peer.send({ t: "follow", stream: "shell" });
+    await until(peer, (frame) => frame.t === "shell" && frame.runsHeld === true);
+    await command(peer, "message.send", { taskId, text: "Second" });
+    await onFor(clock, 15_000);
+    expect(agent.counts).toEqual({ opened: 0, started: 0 });
+    retireSwitch(home, pending);
+    await onFor(clock, ACTIVATION_LOOK_MS);
+    await until(peer, (frame) => frame.t === "shell" && !("runsHeld" in frame));
+    await allEnded(engine, taskId, 2);
+    expect(agent.agent.started.map((turn) => turn.text)).toEqual(["First", "Second"]);
   }, 30_000);
 
   it("takes the switch an update that died left, under its lock, and runs its work once", async () => {

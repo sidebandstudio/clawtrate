@@ -12,6 +12,10 @@ export interface EngineSocket {
   readonly readyState: number;
   send(data: string): void;
   close(code?: number): void;
+  /** How many bytes came in so far, whole messages or not, where the socket can say. */
+  received?(): number;
+  /** It ends by itself when it isn't open in time, which only whoever dialled it knows. */
+  readonly timed?: boolean;
   onopen: Handler;
   onmessage: Handler;
   onclose: Handler;
@@ -94,8 +98,12 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
     strings(f, ["taskId"]) &&
     numbers(f, ["sequence"]) &&
     (f.task === null || isObject(f.task)) &&
-    arrays(f, ["messages", "turns", "items", "requests"]),
+    arrays(f, ["messages", "turns", "items", "requests"]) &&
+    (f.waits === undefined || arrays(f, ["waits"])),
   "task.live": (f) => strings(f, ["taskId", "turnId", "messageId", "text"]),
+  "task.trying-again": (f) =>
+    strings(f, ["taskId", "turnId"]) &&
+    (f.trying === null || (isObject(f.trying) && numbers(f.trying, ["attempt", "of"]))),
   "join.waiting": (f) =>
     numbers(f, ["expiresAt"]) && (f.command === undefined || strings(f, ["command"])),
   "join.ended": (f) => f.end === "declined" || f.end === "expired",

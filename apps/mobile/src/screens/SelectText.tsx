@@ -13,6 +13,7 @@ import * as Clipboard from "expo-clipboard";
 import { useEffect, useRef, useState } from "react";
 import { MAX_QUOTE_CHARS } from "@clawtrate/core";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
+import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { passageAt, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
@@ -128,9 +129,8 @@ export function SelectText({
               <CloseIcon color={c.text} />
             </RoundButton>
           </ClockRow>
-          {/* The comment and buttons sit under the passage, at the sheet's top, where the
-              keyboard never covers them. */}
-          <ScrollView
+          <KeyboardAwareScrollView
+            bottomOffset={S["space-3"]}
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
               paddingHorizontal: S["space-4"],
@@ -228,7 +228,7 @@ export function SelectText({
                 )}
               </View>
             </ClockRow>
-          </ScrollView>
+          </KeyboardAwareScrollView>
         </ScreenFrame>
       </Modal>
     );

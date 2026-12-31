@@ -1,5 +1,8 @@
 import {
   botMainConversationKey,
+  listedBots,
+  gatewayStamp,
+  sameStamp,
   MAX_SHOWN_RUNS,
   withOlderRuns,
   type Bot,
@@ -44,16 +47,26 @@ import {
   tint,
 } from "@expo/ui/swift-ui/modifiers";
 import * as Haptics from "expo-haptics";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { AccessibilityInfo, View } from "react-native";
-import { DeleteRoutineSheet } from "../components/DeleteRoutineSheet.tsx";
+import {
+  Fragment,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { AccessibilityInfo, Alert, useWindowDimensions, View } from "react-native";
+import type { DeletedRoutine } from "../components/DeleteNotice.tsx";
+import { type RoutineDeleteFailed, useRoutineDelete } from "../components/DeleteRoutineSheet.tsx";
 import { HelpSheet } from "../components/HelpSheet.tsx";
 import { PlusIcon } from "../components/icons.tsx";
 import { RoutineEditor, type RoutineEditorTarget } from "../components/RoutineEditor.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import { runTask, useRunRefresh } from "../../../../packages/ui/src/routines/runHistory.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
-import { failedRunOffer } from "../../../../packages/ui/src/routines/runnable.ts";
+import { skipNote } from "../../../../packages/ui/src/routines/refusals.ts";
+import { failedRunOffer, skipLabel } from "../../../../packages/ui/src/routines/runnable.ts";
 import {
   ownerOf,
   runKey,
@@ -62,7 +75,11 @@ import {
   when,
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { shownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { ROUTINES_EMPTY } from "../../../../packages/ui/src/routines/words.ts";
+import {
+  ROUTINES_EMPTY,
+  nextRunZoneWords,
+  runTimeWords,
+} from "../../../../packages/ui/src/routines/words.ts";
 import { HELP_WORDS } from "../../../../packages/ui/src/help-prompt.ts";
 import { SwipeBack, type SwipeBackProps } from "../components/SwipeBack.tsx";
 import { BackButton } from "../components/Top.tsx";
@@ -72,6 +89,7 @@ import { barAction, barBack, type BarAction } from "../presentation/vertical-bar
 import { mainButton, Name, PageTitle, RoundButton } from "../components/ui.tsx";
 import {
   ROUTINES_BACK,
+  canActOnRoutine,
   othersRoutine,
   routineActionTarget,
   routineList,
@@ -85,7 +103,8 @@ import {
 import { notAvailable } from "../not-available.ts";
 import { useRunNow } from "../run-now.ts";
 import { useRuntime } from "../runtime.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 function useRoutineRead<T>(
@@ -109,6 +128,8 @@ export function Routines({
   listBackLabel,
   pane,
   onRoutine,
+  onDeleted,
+  onDeleteFailed: failed,
   onTask,
   backSwipe,
   covered = false,
@@ -122,6 +143,8 @@ export function Routines({
   onBack: () => void;
   listBackLabel?: string;
   onRoutine: (id: string, botId?: string) => void;
+  onDeleted?: (deleted: DeletedRoutine) => void;
+  onDeleteFailed?: RoutineDeleteFailed;
   /** Opens a task's chat; at the run whose turn is `runId`, when given. */
   onTask?: (target: { botId: string; key: string }, runId?: string) => void;
   backSwipe?: SwipeBackProps;
@@ -136,7 +159,7 @@ export function Routines({
   const folded = useFoldedVerticalBar();
   const foldedBar = useFoldedVerticalBar(!covered && !navBar);
   const verticalBar = useVerticalBar(!covered && !navBar);
-  const { client, send, redact, redactExcerpt, engine } = useRuntime();
+  const { client, send, redact, redactExcerpt, engine, drafts } = useRuntime();
   const { connection, routines } = state;
   const scoped = bot !== null && routines.omitted > 0;
   const drawn = shownStamp(connection);
@@ -203,36 +226,65 @@ export function Routines({
       (routines.status === "loaded" && !list.loading && !list.error && !list.omitted));
   const title = detail ? redactExcerpt(detail.name) : "Routines";
   const admin = connection.status === "connected" && connection.canManage;
+  const listed = listedBots(state);
+  const startingBot = bot ?? listed.find((each) => each.isDefault) ?? listed[0];
   const canCreate =
-    bot !== null &&
+    startingBot !== undefined &&
     admin &&
     connection.gatewayId !== null &&
     !stale &&
     routines.status === "loaded" &&
     !notYet;
   const [editor, setEditor] = useState<RoutineEditorTarget | null>(null);
-  const [deleting, setDeleting] = useState<Routine | null>(null);
-  const listKey = `${routines.listedOn}:${connection.target}`;
-  const [openedOn, setOpenedOn] = useState(listKey);
-  if (openedOn !== listKey) {
-    setOpenedOn(listKey);
-    if (deleting) setDeleting(null);
-  }
-  if (!admin && deleting) setDeleting(null);
+  // The delete may finish after Back, or with another page already in front.
+  const front = useRef<string | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    front.current = covered ? undefined : id;
+    return () => {
+      front.current = undefined;
+    };
+  }, [covered, id]);
+  const { remove: openDelete, sheet } = useRoutineDelete(state, now, failed, (removed, undo) => {
+    const { botId, id: removedId, name } = removed;
+    const { gatewayId, pairingId } = connection;
+    drafts.setRoutine({ gatewayId, pairingId, botId, id: removedId }, null);
+    const stamp = gatewayStamp(connection);
+    if (!sameStamp(stamp, client.store.get().connection)) return;
+    if (undo && onDeleted)
+      onDeleted({ ...undo, id: removedId, name, bot: ownerOf(state.bots, botId).name, stamp });
+    else
+      AccessibilityInfo.announceForAccessibilityWithOptions(`Deleted ${redact(name)}`, {
+        queue: true,
+      });
+    if (front.current !== id) return;
+    if (scoped) retryBot();
+    if (id === removedId) onBack();
+  });
   const openNew = () => {
-    if (canCreate) setEditor({ mode: "new", botId: bot.id });
+    if (canCreate) setEditor({ mode: "new", botId: startingBot.id });
   };
   const openEdit = (item: Routine) => {
     if (admin) setEditor({ mode: "edit", routine: item });
   };
-  const openDelete = (item: Routine) => {
-    if (admin) setDeleting(item);
-  };
   const refresh = () => void send({ type: "refreshRoutines" }).catch(() => {});
+  // Only the engine's clock can retire Undo. The app's clock ticks every 30 seconds.
+  const recheck =
+    !covered &&
+    connection.status === "connected" &&
+    connection.routineSkip &&
+    routines.status === "loaded" &&
+    routines.listedOn === connection.hello &&
+    (id === null ? list.rows.some((row) => row.skipAction === "undo") : routine?.skipAction)
+      ? now
+      : null;
+  useEffect(() => {
+    if (recheck !== null) void send({ type: "refreshRoutines" }).catch(() => {});
+  }, [send, recheck, id]);
   const openChat = (botId: string) =>
     onTask?.({ botId, key: botMainConversationKey(botId, state.tasksByBot[botId]) });
-  const backToList =
-    listBackLabel ?? (bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
+  const backLabel =
+    listBackLabel ??
+    (id !== null ? ROUTINES_BACK : bot ? redact(`Back to ${bot.name}'s tasks`) : "Back to Home");
   const barShown = foldedBar || (pane === "detail" && verticalBar);
   const page = (
     id: string | null,
@@ -262,7 +314,7 @@ export function Routines({
       {!preview && barShown && (
         <VerticalBar
           actions={[
-            ...(foldedBar ? [barBack(id === null ? backToList : ROUTINES_BACK, onBack)] : []),
+            ...(foldedBar ? [barBack(backLabel, onBack)] : []),
             ...(!foldedBar && barActions ? barActions : []),
             ...(foldedBar && id === null && canCreate
               ? [barAction("new-routine", "plus", "New routine", "pinned", openNew)]
@@ -280,8 +332,8 @@ export function Routines({
           ...(navBar && { paddingTop: 0 }),
         }}
       >
-        {!foldedBar && !navBar && pane !== "list" && (
-          <BackButton label={id === null ? backToList : ROUTINES_BACK} onPress={onBack} />
+        {!foldedBar && !navBar && (pane !== "list" || listBackLabel) && (
+          <BackButton label={backLabel} onPress={onBack} />
         )}
         <View style={{ flex: 1 }}>
           {navBar ? null : id === null ? (
@@ -403,7 +455,7 @@ export function Routines({
                   engineMachine(connection),
                 )}
                 owner={bot ? null : redact(owner.name)}
-                target={!bot && confirmed ? routineActionTarget(state, row) : null}
+                target={confirmed ? routineActionTarget(state, row) : null}
                 covered={covered}
                 onOpen={() => onRoutine(row.id)}
                 onOpenChat={onTask ? () => openChat(row.botId) : undefined}
@@ -477,31 +529,13 @@ export function Routines({
             );
             if (scoped) retryBot();
             if (created) {
-              if (saved.botId === bot?.id) onRoutine(saved.id);
+              if (!bot || saved.botId === bot.id) onRoutine(saved.id);
               else onRoutine(saved.id, saved.botId);
             }
           }}
         />
       )}
-      {deleting && (
-        <DeleteRoutineSheet
-          state={state}
-          routine={deleting}
-          listedOn={routines.listedOn}
-          now={now}
-          onCancel={() => setDeleting(null)}
-          onDeleted={() => {
-            const removedRoutine = deleting;
-            setDeleting(null);
-            AccessibilityInfo.announceForAccessibilityWithOptions(
-              `Deleted ${redact(removedRoutine.name)}`,
-              { queue: true },
-            );
-            if (scoped) retryBot();
-            if (id === removedRoutine.id) onBack();
-          }}
-        />
-      )}
+      {sheet}
     </>
   );
   return (
@@ -514,7 +548,7 @@ export function Routines({
 
 type PageActions = { header?: ReactNode; bar?: BarAction[]; nav?: NavBarItem[] };
 
-function useRoutineToggle(
+function useRoutineActions(
   routine: Routine,
   target: RoutineActionTarget | null,
   covered: boolean,
@@ -562,6 +596,42 @@ function useRoutineToggle(
       setPending(false);
     });
   };
+  const setSkip = async () => {
+    if (!target?.skip || saving.current || !canActOnRoutine(target, client.store.get())) return;
+    const choice = target.skip;
+    saving.current = true;
+    setPending(true);
+    setChange(null);
+    const result = await send(choice).catch((error: unknown) => ({
+      status: "unknown" as const,
+      error: error instanceof Error ? error.message : String(error),
+    }));
+    saving.current = false;
+    setPending(false);
+    if (!sameRoutineConnection(target.drawn, client.store.get())) return;
+    const note = skipNote(choice.skip, result);
+    if (note) setChange({ enabled: null, note: redact(note), drawn: target.drawn });
+    if (result.status === "refused") void send({ type: "refreshRoutines" }).catch(() => {});
+  };
+  const busy = asked !== null || pending;
+  // The Duo bar dispatches by id. SwiftUI gets a new button for each version and slot.
+  const choice = target?.skip;
+  const skip = choice && {
+    id: `routine-skip-${JSON.stringify(choice)}`,
+    label: skipLabel(choice.skip),
+    symbol: choice.skip ? ("clock" as const) : ("arrow.uturn.backward" as const),
+    disabled: busy,
+    onPress: () => void setSkip(),
+  };
+  const skipButton = skip && (
+    <UIButton
+      key={skip.id}
+      label={skip.label}
+      systemImage={skip.symbol}
+      onPress={skip.onPress}
+      modifiers={[disabled(skip.disabled)]}
+    />
+  );
   const shown = current ? change : null;
   // SwiftUI text has no alert role, so the note is read out when it appears, or when its page
   // comes back to the front.
@@ -569,7 +639,7 @@ function useRoutineToggle(
     if (shown?.note && !covered)
       AccessibilityInfo.announceForAccessibilityWithOptions(shown.note, { queue: true });
   }, [shown, covered]);
-  return { enabled, busy: asked !== null || pending, toggle, note: shown?.note ?? null };
+  return { enabled, busy, toggle, skip, skipButton, note: shown?.note ?? null };
 }
 
 function RoutineRow({
@@ -595,11 +665,12 @@ function RoutineRow({
   const { c } = useTheme();
   const { redact } = useRuntime();
   const hasNextTime = words.status === null && routine.nextRunAt !== null;
-  const { enabled, busy, toggle, note } = useRoutineToggle(routine, target, covered);
+  const { enabled, busy, toggle, note, skipButton } = useRoutineActions(routine, target, covered);
+  const showToggle = target && owner !== null;
   const pauseLabel = enabled ? "Pause" : "Resume";
   const actions = (
     <>
-      {target && (
+      {showToggle && (
         <UIButton
           label={pauseLabel}
           systemImage={enabled ? "pause" : "play"}
@@ -607,6 +678,7 @@ function RoutineRow({
           modifiers={[disabled(busy)]}
         />
       )}
+      {skipButton}
       {onDelete && (
         <UIButton label="Delete" systemImage="trash" role="destructive" onPress={onDelete} />
       )}
@@ -638,6 +710,11 @@ function RoutineRow({
         <Words style="subheadline" color="text-muted">
           {words.schedule}
         </Words>
+        {words.skipping && (
+          <Words style="footnote" color="text-muted">
+            {words.skipping}
+          </Words>
+        )}
         <Words
           style={hasNextTime ? "footnote" : "subheadline"}
           color={words.waits ? "warn" : words.status || hasNextTime ? "text-faint" : "text-muted"}
@@ -653,7 +730,7 @@ function RoutineRow({
         <ContextMenu>
           <ContextMenu.Items>{actions}</ContextMenu.Items>
           <ContextMenu.Trigger>
-            {target ? (
+            {showToggle ? (
               <HStack spacing={12}>
                 {open}
                 <Toggle
@@ -669,7 +746,7 @@ function RoutineRow({
             )}
           </ContextMenu.Trigger>
         </ContextMenu>
-        {target && (
+        {showToggle && (
           <SwipeActions.Actions edge="leading">
             <UIButton
               label={pauseLabel}
@@ -755,9 +832,14 @@ function RoutineDetail({
     setFinished(ranOnce ? { connection: historyConnection, removal: ranOnce } : null);
   const gone = deleted || ranOnce !== null;
   const waits = gone ? null : words.waits;
-  const readKey = runReadKey(connection, routine);
+  // A wait changes the first page, but only a new run moves the older pages.
+  const pageKey = JSON.stringify([drawn, id, routine.lastRunAt, routine.runningAt]);
+  const readKey =
+    connection.status === "connected" && listed && confirmed && !gone
+      ? runReadKey(connection, routine)
+      : null;
   const [first, retry] = useRoutineRead(
-    connection.status === "connected" && listed && confirmed && !gone ? readKey : null,
+    readKey,
     () => {
       if (!sameRoutineConnection(drawn, client.store.get()))
         return Promise.reject(
@@ -771,28 +853,23 @@ function RoutineDetail({
   );
   const [older, setOlder] = useState<{
     base: RoutineRuns;
-    /** The read the first page was for: another one starts the list over. */
     key: string;
     value: RoutineRuns;
     reading: boolean;
     error: string | null;
   } | null>(null);
-  // The same read again (a run's task ended, `useRunRefresh`) keeps the older runs loaded below it.
-  if (
-    first.status === "ready" &&
-    older &&
-    older.base !== first.value &&
-    older.key === readKey &&
-    !older.reading
-  )
-    setOlder({ ...older, base: first.value, value: withOlderRuns(first.value, older.value) });
-  const page = first.status === "ready" && older?.base === first.value ? older : null;
-  const readHistory = page?.value ?? (first.status === "ready" ? first.value : null);
+  const page = older?.key === pageKey ? older : null;
+  const newest = first.status === "ready" ? first.value : null;
+  const readHistory = useMemo(
+    () => (newest && page ? withOlderRuns(newest, page.value) : newest),
+    [newest, page],
+  );
   const [kept, setKept] = useState<{ connection: string; history: RoutineRuns } | null>(null);
   if (readHistory && (kept?.history !== readHistory || kept.connection !== historyConnection))
     setKept({ connection: historyConnection, history: readHistory });
   const previous = useRunRefresh(engine ? state : undefined, readKey, readHistory, retry);
-  const refreshing = first.status === "loading" && previous !== null;
+  const refreshing =
+    first.status === "loading" && readKey !== null && (previous !== null || page !== null);
   const history =
     readHistory ??
     ((ranOnce || refreshing) && kept?.connection === historyConnection ? kept.history : null);
@@ -808,7 +885,7 @@ function RoutineDetail({
     )
       return;
     const base = first.value;
-    setOlder({ base, key: readKey, value: history, reading: true, error: null });
+    setOlder({ base, key: pageKey, value: history, reading: true, error: null });
     const settle = (value: RoutineRuns, error: string | null) =>
       setOlder((held) => (held?.base === base ? { ...held, value, reading: false, error } : held));
     void send({ type: "readRoutineRuns", id, offset: history.nextOffset }).then(
@@ -824,7 +901,64 @@ function RoutineDetail({
     if (task) onTask(task, run.turnId);
   };
   const [helpOpen, setHelpOpen] = useState(false);
-  const toggle = useRoutineToggle(routine, target, covered, rereadBot);
+  const { enabled, busy, toggle, skip, skipButton, note } = useRoutineActions(
+    routine,
+    target,
+    covered,
+    rereadBot,
+  );
+  // The native header dispatches by position. Keep the question tied to the run on
+  // the page, even while the bot's list reloads and its actions are unavailable.
+  const skipSheet = useRef({});
+  const action = listed && !gone && (!confirmed || skip) ? routine.skipAction : null;
+  const askedAt = action === "undo" ? routine.skipAt : routine.nextRunAt;
+  useLayoutEffect(
+    () => () => dismissSheet(skipSheet.current),
+    [historyConnection, connection.status, action, askedAt],
+  );
+  const shownSkip = { target, skip, revision: state.routines.revision };
+  const latestSkip = useRef(shownSkip);
+  useLayoutEffect(() => {
+    latestSkip.current = shownSkip;
+  });
+  const confirmSkip = () => {
+    if (!skip || skip.disabled || !target?.skip) return;
+    const { slot, skip: skipping } = target.skip;
+    const time = runTimeWords(routine, slot, now);
+    const zone = nextRunZoneWords(routine, now, engineMachine(connection), slot);
+    showSheet(
+      skipSheet.current,
+      {
+        title: skipping ? "Skip this run?" : "Undo this skip?",
+        message: zone ? `${time}\n${zone}` : time,
+        options: [skip.label, "Cancel"],
+        cancelButtonIndex: 1,
+        userInterfaceStyle: scheme,
+      },
+      (index) => {
+        if (index !== 0) return;
+        const latest = client.store.get();
+        const { target: current, skip: button, revision } = latestSkip.current;
+        if (
+          current?.skip?.slot !== slot ||
+          current.skip.skip !== skipping ||
+          !button ||
+          button.disabled ||
+          revision !== latest.routines.revision ||
+          !canActOnRoutine(current, latest)
+        ) {
+          Alert.alert(
+            "Nothing was sent",
+            "Check the next run after routines load, then try again.",
+            undefined,
+            { userInterfaceStyle: scheme },
+          );
+          return;
+        }
+        button.onPress();
+      },
+    );
+  };
   const run = useRunNow(
     routine,
     gone ? null : target,
@@ -869,6 +1003,7 @@ function RoutineDetail({
                     systemImage="pencil"
                     onPress={onEdit}
                   />
+                  {skipButton}
                   <UIButton
                     testID="routine-delete"
                     label="Delete"
@@ -886,6 +1021,14 @@ function RoutineDetail({
               enabled: !run.starting,
             },
             barAction("routine-edit", "pencil", editLabel, "pinned", onEdit),
+            ...(skip
+              ? [
+                  {
+                    ...barAction(skip.id, skip.symbol, skip.label, "pinned", skip.onPress),
+                    enabled: !skip.disabled,
+                  },
+                ]
+              : []),
             barAction("routine-delete", "trash", "Delete", "pinned", onDelete),
           ].filter((each) => !theirs || each.id !== "routine-run-now"),
           nav: [
@@ -909,6 +1052,8 @@ function RoutineDetail({
                   destructive: true,
                   onPress: onDelete,
                 },
+                // Keep Delete at the same position when Skip comes and goes.
+                ...(skip ? [{ ...skip, onPress: confirmSkip }] : []),
               ],
             },
           ].filter((each) => !theirs || each.id !== "routine-run-now"),
@@ -945,12 +1090,12 @@ function RoutineDetail({
           <Toggle
             testID="routine-active"
             label="Active"
-            isOn={toggle.enabled}
-            onIsOnChange={toggle.toggle}
-            modifiers={[disabled(toggle.busy), tint(c.accent)]}
+            isOn={enabled}
+            onIsOnChange={toggle}
+            modifiers={[disabled(busy), tint(c.accent)]}
           />
         )}
-        {target && toggle.note && <Words color="text-muted">{toggle.note}</Words>}
+        {target && note && <Words color="text-muted">{note}</Words>}
         <LabeledContent
           label="Schedule"
           modifiers={[
@@ -960,26 +1105,14 @@ function RoutineDetail({
         >
           <Words color="text-muted">{words.schedule}</Words>
         </LabeledContent>
-        {!waits && (
-          <LabeledContent
-            label="Next run"
-            modifiers={[
-              accessibilityElement("ignore"),
-              accessibilityLabel(
-                `Next run, ${words.next}${words.nextZone ? `, ${words.nextZone}` : ""}`,
-              ),
-            ]}
-          >
-            <VStack alignment="trailing">
-              <Words color="text-muted">{words.next}</Words>
-              {words.nextZone ? (
-                <Words style="footnote" color="text-muted">
-                  {words.nextZone}
-                </Words>
-              ) : null}
-            </VStack>
-          </LabeledContent>
+        {!gone && routine.skipAt !== undefined && (
+          <RunTimeRow
+            label={routine.skipAction === "undo" ? "Skipping" : "Skipped"}
+            time={runTimeWords(routine, routine.skipAt, now)}
+            zone={nextRunZoneWords(routine, now, engineMachine(connection), routine.skipAt)}
+          />
         )}
+        {!waits && <RunTimeRow label="Next run" time={words.next} zone={words.nextZone} />}
       </Section>
       <Section title="Instruction" modifiers={[listRowBackground(c["bg-bubble"])]}>
         <Words color="text-muted">{instruction}</Words>
@@ -1124,6 +1257,27 @@ function RoutineDetail({
         />
       )}
     </>
+  );
+}
+
+function RunTimeRow({ label, time, zone }: { label: string; time: string; zone: string | null }) {
+  return (
+    <LabeledContent
+      label={label}
+      modifiers={[
+        accessibilityElement("ignore"),
+        accessibilityLabel(`${label}, ${time}${zone ? `, ${zone}` : ""}`),
+      ]}
+    >
+      <VStack alignment={stacked(useWindowDimensions().fontScale) ? "leading" : "trailing"}>
+        <Words color="text-muted">{time}</Words>
+        {zone ? (
+          <Words style="footnote" color="text-muted">
+            {zone}
+          </Words>
+        ) : null}
+      </VStack>
+    </LabeledContent>
   );
 }
 

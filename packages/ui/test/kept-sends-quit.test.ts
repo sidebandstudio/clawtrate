@@ -306,7 +306,7 @@ it("#5864: a quit puts nothing in the box, and the next start puts back only wha
   await app.quit();
   // Not in the box as the page ends, nor on the disk as typed words.
   expect([beds.words(), app.said]).toEqual(["", []]);
-  const drafts = () => [...kept].filter(([name]) => name.startsWith("clawtrate.draft."));
+  const drafts = () => [...kept].filter(([name]) => /^clawtrate\.draft(-entry)?\./.test(name));
   expect(drafts()).toEqual([]);
   expect(sendings()).toHaveLength(3);
   await beds.leave();
@@ -371,3 +371,46 @@ it.each([
   },
   40_000,
 );
+
+it("#6900: a thread reply restored just before closing stays once with its warning", async () => {
+  const home = await engine([[], []]);
+  const me = await peer(home.address);
+  const ada = await bot(me, "Ada");
+  const { key } = await me.apply({ type: "newTask", botId: ada, label: "Beds" });
+  const app = await start(me);
+  const beds = await app.chat(ada, key);
+  await beds.send("Which beds are dry?");
+  await waitUntil(() => sendings().length === 0 && inChat(me, key).length === 1, "its chat");
+  const root = me.client.record(key)!.messages.find(({ role }) => role === "person")!.id;
+  const draft = JSON.stringify([`engine:${me.client.state.connection.gatewayId}`, ada, key, root]);
+  const send = { id: "reply", at: 1, text: "All four", handTo: null, emptied: true };
+  const name = `clawtrate.draft-sending.${draft}|reply`;
+  kept.set(name, JSON.stringify({ ...send, chips: [], tasks: [], files: [], quotes: [] }));
+  kept.set(`clawtrate.draft.${draft}`, "And the pots");
+  const asked = vi
+    .spyOn(me, "apply")
+    .mockImplementation((async () => ({ found: "unsure" })) as never);
+  let cut = new Map<string, string>();
+  const remove = localStorage.removeItem.bind(localStorage);
+  const spy = vi.spyOn(localStorage, "removeItem").mockImplementation((key) => {
+    if (key === name) cut = new Map(kept);
+    remove(key);
+  });
+  const replies = await app.thread(ada, key, root);
+  await waitUntil(() => sendings().length === 0, "the reply");
+  spy.mockRestore();
+  await replies.leave();
+  await beds.leave();
+  expect(cut.has(name)).toBe(true);
+  kept.clear();
+  for (const [key, value] of cut) kept.set(key, value);
+  for (let open = 0; open < 2; open++) {
+    const later = await start(me);
+    const again = await later.thread(ada, key, root);
+    await waitUntil(() => sendings().length === 0, "the reply after closing");
+    expect(again.words()).toBe("All four\nAnd the pots");
+    expect(again.says().join(" ")).toContain("It may have arrived");
+    await again.leave();
+  }
+  expect(asked.mock.calls.every(([command]) => command.type === "findSent")).toBe(true);
+}, 40_000);

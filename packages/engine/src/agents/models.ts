@@ -33,9 +33,16 @@ function nameOf(value: unknown, fallback: string): string {
  * its program takes for that mode, which a turn sends and the shell does not show. What its program
  * said of its price is kept, and the shell shows the line made of it then (`note`).
  */
-export type KeptModel = Omit<ShellModel, "note" | "pickNote" | "noGoogle"> & {
+export type KeptModel = Omit<ShellModel, "note" | "pickNote" | "noGoogle" | "price"> & {
   fastTier?: string;
   free?: boolean;
+  /**
+   * Its price didn't come with this list, and the last one that did said it costs something. Only
+   * `mayUseGoogle` goes by it: a model shown or chosen now has a price that isn't said.
+   */
+  paidBefore?: true;
+  /** A previous free price keeps the model's note, but setup needs the price from this look. */
+  freeBefore?: true;
 };
 
 /**
@@ -49,25 +56,28 @@ export function mayUseGoogle(
   models: readonly KeptModel[] | null | undefined,
 ): boolean {
   if (agent === "claude" || agent === "codex") return true;
-  return (
-    agent === "opencode" &&
-    model?.startsWith("opencode/") === true &&
-    models?.find((each) => each.id === model)?.free === false
-  );
+  if (agent !== "opencode" || model?.startsWith("opencode/") !== true) return false;
+  const listed = models?.find((each) => each.id === model);
+  return listed?.free === false || listed?.paidBefore === true;
 }
 
 /** Whether OpenCode's list says nothing of what a model of its own costs: its prices didn't come. */
 export const lacksPrices = (models: readonly KeptModel[] | null): boolean =>
   models?.some(({ id, free }) => free === undefined && id.startsWith("opencode/")) === true;
 
-/** The list just read, each price that didn't come as `before` had it; none it didn't have. */
+/**
+ * The list just read, each price that didn't come as `before` had it: a free one is still said to be
+ * free, and one that cost something is only `paidBefore`, as it may be free by now.
+ */
 export const withKnownPrices = (
   models: readonly KeptModel[],
   before: readonly KeptModel[] | undefined,
 ): KeptModel[] =>
   models.map((model) => {
-    const free = model.free ?? before?.find(({ id }) => id === model.id)?.free;
-    return free === undefined ? model : { ...model, free };
+    if (model.free !== undefined) return model;
+    const was = before?.find(({ id }) => id === model.id);
+    if (was?.free === true) return { ...model, free: true, freeBefore: true };
+    return was?.free === false || was?.paidBefore ? { ...model, paidBefore: true } : model;
   });
 
 /** Whether no model of the agent's ever may: what is said of one is then said of the agent itself. */
@@ -140,9 +150,11 @@ export const noModelMayUseGoogle = (agent: string, models: readonly KeptModel[] 
  * `agent`, those a bot that may use a Google account can't run on say so.
  */
 export const shownModels = (models: readonly KeptModel[], agent?: string): ShellModel[] =>
-  models.map(({ fastTier: _fastTier, free, ...kept }) => {
+  models.map(({ fastTier: _fastTier, paidBefore: _paidBefore, freeBefore, free, ...kept }) => {
     const held = agent !== undefined && !mayUseGoogle(agent, kept.id, models);
     const shown: ShellModel = held ? { ...kept, noGoogle: true } : kept;
+    if (agent === "opencode")
+      shown.price = freeBefore || free === undefined ? "unknown" : free ? "free" : "paid";
     const model = { id: shown.id, ...(free === undefined ? {} : { free }) };
     const note = freeModelLine(model);
     return note === undefined ? shown : { ...shown, note, pickNote: freePickLine(model)! };
@@ -156,10 +168,22 @@ export function shownList(
   models: string | null | undefined,
   at: number | null | undefined,
   agent?: string,
+  seen?: string | null,
 ) {
   const listed = models == null ? null : (JSON.parse(models) as KeptModel[]);
+  const shown = shownModels(listed ?? [], agent);
+  // Older records kept a previous zero without marking which model it came from.
+  // If the look missed prices but every price appears known, any zero could be old.
+  if (
+    agent === "opencode" &&
+    seen != null &&
+    shown.every(({ price }) => price !== "unknown") &&
+    (JSON.parse(seen) as ReadFacts).unpriced
+  ) {
+    for (const model of shown) if (model.price === "free") model.price = "unknown";
+  }
   return {
-    models: shownModels(listed ?? [], agent),
+    models: shown,
     modelsListed: listed !== null,
     modelsAt: listed === null ? null : (at ?? null),
   };

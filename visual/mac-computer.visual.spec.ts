@@ -122,27 +122,28 @@ const changes = (page: Page) =>
   });
 
 // Let the fixture act on the command now, but deliver its answer out of order.
-async function delayReply(page: Page, type: "viewMac" | "controlMac") {
+async function delayReply(page: Page, type: "viewMac" | "controlMac" | "inputMac") {
   const reply = await page.evaluateHandle((type) => {
     const { clawtrateFixture: fixture } = window as unknown as {
       clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
     };
     const invoke = fixture.invoke.bind(fixture);
     const ready = Promise.withResolvers<void>();
-    const deliver = Promise.withResolvers<void>();
+    const deliver = Promise.withResolvers<boolean>();
     fixture.invoke = async (command) => {
       if (command.type !== type) return invoke(command);
       fixture.invoke = invoke;
       const answer = await invoke(command);
       ready.resolve();
-      await deliver.promise;
+      if (await deliver.promise) throw new Error("No reply");
       return answer;
     };
     return { ready: ready.promise, send: deliver.resolve };
   }, type);
   return {
     ready: () => reply.evaluate((r) => r.ready),
-    send: () => reply.evaluate((r) => r.send()),
+    send: () => reply.evaluate((r) => r.send(false)),
+    lose: () => reply.evaluate((r) => r.send(true)),
   };
 }
 
@@ -258,6 +259,39 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await expect(panel).not.toBeVisible();
       expect(await changes(page)).toEqual([true, false, true]);
     });
+    test("#7267: reopening before the last close event still lets the person take control", async ({
+      page,
+    }) => {
+      await computer(page, "&motion=reduce");
+      await pairedMac(page);
+      const open = page.getByRole("button", { name: "Open Studio Mac, Working" });
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const take = panel.getByRole("button", { name: "Take control" });
+      const back = panel.getByRole("button", { name: "Back" });
+      await open.click();
+      const first = await delayReply(page, "controlMac");
+      await take.click();
+      await first.ready();
+      // The row can be pressed again before the browser delivers the previous close event.
+      await back.evaluate(async (button) => {
+        const dialog = button.closest("dialog")!;
+        const closed = new Promise<void>((done) =>
+          dialog.addEventListener("close", () => done(), { once: true }),
+        );
+        if (!(button instanceof HTMLButtonElement)) throw new Error("No Back button");
+        button.click();
+        document.querySelector<HTMLButtonElement>(".mac-row")!.click();
+        await closed;
+      });
+      await expect.poll(() => changes(page)).toEqual([true, false]);
+      await expect(take).toBeEnabled();
+      await take.click();
+      await first.send();
+      await expect(panel.getByRole("img")).toBeFocused();
+      await back.click();
+      await expect(panel).not.toBeVisible();
+      await expect.poll(() => changes(page)).toEqual([true, false, true, false]);
+    });
     test("#3348: hiding the paired view or leaving its task releases control", async ({ page }) => {
       await computer(page);
       await pairedMac(page);
@@ -292,7 +326,19 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await expect(panel.getByRole("img")).toBeFocused();
       await pairedMac(page, "older");
       await expect.poll(() => changes(page)).toEqual([true, false, true, false, true, false]);
+      // After control, only the person closes the empty view. Keep typing out of the chat.
+      await expect(panel.getByRole("status")).toHaveText("Unavailable");
+      await expect(panel.getByRole("img")).toHaveCount(0);
+      await expect(take).toBeDisabled();
+      await expect(panel.getByRole("button", { name: "Watching" })).toBeDisabled();
+      await expect(panel.locator(".mac-display")).toBeFocused();
+      for (const key of ["b", "Space", "c", "Enter"]) await page.keyboard.press(key);
+      await expect(panel).toBeVisible();
+      expect(await inputs(page)).toEqual([]);
+      expect(await changes(page)).toEqual([true, false, true, false, true, false]);
+      await page.keyboard.press("Escape");
       await expect(panel).not.toBeVisible();
+      await expect(page.getByTestId("composer-input")).toHaveValue("");
     });
     test("#312: Windows sends F10 only to a controlled Mac picture with focus and keeps Alt for Menu", async ({
       page,
@@ -462,6 +508,79 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await page.mouse.up();
       expect(await inputs(page)).toHaveLength(6);
     });
+    test("#8063: the paired view warns about missed keys without replaying them on the next picture", async ({
+      page,
+    }) => {
+      await computer(page);
+      await pairedMac(page);
+      await page.getByRole("button", { name: "Open Studio Mac, Working" }).click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const image = panel.getByRole("img");
+      const alert = panel.getByRole("alert");
+      const take = panel.getByRole("button", { name: "Take control" });
+      const watch = panel.getByRole("button", { name: "Watching" });
+      const warning = "A key may not have reached the Mac. Check what you typed.";
+      await take.click();
+      await expect(image).toBeFocused();
+      const first = await delayReply(page, "inputMac");
+      await page.keyboard.press("a");
+      await first.ready();
+      await page.keyboard.press("b");
+      await expect(alert).toHaveText(warning);
+      const current = () => page.evaluate(() => document.body.dataset.macFrame);
+      const before = await current();
+      await first.send();
+      await expect.poll(current).not.toBe(before);
+      await expect(alert).toHaveText(warning);
+      expect(await inputs(page)).toEqual([{ action: "type", text: "a" }]);
+      await watch.click();
+      await expect(alert).toHaveCount(0);
+      await take.click();
+      await expect(image).toBeFocused();
+      // A key pressed after the displayed frame expires cannot go on a later picture.
+      await image.evaluate((element) => {
+        const now = performance.now.bind(performance);
+        performance.now = () => now() + 2000;
+        try {
+          element.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true }));
+        } finally {
+          performance.now = now;
+        }
+      });
+      await expect(alert).toHaveText(warning);
+      expect(await inputs(page)).toHaveLength(1);
+    });
+
+    test("#8063: a lost key reply warns only the view that sent it", async ({ page }) => {
+      await computer(page);
+      await pairedMac(page);
+      await page.getByRole("button", { name: "Open Studio Mac, Working" }).click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const image = panel.getByRole("img");
+      const take = panel.getByRole("button", { name: "Take control" });
+      await take.click();
+      await expect(image).toBeFocused();
+      const lost = await delayReply(page, "inputMac");
+      await page.keyboard.press("Backspace");
+      await lost.ready();
+      await lost.lose();
+      await expect(panel.getByRole("alert")).toHaveText(
+        "A key may not have reached the Mac. Check what you typed.",
+      );
+      await panel.getByRole("button", { name: "Watching" }).click();
+      await take.click();
+      await expect(image).toBeFocused();
+      const late = await delayReply(page, "inputMac");
+      await page.keyboard.press("d");
+      await late.ready();
+      await panel.getByRole("button", { name: "Watching" }).click();
+      await take.click();
+      await expect(image).toBeFocused();
+      await late.lose();
+      await expect.poll(() => inputs(page)).toHaveLength(2);
+      await expect(panel.getByRole("alert")).toHaveCount(0);
+    });
+
     test("#4192: a device controlling the screen is told to use Clawtrate directly, and keeps control", async ({
       page,
     }) => {
@@ -543,6 +662,75 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await panel.getByRole("button", { name: "Back" }).click();
       await expect(open).toBeFocused();
     });
+    for (const paired of [false, true]) {
+      const mac = paired ? "Studio Mac" : "this Mac";
+      test(`#3348: a Mac without Screen Recording says so in its view${paired ? " on a paired device" : ""}, and Back keeps the task and its draft`, async ({
+        page,
+      }) => {
+        await computer(page, "&mac-permissions=");
+        if (paired) await pairedMac(page);
+        await page.evaluate(() => {
+          const { clawtrateFixture: fixture } = window as unknown as {
+            clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
+          };
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = async (command) =>
+            command.type === "viewMac" && !document.body.hasAttribute("data-recording")
+              ? { status: "recording", working: false, control: false }
+              : invoke(command);
+        });
+        const draft = page.getByLabel("Message Otto", { exact: true });
+        // At phone width the work panel covers the chat and closes from its own bar.
+        const chat = () =>
+          (size.phone
+            ? page.getByTestId("work-chrome").getByRole("button", { name: "Close work panel" })
+            : page.getByRole("button", { name: "Hide work panel" })
+          ).click();
+        await chat();
+        await draft.fill("Which window is in front?");
+        await page.getByRole("button", { name: "Show work panel" }).click();
+        const task = page.url();
+        const open = page.getByRole("button", { name: `Open ${mac}, Needs Screen Recording` });
+        await open.click();
+        const panel = page.getByRole("dialog", { name: mac });
+        await expect(
+          panel.getByRole("heading", { name: `Clawtrate needs Screen Recording on ${mac}` }),
+        ).toBeVisible();
+        // Seeing the screen and using it are two permissions, and this is only the first.
+        await expect(panel.getByText("Clicking and typing need Accessibility too")).toBeVisible();
+        const settings = panel.getByRole("button", { name: "Turn on", exact: true });
+        if (paired)
+          await expect(
+            panel.getByText(`Turn on Screen Recording for Clawtrate on ${mac}.`, { exact: false }),
+          ).toBeVisible();
+        const opened = () =>
+          page.evaluate(
+            () => (window as unknown as { clawtratePanesOpened: string[] }).clawtratePanesOpened,
+          );
+        // Looking opens nothing, and only the Mac's own app can open its settings.
+        expect(await opened()).toEqual([]);
+        await picture(panel, `mac-${paired ? "paired-" : ""}view-recording-dark-${size.name}.png`);
+        if (paired) await expect(settings).toHaveCount(0);
+        else {
+          await settings.click();
+          expect(await opened()).toEqual(["recording"]);
+        }
+        await panel.getByRole("button", { name: "Back" }).click();
+        await expect(panel).not.toBeVisible();
+        await expect(open).toBeFocused();
+        await chat();
+        await expect(draft).toBeVisible();
+        await expect(draft).toHaveValue("Which window is in front?");
+        expect(page.url()).toBe(task);
+        expect(await changes(page)).toEqual([]);
+        // Once it is given, the same view shows the screen.
+        await page.getByRole("button", { name: "Show work panel" }).click();
+        await open.click();
+        await page.evaluate(() => document.body.setAttribute("data-recording", ""));
+        await expect(panel.getByRole("img", { name: "Mac desktop" })).toBeVisible();
+        await expect(panel.getByRole("heading")).toHaveCount(0);
+      });
+    }
     test("F-142 a live thumbnail opens to Watching and the person controls the handback", async ({
       page,
     }) => {

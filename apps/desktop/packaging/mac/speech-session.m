@@ -5,7 +5,7 @@
 #import <string.h>
 #import <unistd.h>
 
-/** How long "stop" waits for the recognizer's settled words before it sends the last ones heard. */
+/** How long "stop" waits for the recognizer's settled words before it says that they didn't come. */
 static const double FINAL_WAIT_SECONDS = 1.0;
 /** How long the last line may take to be read before the helper exits anyway. */
 static const double LAST_LINE_SECONDS = 0.5;
@@ -292,12 +292,12 @@ static const float SPEAKING_LEVEL = 0.30f;
     nextPiece();
 }
 
-- (void)recognized:(NSString *)text final:(BOOL)final error:(NSError *)error nextPiece:(void (^)(void))nextPiece {
+- (void)recognized:(NSString *)text final:(BOOL)final ended:(BOOL)ended error:(NSError *)error nextPiece:(void (^)(void))nextPiece {
     if (_settle) return [self callWords:text final:final error:error nextPiece:nextPiece];
     if (_over && !_words.stopping) return;
     SpeechOutput *output = _output;
     SpeechNext next = SpeechNextListen;
-    if (text) next = [_words piece:text final:final say:^(NSDictionary *line) { [output send:line]; }];
+    if (text) next = [_words piece:text final:final ended:ended say:^(NSDictionary *line) { [output send:line]; }];
     // An error that came with words still ends the piece.
     if (next == SpeechNextListen && error) {
         BOOL silence = [error.domain isEqualToString:@"kAFAssistantErrorDomain"] && error.code == 1110;
@@ -342,8 +342,9 @@ static const float SPEAKING_LEVEL = 0.30f;
         [self end:@{@"final": @""}];
         return;
     }
+    // The words heard were sent as they came. "final" would say that the recognizer settled them.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(FINAL_WAIT_SECONDS * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ [self end:@{@"final": self->_words.heard}]; });
+                   dispatch_get_main_queue(), ^{ [self fail:@"The last words weren’t confirmed."]; });
 }
 
 @end

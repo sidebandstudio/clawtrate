@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -30,7 +30,7 @@
       - status: Ready
     - listitem:
       - paragraph: Kiro
-      - paragraph: Not signed in
+      - paragraph: Needs a Kiro account, free or paid. Not signed in.
       - button "Sign in"
     - listitem:
       - paragraph: GitHub Copilot
@@ -48,6 +48,6 @@
             - paragraph: Run GitHub's command in Terminal, then press Check again.
             - code: copilot login
             - button "Copy"
-  - paragraph: You're set. Start makes your first bot.
-  - button "Start"
+  - paragraph: You're set.
+  - button "Set up your first bot"
 - status

@@ -17,12 +17,13 @@ import {
   splitDrafts,
   type Draft,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Fragment, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useBridgeIfAny } from "../bridge.tsx";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { useMessageEnv } from "../Messages.tsx";
 import { useShowCommands } from "../preferences.ts";
+import { DraftChoices, draftKey } from "./DraftCompare.tsx";
 import { ChevronIcon, RawView } from "./parts.tsx";
 import { RAW_WORDS } from "./raw-format.ts";
 
@@ -48,7 +49,7 @@ export function WithDrafts({
     <>
       {parts.map((part, index) =>
         part.type === "draft" ? (
-          <DraftCard key={index} draft={part.draft} messageId={messageId} />
+          <DraftCard key={index} draft={part.draft} messageId={messageId} index={index} />
         ) : part.text.trim() ? (
           <Fragment key={index}>{bubble(part.text, index === first)}</Fragment>
         ) : null,
@@ -57,7 +58,18 @@ export function WithDrafts({
   );
 }
 
-export function DraftCard({ draft, messageId }: { draft: Draft; messageId: string | null }) {
+export function DraftCard({
+  draft,
+  messageId,
+  index = 0,
+}: {
+  draft: Draft;
+  messageId: string | null;
+  index?: number;
+}) {
+  const comparison = useContext(DraftChoices);
+  const here = messageId && comparison && comparison.choices.get(draftKey(messageId, index, draft));
+  const label = here ? `Draft ${here.number}` : DRAFT_WORDS.draft;
   const env = useMessageEnv();
   const bridge = useBridgeIfAny();
   const [commandsShown] = useShowCommands();
@@ -152,7 +164,7 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
   const length = draftLength(draft);
   const headWords = (
     <>
-      <b>{DRAFT_WORDS.draft}</b>
+      <b>{label}</b>
       <span className="draft-where">{draftHead(draft)}</span>
       <span className="state" data-testid="draft-state">
         <span className="draft-dot" aria-hidden="true" />
@@ -164,7 +176,7 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
     <section
       className="card draft-card"
       role="group"
-      aria-label={`${DRAFT_WORDS.draft}: ${draftHead(draft)}`}
+      aria-label={`${label}: ${draftHead(draft)}`}
       data-kind={draft.kind}
       data-state={discarded ? "discarded" : "draft"}
       data-moved={moved || undefined}
@@ -248,6 +260,7 @@ export function DraftCard({ draft, messageId }: { draft: Draft; messageId: strin
         >
           <CopyFace copied={copied}>{DRAFT_WORDS.copy}</CopyFace>
         </button>
+        {here && here.number === comparison?.choices.size && comparison.button}
         {commandsShown && (
           <button
             type="button"

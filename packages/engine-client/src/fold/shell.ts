@@ -8,6 +8,7 @@ import type {
   DiscoveryState,
   EngineAgent,
   EngineImport,
+  JobsOn,
   ReadStamp,
   Task,
   TaskAsking,
@@ -19,6 +20,7 @@ import type {
   WorkMachine,
 } from "@clawtrate/core";
 import { MAX_OPEN_REQUEST_IDS, plainPreview } from "@clawtrate/core";
+import { appsOf } from "./apps.ts";
 import { botTeamsOf, teamChatOf } from "./bot-teams.ts";
 import { connectionsOf } from "./connections.ts";
 import { serviceLinksOf, serviceWaitsIn } from "./service-links.ts";
@@ -59,6 +61,18 @@ export const needsModel = (
 ): boolean =>
   CHOICE_REQUIRED[bot.agent] && (bot.model === null || bot.modelSubscription !== bot.subscription);
 
+/** The list in Rules, including reads a previous app cannot describe. */
+export function allowedActions(bot: ShellBot): Bot["allowed"] {
+  if (bot.allowed === undefined && bot.allowedReads === undefined) return undefined;
+  return [
+    ...(bot.allowed ?? []).map((each, at) => {
+      const on = bot.allowedOn?.[at];
+      return { ...each, ...(typeof on === "string" && { on }) };
+    }),
+    ...(bot.allowedReads ?? []).map(({ at: _, ...read }) => read),
+  ];
+}
+
 /** A bot as the screens draw it; `avatarUrl` its picture file as last read, null for none. */
 export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | null = null): Bot {
   return {
@@ -66,6 +80,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     name: bot.name,
     // With its id, which bot this is: one made again under the same id is another (#3734).
     createdAt: bot.createdAt,
+    ...(bot.botSequence !== undefined && { botSequence: bot.botSequence }),
     ...(bot.missingFolder !== undefined && {
       missingFolder: bot.missingFolder,
     }),
@@ -83,6 +98,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     ...(bot.usesProfile !== undefined && { usesProfile: bot.usesProfile }),
     commandsRev: bot.commandsRev,
     ...(bot.instructionsRev !== undefined && { instructionsRev: bot.instructionsRev }),
+    ...(bot.filesRev !== undefined && { filesRev: bot.filesRev }),
     ...(bot.rules !== undefined &&
       bot.ruleStatus !== undefined && {
         rules: {
@@ -102,25 +118,36 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
       },
     }),
     ...(bot.google !== undefined && { google: { ...bot.google } }),
-    ...(bot.allowed !== undefined && {
-      allowed: bot.allowed.map((each, at) => {
-        const on = bot.allowedOn?.[at];
-        return { ...each, ...(typeof on === "string" && { on }) };
-      }),
+    ...((bot.allowed !== undefined || bot.allowedReads !== undefined) && {
+      allowed: allowedActions(bot)!,
     }),
-    ...(bot.allowedAt !== undefined && { allowedAt: [...bot.allowedAt] }),
+    ...((bot.allowedAt !== undefined || bot.allowedReads !== undefined) && {
+      allowedAt: [
+        ...(bot.allowedAt ?? bot.allowed?.map(() => null) ?? []),
+        ...(bot.allowedReads ?? []).map(({ at }) => at),
+      ],
+    }),
     ...(bot.keptAlways !== undefined && { keptAlways: [...bot.keptAlways] }),
     ...(bot.tools !== undefined && { tools: [...bot.tools] }),
     ...(bot.runsADay !== undefined && { runsADay: bot.runsADay }),
     ...(bot.weekLimit !== undefined && { weekLimit: bot.weekLimit && { ...bot.weekLimit } }),
     ...(bot.usedAt !== undefined && { usedAt: bot.usedAt }),
     ...(bot.checkIns ? { routinesOn: bot.checkIns } : {}),
+    ...(bot.ownModels !== undefined && { ownModels: { ...bot.ownModels } }),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
+    ...(bot.settledMac !== undefined && {
+      settledMac: bot.settledMac.map(({ id, title, createdAt }) => ({
+        key: id,
+        title: titleOf(title),
+        createdAt,
+      })),
+    }),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
     ...(needsModel(bot) && { needsModel: true as const }),
     ...(bot.arriving === true && { arriving: true as const }),
     ...(bot.cantChat === true && { cantChat: true as const }),
+    ...(bot.cantChatWhy !== undefined && { cantChatWhy: bot.cantChatWhy }),
     ...(bot.cantStartMain === true && { cantStartMain: true as const }),
     // Undo of a rename is offered only for the one it can still undo.
     ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
@@ -132,6 +159,8 @@ export const UNTITLED = "New task";
 
 export const titleOf = (title: string): string => (title === "" ? UNTITLED : title);
 
+const modelRef = (bot: ShellBot, model: string | null) => `${bot.agent}/${model ?? DEFAULT_MODEL}`;
+
 /**
  * What a task runs on, as the screens read a session row's: the model its bot gives it, its own
  * when it has one (each `<agent>/<model>`, the agent's default named `default`), its own effort,
@@ -139,15 +168,14 @@ export const titleOf = (title: string): string => (title === "" ? UNTITLED : tit
  */
 function choiceOf(task: ShellTask, bot: ShellBot | undefined): Partial<Task> {
   if (bot === undefined) return {};
-  const ref = (model: string | null) => `${bot.agent}/${model ?? DEFAULT_MODEL}`;
   const mode = task.fast ?? bot.fast;
   const fast: TaskFast =
     task.fast === null
       ? { mode, from: mode ? "defaults" : "none" }
       : { mode, from: "task", own: task.fast };
   return {
-    inheritedModel: ref(bot.model),
-    ...(task.model === null ? {} : { modelOverride: ref(task.model) }),
+    inheritedModel: modelRef(bot, bot.model),
+    ...(task.model === null ? {} : { modelOverride: modelRef(bot, task.model) }),
     ...(task.effort === null ? {} : { effort: task.effort }),
     fast,
   };
@@ -210,19 +238,35 @@ function askingOf(task: ShellTask): TaskAsking | undefined {
             ...(COMPUTER.includes(action.computer!) ? { computer: action.computer! } : {}),
             ...(action.macLevel === "view" ? { macLevel: action.macLevel } : {}),
             ...(action.macControl === "asked" ? { macControl: action.macControl } : {}),
-            ...(words(action.command) ? { command: action.command } : {}),
-            ...(Array.isArray(action.paths) && action.paths.every(words)
+            ...(words(action.macBlocked) ? { macBlocked: action.macBlocked } : {}),
+            // The one call of its kind: `state-bounds.ts` keeps room for no other.
+            ...(kind === "command" && words(action.command) ? { command: action.command } : {}),
+            ...((kind === "file_change" || kind === "access") &&
+            Array.isArray(action.paths) &&
+            action.paths.every(words)
               ? { paths: [...action.paths] }
               : {}),
-            ...(words(action.tool) ? { tool: action.tool } : {}),
+            ...(kind === "tool" && words(action.server) && { server: action.server }),
+            ...(kind === "tool" && words(action.tool) ? { tool: action.tool } : {}),
+            ...(kind === "tool" && words(action.place?.name) && words(action.place.folder)
+              ? {
+                  place: {
+                    name: action.place.name,
+                    folder: action.place.folder,
+                    ...(action.place.search === true && { search: true as const }),
+                  },
+                }
+              : {}),
           },
         }),
     ...(asking.ownerOnly === true && { ownerOnly: true }),
     ...(asking.byOwner === true && { byOwner: true }),
     ...settingAsked(asking.requestId),
     ...(asking.live === true && { live: true }),
+    ...(asking.kind === "question" && asking.endsWithRun === true && { endsWithRun: true }),
     ...(asking.stopAsking === true && { stopAsking: true }),
     ...(asking.inWords === true && { inWords: true }),
+    ...(words(asking.title) && { title: asking.title }),
   };
 }
 
@@ -293,6 +337,9 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     updatedAt,
     status: waitsForReset ? "idle" : (TASK_STATUS[task.status] ?? "idle"),
     unread: task.unread,
+    readThrough: task.lastSequence,
+    ...(task.suggestionsAfter && { suggestionsAfter: task.suggestionsAfter }),
+    ...(task.replyInProgress && { replyInProgress: true }),
     // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
     ...(task.markedUnreadAt === undefined ? {} : { unreadMarker: task.markedUnreadAt }),
     ...(task.pinned ? { pinned: true } : {}),
@@ -300,12 +347,20 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(waitingFor ? { waitingFor: task.waitingFor as "approval" | "question" } : {}),
     ...(asking === undefined ? {} : { asking }),
     ...openRequestsOf(task),
+    ...(task.status === "waiting" &&
+      task.liveHiddenQuestion === true && { liveHiddenQuestion: true }),
+    ...(task.status === "waiting" && task.liveApproval === true && { liveApproval: true }),
     ...starterOf(task),
     ...choiceOf(task, bot),
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
     ...(task.lastMessageAt === null && { noMessages: true as const }),
     ...(task.cutOff === true && { cutOff: true as const }),
+    ...((task.endedAs === "time-limit" || task.endedAs === "handed-on") && {
+      endedAs: task.endedAs,
+    }),
     ...(waitsForReset && { waitsForReset }),
+    ...(task.status === "failed" &&
+      task.notTriedAgain !== undefined && { notTriedAgain: task.notTriedAgain }),
     ...(task.lastRun && {
       lastRun: {
         id: task.lastRun.turnId,
@@ -313,16 +368,28 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
         ...(task.lastRun.asks === true && { asks: true as const }),
       },
     }),
+    ...(task.running && { running: task.running }),
     ...(task.waitsFor !== undefined && { waitsFor: task.waitsFor }),
+    ...(task.sendsApart === true && { sendsApart: true as const }),
+    ...(task.runningOn !== undefined && { runningOn: task.runningOn }),
     ...(task.activityAt !== undefined &&
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
+    ...(task.teamPreviewBy && { teamPreviewBy: task.teamPreviewBy }),
+    ...(task.askedFromChat && { askedFromChat: task.askedFromChat }),
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
     ...routineRunOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
     ...(task.loadsTools === true && { loadsTools: true as const }),
+    ...(task.limitIn !== undefined && { limitIn: task.limitIn }),
     ...(task.usesMac === true && { usesMac: true as const }),
-    ...(task.mayUseMac === true && { mayUseMac: true as const }),
+    ...(task.sawMac === true && { sawMac: true as const }),
+    ...((task.macNeeds === "accessibility" || task.macNeeds === "recording") && {
+      macNeeds: task.macNeeds,
+    }),
+    ...(task.macPaused === true && { macPaused: true as const }),
+    ...(task.macWaits === true && { macWaits: true as const }),
+    ...(task.mayUseMac === true && { mayUseMac: true as const, createdAt: task.createdAt }),
     ...(task.cantChange === true && { cantChange: true as const }),
     ...(task.cantDelete === true && { cantDelete: true as const }),
     ...(task.cantWrite === true && { cantWrite: true as const }),
@@ -363,6 +430,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   agent: agent.agent,
   state: agent.state,
   ...(agent.canAskFirst === undefined ? {} : { canAskFirst: agent.canAskFirst }),
+  ...(agent.asksNotYet === true && { asksNotYet: true }),
   canInstall: agent.canInstall,
   canSignIn: agent.canSignIn,
   ...(agent.signsInBy === undefined ? {} : { signsInBy: agent.signsInBy }),
@@ -371,6 +439,9 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   installCommand: agent.installCommand,
   ...(!agent.canSignIn && agent.signInCommand !== null && { signInCommand: agent.signInCommand }),
   installing: agent.installing,
+  ...(agent.installStep === undefined ? {} : { installStep: agent.installStep }),
+  ...(agent.installSize === undefined ? {} : { installSize: agent.installSize }),
+  ...(agent.installSlow === true && { installSlow: true }),
   installUnfinished: agent.installUnfinished,
   ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
   ...(agent.version === undefined ? {} : { version: agent.version }),
@@ -388,6 +459,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   lastSignIn: agent.lastSignIn,
   // Absent from an engine that gives no mark: the page then keeps to what it saw running.
   ...(agent.lastSignInId === undefined ? {} : { lastSignInId: agent.lastSignInId }),
+  ...(agent.signingInId === undefined ? {} : { signingInId: agent.signingInId }),
   ...(agent.checkFailed === undefined ? {} : { checkFailed: agent.checkFailed }),
   lookedAt: agent.lookedAt,
 });
@@ -411,8 +483,13 @@ const machineOf = (
         ...(tooOldToAsk && { tooOldToAsk: [...tooOldToAsk] }),
       })),
   }),
+  ...(machine.asksNotYet && {
+    asksNotYet: { ...machine.asksNotYet, agents: machine.asksNotYet.agents.filter(offers) },
+  }),
+  ...(machine.moveLink && { moveLink: machine.moveLink }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),
+  ...(machine.canDuplicate === true && { canDuplicate: true }),
   ...(machine.twoConnected === true && { twoConnected: true }),
   ...(models && { models }),
 });
@@ -434,6 +511,20 @@ const importOf = (shell: Shell): EngineImport | undefined => {
 export const shownBots = (shell: Shell): Shell["bots"] =>
   shell.bots.filter((bot) => bot.status === "ready" || bot.status === "failed");
 
+/** Where each bot's running tasks run: a subscription once a bot, not on each of its tasks. */
+function jobsOf(tasks: readonly ShellTask[]): Map<string, JobsOn[]> {
+  const byBot = new Map<string, JobsOn[]>();
+  for (const { id, botId, runsOn } of tasks) {
+    if (runsOn === undefined) continue;
+    const jobs = byBot.get(botId) ?? [];
+    byBot.set(botId, jobs);
+    const there = jobs.find((each) => each.id === runsOn.id);
+    if (there) there.tasks.push(id);
+    else jobs.push({ ...runsOn, tasks: [id] });
+  }
+  return byBot;
+}
+
 export function foldShell(
   state: ClawtrateState,
   shell: Shell & { changed?: ShellChanges },
@@ -445,21 +536,61 @@ export function foldShell(
   showsPeople: boolean = PEOPLE,
   /** A machine's models, as last read (`createModelsThere`). */
   modelsOn: (machineId: string) => CatalogModel[] | undefined = () => undefined,
+  /** It names the Slack workspace of each (`EngineClientOptions.showsWorkspaces`). */
+  showsWorkspaces = false,
 ): ClawtrateState {
-  const shown = shownBots(shell).map((bot) => botOf(bot, pictureOf(bot)));
+  const jobs = jobsOf(shell.tasks);
+  const visible = shownBots(shell);
+  const shown = visible.map((bot) => {
+    const jobsOn = jobs.get(bot.id);
+    return { ...botOf(bot, pictureOf(bot)), ...(jobsOn && { jobsOn }) };
+  });
   const bots = keep(state.bots, shown, (bot) => bot.id);
-  const grouped: Record<string, Task[]> = {};
-  for (const bot of bots) grouped[bot.id] = [];
-  const byId = new Map(shell.bots.map((bot) => [bot.id, bot]));
-  const waits = showsServiceWaits ? serviceWaitsIn(shell) : undefined;
-  for (const task of shell.tasks) {
+  const grouped = new Map<
+    string,
+    {
+      bot: ShellBot;
+      held: Task[];
+      index: number;
+      byKey?: Map<string, Task>;
+      rows?: Task[];
+    }
+  >();
+  for (const bot of visible)
+    grouped.set(bot.id, { bot, held: state.tasksByBot[bot.id] ?? [], index: 0 });
+  const waits = showsServiceWaits ? serviceWaitsIn(shell, showsWorkspaces) : undefined;
+  const changed = shell.changed && new Set(shell.changed.at);
+  for (const [place, task] of shell.tasks.entries()) {
+    const group = grouped.get(task.botId);
+    if (!group) continue;
+    const { bot, held } = group;
+    const index = group.index++;
+    let row = held[index];
+    if (row?.key !== task.id) {
+      group.byKey ??= new Map(held.map((each) => [each.key, each]));
+      row = group.byKey.get(task.id);
+    }
+    // A task the engine didn't resend can still inherit new defaults or gain or lose a wait.
     const serviceWaits = waits?.get(task.id);
-    const row = taskOf(task, byId.get(task.botId));
-    grouped[task.botId]?.push(serviceWaits ? { ...row, serviceWaits } : row);
+    if (
+      !row ||
+      !changed ||
+      changed.has(place) ||
+      row.inheritedModel !== modelRef(bot, bot.model) ||
+      row.fast?.mode !== (task.fast ?? bot.fast) ||
+      (row.serviceWaits !== serviceWaits &&
+        JSON.stringify(row.serviceWaits) !== JSON.stringify(serviceWaits))
+    ) {
+      const next = taskOf(task, bot);
+      if (serviceWaits) next.serviceWaits = serviceWaits;
+      if (!row || !same(row, next)) row = next;
+    }
+    if (row !== held[index]) group.rows ??= held.slice(0, index);
+    group.rows?.push(row);
   }
   const tasksByBot: Record<string, Task[]> = {};
-  for (const [botId, tasks] of Object.entries(grouped)) {
-    tasksByBot[botId] = keep(state.tasksByBot[botId], tasks, (task) => task.key);
+  for (const [botId, { held, rows, index }] of grouped) {
+    tasksByBot[botId] = rows ?? (index === held.length ? held : held.slice(0, index));
   }
   const sameTasks =
     Object.keys(tasksByBot).length === Object.keys(state.tasksByBot).length &&
@@ -483,6 +614,12 @@ export function foldShell(
     held.botsRead != null &&
     same(held.botsRead, read);
   // The engine's turn limit, which the engine keeps and enforces: Settings reads it here.
+  const freeModelChoice =
+    shell.settings?.freeModels !== true
+      ? undefined
+      : shell.settings.canResetFreeModels === true
+        ? "chosen"
+        : "legacy";
   const minutes = shell.settings?.turnLimitMinutes;
   const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
   // Whether the bots may use T3 Code. An engine from before the switch says nothing, as one with it off.
@@ -509,6 +646,15 @@ export function foldShell(
   // Whether this computer joined another engine, and its last move there.
   const work = shell.work;
   const sameWork = JSON.stringify(work) === JSON.stringify(state.engineWork);
+  // Whether it was copied from another computer. A state this app doesn't know is one to ask about.
+  const copied = (shell.copied || shell.copiedFrom) && {
+    ...(shell.copied && {
+      state: shell.copied === "not-here" ? ("not-here" as const) : ("asking" as const),
+    }),
+    ...(shell.copiedFrom && { from: shell.copiedFrom }),
+    ...(shell.copiedPhones === true && { phones: true as const }),
+  };
+  const sameCopied = JSON.stringify(copied) === JSON.stringify(state.engineCopied);
   // The devices waiting for a yes, to a connection that may change settings.
   const joining = shell.joining && {
     letIn: shell.joining.letIn === true,
@@ -540,8 +686,13 @@ export function foldShell(
   const tunnel = owner && full ? tunnelOf(full) : lookedTunnel(shell.tunnel);
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
+  const savedAnswers = typeof shell.savedAnswers === "number" ? shell.savedAnswers : undefined;
+  const { profileRev } = shell;
   const makesNone = shell.cantMakeBots === true;
+  const runsHeld = shell.runsHeld === true;
+  const reviews = shell.reviewsStarts === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
+  const checksTurnLimit = shell.checksTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
   const ownersAlone = shell.ownersAlone === true;
   // A device that is nobody's changes nothing that `manage` lets one change.
@@ -552,7 +703,10 @@ export function foldShell(
     (didOnlyRead ? state.connection.scopes.includes("manage") : state.connection.canManage);
   const sameOwner =
     ownersDevice === (state.connection.ownersDevice === true) &&
+    savedAnswers === state.connection.savedAnswers &&
+    profileRev === state.connection.profileRev &&
     cantSetTurnLimit === (state.connection.cantSetTurnLimit === true) &&
+    checksTurnLimit === (state.connection.checksTurnLimit === true) &&
     cantRunComputer === (state.connection.cantRunComputer === true) &&
     ownersAlone === (state.connection.ownersAlone === true) &&
     onlyReads === didOnlyRead &&
@@ -563,6 +717,9 @@ export function foldShell(
   const serviceLinks = serviceLinksOf(state, shell);
   const botTeams = botTeamsOf(shell);
   const sameTeams = JSON.stringify(botTeams) === JSON.stringify(state.botTeams);
+  const apps = appsOf(shell);
+  const widgets = shell.changed ? (shell.widgets ?? state.widgets) : shell.widgets;
+  const sameApps = JSON.stringify(apps) === JSON.stringify(state.apps);
   const taskNews = shell.changed?.news;
   if (
     taskNews === undefined &&
@@ -570,11 +727,16 @@ export function foldShell(
     connections === state.connections &&
     people === state.people &&
     sameTeams &&
+    sameApps &&
+    shell.removedAppsWithoutBot === state.removedAppsWithoutBot &&
+    widgets === state.widgets &&
     bots === state.bots &&
     sameTasks &&
     sameDiscovery &&
     sameLimit &&
+    state.freeModelChoice === freeModelChoice &&
     sameAgents &&
+    shell.lastEndedImportId === state.lastEndedImportId &&
     sameImport &&
     sameLan &&
     sameTunnel &&
@@ -582,20 +744,47 @@ export function foldShell(
     sameMachines &&
     elsewhere === (state.botsElsewhere === true) &&
     makesNone === (state.cantMakeBots === true) &&
+    runsHeld === (state.runsHeld === true) &&
+    reviews === (state.reviewsStarts === true) &&
     sameWork &&
+    sameCopied &&
     sameJoining
   )
     return state;
   // An import that ended leaves the state, and so does work an engine no longer sends.
   const { connections: _accounts, serviceLinks: _links, workMachines: _machines, ...base } = state;
-  const { engineImport: _ended, engineWork: _work, joining: _joins, ...others } = base;
-  const { botTeams: _teams, botsElsewhere: _elsewhere, cantMakeBots: _none, ...known } = others;
-  const { people: _people, ...rest } = known;
+  const {
+    engineImport: _ended,
+    lastEndedImportId: _last,
+    engineWork: _work,
+    engineCopied: _copied,
+    joining: _joins,
+    ...others
+  } = base;
+  const {
+    botTeams: _teams,
+    botsElsewhere: _elsewhere,
+    cantMakeBots: _none,
+    reviewsStarts: _reviews,
+    runsHeld: _held,
+    ...known
+  } = others;
+  const {
+    people: _people,
+    apps: _apps,
+    removedAppsWithoutBot: _removed,
+    widgets: _widgets,
+    freeModelChoice: _choice,
+    ...rest
+  } = known;
   const {
     lan: _gone,
     tunnel: _tunnel,
     ownersDevice: _was,
+    savedAnswers: _saved,
+    profileRev: _profile,
     cantSetTurnLimit: _limit,
+    checksTurnLimit: _checksLimit,
     cantRunComputer: _runs,
     ownersAlone: _alone,
     onlyReads: _reads,
@@ -606,18 +795,26 @@ export function foldShell(
     ...(connections && { connections }),
     ...(serviceLinks && { serviceLinks }),
     ...(botTeams && { botTeams: sameTeams ? state.botTeams! : botTeams }),
+    ...(apps && { apps: sameApps ? state.apps! : apps }),
+    ...(shell.removedAppsWithoutBot && { removedAppsWithoutBot: true }),
+    ...(widgets && { widgets }),
     ...(workMachines && { workMachines: sameMachines ? state.workMachines! : workMachines }),
     ...(elsewhere && { botsElsewhere: true as const }),
     ...(makesNone && { cantMakeBots: true as const }),
+    ...(runsHeld && { runsHeld: true as const }),
+    ...(reviews && { reviewsStarts: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     ...(taskNews && { taskNews }),
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
+    ...(freeModelChoice !== undefined && { freeModelChoice }),
     ...((state.t3Code === true) === t3Code ? {} : { t3Code }),
     ...(sameAgents ? {} : { engineAgents: agents }),
+    ...(shell.lastEndedImportId && { lastEndedImportId: shell.lastEndedImportId }),
     ...(running && { engineImport: sameImport ? state.engineImport! : running }),
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
+    ...(copied && { engineCopied: sameCopied ? state.engineCopied! : copied }),
     ...(people !== undefined && { people }),
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
     ...(sameLan && sameTunnel && sameOwner
@@ -629,7 +826,10 @@ export function foldShell(
             ...(lan && { lan }),
             ...(tunnel && { tunnel }),
             ...(ownersDevice && { ownersDevice }),
+            ...(savedAnswers !== undefined && { savedAnswers }),
+            ...(profileRev !== undefined && { profileRev }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),
+            ...(checksTurnLimit && { checksTurnLimit }),
             ...(cantRunComputer && { cantRunComputer }),
             ...(ownersAlone && { ownersAlone }),
             ...(onlyReads && { onlyReads }),

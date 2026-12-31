@@ -37,9 +37,19 @@ describe("moving this computer's bots through the client", () => {
     await machines(true);
     mac.clock.advance(ASK_AGAIN_MS);
     await until(here.client, (state) => state.engineWork?.move?.waitsForAllow);
-    expect(await there.apply({ type: "moveAllow", machineId, bots: 1 })).toEqual({
+    const linkId = there.client.state.workMachines!.find((each) => each.id === machineId)!.moveLink!
+      .id;
+    expect(
+      await there.apply({ type: "moveAllow", machineId, bots: 1, linkId: "earlier" }),
+    ).toMatchObject({
+      kind: "refused",
+    });
+    expect(await there.apply({ type: "moveAllow", machineId, bots: 1, linkId })).toEqual({
       kind: "allowed",
     });
+    await until(there.client, (state) =>
+      state.workMachines?.some((each) => each.id === machineId && each.moveLink?.bots === 1),
+    );
     mac.clock.advance(ASK_AGAIN_MS);
     await until(here.client, (state) => state.engineWork?.move?.state === "moved");
     await machines(false);

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   FURTHER_TRIES,
   installTries,
+  timeline,
   tryAgain,
   TRIES,
   type Asked,
@@ -68,6 +69,23 @@ describe("whether the install proof asks for an install again", () => {
     expect(tryAgain([busy, busy])).toBe(false);
     expect(tryAgain([down, { answer: "installer-failed", hops: [site(200)] }])).toBe(false);
     expect(tryAgain([down, failed(site(404))])).toBe(false);
+  });
+});
+
+describe("what the install proof says of an install that went wrong", () => {
+  it("#5785: names each look and start with its times after the press, one begun before it too", () => {
+    const steps = [
+      { what: "a look at codex", began: 100, ended: 900, says: "found" },
+      { what: "a look at opencode", began: 960, ended: 1_040, says: "not found" },
+      { what: "a look at opencode", began: 1_500 },
+      { what: "an installer or a sign-in", began: 1_010, ended: 1_490, says: "ended with 0" },
+    ];
+    expect(timeline(steps, 1_000)).toBe(
+      "a look at opencode, from -40 ms to 40 ms: not found; " +
+        "an installer or a sign-in, from 10 ms to 490 ms: ended with 0; " +
+        "a look at opencode, from 500 ms: still runs",
+    );
+    expect(timeline(steps.slice(0, 1), 1_000)).toBe("nothing");
   });
 });
 

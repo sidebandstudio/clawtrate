@@ -13,9 +13,9 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "@clawtrate/engine-client";
-import { GIVE_UP_MS, type ClawtrateState } from "@clawtrate/core";
+import { GIVE_UP_MS, RESTART_WAIT_MS, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
-import { startEngine } from "@clawtrate/engine";
+import { startEngine, type StartEngineOptions } from "@clawtrate/engine";
 import { readdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -34,8 +34,9 @@ import {
   type ComputerStore,
   type OtherComputerRuntime,
 } from "../src/host/other-computer.ts";
-import { followEngine, MAX_REQUESTS_KEPT, startNotifications } from "../src/main/notifications.ts";
+import { followEngine, startNotifications } from "../src/main/notifications.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
+import { heldWaits } from "./machines/engine-box.ts";
 
 const SECRET = "owner-secret-6c1f-4a2b-9d0e-7b3a-11ce";
 const agents = (turns: ScriptStep[][] = [[{ type: "say", pieces: ["Hi"] }]]) =>
@@ -99,6 +100,7 @@ async function otherComputer(
   home = join(tempDir("other-"), "home"),
   port?: number,
   turns?: ScriptStep[][],
+  update?: StartEngineOptions["update"],
 ) {
   const engine = await startEngine({
     home,
@@ -107,6 +109,7 @@ async function otherComputer(
     env: {},
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
     ...(port === undefined ? {} : { port }),
+    ...(update === undefined ? {} : { update }),
   });
   onTestFinished(() => engine.close());
   const owner = createEngineClient({
@@ -622,6 +625,7 @@ describe("bots on another computer", () => {
               payload.mailFiles,
               payload.t3Code,
               payload.drafts,
+              payload.limitIn,
             ];
           send(data);
         };
@@ -632,8 +636,8 @@ describe("bots on another computer", () => {
     await connectedTo(runtime, "studio");
     expect(dialled).toHaveLength(2);
     expect(said).toEqual([
-      [true, true, true, true, true],
-      [true, true, true, true, true],
+      [true, true, true, true, true, true],
+      [true, true, true, true, true, true],
     ]);
   });
 
@@ -1015,6 +1019,42 @@ describe("bots on another computer", () => {
     await otherComputer(other.home, other.engine.port);
     await connectedTo(runtime, "studio");
     expect(runtime.client.state.connection.wait).toBeUndefined();
+  });
+
+  it("#5984: a computer whose engine restarts on its update is not given up on however long that takes, and is once the restart's own wait is over", async () => {
+    const clock = { at: 1_000_000 };
+    const local = await thisMac();
+    // Its update's program never answers: the engine goes under it.
+    const other = await otherComputer(undefined, undefined, undefined, () => new Promise(() => {}));
+    await seedOther(other.owner);
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+      () => clock.at,
+    );
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    const waits = heldWaits(RESTART_WAIT_MS);
+    await session.apply({ type: "updateEngine", now: true });
+    const { store } = runtime.client;
+    await until(store, (state) => state.engineUpdate?.phase === "updating");
+    await other.owner.stop();
+    await other.engine.close();
+    await until(store, (state) => state.engineUpdate?.phase === "restarting");
+    clock.at += GIVE_UP_MS;
+    const tried = runtime.client.state.connection.wait?.failed ?? 0;
+    await until(store, (state) => (state.connection.wait?.failed ?? 0) >= tried + 2);
+    expect(runtime.client.state.connection.wait?.gaveUp).toBeUndefined();
+    expect(runtime.client.state.engineUpdate).toEqual({ phase: "restarting" });
+    waits.pass(RESTART_WAIT_MS);
+    const gaveUp = await until(store, (state) => state.connection.wait?.gaveUp);
+    expect(gaveUp).toEqual({ why: "unreachable" });
+    expect(runtime.client.state.engineUpdate).toMatchObject({
+      phase: "failed",
+      reason: "not-running",
+    });
   });
 
   it("F-150: Try now starts a fresh connection when the client stopped with no address", async () => {
@@ -1442,7 +1482,7 @@ describe("#2112: With Tailscale on this computer", () => {
   });
 });
 
-it("#3875 review: across 100 pairings again, questions answered meanwhile keep no more than MAX_REQUESTS_KEPT open", async () => {
+it("#3875 review: across 100 pairings, forgetting a computer closes its question exactly once", async () => {
   const count = 100;
   const local = await thisMac();
   const remote = await otherComputer(
@@ -1531,6 +1571,7 @@ it("#3875 review: across 100 pairings again, questions answered meanwhile keep n
     oldIds.add(homeId);
     await runtime.forget(homeId);
     expect(runtime.homeClients().has(homeId)).toBe(false);
+    expect(handles[i]!.closes).toBe(1);
     const question = await until(
       remote.owner.store,
       (state) => state.transcripts[key]?.questions[0],
@@ -1551,9 +1592,8 @@ it("#3875 review: across 100 pairings again, questions answered meanwhile keep n
       ),
     );
   }
-  // Each was answered while its computer was forgotten, so nothing here could match it. Past the
-  // limit the oldest were closed, and a stop closes what is kept: never more than the limit open.
-  expect(handles.filter((entry) => entry.closes === 1)).toHaveLength(count - MAX_REQUESTS_KEPT);
+  // Neither an answer while the computer is gone nor a new pairing closes a banner again.
+  expect(handles.every((entry) => entry.closes === 1)).toBe(true);
   notifications.stop();
   expect(handles.every((entry) => entry.closes === 1)).toBe(true);
   expect(statuses).toHaveLength(count);
@@ -1706,7 +1746,9 @@ it("#3971: a computer added again while its session is good keeps its id, its pl
   const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
   const { runtime } = await app(await thisMac(), store);
   expect(await runtime.connect(await studio.link())).toEqual({ kind: "connected" });
-  const botId = await until(runtime.client.store, (state) => state.bots[0]?.id);
+  const first = await until(runtime.client.store, (state) => state.bots[0]);
+  const botId = first.id;
+  expect(first.createdAt).toEqual(expect.any(Number));
   const id = runtime.client.state.botHomeId!;
   expect(await runtime.rename(id, "Den")).toEqual({ state: "renamed" });
   const notifications = await switchesOver(runtime);
@@ -1722,6 +1764,12 @@ it("#3971: a computer added again while its session is good keeps its id, its pl
     [officeId, false],
   ]);
   expect(codeHomes(runtime)[0]).toMatchObject({ name: "Den", called: "Den" });
+  // Connecting can finish before the new session lists its bots. The switch follows this bot
+  // only once its creation time matches, even though the computer has the same id.
+  const back = await until(runtime.client.store, (state) =>
+    state.bots.find((bot) => bot.id === botId),
+  );
+  expect(back.createdAt).toBe(first.createdAt);
   expect((await notifications.get()).off).toEqual([botId]);
   // The next launch reads it by that id too, and its earlier session is let go there.
   await runtime.written();

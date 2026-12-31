@@ -388,6 +388,34 @@ for (const size of skillSizes)
   });
 
 for (const size of skillSizes)
+  test.describe(`a bot's own skills that wait at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#2112: each of the bot's own skills still in its archive has a row that says why, also beside a newer one of its name", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PANE}&skills=waiting`, "dark");
+      await onEngine(page);
+      const skills = skillsOf(page);
+      await expect(skills.locator('button[data-bs="skill-tide-table"] small')).toHaveCount(0);
+      const rows = skills.locator('[data-skill-source="archive"]');
+      await expect(rows).toHaveCount(2);
+      await expect(rows.first()).toContainText("Codex doesn't see the newer skill now.");
+      await expect(rows.last()).toContainText("can't check .claude/skills in the bot's folder.");
+      for (const row of await rows.all()) {
+        await expect(row).toContainText("The bot's own skill is still in its archive");
+        await expect(row).toContainText("Otto's own");
+        await expect(row.getByRole("button")).toHaveCount(0);
+        expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      }
+      await skills.scrollIntoViewIfNeeded();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(skills).toHaveScreenshot(`bot-skills-waiting-dark-${size.name}.png`);
+    });
+  });
+
+for (const size of skillSizes)
   test.describe(`new skill at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
@@ -408,5 +436,52 @@ for (const size of skillSizes)
       await expect(description).toHaveValue("Read the tides");
       await expect(name).toHaveValue("tide-table");
       await expect(add).toHaveScreenshot(`bot-skills-typing-${size.name}.png`);
+    });
+  });
+
+for (const size of skillSizes)
+  test.describe(`a skill being changed at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5912: a change to a skill is there after Back, with Cancel, and beside what the skill says once that changed", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PANE}&skills=own`, "dark");
+      await onEngine(page);
+      const row = skillsOf(page).getByRole("button", { name: /^disk-report/ });
+      const skill = page.getByTestId("skill-page");
+      const text = skill.getByRole("textbox", { name: "Instructions" });
+      await row.click();
+      await expect(text).toHaveValue(/^List the ten largest folders\.\n?$/);
+      await expect(skill.getByRole("button", { name: "Cancel" })).toHaveCount(0);
+      await text.fill("List the five largest folders.");
+      await skill.getByRole("button", { name: "Back to settings" }).click();
+      await row.click();
+      await expect(text).toHaveValue("List the five largest folders.");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(skill).toHaveScreenshot(`bot-skills-changed-dark-${size.name}.png`);
+
+      await skill.getByRole("button", { name: "Back to settings" }).click();
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type !== "readBotSkill") return answer;
+          return { ...(answer as object), text: "List every folder.", hash: "b".repeat(64) };
+        };
+      });
+      await row.click();
+      await expect(skill.getByTestId("skill-since")).toContainText("List every folder.");
+      await expect(text).toHaveValue("List the five largest folders.");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(skill).toHaveScreenshot(`bot-skills-since-dark-${size.name}.png`);
+      await skill.getByRole("button", { name: "Cancel" }).click();
+      await expect(text).toHaveValue("List every folder.");
+      await expect(text).toBeFocused();
     });
   });

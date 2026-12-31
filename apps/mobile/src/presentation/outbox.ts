@@ -4,7 +4,9 @@
 // line under it while its delivery needs saying; once history holds it, core takes it out of the
 // outbox as the history row comes in, so it shows exactly once. Messages that wait (queued, held,
 // not sent after a Stop) come last, where the desktop's shelf is, with its actions. One the engine
-// client holds for the connection says Sends when reconnected, with Take back. Sends when
+// client holds for the connection says Sends when reconnected, with Take back; one on its way
+// says Sending again… after a reconnect, Still sending… with Take back once `STILL_SENDING_MS`
+// pass unanswered, and Taking it back…, with nothing to press, while Take back asks. Sends when
 // it's done, Edit on the engine, Tell it now (not while the run stops or a question is pending, nor on the engine while
 // the running turn takes no message) and Cancel; Held, Edit and Cancel; Not
 // sent, Send or Send again and Remove; Couldn't start, Try again and Delete. With a team, a waiting
@@ -32,6 +34,7 @@ import {
 import {
   couldNotStart,
   heldByEngine,
+  ON_ITS_WAY_WORDS,
   outgoingBubbles,
   questionPending,
   sendName,
@@ -90,6 +93,7 @@ export type OutgoingRow<C extends string = MessageCommand> = {
 export type ShownRow = ChatRow | OutgoingRow;
 
 export const OUTBOX_WORDS = {
+  ...ON_ITS_WAY_WORDS,
   sending: "Sending",
   sent: "Sent",
   reconnect: "Sends when reconnected",
@@ -146,8 +150,10 @@ export function outgoingRow(
   /** On the engine, its machine's name. */
   on?: string,
   machines?: readonly WorkMachine[],
+  /** It has gone `STILL_SENDING_MS` with nothing said of it (`goesUnsaid`). */
+  still = false,
 ): OutgoingRow {
-  const row = drawnRow(message, connected, answersHere, sendNow, on, machines);
+  const row = drawnRow(message, connected, answersHere, sendNow, on, machines, still);
   const W = OUTBOX_WORDS;
   return {
     ...row,
@@ -174,6 +180,7 @@ function drawnRow(
   sendNow: boolean,
   on: string | undefined,
   machines: readonly WorkMachine[] | undefined,
+  still: boolean,
 ): OutgoingRow {
   const row: OutgoingRow = {
     kind: "outgoing",
@@ -209,12 +216,17 @@ function drawnRow(
     case "sending":
       // Only one that waits for the connection: one the engine never answered is not sent again.
       if (message.unanswered) return row;
-      if (connected && message.carried !== "waiting") return { ...row, caption: W.sending };
-      return {
-        ...row,
-        caption: W.reconnect,
-        actions: message.onItsWay && message.status === "sending" ? [TAKE_BACK] : [],
-      };
+      if (message.takingBack) return { ...row, caption: W.takingBack };
+      if (!connected || message.carried === "waiting")
+        return {
+          ...row,
+          caption: W.reconnect,
+          actions: message.onItsWay && message.status === "sending" ? [TAKE_BACK] : [],
+        };
+      if (message.carried === "again") return { ...row, caption: W.again };
+      return still
+        ? { ...row, caption: W.still, actions: [TAKE_BACK] }
+        : { ...row, caption: W.sending };
     case "checking":
       return { ...row, caption: W.checking };
     case "unknown":
@@ -316,7 +328,8 @@ export function spokenState(
   if (message)
     return outgoingRow(message, connected, true, answersHere, false, on, machines).status;
   const W = outboxWords(on);
-  const onItsWay = said === W.sending || said === W.reconnect || said === W.checking;
+  const onItsWay =
+    said === W.sending || said === W.reconnect || said === W.again || said === W.checking;
   if (onItsWay && !historyRead) return said;
   // Gone on its way: history holds it. Gone otherwise: removed or cancelled.
   return onItsWay ? W.sent : null;
@@ -399,6 +412,8 @@ export function withOutgoing(
   sendsNow = true,
   /** On the engine, the machines bots work on: a message waits for one that isn't connected. */
   machines?: readonly WorkMachine[],
+  /** The messages on their way that have gone `STILL_SENDING_MS` with nothing said of them. */
+  still: ReadonlySet<string> = new Set(),
 ): ShownRow[] {
   const active = activeRun(transcript);
   const { foot, resent } = endPlaces(transcript);
@@ -419,7 +434,16 @@ export function withOutgoing(
     if (each.id.startsWith("live:")) live.set(each.id.slice("live:".length), at);
   });
   const row = (message: OutgoingMessage) =>
-    outgoingRow(message, connected, writes, answersHere, false, on);
+    outgoingRow(
+      message,
+      connected,
+      writes,
+      answersHere,
+      false,
+      on,
+      undefined,
+      still.has(message.id),
+    );
   const running = rows.findIndex((each) => each.kind === "running");
   const end = running < 0 ? rows.length : running;
   const footStart = live.values().next().value ?? end;

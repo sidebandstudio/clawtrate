@@ -5,7 +5,9 @@
 // Windows and Linux quit when their last window closes.
 
 import {
+  endsWithEngine,
   noticeName,
+  RECORDING_DRAFT,
   openServiceWaits,
   waitsForPerson,
   type ClawtrateState,
@@ -15,6 +17,8 @@ import type { ComputerActivity } from "@clawtrate/engine";
 import type { EngineClient } from "@clawtrate/engine-client";
 import type { MachinesRuntime } from "../host/machines.ts";
 import type { ThisMac } from "../host/this-mac.ts";
+import type { PageEdits } from "../page-edits.ts";
+import { whereLost, type LostWords } from "./lost-words.ts";
 
 /** What a line of the menu does when chosen. */
 export type MenuBarAction = "open" | "quit" | NoticeTarget;
@@ -24,8 +28,11 @@ export type MenuBarLine =
   | { kind: "separator" }
   | { kind: "action"; label: string; action: MenuBarAction };
 
-/** The menu bar item: the count beside its image ("" for none) and its menu. */
-export type MenuBar = { count: string; lines: MenuBarLine[] };
+/**
+ * The menu bar item: the count beside its image ("" for none) and its menu. `control` is there while
+ * a bot of the app's own engine has this Mac, with whether someone took control of it.
+ */
+export type MenuBar = { count: string; lines: MenuBarLine[]; control?: { paused: boolean } };
 
 /** The state the decisions read: the engine's, or null when the app runs on no engine. */
 type Engine = Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> | null;
@@ -54,6 +61,30 @@ export function quitQuestion(engine: NonNullable<Engine>): string | null {
   if (working.length > 1) return `${working.length} bots are still working. Quit and stop them?`;
   const bot = engine.bots.find((bot) => bot.id === working[0]);
   return `${noticeName(bot?.name ?? "") ?? "A bot"} is still working. Quit and stop it?`;
+}
+
+/** The bots with a run the engine's stop ends: at work, or waiting for approval or a hidden answer. */
+export const stoppedBotIds = ({ tasksByBot }: NonNullable<Engine>): string[] =>
+  Object.keys(tasksByBot).filter((id) => tasksByBot[id]!.some(endsWithEngine));
+
+/** What a yes covers: on Windows each run that the engine's stop ends, elsewhere its bot. */
+const stoppedRuns = (engine: NonNullable<Engine>): string[] =>
+  process.platform === "win32"
+    ? Object.values(engine.tasksByBot)
+        .flat()
+        .filter(endsWithEngine)
+        .map((task) => `${task.botId} ${task.running?.turnId ?? task.key}`)
+    : stoppedBotIds(engine);
+
+/** `quitQuestion`, and its words where quitting also ends a request. */
+function stopQuestion(engine: NonNullable<Engine>, stops: string[]): string | null {
+  const working = workingBotIds(engine).length;
+  const hidden = stops.some((id) => engine.tasksByBot[id]!.some((task) => task.liveHiddenQuestion));
+  if (!hidden && stops.length === working) return quitQuestion(engine);
+  if (stops.length > 1)
+    return `${stops.length} bots are ${working ? "still working or " : ""}waiting for ${hidden ? "you" : "approval"}. Quit and stop them?`;
+  const bot = engine.bots.find((bot) => bot.id === stops[0]);
+  return `${noticeName(bot?.name ?? "") ?? "A bot"} is waiting for ${hidden ? "a hidden answer" : "approval"}. Quit and stop it?`;
 }
 
 /**
@@ -85,40 +116,126 @@ const answers = (background: NonNullable<Background>) =>
 const hasBots = (background: Background): boolean =>
   !!background?.joined && (!answers(background) || background.client.state.bots.length > 0);
 
-/** A quit's question as its dialog shows it: the default button first, the quit next, Cancel last. */
+/** A quit's question as its dialog shows it: the default button first, and the quit next. */
 export type QuitDialog = { message: string; detail?: string; buttons: string[] };
 
-/** `stops`: the own bots it says the quit stops. `keeps`: its sentence of who keeps working, or "". */
-type QuitAsk = { dialog: QuitDialog; stops: string[]; keeps: string };
-
 /**
- * What a quit asks: only about a working bot of the app's own, every time. With background bots it
- * adds what becomes of them. A restart for an update (`update`) comes back by itself, so it doesn't.
+ * `stops`: what it says the quit stops (`stoppedRuns`). `keeps`: its sentence of who keeps working,
+ * or "". `loses`: the words it says the quit loses, by their keys.
  */
-export function quitAsk(own: Engine, background: Background, update = false): QuitAsk | null {
-  const message = own && quitQuestion(own);
-  if (!message) return null;
-  const stops = workingBotIds(own);
-  const buttons = ["Keep working", "Quit and stop", "Cancel"];
-  if (update || !background || !hasBots(background))
-    return { dialog: { message, buttons }, stops, keeps: "" };
-  const keeps = answers(background)
-    ? "On this Mac, only bots that run in the background keep working. "
-    : "";
-  const detail = `${keeps}Notifications on this Mac stop until you open Clawtrate again.`;
-  return { dialog: { message, detail, buttons }, stops, keeps };
+type QuitAsk = {
+  dialog: QuitDialog;
+  stops: string[];
+  keeps: string;
+  loses: string[];
+  entries?: number;
+  edits?: PageEdits;
+};
+
+/** What was chosen; undefined where nothing had to be asked. */
+type QuitAnswer = "keep" | "stop" | "cancel" | undefined;
+
+export type { PageEdits };
+const none: PageEdits = { pages: 0, files: 0 };
+const moreEdits = (now = none, before = none) =>
+  now.pages > before.pages ||
+  now.files > before.files ||
+  now.marks?.some((mark) => !before.marks?.includes(mark)) === true;
+
+export function quitAsk(
+  own: Engine,
+  background: Background,
+  update = false,
+  lost: LostWords = new Map(),
+  entries = 0,
+  edits: PageEdits = none,
+): QuitAsk | null {
+  const ask = botsAndWords(own, background, update, lost);
+  const { pages, files } = edits;
+  if (!entries && !pages && !files) return ask;
+  const parts = [
+    entries && (entries === 1 ? "1 unsaved app entry" : `${entries} unsaved app entries`),
+    files && (files === 1 ? "1 unsent attachment" : `${files} unsent attachments`),
+    pages && (pages === 1 ? "changes on 1 page" : `changes on ${pages} pages`),
+  ].filter(Boolean);
+  const count =
+    parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
+  if (!ask)
+    return {
+      dialog: {
+        message: `Quit and lose ${count}?`,
+        buttons: entries ? ["Keep working", "Quit anyway", "Cancel"] : ["Cancel", "Quit anyway"],
+      },
+      stops: [],
+      keeps: "",
+      loses: [],
+      entries,
+      edits,
+    };
+  const loss = `Quitting now will lose ${count}.`;
+  ask.dialog.detail = [ask.dialog.detail, loss].filter(Boolean).join(" ");
+  return { ...ask, entries, edits };
 }
 
 /**
- * What a client's engine said while a question held this process: an answer to a read comes after
- * it. An engine that is gone says so instead, and one that says nothing is waited for `ms`.
+ * What a quit asks: about the app's own bots it stops, the words it loses (#6988) and a waiting
+ * recording (#7096). With background bots it adds to the first what becomes
+ * of them. A restart for an update (`update`) comes back by itself, so it doesn't.
+ */
+function botsAndWords(
+  own: Engine,
+  background: Background,
+  update: boolean,
+  lost: LostWords,
+): QuitAsk | null {
+  const stops = own ? stoppedRuns(own) : [];
+  // Restart has already asked about the recording in its own confirmation.
+  const words = new Map(lost);
+  const key = [...words.keys()].find((each) => each.startsWith(RECORDING_DRAFT));
+  if (key) words.delete(key);
+  const recording = !update && key ? lost.get(key) : undefined;
+  const loses = [...(update ? words : lost).keys()];
+  const message = own && stopQuestion(own, stoppedBotIds(own));
+  const alsoRecording = recording ? `${recording} Quitting discards it.` : "";
+  if (!message) {
+    if (loses.length === 0) return null;
+    const detail = words.size ? [whereLost(words), alsoRecording].filter(Boolean).join(" ") : "";
+    const dialog = {
+      message: words.size
+        ? "Some of your words can't be kept. Quit and lose them?"
+        : `${recording} Quit and lose it?`,
+      ...(detail && { detail }),
+      buttons: ["Cancel", "Quit anyway"],
+    };
+    return { dialog, stops, keeps: "", loses };
+  }
+  const also = [
+    words.size ? `You'd also lose words that can't be kept. ${whereLost(words)}` : "",
+    alsoRecording,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const buttons = ["Keep working", "Quit and stop", "Cancel"];
+  if (update || !background || !hasBots(background))
+    return { dialog: { message, ...(also && { detail: also }), buttons }, stops, keeps: "", loses };
+  const keeps = answers(background)
+    ? "On this Mac, only bots that run in the background keep working. "
+    : "";
+  const detail = `${also && `${also} `}${keeps}Notifications on this Mac stop until you open Clawtrate again.`;
+  return { dialog: { message, detail, buttons }, stops, keeps, loses };
+}
+
+/**
+ * What a client's engine has said by now, also while a question held this process: an answer to a
+ * read comes after it. An engine that is gone says so instead, and one that says nothing is waited
+ * for `ms`.
  */
 export async function caughtUp(
   clients: Pick<EngineClient, "readNow" | "store">[],
   ms = 1_000,
-): Promise<void> {
+): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<void>((resolve) => (timer = setTimeout(resolve, ms)));
+  const late = new Promise<false>((resolve) => (timer = setTimeout(() => resolve(false), ms)));
   const over = new AbortController();
   // No read goes on a connection that is closing. It still says connected a moment longer.
   const left = ({ store }: Pick<EngineClient, "store">) =>
@@ -129,22 +246,40 @@ export async function caughtUp(
       over.signal.addEventListener("abort", store.subscribe(check));
       check();
     });
-  const read = clients.map((client) => client.readNow("devices.list", {}) ?? left(client));
-  await Promise.race([Promise.allSettled(read), late]);
+  const read = clients.map(
+    (client) =>
+      client.readNow("devices.list", {})?.then(
+        () => true,
+        () => false,
+      ) ?? left(client).then(() => false),
+  );
+  const current = await Promise.race([
+    Promise.all(read).then((results) => results.every(Boolean)),
+    late,
+  ]);
   clearTimeout(timer);
   over.abort();
+  return current;
 }
 
 /**
- * Asks before a quit that stops a bot at work. With background bots, Quit is held until what was
- * asked is known to be so still (`caughtUp`: the dialog holds the process, so nothing changes here
- * while it is up). It asks again when the quit would stop a bot it didn't name, or when the ones it
- * said keep working may not. A quit asked for meanwhile is the same one.
+ * Asks before a quit that stops a bot's run. A question on the window is answered later, and the
+ * chat behind it goes on (#6308): the quit is held meanwhile. One that holds the process is answered
+ * at once, with nothing changed here while it was up. After the first kind, and with background
+ * bots, Quit is held until what was asked is known to be so still (`caughtUp`). It asks again when
+ * the quit would stop a bot it didn't name, or when the ones it said keep working may not, or when
+ * it would lose words it didn't say. A quit asked for meanwhile is the same one.
  */
 export function quitAsker(app: {
-  now(): { own: Engine; background: Background };
-  show(dialog: QuitDialog): number;
-  caughtUp(): Promise<void>;
+  now(): {
+    own: Engine;
+    background: Background;
+    lost?: LostWords;
+    entries?: number;
+    edits?: PageEdits;
+  };
+  show(dialog: QuitDialog, update: boolean): number | Promise<number>;
+  caughtUp(): Promise<unknown>;
   /** The held quit goes ahead: it asks here once more, and is told `stop`. */
   quit(): void;
   /** Asked again, the person stayed. */
@@ -152,54 +287,148 @@ export function quitAsker(app: {
 }) {
   let asking = false;
   let agreed = false;
-  const answerTo = (ask: QuitAsk) => {
-    const answer = app.show(ask.dialog);
-    return answer === 0 ? "keep" : answer === 1 ? "stop" : "cancel";
-  };
-  const hold = async (said: QuitAsk) => {
-    let answer: ReturnType<typeof answerTo> = "stop";
+  const named = ({ dialog }: QuitAsk, answer: number): "keep" | "stop" | "cancel" =>
+    answer === 1 ? "stop" : dialog.buttons[answer] === "Keep working" ? "keep" : "cancel";
+  const hold = async (said: QuitAsk, shown: number | Promise<number>) => {
+    let answer = named(said, await shown);
     while (answer === "stop") {
       await app.caughtUp();
-      const { own, background } = app.now();
-      const next = quitAsk(own, background);
+      const next = current(false);
       if (
         next === null ||
-        (next.stops.every((id) => said.stops.includes(id)) &&
-          (said.keeps === "" || next.keeps === said.keeps))
+        (!moreEdits(next.edits, said.edits) &&
+          (next.entries ?? 0) <= (said.entries ?? 0) &&
+          next.stops.every((id) => said.stops.includes(id)) &&
+          next.loses.every((key) => said.loses.includes(key)) &&
+          (said.keeps === "" || next.stops.length === 0 || next.keeps === said.keeps))
       )
         break;
       said = next;
-      answer = answerTo(said);
+      answer = named(said, await app.show(said.dialog, false));
     }
     asking = false;
     if (answer !== "stop") return app.stayed(answer);
     agreed = true;
     app.quit();
   };
-  return (update = false): "keep" | "stop" | "cancel" | undefined => {
+  const current = (update: boolean | "move", added?: PageEdits) => {
+    const { own, background, lost, entries, edits } = app.now();
+    // Restart and Move already asked in the window. Only new work needs another answer.
+    // Move asks about a waiting recording here. Restart already named it in the window.
+    return quitAsk(
+      own,
+      update === "move" ? null : background,
+      update === true,
+      lost,
+      entries,
+      update ? added : edits,
+    );
+  };
+  const choose = (
+    update: boolean | "move" = false,
+    added?: PageEdits,
+  ): QuitAnswer | Promise<QuitAnswer> => {
     if (agreed) return "stop";
     if (asking) return "cancel";
-    const { own, background } = app.now();
-    const ask = quitAsk(own, background, update);
+    const ask = current(update, added);
     if (ask === null) return undefined;
-    asking = background !== null;
-    const answer = answerTo(ask);
-    if (answer === "stop" && ask.dialog.detail !== undefined) {
-      void hold(ask);
+    asking = true;
+    const shown = app.show(ask.dialog, Boolean(update));
+    // On Windows a restart's question doesn't hold this process either. The restart waits for it.
+    if (update && typeof shown !== "number")
+      return shown
+        .then(
+          (answer) => named(ask, answer),
+          () => "cancel" as const,
+        )
+        .finally(() => (asking = false));
+    if (
+      typeof shown !== "number" ||
+      // A restart for an update goes on by itself: held, it would be a plain quit.
+      (!update && named(ask, shown) === "stop" && ask.dialog.detail !== undefined)
+    ) {
+      // A question that fails is Cancel, and the next quit asks again.
+      hold(ask, shown).catch(() => {
+        asking = false;
+        app.stayed("cancel");
+      });
       return "cancel";
     }
     asking = false;
-    return answer;
+    return named(ask, shown);
+  };
+  // An app's unsaved entries have only a count: one more than the question said is a new loss.
+  const losses = (update: true | "move" = true) => {
+    const ask = current(update);
+    const entries = Array.from({ length: ask?.entries ?? 0 }, (_, at) => `app entry ${at + 1}`);
+    return [...(ask?.loses ?? []), ...entries];
+  };
+  return Object.assign(choose, { losses });
+}
+
+/**
+ * The engine's pause can lapse while the question is open. Ask again at handoff only
+ * for new work or draft keys the last question did not cover.
+ */
+export function restartQuestion(
+  own: () => Engine,
+  ask: (edits?: PageEdits) => QuitAnswer | Promise<QuitAnswer>,
+  losses: () => readonly string[] = () => [],
+  edits: () => PageEdits = () => none,
+) {
+  let confirmed = edits();
+  let named: string[] | undefined;
+  let covered: readonly string[] = [];
+  return (beforeAsk?: () => void) => {
+    const engine = own();
+    const stops = engine ? stoppedRuns(engine) : [];
+    const loses = losses();
+    const now = edits();
+    const added = moreEdits(now, confirmed);
+    if (
+      named &&
+      !added &&
+      stops.every((id) => named?.includes(id)) &&
+      loses.every((key) => covered.includes(key))
+    )
+      return;
+    const answered = (choice: QuitAnswer) => {
+      if (choice === "keep" || choice === "cancel") return choice;
+      // The first answer gets a second look at handoff. Every later yes needs a fresh pause too.
+      const renew = named !== undefined && choice === "stop";
+      named = stops;
+      covered = loses;
+      confirmed = now;
+      return renew ? ("again" as const) : undefined;
+    };
+    // A move to Applications takes its progress window down before a question appears.
+    if (stops.length || loses.length || added) beforeAsk?.();
+    const choice = ask(added ? now : undefined);
+    return choice instanceof Promise ? choice.then(answered) : answered(choice);
   };
 }
 
 /** The menu's last line: what a quit does. */
 const quitLine = (own: Engine, background: Background): string =>
-  !background || (own && quitQuestion(own))
+  !background || (own && stoppedBotIds(own).length > 0)
     ? "Quit and stop bots on this Mac"
     : hasBots(background)
       ? "Quit and stop notifications on this Mac"
       : "Quit Clawtrate";
+
+/**
+ * Whether the menu offers Take control, and what it says: read from the engine's row of the task, as
+ * the chat's line is, and only for who may press it in the computer view.
+ */
+function controlOf(own: Engine): MenuBar["control"] {
+  const task = Object.values(own?.tasksByBot ?? {})
+    .flat()
+    .find((each) => each.usesMac);
+  if (!own || !task || own.connection.status !== "connected") return undefined;
+  const { scopes, macAccessOnly, virtualScreen } = own.connection;
+  if (!scopes.includes("owner") || macAccessOnly || virtualScreen) return undefined;
+  return { paused: task.macPaused === true };
+}
 
 /**
  * The menu bar item while bots live on this Mac, the app's own engine's and the background ones;
@@ -254,7 +483,8 @@ export function menuBarOf(
     { kind: "action", label: "Open Clawtrate", action: "open" },
     { kind: "action", label: quitLine(own, background), action: "quit" },
   );
-  return { count: working > 0 ? String(working) : "", lines };
+  const control = controlOf(own);
+  return { count: working > 0 ? String(working) : "", lines, ...(control && { control }) };
 }
 
 export function menuBarTemplate(
@@ -272,21 +502,36 @@ export function menuBarTemplate(
   });
 }
 
-/** A windowless session adds a local Stop above any menu the person already has. */
+/**
+ * A windowless session adds a local Stop above any menu the person already has. While it is a bot's,
+ * `control` puts the computer view's own two buttons before it, whichever of them does something.
+ */
 export function computerMenuTemplate(
   current: ComputerActivity | null,
   usual: ReturnType<typeof menuBarTemplate>,
+  control?: { paused: boolean; press(take: boolean): void },
 ) {
   if (!current) return usual;
   const name = noticeName(current.name ?? "");
+  const offered = current.kind === "bot" ? control : undefined;
   const label =
-    current.kind === "bot" && current.waiting
-      ? "Waiting while you use the Mac"
-      : current.kind === "bot"
-        ? `${name ?? "A bot"} is using this Mac`
-        : `${name ?? "A paired device"} is ${current.kind} this Mac`;
+    current.kind !== "bot"
+      ? `${name ?? "A paired device"} is ${current.kind} this Mac`
+      : offered?.paused
+        ? `${name ?? "A bot"} is paused on this Mac`
+        : current.waiting
+          ? "Waiting while you use the Mac"
+          : `${name ?? "A bot"} is using this Mac`;
   return [
     { label, enabled: false },
+    ...(offered
+      ? [
+          {
+            label: offered.paused ? "Watching" : "Take control",
+            click: () => offered.press(!offered.paused),
+          },
+        ]
+      : []),
     { label: "Stop computer use", click: current.stop },
     ...(usual.length ? [{ type: "separator" as const }, ...usual] : []),
   ];

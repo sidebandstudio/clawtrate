@@ -4,8 +4,9 @@
 // Switch and the question before Remove; the account's other states in the permissions' place;
 // and Activity, with attempts and without. Wide and at phone width, dark and light.
 
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import { pickFrom } from "../e2e/pick-from.ts";
+import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -133,7 +134,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await connections(page, "on", theme);
         const shown = await account(page, "desk@example.com");
         await tab(page, "Pip").click();
-        const calendar = shown.getByRole("switch", { name: "Read calendar", exact: true });
+        const calendar = shown.getByRole("switch", { name: "Read calendar" });
         await calendar.focus();
         await record(page, { without: "pip" });
         await expect(shown.getByTestId("access-bot-gone")).toHaveText(
@@ -163,13 +164,17 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await connections(page, "granted", theme);
         const shown = await account(page, "desk@example.com");
         await tab(page, "Otto").click();
-        const calendar = shown.getByRole("switch", { name: "Read calendar", exact: true });
+        const calendar = shown.getByRole("switch", { name: "Read calendar" });
         await expect(calendar).toHaveAttribute("aria-checked", "true");
-        await expect(
-          shown.getByRole("switch", { name: "Read Gmail", exact: true }),
-        ).toHaveAttribute("aria-checked", "false");
+        await expect(shown.getByRole("switch", { name: "Read Gmail" })).toHaveAttribute(
+          "aria-checked",
+          "false",
+        );
         await expect(shown.getByText("Not available yet.")).toBeVisible();
-        const remove = shown.getByRole("button", { name: "Remove Otto's access", exact: true });
+        const remove = shown.getByRole("button", {
+          name: "Remove Otto's access, desk@example.com",
+          exact: true,
+        });
         await expect(remove).toBeVisible();
         await picture(page, name("account"));
 
@@ -202,7 +207,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const shown = await account(page, "desk@example.com");
         // Otto holds the stale grant, so the page opens on Otto.
         await expect(tab(page, "Otto")).toHaveAttribute("aria-selected", "true");
-        const calendar = shown.getByRole("switch", { name: "Read calendar", exact: true });
+        const calendar = shown.getByRole("switch", { name: "Read calendar" });
         await expect(calendar).toHaveAttribute("aria-checked", "false");
         await expect(
           shown.getByText(
@@ -307,9 +312,89 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         );
         await picture(page, name("activity-sends"));
       });
+
+      test("#6358: a page with no account to show says so in its middle, with nothing to press", async ({
+        page,
+      }) => {
+        await connections(page, "on", theme);
+        const shown = await account(page, "desk@example.com");
+        await withoutAccounts(page, "viewer");
+        await expect(shown).toHaveText("Google accounts are only shown on Devbox.");
+        await expect(page.getByRole("button", { name: "Manage Google" })).toHaveCount(0);
+        const at = await shown.evaluate((line) => {
+          const words = document.createRange();
+          words.selectNodeContents(line);
+          const { left, right, top, bottom } = words.getBoundingClientRect();
+          const body = line.closest(".b-section-body")!.getBoundingClientRect();
+          return {
+            aside: Math.abs((left + right) / 2 - (body.left + body.right) / 2),
+            // The body's space above and below its content differs by 20.
+            off: Math.abs((top + bottom) / 2 - (body.top + body.bottom) / 2),
+          };
+        });
+        expect(at.aside).toBeLessThan(12);
+        expect(at.off).toBeLessThan(12);
+        await picture(page, name("not-shown"));
+      });
     });
   }
 }
+
+type Fixture = {
+  clawtrateFixture: {
+    invoke: (command: BridgeCommand) => Promise<unknown>;
+    sent: BridgeCommand[];
+    setState: (change: (state: ClawtrateState) => ClawtrateState) => void;
+  };
+};
+
+/** The accounts go from the state while their page is open, and why. */
+const withoutAccounts = (
+  page: Page,
+  why: "offline" | "waiting" | "none" | "viewer" | "own computer",
+) =>
+  page.evaluate((reason) => {
+    const { clawtrateFixture } = window as unknown as Fixture;
+    clawtrateFixture.setState((state) => {
+      const { connections: _accounts, ...rest } = state;
+      const owner = reason === "waiting" || reason === "none";
+      return {
+        ...rest,
+        connection: {
+          ...state.connection,
+          ...(reason === "offline" && { status: "reconnecting" as const }),
+          ...(reason === "own computer" && { computer: "this Mac" }),
+          googleAccounts: true,
+          scopes: owner ? ["read", "operate", "owner"] : ["read", "operate"],
+          // Its owner could connect one, which is Add app's to do.
+          ...(reason === "none" && { google: { groups: ["calendar" as const], disconnect: true } }),
+        },
+        discovery: {
+          ...state.discovery,
+          tasksRead: reason === "waiting" ? null : state.discovery.tasksRead,
+        },
+        ...(reason === "none" && { connections: { reviewed: 2, accounts: [] } }),
+      };
+    });
+  }, why);
+
+for (const [why, says] of [
+  ["offline", "Not connected"],
+  ["waiting", "Loading…"],
+  ["none", "No Google account is connected."],
+  ["viewer", "Google accounts are only shown on Devbox."],
+  ["own computer", "Google accounts aren't shown here."],
+] as const)
+  test(`#6358: Google's page says why it has no account to show: ${why}`, async ({ page }) => {
+    await connections(page, "granted");
+    const shown = await account(page, "desk@example.com");
+    await expect(page.getByRole("button", { name: "Manage Google" })).toBeVisible();
+    await withoutAccounts(page, why);
+    await expect(shown).toHaveText(says);
+    await expect(shown.getByRole("switch")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Manage Google" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Back to Connections" })).toBeVisible();
+  });
 
 test.describe("Connections at phone width, with a long bot name", () => {
   test.use({ ...contextFor(SIZES.find((each) => each.phone)!), reducedMotion: "reduce" });
@@ -320,7 +405,7 @@ test.describe("Connections at phone width, with a long bot name", () => {
     await connections(page, "calendar", "dark", "&google=mail");
     const shown = await account(page, "desk@example.com");
     const switches = ["Read Gmail", "Save drafts", "Read calendar"].map((name) =>
-      shown.getByRole("switch", { name, exact: true }),
+      shown.getByRole("switch", { name }),
     );
     await tab(page, "The allotment society's newsletter helper").click();
     /** What around the panel a person could scroll sideways, if anything, beside the bot tabs. */
@@ -404,7 +489,7 @@ test("#3635: a refused change says why and leaves the switch as it was", async (
   await connections(page, "failing");
   const shown = await account(page, "desk@example.com");
   await tab(page, "Otto").click();
-  const gmail = shown.getByRole("switch", { name: "Read Gmail", exact: true });
+  const gmail = shown.getByRole("switch", { name: "Read Gmail" });
   await gmail.click();
   await expect(shown.getByRole("alert")).toHaveText("The bot or account has changed.");
   await expect(gmail).toHaveAttribute("aria-checked", "false");
@@ -414,7 +499,7 @@ test("#4249: a switch acts as it is pressed, on and off, with no question", asyn
   await connections(page, "on");
   const shown = await account(page, "desk@example.com");
   await tab(page, "Pip").click();
-  const drafts = shown.getByRole("switch", { name: "Save drafts", exact: true });
+  const drafts = shown.getByRole("switch", { name: "Save drafts" });
   await drafts.click();
   await expect(drafts).toHaveAttribute("aria-checked", "true");
   await expect(drafts).toBeFocused();
@@ -445,7 +530,7 @@ test("#4249: Remove asks first, then takes the bot's access, and the keyboard go
   await expect(ask.getByRole("heading")).toHaveText("Remove Otto's access?");
   await ask.getByRole("button", { name: "Remove access" }).click();
   await expect(ask).toHaveCount(0);
-  await expect(shown.getByRole("switch", { name: "Read calendar", exact: true })).toHaveAttribute(
+  await expect(shown.getByRole("switch", { name: "Read calendar" })).toHaveAttribute(
     "aria-checked",
     "false",
   );
@@ -456,12 +541,34 @@ test("#4249: Remove asks first, then takes the bot's access, and the keyboard go
   ).toBeVisible();
 
   // From the page's own Remove, the keyboard goes to Otto's tab once the button is gone.
-  await shown.getByRole("switch", { name: "Read Gmail", exact: true }).click();
-  const remove = shown.getByRole("button", { name: "Remove Otto's access", exact: true });
+  await shown.getByRole("switch", { name: "Read Gmail" }).click();
+  const remove = shown.getByRole("button", {
+    name: "Remove Otto's access, desk@example.com",
+    exact: true,
+  });
   await remove.click();
   await page.getByTestId("confirm").getByRole("button", { name: "Remove access" }).click();
   await expect(remove).toHaveCount(0);
   await expect(tab(page, "Otto")).toBeFocused();
+});
+
+test("#5881: Activity takes the keyboard before the first Google account and Back returns it to the button", async ({
+  page,
+}) => {
+  await connections(page, "none", "dark", "&google=calendar&services=offered");
+  const activity = page.getByRole("button", { name: "Activity", exact: true });
+  await activity.click();
+  await expect(title(page)).toHaveText("Activity");
+  await expect(title(page)).toBeFocused();
+  const empty = page.getByTestId("activity-empty");
+  await expect(empty).toContainText("No activity today");
+  await expect(empty).toContainText("Allowed and refused actions will appear here.");
+  await page.getByRole("button", { name: "Back to Connections" }).click();
+  await expect(title(page)).toHaveText("Connections");
+  await expect(activity).toBeFocused();
+
+  await connections(page, "none", "dark", "&google=off&services=offered");
+  await expect(activity).toHaveCount(0);
 });
 
 test("#4249: each page's title takes the keyboard, Escape goes back one level, and the keyboard returns to what opened the page", async ({
@@ -507,6 +614,204 @@ test("#4249: Activity names an account it couldn't read, shows the others, and r
   await pickFrom(page.getByRole("button", { name: "Bot: All bots" }), "Otto");
   await expect(activity.getByTestId("access-today").getByRole("listitem")).toHaveCount(1);
   await expect(activity.getByTestId("access-today")).toContainText("Otto · Read calendar");
+});
+
+/** From now on club's attempts come only as `answer` says, and `asked` counts how often they were. */
+async function clubWaits(page: Page) {
+  await page.evaluate(() => {
+    const at = window as unknown as Fixture & { waits: ((ok: boolean) => void)[] };
+    const { clawtrateFixture: host } = at;
+    const invoke = host.invoke.bind(host);
+    at.waits = [];
+    host.invoke = async (command) => {
+      if (command.type !== "readGoogleActivity" || command.connectionId !== "account-club")
+        return command.type === "readGoogleSendActivity" ? [] : invoke(command);
+      if (await new Promise<boolean>((done) => at.waits.push(done))) return [];
+      throw new Error("This isn't available yet.");
+    };
+  });
+  type Waits = { waits: ((ok: boolean) => void)[] };
+  return {
+    asked: () => page.evaluate(() => (window as unknown as Waits).waits.length),
+    answer: (ok: boolean) =>
+      page.evaluate((yes) => (window as unknown as Waits).waits.at(-1)!(yes), ok),
+  };
+}
+
+test("#6358: Try again keeps the keyboard, asks once, and says once what came of it", async ({
+  page,
+}) => {
+  await connections(page, "unreadable");
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  const activity = page.getByTestId("connections-activity");
+  const again = activity.getByRole("button", { name: "Try again" });
+  const line = activity.getByTestId("activity-failed");
+  const failed = "Today's activity on club@example.com couldn't be read.";
+  await expect(line).toHaveText(failed);
+  await expect(activity.getByText(/^Updated at/)).toHaveCount(0);
+  const club = await clubWaits(page);
+  const said = await listen(page);
+
+  await again.focus();
+  await page.keyboard.press("Enter");
+  await expect(line).toHaveText("Reading today's activity…");
+  await expect(again).toHaveAttribute("aria-busy", "true");
+  await page.keyboard.press("Enter");
+  await expect(again).toBeFocused();
+  await expect(activity.getByTestId("access-today").getByRole("listitem")).toHaveCount(2);
+  expect(await club.asked()).toBe(1);
+  await club.answer(false);
+  await expect(line).toHaveText(failed);
+  await expect(again).toBeFocused();
+  await expect.poll(said).toEqual([failed]);
+
+  await page.keyboard.press("Enter");
+  await expect.poll(club.asked).toBe(2);
+  await club.answer(true);
+  await expect(again).toHaveCount(0);
+  await expect(activity.getByText("Updated at 5:40 PM", { exact: true })).toBeVisible();
+  await expect(activity.getByRole("heading", { name: "Today" })).toBeFocused();
+  await expect.poll(said).toEqual([failed, "Updated at 5:40 PM"]);
+});
+
+test("#6358: a keyboard that left Try again stays where it went", async ({ page }) => {
+  await connections(page, "unreadable");
+  await page.getByRole("button", { name: "Activity", exact: true }).click();
+  const again = page.getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible();
+  const club = await clubWaits(page);
+  await again.click();
+  const filter = page.getByRole("button", { name: "Bot: All bots" });
+  await filter.focus();
+  await expect.poll(club.asked).toBe(1);
+  await club.answer(true);
+  await expect(again).toHaveCount(0);
+  await expect(filter).toBeFocused();
+});
+
+test("#6358: each row of an account says its address once, with what it needs after it", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  const desk = row(page, "desk@example.com");
+  await expect(desk).toHaveAccessibleName("Google, desk@example.com No access");
+  await expect(desk).toHaveAccessibleDescription("");
+  const club = row(page, "club@example.com");
+  await expect(club).toHaveAccessibleName("Google, club@example.com No access");
+  await expect(club).toHaveAccessibleDescription("Waiting to confirm");
+  await expect(club.locator(".sp-line")).toHaveText("club@example.com · Waiting to confirm");
+});
+
+test("#6358: what became of a change names its permission, its bot and its account", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  const shown = await account(page, "desk@example.com");
+  await tab(page, "Pip").click();
+  const said = page.getByTestId("b-announcer");
+  const calendar = shown.getByRole("switch", {
+    name: "Read calendar, Pip, desk@example.com",
+    exact: true,
+  });
+  await calendar.click();
+  await expect(said).toHaveText("Read calendar allowed for Pip on desk@example.com.");
+  await calendar.click();
+  await expect(said).toHaveText("Read calendar off for Pip on desk@example.com.");
+  await calendar.click();
+  await shown
+    .getByRole("button", { name: "Remove Pip's access, desk@example.com", exact: true })
+    .click();
+  await page.getByTestId("confirm").getByRole("button", { name: "Remove access" }).click();
+  await expect(said).toHaveText("Pip's access to desk@example.com removed");
+});
+
+const LONG = "The harbour society's newsletter helper";
+
+/** Pip and Otto have names that differ only at their end. */
+const longNames = (page: Page) =>
+  page.evaluate((long) => {
+    (window as unknown as Fixture).clawtrateFixture.setState((state) => ({
+      ...state,
+      bots: state.bots.map((bot) =>
+        bot.id === "pip"
+          ? { ...bot, name: `${long} one` }
+          : bot.id === "otto"
+            ? { ...bot, name: `${long} two` }
+            : bot,
+      ),
+    }));
+  }, LONG);
+
+/** `words` are cut off nowhere, and stand inside the control they name. */
+const whole = (words: Locator) =>
+  words.evaluate((at) => {
+    const range = document.createRange();
+    range.selectNodeContents(at);
+    const text = range.getBoundingClientRect();
+    const box = at.closest("button")!.getBoundingClientRect();
+    return (
+      at.scrollWidth <= at.clientWidth &&
+      text.left >= box.left - 1 &&
+      text.right <= box.right + 1 &&
+      text.top >= box.top - 1 &&
+      text.bottom <= box.bottom + 1
+    );
+  });
+
+/** No word of `words` goes on in the next line. */
+const unbroken = (words: Locator) =>
+  words.evaluate((at) =>
+    [...at.firstChild!.textContent!.matchAll(/\S+/g)].every(({ 0: word, index }) => {
+      const range = document.createRange();
+      range.setStart(at.firstChild!, index);
+      range.setEnd(at.firstChild!, index + word.length);
+      return range.getClientRects().length === 1;
+    }),
+  );
+
+test.describe("Long bot names at phone width", () => {
+  test.use(contextFor(SIZES.find((each) => each.phone)!));
+
+  for (const width of [390, 320])
+    test(`#6358: ${width} wide, a long bot name is whole on the tab and each choice that have the keyboard`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 844 });
+      await connections(page, "on", "dark", "&google=mail,calendar");
+      await longNames(page);
+      await account(page, "desk@example.com");
+      const one = tab(page, `${LONG} one`);
+      const words = one.locator("span").last();
+      await expect(words).toHaveAttribute("title", `${LONG} one`);
+      await one.click();
+      await page.keyboard.press("ArrowLeft");
+      await page.keyboard.press("ArrowRight");
+      await expect(one).toBeFocused();
+      await expect.poll(() => whole(words)).toBe(true);
+
+      await page.getByRole("button", { name: "Back to Connections" }).click();
+      await page.getByRole("button", { name: "Activity", exact: true }).click();
+      await pickFrom(page.getByRole("button", { name: "Bot: All bots" }), `${LONG} two`);
+      const chosenIsWhole = async () => {
+        const pick = page.getByRole("button", { name: `Bot: ${LONG} two` });
+        const chosen = pick.locator("span").first();
+        await expect(chosen).toHaveAttribute("title", `${LONG} two`);
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Tab");
+        await expect(pick).toBeFocused();
+        await expect.poll(() => whole(chosen)).toBe(true);
+      };
+      await chosenIsWhole();
+
+      await page.getByRole("button", { name: "Back to Connections" }).click();
+      await page.getByRole("button", { name: "Set up a task", exact: true }).click();
+      const task = page.getByTestId("connections-task");
+      await task.getByRole("button", { name: "Check availability", exact: true }).click();
+      const pick = task.getByRole("button", { name: /^Bot: / });
+      await pickFrom(pick, `${LONG} two`);
+      await chosenIsWhole();
+      expect(await unbroken(pick.locator("span").first())).toBe(true);
+    });
 });
 
 /** The engine's record changes while the page is open: its accounts, or its bots. */
@@ -682,7 +987,7 @@ test("#4249: a bot whose allowed access stopped working has no face on the list,
   await expect(tab(page, "Otto")).toHaveAttribute("aria-selected", "true");
   await expect(shown.getByRole("button", { name: "Remove Otto's access" })).toBeVisible();
   // Turned on again, it has access: its face is back.
-  await shown.getByRole("switch", { name: "Read calendar", exact: true }).click();
+  await shown.getByRole("switch", { name: "Read calendar" }).click();
   await page.getByRole("button", { name: "Back to Connections" }).click();
   await expect(
     row(page, "desk@example.com").getByRole("img", { name: "Otto has access" }),
@@ -743,30 +1048,53 @@ test("#4249: Activity shows every bot's attempts once the bot chosen is removed"
   await expect(rows).toHaveCount(2);
 });
 
-test("#4249: sending on Ask shows as Ask, says who approves, and today's emails are in Activity", async ({
-  page,
-}) => {
-  await connections(page, "asking");
-  await expect(
-    row(page, "desk@example.com").getByRole("img", { name: "Pip has access" }),
-  ).toBeVisible();
-  const shown = await account(page, "desk@example.com");
-  await expect(tab(page, "Pip")).toHaveAttribute("aria-selected", "true");
-  await expect(shown.getByTestId("access-send")).toHaveText("Ask");
-  await expect(shown.getByText("Requires your approval every time.")).toBeVisible();
-  await expect(shown.getByText("Not available yet.")).toHaveCount(0);
-  await expect(
-    shown.getByText("Only the person who connected this account can approve an email."),
-  ).toBeVisible();
-  await tab(page, "Otto").click();
-  await expect(shown.getByTestId("access-send")).toHaveText("Off");
-  await page.getByRole("button", { name: "Back to Connections" }).click();
-  await page.getByRole("button", { name: "Activity", exact: true }).click();
-  const rows = page.getByTestId("access-today").getByRole("listitem");
-  await expect(rows).toHaveCount(3);
-  await expect(rows.first()).toContainText("Pip · Send email");
-  await expect(rows.first()).toContainText("Refused");
-});
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`Save drafts explanation at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#4249: sending on Ask shows as Ask, says who approves, and today's emails are in Activity", async ({
+      page,
+    }) => {
+      await connections(page, "asking");
+      await expect(
+        row(page, "desk@example.com").getByRole("img", { name: "Pip has access" }),
+      ).toBeVisible();
+      const shown = await account(page, "desk@example.com");
+      await expect(tab(page, "Pip")).toHaveAttribute("aria-selected", "true");
+      await expect(shown.getByTestId("access-send")).toHaveText("Ask");
+      await expect(shown.getByText("Requires your approval every time.")).toBeVisible();
+      await expect(shown.getByText("Not available yet.")).toHaveCount(0);
+      // Save drafts' explanation says the same as the row (#6672).
+      const about = shown.getByRole("button", { name: "About Save drafts" });
+      const note = shown.getByText(/^Google has one permission/);
+      await about.click();
+      await expect(note).toBeVisible();
+      await expect(note).toContainText(
+        "An email goes only when Send email is on Ask and you approve that email.",
+      );
+      await picture(shown, `connections-draft-help-ask-dark-${size.name}.png`);
+      await page.keyboard.press("Escape");
+      await expect(
+        shown.getByText("Only the person who connected this account can approve an email."),
+      ).toBeVisible();
+      await tab(page, "Otto").click();
+      await expect(shown.getByTestId("access-send")).toHaveText("Off");
+      await about.click();
+      await expect(note).toBeVisible();
+      await expect(note).toHaveText(
+        "Google has one permission for drafts and sending, so it mentions sending. Save drafts alone never sends: a draft stays in Gmail until you send it.",
+      );
+      await picture(shown, `connections-draft-help-off-dark-${size.name}.png`);
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Back to Connections" }).click();
+      await page.getByRole("button", { name: "Activity", exact: true }).click();
+      const rows = page.getByTestId("access-today").getByRole("listitem");
+      await expect(rows).toHaveCount(3);
+      await expect(rows.first()).toContainText("Pip · Send email");
+      await expect(rows.first()).toContainText("Refused");
+    });
+  });
+}
 
 test("#4249: Activity lists a bot's try on an account that isn't connected, without what the bot called it", async ({
   page,

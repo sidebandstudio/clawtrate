@@ -24,6 +24,7 @@
       - paragraph: "Remembered in your memory: Keep the media box disk under 80% full."
       - paragraph:
         - button "Forget “Keep the media box disk under 80% full.”": Forget
+        - button "Edit “Keep the media box disk under 80% full.”": Edit
     - status
   - button "Attach files"
   - textbox "Message Otto"

@@ -26,12 +26,21 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { screenStamp, shownStamp } from "./stamp.ts";
+import { refusalWords } from "./live.ts";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
 import { ModelsUnknown } from "./bots/ModelPair.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
-import { EFFORT_LABEL, levelWord, modelNote, modelsOf, noFastLine } from "./bots/words.ts";
+import {
+  EFFORT_LABEL,
+  effortFor,
+  levelWord,
+  modelNote,
+  modelsOf,
+  noFastLine,
+} from "./bots/words.ts";
 import {
   afterLast,
   liveRead,
@@ -50,6 +59,14 @@ import { engineMachine } from "./format.ts";
 
 export { liveRead, rowAfter, shows, UNCONFIRMED } from "./task-model.ts";
 export type { PaneRead } from "./task-model.ts";
+
+/** A chat's own model against its bot's (#6567), and the one press that gives it to the bot. */
+export const CHAT_MODEL_WORDS = {
+  only: "Only for this chat.",
+  everything: (bot: string) => `Use for everything ${bot} does`,
+  used: (bot: string) => `${bot}'s model changed`,
+  failed: (bot: string, why: string) => `Couldn't change ${bot}'s model: ${why}`,
+} as const;
 
 /** The task's model as its session row reports it: its own, else the one it inherits. */
 export function taskModelRef(task: Pick<Task, "modelOverride" | "inheritedModel">) {
@@ -217,9 +234,13 @@ export function TaskModel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readKey, visible, interactive, read === null, bridge]);
 
+  // The bot's own model changed to this chat's: its press under way, or why it failed.
+  const [given, setGiven] = useState<{ scope: string; error: string | null } | null>(null);
   const busy = status.kind === "saving";
   const save = async (patch: TaskModelPatch, order = nextMade()) => {
     if (read === null) return;
+    // Why the bot couldn't have the model before goes once another is picked.
+    if (patch.model !== undefined) setGiven((now) => (now?.error ? null : now));
     const stamp = { gatewayId: read.gatewayId, target: read.target };
     const mine = scope;
     const inView = () => shownNow.current?.scope === mine && shownNow.current.visible;
@@ -443,6 +464,42 @@ export function TaskModel({
       };
     }),
   ];
+  // A model of the chat's own that isn't its bot's: said, with the way to make it the bot's. The
+  // bot changes only by that press, and keeps an effort the model can run at.
+  const onlyHere =
+    engine &&
+    !busy &&
+    binding !== undefined &&
+    task.modelOverride !== undefined &&
+    task.modelOverride !== task.inheritedModel;
+  const giving = given?.scope === scope && given.error === null;
+  const giveable =
+    onlyHere &&
+    connection.canManage &&
+    binding.provider === ref.provider &&
+    row?.available === true &&
+    !(why && row.noGoogle);
+  const give = async () => {
+    if (giving || !giveable) return;
+    const mine = scope;
+    const settle = (error: string | null) =>
+      setGiven((now) => (now?.scope !== mine ? now : error === null ? null : { ...now, error }));
+    setGiven({ scope: mine, error: null });
+    try {
+      await bridge.invoke({
+        ...{ type: "setBotModel", botId: bot.id, model: ref.model },
+        effort: effortFor(row, binding.effort),
+        shownEffort: binding.effort,
+        stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
+      });
+      settle(null);
+      if (shownNow.current?.scope !== mine) return;
+      announce(CHAT_MODEL_WORDS.used(bot.name));
+      requestAnimationFrame(focusModel);
+    } catch (error) {
+      settle(CHAT_MODEL_WORDS.failed(bot.name, refusalWords(messageOf(error))));
+    }
+  };
   const levels = row?.levels ?? [];
   // While a change waits or goes, the selects show what was chosen; then what the gateway has.
   const chosen: TaskModelPatch = status.kind === "saving" ? status.patch : {};
@@ -523,6 +580,27 @@ export function TaskModel({
             </p>
           )}
         </>
+      )}
+      {onlyHere && (
+        <div className="task-model-only" data-testid="task-model-only">
+          <p className="b-hint">{CHAT_MODEL_WORDS.only}</p>
+          {giveable && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              disabled={giving || read === null}
+              onClick={() => void give()}
+            >
+              {CHAT_MODEL_WORDS.everything(bot.name)}
+            </button>
+          )}
+          {given?.scope === scope && given.error !== null && (
+            <p className="b-hint" data-tone="danger" role="alert">
+              {given.error}
+            </p>
+          )}
+        </div>
       )}
       {machine && !there && models.status !== "error" && (
         <ModelsUnknown key={machine.id} machine={machine} connection={connection} />

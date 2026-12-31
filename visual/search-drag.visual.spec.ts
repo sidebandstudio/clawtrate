@@ -4,7 +4,9 @@
 // and Search is back as it was. Only on the desktop layout, with a pointer. The browser's own drag
 // throughout: a press on the row, a move that starts the drag, a move over the composer, a release.
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { sent } from "./apps-helpers.ts";
 import { contextFor, openFixture, OTTO_DISK, SIZES } from "./fixture.ts";
+import { onEngine } from "./link-chips-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -29,6 +31,9 @@ async function search(page: Page, text: string, query = CHAT) {
   await page.keyboard.type(text);
   await expect(results(page).first()).toBeVisible();
 }
+
+/** Over the list of bots, which takes no chat; the open chat takes one anywhere over it. */
+const NOWHERE = { x: 120, y: 700 };
 
 const centre = async (target: Locator) => {
   const at = (await target.boundingBox())!;
@@ -111,7 +116,7 @@ test.describe("on the desktop layout", () => {
     await search(page, "heat pum");
     const before = await shown(page);
     await startDrag(page, result(page, TASK));
-    await page.mouse.move(700, 300, { steps: 6 });
+    await page.mouse.move(NOWHERE.x, NOWHERE.y, { steps: 6 });
     await page.mouse.up();
     await expect(palette(page)).not.toHaveAttribute("data-aside");
     await expect(palette(page)).toHaveCSS("opacity", "1");
@@ -125,6 +130,28 @@ test.describe("on the desktop layout", () => {
     await dropOnComposer(page);
     await expect(chip(page)).toHaveText(TASK);
   });
+
+  for (const how of ["taken by the composer", "let go where nothing takes it"])
+    test(`#7075: Search stepped aside for a drag ${how}; once it has closed, ⌘Return sends once`, async ({
+      page,
+    }) => {
+      await search(page, "heat");
+      await startDrag(page, result(page, TASK));
+      if (how === "taken by the composer") await dropOnComposer(page);
+      else {
+        await page.mouse.move(NOWHERE.x, NOWHERE.y, { steps: 6 });
+        await page.mouse.up();
+        await expect(palette(page)).not.toHaveAttribute("data-aside");
+        await expect(field(page)).toBeFocused();
+        await page.keyboard.press("Escape");
+      }
+      await expect(palette(page)).toHaveCount(0);
+      await composer(page).fill("Which one is cheaper?");
+      await page.getByTestId("transcript").focus();
+      await page.keyboard.press("ControlOrMeta+Enter");
+      await expect.poll(() => sent(page, "sendMessage")).toHaveLength(1);
+      await expect(composer(page)).toHaveValue("");
+    });
 
   test("cancelled with Esc mid-drag, over the composer, nothing is added and Search is back as it was", async ({
     page,
@@ -147,6 +174,36 @@ test.describe("on the desktop layout", () => {
     await expect(chip(page)).toHaveCount(0);
     await expect(palette(page)).toBeVisible();
     await typingGoesOn(page);
+  });
+
+  test("#7263: ⌘Return links the chosen chat and its foot says so, and over Settings opens it as Return does", async ({
+    page,
+  }) => {
+    const foot = palette(page).locator(".s-foot");
+    await openFixture(page, CHAT);
+    await onEngine(page);
+    await composer(page).click();
+    await page.keyboard.press("ControlOrMeta+K");
+    await page.keyboard.type("heat pum");
+    await expect(result(page, TASK)).toHaveAttribute("aria-selected", "true");
+    await expect(foot).toContainText("Link in this chat");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(palette(page)).toHaveCount(0);
+    await expect(chip(page)).toHaveText(TASK);
+    await expect(composer(page)).toBeFocused();
+    await page.getByRole("button", { name: `Remove ${TASK}` }).click();
+    await page.keyboard.press("ControlOrMeta+,");
+    await expect(page.locator(".settings-pane")).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+K");
+    await page.keyboard.type("heat pum");
+    await expect(result(page, TASK)).toHaveAttribute("aria-selected", "true");
+    await expect(foot).toHaveText("↑↓ Move · ↵ Open · Esc Close");
+    await page.keyboard.press("ControlOrMeta+Enter");
+    await expect(palette(page)).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: new RegExp(`${TASK}\\. Show details\\.`) }),
+    ).toBeVisible();
+    await expect(chip(page)).toHaveCount(0);
   });
 
   test("a click on a task opens it and adds nothing, and only task rows can be dragged", async ({
@@ -176,7 +233,7 @@ test.describe("on the desktop layout", () => {
     await startDrag(page, result(page, TASK));
     await expect(palette(page)).toHaveCSS("opacity", "0");
     expect(await motion(page)).toEqual(["opacity"]);
-    await page.mouse.move(700, 300, { steps: 2 });
+    await page.mouse.move(NOWHERE.x, NOWHERE.y, { steps: 2 });
     await page.mouse.up();
     await expect(palette(page)).toHaveCSS("opacity", "1");
     expect(await motion(page)).toEqual(["opacity", "opacity"]);
@@ -197,7 +254,7 @@ for (const [name, query, reduced] of [
       await watchMotion(page);
       await startDrag(page, result(page, TASK));
       expect(await palette(page).evaluate((layer) => getComputedStyle(layer).opacity)).toBe("0");
-      await page.mouse.move(700, 300, { steps: 2 });
+      await page.mouse.move(NOWHERE.x, NOWHERE.y, { steps: 2 });
       await page.mouse.up();
       await expect(palette(page)).not.toHaveAttribute("data-aside");
       expect(await palette(page).evaluate((layer) => getComputedStyle(layer).opacity)).toBe("1");

@@ -543,7 +543,7 @@ for (const stage of ["check", "download"] as const) {
           .poll(async () => Number(await page.getByRole("progressbar").getAttribute("value")))
           .toBeGreaterThan(0);
         await page.keyboard.press("Escape");
-        // Settings opens on Providers each time: back to Updates, where the download goes on.
+        // Settings opens on General each time: back to Updates, where the download goes on.
         await page.keyboard.press("ControlOrMeta+,");
         await page.getByRole("button", { name: "Updates", exact: true }).click();
         await expect(page.getByRole("progressbar")).toBeVisible();
@@ -1269,8 +1269,8 @@ test.describe("saved work across an update's restart", () => {
 
     // The stub installer only records the hand-off: nothing is installed, and the app doesn't quit
     // by itself. relaunch() ends it as the fixture ends every app (stopElectron): a close request on
-    // Windows and SIGTERM on macOS, each forced after 15 seconds. On macOS the run still going can
-    // raise the quit question, so the app may end only by that forced stop. relaunch() then starts
+    // Windows and SIGTERM on macOS, each forced after 15 seconds. The run still going can raise the
+    // quit question on both, so the app may end only by that forced stop. relaunch() then starts
     // the same build on the same data folder, reporting 1.1.0. This checks the first window after
     // an app ended with a run going, not a signed install or a graceful upgrade. Nothing is pressed
     // in its first window before the checks below.

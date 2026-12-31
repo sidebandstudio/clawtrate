@@ -9,6 +9,9 @@
 //   delrecord=none     the gateway keeps no creation record for any bot
 //   delnoname=1        Pip has no name, so the gateway's list names it by its id
 //   delname=<name>     the gateway names Pip this instead
+//   delroutines=team  Pip has a routine of its own, and one of Marlow's team stops without Pip
+//   delwaiting=team   Marlow waits for Pip's answer in the team Homes, until Pip is deleted
+//   delapps=1          Pip made two saved apps
 //   delread=loading|failed   the dialog's read never answers, or fails
 //   delresult=partial|purge|refused|unconfirmed|replaced|failed   how the delete goes:
 //            partial: the bot is removed and one folder couldn't be moved; purge: the task records
@@ -42,6 +45,7 @@ import {
   type BotDeleteOutcome,
   type BotDeleteRead,
   type BotRestoreOutcome,
+  type BotRoutinesNow,
   type BridgeCommand,
   type ChangedReason,
   type ClawtrateState,
@@ -52,6 +56,9 @@ export type BotDeleteParams = {
   noRecord?: boolean;
   noName?: boolean;
   name?: string | null;
+  teamRoutines?: boolean;
+  waiting?: boolean;
+  apps?: boolean;
   read: string | null;
   result: string | null;
 };
@@ -62,6 +69,9 @@ export function botDeleteParams(params: URLSearchParams): BotDeleteParams {
     noRecord: params.get("delrecord") === "none",
     noName: params.get("delnoname") === "1",
     name: params.get("delname"),
+    teamRoutines: params.get("delroutines") === "team",
+    waiting: params.get("delwaiting") === "team",
+    apps: params.get("delapps") === "1",
     read: params.get("delread"),
     result: params.get("delresult"),
   };
@@ -76,6 +86,22 @@ export const NO_BOT_DELETE_PARAMS: BotDeleteParams = { shared: false, read: null
 const ROOT = "/srv/clawtrate";
 /** The fixture gateway's identity, where its connection names none. */
 const FIXTURE_GATEWAY = "fixture-gateway";
+/** Marlow's team routine, due tomorrow at 8:15 AM here, and Pip's own a quarter of an hour later. */
+function teamRoutines(): BotRoutinesNow {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const daily = (id: string, name: string, minute: number) => {
+    const next = new Date(Date.now());
+    next.setDate(next.getDate() + 1);
+    const expr = `${minute} 8 * * *`;
+    const schedule = { kind: "cron" as const, expr, tz, everyMs: null, at: null, name: null };
+    return { id, name, schedule, nextRunAt: next.setHours(8, minute, 0, 0) };
+  };
+  const on = [
+    { ...daily("totals", "Weekly totals", 15), lead: "Marlow" },
+    daily("stock", "Stock check", 30),
+  ];
+  return { on, paused: 0 };
+}
 /** How long the fixture's gateway takes to answer a delete, so its busy state can be seen. */
 const DELETE_MS = 400;
 
@@ -131,6 +157,13 @@ export function botDeleteCommands(params: BotDeleteParams) {
       folder: sharedWith.length > 0 ? "shared" : "own",
       sharedWith,
       sharedOmitted: 0,
+      ...(self && params.teamRoutines && { routines: teamRoutines() }),
+      ...(self &&
+        params.waiting && {
+          waiting: asked ? [{ bot: "Marlow", by: "bot" as const, team: "Homes" }] : [],
+        }),
+      ...(self &&
+        params.apps && { apps: { count: 2, names: ["Workouts", "Shopping list"], stay: true } }),
       // On the engine with bot teams (`teams=`): each one it leads, with three chats.
       ...(state.botTeams && {
         leads: state.botTeams
@@ -144,6 +177,8 @@ export function botDeleteCommands(params: BotDeleteParams) {
   /** The bots deleted, each with its place in the list, for Undo. */
   const gone = new Map<string, { bot: Bot; at: number }>();
   let lostOnce = false;
+  /** Whether Marlow's request to Pip is still open: a delete ends it, and Undo doesn't ask again. */
+  let asked = true;
 
   return (
     command: BridgeCommand,
@@ -165,6 +200,7 @@ export function botDeleteCommands(params: BotDeleteParams) {
       const state = get();
       const at = state.bots.findIndex((bot) => bot.id === botId);
       if (at !== -1) gone.set(botId, { bot: state.bots[at]!, at });
+      asked = false;
       set({ ...state, bots: state.bots.filter((bot) => bot.id !== botId) });
     };
     if (command.type === "restoreBot")

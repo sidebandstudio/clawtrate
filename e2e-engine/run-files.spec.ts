@@ -63,14 +63,27 @@ test("F-321: on the engine, the file a run changed is marked Changed this run, t
   own.release();
   await expect(reader).toContainText("peas by the gate");
   await expect(reader).toContainText("Updated just now");
-  // Each change the engine recorded is a row of its own: the engine keeps no patch, and nothing
-  // went wrong to say so.
+  // Each change the engine recorded is a row of its own, named by its request (#6746). The engine
+  // keeps no patch, so what changed is said not to be recorded, and nothing went wrong.
   await reader.getByRole("tab", { name: "Changes" }).click();
   const changes = reader.getByTestId("changes");
   await expect(changes.locator(".change-summary")).toHaveText("2 changes in this task");
   // With Show commands off the chat draws no steps, so no change offers to go to one (#3888).
   await expect(changes.getByRole("button", { name: "Show in chat" })).toHaveCount(0);
-  await expect(changes.locator(".change-note")).toHaveCount(0);
+  await expect(changes.locator(".change-note")).toHaveText([
+    "Only the times of these changes were recorded.",
+    "Run for “Revise the plan.”",
+    "Run for “Write the plan.”",
+  ]);
+  // The way back to a request needs no steps in the chat.
+  const requests = changes.getByRole("button", { name: "Show request" });
+  await expect(requests).toHaveCount(2);
+  for (const [index, text] of ["Revise the plan.", "Write the plan."].entries()) {
+    await requests.nth(index).click();
+    const request = page.getByTestId("transcript").locator(".msg", { hasText: text });
+    await expect(request).toBeFocused();
+    await expect(request).toBeInViewport();
+  }
   await reader.getByRole("button", { name: "Back to this task's files" }).click();
   await expect(mark(page, "this-run")).toHaveText(/Changed this run$/);
   own.release();
@@ -110,8 +123,69 @@ test("a run that called a Clawtrate tool folds its steps under its line, and Sho
   await plan(page).click();
   const reader = pane(page).getByTestId("file-reader");
   await reader.getByRole("tab", { name: "Changes" }).click();
-  await reader.getByTestId("changes").getByRole("button", { name: "Show in chat" }).click();
+  const changes = reader.getByTestId("changes");
+  await changes.getByRole("button", { name: "Show request" }).click();
+  await expect(
+    transcript.locator(".msg", { hasText: "Read this task, then write the plan." }),
+  ).toBeFocused();
+  await expect(step).toBeHidden();
+  await changes.getByRole("button", { name: "Show in chat" }).click();
   await expect(fold).toHaveAttribute("open", "");
   await expect(step.locator(":scope > summary")).toBeFocused();
   await expect(step).toBeInViewport();
+});
+
+test("#6606: a task's Library opened while its computer is offline says it isn't available, lists its files once it's back, and keeps them when it goes again", async ({
+  page,
+}) => {
+  const botId = await seedBot(own.url, "Whimbrel");
+  await seedTask(own.url, botId, "Reed beds");
+  await seedTask(own.url, botId, "Boat list");
+  await page.goto(own.url);
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Whimbrel(,|$)/ });
+  if ((await bot.getAttribute("aria-expanded")) !== "true") await bot.click();
+  const open = (title: string) =>
+    page
+      .getByRole("list", { name: "Whimbrel's tasks" })
+      .getByTestId("task")
+      .filter({ hasText: title })
+      .click();
+  await open("Reed beds");
+  await expect(field(page)).toBeVisible();
+  if (!(await pane(page).isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await pane(page).getByRole("tab", { name: "Library" }).click();
+  own.write(botId, { [PLAN]: "Cut the reeds.\n" });
+  await send(page, "Write the plan.");
+  own.release();
+  await expect(page.getByTestId("transcript").getByText(SAID.planned)).toBeVisible();
+  await expect(plan(page)).toBeVisible();
+
+  // The engine answered that this task has none.
+  const none = files(page).getByRole("heading", { name: "No files yet" });
+  await open("Boat list");
+  await expect(none).toBeVisible();
+
+  // The pane holds one task's list: the first task's is asked for again, with nobody to answer.
+  const away = files(page).getByTestId("files-away");
+  await own.drop();
+  try {
+    await expect(files(page).getByRole("button", { name: "Refresh the file list" })).toHaveCount(0);
+    await expect(none).toBeVisible();
+    await open("Reed beds");
+    await expect(away).toContainText("Files aren't available right now");
+    await expect(none).toHaveCount(0);
+  } finally {
+    await own.back();
+  }
+  await expect(plan(page)).toBeVisible();
+  await expect(away).toHaveCount(0);
+
+  await own.drop();
+  try {
+    await expect(files(page).getByTestId("files-fresh")).toContainText("Last checked");
+    await expect(plan(page)).toBeVisible();
+    await expect(away).toHaveCount(0);
+  } finally {
+    await own.back();
+  }
 });

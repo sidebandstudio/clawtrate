@@ -47,6 +47,7 @@ describe("the small window while Clawtrate moves", () => {
       on: hear,
       once: hear,
       show: vi.fn(),
+      showInactive: vi.fn(),
       destroy: vi.fn(),
       // Taken away while it loads.
       loadURL: vi.fn((_url: string) => Promise.reject(new Error("ERR_ABORTED"))),
@@ -58,7 +59,9 @@ describe("the small window while Clawtrate moves", () => {
     expect(Buffer.from(page!, "base64").toString()).toBe(movingPage(Buffer.from("a picture")));
     expect(win.show).not.toHaveBeenCalled();
     heard.get("ready-to-show")!();
+    // It comes after a press in Clawtrate, so it is always in front.
     expect(win.show).toHaveBeenCalledOnce();
+    expect(win.showInactive).not.toHaveBeenCalled();
     const close = () => {
       const event = { preventDefault: vi.fn() };
       heard.get("close")!(event);
