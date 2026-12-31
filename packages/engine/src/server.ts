@@ -37,8 +37,14 @@ import { type CantAskYet, forOthers, notYetLine } from "./bots/ask-words.ts";
 import { askedOnce } from "./bots/can-ask.ts";
 import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import { deletedBots } from "./bots/deleted.ts";
-import { asMessage, BotError, FILE_HELD, FILE_MAY_BE_HELD } from "./bots/files.ts";
-import { sameSaveBot, type SaveCheck, SETTINGS_UNVERIFIED, withSaveCheck } from "./memory/index.ts";
+import {
+  asMessage,
+  BotError,
+  FILE_HELD,
+  FILE_MAY_BE_HELD,
+  SETTINGS_UNVERIFIED,
+} from "./bots/files.ts";
+import { sameSaveBot, type SaveCheck, withSaveCheck } from "./memory/index.ts";
 import type { DiskNames } from "./bots/index.ts";
 import { nameInLine } from "./bots/make.ts";
 import type { OwnSkills } from "./bots/own-skills.ts";
@@ -146,6 +152,7 @@ import { NOT_IN_TASK } from "./tools/files.ts";
 import { answersReply } from "./tools/record.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live, LivePiece } from "./turns/live.ts";
+import type { LimitNear } from "./turns/limit-near.ts";
 import type { LoadingTasks } from "./turns/loading.ts";
 import { mayBeSettled, MESSAGE_NOT_SETTLEABLE } from "./turns/settle.ts";
 import type { KeptWork } from "./keep-work.ts";
@@ -263,6 +270,7 @@ import {
   FOLLOW_SCOPE,
   readScope,
 } from "./wire/scopes.ts";
+import { markOf, sinceHeld } from "./shell-marks.ts";
 import type { MachineHub, MachineLink } from "./remote.ts";
 import { isComputerName, type NotPutBack, putNameBack, renameOf } from "./computer-renames.ts";
 import { cardSetting, settingCommand } from "./setting-changes.ts";
@@ -477,6 +485,8 @@ export interface EngineServerOptions {
   live?: Live;
   /** The tasks the shell shows as waiting for the person's tools to load. */
   loading?: LoadingTasks;
+  /** The minutes the shell shows before a run's time limit, to an app that asks (`limitIn`). */
+  near?: LimitNear;
   /** The tools for agents, answered at `/mcp`; told the address once the server listens. */
   tools?: ToolEndpoint;
   /**
@@ -745,6 +755,8 @@ interface Connection {
   changes: boolean;
   /** Each task it holds as text, while it is sent only what changed; none before the first shell. */
   rows: ReadonlyMap<string, string> | undefined;
+  /** The marks of the tasks it holds from before, until its first shell; undefined when it takes none. */
+  holds: string | undefined;
   /** How many shells it was sent since the whole one (`ShellChanges`). */
   nth: number;
   /** The tasks in which a run ended or a request opened since the last of them. */
@@ -760,6 +772,11 @@ interface Connection {
   unseen: Set<string>;
   /** The task whose chat it said somebody is at (`task.present`), and until when that holds. */
   present: { taskId: string; until: number } | undefined;
+  /**
+   * It asked for the minutes before a run's time limit (`connection.understands` with `limitIn`);
+   * no other is sent them. Only the shell carries them, so it may change at any time.
+   */
+  limitIn: boolean;
   /** It said it joins the pieces of a long frame (`connection.understands` with `parts`). */
   parts: boolean;
   /** Bytes waiting at last look, and how many at the front are still going out. */
@@ -980,6 +997,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     clock = SYSTEM_CLOCK,
     live,
     loading,
+    near,
   } = options;
   const { tools, programs, tunnel, lan, ownWork, updates, sessionsChanged, push, machines } =
     options;
@@ -1484,14 +1502,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const you = record.view((state) => viewerShown(state, viewer));
     const personAt = tools?.personAtMac?.task();
     const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
+    const limitOf = (id: string) => (connection.limitIn ? near?.minutes(id) : undefined);
     const rows =
-      personAt === undefined && usedIn === undefined && !tasks.some(({ id }) => loading?.has(id))
+      personAt === undefined &&
+      usedIn === undefined &&
+      !tasks.some(({ id }) => loading?.has(id) || limitOf(id) !== undefined)
         ? tasks
         : tasks.map((task) => ({
             ...task,
             ...(task.id === personAt && { personAtMac: true as const }),
             ...(task.id === usedIn && { usesMac: true as const, ...tools?.macSession?.seen() }),
             ...(loading?.has(task.id) && { loadsTools: true as const }),
+            ...(limitOf(task.id) !== undefined && { limitIn: limitOf(task.id)! }),
           }));
     const told = mac ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
     const frame: ShellFrame = shellForKinds(
@@ -1613,6 +1635,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         ...(profileRev !== undefined &&
           (viewer.owner || !record.view((state) => state.team())) && { profileRev }),
         ...(!setsTurnLimit(connection) && { cantSetTurnLimit: true as const }),
+        checksTurnLimit: true,
         ...(!runsComputer(viewer.standing) && { cantRunComputer: true as const }),
         ...(!doesOwners(viewer.standing) && { ownersAlone: true as const }),
         ...(seesPeople(connection) && { people: peopleVersion }),
@@ -2610,6 +2633,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.botTeams,
       connection.apps,
       connection.appsStay,
+      connection.limitIn,
       connection.widgets,
       needsWidgets(connection),
       seesTunnel(connection),
@@ -2628,6 +2652,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesPeople(connection),
       whoseLinks(connection),
       connection.needsPlan,
+      connection.holds !== undefined,
       apart,
       [...connection.kinds].sort(),
     ]
@@ -2730,17 +2755,35 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.rows = view.rows ??= new Map(
         frame.tasks.map((task) => [task.id, JSON.stringify(task)]),
       );
-    const { rows } = connection;
-    if (held === undefined || rows === undefined) return (view.whole ??= JSON.stringify(frame));
+    const { rows, holds } = connection;
+    const marked = (tasks: readonly { id: string }[]) =>
+      holds === undefined ? [] : tasks.map(({ id }) => markOf(rows?.get(id) ?? ""));
+    const back = held === undefined && holds ? sinceHeld(marked(frame.tasks), holds) : undefined;
+    if (holds) connection.holds = "";
+    if (rows === undefined || (held === undefined && back === undefined))
+      return (view.whole ??= JSON.stringify({
+        ...frame,
+        ...(holds !== undefined && { marks: marked(frame.tasks).join("") }),
+      }));
     const nth = (connection.nth += 1);
-    const at = [...frame.tasks.keys()].filter(
-      (place) => rows.get(frame.tasks[place]!.id) !== held.get(frame.tasks[place]!.id),
-    );
-    const gone = [...held.keys()].filter((id) => !rows.has(id));
+    const at =
+      back?.at ??
+      [...frame.tasks.keys()].filter(
+        (place) => rows.get(frame.tasks[place]!.id) !== held?.get(frame.tasks[place]!.id),
+      );
+    const gone = [...(held?.keys() ?? [])].filter((id) => !rows.has(id));
     const tasks = at.map((place) => frame.tasks[place]!);
     const news = told.filter((id) => rows.has(id));
-    const changed = { nth, at, gone, of: rows.size, ...(news.length > 0 && { news }) };
-    return JSON.stringify({ ...frame, tasks, changed, ...(lostWidgets && { widgets: [] }) });
+    const changed = {
+      ...{ nth, at, gone, of: rows.size },
+      ...(back && { lost: back.lost }),
+      ...(news.length > 0 && { news }),
+    };
+    return JSON.stringify({
+      ...{ ...frame, tasks, changed },
+      ...(holds !== undefined && { marks: marked(tasks).join("") }),
+      ...(lostWidgets && { widgets: [] }),
+    });
   };
   const sendShell = (connection: Connection, text = nextShell(connection)): void => {
     connection.shellOut = "out";
@@ -3815,6 +3858,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (payload.parts !== undefined && typeof payload.parts !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
+    if (payload.limitIn !== undefined && typeof payload.limitIn !== "boolean") {
+      return { t: "answer", id, ok: false, reason: "Bad call." };
+    }
     if (payload.computers !== undefined && typeof payload.computers !== "boolean") {
       return { t: "answer", id, ok: false, reason: "Bad call." };
     }
@@ -3908,6 +3954,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       if (takesShell(connection)) sendShell(connection);
     }
     let changed = false;
+    if (payload.limitIn !== undefined && connection.limitIn !== payload.limitIn) {
+      connection.limitIn = payload.limitIn;
+      changed = true;
+    }
     if (payload.needsPlan !== undefined && connection.needsPlan !== payload.needsPlan) {
       connection.needsPlan = payload.needsPlan;
       changed = true;
@@ -3943,6 +3993,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ? {}
           : { settledPrompts: connection.settledPrompts }),
         ...(payload.parts === undefined ? {} : { parts: connection.parts }),
+        ...(payload.limitIn === undefined ? {} : { limitIn: connection.limitIn }),
         ...(payload.computers === undefined || computerRequests === undefined
           ? {}
           : { computers: connection.carrier !== undefined && isCarrier(connection) }),
@@ -4150,6 +4201,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.appsStay = frame.appsStay === true;
       connection.changes = frame.changes === true;
       connection.rows = undefined;
+      connection.holds = frame.holds;
       connection.nth = 0;
       shellViews.clear();
       if (takesShell(connection)) sendShell(connection);
@@ -4737,6 +4789,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(screens && { pushWidgets: true as const, pushActivities: true as const }),
       routineRestore: true,
       sendsAtReset: true,
+      sendsRunAgain: true,
       ...(callsOn && { calls: true as const }),
       briefs: true,
       briefRoutines: true,
@@ -4768,6 +4821,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }),
       widgets: true as const,
       shellChanges: true,
+      shellMarks: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.
       ...(scopes.includes("work") && {
@@ -5230,6 +5284,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       widgetVersion: undefined,
       changes: false,
       rows: undefined,
+      holds: undefined,
       nth: 0,
       news: new Set(),
       tasks: new Map(),
@@ -5259,6 +5314,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       briefOutcomes: false,
       t3Code: false,
       drafts: false,
+      limitIn: false,
       settledPrompts: false,
       delivered: false,
       kinds: new Set(KINDS_READ_UNNAMED),
@@ -5741,6 +5797,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeLinks = options.serviceLinks?.subscribe(queueShell);
   const unsubscribeMachines = machines?.subscribe(queueShell);
   const unsubscribeUpdates = updates?.subscribe(queueShell);
+  const unsubscribeNear = near?.subscribe(queueShell);
   const unsubscribeCopied = options.copied?.subscribe(() => {
     queueShell();
     if ([...connections].some((connection) => connection.shell)) lookAround();
@@ -5771,6 +5828,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeLinks?.();
     unsubscribeMachines?.();
     unsubscribeUpdates?.();
+    unsubscribeNear?.();
     unsubscribeCopied?.();
     unsubscribePerson?.();
     unsubscribeSession?.();

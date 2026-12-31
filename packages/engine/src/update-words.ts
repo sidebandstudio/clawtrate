@@ -27,6 +27,13 @@ export const UPDATE_REASONS_THEN = {
   "not-newer": "The newest release was older than this engine.",
 } as const;
 
+/** Older engines have no update call. An engine unable to start its updater may be current. */
+export const updateTooOld = (on: string) =>
+  `Clawtrate ${on} is too old to update from here. Open it there: it offers the update.`;
+
+export const updateUnsupported = (on: string) =>
+  `Clawtrate ${on} can't start its updater. Update it the way it was installed.`;
+
 /** `on`: "on mini-2". */
 export const updateFileKept = (on: string): string =>
   `A file of the engine's ${on} couldn't be changed.`;

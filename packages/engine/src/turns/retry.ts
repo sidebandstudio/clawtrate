@@ -291,6 +291,8 @@ function sameAgain(state: StateView, message: Message): Record<string, unknown> 
     ...(replyTo && state.message(replyTo.messageId) && { replyTo: replyTo.messageId }),
     // Keep even a removed app's id so message.send refuses to send its words alone.
     ...(app !== undefined && { app }),
+    // What else the person said into its run goes along.
+    again: message.id,
   };
 }
 
@@ -358,7 +360,7 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
         event.kind === "message.sent"
           ? {
               ...event,
-              payload: { ...event.payload, again: message.id, ...(speaker && { speaker }), ...as },
+              payload: { ...event.payload, ...(speaker && { speaker }), ...as },
             }
           : event,
       );

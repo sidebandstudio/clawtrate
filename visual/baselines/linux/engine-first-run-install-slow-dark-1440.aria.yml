@@ -36,6 +36,7 @@
           - paragraph: Installing is taking longer than usual.
           - paragraph: Its installer is still running. It may finish by itself.
           - button "Try again"
+          - button "Get help"
         - listitem:
           - paragraph: Sign in
   - button "Skip for now"

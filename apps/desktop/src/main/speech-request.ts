@@ -142,6 +142,8 @@ async function problemOf(response: Response, signal: AbortSignal): Promise<Probl
   if (code === null) void response.body?.cancel().catch(() => {});
   // ElevenLabs has given this one with 400 and 401 too.
   if (code === "quota_exceeded") return "credit";
+  // A key that is right and may not do this: both services have said so with a 401.
+  if (code === "missing_permissions" || code === "missing_scope") return "notAllowed";
   switch (response.status) {
     case 401:
       return "key";

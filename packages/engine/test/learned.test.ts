@@ -54,7 +54,7 @@ vi.mock("../src/bots/skill-files.ts", async (original) => {
 function setUp() {
   const botsRoot = join(tempDir("learned-"), "bots");
   mkdirSync(botsRoot);
-  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex" });
+  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex", at: 0 });
   const folder = join(botsRoot, "bot-1");
   const put = (path: string, text: string) => {
     mkdirSync(join(folder, path, ".."), { recursive: true });

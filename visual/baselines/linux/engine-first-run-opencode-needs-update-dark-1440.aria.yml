@@ -27,7 +27,8 @@
   - list:
     - listitem:
       - paragraph: OpenCode
-      - paragraph: Update OpenCode on this Mac to use it.
+      - paragraph: OpenCode on this Mac needs an update.
+      - button "Get OpenCode"
       - button "Check again"
     - listitem:
       - paragraph: Claude Code

@@ -234,7 +234,15 @@ export class UpdateReading {
         this.set({ message: "Another update action is in progress." });
       else if (reply.outcome === "invalid") this.set({ message: failure[command.kind] });
     } catch {
-      if (heard() && snapshot.revision === this.value.snapshot?.revision)
+      const current = this.value.snapshot!;
+      // A newer snapshot that shows the restart under way or failed speaks for itself. Any other
+      // one says nothing about the request, so this does.
+      const unsaid =
+        command.kind === "restart" &&
+        !current.pendingTrack &&
+        !handoffLocked(current.state) &&
+        current.state.kind !== "handoff-failed";
+      if (heard() && (snapshot.revision === current.revision || unsaid))
         this.set({ message: unanswered[command.kind] });
     } finally {
       clearTimeout(limit);

@@ -36,6 +36,7 @@ import {
 } from "../bots/files.ts";
 import { keepShared } from "../bots/changes.ts";
 import { BOT_COPY_MAX_BYTES, linkAfterSkillEdit, readBotFile } from "../bots/index.ts";
+import { notOwnFolder } from "../bots/own-folder.ts";
 import { SKILLS_FILES_MAX, SKILLS_LISTED_MAX, unlinkSkill } from "../bots/learned.ts";
 import {
   NO_REMOVED_SKILL,
@@ -321,7 +322,10 @@ export function createCopies(options: {
   const isHere = (botId: string) => record.view((state) => state.bot(botId)?.worksOn) === null;
   /** Whether nothing more is done in the bot's folder: asked after each step other work follows. */
   const isStopped = (botId: string): boolean =>
-    closed || !isHere(botId) || record.view((state) => state.bot(botId)?.status) !== "ready";
+    closed ||
+    !isHere(botId) ||
+    record.view((state) => state.bot(botId)?.status) !== "ready" ||
+    notOwnFolder(record, botsRoot, botId) !== undefined;
 
   const held = (
     botId: string,
