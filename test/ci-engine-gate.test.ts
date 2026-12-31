@@ -102,7 +102,8 @@ describe("the engine-package job's gate", () => {
     expect(workflow.jobs.check!.needs).toContain("engine-package");
   });
 
-  it("#8524: names each target with its runner, as the queue's list does", () => {
+  // Release checks look for exactly this form: the target, a comma, then the runner.
+  it("#8524: names each target with its runner, in the form release checks look for", () => {
     const job = workflow.jobs["engine-package"]!;
     const names = job.strategy!.matrix.include.map((leg) =>
       job.name!.replace(/\$\{\{ matrix\.(\w+) \}\}/g, (_, key: string) => String(leg[key])),
