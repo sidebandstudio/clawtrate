@@ -16,9 +16,9 @@
 // elevate and update that copy, and remove the per-user one beside it. So just before the start,
 // the helper requires what it can prove updates the running copy in place: no per-machine
 // registration, and a per-user one naming the folder this app runs from. The two must be the same
-// folder by volume and file index, and the registration must be spelled so the installer's own
-// running-app check, which finds programs inside the registered folder ignoring case
-// (packaging/installer.nsh), finds this app. Anything else is refused. That keeps
+// folder by volume and file index, and the registration must be spelled as this app's folder, apart
+// from capitals, so that the installer's own check (packaging/installer.nsh) can know this app by
+// its path. Anything else is refused. That keeps
 // the installer per user, so anything able to change the update folder or this registration could
 // already change the installed app. Signed builds never get here (update/build-info.ts).
 

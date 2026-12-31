@@ -75,8 +75,11 @@ type Case = {
    * both to be found exactly when the guard lets the update start, unless `found` says otherwise.
    */
   launch?: (at: Folders) => string;
-  /** Whether the installer's check finds the launched app, where it differs from the guard. */
-  found?: boolean;
+  /**
+   * Whether the installer's check finds the launched app, where it differs from the guard, or
+   * "ask" when it can't be sure of the copy and asks the person to quit it.
+   */
+  found?: boolean | "ask";
   /** A refusal that names the quote, the one a person can act on by running the installer. */
   quoted?: true;
   /** Why the case can't show anything on this computer, or null. It then fails with that reason. */
@@ -264,10 +267,11 @@ const cases: Case[] = [
     allowed: true,
   },
   {
-    name: "an app started from its folder in other case is found by the installer",
+    name: "an app started from its folder in other case passes, and the installer asks for a quit",
     machine: null,
     user: mine,
     launch: program((at) => at.app.toUpperCase()),
+    found: "ask",
     allowed: true,
   },
   {
@@ -310,9 +314,9 @@ const cases: Case[] = [
     allowed: false,
   },
   {
-    name: "a registration with a quote, spaces, symbols and other scripts refuses, and the installer finds its app",
+    name: "a registration with a quote, spaces, symbols, other scripts and a trailing separator refuses, and the installer finds its app",
     machine: null,
-    user: s((at) => at.quote),
+    user: s((at) => at.quote + "\\"),
     launch: program((at) => at.quote),
     quoted: true,
     found: true,
@@ -336,9 +340,10 @@ const cases: Case[] = [
 function installerCheck(): string {
   const nsh = readFileSync(join(import.meta.dirname, "../../packaging/installer.nsh"), "utf8");
   const running = /^!define CLAWTRATE_RUNNING "(.*)"$/m.exec(nsh)![1]!;
-  const line = /!macro CLAWTRATE_POWERSHELL[\s\S]*?nsExec::Exec `"\$PowerShellPath" ([^`]+)`/.exec(
-    nsh,
-  )![1]!;
+  const line =
+    /!macro CLAWTRATE_POWERSHELL[\s\S]*?nsExec::Exec [^`]*`"\$PowerShellPath" ([^`]+)`/.exec(
+      nsh,
+    )![1]!;
   const find = /!insertmacro CLAWTRATE_POWERSHELL "(.*)"\s+Pop \$\{_RETURN\}/.exec(nsh)![1]!;
   return line
     .replace("${CLAWTRATE_RUNNING}", () => running)
@@ -456,6 +461,7 @@ function Test-Found($check, $folder) {
   $asked.WaitForExit()
   if ($asked.ExitCode -eq 0) { return $true }
   if ($asked.ExitCode -eq 3) { return $false }
+  if ($asked.ExitCode -eq 4) { return 'ask' }
   throw "The installer's search failed with exit code $($asked.ExitCode)"
 }
 function Put($root, $key, $value) {
@@ -568,9 +574,9 @@ type Seen = {
   /** The guard's reason at the first look: null when it lets the update start. */
   why: "elsewhere" | "quoted" | null;
   /** The installer's answer with one stand-in running. */
-  alone: boolean | null;
+  alone: boolean | "ask" | null;
   /** Its answer with two. */
-  found: boolean | null;
+  found: boolean | "ask" | null;
   module: string | null;
   failed: string | null;
 };
@@ -585,7 +591,7 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
     root = realpathSync.native(mkdtempSync(join(tmpdir(), "clawtrate-guard-")));
     const app = join(root, "Clawtrate");
     const made = [app, join(root, "Clawtrate2")];
-    made.push(join(root, "Claw'trate & $x `y [1] (2) \u00e9\u043a\u10e5\u540d"));
+    made.push(join(root, "Claw'trate & $x `y [1] (2); %TEMP% \u00e9\u043a\u10e5\u540d"));
     made.push(join(root, "Claw\u2018\u2019\u201a\u201btrate"));
     for (const folder of made) mkdirSync(folder);
     // The app's folder by its 8.3 name, if this volume gives it one, and by a letter of its own.
