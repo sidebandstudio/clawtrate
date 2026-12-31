@@ -8,9 +8,10 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { MAX_TASKS_PER_TURN } from "../src/tools/tool.ts";
-import { fitHandoff, HANDOFF_MESSAGE_CHARS } from "../src/turns/handoff.ts";
+import { fitHandoff, HANDED_INTRO, HANDOFF_MESSAGE_CHARS } from "../src/turns/handoff.ts";
 import { asksForWords, carriedFrom, ownersTurn, wordsMayManage } from "../src/turns/speaker.ts";
 import { MAX_REPLY_CHARS } from "../src/tools/message-bot.ts";
+import type * as Schema from "../src/schema.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -23,6 +24,15 @@ vi.mock("../src/wire/scopes.ts", async (actual) => {
     commandScope: (kind: string) =>
       kind === "turn.retry.schedule" ? "operate" : real.commandScope(kind),
   };
+});
+
+// The record's own connection, as the engine lets no other one in.
+const opened = vi.hoisted(() => ({ db: undefined as DatabaseSync | undefined }));
+vi.mock("../src/schema.ts", async (actual) => {
+  const real = await actual<typeof Schema>();
+  const openDatabase: typeof Schema.openDatabase = (...given) =>
+    (opened.db = real.openDatabase(...given));
+  return { ...real, openDatabase };
 });
 
 const MINUTE = 60_000;
@@ -41,6 +51,8 @@ async function engine() {
   const scripts: ScriptStep[][] = [];
   /** June's runs, each held until it is told what to answer. */
   const runs: ((words: string) => void)[] = [];
+  /** Whether each of Pip's sessions asks before changes. */
+  const modes: unknown[] = [];
   /** Holds Pip's next session back while it opens. */
   let gate: Promise<void> | undefined;
   const adapter: AgentAdapter = {
@@ -52,7 +64,10 @@ async function engine() {
     }),
     async openSession(input) {
       const isJune = basename(input.cwd) === "june";
-      if (!isJune) await gate;
+      if (!isJune) {
+        modes.push(input.permissionMode);
+        await gate;
+      }
       const turns: ScriptStep[][] = [];
       let words: string[] = [];
       const sleep = () =>
@@ -88,7 +103,7 @@ async function engine() {
   let close = async (): Promise<void> => {};
   const start = async () => {
     const running = await startEngine({
-      ...{ home, ownerSecret: SECRET, env: {}, clock },
+      ...{ home, ownerSecret: SECRET, env: {}, clock, people: true },
       agents: new Map([["codex", adapter]]),
     });
     close = () => running.close();
@@ -156,7 +171,7 @@ async function engine() {
     return (await shown(taskId)).turns.at(-1)!.id;
   };
   return {
-    ...{ command, shown, became, send, clock, home },
+    ...{ command, shown, became, send, clock, home, modes, given },
     chat: () => command("botTeam.chat", { teamId }),
     task: () => command("task.create", { botId: "pip" }),
     /** Pip asks June `count` times, in as many runs as that takes, and plays `last` in the last. */
@@ -185,6 +200,8 @@ async function engine() {
       await became(taskId, turnId, status);
       return { turnId, ...this.last() };
     },
+    /** Pip's next run that no message of the person's starts plays `steps`. */
+    plays: (steps: ScriptStep[]) => void scripts.push(steps),
     /** What Pip's last run was given: which answers, and how many it was told wait. */
     last() {
       const { context, history } = given.at(-1)!;
@@ -326,7 +343,8 @@ async function limits(e: Awaited<ReturnType<typeof engine>>, turnIds: string[]) 
 const HELD = { manages: false, asks: true, owners: false, carries: "operate" };
 const FREE = { manages: true, asks: false, owners: true, carries: "manage" };
 
-it.each(["", ", with a restart between them"])(
+const BACK = ", with the clock set back before the first";
+it.each(["", ", with a restart between them", BACK])(
   "#8946: a Member's words in an answer that waits hold the run that leaves it out as they hold the next, which is given it, with no yes that lasts%s",
   async (how) => {
     const { e, chat } = await stoppedChat(7);
@@ -344,8 +362,9 @@ it.each(["", ", with a restart between them"])(
       await e.became(chat, turnId, "finished");
       return { turnId, offered, ...e.last() };
     };
+    if (how === BACK) e.clock.jump(-10 * MINUTE);
     const before = await asks();
-    if (how) await e.restart();
+    if (how && how !== BACK) await e.restart();
     const [given, after] = [await asks(), await asks()];
     expect(before.answers).toEqual(upTo(5));
     expect(given.answers.filter((n) => n > 5)).toEqual([6, 7]);
@@ -357,25 +376,88 @@ it.each(["", ", with a restart between them"])(
   },
 );
 
-it("#8946: a Member's words in an answer that waits hold a run tried again after a usage limit that leaves it out", async () => {
+/** An ordinary chat whose first run a usage limit ended, to be tried again once it has reset. */
+async function limitedTask(count: number) {
   const e = await engine();
   const task = await e.task();
   const resetsAt = new Date(e.clock.now() + 2 * MINUTE).toISOString();
   const failure = { kind: "usage_limit", resetsAt } as const;
-  const first = await e.asks(task, 7, { type: "end", outcome: "failed", failure });
+  const first = await e.asks(task, count, { type: "end", outcome: "failed", failure });
   await e.became(task, first, "failed");
   await e.command("turn.retry.schedule", { turnId: first });
-  await e.answers(task, 7);
+  await e.answers(task, count);
+  const again = async (turnId = first) => {
+    e.clock.advance(3 * MINUTE);
+    return vi.waitFor(async () => {
+      const last = (await e.shown(task)).turns.at(-1)!.id;
+      expect(last).not.toBe(turnId);
+      return last;
+    });
+  };
+  return { e, task, again };
+}
+
+it("#8946: a Member's words in an answer that waits hold a run tried again after a usage limit that leaves it out", async () => {
+  const { e, task, again } = await limitedTask(7);
   await e.restart(sevenFromKit);
-  e.clock.advance(3 * MINUTE);
-  const retry = await vi.waitFor(async () => {
-    const last = (await e.shown(task)).turns.at(-1)!.id;
-    expect(last).not.toBe(first);
-    return last;
-  });
+  const retry = await again();
   await e.became(task, retry, "finished");
   expect(e.last()).toMatchObject({ answers: upTo(5), wait: 2 });
   expect(await limits(e, [retry])).toEqual([HELD]);
+});
+
+it("#8946: a Member's words in an answer that one try left out hold the next, also when that answer went elsewhere meanwhile", async () => {
+  const { e, task, again } = await limitedTask(7);
+  await e.restart(sevenFromKit);
+  const resetsAt = new Date(e.clock.now() + 5 * MINUTE).toISOString();
+  e.plays([{ type: "end", outcome: "failed", failure: { kind: "usage_limit", resetsAt } }]);
+  const cut = await again();
+  await e.became(task, cut, "failed");
+  expect(e.last()).toMatchObject({ answers: upTo(5), wait: 2 });
+  await e.command("turn.retry.schedule", { turnId: cut });
+  opened.db!.exec("UPDATE messages SET handed_at = 1 WHERE text LIKE 'Answer 7:%'");
+  const retry = await again(cut);
+  await e.became(task, retry, "finished");
+  expect(e.last()).toMatchObject({ wait: 1 });
+  expect(await limits(e, [cut, retry])).toEqual([HELD, HELD]);
+});
+
+it("#8946: a run opened without asking, as a Member's answer came after that, ends when the person who began it is made a Member", async () => {
+  const { e, task, again } = await limitedTask(1);
+  await e.restart((open) => {
+    open.exec(`INSERT INTO people (id, name, role, added_at)
+      VALUES ('kit', 'Kit', 'member', 1), ('ana', 'Ana', 'manager', 1)`);
+    open.exec("UPDATE messages SET person_id = 'ana', allowed = 'manage'");
+  });
+  const open = e.held();
+  e.plays([HOLD]);
+  const retry = await again();
+  await vi.waitFor(() => expect(e.modes.at(-1)).toBe("full-access"));
+  const row = opened.db!.prepare("SELECT * FROM messages WHERE from_task IS NOT NULL").get()!;
+  const late = {
+    ...{ ...row, id: "late", command_id: "late", ordinal: Number(row.ordinal) + 100 },
+    ...{ text: answer(2), person_id: "kit", allowed: "operate", created_at: e.clock.now() - 1 },
+  };
+  const names = Object.keys(late);
+  opened
+    .db!.prepare(`INSERT INTO messages (${names.join()}) VALUES (${names.map(() => "?").join()})`)
+    .run(...Object.values(late));
+  const runs = e.given.length;
+  open();
+  await vi.waitFor(() => expect(e.given).toHaveLength(runs + 1));
+  expect(e.last()).toMatchObject({ answers: [1], wait: 0 });
+  await e.command("person.role.set", { personId: "ana", role: "member" });
+  await e.became(task, retry, "stopped");
+});
+
+it("#8946: which answers a run left out is forgotten with its chat", async () => {
+  const { e, chat: task } = await stoppedChat(7);
+  await e.gives(task);
+  const kept = () =>
+    opened.db!.prepare("SELECT value FROM meta WHERE key LIKE 'left-out:%'").all().length;
+  expect(kept()).toBe(1);
+  await e.command("task.delete", { taskId: task });
+  expect(kept()).toBe(0);
 });
 
 it("#8946: an answer of the person's that is the first of those that wait counts among those that are given", () => {
@@ -387,6 +469,20 @@ it("#8946: an answer of the person's that is the first of those that wait counts
   const fit = fitHandoff({ ...parts, entries, timeZone: "UTC", oldest: true })!;
   const given = [...fit.text.matchAll(/Answer (\d+):/gu)].map(([, n]) => Number(n));
   expect([given, fit.kept]).toEqual([upTo(5), 5]);
+});
+
+it("#8946: a run is told of the kinds among the answers it is given, not of those left out", async () => {
+  const { e, chat } = await stoppedChat(7);
+  const all = async () => {
+    await e.gives(chat);
+    return e.given.at(-1)!.context;
+  };
+  await e.restart((open) =>
+    open.exec(`UPDATE messages SET handed_to_json = '{"botId":"june","taskId":"away","name":"June"}'
+      WHERE text LIKE 'Answer 7:%'`),
+  );
+  expect(await all()).not.toContain(HANDED_INTRO);
+  expect(await all()).toContain(HANDED_INTRO);
 });
 
 it("#8946: an answer longer than a run is given of one is given cut, and counts as given", async () => {

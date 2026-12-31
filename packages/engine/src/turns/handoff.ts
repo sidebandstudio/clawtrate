@@ -223,9 +223,9 @@ function leftOutLine(
 ): string | undefined {
   if (left.length === 0 && !earlier) return undefined;
   if (parts.oldest) {
-    const [more, are, them] =
-      left.length === 1 ? ["1 more", "is", "it"] : [`${left.length} more`, "are", "them"];
-    return `${more} came after these and ${are} left out here. You are given ${them} with your next run in this task.`;
+    return left.length === 1
+      ? "1 more came after these and is left out here. You are given it with your next run in this task."
+      : `${left.length} more came after these and are left out here. You are given them with your next runs in this task.`;
   }
   const older = earlier ? ", and older ones before them," : "";
   const said =
@@ -710,15 +710,11 @@ export const LATE_ANSWERS_INTRO =
 export const lateRepliesHandoff = (...of: Parameters<typeof fitLateReplies>): string | undefined =>
   fitLateReplies(...of)?.text;
 
-/** `lateRepliesHandoff`, with how many of the replies it gives: only those count as given. */
-export function fitLateReplies(
-  record: EngineRecord,
-  input: { replies: readonly Message[]; timeZone: string; readRepliesFrom: string | undefined },
-): { text: string; kept: number } | undefined {
-  const bots = record.view((state) => state.bots());
+/** What is said first of `replies`, by the kinds of them there are. */
+function lateIntro(record: EngineRecord, replies: readonly Message[]): string {
   // The news of T3 Code threads says what it is in its own sentence.
-  const others = input.replies.filter((message) => message.t3Code === undefined);
-  const t3 = others.length < input.replies.length ? [LATE_T3_INTRO] : [];
+  const others = replies.filter((message) => message.t3Code === undefined);
+  const t3 = others.length < replies.length ? [LATE_T3_INTRO] : [];
   const own = others.some((message) => message.role === "bot");
   const answers = others.every((message) => message.answers !== undefined);
   // The person's message handed to another bot, or that bot's reply to it.
@@ -727,10 +723,10 @@ export function fitLateReplies(
     (role === "person" &&
       fromTask !== undefined &&
       record.view((state) => state.handoffOf(fromTask))?.tool === "person");
-  const handed = input.replies.some(isHanded);
+  const handed = replies.some(isHanded);
   // With one, each kind given says what it is in its own sentence.
   const with_ = (kind: keyof typeof HANDED_WITH, is: (message: Message) => boolean) =>
-    input.replies.some((message) => !isHanded(message) && is(message)) ? [HANDED_WITH[kind]] : [];
+    replies.some((message) => !isHanded(message) && is(message)) ? [HANDED_WITH[kind]] : [];
   const handedIntro = [
     HANDED_INTRO,
     ...with_("replies", (message) => message.role === "person" && message.fromTask !== undefined),
@@ -745,38 +741,49 @@ export function fitLateReplies(
       : answers
         ? LATE_ANSWERS_INTRO
         : LATE_REPLIES_INTRO;
-  return fitHandoff({
-    oldest: true,
-    intro: [...(others.length > 0 ? [intro] : []), ...t3].join(" "),
-    entries: input.replies.map((message) => ({
-      id: message.id,
-      who:
-        message.handedTo !== undefined
-          ? handedWho(record, message.handedTo)
-          : message.answers !== undefined
-            ? PERSON
-            : message.t3Code !== undefined
-              ? T3_WHO
-              : message.role === "bot"
-                ? `Your task, from task_id ${message.fromTask ?? ""}`
-                : message.unfinished !== undefined
-                  ? aboutBot(botWho(bots.find((each) => each.id === message.fromBot)?.name))
-                  : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
-                    (input.readRepliesFrom === undefined
-                      ? `, from task_id ${message.fromTask ?? ""}`
-                      : record.view((state) =>
-                            replyFrom(state, message.fromTask, input.readRepliesFrom),
-                          )
-                        ? `, read_task with message_id "${message.id}" for the full reply`
-                        : ""),
-      text: message.text,
-      at: message.createdAt,
-      files: message.file === null ? [] : [message.file.name],
-    })),
-    earlier: false,
-    files: [],
-    moreFiles: false,
-    timeZone: input.timeZone,
-    readTask: false,
-  });
+  return [...(others.length > 0 ? [intro] : []), ...t3].join(" ");
+}
+
+/** `lateRepliesHandoff`, with how many of the replies it gives: only those count as given. */
+export function fitLateReplies(
+  record: EngineRecord,
+  input: { replies: readonly Message[]; timeZone: string; readRepliesFrom: string | undefined },
+): { text: string; kept: number } | undefined {
+  const bots = record.view((state) => state.bots());
+  const entries = input.replies.map((message) => ({
+    id: message.id,
+    who:
+      message.handedTo !== undefined
+        ? handedWho(record, message.handedTo)
+        : message.answers !== undefined
+          ? PERSON
+          : message.t3Code !== undefined
+            ? T3_WHO
+            : message.role === "bot"
+              ? `Your task, from task_id ${message.fromTask ?? ""}`
+              : message.unfinished !== undefined
+                ? aboutBot(botWho(bots.find((each) => each.id === message.fromBot)?.name))
+                : botWho(bots.find((each) => each.id === message.fromBot)?.name) +
+                  (input.readRepliesFrom === undefined
+                    ? `, from task_id ${message.fromTask ?? ""}`
+                    : record.view((state) =>
+                          replyFrom(state, message.fromTask, input.readRepliesFrom),
+                        )
+                      ? `, read_task with message_id "${message.id}" for the full reply`
+                      : ""),
+    text: message.text,
+    at: message.createdAt,
+    files: message.file === null ? [] : [message.file.name],
+  }));
+  /** With what is said first by the kinds among the first `count`. */
+  const fit = (count: number) =>
+    fitHandoff({
+      ...{ oldest: true, intro: lateIntro(record, input.replies.slice(0, count)), entries },
+      ...{ earlier: false, files: [], moreFiles: false, readTask: false },
+      timeZone: input.timeZone,
+    });
+  const all = fit(entries.length);
+  const given = all && all.kept < entries.length ? fit(all.kept) : all;
+  // A shorter intro may leave room for one more, of a kind that intro says nothing of.
+  return given && all && given.kept > all.kept ? all : given;
 }

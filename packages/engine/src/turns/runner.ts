@@ -4558,8 +4558,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         timeZone: zone(),
         readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
       });
-      const waits = cameBack.slice(lateHandoff?.kept ?? 0).map((each) => each.id);
-      const replies = late.map((each) => each.id).filter((id) => !waits.includes(id));
+      const leftOut = cameBack.slice(lateHandoff?.kept ?? 0).map((each) => each.id);
+      const replies = late.map((each) => each.id).filter((id) => !leftOut.includes(id));
       const givenBefore = late.some((each) => record.view((state) => state.given(each.id)));
       // Its files are there before that commit: a restart half-way through them runs it again, and
       // one that can't be put there leaves the message not given.
@@ -4585,6 +4585,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           turnId: turn.id,
           told,
           ...(replies.length === 0 ? {} : { replies }),
+          ...(leftOut.length === 0 ? {} : { leftOut }),
           ...(later && { lines: true }),
         });
       } catch (error) {
