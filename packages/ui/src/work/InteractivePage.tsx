@@ -920,9 +920,13 @@ function PageSheet({
     if (expanded) modal.scrollTop = 0;
     if (expanded || closing) expand.current?.focus({ preventScroll: true });
   }, [expanded, host]);
-  // A new version drawn grows once it is seen, which can be as a button under it is pressed.
+  // A new version drawn grows once it is seen, which can be as a button under it is pressed. As the
+  // page is first drawn nothing is said: the chat finds its own place among new messages (#7275).
+  const toldHeight = useRef(height);
   useLayoutEffect(() => {
-    if (inline.current) resized(inline.current);
+    if (!inline.current || toldHeight.current === height) return;
+    toldHeight.current = height;
+    resized(inline.current);
   }, [height]);
   if (expanded && drawn === null) setExpanded(false);
   // A note from another version points at nothing here: the frame is never asked about it.
