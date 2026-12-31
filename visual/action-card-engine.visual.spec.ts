@@ -1671,6 +1671,34 @@ for (const [size, theme] of [
   test.describe(`A Clawtrate tool row at ${size.name} in ${theme}`, () => {
     test.use(contextFor(size, theme));
 
+    test("#7271: Find leaves a running turn folded when the next action starts, until Enter", async ({
+      page,
+    }) => {
+      await onTurn(page, titledTools(), "hide", theme);
+      const line = statusLine(page);
+      const panel = transcript(page).getByTestId("status-panel");
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      await page.keyboard.press("ControlOrMeta+F");
+      const find = page.getByTestId("find-bar");
+      const field = find.getByRole("textbox");
+      await field.fill("Harbour notes");
+      await expect(find.getByRole("status")).toHaveText("1 of 1");
+      await expect(panel).toBeVisible();
+      await line.click();
+      await expect(panel).toBeHidden();
+
+      // The same turn starts a command. The match is still inside the closed panel.
+      await turnIs(page, titledTools("ended"));
+      await expect(line.getByTestId("status-phrase")).toHaveText("Using the computer");
+      await settle(page);
+      await expect(find.getByRole("status")).toHaveText("1 of 1");
+      await expect(line).toHaveAttribute("aria-expanded", "false");
+      await expect(panel).toBeHidden();
+      await field.press("Enter");
+      await expect(line).toHaveAttribute("aria-expanded", "true");
+      await expect(panel.getByText(/Harbour notes/).first()).toBeInViewport();
+    });
+
     test("while a Clawtrate tool runs its live row stands alone, and opens in place to the action it is on and the earlier ones", async ({
       page,
     }) => {

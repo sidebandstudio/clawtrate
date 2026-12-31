@@ -703,6 +703,23 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(page.getByTestId("jump-latest")).toHaveText("Jump to latest");
     });
 
+    test("#7271: a reply that arrives after the reader scrolled on from a match leaves them there, and Enter goes back to it", async ({
+      page,
+    }) => {
+      await atEndOfTallRun(page);
+      await findInRun(page, MATCH);
+      await transcript(page).evaluate((element) => element.scrollBy({ top: 900 }));
+      await settle(page);
+      const at = await top(page, DEEPER);
+      await patch(page, { say: "The door is shut." });
+      await expect(transcript(page).getByText("The door is shut.")).toBeAttached();
+      await settle(page);
+      await stays(page, DEEPER, at);
+      await expect(transcript(page).getByText(MATCH)).not.toBeInViewport();
+      await finder(page).getByRole("textbox").press("Enter");
+      await expect(transcript(page).getByText(MATCH)).toBeInViewport({ ratio: 1 });
+    });
+
     test("#4410: a chat gone back to at its end after Find is closed follows new replies again", async ({
       page,
     }) => {

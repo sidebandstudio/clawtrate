@@ -1,7 +1,7 @@
 // Find in the open conversation. Cmd/Ctrl+F opens a field in the title pill's
 // place; every match is highlighted, the current one more strongly, and Enter
 // and Shift+Enter step through them. Matches inside a folded group of steps
-// count too, and the group opens when its match becomes the current one. So do
+// count too, and the group opens when the reader goes to its match. So do
 // those in the end of a block of code behind Show all.
 
 import {
@@ -204,11 +204,12 @@ export function FindBar({
   useEffect(() => inputRef.current?.focus(), []);
 
   // Moving to a match lets go of a message opened from search, even when nothing has to scroll: the
-  // fold a match opens would push the match out of view instead of that message (#4294). A search
-  // run again because the transcript changed isn't the person's move, and doesn't (`again`).
-  const again = useRef(false);
-  const leave = useCallback(() => {
-    again.current = false;
+  // fold a match opens would push the match out of view instead of that message (#4294).
+  const move = useRef<"requested" | "unfolding" | null>(null);
+  /** Words the person typed that no match has been shown for yet: earlier messages may bring one. */
+  const asked = useRef(false);
+  const requestMove = useCallback(() => {
+    move.current = "requested";
     const scroller = scope.current?.querySelector(".transcript");
     if (scroller) leaveLanding(scroller);
   }, [scope]);
@@ -227,21 +228,17 @@ export function FindBar({
     const root = scope.current?.querySelector(".transcript-inner") ?? null;
     const found = findInChat(root, queryRef.current);
     setCurrent(matchIndex(found, place.current));
-    if (found.length && !place.current) leave();
-    else again.current = true;
+    if (found.length && asked.current) requestMove();
     setRanges(found);
-  }, [scope, leave]);
+  }, [scope, requestMove]);
 
   // Looked at once more before the next paint, after a commit whose blocks of code say only at its
   // end what they hold back: a new page's, and one just shown whole for its match.
   const [looks, setLooks] = useState(0);
   const lookAgain = useCallback(() => setLooks((n) => n + 1), []);
-  /** Whether the person's own move is what showed a block whole. */
-  const unfolding = useRef(false);
   useLayoutEffect(() => {
     if (looks === 0 || !queryRef.current) return;
     rescan();
-    if (unfolding.current) again.current = false;
   }, [looks, rescan]);
 
   // Recheck the new page before painting its count. Observe live updates between pages.
@@ -264,7 +261,6 @@ export function FindBar({
       // Updating the match count in the header must not trigger another search.
       if (root === searched && !changes.some(({ target }) => root?.contains(target))) return;
       searched = root;
-      again.current = true;
       show(findInChat(root, queryRef.current));
     });
     observer.observe(section, { childList: true, characterData: true, subtree: true });
@@ -273,8 +269,6 @@ export function FindBar({
 
   // Draw the highlights and bring the current match into view.
   useLayoutEffect(() => {
-    const moved = !again.current;
-    again.current = false;
     const registry = highlights();
     const match = matches[current];
     place.current = matchPlace(matches, current);
@@ -284,15 +278,19 @@ export function FindBar({
       if (match) registry.set(CURRENT, new HighlightClass(match));
       else registry.delete(CURRENT);
     }
-    const unfolded = unfolding.current;
-    unfolding.current = false;
+    const jump = move.current;
+    move.current = null;
     if (!match) return;
-    const opened = reveal(match.startContainer) || unfolded;
+    asked.current = false;
+    // A live update refreshes the marks only. Even opening a fold moves the chat (#7271).
+    // Showing the rest of a code block finishes the move that asked for it.
+    if (!jump) return;
+    const opened = reveal(match.startContainer) || jump === "unfolding";
     // A match behind Show all starts at its block, any other in a text.
     const from = match.startContainer;
     const cut = from instanceof Element ? cutBlocks.get(from) : undefined;
     if (cut) {
-      unfolding.current = moved;
+      move.current = "unfolding";
       cut.showAll();
       lookAgain();
       return;
@@ -308,10 +306,8 @@ export function FindBar({
     );
     const away = at.top < box.top + band || at.bottom > box.bottom - 80;
     if (away) scroller.scrollTop += at.top - box.top - band - (box.height - band) / 3;
-    if (away || moved) keepShown(match.startContainer);
-    // Only for the person's move: a run that ends folds its updates, and a chat that follows its end
-    // goes on to the answer though the search run again opens them (#4410).
-    if (opened && moved) keepRevealed(scroller);
+    keepShown(match.startContainer);
+    if (opened) keepRevealed(scroller);
   }, [matches, current, scope, lookAgain]);
 
   useLayoutEffect(
@@ -325,10 +321,12 @@ export function FindBar({
   const step = useCallback(
     (by: number) => {
       if (matches.length === 0) return;
-      leave();
+      requestMove();
       setCurrent((index) => (index + by + matches.length) % matches.length);
+      // Enter returns to a lone match even though its index stays the same.
+      if (matches.length === 1) setRanges((found) => [...found]);
     },
-    [matches.length, leave],
+    [matches.length, requestMove],
   );
 
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -364,11 +362,12 @@ export function FindBar({
         onChange={(event) => {
           queryRef.current = event.target.value;
           setQuery(event.target.value);
+          asked.current = history === "searching" || !available;
           if (!available) return;
           setCurrent(0);
           const root = scope.current?.querySelector(".transcript-inner") ?? null;
           const found = findInChat(root, event.target.value);
-          if (found.length > 0) leave();
+          if (found.length > 0) requestMove();
           show(found);
         }}
         placeholder="Find in conversation"
