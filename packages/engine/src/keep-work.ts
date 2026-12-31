@@ -162,6 +162,8 @@ export function keepWork(options: {
   /** What a sentence calls the engine's computer now (`computerNames`). */
   computerName?: () => string | undefined;
   clock: Pick<TurnClock, "now" | "after">;
+  /** Does what clears up after the last start once a copied engine's bots work here (`copied.ts`). */
+  later?(work: () => void): void;
   log?: (line: string) => void;
 }): KeptWork {
   const { home, agents, env, own, clock, log } = options;
@@ -221,7 +223,8 @@ export function keepWork(options: {
     }
     cancel = clock.after(JOIN_LOOK_MS, look);
   };
-  look();
+  if (options.later) options.later(look);
+  else look();
 
   /** Waits `ms`, or less once the engine closes. */
   const pause = (ms: number): Promise<void> =>

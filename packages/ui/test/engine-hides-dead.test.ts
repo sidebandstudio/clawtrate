@@ -319,20 +319,26 @@ describe("the main window and a task on the engine", () => {
     }
   });
 
-  it("a bot on another computer has Duplicate… turned off in its Settings, with the reason", () => {
+  it("#6247: a bot on another computer has Duplicate… offered in its Settings, as one here has", () => {
     kept["clawtrate.workTab"] = "settings";
     try {
       const button = (html: string) => /<button[^>]*data-bs="duplicate-bot"[^>]*>/.exec(html)?.[0];
-      const why = "Ada works on another computer, so Clawtrate can&#x27;t duplicate it yet.";
-      const here = draw(true);
-      expect(button(here)).not.toContain("disabled");
-      expect(here).not.toContain(why);
       const away = draw(true, undefined, (state) => ({
         ...state,
-        bots: state.bots.map((bot) => ({ ...bot, worksOn: "machine-1" })),
+        workMachines: [
+          { id: "machine-1", name: "Air", connected: true, lastSeenAt: 0, canDuplicate: true },
+        ],
+        bots: state.bots.map((bot) => ({
+          ...bot,
+          worksOn: "machine-1",
+          createdAt: 1,
+          botSequence: 1,
+        })),
       }));
-      expect(button(away)).toContain("disabled");
-      expect(away).toContain(why);
+      for (const html of [draw(true), away]) {
+        expect(button(html)).toBeDefined();
+        expect(button(html)).not.toContain("disabled");
+      }
     } finally {
       kept["clawtrate.workTab"] = "computer";
     }

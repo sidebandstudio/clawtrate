@@ -2,6 +2,7 @@
 // of the person's own agents, and put in use across the app at once, with Refine, New and Undo.
 // Without the question call, Appearance still offers the local wallpaper picker.
 
+import { SignInButton } from "../../setup/SignInButton.tsx";
 import { themePanel, useEditingTheme } from "../theme-panel.ts";
 import { ImageChoice } from "./ImageChoice.tsx";
 import { imagePlan, imagePreference, rememberImages } from "./image-plan.ts";
@@ -707,6 +708,7 @@ export function DesignerCard({
               {studio.failure && (
                 <p role="alert" className="td-error">
                   {studio.failure}
+                  {studio.signIn && <SignInButton subscription={studio.signIn} />}
                 </p>
               )}
               {replaced && (
@@ -864,7 +866,7 @@ export function DesignerCard({
         <div className="td-image-billing" aria-live="polite">
           {needsPlan && !painter ? (
             <>
-              GPT Image needs a ChatGPT plan. Connect one in{" "}
+              GPT Image needs a paid ChatGPT plan. Connect one in{" "}
               <a
                 href="#accounts"
                 onClick={(event) => {

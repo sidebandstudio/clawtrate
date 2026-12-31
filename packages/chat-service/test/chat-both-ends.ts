@@ -3,16 +3,18 @@
 // stand-ins. Everything that stands in a place is compared, so a line too many fails as well.
 // Each way to talk to the app has a test file of its own, `chat-both-ends-*.test.ts`, so they run
 // side by side.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { CHAT_GOT_MS, CHAT_PROTOCOL } from "@clawtrate/core";
 import type { ScriptStep } from "../../agents/src/index.ts";
 import { soon, type Said } from "../../engine/test/chat-service-stand-in.ts";
+import { declined } from "./world.ts";
 import { countAwake } from "./awake.ts";
 import { atDiscord, atSlack, bothEnds, type Ends, type Person, type Where } from "./chat-ends.ts";
 
 countAwake();
 
 export const ANSWER = "The light is on.";
+export const POSTED = "(only you) Posted in this channel.";
 const PERSON = "<@800000000000000001>";
 const SIGNED_OUT =
   "Maple couldn't answer because it's signed out. Sign in again in Clawtrate, then ask again.";
@@ -186,6 +188,19 @@ const chatOf = async (ends: Ends) =>
 const stopped = (ends: Ends) =>
   soon(async () => expect((await chatOf(ends)).turns[0]).toMatchObject({ status: "stopped" }));
 
+/** Lose just the first few calls to deliver, or their answers. */
+function loseDeliveries(set: Set<string>, howMany: number) {
+  let attempts = 0;
+  const has = set.has.bind(set);
+  const spy = vi
+    .spyOn(set, "has")
+    .mockImplementation((name) => (name === "deliver" ? (attempts += 1) <= howMany : has(name)));
+  onTestFinished(() => {
+    spy.mockRestore();
+  });
+  return () => attempts;
+}
+
 /** Everything that holds for each way. */
 export function talks(way: Way): void {
   // Discord's command has no Stop.
@@ -212,6 +227,69 @@ export function talks(way: Way): void {
       return { ends, person, sees, looks };
     };
 
+    if (way !== WRITTEN) {
+      it("#5896: declining in the browser ends linking and the person can start again at once", async () => {
+        const {
+          ends: { engine, world },
+          person,
+        } = await begins();
+        const { service } = person;
+        const { url, request } = await engine.call<{ url: string; request: string }>("start", {
+          service,
+        });
+        const { there, cookie } = await world.open(url);
+        const state = there!.searchParams.get("state")!;
+        const query = new URLSearchParams({ error: "access_denied", state });
+        const finish = await declined(await world.get(`/${service}/return?${query}`, { cookie }));
+        expect(finish.request).toBe(request);
+        await expect(engine.call("finish", finish)).rejects.toThrow("Nothing was linked.");
+        await soon(() =>
+          expect(engine.links()?.linking).toMatchObject({ step: "ended", why: "refused" }),
+        );
+        expect(engine.links()?.links).toEqual([]);
+        await person.allows("own");
+      });
+    }
+
+    it.each(["own", "channel"] as const)(
+      "#5896: a question whose first handoff answer is lost runs once and gets one reply (%s)",
+      async (where) => {
+        const { ends, person, sees, looks } = await begins();
+        await ends.link(person, where);
+        const before = person.sees(where);
+        const release = ends.holds(ANSWER);
+        const attempts = loseDeliveries(ends.world.host.unanswered, 1);
+        await person.types("Is the light on?", where);
+        await soon(() => expect(attempts()).toBe(2));
+        await soon(() => expect(ends.given).toHaveLength(1));
+        release();
+        if (where === "channel") {
+          await looks([...before, ...card(ANSWER)]);
+          expect(await ends.engine.waiting()).toHaveLength(1);
+          expect(person.sees(where)).not.toContain(ANSWER);
+          await person.presses("Post", where);
+        }
+        const after = [...before, ...(where === "own" ? [own(ANSWER)] : [ANSWER, POSTED])];
+        await sees(after, where);
+        await ends.quiet();
+        expect(person.sees(where).toSorted()).toEqual(after.toSorted());
+        expect(ends.given).toHaveLength(1);
+        expect((await chatOf(ends)).turns).toHaveLength(1);
+        expect(ends.world.slack.calls.map(({ body }) => body.text)).not.toContain(WONT);
+      },
+    );
+
+    it("#5896: a question is handed over at most twice when its room is unreachable", async () => {
+      const { ends, person, sees } = await begins();
+      await ends.link(person, "own");
+      const attempts = loseDeliveries(ends.world.host.lost, 3);
+      await person.types("Is the light on?");
+      await sees([wont.own]);
+      await ends.quiet();
+      expect(attempts()).toBe(2);
+      expect(ends.given).toEqual([]);
+    });
+
     it("#4187: a linked private conversation gets its answer, and the next message goes on with it", async () => {
       const { ends, person, sees } = await begins();
       await ends.link(person, "own");
@@ -232,7 +310,7 @@ export function talks(way: Way): void {
       await person.types("Is the light on?", "channel");
       await looks([...before, ...card(ANSWER)]);
       await person.presses("Post", "channel");
-      await sees([...before, ANSWER], "channel");
+      await sees([...before, ANSWER, POSTED], "channel");
       expect(await ends.engine.waiting()).toEqual([]);
     });
 
@@ -264,7 +342,7 @@ export function talks(way: Way): void {
       expect(person.files()).toEqual([]);
       await person.presses("Post", "channel");
       await soon(() => expect(person.files()).toEqual(["plan.txt"]));
-      await sees([...before, "Here it is.", posted], "channel");
+      await sees([...before, "Here it is.", posted, POSTED], "channel");
     });
 
     it('#4187: "new chat" begins one, and the bot no longer knows what came before', async () => {
@@ -303,7 +381,7 @@ export function talks(way: Way): void {
       await person.types("Is the light on?", "channel");
       await looks([...now, ...card("Cedar says it is off.")]);
       await person.presses("Post", "channel");
-      await sees([...now, "Cedar says it is off."], "channel");
+      await sees([...now, "Cedar says it is off.", POSTED], "channel");
     });
 
     it("#4187: another bot chosen in Clawtrate answers there from then on, and the first one's card posts nothing", async () => {
@@ -321,7 +399,7 @@ export function talks(way: Way): void {
       await person.types("Is the light on?", "channel");
       await looks([...now, ...card("Cedar says it is off.")]);
       await person.presses("Post", "channel");
-      await sees([...now, "Cedar says it is off."], "channel");
+      await sees([...now, "Cedar says it is off.", POSTED], "channel");
     });
 
     it("#4187: while a channel is being linked, using the app in another one changes nothing", async () => {
@@ -550,7 +628,7 @@ export function talks(way: Way): void {
         if (where === "own") return sees([own(ANSWER)]);
         await looks([...before, ...stays[where], ...card(ANSWER)]);
         await person.presses("Post", "channel");
-        await sees([...before, ...stays[where], ANSWER], where);
+        await sees([...before, ...stays[where], ANSWER, POSTED], where);
       },
     );
 
@@ -1043,10 +1121,10 @@ export function talks(way: Way): void {
             [...before, ...card(ANSWER)].toSorted(),
           );
           await person.presses("Post", "channel");
-          await sees([...before, ANSWER], "channel");
+          await sees([...before, ANSWER, POSTED], "channel");
           await ends.quiet();
           await ends.passes(MINUTE);
-          expect(person.sees("channel").toSorted()).toEqual([...before, ANSWER].toSorted());
+          expect(person.sees("channel").toSorted()).toEqual([...before, ANSWER, POSTED].toSorted());
           expect(await ends.engine.waiting()).toEqual([]);
           expect(ends.given).toHaveLength(1);
         };
@@ -1350,7 +1428,8 @@ export function talks(way: Way): void {
           await posted(left);
         };
         const posted = async (before = lines) => {
-          await only([...before, ANSWER, ...(hands["plan.txt"] ? [way.posted] : [])]);
+          const result = before.some((line) => shown.includes(line)) ? [] : [POSTED];
+          await only([...before, ANSWER, ...result, ...(hands["plan.txt"] ? [way.posted] : [])]);
           await stands([]);
           expect(person.files()).toEqual(hands["plan.txt"] ? ["plan.txt"] : []);
         };
@@ -1389,7 +1468,7 @@ export function talks(way: Way): void {
         },
       );
 
-      it("#5427: is waited for longer than a question, and posts once with no other word", async () => {
+      it("#5427: is waited for longer than a question, and posts once with a private result", async () => {
         const { ends, lines, person, posted, press, shown } = await shows();
         const arrives = ends.sticks("in");
         await press();
@@ -1490,9 +1569,10 @@ export function talks(way: Way): void {
 
       it("#5427: that got there is never said to have come to nothing, though no word of it came back", async () => {
         const { ends, posted, press } = await shows();
-        ends.world.host.unanswered.add("deliver");
+        const attempts = loseDeliveries(ends.world.host.unanswered, 2);
         await press();
         await posted();
+        expect(attempts()).toBe(1);
       });
 
       it("#5427: is said once to have come to nothing, however often it was pressed", async () => {

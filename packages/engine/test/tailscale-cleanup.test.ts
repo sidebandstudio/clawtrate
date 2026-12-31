@@ -1,5 +1,21 @@
+import type * as NodeFs from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { removeStandIn } from "./tailscale-windows.ts";
+
+// A program something still holds, as Windows answers for it.
+vi.mock("node:fs", async (original) => {
+  const fs = await original<typeof NodeFs>();
+  return {
+    ...fs,
+    unlinkSync: (path: string) => {
+      if (path.endsWith("tailscale.exe")) throw Object.assign(new Error(path), { code: "EBUSY" });
+      fs.unlinkSync(path);
+    },
+  };
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -63,4 +79,26 @@ it("#6263: successful cleanup never probes or reports a stand-in", () => {
   );
   expect(probe).not.toHaveBeenCalled();
   expect(report).not.toHaveBeenCalled();
+});
+
+it("#6263: a failed cleanup lists what is left in the folder, each with its own error and no full path", () => {
+  const report = vi.spyOn(console, "error").mockImplementation(() => {});
+  const root = tempDir("tailscale-");
+  const program = join(root, "Program Files", "Tailscale");
+  mkdirSync(program, { recursive: true });
+  writeFileSync(join(program, "tailscale.exe"), "");
+  writeFileSync(join(root, "tailscale-state.json"), "{}");
+  const failure = new Error("locked");
+  const fail = () => {
+    throw failure;
+  };
+  expect(() => removeStandIn(fail, () => [], root)).toThrow(failure);
+  expect(report.mock.calls).toEqual([
+    ["Tailscale stand-in PIDs still running: none."],
+    [
+      "Left in the stand-in's folder: Program Files/Tailscale/tailscale.exe (EBUSY), " +
+        "Program Files/Tailscale (ENOTEMPTY), Program Files (ENOTEMPTY), " +
+        "tailscale-state.json (removed now), the folder itself (ENOTEMPTY).",
+    ],
+  ]);
 });

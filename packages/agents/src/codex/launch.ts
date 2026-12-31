@@ -502,6 +502,8 @@ export function codexAskCall(
     ...CODEX_NO_TOOLS,
     "-c",
     "features.image_generation=false",
+    // Codex sends the prompt and reply to this command independently of hooks.
+    ...(input.skillSample ? ["-c", "notify=[]"] : []),
     ...(input.images ?? []).flatMap((_, index) => ["--image", previewName(index)]),
   ]);
   return codexCall(args, input, askPrompt(input.prompt, input.schema, input.images), codex);
@@ -510,7 +512,15 @@ export function codexAskCall(
 /** Relative to the engine's private, temporary question folder. */
 export const previewName = (index: number) => "preview-" + (index + 1) + ".png";
 
-const NO_HOOKS = ["-c", "features.codex_hooks=false", "-c", "features.hooks=false"];
+/** `notify`, the person's program for the end of a turn, is no hook to Codex: it has its own setting. */
+const NO_HOOKS = [
+  "-c",
+  "features.codex_hooks=false",
+  "-c",
+  "features.hooks=false",
+  "-c",
+  "notify=[]",
+];
 
 /** Keep the same tool servers and plugins off on both kinds of question. */
 function noExtensions(toolServers: readonly string[]) {

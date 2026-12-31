@@ -63,6 +63,7 @@
     - text: Today 5:21 PM
     - group:
       - text: Message from Marlow · The nightly backup failed twice this week. How much room is left on the build server's disks? A number per disk is enough. Completed
+      - button "Open this message in Marlow's task": Open in Marlow
       - list:
         - listitem:
           - text: Marlow sent
@@ -71,7 +72,6 @@
         - listitem:
           - text: Otto
           - paragraph: This run has finished.
-      - button "Open this message in Marlow's task": Open in Marlow
     - group "Otto":
       - paragraph: The data disk has 18 GB left of 300 GB, and the system disk 42 GB of 120 GB. The backup needs about 25 GB.
     - toolbar "Actions for Otto's message":

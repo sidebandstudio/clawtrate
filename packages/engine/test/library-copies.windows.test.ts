@@ -282,7 +282,7 @@ describe.runIf(process.platform === "win32")("a junction where the original skil
       mkdirSync(behind, { recursive: true });
       symlinkSync(copy, join(behind, "tide"), "junction");
       rmSync(original);
-      rmSync(join(folder, link), { recursive: true });
+      rmSync(join(folder, link), { recursive: true, maxRetries: 8 });
       symlinkSync(elsewhere, join(folder, link), "junction");
       await after("Undo");
       expect(why()).toBe(libraryOwnUnchecked(link));
@@ -337,7 +337,7 @@ const IN_THE_WAY = {
     return () => closeSync(fd);
   },
   "a file": (skills: string) => {
-    rmSync(skills, { recursive: true, force: true });
+    rmSync(skills, { recursive: true, maxRetries: 8, force: true });
     writeFileSync(skills, "Mine.");
     return () => {
       expect(readFileSync(skills, "utf8")).toBe("Mine.");
@@ -347,7 +347,7 @@ const IN_THE_WAY = {
   "a junction": (skills: string) => {
     const elsewhere = tempDir("library-elsewhere-");
     writeFileSync(join(elsewhere, "mine.txt"), "Mine.");
-    rmSync(skills, { recursive: true, force: true });
+    rmSync(skills, { recursive: true, maxRetries: 8, force: true });
     symlinkSync(elsewhere, skills, "junction");
     return () => {
       // Nothing was put behind it.

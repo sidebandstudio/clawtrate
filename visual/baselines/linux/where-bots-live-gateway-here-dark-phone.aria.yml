@@ -16,7 +16,7 @@
   - list:
     - listitem:
       - paragraph: This Mac
-      - paragraph: Your OpenClaw gateway is here. Ready now.
+      - paragraph: Your OpenClaw gateway is here.
       - button "Use this Mac"
     - listitem:
       - paragraph: studio

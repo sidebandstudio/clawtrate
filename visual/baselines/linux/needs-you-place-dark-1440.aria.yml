@@ -1,0 +1,10 @@
+- listitem:
+  - heading "Needs you" [level=2]
+  - text: "3"
+  - list "Needs you":
+    - listitem:
+      - 'button "Approval: Read june.pdf In ~/Documents/Taxes. Allowing lets Otto read it. From Otto · Rotate the logs on every machine in the rack before the disks fill up again. Opens the task to answer."'
+    - listitem:
+      - 'button "Approval: Read june.pdf In ~/Desktop. Allowing lets Otto read it. From Otto · Disk almost full on the media box. Opens the task to answer."'
+    - listitem:
+      - 'button "Approval: Search in Invoices In ~/Documents. Allowing lets Otto search it. From Otto · Weekly backup check. Opens the task to answer."'

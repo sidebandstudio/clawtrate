@@ -46,6 +46,7 @@ describe("a client through an update whose new version never opened", () => {
     const port = await freePort();
     const first = await startEngine({ ...base, port, clock: manualClock(), version: "1.0.0" });
     const me = await peer(addressOf(first));
+    const start = me.client.state.connection.engineStartId;
     const botId = await bot(me);
     const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
     await me.apply({ type: "openSession", key });
@@ -75,7 +76,9 @@ describe("a client through an update whose new version never opened", () => {
     expect(me.client.state.connection.status).not.toBe("connected");
     await expect(
       me.apply({ type: "sendMessage", key, text: "Meanwhile", mode: "auto", attachmentIds: [] }),
-    ).rejects.toThrow("Not connected to the engine.");
+    ).rejects.toThrow(
+      "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
+    );
     // It never opens: stopped while closed, it puts the record back.
     stop.abort();
     await expect(second).rejects.toThrow("stopped before it opened");
@@ -93,6 +96,7 @@ describe("a client through an update whose new version never opened", () => {
       await new Promise((done) => setImmediate(done));
     }
     await connected(me.client);
+    expect(me.client.state.connection.engineStartId).not.toBe(start);
     expect(me.sockets.at(-1)!.requested).toBe(addressOf(first));
     const fresh = await peer(addressOf(engine));
     await connected(fresh.client);

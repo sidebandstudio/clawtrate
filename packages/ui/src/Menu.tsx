@@ -2,6 +2,7 @@ import {
   useEffect,
   useLayoutEffect,
   useRef,
+  useState,
   type CSSProperties,
   type KeyboardEvent,
   type ReactNode,
@@ -15,6 +16,10 @@ export type MenuEntry =
       onSelect: () => void;
       /** Shown, reachable, and announced as unavailable; choosing it does nothing. */
       disabled?: boolean;
+      /** What it acts on, where its name doesn't say: a question, a run, a chat (`entriesInPlace`). */
+      about?: string | null;
+      /** What it did is over since the menu opened: drawn as unavailable, but `onSelect` still runs. */
+      over?: boolean;
       tone?: "danger";
       icon?: ReactNode;
       hint?: string;
@@ -23,11 +28,15 @@ export type MenuEntry =
     }
   | {
       kind: "radio";
+      icon?: ReactNode;
       label: string;
       checked: boolean;
       onSelect: () => void;
       /** As an item's: shown, reachable, and announced as unavailable. */
       disabled?: boolean;
+      /** Both as an item's. */
+      about?: string | null;
+      over?: boolean;
       /** The language its label is in, where it isn't the app's: it is read out and drawn in it. */
       lang?: string;
       note?: string;
@@ -44,6 +53,62 @@ export type MenuEntry =
   /** Text under a `line`, as wide as the menu; its item is described by it while it shows. */
   | { kind: "panel"; id: string; lines: string[] }
   | { kind: "rule" };
+
+type MenuRow = Extract<MenuEntry, { kind: "item" | "radio" }>;
+const isRow = (entry: MenuEntry): entry is MenuRow =>
+  entry.kind === "item" || entry.kind === "radio";
+
+/**
+ * An open menu's rows in the places they had as it opened (#7273, #7287): what they are about can
+ * change under the hand of a person about to press. A row that is still among `now`'s, by its name and
+ * by what it acts on (`about`), does what that one does now. Any other is over: choosing it only
+ * closes the menu (`close`). None is added.
+ */
+export function entriesInPlace(
+  opened: readonly MenuEntry[],
+  now: readonly MenuEntry[],
+  close: () => void,
+): MenuEntry[] {
+  const rows = now.filter(isRow);
+  return opened.map((entry) => {
+    if (!isRow(entry)) return entry;
+    const still = rows.find(
+      (row) => row.kind === entry.kind && row.label === entry.label && row.about === entry.about,
+    );
+    if (still === undefined || (still.disabled && !entry.disabled))
+      return { ...entry, over: true, onSelect: close };
+    // Its note and hint stay as they were too: a line less would move every row below it.
+    return {
+      ...entry,
+      onSelect: still.onSelect,
+      ...(still.kind === "radio" && { checked: still.checked }),
+    };
+  });
+}
+
+/** `entries`, each about `what` too: for a menu whose own bot, chat or routine can change under it. */
+export const allAbout = (what: string, entries: readonly MenuEntry[]): MenuEntry[] =>
+  entries.map((entry) =>
+    isRow(entry) ? { ...entry, about: `${what} ${entry.about ?? ""}` } : entry,
+  );
+
+/**
+ * Return held down goes on pressing whatever has focus. Until it is let go, only its first press
+ * counts: a row that closes the menu never has it open again, nor what it opens pressed.
+ */
+function holdReturn() {
+  const onKey = (event: globalThis.KeyboardEvent) => {
+    if (event.type === "keydown" && event.key === "Enter" && event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    document.removeEventListener("keydown", onKey, true);
+    document.removeEventListener("keyup", onKey, true);
+  };
+  document.addEventListener("keydown", onKey, true);
+  document.addEventListener("keyup", onKey, true);
+}
 
 const closers = new Map<Element, () => void>();
 
@@ -70,7 +135,8 @@ export function menuInSight(): (() => void) | undefined {
  */
 export function Menu({
   label,
-  entries,
+  entries: given,
+  inPlace,
   onClose,
   className,
   style,
@@ -83,6 +149,11 @@ export function Menu({
 }: {
   label: string;
   entries: MenuEntry[];
+  /**
+   * The rows keep their places while it is open (`entriesInPlace`). What one that is over does:
+   * `close` asks for focus to return to the trigger, as Escape does.
+   */
+  inPlace?: "close" | (() => void);
   /** `refocus` is true when focus should return to the control that opened the menu. */
   onClose: (refocus: boolean) => void;
   className?: string;
@@ -106,6 +177,11 @@ export function Menu({
   /** The letter that opened it: it opens on the row that letter goes to. */
   typed?: Typed | null;
 }) {
+  const [opened] = useState(given);
+  const entries =
+    inPlace === undefined
+      ? given
+      : entriesInPlace(opened, given, inPlace === "close" ? () => onClose(true) : inPlace);
   const ref = useRef<HTMLUListElement>(null);
   const word = useRef<Typed | null>(typed ?? null);
   const rows = () => [...(ref.current?.querySelectorAll<HTMLElement>(".menu-item") ?? [])];
@@ -227,6 +303,12 @@ export function Menu({
   }, [onClose, trigger]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    if (event.key === "Enter") {
+      // One still held from the press that opened the menu chooses nothing.
+      if (event.repeat) event.preventDefault();
+      else holdReturn();
+      return;
+    }
     const items = rows();
     const index = items.indexOf(document.activeElement as HTMLElement);
     let next: number | null = null;
@@ -321,12 +403,13 @@ export function Menu({
                   role="menuitemradio"
                   aria-checked={entry.checked}
                   lang={entry.lang}
-                  aria-disabled={entry.disabled || undefined}
+                  aria-disabled={entry.disabled || entry.over || undefined}
                   aria-label={entry.label}
                   aria-description={entry.note}
                   tabIndex={-1}
                   onClick={entry.disabled ? undefined : entry.onSelect}
                 >
+                  {entry.icon}
                   <span className="menu-item-text">
                     {entry.label}
                     {entry.note && <span className="menu-note">{entry.note}</span>}
@@ -348,7 +431,7 @@ export function Menu({
                   className="menu-item"
                   role="menuitem"
                   data-tone={entry.tone}
-                  aria-disabled={entry.disabled || undefined}
+                  aria-disabled={entry.disabled || entry.over || undefined}
                   aria-label={entry.note ? entry.label : undefined}
                   aria-description={entry.note}
                   tabIndex={-1}

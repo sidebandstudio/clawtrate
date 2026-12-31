@@ -21,6 +21,8 @@ export type UsageTotals = UsageTokenCounts & {
    * one, as the next run's report holds its use.
    */
   unreported: number;
+  /** Runs that reported a cost and no tokens: they are in no count of tokens. Not there for none. */
+  costOnly?: number;
   /** Runs known to have used more than they reported. */
   partly: number;
 };
@@ -73,8 +75,8 @@ export type UsageView = {
   more: boolean;
 };
 
-/** The key of bots deleted for good: their use stays, with nothing of them. */
-export const DELETED_BOTS = "deleted-bots";
+/** A bot id names a folder and can never contain a slash, even for a bot named Deleted Bots. */
+export const DELETED_BOTS = "/deleted-bots";
 
 /** The key of runs kept before the engine kept which subscription ran them. */
 export const UNKNOWN_ACCOUNT = "unknown-account";
@@ -159,6 +161,7 @@ export function usageView(history: UsageHistory, input: UsageViewInput): UsageVi
     totals.runs += row.runs;
     totals.unreported += row.unreported;
     totals.partly += row.partly;
+    if (row.costOnly) totals.costOnly = (totals.costOnly ?? 0) + row.costOnly;
     if (input.grouping === "account" || input.bot !== undefined)
       add(lines, account, row, value, row.accountName);
     else add(lines, bot, row, value);

@@ -174,7 +174,7 @@ describe("#5010: a card this iPhone may not decide", () => {
   });
 
   it("#5010: an email offers Don't send only where the engine takes it and says who can send it, and with one person as before", async () => {
-    const before = `Only Clawtrate on Studio, where ${FROM} was connected, can send this email.`;
+    const before = `Clawtrate on Studio, where ${FROM} was connected, can send this email.`;
     const asked: [People, string[], string][] = [
       [{}, ["Don't send"], before],
       // The owner's own phone, and one the engine would take a Send from, which the phone doesn't offer.

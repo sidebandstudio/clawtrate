@@ -33,6 +33,7 @@ import { taskIdentity, taskNotifyTarget } from "./notify.ts";
 import { unmarkedChangeWords } from "./others-chat-words.ts";
 import { BotSettingsWithUsage } from "./usage/BotUsage.tsx";
 import { ComputerPlace, MacComputer } from "./work/MacComputer.tsx";
+import { macKey } from "./work/mac-watch.ts";
 import type { ArtifactRequest } from "./work/artifact-request.ts";
 import { FilesTab } from "./work/FilesTab.tsx";
 import { useHasUnsaved } from "./bots/Instructions.tsx";
@@ -101,6 +102,7 @@ export const WorkPanel = memo(function WorkPanel({
   artifactRequest = null,
   onShowInChat,
   onShowArtifact,
+  onShowRequest,
   onFilePath,
   wide = false,
   onWide,
@@ -146,6 +148,8 @@ export const WorkPanel = memo(function WorkPanel({
   onShowInChat: ((step: StepRef, from: { path: string }) => void) | null;
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: (rowId: string) => void;
+  /** "Show request" on a file's change: the request before that change. */
+  onShowRequest?: (itemId: string) => void;
   onFilePath: (path: string | null) => void;
   /**
    * The pane has the whole window, and the way to give it back; `asked` when a question about
@@ -299,7 +303,7 @@ export const WorkPanel = memo(function WorkPanel({
   // On the engine, the Computer tab is there only while it tells something: a screen, or the other
   // computer the bot works on.
   const computerTab = !engine || !!screen || (bot?.worksOn !== undefined && !!place);
-  const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot?.id);
+  const unsavedInstructions = useHasUnsaved(connection.gatewayId, bot);
   // The instructions' editor, widened: only while Settings shows it.
   const [editorWide, setEditorWide] = useState(false);
   const widened = editorWide && tab === "settings";
@@ -520,6 +524,7 @@ export const WorkPanel = memo(function WorkPanel({
               bridge={bridge}
               botId={bot.id}
               bot={name}
+              bots={bots}
               taskKey={task.key}
               transcript={transcript}
               visible={tab === "files"}
@@ -532,6 +537,7 @@ export const WorkPanel = memo(function WorkPanel({
               announce={announce}
               onShowInChat={onShowInChat}
               onShowArtifact={onShowArtifact}
+              onShowRequest={onShowRequest}
               onPathChange={onFilePath}
               wide={wide}
               onWide={onWide}
@@ -554,20 +560,8 @@ export const WorkPanel = memo(function WorkPanel({
               tab === "computer" && (
                 <MacComputer
                   name={screen}
-                  mode={
-                    connection.virtualScreen
-                      ? "watch"
-                      : connection.scopes.includes("owner")
-                        ? "local"
-                        : "paired"
-                  }
-                  key={`${connection.gatewayId}:${connection.target}:${connection.hello}:${task.key}`}
-                  taskKey={task.key}
-                  stamp={{
-                    gatewayId: connection.gatewayId,
-                    target: connection.target,
-                    hello: connection.hello,
-                  }}
+                  watching={connection.virtualScreen === true}
+                  of={macKey(connection, task.key)}
                 />
               )
             ) : screen && task ? (
@@ -600,7 +594,7 @@ export const WorkPanel = memo(function WorkPanel({
               tasks={tasks}
               transcripts={transcripts}
               connection={connection}
-              visible={tab === "settings"}
+              visible={tab === "settings" && !exchange}
               announce={announce}
               onDeleteBot={onDeleteBot ? () => onDeleteBot(bot) : null}
               onDuplicateBot={onDuplicateBot ? () => onDuplicateBot(bot) : null}

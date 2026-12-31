@@ -19,6 +19,7 @@ import { draftScopeOf } from "../legacy-drafts.ts";
 import { QuestionText } from "../Markdown.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useCardEnv } from "./context.tsx";
+import { DecideButton } from "./DecideButton.tsx";
 import { keptAnswers, recordOf } from "./kept-answers.ts";
 import { LETTERS } from "./model.ts";
 import { ArrowUpIcon, CloseIcon, focusField, Glyph } from "./parts.tsx";
@@ -139,7 +140,7 @@ export function LateQuestionCard({
                 <QuestionText text={item.question} />
               </h2>
               {number === 0 && writable && (
-                <button
+                <DecideButton
                   type="button"
                   className="icon-button"
                   data-variant="quiet"
@@ -149,20 +150,20 @@ export function LateQuestionCard({
                   onClick={() => send("skip")}
                 >
                   <CloseIcon />
-                </button>
+                </DecideButton>
               )}
             </header>
-            <ul className="options" role="radiogroup" aria-label={title}>
+            <ul className="options" role={several ? "radiogroup" : "group"} aria-label={title}>
               {item.options.map((label, index) => {
                 const checked =
                   chosen !== undefined && "option" in chosen && chosen.option === index;
                 return (
                   <li key={index}>
-                    <button
+                    <DecideButton
                       type="button"
                       className="option"
-                      role="radio"
-                      aria-checked={checked}
+                      role={several ? "radio" : undefined}
+                      aria-checked={several ? checked : undefined}
                       aria-disabled={sending || !writable || undefined}
                       onClick={() => give(number, { option: index })}
                     >
@@ -171,7 +172,7 @@ export function LateQuestionCard({
                       </span>
                       <span>{label}</span>
                       <Glyph state="check" />
-                    </button>
+                    </DecideButton>
                   </li>
                 );
               })}
@@ -200,7 +201,7 @@ export function LateQuestionCard({
                   }}
                 />
                 {!several && (
-                  <button
+                  <DecideButton
                     type="button"
                     className="icon-button"
                     aria-label={QUESTION_WORDS.sendOwn}
@@ -209,7 +210,7 @@ export function LateQuestionCard({
                     onClick={() => give(number, { text: own[number]! })}
                   >
                     <ArrowUpIcon />
-                  </button>
+                  </DecideButton>
                 )}
               </div>
             )}
@@ -226,7 +227,7 @@ export function LateQuestionCard({
           {several && writable && (
             <>
               <span className="spacer" />
-              <button
+              <DecideButton
                 type="button"
                 className="button"
                 data-variant="primary"
@@ -236,7 +237,7 @@ export function LateQuestionCard({
                 }
               >
                 Send
-              </button>
+              </DecideButton>
             </>
           )}
         </div>

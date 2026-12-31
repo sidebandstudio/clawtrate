@@ -14,6 +14,7 @@ import {
 import { useNowUntil } from "../bots/UsedUp.tsx";
 import { useClawtrateState } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
+import { limitKey, tellReached } from "./limit-told.ts";
 import { refusalOver, WEEK_LIMIT_WORDS as W } from "./week-limit-words.ts";
 import { useWeekLimit } from "./WeekLimit.tsx";
 
@@ -44,7 +45,9 @@ export function WeekLimitRefusal({
   shelf = false,
   replaces = false,
   once = W.sendOnce,
+  hideSend = false,
   disabled = false,
+  stands,
   announce = quiet,
   fallbackFocus,
   onSend,
@@ -60,8 +63,12 @@ export function WeekLimitRefusal({
   replaces?: boolean;
   /** What doing it once anyway is called. */
   once?: string;
+  /** The draft no longer identifies a single message to retry. */
+  hideSend?: boolean;
   /** Nothing can be sent now: it is on its way, or there is nothing to send it with. */
   disabled?: boolean;
+  /** Whether it still stands, where the screen knows it better than from the limit alone. */
+  stands?: boolean;
   announce?: (text: string) => void;
   /** Where the keyboard goes when the line it was in goes. */
   fallbackFocus?: RefObject<HTMLElement | null>;
@@ -71,11 +78,19 @@ export function WeekLimitRefusal({
   onOver: () => void;
   onDismiss?: () => void;
 }) {
-  const { bots } = useClawtrateState();
+  const { bots, connection } = useClawtrateState();
   const change = useWeekLimit(announce, fallbackFocus);
   const bot = bots.find((each) => each.id === refused.botId);
-  const over = !useStillRefused(refused, bots, useNowUntil([refused.resetsAt]));
+  const still = useStillRefused(refused, bots, useNowUntil([refused.resetsAt]));
+  const over = !(stands ?? still);
   const done = over && !change.notice && !change.dialog;
+  // It says what the note over the message box would (WeekLimitNote.tsx), which then needn't. By the
+  // limit as listed, which the note goes by too.
+  const limit = bot?.weekLimit;
+  const said = over || !limit ? null : limitKey(connection.gatewayId, refused.botId, limit);
+  useLayoutEffect(() => {
+    if (said !== null) tellReached(said, refused.resetsAt);
+  }, [said, refused.resetsAt]);
   const onOverNow = useRef(onOver);
   useEffect(() => {
     onOverNow.current = onOver;
@@ -122,15 +137,17 @@ export function WeekLimitRefusal({
                   {W.change}
                 </button>
               )}
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                disabled={disabled}
-                onClick={onSend}
-              >
-                {once}
-              </button>
+              {!hideSend && (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  disabled={disabled}
+                  onClick={onSend}
+                >
+                  {once}
+                </button>
+              )}
             </span>
           )}
           {onDismiss && (

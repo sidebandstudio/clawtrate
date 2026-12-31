@@ -4,6 +4,7 @@
 import {
   emptyActivity,
   initialState,
+  unreadEvidence,
   type Bot,
   type BotTeam,
   type ClawtrateBridge,
@@ -35,6 +36,7 @@ import { PlanLimits } from "../src/settings/UsagePage.tsx";
 import { ShortcutList } from "../src/Shortcuts.tsx";
 import { settingEntries } from "../src/search/SearchPalette.tsx";
 import { archivedMenuItems } from "../src/task-menu.ts";
+import { showLinkBox } from "../src/thread-links.ts";
 import { CANT_ASK_WORDS, makesBotsSomewhere, runsBots } from "../src/whose.ts";
 import { useAskAboutThis } from "../src/work/ask-about-this.tsx";
 import {
@@ -109,6 +111,42 @@ const EVERY = [
   "Settle",
   "Delete…",
 ];
+
+describe("Link in this chat, in a chat's menu", () => {
+  it("#7263: links that chat in the message box beside the list, and is offered only where the box takes it", async () => {
+    const { me, botId, key } = await alone();
+    storage.clear();
+    const tree = await drawRail(me);
+    await pressBot(tree, botId);
+    await waitUntil(() => taskBlock(tree) !== undefined, "the chats");
+    const linked: string[] = [];
+    let takes = true;
+    let shown = true;
+    const end = showLinkBox({
+      ...{ bot: "Otto", shown: () => shown, takes: (each) => takes && each === key },
+      link: (markdown) => void linked.push(markdown),
+    });
+    const label = "Link in this chat";
+    const labels = await menuOf(tree, "Plan");
+    expect(labels.indexOf(label)).toBe(labels.indexOf("Copy link") + 1);
+    await press(tree.root.findAllByProps({ "aria-label": "More for Plan", type: "button" })[0]!);
+    const menu = tree.root.findAll((node) => node.type === Menu)[0]!;
+    const item = (menu.props.entries as MenuEntry[]).find(
+      (each) => "label" in each && each.label === label,
+    );
+    await act(async () => (item as { onSelect(): void }).onSelect());
+    expect(linked).toEqual([expect.stringContaining(`/${key})`)]);
+    // This chat itself, one linked already, a box behind another page, and none at all.
+    takes = false;
+    expect(await menuOf(tree, "Plan")).not.toContain(label);
+    [takes, shown] = [true, false];
+    expect(await menuOf(tree, "Plan")).not.toContain(label);
+    shown = true;
+    end();
+    expect(await menuOf(tree, "Plan")).not.toContain(label);
+    await act(async () => tree.unmount());
+  });
+});
 
 /** What the rail offers `who` on two chats, `Plan` and `Mine`, and on their bot. */
 async function offered(who: Peer, botId: string, chats: Record<string, string>) {
@@ -322,6 +360,7 @@ function chat(
   runs: unknown[] = [],
   of: Partial<Bot> = {},
   outbox: OutgoingMessage[] = [],
+  seesComputers = true,
 ): string {
   const bot = { ...ADA, ...of };
   const task = { key: KEY, botId: "ada", title: "Plan", status: "idle", updatedAt: T0 } as Task;
@@ -345,10 +384,33 @@ function chat(
     status: "connected" as const,
     engine: true as const,
     canOperate: true,
+    sendsAsRun: true,
+    retryTargets: seesComputers,
   };
   const state: ClawtrateState = {
     ...initialState,
     connection,
+    ...(seesComputers && { workMachines: [] }),
+    accounts: {
+      ...initialState.accounts,
+      bindings: [
+        {
+          botId: bot.id,
+          primary: "codex/default@codex:codex",
+          provider: "codex",
+          model: "default",
+          account: "codex:codex",
+          mode: "account",
+          fallbacks: null,
+          suffixLost: false,
+          accountMissing: false,
+          effort: null,
+          order: null,
+          evidence: unreadEvidence,
+          fallbacksUnwritten: false,
+        },
+      ],
+    },
     bots: [bot],
     tasksByBot: { ada: [task] },
     transcripts: { [KEY]: transcript },
@@ -548,6 +610,26 @@ describe("#3617: a chat says who wrote someone else's message, and who stopped a
     const nobodys = chat([says("u1", { unknown: true })], [failed]);
     expect(nobodys).toContain('data-testid="turn-error"');
     expect(nobodys).not.toContain(">Try again<");
+  });
+
+  it("#7824: someone who can't see the computers has Try again on their own failed message", () => {
+    const failed = {
+      id: "run-1",
+      state: "failed",
+      anchorItemId: "u1",
+      steps: [],
+      text: "",
+      textComplete: true,
+      startedAt: T0,
+      endedAt: T0 + 1,
+      outcomeKnown: true,
+      error: { message: "It broke.", kind: "other", subscription: "codex" },
+    };
+    const mine = chat([says("u1", YOU)], [failed], {}, [], false);
+    expect(mine).toContain(">Try again<");
+    const theirs = chat([says("u1", SAM)], [failed], {}, [], false);
+    expect(theirs).toContain('data-testid="turn-error"');
+    expect(theirs).not.toContain(">Try again<");
   });
 
   it("#3617: a message from a device nobody marked is someone else's, over it and for a screen reader", () => {
@@ -789,7 +871,7 @@ it("#3617: plan limits show only to who is told them, and a Member sees no empty
   expect(limits(sam)).toBe("");
 });
 
-it("#3617: Settings and its search list Usage and Allowed without asking for who runs the bots, and open a Member's on General", async () => {
+it("#3617: Settings and its search list Usage and Allowed without asking for who runs the bots, and open on General", async () => {
   const pages = async (role?: "member" | "manager") => {
     const who = role === undefined ? (await alone()).me : (await team(true, role)).sam;
     const { state } = who.client;
@@ -827,7 +909,7 @@ it("#3617: Settings and its search list Usage and Allowed without asking for who
   const whole = {
     list: ["Usage", "Allowed without asking", "Providers", "Advanced"],
     found: [...every, "advanced"],
-    opens: "Usage",
+    opens: "General",
     all: true,
   };
   expect(await pages()).toMatchObject(whole);

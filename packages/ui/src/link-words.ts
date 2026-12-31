@@ -7,6 +7,8 @@ type LinkWords = {
   text: string;
   /** Only for a composer that holds nothing and isn't listening: any other stays as it is. */
   onlyEmpty?: true;
+  /** Try in chat, and a team described again, leave the same words alone at the end of a draft. */
+  once?: true;
   /** Texts these take the place of: starts of a sentence the same page put there, left as they were. */
   over?: readonly string[];
 };

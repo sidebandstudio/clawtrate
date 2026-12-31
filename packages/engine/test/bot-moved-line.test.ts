@@ -5,6 +5,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import type { Message, Scope } from "../src/wire/frames.ts";
+import { leavingFor, moveSaid, ownBots } from "../src/move.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
 import { moveTo, otherComputer } from "./moved.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
@@ -32,6 +33,54 @@ const routine = ({ commit, botId }: From, name: string) =>
     text: "Plan the day.",
     schedule: { kind: "cron", expression: "30 7 * * *", timeZone: "UTC" },
   }).receipt.made[0]!;
+
+it("#6513: a move keeps a skipped slot when the destination clock is behind", async () => {
+  const from = await otherComputer();
+  const checkInId = routine(from, "Morning");
+  const slot = from.record.view((state) => state.checkIn(checkInId)!.nextRunAt)!;
+  from.commit("checkin.skip", { checkInId, slot, ifChange: checkInId });
+  const record = testRecord(recordPath());
+  const home = { record, botsRoot: tempDir("moved-home-"), now: () => slot - 1 };
+  const { botId } = await moveTo(home, from);
+  const bot = record.shell().bots.find((each) => each.id === botId);
+  expect(bot?.nextCheckInAt).toBe(slot + 86_400_000);
+});
+
+it("#6513: a move keeps a skipped spring run that shifted into the next hour", async () => {
+  const from = await otherComputer();
+  const slot = Date.UTC(2026, 2, 8, 7, 30);
+  const schedule = { kind: "cron", expression: "30 2 * * *", timeZone: "America/New_York" };
+  const payload = { botId: from.botId, name: "Morning", text: "Plan the day.", schedule };
+  const [checkInId] = from.record.commit({
+    id: "spring",
+    kind: "checkin.create",
+    payload,
+    at: slot - 3_600_000,
+  }).receipt.made;
+  from.commit("checkin.skip", { checkInId, slot, ifChange: checkInId });
+  const record = testRecord(recordPath());
+  const home = { record, botsRoot: tempDir("moved-home-"), now: () => slot - 3_600_000 };
+  const { botId } = await moveTo(home, from);
+  const bot = record.shell().bots.find((each) => each.id === botId);
+  expect(bot?.nextCheckInAt).toBe(Date.UTC(2026, 2, 9, 6, 30));
+});
+
+it("#6513: a move waits for a skipped time even if the routine is paused", async () => {
+  const from = await otherComputer();
+  const checkInId = routine(from, "Morning");
+  const slot = from.record.view((state) => state.checkIn(checkInId)!.nextRunAt)!;
+  let at = slot - 1;
+  const own = ownBots({ ...from, closeBot: async () => {}, now: () => at });
+  from.commit("checkin.skip", { checkInId, slot, ifChange: checkInId });
+  expect(own.read(from.botId)).toMatch(/Undo the skip/);
+  from.commit("checkin.disable", { checkInId });
+  expect(own.read(from.botId)).toMatch(/Undo the skip/);
+  at = slot;
+  expect(own.read(from.botId)).toBeTypeOf("object");
+  await expect(leavingFor(own, from.botsRoot, "join", from.botId)).rejects.toThrow(
+    /keep the skipped run/,
+  );
+});
 
 it("#2531: a bot that asks, has rules and has two routines on says so once in its main chat as it arrives", async () => {
   const { botId, lines } = await moved((from) => {
@@ -141,6 +190,41 @@ it.each([
     if (name !== "MacBook") expect(JSON.stringify(all)).not.toContain("MacBook");
   },
 );
+
+it("a Member is told whom to ask where a bot that moved here doesn't run yet, and a Manager what to do", async () => {
+  const path = recordPath();
+  const deciders = {
+    "move.said": moveSaid(
+      () => true,
+      () => "limited",
+    ),
+  };
+  const record = testRecord(path, { deciders });
+  const db = new DatabaseSync(path);
+  onTestFinished(() => db.close());
+  const home = { record, botsRoot: tempDir("told-home-") };
+  const { botId } = await moveTo(home, await otherComputer());
+  const main = record.shell().tasks.find((task) => task.botId === botId && task.isMain)!.id;
+  const devices = ["manager", "member"].map((role) => {
+    addPerson(db, role, role, Date.now());
+    return { role, credential: addDevice(record, db, role, ["read", "operate", "manage"]) };
+  });
+  const { port } = await serve(record);
+  for (const { role, credential } of devices) {
+    const peer = await connect(port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+    const said = { id: role, kind: "move.said", payload: { botId }, at: Date.now() };
+    const { live, snapshot } = await told(peer, main, () => record.commit(said));
+    const line = (live.events as Frame[]).at(-1)!.payload as { line: Frame };
+    expect(line.line).toMatchObject({ kind: "bot-moved", limited: true });
+    expect(line.line.notYet).toBeDefined();
+    expect(line.line.others).toBe(role === "member" ? true : undefined);
+    // The line the bot arrived with, which names a computer too.
+    const [first] = (snapshot.messages as Message[]).flatMap((each) => each.line ?? []);
+    expect(first).toMatchObject({ limited: true });
+    expect((first as Frame).others).toBe(role === "member" ? true : undefined);
+  }
+});
 
 it.each([["the owner first"], ["the Member first"]])(
   "#2531: with the chat open on several devices, each is told the computer as it may see them, %s",

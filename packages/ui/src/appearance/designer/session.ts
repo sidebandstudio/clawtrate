@@ -133,6 +133,7 @@ export type DesignerState = Draft & {
   asking: boolean;
   /** Why the last question gave no theme, in plain words; "" when it did. */
   failure: string;
+  signIn?: string | undefined;
   /**
    * What the store said of something the card did that worked, such as an Undo that lasts for this
    * session: shown quietly, never as an error. "" when there is none.
@@ -368,7 +369,7 @@ export function createDesignerSession(
     if (text === "") return { empty: true };
     if (out !== null) return { busy: true };
     if (images.length && !choice.recipient) {
-      change({ failure: NO_IMAGES });
+      change({ failure: NO_IMAGES, signIn: undefined });
       return { failure: NO_IMAGES };
     }
     dismiss();
@@ -391,7 +392,7 @@ export function createDesignerSession(
           replace.wallpaper !== picture?.id ||
           picture.generated))
     ) {
-      change({ failure: SELECTION_CHANGED });
+      change({ failure: SELECTION_CHANGED, signIn: undefined });
       return { failure: SELECTION_CHANGED };
     }
     if (
@@ -402,7 +403,7 @@ export function createDesignerSession(
     ) {
       const failure =
         "Studio couldn’t verify the ChatGPT connection for images. Your theme is unchanged.";
-      change({ failure });
+      change({ failure, signIn: undefined });
       return { failure };
     }
     let finish!: (why: "late" | "stopped") => void;
@@ -430,6 +431,7 @@ export function createDesignerSession(
     unsaved = undefined;
     change({
       asking: true,
+      signIn: undefined,
       ...(options.fromChat ? { fromChat: true } : {}),
       ...(typed && state.fresh ? { replaced: null } : {}),
       ...(images.length && !retry ? { sendingTo: choice.recipient! } : {}),
@@ -498,7 +500,11 @@ export function createDesignerSession(
     const failed = (failure: string, name = current?.name ?? "New theme"): AskOutcome => {
       out = null;
       if (away()) notice = { text: `Studio couldn't finish “${name}”. Your theme is unchanged.` };
-      change({ asking: false, failure });
+      const signIn =
+        end && typeof end === "object" && "refused" in end && end.kind === "signed-out"
+          ? choice.subscription
+          : undefined;
+      change({ asking: false, failure, signIn });
       return { failure };
     };
     if (end === "late") return failed(long ? lateFinish(long.totalMs) : TOO_LONG);

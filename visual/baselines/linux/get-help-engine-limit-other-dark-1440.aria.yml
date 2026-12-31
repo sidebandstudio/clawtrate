@@ -23,10 +23,12 @@
     - listitem:
       - text: "Fine: This Mac has room for the bots' work."
       - button "About This Mac has room for the bots' work."
+  - paragraph: Asking opens a new chat with Juniper, without attaching the error.
   - status
   - contentinfo:
     - button "Ask Juniper to fix this"
     - button "Check again"
+    - button "Report a problem"
 - navigation "Bots":
   - button "Search"
   - button "Collapse sidebar"
@@ -151,7 +153,7 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - alert:
+    - group:
       - paragraph: This message didn't run
       - button "Dismiss this error"
       - paragraph: "Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`."

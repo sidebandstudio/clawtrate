@@ -23,7 +23,17 @@ import {
   NAME_PLACEHOLDER,
 } from "../src/bots/work.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
-import { LEARN_TEXT, MOVED_ON_TEXT, NOTE_CLOSE, SKILL_TEXT } from "../src/situation.ts";
+import {
+  COPY_TEXT,
+  FIGURES_TEXT,
+  LEARN_TEXT,
+  MOVED_ON_TEXT,
+  NAMED_FILE_TEXT,
+  NOTE_CLOSE,
+  SKILL_TEXT,
+  TOOL_SERVER_TEXT,
+  TRASH_TEXT,
+} from "../src/situation.ts";
 import type { TurnContext } from "../src/wire/frames.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -162,6 +172,7 @@ describe("previewing a task's next turn", () => {
     const situation = context.parts.at(-1)!.text;
     expect(situation).toContain(LEARN_TEXT);
     expect(situation).toContain(SKILL_TEXT);
+    expect(situation).toContain(TOOL_SERVER_TEXT);
 
     await turn(peer, taskId, "What's next?");
     expect(agent.opened[0]?.instructions).toBe(textOf(context));
@@ -208,7 +219,10 @@ describe("previewing a task's next turn", () => {
     const { home, agent, peer, botId, taskId } = await setUp();
     // The profile takes at most its share, whatever is left of the limit.
     mkdirSync(join(home, "profile"), { recursive: true });
-    writeFileSync(join(home, "profile", "USER.md"), `- ${"p".repeat(TURN_PROFILE_MAX_BYTES)}\n`);
+    writeFileSync(
+      join(home, "profile", "USER.md"),
+      `- Lives in Lisbon.\n- ${"p".repeat(TURN_PROFILE_MAX_BYTES)}\n`,
+    );
     writeFileSync(
       join(home, "bots", botId, "MEMORY.md"),
       `- ${"a".repeat(TURN_MEMORY_MAX_BYTES)}\n`,
@@ -222,14 +236,26 @@ describe("previewing a task's next turn", () => {
     expect(context.taskId).toBe(main);
     const profile = context.parts.find((part) => part.scope === "personal");
     expect(profile).toMatchObject({ cut: true });
-    expect(/p{100,}/.exec(profile!.text)![0].length).toBeLessThan(TURN_PROFILE_MAX_BYTES);
-    expect(context.parts.find((part) => part.file === "MEMORY.md")).toMatchObject({ cut: true });
+    expect(profile!.text).toContain("Lives in Lisbon.");
+    expect(profile!.text).not.toContain("p".repeat(100));
+    expect(context.parts.find((part) => part.file === "MEMORY.md")).toBeUndefined();
     expect(context.parts.find((part) => part.kind === "left-out")?.text).toBe(
       "[Left out to fit: the rest of the person's profile; the rest of MEMORY.md.]\n\n",
     );
 
     await turn(peer, main, "Hello");
     expect(agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#7954: a long file of plain prose still fills the allowance without splitting a character", async () => {
+    const { home, peer, botId, taskId } = await setUp();
+    const fits = "x".repeat(TURN_MEMORY_MAX_BYTES - 1);
+    writeFileSync(join(home, "bots", botId, "MEMORY.md"), fits + "é and more");
+    const context = (await read(peer, { botId, taskId })) as TurnContext;
+    expect(context.parts.find((part) => part.file === "MEMORY.md")).toMatchObject({
+      text: `From MEMORY.md (this bot):\n\n${fits}\n\n`,
+      cut: true,
+    });
   });
 
   it("#3650: of a task with no name yet, has a placeholder where the name its next message gives goes, and the rest exact", async () => {
@@ -635,6 +661,39 @@ describe("previewing a task's next turn", () => {
       expect(bot.opened().instructions).toContain("- Likes tea.");
     });
 
+    it("#8108: shortening a full memory gives the same chat newly visible notes once across a restart", async () => {
+      const home = join(tempDir("turn-context-"), "home");
+      const old = "Old itinerary. ".repeat(100).trim();
+      const first = await engineOn(home, true, [
+        say("Ready."),
+        [
+          { type: "tool", id: "remove", tool: "forget", input: { scope: "bot", item: old } },
+          ...say("Done."),
+        ],
+      ]);
+      const { botId, taskId } = await botAndTask(first.peer, "Ada");
+      const file = join(home, "bots", botId, "MEMORY.md");
+      const train = "Take the train on weekdays.";
+      const prefix = `- ${old}\n- `.padEnd(TURN_MEMORY_MAX_BYTES - 1, "x") + "\n";
+      writeFileSync(file, `${prefix}- ${train}\n- ${"z".repeat(2000)}\n`);
+      await turn(first.peer, taskId, "Hello");
+      expect(first.agent.opened[0]!.instructions).not.toContain(train);
+      await turn(first.peer, taskId, "Forget the old itinerary.");
+      expect(readFileSync(file, "utf8")).not.toContain(old);
+      await first.engine.close();
+
+      const again = await engineOn(home, true, turns);
+      const preview = (await read(again.peer, { botId, taskId })) as TurnContext;
+      expect(textOf(preview)).toContain(train);
+      expect(textOf(preview)).toContain("Left out to fit");
+      await turn(again.peer, taskId, "How do I get there?");
+      expect(again.agent.opened[0]!.resumeSessionId).toBe("conversation-1");
+      expect(again.agent.started[0]!.context).toBe(preview.note);
+      expect(preview.note).toContain(train);
+      await turn(again.peer, taskId, "Thanks.");
+      expect(again.agent.started[1]!.context).not.toContain(train);
+    });
+
     /** A session's second turn saves "Likes tea." in the bot's memory. */
     const saves: ScriptStep[][] = [
       say("Noted."),
@@ -703,6 +762,44 @@ describe("previewing a task's next turn", () => {
     expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
     expect(again.agent.started[0]?.context).toBe(context.note);
     expect(again.agent.opened[0]?.instructions).toBe(textOf(context));
+  });
+
+  it("#6662: Claude Code gets the exact-copy reminder without arithmetic instructions on start and resume", async () => {
+    const { home, engine, agent, peer, taskId } = await setUp(true, "claude");
+    await turn(peer, taskId, "Hello");
+    await engine.close();
+    const again = await engineOn(home, true, [say("Noted."), say("Noted.")]);
+    await turn(again.peer, taskId, "Still there?");
+    await turn(again.peer, taskId, "And now?");
+    expect(again.agent.opened[0]?.resumeSessionId).toBe("conversation-1");
+    for (const text of [agent.opened[0]!.instructions, again.agent.started[0]!.context!]) {
+      expect(text).not.toContain(FIGURES_TEXT);
+      expect(text.split("\n")).toContain(COPY_TEXT);
+      expect(text).toContain(NAMED_FILE_TEXT);
+      expect(text).toContain(TRASH_TEXT);
+    }
+    expect(agent.started[0]?.context).not.toContain(COPY_TEXT);
+    expect(again.agent.opened[0]?.instructions).not.toContain(COPY_TEXT);
+    expect(again.agent.started[1]?.context).not.toContain(COPY_TEXT);
+  });
+
+  it("#6570: a resumed chat gets the file and calculation instructions only in its first ordinary note", async () => {
+    const { home, engine, peer, botId, taskId } = await setUp(true);
+    await turn(peer, taskId, "Hello");
+    await engine.close();
+    const again = await engineOn(home, true, [say("Noted."), say("Noted.")]);
+    const preview = (await read(again.peer, { botId, taskId })) as TurnContext;
+    await turn(again.peer, taskId, "Still there?");
+    await turn(again.peer, taskId, "And now?");
+    const opened = again.agent.opened[0]!;
+    expect(opened.resumeSessionId).toBe("conversation-1");
+    expect(opened.instructions).toBe(textOf(preview));
+    expect(again.agent.started[0]?.context).toBe(preview.note);
+    for (const rule of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT]) {
+      expect(opened.instructions).not.toContain(rule);
+      expect(preview.note.split(rule)).toHaveLength(2);
+      expect(again.agent.started[1]?.context).not.toContain(rule);
+    }
   });
 
   it("#4730: a conversation from before is told in its next turn's note, once, to say when longer work has moved on", async () => {

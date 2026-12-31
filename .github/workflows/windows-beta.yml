@@ -9,6 +9,8 @@ name: Windows beta
 # docs/development/releases.md, "The Windows beta build", has the flow.
 #
 #   gh workflow run windows-beta.yml -f tag=v<version>
+#
+# Whether it has apps is as in the beta's own engine package, which is read and never run.
 
 on:
   workflow_dispatch:
@@ -37,6 +39,7 @@ jobs:
       commit: ${{ steps.select.outputs.commit }}
       epoch: ${{ steps.select.outputs.epoch }}
       team: ${{ steps.select.outputs.team }}
+      apps: ${{ steps.apps.outputs.apps }}
       attempt: ${{ steps.select.outputs.version && github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
@@ -77,6 +80,18 @@ jobs:
         run: |
           node apps/desktop/packaging/windows-beta.ts select "$TAG" "$(cat "$RUNNER_TEMP/commit")" \
             "$RUNNER_TEMP/release.json" "$RUNNER_TEMP/beta"
+      # After `select` checked the feed's signature: the package must be the one the feed names.
+      - name: Read whether the beta's engine has apps
+        id: apps
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          VERSION: ${{ steps.select.outputs.version }}
+        run: |
+          package="clawtrate-engine-$VERSION-linux-x64.tar.gz"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D "$RUNNER_TEMP/engine" -p "$package"
+          node apps/desktop/packaging/windows-beta.ts apps "$VERSION" \
+            "$RUNNER_TEMP/beta/engine-feed.json" "$RUNNER_TEMP/engine/$package"
       - uses: actions/upload-artifact@v7
         with:
           name: windows-beta-inputs-${{ github.run_attempt }}
@@ -109,6 +124,7 @@ jobs:
       CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: https://clawtrate.dev/updates/channel/beta/windows/feed.json
       CLAWTRATE_ENGINE_VERSION: ${{ needs.select.outputs.version }}
       CLAWTRATE_ENGINE_TEAM_ID: ${{ needs.select.outputs.team }}
+      CLAWTRATE_APPS: ${{ needs.select.outputs.apps }}
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
@@ -195,7 +211,8 @@ jobs:
       - id: check
         env:
           VERSION: ${{ needs.select.outputs.version }}
-        run: node e2e-packaged/windows-beta/installed.ts --installer "$env:INSTALLER" --version "$env:VERSION" --out "$env:RUNNER_TEMP\installed.json"
+          APPS: ${{ needs.select.outputs.apps }}
+        run: node e2e-packaged/windows-beta/installed.ts --installer "$env:INSTALLER" --version "$env:VERSION" --apps "$env:APPS" --out "$env:RUNNER_TEMP\installed.json"
 
   # Provenance for the installer that was checked, by a job that runs no build code: it downloads
   # the installer by its artifact ID, checks its bytes against the build's digest, and attests it.

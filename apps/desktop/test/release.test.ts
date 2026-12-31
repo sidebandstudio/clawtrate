@@ -561,6 +561,7 @@ describe("the engine the app bundles, and the engine package its release ships",
       __CLAWTRATE_ENGINE_CHAT_URL__: '""',
       __CLAWTRATE_ENGINE_DISCORD_KEY__: '""',
       __CLAWTRATE_ENGINE_TEAM_ID__: '""',
+      __CLAWTRATE_ENGINE_PUSH__: '""',
       __CLAWTRATE_ENGINE_PACKAGE__: "null",
     });
   });
@@ -573,6 +574,7 @@ describe("the engine the app bundles, and the engine package its release ships",
       __CLAWTRATE_ENGINE_CHAT_URL__: '""',
       __CLAWTRATE_ENGINE_DISCORD_KEY__: '""',
       __CLAWTRATE_ENGINE_TEAM_ID__: '"ABCDE12345"',
+      __CLAWTRATE_ENGINE_PUSH__: '""',
       __CLAWTRATE_ENGINE_PACKAGE__: "null",
     });
     expect(() => engineDefines({ CLAWTRATE_ENGINE_VERSION: "latest" })).toThrow(
@@ -584,6 +586,21 @@ describe("the engine the app bundles, and the engine package its release ships",
     expect(() => engineDefines({ CLAWTRATE_ENGINE_TEAM_ID: "abc" })).toThrow(
       "CLAWTRATE_ENGINE_TEAM_ID is not a team identifier",
     );
+  });
+
+  it("#6292: gives the bundled engine the sender its build names, and only an https address", () => {
+    const push = "https://push.example/notify";
+    expect(engineDefines({ CLAWTRATE_ENGINE_PUSH_URL: ` ${push} ` })).toMatchObject({
+      __CLAWTRATE_ENGINE_PUSH__: JSON.stringify(push),
+    });
+    for (const wrong of [
+      "http://push.example/notify",
+      "push.example",
+      "https://push.example/#part",
+    ])
+      expect(() => engineDefines({ CLAWTRATE_ENGINE_PUSH_URL: wrong })).toThrow(
+        "CLAWTRATE_ENGINE_PUSH_URL",
+      );
   });
 
   it("carries the staged feed's version and files, and nothing else of it, as JSON text", () => {

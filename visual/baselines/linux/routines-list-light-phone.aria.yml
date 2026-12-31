@@ -28,9 +28,9 @@
           - time: 3:30 AM
           - text: Nightly backup check Otto · Every day · Last run failed
       - listitem:
-        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, last today, done":
+        - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, done today at 8:00 AM":
           - time: 8:00 AM
-          - text: Morning digest Marlow · Weekdays
+          - text: Morning digest Marlow · Weekdays · Done today at 8:00 AM
   - region "Wed, Nov 18":
     - heading "Wed, Nov 18" [level=2]
     - list:
@@ -42,9 +42,9 @@
     - heading "Sun, Nov 22" [level=2]
     - list:
       - listitem:
-        - button "Plan the week, Pip, Sundays, next run Sun 12:00 PM, last nov 13, done":
-          - time: 12:00 PM
-          - text: Plan the week Pip · Sundays
+        - button "Plan the week, Pip, Sundays, next run Sun 5:00 PM London time, Sun 12:00 PM your time, last nov 13, done":
+          - time: 5:00 PM
+          - text: Plan the week Pip · Sundays London time · 12:00 PM your time
   - region "Tue, Dec 1":
     - heading "Tue, Dec 1" [level=2]
     - list:
@@ -56,7 +56,7 @@
     - heading "Paused" [level=2]
     - list:
       - listitem:
-        - button "Inbox tidy-up, Pip, paused, Fridays":
+        - button "Inbox tidy-up, Pip, paused, Fridays at 4:00 PM":
           - time: 4:00 PM
           - text: Inbox tidy-up Pip · Fridays
   - status

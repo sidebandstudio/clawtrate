@@ -45,6 +45,7 @@
     - heading "Collaboration" [level=4]
     - text: Messages Each bot sends its replies to Otto only. Through the lead
     - button "Ask a bot to change this team": Ask a bot to change this team Review a new goal, lead or role.
+    - button "Ask in a new chat": Ask in a new chat Draft a request to change this team with Otto. Nothing is sent.
   - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
   - button "Remove team"
   - status

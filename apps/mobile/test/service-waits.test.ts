@@ -1,6 +1,5 @@
-// What waits for the person from Slack or Discord, on iPhone (#4898): the phone only says that it
-// waits and where to answer it. Its card, and every answer to it, stay on the computer for now. A
-// stand-in engine and a stand-in Slack in this process; every name is invented.
+// What waits for the person from Slack or Discord, on iPhone (#4898): a stand-in engine and
+// a stand-in Slack in this process. Every name is invented.
 import { randomUUID } from "node:crypto";
 import {
   AttachmentStore,
@@ -24,7 +23,8 @@ import {
 import { SECRET } from "../../../packages/engine/test/socket.ts";
 import { engineClient } from "../src/engine.ts";
 import { homeWork, needsList } from "../src/lists.ts";
-import { startedTask } from "../src/navigation.ts";
+import { noticeAnswerOf } from "../src/host/push.ts";
+import { startedTask, tappedRoute } from "../src/navigation.ts";
 import { CONVERSATION_WORDS } from "../src/presentation/conversation-words.ts";
 import { chatRows } from "../src/transcript.ts";
 
@@ -114,6 +114,7 @@ it("#4898: the phone asks its engine to tell it what waits from Slack and Discor
         stands: "post",
         service: "slack",
         place: "#rota",
+        workspace: "Harbour",
         at: expect.any(Number),
       },
     ]),
@@ -136,13 +137,12 @@ it("#4898: Home lists a reply that waits in Slack with no Allow, and its tap onl
       card: "service-1",
     },
   ]);
-  // No call or change to allow. With no question named, the chat it opens brings no card forward.
   expect(work.needs[0]).not.toHaveProperty("question");
   expect(work.recent).toEqual([]);
   expect(needsList(state, work.needs, [], false).shown).toEqual(work.needs);
 });
 
-it("#4898: the chat says the reply waits for an answer on the computer, until it no longer does", () => {
+it("#4898: without a card from the engine the chat says to answer on the computer", () => {
   expect(sentences(rota([wait(1, "post")]))).toEqual([
     {
       kind: "event",
@@ -162,4 +162,13 @@ it("#4898: a reply already going out waits for nobody: no row on Home and no lin
   const going = rota([wait(1, "posting")]);
   expect(homeWork(stateWith(going), {}, new Map()).needs).toEqual([]);
   expect(sentences(going)).toEqual([]);
+});
+
+it("#8259: a notification opens the oldest waiting service card and carries no approval", () => {
+  const state = stateWith(rota([wait(1, "posting"), wait(2, "start"), wait(3, "post")]));
+  const { gatewayId, target, connectedAt } = state.connection;
+  state.discovery.tasksRead = { gatewayId, target, connectedAt };
+  const tap = { engineId: "garden", botId: otto.id, taskId: "rota" };
+  expect(tappedRoute(tap, state)).toMatchObject({ key: "rota", service: "service-2" });
+  expect(noticeAnswerOf("allow", tap)).toBeNull();
 });
