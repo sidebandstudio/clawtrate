@@ -1453,6 +1453,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           isSignedIn: (id) => programs?.isSignedIn(id) ?? "unchecked",
           lookAt: async (id) => programs?.lookAt(id),
           lookAtUnpaid: async (id) => programs?.lookAtUnpaid(id),
+          ran: (id, run) => programs?.ran(id, run),
         },
         resolveBot,
         folderWait,
