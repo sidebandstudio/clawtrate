@@ -547,7 +547,8 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         (discarded && said.outcome === "refused" && said.why !== PAGE_ENGINE_UPDATE)
       ) {
         if ("ops" in write.change) {
-          if (said.revision !== undefined) advanceRemoves(write, said.revision);
+          if (said.outcome === "taken" && said.revision !== undefined)
+            advanceRemoves(write, said.revision);
           // A failed refresh retries the read alone. The page still awaits its record.
           active.taken = true;
           keepWrites();
