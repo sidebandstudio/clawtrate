@@ -6829,7 +6829,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         command.way !== "down" &&
         command.way !== "newest"
       )
-        break;
+        throw new Error("invalid way");
       return {
         type: "loadEarlier",
         key: sessionKey(command.key),
