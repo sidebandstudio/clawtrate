@@ -2,6 +2,7 @@
 // own button does: a copy of a bot, with `copy_bot`, and a delete that keeps the bot's folder, with
 // `delete_bot`. Only the engine's tool endpoint commits these. Only the original owner's words lead
 // to one, in a run a person or a routine began.
+import { settingRefusal } from "../setting-refusal.ts";
 import { notBegun, runOf, settingNotTheOwner } from "../setting-changes.ts";
 import { unseenMessages } from "../tasks/new-messages.ts";
 import { ownersTurn } from "../turns/speaker.ts";
@@ -17,7 +18,7 @@ const PLACE = "the bot's settings";
 const elsewhere = (name: string, done: "copied" | "deleted") =>
   `${nameInLine(name)} works on another computer, so it can't be ${done} from here.`;
 const NOT_ITSELF =
-  "You can't delete yourself: this chat would go with you. The person can do it in your settings.";
+  "You can't delete yourself: this chat would go with you. Only the person can delete you.";
 
 export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
   /**
@@ -71,10 +72,14 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
     if (unasked !== undefined) return unasked;
     const target = typeof targetId === "string" ? state.bot(targetId) : undefined;
     if (target === undefined || target.status === "removed") return { refused: NO_SUCH_BOT };
-    if (target.id === bot.id) return { refused: NOT_ITSELF };
+    if (target.id === bot.id)
+      return settingRefusal(NOT_ITSELF, { part: "delete", botId: target.id });
     if (target.worksOn !== null) return { refused: elsewhere(target.name, "deleted") };
     if (target.status !== "ready") {
-      return { refused: `${whyNotReady(target)} The person can delete it in its settings.` };
+      return settingRefusal(`${whyNotReady(target)} Only the person can delete it.`, {
+        part: "delete",
+        botId: target.id,
+      });
     }
     if (state.botTurnRunning(target.id)) return { refused: WORKING };
     // A delete under way already is one: a second would say the bot is still there.

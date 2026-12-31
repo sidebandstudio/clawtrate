@@ -15,6 +15,7 @@
 //   failing   as proposed, and every change to an app is refused
 import {
   APP_RECORDS_PAGE,
+  mergePageValues,
   gatewayStamp,
   sameStamp,
   type AppAccess,
@@ -316,6 +317,7 @@ function answer(
         removedAt: Date.now(),
         purgedAt: Date.now() + 30 * 86_400_000,
         recordCount: app.records.size,
+        ...(app.values && { page: true }),
       });
       put(apps.filter(({ id }) => id !== appId));
       return Promise.resolve();
@@ -326,6 +328,7 @@ function answer(
         removedAt: _gone,
         purgedAt: _expiry,
         recordCount: _count,
+        page: _page,
         ...back
       } = removed.get(appId)!;
       removed.delete(appId);
@@ -360,9 +363,13 @@ function answer(
       void change({ changed: app.changes.length });
       return Promise.resolve(outcome);
     }
-    case "setAppValues":
-      app.values = command.values;
+    case "setAppValues": {
+      const values = mergePageValues(app.values ?? [], command.was, command.set);
+      if ("refused" in values) return Promise.resolve({ outcome: "refused", why: values.refused });
+      app.values = values;
+      void change({ updatedAt: listed!.updatedAt + 1 });
       return Promise.resolve({ outcome: "taken" });
+    }
     case "readApp":
       return Promise.resolve({
         ...listed!,

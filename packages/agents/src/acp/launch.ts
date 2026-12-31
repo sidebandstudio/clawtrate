@@ -7,6 +7,7 @@ import type {
   OpenSessionInput,
   PermissionMode,
   ProgramLaunch,
+  TurnFailure,
 } from "../adapter.ts";
 import {
   isProgram,
@@ -46,6 +47,12 @@ export const readsWords = ({ ownCommands }: AcpAgent): boolean => typeof ownComm
 
 /** The line before a message to an agent that reads every one as words. */
 export const WORDS_LEAD = "Message:\n";
+
+/** Why a turn can't go on, and the words the program then puts in the reply for it. */
+export interface SaidFailure {
+  readonly failure: TurnFailure;
+  readonly echo?: string;
+}
 
 /** One agent that speaks ACP: its program and what it does differently. */
 export interface AcpAgent {
@@ -169,6 +176,18 @@ export interface AcpAgent {
   >;
   /** What becomes of a turn whose text could start with a command of the program's own. */
   readonly ownCommands: OwnCommands;
+  /**
+   * For a program that says in no answer why a turn couldn't go on, with only words in the reply
+   * for it: its own event that says why as data.
+   */
+  readonly failureEvent?: {
+    /** What the handshake asks for the event with, as the client's `_meta`. */
+    readonly subscribe: Readonly<Record<string, unknown>>;
+    /** The notification it comes as. */
+    readonly method: string;
+    /** The failure one event says, for a kind Clawtrate knows. */
+    readonly read: (params: Record<string, unknown>) => SaidFailure | undefined;
+  };
   /**
    * How a look reads the sign-in of a program with no command for it: by loading a conversation
    * that can't exist (`NO_CONVERSATION`). Refused with the protocol's auth-required code, it is
@@ -324,6 +343,7 @@ export interface AcpAgent {
   readonly ownStart?: (given: {
     readonly access: LocalAccess;
     readonly env: Readonly<Record<string, string>>;
+    readonly permissionMode?: PermissionMode | undefined;
     /** Where this start's `ownFile` is. */
     readonly file?: string;
   }) => {

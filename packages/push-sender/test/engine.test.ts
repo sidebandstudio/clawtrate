@@ -210,7 +210,7 @@ describe("the engine through the push sender", () => {
       expect(raw.readUInt32BE(16)).toBeGreaterThan(raw.length - 86);
       expect(JSON.parse(openBrief(sealed!, own.getPrivateKey(), auth, true))).toEqual({
         engineId: record.engineId,
-        sequence: record.sequence(),
+        sequence: record.sequence,
         startedAt: 0,
         asOf: clock.now(),
         revision: expect.any(Number),

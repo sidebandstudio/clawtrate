@@ -16,11 +16,13 @@ type Working = Omit<Tap, "engineId"> & {
   state: "working" | "needsYou";
   since: number;
 };
-type Status = Working["state"] | "done" | "failed" | "stopped";
+/** `replaced`: another run of its task began, and nothing says how this one ended. */
+type Status = Working["state"] | "done" | "failed" | "stopped" | "replaced";
 
 export type Widgets = {
   publish(engineId: string, board: string, widgets: string): Promise<void>;
   faces(engineId: string, keep: string[], changed: Record<string, string>): Promise<void>;
+  showWords(on: boolean): boolean;
   widgetToken(): Promise<string | null>;
   widgetPush(engineId: string, json: string | null): Promise<void>;
   reload(): Promise<void>;
@@ -44,13 +46,14 @@ export type Widgets = {
 
 export function widgetTap(url: string): Tap | null {
   const match =
-    /^dev\.clawtrate\.mobile:\/\/task\?engineId=([^&#]+)&botId=([^&#]+)&taskId=([^&#]+)(?:&say=([^&#]+))?$/.exec(
+    /^dev\.clawtrate\.mobile:\/\/task\?engineId=([^&#]+)&botId=([^&#]+)&taskId=([^&#]+)(?:&say=([^&#]+)|&appId=([A-Za-z0-9_-]{1,36}))?$/.exec(
       url,
     );
   if (!match) return null;
   try {
     const [engineId, botId, taskId] = match.slice(1, 4).map(decodeURIComponent);
     const tap = tapOf({ engineId, botId, taskId });
+    if (tap && match[5]) return { ...tap, appId: match[5] };
     if (!tap || !match[4]) return tap;
     const say = decodeURIComponent(match[4]);
     if (WIDGET_BUTTON_CONTROLS.test(say) || Array.from(say).length > WIDGET_TEXT_MAX_CHARS)
@@ -93,7 +96,7 @@ export function followWidgets(
   let kept: string | undefined;
   let working: string | undefined;
   let faces: Map<string, string> | undefined;
-  let active: Map<string, Working> | undefined;
+  let active = new Map<string, Working>();
 
   const write = async () => {
     const state = engine.store.get();
@@ -112,17 +115,19 @@ export function followWidgets(
     if (connectedAt !== connection.connectedAt) {
       connectedAt = connection.connectedAt;
       kept = working = undefined;
+      // Pushes may have started or changed activities too. One the person dismissed is only known here.
+      for (const item of phone.activities(engineId)) active.set(item.taskId, item);
     }
     const sequence = engine.shellSequence;
     const version = engine.widgetVersion();
-    active ??= new Map(phone.activities(engineId).map((item) => [item.taskId, item]));
     const json =
       sample ??
       JSON.stringify({
-        widgets: (state.widgets ?? []).map(({ id, botId, taskId, widget }) => ({
+        widgets: (state.widgets ?? []).map(({ id, botId, taskId, appId, widget }) => ({
           id,
           botId,
           taskId,
+          appId,
           widget,
         })),
       });
@@ -193,18 +198,21 @@ export function followWidgets(
     for (const item of active.values()) {
       if (ended()) return;
       if (next.get(item.taskId)?.turnId === item.turnId) continue;
-      const status = tasks.find((task) => task.key === item.taskId)?.status;
-      await activity(item, status === "done" || status === "failed" ? status : "stopped");
+      const status = next.has(item.taskId)
+        ? "replaced"
+        : tasks.find((task) => task.key === item.taskId)?.status;
+      await activity(
+        item,
+        status === "done" || status === "failed" || status === "replaced" ? status : "stopped",
+      );
     }
     for (const item of items) {
       if (ended()) return;
       const previous = active.get(item.taskId);
-      if (previous?.state === item.state && previous.turnId === item.turnId) continue;
-      const mayStart = notifications(item.botId);
-      if (
-        (!mayStart && previous?.turnId !== item.turnId) ||
-        !(await activity(item, item.state, mayStart))
-      )
+      // A run shown before is only updated: one that is gone was dismissed by the person.
+      if (previous?.turnId === item.turnId) {
+        if (previous.state !== item.state) await activity(item, item.state);
+      } else if (!notifications(item.botId) || !(await activity(item, item.state, true)))
         next.delete(item.taskId);
     }
     active = next;

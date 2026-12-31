@@ -49,6 +49,9 @@ test("#3873: a bot renames a subscription and moves where new bots start, each w
     await expect.poll(() => engine.here).toHaveLength(1);
     engine.here[0]!.installed("codex");
     await final("Pip installed Codex. It isn't signed in yet.");
+    await expect(
+      page.getByTestId("engine-line").getByRole("button", { name: "Open agent setup" }),
+    ).toBeVisible();
     await ask(["install_agent", { agent: "codex" }]);
     await expect(said("Codex is on the bot's computer already.")).toBeVisible();
     expect(engine.here).toHaveLength(1);

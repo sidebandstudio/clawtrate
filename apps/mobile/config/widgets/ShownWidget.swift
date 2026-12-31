@@ -1,6 +1,13 @@
 import Compression
 import Foundation
 
+/// Where a block is drawn: it decides how large its words are.
+enum WidgetPlace: String {
+  case small, medium, large, circular, rectangular, inline
+  var staleSymbol: String? { locked ? "clock.badge.exclamationmark" : nil }
+  var locked: Bool { self == .circular || self == .rectangular || self == .inline }
+}
+
 /// A widget as `showWidget` gives it (packages/core/src/widgets.ts): every path filled in, so this
 /// only reads and draws. A block of a kind this build doesn't know draws nothing, and the rest stays.
 struct ShownWidget: Codable {
@@ -203,6 +210,7 @@ struct Kept: Decodable {
     }
   }
   let id, botId, taskId: String
+  let appId: String?
   let widget: ShownWidget
 }
 
@@ -238,6 +246,23 @@ import ClawtrateBriefs
 // App and extension run in separate processes. A writer publishes one complete item at its
 // own revision and can only remove older revisions, even if it resumes after another writer.
 struct WidgetSnapshot: Codable {
+  // Without a background, accented mode still identifies a Home Screen widget on iPhone.
+  static func showsWords(on place: WidgetPlace? = nil, background: Bool = false, accented: Bool = false,
+    read: (String) -> Data?) -> Bool {
+    ((background || accented) && place?.locked == false) || read("widgetWords") == Data([1])
+  }
+
+  static func saveWords(_ on: Bool, write: (String, Data) throws -> Void,
+    read: (String) -> Data?, delete: (String) -> Void) -> Bool {
+    let choice = Data([on ? 1 : 0])
+    let previous = read("widgetWords")
+    do { try write("widgetWords", choice) } catch { return false }
+    if read("widgetWords") == choice { return true }
+    if let previous, (try? write("widgetWords", previous)) != nil { return false }
+    delete("widgetWords")
+    return false
+  }
+
   let board, list: Data
   private let version: String
 

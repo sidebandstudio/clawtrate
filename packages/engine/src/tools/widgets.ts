@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { readIn, readService, wordsMayUseProfile } from "../turns/speaker.ts";
+import { reach } from "./apps.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { askId, defineTool, refuse, type ToolContext } from "./tool.ts";
 import { WIDGET_GUIDE } from "./widget-guide.ts";
@@ -49,11 +50,17 @@ export const widgetGuide = defineTool({
 export const makeWidget = defineTool({
   name: "make_widget",
   description: "Make an iPhone widget. Call widget_guide first.",
-  input: { design: object, values: object, later: later.optional() },
-  run({ design, ...data }, context) {
+  input: {
+    design: object,
+    values: object.optional(),
+    later: later.optional(),
+    app: object.optional(),
+  },
+  run({ design, app, values = {}, later }, context) {
     allowed(context);
     const { botId, taskId, turnId } = context;
-    const payload = { botId, taskId, design, data };
+    if (typeof app?.id === "string") reach(context, app.id, "read");
+    const payload = { botId, taskId, design, data: { values, later }, app };
     const id = turnId && askId("make_widget", turnId, payload, 1);
     const { receipt, committed } = context.commit("widget.make", payload, id);
     if (receipt.status === "refused") return refuse(receipt.error ?? "Refused.");
@@ -72,16 +79,27 @@ export const updateWidget = defineTool({
   description: "Replace all values of one of your widgets, change its design, or both.",
   input: {
     widget: z.string(),
+    app: object.optional(),
     values: object.optional(),
     later: later.optional(),
     design: object.optional(),
   },
-  run({ widget: widgetId, design, values, later }, context) {
+  run({ widget: widgetId, design, values, later, app }, context) {
     allowed(context);
     const { record, botId, taskId } = context;
     if (later !== undefined && values === undefined) return refuse("Give values with later.");
+    const source =
+      app ?? record.view((state) => state.widgetsFor(botId).find((w) => w.id === widgetId)?.app);
+    if (typeof source?.id === "string") reach(context, source.id, "read");
     const data = values === undefined ? undefined : { values, later };
-    const { receipt } = context.commit("widget.change", { botId, taskId, widgetId, design, data });
+    const { receipt } = context.commit("widget.change", {
+      botId,
+      taskId,
+      widgetId,
+      design,
+      data,
+      app,
+    });
     if (receipt.status === "refused") return refuse(receipt.error ?? "Refused.");
     const title = record.view((state) =>
       state

@@ -60,7 +60,12 @@ function phone(briefs: Briefs | null = null) {
       taken.push(payload);
       return null;
     };
-    const push = createPush(host, { call, store, onShell: () => () => {} }, kept, engineId);
+    const push = createPush(
+      host,
+      { bot: () => undefined, call, store, onShell: () => () => {} },
+      kept,
+      engineId,
+    );
     return {
       push,
       taken,
@@ -131,6 +136,45 @@ it("#7632: a computer offline at the choice waits for its own successful set", a
   await vi.waitFor(() => expect(two.push.waiting.get()).toBe(false));
   expect(two.taken.at(-1)?.offUntil).toMatchObject({ device: end });
   expect(computer("two").push.waiting.get()).toBe(false);
+});
+
+it("#8282: a computer that refused a pause waits for it, also once disconnected, until it takes one", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { computer } = phone();
+  const one = computer("one");
+  one.push.connected();
+  await vi.waitFor(() => expect(one.taken).toHaveLength(1));
+  one.refuse(1);
+  one.push.setDevice(Date.now() + 3_600_000);
+  await vi.waitFor(() => expect(one.push.waiting.get()).toBe(true));
+  const status = (status: "connected" | "disconnected") =>
+    one.store.update((state) => ({ ...state, connection: { ...state.connection, status } }));
+  status("disconnected");
+  expect(one.push.waiting.get()).toBe(true);
+  await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS);
+  await vi.waitFor(() => expect(one.push.waiting.get()).toBe(false));
+
+  // The app closed before the computer said whether it took the pause.
+  status("connected");
+  one.refuse(1);
+  one.push.setDevice(Date.now() + 7_200_000);
+  expect(one.push.waiting.get()).toBe(false);
+  expect(computer("one").push.waiting.get()).toBe(true);
+  await vi.waitFor(() => expect(one.asked).toHaveLength(4));
+  await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS);
+  await vi.waitFor(() => expect(one.push.waiting.get()).toBe(false));
+
+  // One that took the pause still holds it when a later change is refused, also after a relaunch.
+  one.refuse(1);
+  one.push.setKind("failed", false);
+  await vi.waitFor(() => expect(one.asked).toHaveLength(6));
+  expect(one.push.waiting.get()).toBe(false);
+  const again = computer("one");
+  again.refuse(1);
+  again.push.connected();
+  await vi.waitFor(() => expect(again.asked).toHaveLength(1));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(again.push.waiting.get()).toBe(false);
 });
 
 describe("#5925: notifications on an iPhone paired with two computers", () => {
@@ -231,7 +275,7 @@ describe("#5925: notifications on an iPhone paired with two computers", () => {
   });
 });
 
-function widgetPhone() {
+function widgetPhone(showWords = vi.fn((_on: boolean) => true)) {
   const items = new Map<string, string>();
   const remove = vi.fn();
   const forgetNames = vi.fn(async () => {});
@@ -268,17 +312,63 @@ function widgetPhone() {
       forgetNames,
       forget: async () => {},
     },
-    widgets: { addListener, widgetPush, widgetToken: async () => "b2" },
+    widgets: {
+      showWords,
+      addListener,
+      widgetPush,
+      widgetToken: async () => "b2",
+    },
   };
   const push = createPush(
     host,
-    { call, store, onShell: () => () => {} },
+    { bot: () => undefined, call, store, onShell: () => () => {} },
     { get: () => "on", set: () => {} },
     "garden",
   );
   const emit = addListener.mock.calls[0]![1];
   return { push, emit, registrations, store, call, host, widgetPush, remove, forgetNames };
 }
+
+it("#7457: unreadable widget settings retry on another computer and foreground until saved", () => {
+  const show = vi
+    .fn((_on: boolean) => true)
+    .mockReturnValueOnce(false)
+    .mockReturnValueOnce(false);
+  const { push, host, store, call } = widgetPhone(show);
+  const other = createPush(
+    host,
+    { bot: () => undefined, call, store, onShell: () => () => {} },
+    { get: () => null, set: () => {} },
+    "office",
+  );
+  expect(show.mock.calls).toEqual([[true], [true]]);
+  push.foreground(false);
+  expect(show).toHaveBeenCalledTimes(2);
+  other.foreground(true);
+  push.foreground(true);
+  expect(show.mock.calls).toEqual([[true], [true], [true]]);
+});
+
+it("#7457: an unconfirmed widget change leaves the saved choice and brief key alone", () => {
+  const { push, host } = widgetPhone();
+  const forget = vi.spyOn(host.briefs!, "forget");
+  vi.mocked(host.widgets!.showWords).mockReturnValueOnce(false);
+  expect(() => push.showWords!.set(false)).toThrow();
+  expect(push.showWords!.on.get()).toBe(true);
+  expect(forget).not.toHaveBeenCalled();
+});
+
+it("#7457: widgets get the saved choice and each change immediately, even offline", () => {
+  const { push, host, store } = widgetPhone();
+  const show = host.widgets!.showWords;
+  expect(show).toHaveBeenCalledWith(true);
+  store.get().connection.status = "disconnected";
+  push.showWords!.set(false);
+  expect(show).toHaveBeenLastCalledWith(false);
+  push.showWords!.set(true);
+  expect(show).toHaveBeenLastCalledWith(true);
+  expect(push.showWords!.widgets).toBe(true);
+});
 
 it("#108: registers each activity token separately and gives its turn address only to a supporting engine", async () => {
   const { push, emit, registrations, store, call, host, widgetPush } = widgetPhone();
@@ -370,13 +460,48 @@ it("#108: a reconnect and duplicate token events share an in-flight turn registr
   expect(registrations.filter((item) => item.for === "activity")).toHaveLength(1);
 });
 
+it("#8394: notifications switched off end at once, also when the widgets' key can't be read", async () => {
+  const { push, store, call, host } = widgetPhone();
+  Object.assign(store.get().connection, { pushWidgets: true });
+  push.connected();
+  await vi.waitFor(() =>
+    expect(call).toHaveBeenLastCalledWith(
+      "device.push.set",
+      expect.objectContaining({ address: "alerts" }),
+    ),
+  );
+  host.briefs!.key = async () => {
+    throw new Error("The key can't be read.");
+  };
+  push.setDevice(false);
+  await vi.waitFor(() => expect(call).toHaveBeenLastCalledWith("device.push.clear", {}));
+  push.stop();
+});
+
+it("#8394: after the last computer is forgotten, alerts move to a new address without waiting for the widgets", async () => {
+  const { push, registrations, store, host } = widgetPhone();
+  Object.assign(store.get().connection, { pushWidgets: true });
+  push.connected();
+  await vi.waitFor(() => expect(registrations).toHaveLength(2));
+  host.widgets!.widgetToken = () => new Promise(() => {});
+  const register = host.system.registration;
+  host.system.registration = (token) => (token ? new Promise(() => {}) : register());
+  store.get().connection.status = "disconnected";
+  push.forget("garden");
+  push.renew();
+  await vi.waitFor(() => expect(registrations).toHaveLength(3));
+  expect(registrations[2]).not.toHaveProperty("for");
+});
+
 it("#108: forgetting the last unreachable computer rotates widget and activity-start addresses without alerts", async () => {
   const { push, emit, registrations, store, call, host } = widgetPhone();
   host.system.permission = async () => "denied";
   emit({ apnsToken: "c3" });
   Object.assign(store.get().connection, { pushActivities: true, pushWidgets: true });
   push.connected();
-  await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() =>
+    expect(call.mock.calls.map(([kind]) => kind)).toEqual(["device.push.clear", "device.push.set"]),
+  );
   store.get().connection.status = "disconnected";
   push.forget("garden");
   push.renew();
@@ -387,7 +512,7 @@ it("#108: forgetting the last unreachable computer rotates widget and activity-s
       { apnsToken: "c3", environment: "development", for: "activity-start" },
     ]),
   );
-  expect(call).toHaveBeenCalledTimes(1);
+  expect(call).toHaveBeenCalledTimes(2);
 });
 
 it("#108: replacing a pairing detaches its token listener and keeps shared names", async () => {
@@ -408,7 +533,7 @@ it("#108: a computer paired after the start token arrived gets its current addre
   Object.assign(store.get().connection, { gatewayId: "second", pushActivities: true });
   const other = createPush(
     host,
-    { call, store, onShell: () => () => {} },
+    { bot: () => undefined, call, store, onShell: () => () => {} },
     { get: () => "on", set: () => {} },
     "second",
   );

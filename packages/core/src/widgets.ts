@@ -684,13 +684,22 @@ function over(under: WidgetValues, values: WidgetValues): WidgetValues {
  * The widget as it is drawn, now and at each later moment. Throws a `WidgetProblem` that says where
  * the design or its values are wrong; what it gives back can always be drawn.
  */
-export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number): ShownWidget {
+export function showWidget(
+  design: WidgetDesign,
+  data: WidgetData,
+  asOf: number,
+  appDays: WidgetData["later"] = [],
+): ShownWidget {
   const name = typeof design.name === "string" ? design.name.trim() : "";
   if (name === "" || Array.from(name).length > WIDGET_NAME_MAX_CHARS)
     fail("name", `needs 1 to ${WIDGET_NAME_MAX_CHARS} letters.`);
   if (utf8Length(JSON.stringify(design)) > MAX_WIDGET_DESIGN_BYTES)
     fail("design", `is over ${MAX_WIDGET_DESIGN_BYTES / 1024} KB.`);
-  if (utf8Length(JSON.stringify(data)) > MAX_WIDGET_DATA_BYTES)
+  // Each day the engine computes can repeat the entire chart. The bot's own timeline still counts together.
+  if (
+    utf8Length(JSON.stringify(data)) > MAX_WIDGET_DATA_BYTES ||
+    appDays.some((day) => utf8Length(JSON.stringify(day)) > MAX_WIDGET_DATA_BYTES)
+  )
     fail("values", `are over ${MAX_WIDGET_DATA_BYTES / 1024} KB. Keep only what is shown.`);
   if (!isValues(data.values)) fail("values", "needs an object.");
   const sizes = WIDGET_SIZES.filter(
@@ -702,7 +711,7 @@ export function showWidget(design: WidgetDesign, data: WidgetData, asOf: number)
       fail(`sizes.${key}`, `isn't one of ${WIDGET_SIZES.join(", ")}.`);
   checkPaths(design.sizes, "sizes");
   if (data.later !== undefined && !Array.isArray(data.later)) fail("later", "needs a list.");
-  const later = (data.later ?? [])
+  const later = [...(data.later ?? []), ...appDays]
     .map((each: unknown, index) => {
       const where = `later[${index}]`;
       if (!isValues(each) || !isValues(each.values)) return fail(where, "needs at and values.");

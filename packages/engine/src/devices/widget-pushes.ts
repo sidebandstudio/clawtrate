@@ -23,6 +23,7 @@ export type WidgetsFor = (
   id: string;
   botId: string;
   taskId: string;
+  appId?: string;
   widget: ShownWidget;
 }[];
 
@@ -72,6 +73,7 @@ export function widgetPushes(options: {
   const phoneOf = (id: string) => devices.pushTargets().find((phone) => phone.id === id);
   const failed = () => log?.(PUSH_FAILED_LINE);
   let closed = false;
+  let queued = false;
 
   const drop = (run: Run, id: string) => {
     run.phones.get(id)?.retry?.cancel?.();
@@ -172,13 +174,19 @@ export function widgetPushes(options: {
     if (left > 0) return;
     try {
       let kept = record.view((state) =>
-        widgets(state, id).map(({ id, botId, taskId, widget }) => ({ id, botId, taskId, widget })),
+        widgets(state, id).map(({ id, botId, taskId, appId, widget }) => ({
+          id,
+          botId,
+          taskId,
+          appId,
+          widget,
+        })),
       );
       const now = working(phone);
       heard.set(id, JSON.stringify(now));
       const version = options.version();
       const asOf = clock.now();
-      const sequence = record.sequence();
+      const sequence = record.sequence;
       const pack = () =>
         deflateRawSync(
           JSON.stringify({ engineId, ...version, sequence, asOf, widgets: kept, working: now }),
@@ -384,7 +392,13 @@ export function widgetPushes(options: {
         kind === "bot.purged" ||
         (kind === "bot.settled" && payload.entry !== undefined)
       ) {
-        for (const phone of devices.pushTargets()) refresh(phone);
+        // One App write can change several widgets before the next push is allowed.
+        if (queued) return;
+        queued = true;
+        queueMicrotask(() => {
+          queued = false;
+          if (!closed) for (const phone of devices.pushTargets()) refresh(phone);
+        });
         return;
       }
       const { turnId } = payload;

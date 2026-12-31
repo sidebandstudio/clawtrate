@@ -14,3 +14,8 @@ print("meter", ticks.filter { $0 <= start.addingTimeInterval(48) }.count)
 print("moment", ticks.contains(start.addingTimeInterval(60)))
 print("expiry", ticks.contains(start.addingTimeInterval(90)))
 print("midnight", widget.timeline(for: "medium", after: start).dates.contains(midnight))
+
+for place in [WidgetPlace.inline, .circular, .rectangular] {
+  precondition(place.staleSymbol == "clock.badge.exclamationmark")
+}
+precondition(WidgetPlace.small.staleSymbol == nil)

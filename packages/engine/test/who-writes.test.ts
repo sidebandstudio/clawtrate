@@ -498,6 +498,7 @@ const WRITES_NOT = [
   ...["settings.set", "setting.undo", "sharing.off", "tunnel.on", "tunnel.off", "tunnel.look"],
   ...["lan.on", "lan.off", "key.renew", "engine.update.check", "engine.update", "computer.set"],
   "computer.task.end",
+  "copied.answer",
   ...["computer.level", "computer.level.undo", "computer.settings", "computer.view"],
   ...["computer.control", "computer.input", "computer.stop"],
 ];
@@ -821,6 +822,29 @@ describe("#3617: what waits in a chat, in each app's list", () => {
       e.ask(turnId, "approval", { ownerOnly: true });
       const { me, marked } = e.peers;
       expect(await waits({ me, marked }, taskId)).toEqual({ me: "approval", marked: "approval" });
+    }
+  });
+
+  it("#8155: only the writer sees a helper's unanswered question after Stop, and a secret stays closed", async () => {
+    const e = await engine();
+    e.team();
+    const members = ["ada", "bo"].map((botId) => ({ botId, role: "Plans" }));
+    const team = { name: "Trips", leadBotId: "ada", route: "open", members };
+    const teamId = e.done("botTeam.create", team).receipt.made[0]!;
+    const taskId = String(e.done("botTeam.chat", { teamId }, FROM.kit).events[0]!.taskId);
+    const lead = e.running(taskId, FROM.kit);
+    for (const secret of [false, true]) {
+      const { turnId } = e.starts(lead, "bo");
+      e.ask(turnId, "question", { secret });
+      e.done("turn.end", { turnId, status: "stopped" });
+    }
+    for (const [name, peer] of Object.entries(e.peers)) {
+      const { value } = await request(peer, "botTeam.asked", { taskId }, "read");
+      const { asked } = value as { asked: Frame[] };
+      expect(
+        asked.map((item) => item.openQuestion),
+        name,
+      ).toEqual([name === "kit", false]);
     }
   });
 
@@ -1599,4 +1623,20 @@ it("#3617: on an engine with one person nothing of whose a chat is shows and not
     expect(JSON.stringify([tasks, routines])).not.toMatch(/"(cantWrite|cantReword|whose)"/);
     e.end(turnId);
   }
+});
+
+it("#8156: only the person who can write in the source chat can branch it and write in the new one", async () => {
+  const e = await engine();
+  e.team();
+  const { taskId, turnId } = e.running(e.chat(FROM.sam), FROM.sam);
+  e.done("turn.hand", { turnId, told: [] });
+  const messageId = randomUUID();
+  e.done("turn.message", { turnId, messageId, text: "Here", whole: true });
+  e.end(turnId);
+  for (const peer of [e.peers.me, e.peers.kit])
+    expect(await request(peer, "task.branch", { taskId, messageId })).toMatchObject(chatOf("sam"));
+  const result = await request(e.peers.sam, "task.branch", { taskId, messageId });
+  expect(result).toMatchObject({ ok: true });
+  const [key] = result.made as string[];
+  expect(e.record.view((state) => chatPerson(state, key!))).toBe("sam");
 });

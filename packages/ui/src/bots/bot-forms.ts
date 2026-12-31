@@ -8,7 +8,7 @@
 import { sha256Hex, utf8Bytes } from "@clawtrate/core";
 import { keepWords, keptWords, readDraft, wordKeys } from "../kept-drafts.ts";
 import type { PictureDraft } from "./AvatarPicker.tsx";
-import type { JobDrafts } from "./job-ideas.ts";
+import { wroteOther, type JobDrafts } from "./job-ideas.ts";
 import { FIRST_BOT_NAME } from "./words.ts";
 
 /** What a Create that isn't known to have ended is asked for by, and the request as it was pressed. */
@@ -23,6 +23,7 @@ export type PickedModel = {
 export type BotForm = {
   id: string;
   name: string;
+  typedName?: boolean;
   job: string;
   request: string;
   permissions?: "full" | "ask";
@@ -30,6 +31,8 @@ export type BotForm = {
   picture?: PictureDraft;
   starters?: readonly string[];
   account?: string;
+  /** New bot suggested that account: the person chose neither it nor a model on it. */
+  preset?: true;
   /** The subscription first setup showed beside what was typed, with none chosen. */
   start?: string;
   /** What `account`, or the one it showed before that went, was called. */
@@ -99,8 +102,9 @@ function formIn(value: Record<string, unknown>, id: string): Omit<BotForm, "at">
   ];
   return {
     id,
-    // The name first setup suggests is nobody's words.
-    name: text(name) && name !== FIRST_BOT_NAME ? name : "",
+    // New bot can have the same name typed in it as first setup suggests.
+    name: text(name) && (name !== FIRST_BOT_NAME || value.typedName === true) ? name : "",
+    ...(name === FIRST_BOT_NAME && value.typedName === true && { typedName: true }),
     job: text(job) ? job : "",
     request: text(request) ? request : "",
     ...((permissions === "ask" || permissions === "full") && { permissions }),
@@ -108,6 +112,7 @@ function formIn(value: Record<string, unknown>, id: string): Omit<BotForm, "at">
     ...(picture && { picture }),
     ...(Array.isArray(starters) && starters.length > 0 && starters.every(text) && { starters }),
     ...(given(account) && { account }),
+    ...(given(account) && value.preset === true && { preset: true as const }),
     ...(given(start) && { start }),
     ...(given(named) && { named }),
     ...(given(model) && { model }),
@@ -144,11 +149,18 @@ function readAt(key: string): BotForm | null {
 }
 const write = (on: string, form: BotForm) => keepWords(keyOf(on, form.id), JSON.stringify(form));
 
-/** Something of the person's: words, or a choice to be asked first or of a named free model. */
-const worth = ({ name, job, request, permissions, firstOpenCodeModel }: Omit<BotForm, "at">) =>
-  permissions === "ask" ||
-  firstOpenCodeModel !== undefined ||
-  [name, job, request].some((words) => words.trim() !== "");
+/**
+ * Something of the person's: words, also of a job the field doesn't show now, or a choice: to be asked
+ * first, of a subscription or a model, of starters. Never what was only suggested.
+ */
+const worth = (form: Omit<BotForm, "at">) =>
+  form.permissions === "ask" ||
+  form.firstOpenCodeModel !== undefined ||
+  form.picked !== undefined ||
+  (form.account !== undefined && form.preset !== true) ||
+  form.starters !== undefined ||
+  (form.jobs !== undefined && wroteOther(form.jobs)) ||
+  [form.name, form.job, form.request].some((words) => words.trim() !== "");
 
 /** Whether nothing of the person's is in the form `draft` yet: one that comes back takes its place. */
 export const isBlank = (draft: FormDraft): boolean => !worth(formIn(draft, draft.id));
@@ -258,6 +270,10 @@ export async function askedAlone(id: string, ask: () => Promise<void>): Promise<
   if (!shared) return ask();
   await shared.request(lockOf(id), { ifAvailable: true }, (lock) => (lock ? ask() : undefined));
 }
+
+/** Whether the words `key` are a form's, a new bot's or a new app's (`app-request.ts`), and no chat's. */
+export const isForm = (key: string): boolean =>
+  [MARK, "|new-app|"].some((mark) => `${key}|`.includes(mark));
 
 /** Whether what is written to the storage is a form whose Create is about to go. */
 export const isPressedForm = (key: string, value: string): boolean =>

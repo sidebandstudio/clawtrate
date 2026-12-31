@@ -11,9 +11,10 @@ import {
   type ImportBotPreview,
   type ImportLeftItem,
   type ImportProduct,
+  type ImportRoutineWarning,
   type ReadStamp,
 } from "@clawtrate/core";
-import { CHAT_CHANGED, CHAT_WRITTEN_IN, settleIdOf } from "@clawtrate/engine/wire";
+import { CHAT_CHANGED, CHAT_WRITTEN_IN, NO_SUCH_TASK, settleIdOf } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
@@ -22,9 +23,6 @@ import { randomHex, type HeldStart } from "../start-recovery.ts";
 import { heldToHello } from "./bots.ts";
 
 type Counts = Record<string, number>;
-
-/** The engine's refusal of a task it no longer has: a chat Undo finds already gone. */
-const TASK_GONE = "That task does not exist.";
 
 /** Why an Undo removed nothing: its import is still running, and adds bots as it goes. */
 export const IMPORT_STILL_RUNNING = "That import is still running, so nothing was removed.";
@@ -91,15 +89,18 @@ interface PreviewBot extends Omit<ImportBotPreview, "new"> {
   unfinished?: true;
 }
 interface PreviewPage {
+  routineWarning?: ImportRoutineWarning;
   product: ImportProduct;
   name: string;
   bots: PreviewBot[];
   next: number | null;
 }
 interface Result {
+  routineWarning?: ImportRoutineWarning;
   id: string;
   status: "running" | "done" | "failed" | "stopped";
   startedAt: number;
+  leavesRemoved?: true;
   /** The first `bots.done` of `bots` are finished. */
   progress?: { bots: { done: number } };
   /** `made` when that run made the bot, absent when it only filled one already here. */
@@ -166,6 +167,7 @@ export const IMPORT_COMMANDS = {
   async importPreview({ home, path }, { client }) {
     const bots: ImportBotPreview[] = [];
     let product: ImportProduct = home.startsWith("hermes") ? "hermes" : "openclaw";
+    let routineWarning: ImportRoutineWarning | undefined;
     let after: number | null = 0;
     while (after !== null && bots.length < MAX_IMPORT_BOTS) {
       const page = (await client.read("import.preview", {
@@ -174,6 +176,7 @@ export const IMPORT_COMMANDS = {
         after,
       })) as PreviewPage;
       product = page.product;
+      if (after === 0) routineWarning = page.routineWarning;
       for (const bot of page.bots) {
         const { source, name, skills, schedules, chats, left, before } = bot;
         bots.push({
@@ -196,7 +199,11 @@ export const IMPORT_COMMANDS = {
       }
       after = page.next;
     }
-    return { product, bots: bots.slice(0, MAX_IMPORT_BOTS) };
+    return {
+      product,
+      bots: bots.slice(0, MAX_IMPORT_BOTS),
+      ...(routineWarning && { routineWarning }),
+    };
   },
   async importStart(
     { home, path, bots, existing, agent, pictures, stamp, ref: requested },
@@ -286,12 +293,14 @@ export const IMPORT_COMMANDS = {
     return {
       id: result.id,
       status: result.status,
+      ...(result.leavesRemoved === true && { leavesRemoved: true as const }),
+      ...(result.routineWarning && { routineWarning: result.routineWarning }),
       // A bot the run made but that isn't ready (`left` has its `bot<Status>`) isn't here to open,
       // though the engine gives its id for Undo.
       bots: result.bots.map(
         ({ source, botId: given, came, left, items, added, refused, made }, at) => {
           const botId = notReady(left) ? null : given;
-          const chats = Object.keys(added ?? {}).length;
+          const chats = Object.keys(added ?? {});
           return {
             source,
             botId,
@@ -302,7 +311,7 @@ export const IMPORT_COMMANDS = {
             ...(paused === undefined
               ? {}
               : { paused: botId === null ? 0 : (paused.get(botId) ?? 0) }),
-            ...(chats > 0 ? { added: chats } : {}),
+            ...(chats.length > 0 ? { added: chats.length, addedKeys: chats } : {}),
             ...(refused ? { refused } : {}),
             ...(made === true && { made: true as const }),
             ...(at >= finished ? { unfinished: true as const } : {}),
@@ -366,7 +375,7 @@ export const IMPORT_COMMANDS = {
           const reason = error instanceof EngineRefusal ? error.reason : undefined;
           if (reason === CHAT_WRITTEN_IN) written += 1;
           else if (reason === CHAT_CHANGED) altered += 1;
-          else if (!taken && reason !== TASK_GONE) return stoppedAt(0);
+          else if (!taken && reason !== NO_SUCH_TASK) return stoppedAt(0);
         }
       }
       kept += written;

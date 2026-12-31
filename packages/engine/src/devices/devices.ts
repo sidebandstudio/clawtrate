@@ -14,6 +14,7 @@ import {
   isDeviceName,
   lanPortTaken,
   NO_PHONE_HOST,
+  NO_SUCH_DEVICE,
   type DeviceSummary,
   type JoinRequest,
   type PersonShown,
@@ -303,9 +304,9 @@ export interface Devices {
   ): { id: string; scopes: Scope[]; seenAt: number } | undefined;
   /**
    * A frame from the session's socket: whether it may be served. One past its time is ended
-   * here, before its last use moves. `active` is false for the keep-alive `ping`.
+   * here. A ping extends the session without marking it active. A recheck only verifies access.
    */
-  use(id: string, active?: boolean): boolean;
+  use(id: string, active?: boolean | "recheck"): boolean;
   /** Writes the session's last use, when it is later than the one written: its last socket closed. */
   flush(id: string): void;
   /** Ends the session, a device's or with `machine` a machine's; false for no such session. */
@@ -412,7 +413,11 @@ const hasScreens = (choices: PushChoices | null | undefined) =>
  * An iPhone: the only app that gives an address for notifications, and by its first name, the one
  * the app gave it as it paired. One renamed with notifications off isn't known as one.
  */
-const isIPhone = ({ name, pushAddress, pushChoices }: Session): boolean =>
+export const isIPhone = ({
+  name,
+  pushAddress,
+  pushChoices,
+}: Pick<Session, "name" | "pushAddress" | "pushChoices">): boolean =>
   pushAddress !== null || hasScreens(pushChoices) || /^iPhone\b/.test(name);
 
 /** The person a listed device belongs to, for who may be told. */
@@ -761,7 +766,7 @@ export function createDevices(options: DevicesOptions): Devices {
         end([id]);
         return false;
       }
-      touch(session, active);
+      if (active !== "recheck") touch(session, active);
       return true;
     },
     flush(id) {
@@ -1057,7 +1062,6 @@ export interface Caller {
 type Answered = ReturnType<DirectRequest>;
 export type DeviceCall = (payload: Payload, caller: Caller) => Answered | Promise<Answered>;
 
-const NO_SUCH_DEVICE = "No such device.";
 /** Why another Owner gets no code that doesn't say whose the device is. */
 const NAME_WHOSE =
   "To add a device of yours, use Add a device next to your name in Settings › People.";

@@ -121,14 +121,19 @@ async function conversation() {
     tree!.root.findAll(
       ({ type, props }) => typeof type === "string" && props["data-testid"] === id,
     );
-  /** `name` on the conversation itself, away from the message box; whether it was taken. */
-  const fire = async (name: "onDragOver" | "onDrop", types: string[], files: unknown[] = []) => {
+  /** `name` on the conversation itself, away from the message box, or on `target`; whether it was taken. */
+  const fire = async (
+    name: "onDragOver" | "onDrop",
+    types: string[],
+    files: unknown[] = [],
+    target: object | null = null,
+  ) => {
     const [section] = tree!.root.findAll(({ type }) => type === "section");
     let taken = false;
     const dataTransfer = { types, files, dropEffect: "none", getData: () => LINK };
     await act(async () => {
       (section!.props[name] as (event: unknown) => void)({
-        ...{ dataTransfer, preventDefault: () => (taken = true) },
+        ...{ target: target ?? section, dataTransfer, preventDefault: () => (taken = true) },
       });
       await new Promise<void>((done) => setTimeout(done, 5));
     });
@@ -198,5 +203,15 @@ describe("another chat held over the conversation", () => {
     await at.fire("onDrop", ["Files"], [file]);
     expect([at.attached, at.files()]).toEqual([["reeds.txt"], ["Remove reeds.txt"]]);
     expect([at.said("file-drop"), at.said("thread-chip")]).toEqual([[], []]);
+  });
+
+  it("#6499: neither a chat nor a file is taken while a form over the conversation is under the pointer", async () => {
+    const at = await conversation();
+    dragThread("pond");
+    const form = { closest: (what: string) => (what === "dialog" ? {} : null) };
+    for (const type of [THREAD_DRAG_TYPE, "Files"]) {
+      expect(await at.fire("onDragOver", [type], [], form)).toBe("none");
+      expect([at.said("chat-drop"), at.said("file-drop")]).toEqual([[], []]);
+    }
   });
 });

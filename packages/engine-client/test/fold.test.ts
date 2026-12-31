@@ -850,6 +850,27 @@ describe("streamed text after a drop", () => {
     expect(transcriptOf("t1", ended, 1).live).toBeNull();
   });
 
+  it("#6447: a snapshot that doesn't go on top of the messages loaded here replaces them, the older ones too", () => {
+    const message = (id: string, ordinal: number, text: string) =>
+      event("message.sent", { messageId: id, role: "person", text, ordinal, startsTurn: `u${id}` });
+    const held = applyEvents(empty, [
+      message("m1", 1, "stand-in-alpha-lantern-901"),
+      message("m2", 2, "Later."),
+    ]);
+    const page = {
+      ...({ t: "task.snapshot", taskId: "t1", sequence: held.sequence, task } as const),
+      ...{ messages: held.messages.slice(1), turns: held.turns.slice(1), items: [], requests: [] },
+      earlier: true,
+    };
+    // What the engine sends then never says that it goes on top of all before it (`upToDate`).
+    const now = fromSnapshot(page, held);
+    expect(now.messages.map(({ id }) => id)).toEqual(["m2"]);
+    expect(now.earlier).toBe(true);
+    expect(JSON.stringify(now)).not.toContain("lantern");
+    const kept = fromSnapshot({ ...page, upToDate: true }, held);
+    expect(kept.messages.map(({ id }) => id)).toEqual(["m1", "m2"]);
+  });
+
   it("#157: goes with a task a snapshot says is gone, as with task.deleted, and a later piece is not kept", () => {
     const queued = event("message.sent", {
       messageId: "m4",
@@ -1742,6 +1763,74 @@ describe("the shell and the connection", () => {
     expect(renamed.tasksByBot.ada?.[0]?.title).toBe("Beds");
   });
 
+  it("#8323: changing one task keeps the other bot and its list without reading its previews again", () => {
+    const frame = shell("Garden");
+    let previews = 0;
+    frame.bots.push({ ...frame.bots[0]!, id: "pip", name: "Pip" });
+    frame.tasks.push({
+      ...frame.tasks[0]!,
+      id: "p1",
+      botId: "pip",
+      get preview() {
+        previews++;
+        return "Hi";
+      },
+    });
+    const first = foldShell(initialState, frame, read);
+    previews = 0;
+    const changed = { nth: 1, at: [0], gone: [], of: 2 };
+    const tasks = [{ ...frame.tasks[0]!, title: "Beds" }, frame.tasks[1]!];
+    const next = foldShell(first, { ...frame, tasks, changed }, read);
+    expect(next.tasksByBot.ada?.[0]?.title).toBe("Beds");
+    expect(next.bots[1]).toBe(first.bots[1]);
+    expect(next.tasksByBot.pip).toBe(first.tasksByBot.pip);
+    expect(previews).toBe(0);
+  });
+
+  it("#8323: incremental task lists match a full fold through random edits, moves, removals and defaults", () => {
+    let seed = 8323;
+    const pick = (n: number) => {
+      seed = (seed * 48271) % 2147483647;
+      return seed % n;
+    };
+    const frame = shell("Garden");
+    const base = frame.tasks[0]!;
+    const { bots, tasks } = frame;
+    bots.push({ ...bots[0]!, id: "pip", name: "Pip" });
+    let state = foldShell(initialState, frame, read);
+    for (let nth = 1; nth <= 200; nth++) {
+      const bot = bots[pick(bots.length)]!;
+      const at: number[] = [];
+      const gone: string[] = [];
+      const action = tasks.length ? pick(5) : 0;
+      if (action === 0) {
+        at.push(pick(tasks.length + 1));
+        tasks.splice(at[0]!, 0, { ...base, id: `new-${nth}`, botId: bot.id });
+      } else if (action === 1) {
+        gone.push(tasks.splice(pick(tasks.length), 1)[0]!.id);
+      } else if (action === 2) {
+        bot.model = pick(2) ? "m" : null;
+        bot.fast = !bot.fast;
+        bot.agent = pick(2) ? "codex" : "claude";
+      } else {
+        const old = tasks.splice(pick(tasks.length), 1)[0]!;
+        at.push(pick(tasks.length + 1));
+        tasks.splice(at[0]!, 0, {
+          ...old,
+          title: String(nth),
+          preview: `**${nth}**`,
+          pinned: !old.pinned,
+          fast: pick(2) ? true : null,
+          model: pick(2) ? "own" : null,
+          runsOn: { id: String(pick(3)) },
+        });
+      }
+      const changed = { nth, at, gone, of: tasks.length };
+      state = foldShell(state, { ...frame, changed }, read);
+      expect(state).toEqual(foldShell(initialState, frame, read));
+    }
+  });
+
   it("#3612: the shell leaves a missed routine's literal preview out of Markdown cleanup", () => {
     const preview = 'The routine "A_B" was missed at 2026-12-07 07:30 (America/New_York).';
     const frame = shell("Garden");
@@ -1947,6 +2036,23 @@ describe("the shell and the connection", () => {
     expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
     // An engine that moves no bots of this computer, as another computer's, gives no `work`.
     expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineWork");
+  });
+
+  it("#7319: carries that the engine was copied from another computer, while it says so", () => {
+    const from = "the-first-engine";
+    const asks = {
+      ...shell("Garden"),
+      ...{ copied: "asking" as const, copiedFrom: from, copiedPhones: true as const },
+    };
+    const on = foldShell(initialState, asks, read);
+    expect(on.engineCopied).toEqual({ state: "asking", from, phones: true });
+    expect(foldShell(on, asks, read)).toBe(on);
+    const elsewhere = { ...shell("Garden"), copied: "not-here" as const };
+    expect(foldShell(on, elsewhere, read).engineCopied).toEqual({ state: "not-here" });
+    // Its bots work there since: this computer's own app still knows where it was copied from.
+    const works = { ...shell("Garden"), copiedFrom: from };
+    expect(foldShell(on, works, read).engineCopied).toEqual({ from });
+    expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineCopied");
   });
 
   it("#1649: says whether a bot can check another, as each welcome does", () => {
@@ -4081,6 +4187,37 @@ describe("#7782: a bot's answer to a question asked in a thread", () => {
     ]);
     expect(said).toEqual({ b1: null, b2: null, b3: "b1", b4: null, b5: null });
     expect(record.messages.find(({ id }) => id === "s3")?.handed).toBe(false);
+  });
+
+  it("#7816: is in that thread at once when the bot says it while it works, and stays there as it works on", () => {
+    const thread = { messageId: "b1", text: "b1", from: "bot" };
+    const asked = [
+      ...first,
+      person("m2", 3, { startsTurn: "u2" }),
+      began("u2"),
+      person("s1", 4, { status: "steered", turnId: "u2", ...inThread }),
+      event("message.handed", { messageId: "s1" }),
+      bot("b2", "u2", 5),
+      event("bot.message", {
+        ...{ messageId: "b3", turnId: "u2", text: "b", status: "streaming", ordinal: 6, thread },
+      }),
+      bot("b3", "u2", 6),
+    ];
+    const { record, said } = threads(asked);
+    expect(said).toEqual({ b1: null, b2: null, b3: "b1" });
+    const later = threads(
+      [
+        event("message.progress", { messageIds: ["b2", "b3"], progress: true }),
+        bot("b4", "u2", 7),
+        ended("u2"),
+      ],
+      record,
+    );
+    expect(later.said).toEqual({ b1: null, b2: null, b3: "b1", b4: "b1" });
+    // The bot's words say whose thread they are in, and quote nothing in the chat.
+    const item = transcriptOf("t1", later.record, 5).items.find(({ id }) => id === "b3");
+    expect(item).toMatchObject({ progress: true });
+    expect(item).not.toHaveProperty("replyTo");
   });
 
   it("#7782: joins the thread as its run ends, since until then its words can still be progress", () => {

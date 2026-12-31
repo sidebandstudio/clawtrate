@@ -698,6 +698,8 @@ export type Run = {
   stopUnconfirmed?: true;
   /** On the engine: the run's message went again, from any device, and that one is in its task. */
   sentAgain?: true;
+  /** On the engine: how many of the person's messages Try again sends, when more than one. */
+  sendsAgain?: number;
   /** The other computer the failed run ran on, even when its error doesn't name one. */
   failedOn?: string;
   /** Highest per-run `agent` event seq seen, for gap detection. */
@@ -878,8 +880,9 @@ export type Run = {
    */
   turnLimit?: number;
   /**
-   * The gateway is retrying the model request by itself (`run_status` `retrying`): which attempt
-   * of how many, and why (`rate_limit`, …). Absent once the model answers again (F-082).
+   * The bot's program is retrying the model request by itself (`task.trying-again`, or a gateway's
+   * `run_status` `retrying`): which attempt of how many, and why (`rate_limit`, …). Absent once the
+   * model answers again (F-082).
    */
   retry?: { attempt: number; of: number; reason: string | null };
   /** Paths of fields cut to their bound; a cut `text` is not extended by later deltas. */

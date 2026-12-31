@@ -3,7 +3,7 @@
 // row reads the job again, and opens no field until that read is back. Also the row's Change
 // button's name, which keeps a job's own final period (#4164). Mounted through the real component
 // on a stand-in bridge. Every name is made up.
-import { JOB_CHANGED, jobDigest, type ClawtrateBridge } from "@clawtrate/core";
+import { JOB_CHANGED, JOB_TOO_LONG, jobDigest, type ClawtrateBridge } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -166,6 +166,44 @@ describe("#4164: the job's Change button, on the desktop", () => {
   });
 });
 
+it("#8490: a job too long for its row stays whole in the field and is said, and neither Save nor leaving the field sends it", async () => {
+  const sent: string[] = [];
+  bridge = {
+    invoke: async (command: { type: string; job?: string }) => {
+      if (command.type === "readBotJob") return { job: "Waters the beds.", stamp: STAMP };
+      sent.push(command.job!);
+      return { job: command.job };
+    },
+  } as unknown as ClawtrateBridge;
+  await act(async () => {
+    tree = create(
+      createElement(JobRow, {
+        bot: BOT,
+        connection: { status: "connected", canManage: true, connectedAt: 1, engine: true } as never,
+        visible: true,
+        announce: () => {},
+      }),
+      { createNodeMock: () => ({ focus() {}, select() {} }) },
+    );
+  });
+  await act(async () => (changeButton()[0]!.props.onClick as () => void)());
+  const type = (value: string) =>
+    act(async () => (input()!.props.onChange as (event: unknown) => void)({ target: { value } }));
+  const alerts = () => tree!.root.findAll((node) => node.props.role === "alert").map(text);
+  const long = `${"Waters a bed. ".repeat(40)}Never the cactus.`;
+  await type(long);
+  expect(input()!.props.maxLength).toBeUndefined();
+  expect(alerts()).toEqual([JOB_TOO_LONG]);
+  await act(async () => (input()!.props.onKeyDown as (event: unknown) => void)(key("Enter")));
+  await act(async () => (input()!.props.onBlur as (event: unknown) => void)({}));
+  expect(input()!.props.value).toBe(long);
+  expect(sent).toEqual([]);
+  await type("Never the cactus.");
+  expect(alerts()).toEqual([]);
+  await act(async () => (input()!.props.onKeyDown as (event: unknown) => void)(key("Enter")));
+  expect(sent).toEqual(["Never the cactus."]);
+});
+
 describe("#1718: the job's field open as the person's access goes", () => {
   const save = () =>
     tree!.root.findAll(
@@ -255,6 +293,75 @@ describe("#1718: the job's field open as the person's access goes", () => {
 
   const KEPT = sheetKey("engine-a", "pip", "bot-job", "pip");
   const change = () => act(async () => (changeButton()[0]!.props.onClick as () => void)());
+
+  async function pendingJob() {
+    let finish!: () => void;
+    let saves = 0;
+    let job = "Waters the beds.";
+    bridge = {
+      invoke: async (command: { type: string; job: string }) => {
+        if (command.type === "readBotJob") return { job, stamp: STAMP };
+        if (command.type !== "setBotJob") throw new Error(command.type);
+        saves++;
+        await new Promise<void>((resolve) => (finish = resolve));
+        job = command.job;
+        return { job };
+      },
+    } as unknown as ClawtrateBridge;
+    const open = async () => {
+      await act(async () => tree?.unmount());
+      await act(async () => {
+        tree = create(row(ON), { createNodeMock: () => ({ focus() {}, select() {} }) });
+      });
+      await change();
+    };
+    const type = (value: string) =>
+      act(async () => (input()!.props.onChange as (event: unknown) => void)({ target: { value } }));
+    await open();
+    await type("Plans my week.");
+    await enter();
+    await open();
+    return {
+      open,
+      type,
+      finish: () => act(async () => finish()),
+      saves: () => saves,
+      readNext: (next: string) => {
+        job = next;
+      },
+    };
+  }
+
+  it("#8076: reopening a job during Save settles the unchanged copy without another save", async () => {
+    const pending = await pendingJob();
+    expect(input()!.props.value).toBe("Plans my week.");
+    await pending.finish();
+    expect(keptSheet(KEPT)).toBeNull();
+    expect(changeButton().map(text)).toEqual(["Plans my week."]);
+    await change();
+    await enter();
+    expect(pending.saves()).toBe(1);
+  });
+
+  it("#8076: a slow save leaves a newer job draft in the reopened panel", async () => {
+    const { open, type, finish } = await pendingJob();
+    await type("Plans my week and my trips.");
+    await finish();
+    await open();
+    expect(input()!.props.value).toBe("Plans my week and my trips.");
+  });
+
+  it("#8076: the same words typed over a different job survive the first save's reply", async () => {
+    const pending = await pendingJob();
+    await act(async () => (input()!.props.onKeyDown as (event: unknown) => void)(key("Escape")));
+    pending.readNext("Schedules meetings.");
+    await pending.open();
+    await pending.type("Plans my week.");
+    await pending.finish();
+    expect(keptSheet(KEPT)).toMatchObject({ text: "Plans my week.", over: "Schedules meetings." });
+    expect(input()!.props.value).toBe("Plans my week.");
+  });
+
   /** The draft's save refused by `refusal`, then the app on another computer and back. */
   async function refused(refusal: string, job = "Waters the beds.") {
     await drafted();

@@ -161,7 +161,7 @@ it("#7457: old clients get no widgets, old engines get no new fields, and client
   await expect(
     older.apply({ type: "removeWidget", widgetId: widget.id, stamp: stamp(older.client) }),
   ).rejects.toThrow();
-  for (const kind of ["widget.make", "widget.change"]) {
+  for (const kind of ["widget.make", "widget.change", "widget.refresh"]) {
     await expect(
       me.client.command(kind, {
         botId,

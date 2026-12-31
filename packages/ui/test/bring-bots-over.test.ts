@@ -100,6 +100,7 @@ const idle: BringOver = {
   undo: async () => ({ kept: 0, changed: 0 }),
   clear: () => {},
   retry: () => {},
+  finish: () => false,
   starts: [],
   prevent: async () => {},
   closeStart: () => {},
@@ -261,6 +262,40 @@ describe("what came over", () => {
     undoing: false,
   });
 
+  it("#7897: Choose and the result say when routines could not be checked without guessing a count", () => {
+    const list = found([preview("Otto")]);
+    list.homes[0]!.routineWarning = "unchecked";
+    const choose = text(sheet({ choose: true, found: list }));
+    expect(choose).toContain("Clawtrate couldn't check for routines, so none will come over.");
+    expect(choose).not.toContain("Routines arrive paused.");
+    const done = run(0, 0);
+    done.result!.bots[0]!.left = {};
+    expect(text(sheet({ run: done }))).not.toContain("couldn't check for routines");
+    done.result!.routineWarning = "unchecked";
+    const result = text(sheet({ run: done }));
+    expect(result).toContain(
+      "Clawtrate couldn't check for routines, so none came over. Bring your bots over again later to get them.",
+    );
+    expect(result).not.toContain("stayed behind");
+  });
+
+  it("#7900: missing bots' routines are counted once for the home on Choose and in the result", () => {
+    const list = found(FOUR);
+    list.homes[0]!.routineWarning = { withoutBot: 1 };
+    expect(text(sheet({ choose: true, found: list }))).toContain(
+      "1 routine stays in OpenClaw because its bot isn't there any more.",
+    );
+    const done = run(0, 0);
+    done.result!.routineWarning = { withoutBot: 2 };
+    const result = text(sheet({ run: done }));
+    expect(result).toContain(
+      "2 routines stay in OpenClaw because their bots aren't there any more.",
+    );
+    expect(result).toContain("47 things stayed behind");
+    expect(noticeOf(done)?.text).toContain("47 things stayed behind");
+    expect(text(sheet({ run: done, left: true }))).toContain("Routines without a bot");
+  });
+
   it("says routines are paused from their reason, never from their words", () => {
     const html = text(sheet({ run: run(3, 3) }));
     expect(html).toContain("\n1 bot is here\n");
@@ -319,6 +354,23 @@ describe("what came over", () => {
 
   it("#5873: never says of a bot deleted while it was brought over that it couldn't be read", () => {
     expect(leftGroups({ botRemoved: 1 }, "openclaw")).toEqual({ groups: [], total: 0 });
+  });
+
+  it("#8737: names skills turned off in Hermes, and folders of skills outside it", () => {
+    const { groups, total } = leftGroups({ skillsOff: 2, skillFolders: 1 }, "hermes");
+    expect(total).toBe(3);
+    expect(groups.map(({ title, line, count }) => [title, line, count])).toEqual([
+      [
+        "Skills turned off in Hermes",
+        "To bring one over, turn it on in Hermes, then bring over again.",
+        2,
+      ],
+      [
+        "Folders with more skills outside Hermes",
+        "They stay where they are. Copy the skills your bot needs by hand.",
+        1,
+      ],
+    ]);
   });
 
   it("counts what stayed behind in plain groups, a person's own changes left out", () => {

@@ -35,6 +35,7 @@ import {
   fchmodSync,
   fstatSync,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -59,6 +60,8 @@ export const asMessage = (sentence: string): string =>
 export const FILE_HELD = "Another program has this file open. Close it and try again.";
 export const FILE_MAY_BE_HELD =
   "Another program may have this file open. Close it and try again, or check your permission to edit it.";
+export const SETTINGS_UNVERIFIED =
+  "Clawtrate couldn't verify this bot's settings. Close any program using them and try again.";
 
 export class BotError extends Error {
   readonly code: BotErrorCode;
@@ -560,12 +563,14 @@ export function readFile(
  * renamed over it, then the folder flushed. `beforeRename` runs just before the rename, with the
  * write (`writeOf`) the file will be from, and can refuse by throwing. Something there that is not
  * a plain file is refused. `mode`: the new file's permission bits, the system's own without it.
+ * With `onlyNew`, publish the flushed file only if its name is free. A final check before
+ * renaming alone would still let us replace a file the bot created after that check.
  */
 export function writeFile(
   folders: readonly Folder[],
   name: string,
   data: string | Uint8Array,
-  beforeRename?: (write: string) => void,
+  beforeRename?: ((write: string) => void) | { onlyNew: string; check: () => void },
   mode?: number,
 ): void {
   const parent = lastOf(folders).path;
@@ -592,15 +597,28 @@ export function writeFile(
     } finally {
       closeSync(fd);
     }
-    beforeRename?.(write);
+    const fresh = typeof beforeRename === "object" ? beforeRename : undefined;
+    if (typeof beforeRename === "function") beforeRename(write);
+    else fresh?.check();
     confirm(folders);
+    if (fresh && !same(made, idAt(temp))) throw new BotError("invalid", "a file changed");
     try {
-      renameSync(temp, target);
+      if (fresh) linkSync(temp, target);
+      else renameSync(temp, target);
     } catch (error) {
-      // A rename that found no file at the random name went through a folder that changed.
+      // A missing temporary file can mean a folder changed.
       confirm(folders);
+      const code = codeOf(error);
+      if (fresh && code === "EEXIST") throw new BotError("exists", asMessage(fresh.onlyNew));
+      if (
+        fresh &&
+        ["ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EPERM", "EXDEV", "EMLINK"].includes(String(code))
+      )
+        throw new BotError(
+          "unavailable",
+          "this disk doesn't allow the link needed to add a file safely",
+        );
       if (entry !== undefined) {
-        const code = codeOf(error);
         if (code === "EBUSY") throw new BotError("unavailable", asMessage(FILE_HELD));
         if (code === "EACCES" || code === "EPERM") {
           throw new BotError("unavailable", asMessage(FILE_MAY_BE_HELD));
@@ -609,6 +627,11 @@ export function writeFile(
       throw error;
     }
     confirm(folders);
+    if (fresh) {
+      if (!same(made, idAt(target)) || !same(made, idAt(temp)))
+        throw new BotError("invalid", "a file changed");
+      unlinkSync(temp);
+    }
   } catch (error) {
     removeIfMade(temp, made, unlinkSync);
     throw error;

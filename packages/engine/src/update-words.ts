@@ -7,6 +7,11 @@
 /** How long the engine waits for runs to finish before restarting for an update. */
 export const UPDATE_BOT_WAIT_MINUTES = 10;
 
+/** `now`: Update now is offered beside it. */
+export const updateWaits = (now: boolean): string =>
+  `Waiting up to ${UPDATE_BOT_WAIT_MINUTES} minutes for runs to finish. The restart stops any runs still in progress.` +
+  (now ? " Update now stops them immediately." : "");
+
 export const UPDATE_REASONS = {
   "no-feed": "Couldn't reach the update server.",
   "bad-signature":
@@ -27,6 +32,17 @@ export const UPDATE_REASONS_THEN = {
   "not-newer": "The newest release was older than this engine.",
 } as const;
 
+/** Older engines have no update call. An engine unable to start its updater may be current. */
+export const updateTooOld = (on: string) =>
+  `Clawtrate ${on} is too old to update from here. Open it there: it offers the update.`;
+
+export const updateUnsupported = (on: string) =>
+  `Clawtrate ${on} can't start its updater. Update it the way it was installed.`;
+
+/** Of the desktop app's own engine, which is part of the app there. `at`: " on mini-2", or nothing. */
+export const updatedByApp = (at: string): string => `The Clawtrate app${at} updates it.`;
+export const UPDATE_THE_APP = "Update the app there.";
+
 /** `on`: "on mini-2". */
 export const updateFileKept = (on: string): string =>
   `A file of the engine's ${on} couldn't be changed.`;
@@ -43,6 +59,19 @@ export const updateBusyThen = (on: string): string =>
 const about = (bytes: number): string =>
   bytes > 9e8 ? `about ${Math.ceil(bytes / 1e9)} GB` : `about ${Math.ceil(bytes / 1e8) * 100} MB`;
 
+/**
+ * What keeps `file` from the engine, as a person reads it, from the system's `code`. Windows gives
+ * one code for a file another program holds and for one this user may not change.
+ */
+export function fileBlocked(code: unknown, file: string, platform: string): string {
+  if (code === "EBUSY") return `Another program is using ${file}.`;
+  if (code === "EACCES" || code === "EPERM" || code === "EROFS")
+    return platform === "win32" && code !== "EROFS"
+      ? `Another program is using ${file}, or Clawtrate isn't allowed to change it.`
+      : `Clawtrate isn't allowed to open or change ${file}.`;
+  return `Clawtrate couldn't read or write ${file}.`;
+}
+
 export const MAKE_ROOM = "Make some room, then try again.";
 
 /** `missing`: how many bytes more have to be free, where the engine said it. */
@@ -58,6 +87,10 @@ export const updateDiskFull = (on: string): string =>
   `There isn't enough free space ${on} for the update.`;
 export const updateDiskFullThen = (on: string): string =>
   `There wasn't enough free space ${on} for the update.`;
+
+/** The desktop app there runs the engine, and updates it with itself. */
+export const updateInApp = (on: string): string =>
+  `Open Clawtrate ${on}: it offers its own updates.`;
 
 export const updateUnfinished = (on: string): string =>
   `An earlier update ${on} isn't finished. Try again in a minute.`;

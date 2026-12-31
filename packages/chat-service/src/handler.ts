@@ -14,7 +14,15 @@ import { discordSigned, engineSigned, fromBase64url, slackSigned } from "./crypt
 import { DiscordRoom } from "./discord-room.ts";
 import { fileName, postFile, putFile, readFile } from "./files.ts";
 import { outcome, type InstallationRoom } from "./installation-room.ts";
-import { DAY, minuteLimit, WAITING_PATH, type Parts, type RoomHost } from "./room.ts";
+import {
+  DAY,
+  DISCORD_LINK_PATH,
+  minuteLimit,
+  SLACK_LINK_PATH,
+  WAITING_PATH,
+  type Parts,
+  type RoomHost,
+} from "./room.ts";
 import { SlackRoom } from "./slack-room.ts";
 import { NOT_ALLOWED, record, stableId } from "./slack.ts";
 import { PAGES } from "./words.ts";
@@ -51,9 +59,10 @@ export type Handler = {
  * Pages with a way into Clawtrate, for a button in Slack or Discord, which open only web addresses:
  * to where a bot is linked, and to the app alone. They say nothing of who asks.
  */
-export const OPEN_PATH = "/open/slack";
+export const OPEN_PATH = SLACK_LINK_PATH;
 const OPENS = new Map([
   [OPEN_PATH, { words: PAGES.open, address: "clawtrate://connections/slack" }],
+  [DISCORD_LINK_PATH, { words: PAGES.open, address: "clawtrate://connections/discord" }],
   [WAITING_PATH, { words: PAGES.waiting, address: OPEN_LINK }],
 ]);
 

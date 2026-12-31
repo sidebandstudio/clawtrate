@@ -2,8 +2,10 @@
 // (#4249): through the engine's own tool endpoint, with a stand-in for Google. A read the owner
 // switched on has none, and a call the bot has no access for is refused before one.
 import { randomUUID } from "node:crypto";
+import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -16,11 +18,22 @@ import { localPerson } from "../src/connections/record.ts";
 import { briefOf } from "../src/devices/brief.ts";
 import { createToolEndpoint, ENGINE_PROTOCOL, TOOLS } from "../src/index.ts";
 import { ACCESS_ENDED, CHANGED } from "../src/tools/asking.ts";
+import { ranWithout } from "../src/tools/google-send.ts";
 import { googleTools } from "../src/tools/google.ts";
+import type { ToolContext } from "../src/tools/tool.ts";
 import { taskHandoff } from "../src/turns/handoff.ts";
-import type { From } from "../src/turns/speaker.ts";
+import { missesAccounts, type From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
-import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import {
+  addDevice,
+  addPerson,
+  botFolders,
+  createTask,
+  recordPath,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
+import { leavingFor, MOVE_NO_LIMITS, MOVED_LIMITS, ownBots } from "../src/move.ts";
 import { moveTo, otherComputer } from "./moved.ts";
 import { connect, owner, serve, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -116,7 +129,7 @@ async function setup() {
   remote.fake.messages = [{ id: "m1", snippet: "Harbour lunch", payload: { headers: [] } }];
   remote.fake.api.length = 0;
 
-  const home = tempDir("google-asks-");
+  const home = botFolders([BOT, "bot-2"], tempDir("google-asks-"));
   const endpoint = createToolEndpoint({ record, botsRoot: home, home, google: accounts.use! });
   onTestFinished(() => endpoint.close());
   const http = createServer((request, response) => endpoint.handle(request, response));
@@ -1424,6 +1437,7 @@ it.each(Object.entries(ENDS))(
     ]);
     expect(s.record.view((state) => state.openRequests(taskId))).toEqual([]);
     expect(await reply).toEqual({ refused: true, text: ACCESS_ENDED });
+    expect(ACCESS_ENDED).toContain("This call saved nothing. Only the owner can restore access.");
     const late = () =>
       s.record.commit({
         id: randomUUID(),
@@ -2154,3 +2168,320 @@ it.each(
     expect(s.guesses()).toEqual([]);
   },
 );
+
+it("#8156: after a service read the source and both new runs in a branch can read with approval", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const { taskId, turnId } = await s.chat();
+  s.commit("turn.hand", { turnId, told: [] });
+  s.record.viewMarking((_, keep) => keep(turnId, "read_service"));
+  const messageId = randomUUID();
+  s.commit("turn.message", { turnId, messageId, text: "A plan", whole: true });
+  s.end(turnId);
+  const next = s.commit("task.branch", { taskId, messageId }, OWNERS).receipt.made[0]!;
+  expect(await (await s.started(s.send(taskId))).asksToRead()).toBe(true);
+  const first = await s.started(s.send(next));
+  expect(await first.asksToRead()).toBe(true);
+  expect(await (await s.next(first)).asksToRead()).toBe(true);
+});
+
+it.each([
+  { person: true, read: true },
+  { person: false, read: true },
+  { person: false, read: false },
+])(
+  "#8156: moving a branch after deleting both sources preserves approval (person message $person, service read $read)",
+  async ({ person, read }) => {
+    const s = await setup();
+    const there = await otherComputer();
+    const { commit, record } = there;
+    const taskId = there.chat("Source");
+    const sent = commit("message.send", { taskId, text: "Plan" });
+    const turnId = String(sent.events[0]!.payload.startsTurn);
+    commit("turn.begin", { turnId, subscriptionId: "codex" });
+    commit("turn.hand", { turnId, told: [] });
+    // A routine's request, for instance, stays behind while the reply travels.
+    if (!person)
+      there.db.prepare("UPDATE messages SET check_in_id = 'routine' WHERE task_id = ?").run(taskId);
+    if (read) record.viewMarking((_, keep) => keep(turnId, "read_service"));
+    const messageId = randomUUID();
+    commit("turn.message", { turnId, messageId, text: "A plan", whole: true });
+    commit("turn.end", { turnId, status: "finished" });
+    const first = commit("task.branch", { taskId, messageId }).receipt.made[0]!;
+    commit("task.delete", { taskId });
+    const reply = record.snapshot(first).messages.find((m) => m.role === "bot")!;
+    const next = commit("task.branch", { taskId: first, messageId: reply.id }).receipt.made[0]!;
+    commit("task.delete", { taskId: first });
+    commit("task.rename", { taskId: next, title: "Branch" });
+    expect(record.view((state) => state.allFrom(next, state.ownerPerson()!))).toBe(!read);
+    const leave = leavingFor(
+      ownBots({ ...there, closeBot: async () => {} }),
+      ...([there.botsRoot, "join", there.botId, true, true, MOVED_LIMITS] as const),
+    );
+    // An older home ignores the mark, so the bot stays until that computer is updated.
+    if (!person && read) await expect(leave).rejects.toThrow(MOVE_NO_LIMITS);
+    else await leave;
+    const { botId, chatOf } = await moveTo(s, there);
+    s.db.prepare(HERE).run(botId);
+    s.grant("calendar-read", "allow", DESK, botId);
+    const moved = chatOf("Branch");
+    expect(s.record.snapshot(moved).messages.map((m) => m.text)).toEqual(
+      person ? ["Plan", "A plan"] : ["A plan"],
+    );
+    expect(await (await s.started(s.send(moved))).asksToRead()).toBe(read);
+  },
+);
+
+/** The bot's settings file can't be opened, or can be again, and nothing has looked yet. */
+const shut = (s: { botsRoot: string }, held: boolean) =>
+  chmodSync(join(s.botsRoot, BOT, "bot.json"), held ? 0 : 0o600);
+/** The same once another run has looked. */
+const hold = (s: Awaited<ReturnType<typeof setup>>, held: boolean) => {
+  shut(s, held);
+  s.commit("bot.folder", { botId: BOT, held });
+};
+const CLOSED = "can't be opened";
+const OPEN_AGAIN = "can be opened again";
+const LOST = ["is gone", "is another bot's"];
+/** Something becomes of the bot's folder, and nothing has looked yet. */
+function becomes(s: Awaited<ReturnType<typeof setup>>, what: string) {
+  const folder = join(s.botsRoot, BOT);
+  const file = join(folder, "bot.json");
+  if (what === "is gone") return renameSync(folder, join(tempDir("away-"), BOT));
+  if (what !== "is another bot's") return shut(s, what === CLOSED);
+  const bot = JSON.parse(readFileSync(file, "utf8")) as object;
+  writeFileSync(file, JSON.stringify({ ...bot, createdAt: 7 }));
+}
+const given = (s: Awaited<ReturnType<typeof setup>>) =>
+  s.record.shell().connections!.find(({ address }) => address === DESK)!.grants;
+const HELD =
+  "Clawtrate couldn't open your settings file, so this run has no connected accounts. What the owner allowed is kept, and a later run can use it once the file opens.";
+
+it.each(ALL)(
+  "#8612: $tool is refused with no card while the bot's settings file can't be opened, and works again after",
+  async ({ tool, capability, input }) => {
+    const s = await setup();
+    s.grant(capability, capability === "send" ? "ask" : "allow");
+    const { call, cards, card, answer } = await s.chat(OWNERS, false);
+    hold(s, true);
+    // With the account named, left out, and one the bot has no access to.
+    expect(await call(tool, input)).toEqual({ refused: true, text: HELD });
+    expect(await call(tool, { ...input, account: undefined })).toEqual({
+      refused: true,
+      text: HELD,
+    });
+    expect(await call(tool, input, NOBODY)).toEqual({ refused: true, text: HELD });
+    expect(cards()).toEqual([]);
+    expect(s.fake.api).toEqual([]);
+    expect(s.history()).toEqual([[capability, "blocked"]]);
+    hold(s, false);
+    const opened = card();
+    const reply = call(tool, input);
+    if (capability === "send") {
+      answer(await opened, "decline");
+      expect((await reply).text).not.toBe(HELD);
+    } else expect(await reply).toMatchObject({ refused: false });
+  },
+);
+
+it("#8612: a run that began while the settings file couldn't be opened gets no account later either", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  s.grant("send", "ask");
+  const taskId = taskIdOf(s.commit("task.create", { botId: BOT, title: "" }, OWNERS));
+  s.commit("message.send", { taskId, text: "Hello" }, OWNERS);
+  const { id: turnId } = s.record.snapshot(taskId).turns[0]!;
+  s.commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true, folderHeld: true });
+  const chat = await s.session(taskId);
+  for (const account of [DESK, NOBODY])
+    expect(await chat.call("read_calendar", {}, account)).toEqual({ refused: true, text: HELD });
+  const asked = chat.card();
+  const email = chat.call("send_gmail", DRAFT);
+  expect(await Promise.race([email, asked])).toEqual({ refused: true, text: HELD });
+  // A call that names no run is of the one that works.
+  expect(ranWithout({ record: s.record, taskId: chat.taskId } as ToolContext)).toBe(true);
+  expect([chat.cards(), s.fake.api]).toEqual([[], []]);
+  // The chat's next run is another.
+  const later = await s.next(chat);
+  expect(await later.call("read_calendar")).toMatchObject({ refused: false });
+  // A call of the first can go on after its run, and stays without.
+  const { record } = s;
+  const without = ({ taskId, turnId }: typeof chat) =>
+    ranWithout({ record, taskId, turnId } as ToolContext);
+  expect([without(chat), without(later)]).toEqual([true, false]);
+});
+
+it.each(["before the yes", "as it goes out"])(
+  "#8612: an email isn't sent when the settings file can't be opened %s, and the bot hears why",
+  async (when) => {
+    const s = await setup();
+    if (when === "as it goes out") {
+      // The yes then has to wait for a new sign-in, the last wait before the email.
+      s.fake.expires = 1;
+      await s.signIn(DESK, s.idOf(DESK));
+      s.fake.beforeRefresh = async () => shut(s, true);
+    }
+    s.grant("send", "ask");
+    const { call, card, cards, answer } = await s.chat();
+    const opened = card();
+    const reply = call("send_gmail", DRAFT);
+    const requestId = await opened;
+    if (when === "before the yes") shut(s, true);
+    const digest = (cards()[0]!.action as { mail: { digest: string } }).mail.digest;
+    // The engine's socket would note whose yes it is.
+    s.record.pendingMail.get(requestId)!.approvedBy = "owner";
+    answer(requestId, "send", digest);
+    expect(await reply).toEqual({ refused: true, text: HELD });
+    expect(s.fake.refreshes).toBe(when === "as it goes out" ? 1 : 0);
+    expect(s.fake.sent).toHaveLength(0);
+    expect(cards()).toMatchObject([{ action: { mail: { state: "refused" } } }]);
+  },
+);
+
+it("#8612: a draft that waits for a yes stays while the settings file can't be opened, and a yes then saves nothing", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const asked = async () => {
+    const opened = card();
+    const reply = call("save_gmail_draft", DRAFT);
+    const requestId = await opened;
+    hold(s, true);
+    expect(cards().at(-1)).toMatchObject({ id: requestId, status: "open" });
+    return { reply, yes: () => answer(requestId, "allow_once") };
+  };
+  const first = await asked();
+  first.yes();
+  expect(await first.reply).toEqual({ refused: true, text: HELD });
+  expect(s.fake.drafts).toHaveLength(0);
+  hold(s, false);
+  // One answered once the file can be opened again is saved.
+  const second = await asked();
+  hold(s, false);
+  second.yes();
+  expect(await second.reply).toMatchObject({ refused: false });
+  expect(s.fake.drafts).toHaveLength(1);
+});
+
+it.each(
+  ALL.slice(2).flatMap((each) => [...LOST, CLOSED, OPEN_AGAIN].map((what) => ({ ...each, what }))),
+)(
+  "#8612: a yes to $tool goes by the bot's folder as it is then: it $what",
+  async ({ tool, capability, input, what }) => {
+    const s = await setup();
+    s.grant(capability, modeOf(capability));
+    const before = given(s);
+    const { call, card, cards, answer } = await s.chat();
+    const opened = card();
+    const reply = call(tool, input);
+    const requestId = await opened;
+    if (what === OPEN_AGAIN) hold(s, true);
+    becomes(s, what);
+    const { mail } = cards()[0]!.action!;
+    // The engine's socket would note whose yes it is.
+    if (mail) s.record.pendingMail.get(requestId)!.approvedBy = "owner";
+    answer(requestId, mail ? "send" : "allow_once", mail?.digest);
+    const { text, refused } = await reply;
+    expect(refused).toBe(what !== OPEN_AGAIN);
+    if (what === CLOSED) expect(text).toBe(HELD);
+    expect(s.fake.sent.length + s.fake.drafts.length).toBe(what === OPEN_AGAIN ? 1 : 0);
+    expect(given(s)).toEqual(LOST.includes(what) ? [] : before);
+  },
+);
+
+it.each(ALL.slice(2))(
+  "#8612: a yes to $tool isn't taken while the settings file can't be opened, and its card takes one after",
+  async ({ tool, capability, input }) => {
+    const s = await setup();
+    s.grant(capability, modeOf(capability));
+    const app = await owner((await serve(s.record)).port);
+    const ask = async (t: string, kind: string, payload: Frame) => {
+      const id = randomUUID();
+      app.send({ t, id, kind, payload });
+      for (;;) {
+        const frame = await app.next();
+        if (frame.id === id) return frame;
+      }
+    };
+    await ask("call", "connection.understands", { mail: true });
+    const { turnId, call, card, cards, passOn } = await s.chat();
+    const opened = card();
+    const reply = call(tool, input);
+    const requestId = await opened;
+    const { mail } = cards()[0]!.action!;
+    const optionId = mail ? "send" : "allow_once";
+    const yes = { turnId, requestId, answer: { optionId }, ...(mail && { digest: mail.digest }) };
+    shut(s, true);
+    const what = mail ? "the email was not sent" : "no draft was saved";
+    expect(await ask("command", "request.answer", yes)).toMatchObject({
+      ok: false,
+      reason: `Clawtrate couldn't open this bot's settings file, so ${what}. Close any program using it, then try again.`,
+    });
+    expect(cards()).toMatchObject([{ status: "open" }]);
+    expect(s.fake.api).toEqual([]);
+    shut(s, false);
+    expect(await ask("command", "request.answer", yes)).toMatchObject({ ok: true });
+    passOn(requestId, optionId);
+    expect(await reply).toMatchObject({ refused: false });
+    expect(s.fake.sent.length + s.fake.drafts.length).toBe(1);
+  },
+);
+
+it.each([...LOST, CLOSED])(
+  "#8612: what a read got is held back when the bot's folder %s by then",
+  async (what) => {
+    const s = await setup();
+    s.grant("calendar-read");
+    const before = given(s);
+    const { call } = await s.chat();
+    s.fake.beforeApi = async () => becomes(s, what);
+    const { text, refused } = await call("read_calendar");
+    expect(refused).toBe(true);
+    expect(text).not.toContain("Harbour lunch");
+    if (what === CLOSED) expect(text).toBe(HELD);
+    expect(s.fake.api).toHaveLength(1);
+    expect(given(s)).toEqual(LOST.includes(what) ? [] : before);
+  },
+);
+
+it("#8612: a draft that Gmail took as the settings file closed is said to be there, perhaps", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, answer } = await s.chat();
+  s.fake.beforeApi = async () => shut(s, true);
+  const opened = card();
+  const reply = call("save_gmail_draft", DRAFT);
+  answer(await opened, "allow_once");
+  expect(await reply).toEqual({
+    refused: true,
+    text: `Clawtrate couldn't open your settings file while this ran, so this run can't use your connected accounts now. A draft may already be saved on ${DESK}, so the owner should check Gmail before you try again.`,
+  });
+  expect(s.fake.drafts).toHaveLength(1);
+});
+
+it("#8612: a run counts as without accounts only when its words could have used one", async () => {
+  const s = await setup();
+  const misses = (turnId: string, botId = BOT) =>
+    s.record.view((state) => missesAccounts(state, botId, turnId));
+  const mine = await s.chat();
+  hold(s, true);
+  expect(misses(mine.turnId)).toBe(false);
+  s.grant("calendar-read");
+  expect(misses(mine.turnId)).toBe(true);
+  expect(misses(mine.turnId, "bot-2")).toBe(false);
+  addPerson(s.db, "sam");
+  const sams = await s.chat(SAMS);
+  expect(misses(sams.turnId)).toBe(false);
+  // Nor is its bot told of an account that they couldn't use.
+  expect((await sams.call("read_calendar", {}, NOBODY)).text).not.toBe(HELD);
+  hold(s, false);
+  expect(misses(mine.turnId)).toBe(false);
+});
+
+it("#8612: a bot that reads the chat isn't given the line that a run went without accounts", async () => {
+  const s = await setup();
+  const { taskId } = await s.chat();
+  s.commit("turn.notice", { taskId, accountsOff: true });
+  expect(JSON.stringify(s.record.snapshot(taskId))).toContain("settings file");
+  expect(JSON.stringify(s.record.givenMessages(taskId, 10))).not.toContain("settings file");
+});

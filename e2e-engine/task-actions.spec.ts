@@ -287,7 +287,7 @@ test("F-021: a question from a turn puts its bot and task in waiting for you unt
     await expect(botRow(on, "Orache")).toHaveAccessibleName(/^Orache, waiting for you/);
     await expect(taskRow(on, "Orache", "Ask me")).toHaveAccessibleName(/, needs you$/);
   }
-  await page.getByTestId("question-card").getByRole("radio", { name: "North bed" }).click();
+  await page.getByTestId("question-card").getByRole("button", { name: "North bed" }).click();
   for (const on of [page, second]) {
     await expect(botRow(on, "Orache")).not.toHaveAccessibleName(/waiting for you/);
     await expect(taskRow(on, "Orache", "Ask me")).not.toHaveAccessibleName(/needs you/);

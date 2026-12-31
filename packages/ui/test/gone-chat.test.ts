@@ -208,6 +208,15 @@ describe("#7283: a bot moved to another computer by a press here", () => {
     expect(isHeld({ ...open, task: chat("rows") }, moved())).toBe(true);
   });
 
+  it("#7507: a move that was refused leaves nothing behind, and one an earlier press began goes on", () => {
+    movesHere("shed", ["fern"])();
+    expect(isHeld(open, moved())).toBe(true);
+    movesHere("shed", ["fern"]);
+    movesHere("shed", ["fern"])();
+    expect(isHeld(open, moved())).toBe(false);
+    openedHere("shed", ["fern"]);
+  });
+
   it("deleted elsewhere before it could go, or moved from another device, it stays", () => {
     movesHere("shed", ["fern"]);
     expect(isHeld(open, says({ bots: [] }))).toBe(true);

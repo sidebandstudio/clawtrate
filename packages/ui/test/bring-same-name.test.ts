@@ -160,7 +160,7 @@ it("#6690: cut short or not reached, it keeps the label that tells it apart, and
     }) as BringRun;
   const said = "Separate from your other Scout, labeled From OpenClaw.";
   const [begun] = await rows("bring-here", both, [], stopped(SCOUT, "scout-2"));
-  expect(text(begun!)).toContain(`May be incomplete${said}`);
+  expect(text(begun!)).toContain(`Not complete yet${said}`);
   // Here from before, and its turn never came: only its label says which of the two waits.
   const [waiting] = await rows("bring-missing", both, [], stopped(here, null));
   expect(text(waiting!)).toContain(`Not updated yet${said}`);
@@ -172,7 +172,7 @@ it("#6690: cut short or not reached, it keeps the label that tells it apart, and
   expect(text(unlabeled!)).not.toContain("Separate");
   const [again] = await rows("bring-bot", both, [{ ...here, unfinished: true }]);
   expect(text(again!)).toContain(
-    "Already here as Scout · From OpenClaw · 1 new chat · may be incomplete",
+    "Already here as Scout · From OpenClaw · 1 new chat · not complete yet",
   );
 });
 

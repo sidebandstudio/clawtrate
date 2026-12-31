@@ -30,6 +30,9 @@ function run(
     paint?: string | null;
     systemLight?: boolean;
     storageThrows?: boolean;
+    /** The id of the app's second copy that the storage has, and the theme in that copy. */
+    id?: string;
+    copied?: { id: string; theme: string | null; paint: string | null } | null;
   },
 ) {
   const painted: Record<string, string> = {};
@@ -45,9 +48,13 @@ function run(
       getItem: (key: string) => {
         if (page.storageThrows) throw new Error("blocked");
         if (key === "clawtrate.theme") return page.stored ?? null;
+        if (key === "clawtrate.draft-copy-id") return page.id ?? null;
         return key === "clawtrate.paint" ? (page.paint ?? null) : null;
       },
     },
+    ...(page.copied !== undefined && {
+      clawtrateHost: { copiedTheme: () => page.copied },
+    }),
     matchMedia: (query: string) => ({
       matches: query === "(prefers-color-scheme: light)" && page.systemLight === true,
     }),
@@ -159,6 +166,25 @@ describe.each(ENTRIES)("%s", (entry) => {
       "--bg-hover": "#ffffff0f",
       "--button-line": "transparent",
     });
+  });
+
+  it("#6863: paints the theme in the app's second copy only for another storage than it is of", () => {
+    const colours = (bg: string) => JSON.stringify({ light: { "--bg": bg } });
+    const copied = { id: "a", theme: "light", paint: colours("#f4f7fb") };
+    const own = { stored: "light", paint: colours("#ffffff") };
+    const [theirs, mine] = ["#f4f7fb", "#ffffff"].map((bg) => ({
+      theme: "light",
+      scheme: "light",
+      painted: { "--bg": bg },
+    }));
+    // Emptied, or an old one that came back.
+    expect(run(script, { copied })).toEqual(theirs);
+    expect(run(script, { ...own, id: "b", copied })).toEqual(theirs);
+    // The same one, one with a theme chosen since, and no theme in the copy.
+    expect(run(script, { ...own, id: "a", copied })).toEqual(mine);
+    expect(run(script, { ...own, copied })).toEqual(mine);
+    expect(run(script, { ...own, id: "b", copied: null })).toEqual(mine);
+    expect(run(script, { search: "?theme=dark", copied }).theme).toBe("dark");
   });
 
   it("paints nothing from colours it cannot read", () => {

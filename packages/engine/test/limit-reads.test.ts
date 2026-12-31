@@ -8,6 +8,9 @@ import {
   type AgentAdapter,
   type AgentLimits,
   type LookInput,
+  type OpenSessionInput,
+  type ScriptStep,
+  type TurnInput,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -205,6 +208,83 @@ describe("what is kept of an answer", () => {
     expect(limits()).toEqual({ windows: [], none: true, seenAt: START });
     commit("subscription.limits", { subscriptionId: "claude", limits: used(8) });
     expect(limits()).not.toHaveProperty("none");
+  });
+
+  describe("#7384: a plan marked as used up", () => {
+    /** Claude Code's plan, a turn on which stopped on its limit until `until`. */
+    const stopped = (until: number | null = START + 9 * LIMITS_KEEP_MS) => {
+      const e = setUp();
+      e.commit("subscription.out", { subscriptionId: "claude", until });
+      e.clock.advance(1);
+      const out = () =>
+        e.record.shell(e.clock.now()).subscriptions.find(({ id }) => id === "claude")?.out;
+      expect(out()).toMatchObject({ until });
+      return { ...e, out, answers: e.reads.take("claude")! };
+    };
+    const full = { id: "seven_day_big", usedPercent: 100, name: "Big" };
+
+    it.each([
+      ["with its reset known", undefined],
+      ["for now", null],
+    ])("#7384: %s, a reading with room ends it in the same write", (_, until) => {
+      const { answers, out, limits, record } = stopped(until);
+      answers(used(42));
+      expect(out()).toBeNull();
+      expect(limits()?.windows).toMatchObject([{ usedPercent: 42 }]);
+      const [seen, back] = record.eventsAfter(0).slice(-2);
+      expect([seen!.kind, back!.kind]).toEqual(["subscription.limits.seen", "subscription.back"]);
+      expect(seen!.commandId).toBe(back!.commandId);
+    });
+
+    it.each<[string, AgentLimits | undefined]>([
+      ["its own window full", used(100)],
+      ["one model's window full", { windows: [...used(42).windows, full] }],
+      ["a window of one model alone", { windows: [{ ...full, usedPercent: 3 }] }],
+      ["no plan limits given", { windows: [], none: true }],
+      ["no answer", undefined],
+    ])("#7384: %s doesn't end it", (_, answer) => {
+      const { answers, out } = stopped();
+      answers(answer);
+      expect(out()).not.toBeNull();
+    });
+
+    it("#7384: a reading already under way cannot reopen a plan a run just used up", () => {
+      const { reads, clock, record, commit, limits } = setUp();
+      const earlier = reads.take("claude")!;
+      const other = reads.take("codex")!;
+      const until = Date.parse(resetsAt);
+      commit("subscription.limits", { subscriptionId: "claude", limits: used(100) });
+      commit("subscription.out", { subscriptionId: "claude", until });
+      clock.advance(1);
+      earlier(used(42));
+      other(used(7, "primary"));
+      const out = () =>
+        record.shell(clock.now()).subscriptions.find((row) => row.id === "claude")?.out;
+      expect(out()).toEqual({ until, skips: true });
+      expect(limits()?.windows[0]?.usedPercent).toBe(100);
+      expect(limits("codex")?.windows[0]?.usedPercent).toBe(7);
+      // A fresh ask can still clear the stop.
+      reads.take("claude")!(used(3));
+      expect(out()).toBeNull();
+    });
+
+    it("#7384: room read before it stopped doesn't end it, beside an answer of one model alone", () => {
+      const e = setUp();
+      e.reads.take("claude")!(used(42));
+      e.clock.advance(LIMITS_KEEP_MS);
+      e.commit("subscription.out", { subscriptionId: "claude", until: null });
+      e.reads.take("claude")!({ windows: [{ ...full, usedPercent: 3 }] });
+      expect(e.limits()?.windows).toHaveLength(2);
+      expect(
+        e.record.shell(e.clock.now()).subscriptions.find(({ id }) => id === "claude")?.out,
+      ).toEqual({ until: null });
+    });
+
+    it("#7384: what a run's own events say of a limit doesn't end it: its answer does", () => {
+      const { commit, out } = stopped();
+      commit("subscription.limits", { subscriptionId: "claude", limits: used(42) });
+      expect(out()).not.toBeNull();
+    });
   });
 
   describe("no plan limits given again", () => {
@@ -511,27 +591,42 @@ describe("a turn's end", () => {
     ends: ("say" | "limits" | "signed-out" | "used-up")[],
   ) {
     const readLimits = vi.fn(async (): Promise<AgentLimits | undefined> => used(61));
+    /** What happens as a turn's program is given its message. */
+    const during = vi.fn();
+    /** Each session runs these from the first. */
+    const scripts = ends.map((end): ScriptStep[] =>
+      end === "say" || end === "limits"
+        ? [
+            ...(end === "limits" ? [{ type: "limits" as const, limits: used(95) }] : []),
+            { type: "say", pieces: ["Hi."] },
+          ]
+        : [
+            {
+              type: "end",
+              outcome: "failed",
+              failure: { kind: end === "used-up" ? "usage_limit" : "not_signed_in" },
+            },
+          ],
+    );
     const scripted = new ScriptedAgent({
-      turns: ends.map((end) =>
-        end === "say" || end === "limits"
-          ? [
-              ...(end === "limits" ? [{ type: "limits" as const, limits: used(95) }] : []),
-              { type: "say" as const, pieces: ["Hi."] },
-            ]
-          : [
-              {
-                type: "end",
-                outcome: "failed",
-                failure: { kind: end === "used-up" ? "usage_limit" : "not_signed_in" },
-              },
-            ],
-      ),
+      sessionId: "conversation-1",
+      capabilities: { canResumeAfterRestart: true },
+      turns: scripts,
     });
     const adapter: AgentAdapter = {
       kind: "claude",
       capabilities: () => scripted.capabilities(),
-      openSession: async (input) =>
-        Object.assign(await scripted.openSession(input), { readLimits }),
+      openSession: vi.fn(async (input: OpenSessionInput) => {
+        const session = await scripted.openSession(input);
+        const startTurn = session.startTurn.bind(session);
+        return Object.assign(session, {
+          readLimits,
+          startTurn: (turn: TurnInput) => {
+            during();
+            return startTurn(turn);
+          },
+        });
+      }),
     };
     const root = tempDir("bots-");
     const agents = new Map([["claude", adapter]]);
@@ -559,7 +654,7 @@ describe("a turn's end", () => {
       e.commit("message.send", { taskId, text: "Hello" });
       await worker.drain();
     };
-    return { readLimits, task, turn };
+    return { readLimits, during, scripts, opened: adapter.openSession, task, turn };
   }
 
   it("#4655: asks the session's own program, at most every five minutes", async () => {
@@ -577,15 +672,14 @@ describe("a turn's end", () => {
 
   it("#4655: a session opened under the account before tells nothing of the one signed in since", async () => {
     const e = setUp();
-    const { readLimits, task, turn } = turns(e, e.record, ["say", "say", "limits", "say"]);
+    const { readLimits, during, task, turn } = turns(e, e.record, ["say", "limits", "say"]);
     const taskId = await task();
     await turn(taskId);
     await vi.waitFor(() => expect(e.limits()?.windows[0]?.usedPercent).toBe(61));
-    e.reads.forget("claude");
+    during.mockImplementationOnce(() => e.reads.forget("claude"));
     await turn(taskId);
     expect(readLimits).toHaveBeenCalledTimes(1);
     // Nor does an event of its own.
-    await turn(taskId);
     expect(e.limits()).toBeNull();
     // One opened since does.
     await turn(await task("Otto"));
@@ -594,17 +688,41 @@ describe("a turn's end", () => {
 
   it("#5276: a usage limit of the account before doesn't mark the one signed in since", async () => {
     const e = setUp();
-    const { task, turn } = turns(e, e.record, ["used-up", "used-up", "used-up"]);
+    const { readLimits, during, task, turn } = turns(e, e.record, [
+      "used-up",
+      "used-up",
+      "used-up",
+    ]);
+    // A reading with room would clear the mark before we change accounts.
+    readLimits.mockResolvedValue(used(100));
     const marked = () => e.record.view((state) => state.subscriptionState("claude")?.outAt != null);
     const taskId = await task();
     await turn(taskId);
     expect(marked()).toBe(true);
-    e.reads.forget("claude");
-    expect(marked()).toBe(false);
+    during.mockImplementationOnce(() => e.reads.forget("claude"));
     await turn(taskId);
     expect(marked()).toBe(false);
     await turn(await task("Otto"));
     expect(marked()).toBe(true);
+  });
+
+  it("#8847: a chat whose program runs since before a sign-in goes on in a new one, with its conversation", async () => {
+    const e = setUp();
+    const { opened, scripts, task, turn } = turns(e, e.record, ["say", "signed-out", "say", "say"]);
+    const taskId = await task();
+    await turn(taskId);
+    await turn(taskId);
+    expect(opened).toHaveBeenCalledTimes(1);
+    e.reads.forget("claude");
+    scripts.splice(0, 2);
+    await turn(taskId);
+    await turn(taskId);
+    const statuses = e.record.snapshot(taskId).turns.map(({ status }) => status);
+    expect(statuses).toEqual(["finished", "failed", "finished", "finished"]);
+    expect(opened).toHaveBeenCalledTimes(2);
+    expect(opened).toHaveBeenLastCalledWith(
+      expect.objectContaining({ resumeSessionId: "conversation-1" }),
+    );
   });
 
   it("#4655: a turn that failed signed out asks nothing", async () => {

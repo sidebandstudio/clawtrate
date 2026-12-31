@@ -13,7 +13,7 @@ extension Kept {
         let list = try? JSONDecoder().decode(List.self, from: data)
       else { return [] }
       return list.widgets.map {
-        Choice(id: "\(engineId)/\($0.id)", name: $0.widget.name,
+        Choice(id: "\(engineId)/\($0.id)", name: $0.widget.name, appId: $0.appId,
           task: BotActivity(engineId: engineId, botId: $0.botId, taskId: $0.taskId, turnId: ""), widget: $0.widget)
       }
     }
@@ -25,6 +25,7 @@ struct Choice: AppEntity {
   static var defaultQuery = Choices()
   let id: String
   let name: String
+  let appId: String?
   let task: BotActivity
   let widget: ShownWidget
   var displayRepresentation: DisplayRepresentation {

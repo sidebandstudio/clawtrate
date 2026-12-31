@@ -51,6 +51,27 @@ public final class ClawtrateWidgetsModule: Module {
       }
     }
 
+    Function("showWords") { (on: Bool) -> Bool in
+      guard WidgetSnapshot.saveWords(on, write: BriefKeychain.write, read: BriefKeychain.read,
+        delete: BriefKeychain.delete)
+      else { return false }
+      WidgetCenter.shared.reloadAllTimelines()
+      Task {
+        for run in Run.activities {
+          if run.activityState != .ended {
+            let content = run.content
+            var state = content.state
+            state.showWords = on
+            await run.update(ActivityContent(state: state, staleDate: content.staleDate,
+              relevanceScore: content.relevanceScore))
+          }
+          // An ended banner can still be visible, but can no longer be redrawn.
+          if !on && run.activityState == .ended { await run.end(nil, dismissalPolicy: .immediate) }
+        }
+      }
+      return true
+    }
+
     AsyncFunction("widgetToken") { () async -> String? in
       guard #available(iOS 26, *), let data = await WidgetCenter.shared.currentPushInfo?.token
         ?? BriefKeychain.read("widgetToken") else { return nil }
@@ -93,15 +114,15 @@ public final class ClawtrateWidgetsModule: Module {
     }
 
     AsyncFunction("activity") { (engineId: String, botId: String, taskId: String, turnId: String, state: String, since: Double, mayStart: Bool) async throws -> Bool in
-      guard #available(iOS 17, *), let state = RunState(rawValue: state) else { return false }
+      guard #available(iOS 17, *), let shown = RunState(rawValue: state == "replaced" ? "stopped" : state) else { return false }
       let attributes = BotActivity(engineId: engineId, botId: botId, taskId: taskId, turnId: turnId)
-      let content = ActivityContent<BotActivity.ContentState>(state: .init(state: state, since: since), staleDate: Date().addingTimeInterval(3600))
+      let content = ActivityContent<BotActivity.ContentState>(state: .init(state: shown, since: since), staleDate: Date().addingTimeInterval(3600))
       // Older engines only identify a running task.
       let run = Run.activities.first {
         $0.attributes.engineId == engineId && $0.attributes.turnId == turnId &&
           (!turnId.isEmpty || $0.attributes.taskId == taskId)
       }
-      if state == .working || state == .needsYou {
+      if shown == .working || shown == .needsYou {
         if let run {
           await run.update(content)
         } else {
@@ -114,7 +135,7 @@ public final class ClawtrateWidgetsModule: Module {
           for run in old { await run.end(nil, dismissalPolicy: .immediate) }
         }
       } else {
-        await run?.end(content, dismissalPolicy: .after(Date().addingTimeInterval(30)))
+        await run?.end(content, dismissalPolicy: state == "replaced" ? .immediate : .after(Date().addingTimeInterval(30)))
       }
       return true
     }

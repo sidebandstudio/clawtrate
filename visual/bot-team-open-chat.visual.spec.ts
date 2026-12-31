@@ -677,7 +677,7 @@ for (const [size, theme] of [
       await expect(said(page, "Otto")).toContainText("Allowed once");
       await expect(band(page)).toContainText("Marlow needs you. Otto is working");
       await shot(page, "one-settled");
-      await said(page, "Marlow").getByRole("radio", { name: "Saturday at 10:00 AM" }).click();
+      await said(page, "Marlow").getByRole("button", { name: "Saturday at 10:00 AM" }).click();
       await expect
         .poll(() => sent(page, "answerQuestion"))
         .toMatchObject([{ key: taskIdOf("marlow") }]);
@@ -716,7 +716,7 @@ for (const [size, theme] of [
       await then(page, "stopped");
       await expect(page.getByTestId("team-stopped").getByRole("listitem")).toHaveText([
         "PipStopped after 30s",
-        "OttoStopped while it waited for you. Its request is closed",
+        "OttoStopped while waiting",
         "MarlowHad answered at 5:38 PM",
       ]);
       await expect(page.getByTestId("approval-card")).toHaveCount(0);
@@ -1156,7 +1156,9 @@ test.describe("a team's open chat", () => {
   }) => {
     await open(page, "needs");
     const name = said(page, "Otto").getByRole("heading").first();
-    await said(page, "Otto").locator('[data-decision="allow-once"]').focus();
+    const allow = said(page, "Otto").locator('[data-decision="allow-once"]');
+    await expect(allow).toBeEnabled();
+    await allow.focus();
     await page.keyboard.press("Enter");
     await expect(said(page, "Otto").locator("[data-decision]")).toHaveCount(0);
     await expect(name).toBeFocused();
@@ -1222,7 +1224,7 @@ test.describe("a team's open chat", () => {
     const play = () => new TeamPlay(PLAY_BOTS).you("Is it worth a tour?").wait(30);
     await openTeamChat(page, play().stop("waiting").scene());
     await expect(page.getByTestId("team-stopped").getByRole("listitem")).toHaveText([
-      "PipStopped while it waited for you",
+      "PipStopped while waiting",
     ]);
   });
 

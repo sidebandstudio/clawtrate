@@ -4,6 +4,7 @@
 import { chmodSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import {
+  answerSent,
   askControlWithin,
   checkControlPath,
   controlPath,
@@ -15,6 +16,7 @@ import type { ServerOwner } from "./server.ts";
 import { administratorTerminals, type MadeCode, type TerminalPlace } from "./administrator.ts";
 import { TUNNEL_REQUEST_MS } from "./tunnel/tunnel.ts";
 import { ENGINE_VERSION } from "./version.ts";
+import type { CopiedState } from "./wire/frames.ts";
 
 export {
   checkControlPath,
@@ -57,6 +59,7 @@ export const CONTROL_WAIT_MS: Readonly<Record<ControlRequest["request"], number>
   "lan-on": CONTROL_DEADLINE_MS * 2,
   "lan-off": CONTROL_DEADLINE_MS * 2,
   "key-renew": CONTROL_DEADLINE_MS * 2,
+  copied: CONTROL_DEADLINE_MS * 2,
 };
 
 /**
@@ -93,6 +96,8 @@ export interface OpenControl {
   turnsRunning?: (waiting: boolean) => boolean;
   /** The engine's version; `ENGINE_VERSION`, but for an engine a test started as another. */
   version?: string;
+  /** While it is a copy whose bots don't work here (`copied.ts`). */
+  copied?: () => CopiedState | undefined;
 }
 
 /**
@@ -119,7 +124,8 @@ export async function answerControl(
   const keys = Object.keys(rest);
   const waiting = keys.length === 1 && rest.waiting === true;
   const status = kind === "status" && (keys.length === 0 || waiting);
-  if ("status" in engine) return status ? engine.status() : { ok: false, reason: "starting" };
+  if ("status" in engine)
+    return status ? answerSent(engine.status()) : { ok: false, reason: "starting" };
   const owner = engine.owner;
   if (kind === "administrator-challenge" && keys.length === 0 && terminals !== undefined) {
     return { ok: true, challenge: terminals.challenge() };
@@ -214,6 +220,7 @@ export async function answerControl(
     const { port, engineId } = engine;
     // What the shell shows of the tunnel, without whether a look or a change is under way.
     const shown = owner.tunnel();
+    const copied = engine.copied?.();
     const tunnel =
       shown === undefined ? null : (({ looking: _, working: __, ...rest }) => rest)(shown);
     return {
@@ -230,7 +237,12 @@ export async function answerControl(
         running: engine.running?.() === true,
       }),
       ...(engine.turnsRunning !== undefined && { turnsRunning: engine.turnsRunning(waiting) }),
+      ...(copied !== undefined && { copied }),
     };
+  }
+  if (kind === "copied" && keys.join() === "here" && typeof rest.here === "boolean") {
+    const answered = await owner.call("copied.answer", rest, signal);
+    return "refused" in answered ? { ok: false, reason: answered.refused } : { ok: true };
   }
   if ((kind === "tunnel-on" || kind === "tunnel-off") && keys.length === 0) {
     const call = kind === "tunnel-on" ? "tunnel.on" : "tunnel.off";
@@ -244,7 +256,10 @@ export async function answerControl(
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     return { ok: true, ...(answered.value as Record<string, unknown>) };
   }
-  if (kind === "key-renew" && keys.length === 0) {
+  if (kind === "key-renew" && (keys.length === 0 || keys.join() === "engineId")) {
+    // An SSH name can lead to another installation between a status read and this request.
+    if (keys.length !== 0 && rest.engineId !== engine.engineId)
+      return { ok: false, reason: "Another installation of Clawtrate answered." };
     const answered = await owner.call("key.renew", {}, signal);
     if ("refused" in answered) return { ok: false, reason: answered.refused };
     return { ok: true, ...(answered.value as Record<string, unknown>) };

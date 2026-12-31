@@ -21,6 +21,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -190,6 +191,8 @@ export function useConnectionsSection({
   announce,
   shown,
   asked,
+  calendarFor = null,
+  onCalendarDone,
   onServiceShown,
   engine,
   openUpdates,
@@ -203,6 +206,9 @@ export function useConnectionsSection({
   shown: boolean;
   /** What a link opened Settings for (`initialService`). */
   asked: AskedService | null;
+  /** The bot a routine's form opened Settings to give the calendar, and the way back to the form. */
+  calendarFor?: string | null;
+  onCalendarDone?: () => void;
   onServiceShown?: ((service: ChatServiceName | null) => void) | undefined;
   engine: Parameters<typeof useServiceLinks>[0]["engine"];
   openUpdates: () => void;
@@ -257,7 +263,18 @@ export function useConnectionsSection({
   const [botId, setBotId] = useState<string | null>(null);
   const bot = botId === null ? bots[0] : bots.find((each) => each.id === botId);
   const pageBot = page.page === "bot" ? bots.find((each) => each.id === page.id) : undefined;
-  const [over, setOver] = useState<Over>(null);
+  // Opened to give a bot the calendar: on that, or on connecting an account first. Whatever ends it
+  // leads back to where it was asked, and anything else the person goes on to is no longer about it.
+  const [calendar, setCalendar] = useState<{ botId: string; accountId: string | null } | null>(
+    calendarFor === null ? null : { botId: calendarFor, accountId: null },
+  );
+  const [over, setOver] = useState<Over>(() => {
+    if (calendarFor === null) return null;
+    if (jobsFor(accounts, state.connection.google).includes("calendar")) return "task";
+    return accounts.length === 0 && state.connection.google?.groups.includes("calendar")
+      ? { signIn: { kind: "connect", asked: ["calendar"] } }
+      : null;
+  });
   const [filter, setFilter] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   // What the last sign-in or removal came to, on its account's page until the page is left or the
@@ -295,6 +312,11 @@ export function useConnectionsSection({
   // account, or with a new write for the two.
   const [notRemoved, setNotRemoved] = useState<readonly NotRemoved[]>([]);
   const moreButton = useRef<HTMLButtonElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const addApp = (event: React.MouseEvent<HTMLButtonElement>) => {
+    addButton.current = event.currentTarget;
+    setOver("add-app");
+  };
 
   // Each account's times leaving the list: a write whose account left while it was under way
   // drops its answer, even once the account is back.
@@ -436,6 +458,7 @@ export function useConnectionsSection({
     setOver(null);
     setBotId(null);
     setByBotOwn(null);
+    setCalendar(null);
   });
 
   // With no account listed, as on a reconnect, what was open over its page goes and stays gone.
@@ -668,6 +691,7 @@ export function useConnectionsSection({
 
   /** An account's page on a bot, from the card that sets up a task. */
   const showOn = (of: GoogleAccount, who: Bot) => {
+    setCalendar(null);
     go({ page: "account", provider: "google", id: of.id });
     setBotId(who.id);
     // After the card gave the keyboard back to what opened it.
@@ -682,6 +706,7 @@ export function useConnectionsSection({
    * also when the card closed because the engine went.
    */
   const taskGone = (failed: TaskFailed | null) => {
+    setCalendar(null);
     if (failed) {
       keepFailed(failed);
       setPage({ page: "account", provider: "google", id: failed.accountId });
@@ -720,7 +745,8 @@ export function useConnectionsSection({
       return failed;
     }
     const text = TASK_WORDS.updated(who.name);
-    if (open()) {
+    if (open() && calendar) onCalendarDone?.();
+    else if (open()) {
       showOn(of, who);
       setCame({ accountId: of.id, text, tone: "ok" });
     }
@@ -735,6 +761,12 @@ export function useConnectionsSection({
   };
   /** The account a sign-in ended at: its page, saying what came of it. */
   const signedIn = (id: string, text: string | null) => {
+    if (calendar) {
+      setCalendar({ ...calendar, accountId: id });
+      setOver("task");
+      if (text !== null) announce(text);
+      return;
+    }
     if (page.page === "account" && account?.id === id) setOver(null);
     else {
       go({ page: "account", provider: "google", id });
@@ -763,9 +795,28 @@ export function useConnectionsSection({
     if (kind !== "disconnected") setCame({ accountId: of.id, ...words });
     if (kind === "disconnected" || kind === "removed-here") setEnded(of);
   };
+  // A pending question belongs to this visit to the account. Opening another menu also
+  // leaves it behind, even if the person closes the menu before the question arrives.
+  const asking = useRef<symbol | null>(null);
+  const leaveQuestion = useCallback(() => {
+    if (asking.current === null) return;
+    asking.current = null;
+    setBusy(false);
+  }, []);
+  const onAccount = shown && !services.page && !notYet && account !== undefined;
+  useLayoutEffect(
+    () => leaveQuestion,
+    [leaveQuestion, bridge, gatewayId, target, hello, onAccount, page, account?.id],
+  );
+  useLayoutEffect(() => {
+    if (over !== null) leaveQuestion();
+  }, [leaveQuestion, over]);
+
   /** Asks the engine the question to show before Disconnect: nothing changes until it is answered. */
   const askDisconnect = async () => {
     if (busy || !account) return;
+    const request = Symbol();
+    asking.current = request;
     setOver(null);
     setCame(null);
     setEnded(null);
@@ -779,6 +830,14 @@ export function useConnectionsSection({
         reviewed,
       })
       .catch((): GoogleRemovalQuestion => ({ kind: "failed" }));
+    if (asking.current !== request) {
+      if (question.kind === "ask")
+        void bridge
+          .invoke({ type: "googleRemovalAnswer", id: question.id, yes: false })
+          .catch(() => {});
+      return;
+    }
+    asking.current = null;
     setBusy(false);
     if (question.kind === "ask") setOver({ disconnect: { account, question, reviewed, stamp } });
     else removalCame(account, "failed");
@@ -791,7 +850,7 @@ export function useConnectionsSection({
       accounts={accounts}
       reviewed={reviewed}
       stamp={stamp}
-      fallbackFocus={moreButton}
+      fallbackFocus={page.page === "list" ? addButton : moreButton}
       onDone={signedIn}
       onAgain={(accountId, asked) => {
         if (page.page !== "account" || account?.id !== accountId)
@@ -799,10 +858,11 @@ export function useConnectionsSection({
         openSignIn({ kind: "reconnect", accountId, asked });
       }}
       onShow={() => {
+        setCalendar(null);
         setBy("app");
         go({ page: "list" });
       }}
-      onClose={() => setOver(null)}
+      onClose={() => (calendar && onCalendarDone ? onCalendarDone() : setOver(null))}
     />
   );
 
@@ -1074,7 +1134,7 @@ export function useConnectionsSection({
             className="button cx-add-button"
             data-variant="primary"
             aria-haspopup="dialog"
-            onClick={() => setOver("add-app")}
+            onClick={addApp}
           >
             <PlusIcon />
             {CONNECT_WORDS.addApp}
@@ -1088,7 +1148,7 @@ export function useConnectionsSection({
           <NoConnections
             told={state.connections !== undefined}
             notHere={notHere}
-            onAdd={member ? null : () => setOver("add-app")}
+            onAdd={member ? null : addApp}
           />
         ) : (
           <div className="cx-by">
@@ -1140,6 +1200,7 @@ export function useConnectionsSection({
             accounts={accounts}
             bots={bots}
             first={cameFrom}
+            start={calendar && { job: "calendar", ...calendar }}
             offer={offer}
             reviewed={reviewed}
             stamp={stamp}
@@ -1147,7 +1208,7 @@ export function useConnectionsSection({
             onAllow={allowForTask}
             onView={showOn}
             onGone={taskGone}
-            onClose={() => setOver(null)}
+            onClose={() => (calendar && onCalendarDone ? onCalendarDone() : setOver(null))}
           />
         )}
         {over === "add-app" && adds && (

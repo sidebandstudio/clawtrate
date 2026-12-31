@@ -9,7 +9,7 @@ import type {
   DraftCopyHost,
   DraftCopyState,
 } from "@clawtrate/core";
-import { statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import type * as Files from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -183,20 +183,25 @@ it("#6853: a new bot's form, a question's answers and a quote's comment come bac
   const dir = tempDir("kept-words-");
   const place = { gatewayId: "e1", taskKey: "t1", sessionId: "s1" };
   const quote = { messageId: "m1", at: 0, text: "Left: tomatoes." };
-  const isWords = (value: unknown): value is string => typeof value === "string";
+  const isText = (value: unknown): value is string => typeof value === "string";
+  type Answers = Record<string, string>;
   const answersOf = (app: App) =>
-    app.keptAnswers<string>("answers", (words) => words !== "", isWords);
+    app.keptAnswers<Answers>(
+      "answers",
+      (words) => Object.keys(words).length > 0,
+      (value): value is Answers => app.recordOf(value, isText),
+    );
   const form = { id: "f1", name: "Wren", job: "Checks notes.", request: "Say hello" };
   const first = await launch(dir);
   first.saveForm("e1", form);
-  answersOf(first).set(`${HOME}|q1`, "Tuesday");
-  answersOf(first).set(`${HOME}|q2`, "A made-up code", true);
+  answersOf(first).set(`${HOME}|q1`, { day: "Tuesday" });
+  answersOf(first).set(`${HOME}|q2`, { code: "A made-up code" }, true);
   first.keepQuoteComment(place, quote, "And the beans?");
   await first.quit();
 
   const lost = await launch(dir);
   expect(lost.takeForm("e1")).toMatchObject(form);
-  expect(answersOf(lost).get(`${HOME}|q1`)).toBe("Tuesday");
+  expect(answersOf(lost).get(`${HOME}|q1`)).toEqual({ day: "Tuesday" });
   expect(answersOf(lost).get(`${HOME}|q2`)).toBeUndefined();
   expect(lost.quoteComment(place, quote)).toBe("And the beans?");
   // Made, answered and cleared, none is there for the next start.
@@ -247,7 +252,7 @@ const gym = (gatewayId: string | null, present = true) =>
 const set = { n: 1, ops: [{ op: "add", collection: "sets", values: { reps: 5 } }] };
 const settled = () => new Promise((resolve) => setTimeout(resolve));
 
-function tracker() {
+function tracker(page = false) {
   const sent: BridgeCommand[] = [];
   const records: AppOp[] = [];
   const bridge = {
@@ -256,7 +261,7 @@ function tracker() {
     async invoke(command: BridgeCommand) {
       switch (command.type) {
         case "readApp":
-          return { values: [] };
+          return page ? { values: [] } : {};
         case "readAppRecords":
         case "readAppChanges":
           return {
@@ -339,7 +344,7 @@ it("#6940: a refusal replaces the waiting copy at once and stays until discarded
 
 it("#6940: settings wait while an app is deleted and follow it back after Undo", async () => {
   const dir = tempDir("app-writes-");
-  const here = tracker();
+  const here = tracker(true);
   const first = await launch(dir);
   const kept = [["units", "kg"]];
   (await here.open(first)).open(() => {}).receive({ kept });
@@ -353,7 +358,7 @@ it("#6940: settings wait while an app is deleted and follow it back after Undo",
   expect(again.values()).toEqual(kept);
   again.follow(gym("e1"));
   await settled();
-  expect(here.sent).toMatchObject([{ type: "setAppValues", values: kept }]);
+  expect(here.sent).toMatchObject([{ type: "setAppValues", was: [], set: kept }]);
   expect((await launch(dir)).pendingAppWrites("e1", "gym")).toBe(0);
 });
 
@@ -404,6 +409,52 @@ it("#7301: a start that finds the copy as it should be still knows that the entr
   // #7268: nothing was written again for it.
   expect(statSync(join(dir, "words")).ino).toBe(before.ino);
 });
+
+for (const since of [null, "dark"])
+  it(`#7301 #6863: an entry only the copy has comes back to a lost storage with no room for it, beside the theme (chosen since: ${since})`, async () => {
+    const dir = tempDir("app-writes-");
+    const first = await launch(dir);
+    first.store.full = true;
+    localStorage.setItem("clawtrate.theme", "light");
+    (await tracker().open(first)).open(() => {}).receive({ appWrite: set });
+    await first.quit();
+    const lost = storageOf(since ? [["clawtrate.theme", since]] : []);
+    lost.full = true;
+    const again = await launch(dir, lost);
+    expect(again.pendingAppWrites("e1", "gym")).toBe(1);
+    expect(lost.items.get("clawtrate.theme")).toBe(since ?? "light");
+    await again.quit();
+    const copy = await unsentWords(dir, () => {}).copy();
+    expect(copy?.only).toHaveLength(1);
+    expect(copy?.drafts).toContainEqual(["clawtrate.theme", since ?? "light"]);
+  });
+
+for (const how of ["saved", "discarded"])
+  it(`#7301 #6863: an entry ${how} while the disk is full isn't sent again, and drafts nobody saw stay`, async () => {
+    const dir = tempDir("app-writes-");
+    const first = await launch(dir);
+    first.store.setItem("clawtrate.draft.engine:e1|t2", "Never seen");
+    first.store.full = true;
+    (await tracker().open(first)).open(() => {}).receive({ appWrite: set });
+    await first.quit();
+    // The storage was lost, and words were typed in the new one before the copy could be read.
+    disk.full = true;
+    const next = await launch(dir, storageOf([["clawtrate.draft.engine:e1|t1", "More"]]));
+    const here = tracker();
+    here.refuse = how === "discarded";
+    const session = await here.open(next);
+    session.follow(gym("e1"));
+    await settled();
+    expect(here.sent).toHaveLength(1);
+    if (here.refuse) session.discard();
+    await settled();
+    const again = await launch(dir, storageOf(next.store.items));
+    expect(again.pendingAppWrites("e1", "gym")).toBe(0);
+    const files = readdirSync(dir).map((name) => readFileSync(join(dir, name), "utf8"));
+    expect(files.some((text) => text.includes("Never seen"))).toBe(true);
+    disk.full = false;
+    await Promise.all([next.quit(), again.quit()]);
+  });
 
 for (const room of ["disk", "browser"])
   it(`#7301: Quit and updates wait until the ${room} has room, then the entry comes back once`, async () => {

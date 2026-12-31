@@ -24,6 +24,15 @@ Keep the name within ${WIDGET_NAME_MAX_CHARS} characters, the design within ${MA
 \`fill\`: "soft" (the default) is light or dark with a breath of the tint. "tint" puts the whole widget on the colour with white words: for one big number, a countdown or a sentence, not for lists or charts. "plain" has no colour behind it. It counts for every size.
 \`freshMinutes\`: after so long without new values the widget says how old they are. Set it a little above how often you update, and leave it out when old values are no worse, such as a countdown.
 
+## A saved App
+Give make_widget or update_widget an app: {"id":"…","values":{"today":{"in":"glasses","take":"count","days":1},"recent":{"in":"glasses","take":"list","last":3}}}.
+Use list_apps for an app you can read. Ask up to 12 questions. Each name is a path like "{today}". Fixed values can go beside app with different names. Leave app out of an update to keep the questions.
+Give in (collection key) and take: count, list, latest (give field), sum, average, most or least (give a number field). List gives up to 8 newest rows, fewer if the fields you show need more room. Latest gives the newest entry's field.
+Add where: {"lift":"Squat"} for exact matches on every field given. Add days for the last N days including today. Use on for a date or time field instead of when added.
+For a chart: {"in":"sets","take":"most","field":"weight","each":"week","last":8}. Use day or week (Monday first), oldest point first.
+Empty counts and sums are 0, lists are empty, other values are absent (use when), and charts skip those gaps.
+The engine keeps it current, including seven midnights ahead. Leave out freshMinutes and never schedule a routine for it. A tap opens the App. Buttons open the chat. Only numbers and dates from the App can go in say, never text or list rows.
+
 ## Sizes
 Give small and medium unless the person asked for one, and rectangular too when they would want it at a glance on the Lock Screen (the next thing, a count, a time). Never scale one up into another: a larger size says more.
 - small: 138 × 138 points inside. One figure or one thing, and at most two short lines beside it. Across fit about 17 letters in body, 20 in note, 14 in title, 7 in figure, 4 in hero. A line that is too long shrinks a little, then is cut.
@@ -41,7 +50,7 @@ Every block may have \`when\`: "{path}" to draw only while that value has someth
 - { "type": "meter", "value": "{spent}", "max": "{budget}", "shape": "bar" | "ring" | "steps", "text": "{left}" } — \`text\` only in a ring's middle. steps: a bar in \`max\` parts (up to ${MAX_WIDGET_STEPS}), for stages. Give "from" and "to" (ISO times) in place of value and max, and it fills by itself between them, for a fast, a flight or a sprint.
 - { "type": "chart", "points": "{weeks}", "kind": "line" (the default) | "bars" | "dots", "ends": true } — points are [["Nov 10", 195], …], oldest first. dots: one square a day, darker for more, 7 to 14 in one row, or 21 to 112 in columns of seven (56 or more fill half a medium). The most is darkest. \`ends\` writes the first and last label below. A chart takes all the room it gets.
 - { "type": "list", "each": "today", "max": 4, "row": block, "empty": "Nothing else today" } — inside \`row\` a path starts at that row: "{title}". A row of plain words is "{it}". Elsewhere "{buses.0.at}" reads the first. Rows spread out to fill the height by themselves. \`max\` drops the rest without a word, so say how many there are beside the heading.
-- { "type": "button", "text": "Log a glass", "say": "I had a glass of water", "icon": "drop" } — medium and large only. A tap opens your chat with \`say\` written in the message field, and the person sends it. \`say\` is the person's words to you, whole enough to act on without the widget in sight: "Swap tonight's dinner, {dinner}, for something quicker". One button, or two that differ, at the bottom, and only for what they do again and again. In small and on the Lock Screen a tap anywhere opens the chat.
+- { "type": "button", "text": "Log a glass", "say": "I had a glass of water", "icon": "drop" } — medium and large only. A tap opens your chat with \`say\` written in the message field, and the person sends it. \`say\` is the person's words to you, whole enough to act on without the widget in sight: "Swap tonight's dinner, {dinner}, for something quicker". One button, or two that differ, at the bottom, and only for what they do again and again. In small and on the Lock Screen a tap anywhere opens the App or chat.
 - { "type": "grid", "columns": 2, "items": [blocks] }, { "type": "line" }
 
 \`tone\`: plain, quiet, tint, good, warn, bad. warn only when the person has to do something, bad only when something failed; a tone can be a path, so it changes with the values. Icons, meters and charts are in the tint unless you give a tone.
@@ -59,4 +68,4 @@ Icons: ${Object.keys(WIDGET_ICONS).join(", ")}
 - A thing that is due needs a word for when its time has passed: give it as a \`later\` moment ("Take now").
 
 ## Keeping it fresh
-Use later for changes you know ahead. For the rest, schedule a routine yourself with schedule_check_in. Give it the widget id, what to check and how to update it. Check list_routines first so you don't schedule it twice. Run no more often than the person needs. Time blocks count by themselves.`;
+For widgets without an App, use later for changes you know ahead. For the rest, schedule a routine yourself with schedule_check_in. Give it the widget id, what to check and how to update it. Check list_routines first so you don't schedule it twice. Run no more often than the person needs. Time blocks count by themselves.`;

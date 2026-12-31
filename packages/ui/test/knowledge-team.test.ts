@@ -164,3 +164,13 @@ it("#7953: View checks the row again before showing a replacement read by name",
   await page.press("View file");
   expect(page.text()).toContain("Monday");
 });
+
+it("#8256: removing an About you memory warns that every bot using the profile loses it", async () => {
+  const page = await openFile(true, false, async (list) => {
+    list.memory[0]!.scope = "personal";
+    return "Pack";
+  });
+  await page.press("Options for Likes tea.");
+  await page.press("Remove");
+  expect(page.text()).toContain("Remove this from About you for every bot that uses your profile?");
+});
