@@ -6,6 +6,7 @@
   - paragraph: Only you can see this. It leaves out what was read or written.
   - group "Today":
     - heading "Today" [level=4]
+    - text: Updated at 5:40 PM
     - heading "No activity today" [level=4]
     - paragraph: Allowed and refused actions will appear here.
   - status

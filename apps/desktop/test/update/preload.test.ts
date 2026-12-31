@@ -68,3 +68,27 @@ it("sends only the declared update arguments over IPC", async () => {
     }
   }
 });
+
+it("#8164: the list change event carries no computer data and stops on unsubscribe", async () => {
+  vi.resetModules();
+  const events = new EventEmitter();
+  const expose = vi.fn();
+  vi.doMock("electron", () => ({
+    ipcRenderer: events,
+    contextBridge: { exposeInMainWorld: expose },
+  }));
+  vi.doMock("../../src/main/chat-updates.ts", () => ({ CHAT_UPDATES: true }));
+  try {
+    await import("../../src/preload/index.ts");
+    const api: DesktopHostApi = expose.mock.calls[0]![1];
+    const changed = vi.fn();
+    const stop = api.desktopUpdates.onComputersChanged!(changed);
+    events.emit("clawtrate:update:computers-changed", {}, ["unexpected"]);
+    stop();
+    events.emit("clawtrate:update:computers-changed", {});
+    expect(changed.mock.calls).toEqual([[]]);
+  } finally {
+    vi.doUnmock("../../src/main/chat-updates.ts");
+    vi.resetModules();
+  }
+});

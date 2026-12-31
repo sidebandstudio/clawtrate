@@ -3,6 +3,7 @@
 import { HELD_MARK, refusedTaskId, withThreadLinks, type LinkedThread } from "@clawtrate/core";
 import { LINK_ARCHIVED, LINK_GONE, LINK_OWN_TASK, LINK_TOO_MANY } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import { LINKS_NOT_READ } from "../src/commands/links.ts";
 import { bot, engine, peer, SECRET, stamp, until, type Peer } from "./engine.ts";
 
 /** A bot with a task to write in and `count` more to link, named "Bed 1", "Bed 2", … */
@@ -133,6 +134,82 @@ const sentLinks = (me: Peer, key: string) =>
     .filter((item) => item.role === "user")
     .map((item) => item.links ?? []);
 
+async function resume(me: Peer, key: string) {
+  me.clock.advance(3_600_000);
+  me.client.retry();
+  await until(
+    me.client,
+    (state) =>
+      state.connection.status === "connected" &&
+      state.transcripts[key]?.status === "ready" &&
+      !state.transcripts[key]?.behind,
+  );
+  return me.sockets.at(-1)!.sent.filter((frame) => frame.t === "follow" && frame.taskId === key);
+}
+
+it("#8368: a sent link opens again after a reconnect once its task was restored elsewhere", async () => {
+  const { me, key, others } = await tasks(2);
+  await send(me, key, "Look", await chips(me, others));
+  await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+  for (const taskId of others) await me.client.command("task.archive", { taskId });
+  const reader = await peer(me.sockets[0]!.requested);
+  await reader.apply({ type: "openSession", key });
+  const states = () => sentLinks(reader, key)[0]?.map((link) => link.state);
+  await until(reader.client, () => states()?.length);
+  expect(states()).toEqual(["archived", "archived"]);
+
+  reader.client.pause();
+  expect(await resume(reader, key)).toEqual([
+    expect.objectContaining({ after: expect.any(Number) }),
+  ]);
+  reader.client.pause();
+  for (const taskId of others) await me.client.command("task.restore", { taskId });
+  expect(await resume(reader, key)).toHaveLength(1);
+  expect(states()).toEqual(["open", "open"]);
+});
+
+it("#8370: a draft link to a task beyond the first archive page is still archived", async () => {
+  const { address, clock } = await engine([]);
+  const writer = await peer(address);
+  const botId = await bot(writer);
+  const make = async (label: string) => (await writer.apply({ type: "newTask", botId, label })).key;
+  const key = await make("Garden");
+  const reader = await peer(address);
+  await until(reader.client, (state) => state.tasksByBot[botId]?.some((task) => task.key === key));
+  expect(await chips(reader, [key])).toHaveLength(1);
+  reader.client.pause();
+  await writer.client.command("task.archive", { taskId: key });
+  clock.advance(1000);
+  for (let i = 0; i < 50; i++) {
+    const taskId = await make("Bed " + i);
+    await writer.client.command("task.archive", { taskId });
+  }
+  reader.client.retry();
+  await until(
+    reader.client,
+    (state) => state.bots.find((bot) => bot.id === botId)?.archivedTasks === 51,
+  );
+  const first = await reader.apply({ type: "listArchived", botId });
+  expect(first.more).toBe(true);
+  expect(first.tasks.map((task) => task.key)).not.toContain(key);
+  await expect(
+    reader.apply({ type: "linkTasks", keys: [key], refuseUnlisted: true }),
+  ).rejects.toMatchObject({ linkState: "archived" });
+
+  // Restored while those pages are read: it is there again, so the send can go again.
+  const read = reader.client.read.bind(reader.client);
+  reader.client.read = async (kind, payload) => {
+    if (kind === "tasks.archived" && (payload as { after?: object }).after === undefined) {
+      await writer.client.command("task.restore", { taskId: key });
+      await until(reader.client, (state) => state.tasksByBot[botId]?.some((t) => t.key === key));
+    }
+    return read(kind, payload);
+  };
+  await expect(
+    reader.apply({ type: "linkTasks", keys: [key], refuseUnlisted: true }),
+  ).rejects.toThrow(LINKS_NOT_READ);
+});
+
 describe("a sent message's links, on the engine", () => {
   it("say what became of their threads, as the engine serves them when the task opens again", async () => {
     const { me, key, others } = await tasks(2);
@@ -241,6 +318,54 @@ describe("a refused link, on the engine", () => {
     expect(await me.apply(read)).toEqual([]);
   });
 
+  it("#6482: a task made while this app was away isn't called gone before the list is back", async () => {
+    const { me, key } = await tasks(1);
+    const botId = me.client.state.bots[0]!.id;
+    const other = await peer(me.sockets[0]!.requested);
+    await until(other.client, (state) => state.tasksByBot[botId]);
+    me.sockets[0]!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    const made = (await other.apply({ type: "newTask", botId, label: "Bed 1" })).key;
+    // The engine has welcomed this app again, and its list is still on its way.
+    me.hold.when = (frame) => frame.t === "shell";
+    me.clock.advance(1);
+    me.client.retry();
+    await until(me.client, (state) => state.connection.status === "connected");
+    const keys = [made];
+    const read = { type: "linkTasks", keys, refuseUnlisted: true } as const;
+    const early = await me.apply(read).catch((error: unknown) => error);
+    expect(early).toMatchObject({ message: LINKS_NOT_READ });
+    expect(refusedTaskId(early)).toBeNull();
+    me.hold.when = null;
+    for (const held of me.hold.frames.splice(0)) held.deliver();
+    await until(me.client, (state) => state.tasksByBot[botId]?.some((task) => task.key === made));
+    // The same send, again: the very task it named, though another has its name.
+    const linked = await me.apply(read);
+    expect(linked.map(({ link }) => link.key)).toEqual([made]);
+    await send(me, key, "Look", linked);
+    expect(sends(me).map(({ links }) => links)).toEqual([[made]]);
+    await until(me.client, () => persons(me, key).length === 1);
+  });
+
+  it("#6482: a chip isn't called gone when the connection ends before that is known", async () => {
+    const { me, others } = await tasks(1);
+    await me.apply({ type: "deleteTask", key: others[0]!, stamp: stamp(me.client) });
+    await until(
+      me.client,
+      (state) =>
+        !Object.values(state.tasksByBot)
+          .flat()
+          .some((task) => task.key === others[0]),
+    );
+    me.hold.when = (frame) => frame.t === "answer";
+    const read = { type: "linkTasks", keys: others, refuseUnlisted: true } as const;
+    const refused = me.apply(read).catch((error: unknown) => error);
+    me.client.stop();
+    const cut = await refused;
+    expect(cut).toMatchObject({ message: LINKS_NOT_READ });
+    expect(refusedTaskId(cut)).toBeNull();
+  });
+
   it("starts no new task with an archived chip: nothing is sent", async () => {
     const { me, others } = await tasks(1);
     const linked = await chips(me, others);
@@ -290,4 +415,44 @@ describe("a refused link, on the engine", () => {
     expect(sends(me)).toEqual([]);
     await until(me.client, () => persons(me, key).length === 1);
   });
+});
+
+it("#8369: a reconnect distinguishes a deleted branch source and sent links from a still archived task", async () => {
+  const { me, key, others } = await tasks(3);
+  await send(me, key, "Start");
+  const messageId = await until(
+    me.client,
+    (state) => state.transcripts[key]?.items.find((item) => item.branchable)?.messageId,
+  );
+  const branch = await me.apply({ type: "branchTask", key, messageId });
+  await me.apply({ type: "openSession", key: branch.key });
+  const sent = await send(me, branch.key, "Look", await chips(me, [key, ...others]));
+  await until(me.client, (state) => state.transcripts[branch.key]?.runs[0]?.state === "completed");
+  await me.client.command("message.unlink", { messageId: sent.messageId, taskId: others[2]! });
+  for (const taskId of [key, ...others]) await me.client.command("task.archive", { taskId });
+
+  const reader = await peer(me.sockets[0]!.requested);
+  await reader.apply({ type: "openSession", key: branch.key });
+  const line = () =>
+    reader.client.state.transcripts[branch.key]?.items.find(
+      (item) => item.engineLine?.kind === "branched-from",
+    )?.engineLine;
+  const states = () =>
+    sentLinks(reader, branch.key)
+      .at(-1)
+      ?.map((link) => link.state);
+  await until(reader.client, line);
+  expect(line()).toMatchObject({ state: "archived" });
+  expect(states()).toEqual(["archived", "archived", "archived", "unlinked"]);
+
+  reader.client.pause();
+  for (const taskId of [key, others[0]!, others[2]!]) {
+    await me.client.command("task.restore", { taskId });
+    await me.client.command("task.delete", { taskId });
+  }
+  reader.client.retry();
+  await expect.poll(line).toMatchObject({ state: "gone" });
+  expect(states()).toEqual(["gone", "gone", "archived", "unlinked"]);
+  const reads = reader.sockets.at(-1)!.sent.filter((frame) => frame.kind === "tasks.missing");
+  expect(reads.map((read) => read.payload)).toEqual([{ taskIds: [key, others[0], others[1]] }]);
 });

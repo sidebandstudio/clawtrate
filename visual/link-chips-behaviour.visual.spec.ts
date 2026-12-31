@@ -3,7 +3,9 @@
 // has become of a thread is never cut, at phone width too: its title gives way, whole in its
 // tooltip and to a screen reader. A refused chip is drawn as a refused file's chip is.
 import { test, type Locator, type Page } from "@playwright/test";
+import { enforce } from "../packages/core/src/bounds.ts";
 import type { BridgeCommand } from "../packages/core/src/index.ts";
+import { TRANSCRIPT } from "../packages/core/src/state-bounds.ts";
 import { THREAD_STATE_WORDS } from "../packages/ui/src/thread-links.ts";
 import { contextFor, expect, openFixture, SIZES } from "./fixture.ts";
 import {
@@ -38,11 +40,29 @@ const whole = (element: Locator) =>
 
 const chipOf = (page: Page) => page.locator(".composer").getByTestId("thread-chip");
 
+test("#8153: a sent message shows all eight linked chats with their recorded titles", async ({
+  page,
+}) => {
+  await openFixture(page, OPEN);
+  await onEngine(page);
+  const links = Array.from({ length: 8 }, (_, index) => ({
+    key: String(index).padStart(128, "t"),
+    title: `Chat ${index}`,
+    state: "archived" as const,
+  }));
+  const kept = enforce(TRANSCRIPT, { items: [{ links }] });
+  await sentWithLinks(page, false, kept.items[0]!.links);
+  await expect(page.getByTestId("transcript").locator(".thread-link b")).toHaveText(
+    links.map(({ title }) => title),
+  );
+});
+
 test("a send while the engine is away links nothing it doesn't show, and keeps its chip", async ({
   page,
 }) => {
   const other = await withKeptChip(page, "other");
   await onEngine(page, "reconnecting");
+  await expect(page.getByText(/^Remove the unavailable link/)).toHaveCount(0);
   const field = page.getByTestId("composer-input");
   await expect(chipOf(page)).toHaveCount(1);
   await field.fill("Compare it with this one");
@@ -129,6 +149,9 @@ test.describe("at phone width", () => {
     await expect(chipOf(page)).toHaveAttribute("data-state", "gone");
     await expect(chipOf(page).locator("b")).toHaveText(title);
     await expect(chipOf(page).getByRole("button", { name: `Remove ${title}` })).toBeVisible();
+    // Marked before any send, with the line that says how to go on (#6482).
+    await expect(chipOf(page)).toHaveAttribute("data-tone", "danger");
+    await expect(page.getByText(`Remove the unavailable link “${title}” to send.`)).toBeVisible();
   });
 
   test("a composer chip stopped for a thread no longer there says so, uncut", async ({ page }) => {

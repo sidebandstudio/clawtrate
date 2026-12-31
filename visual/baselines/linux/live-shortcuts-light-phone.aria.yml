@@ -125,6 +125,12 @@
   - definition: Settings
   - term: ⇧⌘E
   - definition: Edit the theme in use
+  - term: ⌘=
+  - definition: Zoom in, for larger text
+  - term: ⌘-
+  - definition: Zoom out, for smaller text
+  - term: ⌘0
+  - definition: Actual size
   - term: ⌘/
   - definition: Show these shortcuts
   - paragraph: On Windows and Linux, Ctrl stands for ⌘ and Alt for ⌥.

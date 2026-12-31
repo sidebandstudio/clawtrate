@@ -11,6 +11,24 @@ import { ENGINE_AGENT_NAMES, levelWord } from "./bots/words.ts";
 /** A line's words: `path`, when it has one, goes between `before` and `after`. */
 export type EngineLineWords = { before: string; path: string | null; after: string };
 
+export function branchWords(line: Extract<EngineLine, { kind: "branched-from" }>) {
+  const status =
+    line.state === "gone"
+      ? "That task was deleted."
+      : line.state === "archived"
+        ? "That task is archived."
+        : line.state === "unlisted"
+          ? "That task isn't available."
+          : "";
+  const earlier = line.earlier ? "Older messages weren't brought along." : "";
+  const note = [status, earlier].filter(Boolean).join(" ");
+  return {
+    before: "Started from ",
+    title: `“${line.title || "New task"}”`,
+    after: note ? `. ${note}` : "",
+  };
+}
+
 const plain = (text: string): EngineLineWords => ({ before: text, path: null, after: "" });
 
 /** A product bots are brought over from, by its own name. */
@@ -376,8 +394,7 @@ export function engineLineWords(
       const program = SHADOWING_PROGRAMS[line.agent];
       if (program === undefined) return null;
       return plain(
-        `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
-          `Rename or remove that server in ${program}'s settings.`,
+        `${bot} can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in ${program}.`,
       );
     }
     case "folder-tools-off":

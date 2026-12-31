@@ -15,12 +15,13 @@ import { freezeBrief } from "../src/briefs/state.ts";
 import { localPerson } from "../src/connections/record.ts";
 import { briefOf } from "../src/devices/brief.ts";
 import { createToolEndpoint, ENGINE_PROTOCOL, TOOLS } from "../src/index.ts";
-import { CHANGED } from "../src/tools/asking.ts";
+import { ACCESS_ENDED, CHANGED } from "../src/tools/asking.ts";
 import { googleTools } from "../src/tools/google.ts";
 import { taskHandoff } from "../src/turns/handoff.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
 import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { leavingFor, MOVE_NO_LIMITS, MOVED_LIMITS, ownBots } from "../src/move.ts";
 import { moveTo, otherComputer } from "./moved.ts";
 import { connect, owner, serve, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -232,7 +233,7 @@ async function setup() {
       .reverse();
   };
   return {
-    ...{ ...remote, record, db, commit, grant, idOf, history, guesses, use: accounts.use! },
+    ...{ ...remote, engine, record, db, commit, grant, idOf, history, guesses, use: accounts.use! },
     botsRoot: home,
     ...{ signIn, send, join, session, begin, end, chat, next, from, start, started, fullAccess },
   };
@@ -850,6 +851,10 @@ it("#4249: each tool is known to hand over names or words of the record, or not 
     ...["list_computers", "connect_computer_again", "rename_computer", "add_computer"],
     "remove_computer",
     ...["read_app_settings", "change_app_setting", "check_app_update", "open_voice_settings"],
+    // An app's entries only as far as they are of whoever asks (`tools/apps.ts`).
+    ...["list_apps", "read_app", "read_app_records", "change_app_records"],
+    ...["make_app", "revise_app"],
+    ...["widget_guide", "make_widget", "update_widget"],
     // Of bots and bot teams it gives what they are set to, as a bot's own instructions are.
     ...["list_bot_teams", "propose_bot_team"],
   ];
@@ -1288,8 +1293,12 @@ it("#5135: a call that names no account keeps the one its card showed, whatever 
   expect(cards().at(-1)).toMatchObject({ prompt: `Save gmail draft: ${CLUB}` });
   s.grant("draft", "off", CLUB);
   s.grant("draft", "allow", DESK);
-  answer(requestId, "allow_once");
   expect((await reply).refused).toBe(true);
+  expect(cards().at(-1)).toMatchObject({
+    id: requestId,
+    status: "closed",
+    action: { accessEnded: true, draft: { from: CLUB } },
+  });
   expect(s.fake.drafts).toHaveLength(1);
   expect(s.history()).toEqual([]);
   expect(s.history(CLUB)).toEqual([
@@ -1352,18 +1361,173 @@ it("#4249: a draft asked for by a run that handed off its work is listed as refu
   expect(cards()).toEqual([]);
 });
 
-it("#4249: a draft whose switch went off while its card waited is refused after the yes, once in Activity", async () => {
+it("#4249: a draft whose switch went off between the yes and the save is refused, once in Activity, and its card keeps the yes", async () => {
   const s = await setup();
   s.grant("draft");
-  const { call, card, answer } = await s.chat();
+  const { turnId, call, card, cards, passOn } = await s.chat();
   const opened = card();
   const reply = call("save_gmail_draft", DRAFT);
   const requestId = await opened;
+  s.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } }, OWNERS);
   s.grant("draft", "off");
-  answer(requestId, "allow_once");
+  passOn(requestId, "allow_once");
   expect((await reply).refused).toBe(true);
+  expect(cards()).toMatchObject([{ status: "answered", answer: { optionId: "allow_once" } }]);
+  expect(cards()[0]!.action).not.toHaveProperty("accessEnded");
   expect(s.fake.drafts).toHaveLength(0);
   expect(s.history()).toEqual([["draft", "blocked"]]);
+});
+
+/** Each way a bot's access to save drafts on desk ends while a card waits. */
+const ENDS: Record<string, (s: Awaited<ReturnType<typeof setup>>) => unknown> = {
+  "Save drafts is turned off": (s) => s.grant("draft", "off"),
+  "Save drafts is set to Ask, which allows none": (s) => s.grant("draft", "ask"),
+  "the bot's access to the account is removed": (s) =>
+    s.commit("grant.remove", {
+      connectionId: s.idOf(DESK),
+      botId: BOT,
+      reviewed: s.record.shell().sequence,
+    }),
+  "the account is disconnected": async (s) => {
+    const asked = {
+      connectionId: s.idOf(DESK),
+      reviewed: s.record.shell().sequence,
+      action: "disconnect",
+    };
+    const { confirmation } = (await s.engine.call("connection.disconnect.ask", asked)) as Frame;
+    const { action: _action, ...confirmed } = { ...asked, confirmation, confirmed: true };
+    await s.engine.call("connection.disconnect", confirmed);
+  },
+  "Google ends the account's sign-in": async (s) => {
+    s.grant("read", "allow", DESK, "bot-2");
+    const other = await s.start(await s.chat());
+    s.fake.apiStatus = 401;
+    s.fake.refreshStatus = 400;
+    expect((await other.call("read_gmail")).refused).toBe(true);
+  },
+  "the bot changes to another agent": (s) =>
+    s.commit("bot.update", { botId: BOT, agent: "claude" }),
+};
+
+it.each(Object.entries(ENDS))(
+  "#6664: a waiting draft's card closes as %s, says so, and takes no yes again",
+  async (_how, end) => {
+    const s = await setup();
+    s.grant("draft");
+    const { taskId, turnId, call, card, cards } = await s.chat();
+    const opened = card();
+    const reply = call("save_gmail_draft", WHOLE);
+    const requestId = await opened;
+    await end(s);
+    // In the record at once, before the call hears of it: nothing waits for the person any more.
+    expect(cards()).toMatchObject([
+      { status: "closed", answer: null, action: { accessEnded: true, draft: { from: DESK } } },
+    ]);
+    expect(s.record.view((state) => state.openRequests(taskId))).toEqual([]);
+    expect(await reply).toEqual({ refused: true, text: ACCESS_ENDED });
+    const late = () =>
+      s.record.commit({
+        id: randomUUID(),
+        kind: "request.answer",
+        at: 9000,
+        payload: { turnId, requestId, answer: { optionId: "allow_once" } },
+        from: OWNERS,
+      }).receipt;
+    expect(late()).toMatchObject({ status: "refused", error: "That question is no longer open." });
+    expect(cards()).toMatchObject([{ status: "closed", answer: null }]);
+    expect(s.fake.drafts).toEqual([]);
+    expect(s.fake.api.filter((each) => each.startsWith("POST"))).toEqual([]);
+    expect(s.history().filter(([what]) => what === "draft")).toEqual([["draft", "blocked"]]);
+  },
+);
+
+it("#6664: once access is back an old card still saves nothing, and a new one saves once", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { turnId, call, card, cards, answer } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  const old = await opened;
+  s.grant("draft", "off");
+  await reply;
+  s.grant("draft");
+  const pressed = { turnId, requestId: old, answer: { optionId: "allow_once" } };
+  const late = { id: randomUUID(), kind: "request.answer", at: 9000, payload: pressed };
+  expect(s.record.commit({ ...late, from: OWNERS }).receipt.status).toBe("refused");
+  expect(s.fake.api).toEqual([]);
+  const again = card();
+  const fresh = call("save_gmail_draft", WHOLE);
+  const requestId = await again;
+  expect(requestId).not.toBe(old);
+  answer(requestId, "allow_once");
+  expect(await fresh).toMatchObject({ refused: false });
+  expect(s.fake.api).toEqual(["POST /gmail/v1/users/me/drafts"]);
+  expect(s.fake.drafts).toHaveLength(1);
+  expect(cards().map(({ status }) => status)).toEqual(["closed", "answered"]);
+});
+
+it("#6664: only the bot and account whose access ended lose their card, and other access ending closes none", async () => {
+  const s = await setup();
+  for (const [address, bot] of [
+    [DESK, BOT],
+    [CLUB, BOT],
+    [DESK, "bot-2"],
+  ])
+    for (const capability of ["draft", "read", "calendar-read"])
+      s.grant(capability, "allow", address, bot);
+  s.grant("send", "ask");
+  const [mine, elsewhere, there] = [await s.chat(), await s.chat(), await s.chat()];
+  const others = await s.start(there);
+  const waits = async (
+    { call, card }: Awaited<ReturnType<typeof s.chat>>,
+    subject: string,
+    address = DESK,
+  ) => {
+    const opened = card();
+    const reply = call("save_gmail_draft", { ...DRAFT, subject }, address);
+    return { requestId: await opened, reply };
+  };
+  const ended = await waits(mine, "Mine");
+  const club = await waits(elsewhere, "Club", CLUB);
+  const other = await waits(others, "Other");
+  for (const capability of ["send", "read", "calendar-read"]) s.grant(capability, "off");
+  expect(mine.cards()).toMatchObject([{ status: "open" }]);
+  s.grant("draft", "off");
+  expect(await ended.reply).toEqual({ refused: true, text: ACCESS_ENDED });
+  for (const [chat, { requestId, reply }] of [
+    [elsewhere, club],
+    [others, other],
+  ] as const) {
+    expect(chat.cards()).toMatchObject([{ status: "open" }]);
+    chat.answer(requestId, "allow_once");
+    expect(await reply).toMatchObject({ refused: false });
+  }
+  expect(s.fake.drafts).toHaveLength(2);
+  expect(s.fake.sent).toEqual([]);
+});
+
+it("#6664: a draft already on its way to Gmail as access ends keeps its yes and is never said to be unsaved", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const reached = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  s.fake.beforeApi = async () => {
+    reached.resolve();
+    await held.promise;
+  };
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  answer(await opened, "allow_once");
+  await reached.promise;
+  s.grant("draft", "off");
+  expect(cards()).toMatchObject([{ status: "answered", answer: { optionId: "allow_once" } }]);
+  expect(cards()[0]!.action).not.toHaveProperty("accessEnded");
+  held.resolve();
+  const { refused, text } = await reply;
+  expect(refused).toBe(true);
+  expect(text).toContain("A draft may already be saved there");
+  expect(s.fake.drafts).toHaveLength(1);
 });
 
 it.each(ALL)(
@@ -1593,6 +1757,27 @@ it("#5153: a bot with Full access saves a draft with no card", async () => {
     cc: WHOLE.cc,
     subject: WHOLE.subject,
   });
+});
+
+it("#6667: with Save drafts alone on, one approved draft is saved, mail isn't read, nothing is sent and another bot gets nothing", async () => {
+  const s = await setup();
+  s.grant("draft");
+  const { call, card, cards, answer } = await s.chat();
+  const opened = card();
+  const reply = call("save_gmail_draft", WHOLE);
+  answer(await opened, "allow_once");
+  expect(await reply).toMatchObject({ refused: false });
+  expect(s.fake.api).toEqual(["POST /gmail/v1/users/me/drafts"]);
+  expect(savedDraft(s.fake.drafts[0]!)).toMatchObject({ to: WHOLE.to, subject: WHOLE.subject });
+  // The same chat can't read or send, and is refused with no card.
+  expect((await call("read_gmail")).refused).toBe(true);
+  expect((await call("send_gmail", DRAFT)).refused).toBe(true);
+  expect(cards()).toHaveLength(1);
+  expect(s.fake.api).toHaveLength(1);
+  expect(s.fake.sent).toEqual([]);
+  expect(s.record.shell().connections!.find(({ address }) => address === DESK)!.grants).toEqual([
+    expect.objectContaining({ botId: BOT, capability: "draft", mode: "allow" }),
+  ]);
 });
 
 it.each([
@@ -1968,5 +2153,68 @@ it.each(
     expect(s.history(now === "its own" ? DESK : NOBODY)).toEqual([[capability, "blocked"]]);
     if (now !== "nobody's") expect(s.history(now === "its own" ? CLUB : DESK)).toEqual([]);
     expect(s.guesses()).toEqual([]);
+  },
+);
+
+it("#8156: after a service read the source and both new runs in a branch can read with approval", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  const { taskId, turnId } = await s.chat();
+  s.commit("turn.hand", { turnId, told: [] });
+  s.record.viewMarking((_, keep) => keep(turnId, "read_service"));
+  const messageId = randomUUID();
+  s.commit("turn.message", { turnId, messageId, text: "A plan", whole: true });
+  s.end(turnId);
+  const next = s.commit("task.branch", { taskId, messageId }, OWNERS).receipt.made[0]!;
+  expect(await (await s.started(s.send(taskId))).asksToRead()).toBe(true);
+  const first = await s.started(s.send(next));
+  expect(await first.asksToRead()).toBe(true);
+  expect(await (await s.next(first)).asksToRead()).toBe(true);
+});
+
+it.each([
+  { person: true, read: true },
+  { person: false, read: true },
+  { person: false, read: false },
+])(
+  "#8156: moving a branch after deleting both sources preserves approval (person message $person, service read $read)",
+  async ({ person, read }) => {
+    const s = await setup();
+    const there = await otherComputer();
+    const { commit, record } = there;
+    const taskId = there.chat("Source");
+    const sent = commit("message.send", { taskId, text: "Plan" });
+    const turnId = String(sent.events[0]!.payload.startsTurn);
+    commit("turn.begin", { turnId, subscriptionId: "codex" });
+    commit("turn.hand", { turnId, told: [] });
+    // A routine's request, for instance, stays behind while the reply travels.
+    if (!person)
+      there.db.prepare("UPDATE messages SET check_in_id = 'routine' WHERE task_id = ?").run(taskId);
+    if (read) record.viewMarking((_, keep) => keep(turnId, "read_service"));
+    const messageId = randomUUID();
+    commit("turn.message", { turnId, messageId, text: "A plan", whole: true });
+    commit("turn.end", { turnId, status: "finished" });
+    const first = commit("task.branch", { taskId, messageId }).receipt.made[0]!;
+    commit("task.delete", { taskId });
+    const reply = record.snapshot(first).messages.find((m) => m.role === "bot")!;
+    const next = commit("task.branch", { taskId: first, messageId: reply.id }).receipt.made[0]!;
+    commit("task.delete", { taskId: first });
+    commit("task.rename", { taskId: next, title: "Branch" });
+    expect(record.view((state) => state.allFrom(next, state.ownerPerson()!))).toBe(!read);
+    const leave = leavingFor(
+      ownBots({ ...there, closeBot: async () => {} }),
+      ...([there.botsRoot, "join", there.botId, true, true, MOVED_LIMITS] as const),
+    );
+    // An older home ignores the mark, so the bot stays until that computer is updated.
+    if (!person && read) await expect(leave).rejects.toThrow(MOVE_NO_LIMITS);
+    else await leave;
+    const { botId, chatOf } = await moveTo(s, there);
+    s.db.prepare(HERE).run(botId);
+    s.grant("calendar-read", "allow", DESK, botId);
+    const moved = chatOf("Branch");
+    expect(s.record.snapshot(moved).messages.map((m) => m.text)).toEqual(
+      person ? ["Plan", "A plan"] : ["A plan"],
+    );
+    expect(await (await s.started(s.send(moved))).asksToRead()).toBe(read);
   },
 );

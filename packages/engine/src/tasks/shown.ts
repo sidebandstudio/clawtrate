@@ -2,15 +2,30 @@
 // read it, whichever of them loads first.
 
 /** Of a message's row: it is no line only the owner is sent (`bots/changes.ts`). */
-export const ANYONES = "COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'";
+const ANYONES = "COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'";
 
 /**
- * The place of a task's last message that anyone may see, as SQL on the row `tasks`: a line only
- * the owner is sent isn't one.
+ * Of a message's row, under the row `tasks`: its time counts as its task's. Not that of a line only
+ * the owner is sent, nor of the line that says where an imported chat's own task came from.
  */
+export const TIMES_ITS_TASK = `${ANYONES}
+  AND NOT (tasks.imported = 1 AND COALESCE(messages.source, '') LIKE 'import-line:%')`;
+
+/** The place of a task's last message whose time is the task's, as SQL on the row `tasks`. */
 export const LAST_SHOWN = `(SELECT ordinal FROM messages WHERE task_id = tasks.id
-           AND ${ANYONES}
+           AND ${TIMES_ITS_TASK}
            ORDER BY ordinal DESC LIMIT 1)`;
+
+/** Of how many of a task's last messages the newest is looked for. */
+export const LAST_ROWS = 10;
+
+/**
+ * When a task's newest message whose time is the task's was written, as SQL on the row `tasks`. The
+ * last one can be older than those above it: it waited while they were said, and stands where it ran.
+ */
+export const LAST_SHOWN_AT = `(SELECT MAX(created_at) FROM (SELECT created_at FROM messages
+           WHERE task_id = tasks.id AND ${TIMES_ITS_TASK}
+           ORDER BY ordinal DESC LIMIT ${LAST_ROWS}))`;
 
 /**
  * The place of the last thing said in a task, as SQL on the row `tasks`: by the person, its bot or

@@ -101,7 +101,7 @@ it.each([
   [
     "a lost answer, as the desktop app passes it on",
     new Error(
-      "Error invoking remote method 'command': OutcomeUnknownError: The engine didn't confirm it.",
+      "Error invoking remote method 'command': OutcomeUnknownError: Your bots' computer didn't confirm this. Check whether it changed before you try again.",
     ),
     "This may not have gone through.",
   ],
@@ -144,13 +144,13 @@ it.each([
     "the account is from before",
     { you: { answer: false, decline: true }, canAnswer: [{ owner: true, you: true }] },
     ["Don’t send"],
-    "Only Clawtrate on Studio, where desk@example.com was connected, can send this email.",
+    "Clawtrate on Studio, where desk@example.com was connected, can send this email.",
   ],
   [
     "the engine doesn't say",
     {},
     ["Don’t send"],
-    "Only Clawtrate on Studio, where desk@example.com was connected, can send this email.",
+    "Clawtrate on Studio, where desk@example.com was connected, can send this email.",
   ],
 ] as const)(
   "#4146: on a paired device the card offers what the engine says and names who can send: %s",

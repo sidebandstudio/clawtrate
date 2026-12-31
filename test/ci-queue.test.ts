@@ -352,6 +352,17 @@ it("#2761: main links the passing queue run for this commit and every selected j
   ]);
 });
 
+it("#312: main can reuse Windows checks only if both halves and the probe passed in the queue", async () => {
+  for (const name of ["windows", "windows-engine", "windows-probe"]) {
+    const rest = jobs.filter((job) => job.name !== name);
+    for (const conclusion of ["skipped", "cancelled", "failure", undefined]) {
+      const result = conclusion ? [...rest, { ...passed, name, run_id: run.id, conclusion }] : rest;
+      const request = actions(runs, { total_count: result.length, jobs: result });
+      expect(await passedQueueRun(push, ["windows"], request, checkout), name).toBeUndefined();
+    }
+  }
+});
+
 it("#2761: a native test result cannot stand in for an installer or vice versa", async () => {
   for (const os of ["macos", "windows"] as const) {
     const installer = `${os}-package` as const;

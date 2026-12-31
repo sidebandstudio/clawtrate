@@ -9,6 +9,7 @@ export const HERMES_WHY = {
   newer: "written by a newer Hermes",
   notClosed: "Hermes was not closed cleanly; open and close it once",
   notShown: "not shown in Hermes",
+  changedWhileRead: "changed in Hermes while the chat was read",
   noPrompt: "no prompt",
   olderSchedule: "a schedule in an older form",
   unknown: "unknown kind",

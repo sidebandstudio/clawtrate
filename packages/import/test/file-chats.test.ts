@@ -1,9 +1,10 @@
 import { linkSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { MAX_CHAT_EVENTS, MAX_LINE_CHARS } from "../src/limits.ts";
 import { readOpenClawHome, summarize, type OpenClawHome } from "../src/index.ts";
+import { Forward } from "../src/streams.ts";
 import { agentDatabase, all, message, treeHash, write, writeChat } from "./make-home.ts";
 
 const SESSIONS = "agents/main/sessions";
@@ -130,6 +131,36 @@ describe("chats an older OpenClaw kept as files", () => {
     expect(treeHash(dir)).toEqual(before);
   });
 
+  it("#8006: only replies still in the chat at the end of the copy need another import", async () => {
+    for (const goBack of [false, true]) {
+      const dir = fileHome();
+      const home = readOpenClawHome(dir);
+      const reading = home.bots[0]!.chats[0]!.messages();
+      expect((await reading.next()).value?.text).toBe("Tomatoes?");
+      const extra = [
+        { ...message("a4", "assistant", "Discarded"), parentId: "a3" },
+        { ...message("b4", "assistant", "Replacement"), parentId: "a3" },
+        ...(goBack ? [{ type: "leaf", id: "l2", parentId: "b4", targetId: "a3" }] : []),
+      ];
+      writeFileSync(
+        join(dir, SESSIONS, "f-1.jsonl"),
+        extra.map((e) => JSON.stringify(e) + "\n").join(""),
+        { flag: "a" },
+      );
+      const before = treeHash(dir);
+      await all({ [Symbol.asyncIterator]: () => reading });
+      expect(summarize(home).each[0]?.left.messagesNotReadYet).toBe(goBack ? 0 : 1);
+      const retry = await texts(readOpenClawHome(dir));
+      expect(retry[0]?.[2]).toEqual([
+        "Tomatoes?",
+        "Water daily.",
+        "Thanks",
+        ...(goBack ? [] : ["Replacement"]),
+      ]);
+      expect(treeHash(dir)).toEqual(before);
+    }
+  });
+
   it("come back once when the database has them too: the database's", async () => {
     const dir = fileHome();
     const db = agentDatabase(join(dir, "agents/main/agent/openclaw-agent.sqlite"));
@@ -213,6 +244,39 @@ describe("the files an older chat list names", () => {
       home.skipped.find((each) => each.where.endsWith(`(agent:main:${key})`))?.why;
     expect(why("new")).toBe("written by a newer OpenClaw");
     expect(why("hard")).toBe("a file with more than one name");
+  });
+
+  it("#7896: a discarded answer stays out when a chat file changes during import", async () => {
+    const question = { ...message("m1", "user", "When?"), parentId: null };
+    const shown = { ...message("m2", "assistant", "Friday"), parentId: "m1" };
+    const hidden = { ...message("m3", "assistant", "Saturday"), parentId: "m1" };
+    const leaf = { type: "leaf", id: "l1", parentId: "m3", targetId: "m2" };
+    const dir = listHome(
+      { main: { sessionId: "f-1" } },
+      { "f-1.jsonl": transcript("f-1", [question, shown, hidden, leaf]) },
+    );
+    const home = readOpenClawHome(dir);
+    // Both versions show Friday. Only the order on disk changes between navigation and reading.
+    const take = Forward.prototype.take;
+    const spy = vi.spyOn(Forward.prototype, "take").mockImplementationOnce(function (
+      this: Forward<unknown>,
+      wanted,
+    ) {
+      writeFileSync(
+        join(dir, SESSIONS, "f-1.jsonl"),
+        transcript("f-1", [question, hidden, shown, leaf]),
+      );
+      return take.call(this, wanted);
+    });
+    try {
+      expect(await texts(home)).toEqual([["main", "file", ["When?"]]]);
+      expect(summarize(home).each[0]?.left.messagesNotReadYet).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+    const before = treeHash(dir);
+    expect(await texts(readOpenClawHome(dir))).toEqual([["main", "file", ["When?", "Friday"]]]);
+    expect(treeHash(dir)).toEqual(before);
   });
 
   it("report a line that is JSON but not an object as unreadable", async () => {

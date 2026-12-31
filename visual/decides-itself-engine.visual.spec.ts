@@ -21,6 +21,7 @@ const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 const CHAT = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const TITLE = "Otto won't be held to asking first on Kiro.";
 const TEXT = "Kiro decides by itself when it asks.";
+const HERE = "Your next message in this chat uses Kiro. The conversation so far goes along.";
 
 type Host = {
   clawtrateFixture: {
@@ -118,6 +119,20 @@ const refuse = (page: Page, refusal: Host["refuse"]) =>
     (window as unknown as Host).refuse = refusal;
   }, refusal);
 
+/** Kiro has listed its models, and picks `auto` itself. */
+const kiroLists = (page: Page) =>
+  page.evaluate(() => {
+    (window as unknown as Host).clawtrateFixture.setState((state) => {
+      const pick = state.accounts.models.find(({ provider }) => provider === "kiro")!;
+      const models = [
+        ...state.accounts.models.filter((each) => each !== pick),
+        { ...pick, startingModelId: "auto" },
+        { ...pick, id: "auto", name: "Auto" },
+      ];
+      return { ...state, accounts: { ...state.accounts, models } };
+    });
+  });
+
 /** The Runs on sheet of Otto's settings, open. */
 async function runsOn(page: Page) {
   await page.getByTestId("bot-settings").locator('[data-bs="subscription"]').click();
@@ -125,7 +140,20 @@ async function runsOn(page: Page) {
   await expect(sheet).toBeVisible();
   return sheet;
 }
+/** Presses Kiro, then Move, on the model of its own that it shows first. */
+async function toKiro(page: Page) {
+  const sheet = page.getByRole("dialog", { name: "Otto runs on" });
+  await sheet.getByRole("radio", { name: /^Kiro/ }).click();
+  await expect(sheet.getByRole("button", { name: "Model: Auto" })).toBeVisible();
+  await sheet.getByRole("button", { name: "Move", exact: true }).click();
+}
 const question = (page: Page) => page.getByRole("alertdialog", { name: TITLE });
+/** The yes to what the change does in the open chat, where nothing else is asked. */
+const change = (page: Page) =>
+  page
+    .getByRole("alertdialog", { name: /^Change to / })
+    .getByRole("button", { name: "Change", exact: true })
+    .click();
 
 /** Otto's own move from Kiro to Claude Code, the last line of its chat. */
 const movedItself = (page: Page) =>
@@ -163,9 +191,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }) => {
         await openFixture(page, PANE, theme);
         await onEngine(page, "claude", "ask");
+        await kiroLists(page);
         const sheet = await runsOn(page);
-        await sheet.getByRole("radio", { name: /^Kiro/ }).click();
-        await expect(question(page)).toContainText(TEXT);
+        await toKiro(page);
+        await expect(question(page)).toContainText(`${TEXT} ${HERE}`);
         await expect(question(page).getByRole("button")).toHaveText(["Cancel", "Change to Kiro"]);
         expect(await sent(page)).toEqual([]);
         await picture(question(page), `decides-itself-runs-on-${theme}-${size.name}.png`);
@@ -191,7 +220,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(sheet).not.toContainText(TITLE);
         await sheet.getByRole("radio", { name: /^Kiro/ }).click();
         await expect(sheet.getByText(`${TITLE} ${TEXT}`)).toBeVisible();
-        await expect(move).toHaveAccessibleDescription(`${TITLE} ${TEXT}`);
+        await expect(move).toHaveAccessibleDescription(`${HERE} ${TITLE} ${TEXT}`);
         await picture(page, `decides-itself-works-on-${theme}-${size.name}.png`);
         await move.click();
         await expect(sheet).toHaveCount(0);
@@ -238,19 +267,73 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   }
 }
 
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`A bot that changes its program at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6619: Runs on names the model a program picks and what goes back in the bot's chats, and one that has listed no model says why the bot stays", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE);
+      await onEngine(page, "claude", "full");
+      await page.evaluate(() => {
+        (window as unknown as Host).clawtrateFixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((each) =>
+            each.id === "otto" ? { ...each, ownModels: { chats: 2 } } : each,
+          ),
+          accounts: {
+            ...state.accounts,
+            models: state.accounts.models.map((each) =>
+              each.provider === "codex" ? { ...each, today: "GPT-5.6" } : each,
+            ),
+          },
+        }));
+      });
+      const sheet = await runsOn(page);
+      const back = "2 chats have their own model. They go back to Otto's.";
+      const codex = sheet.getByRole("radio", { name: /^Codex/ });
+      await expect(codex).toHaveAccessibleDescription(back);
+      await expect(codex.getByTestId("move-model")).toHaveText("Model: GPT-5.6");
+      await expect(sheet.getByRole("radio", { name: /^Claude/ })).not.toHaveAccessibleDescription(
+        back,
+      );
+      await picture(sheet, `runs-on-own-models-dark-${size.name}.png`);
+
+      await sheet.getByRole("radio", { name: /^Kiro/ }).click();
+      const why = sheet.getByText(
+        "Kiro needs a model before Otto can switch. Try again once its models have loaded.",
+      );
+      const move = sheet.getByRole("button", { name: "Move", exact: true });
+      await expect(why).toBeVisible();
+      await expect(move).toBeDisabled();
+      await picture(sheet, `runs-on-no-model-yet-dark-${size.name}.png`);
+      await kiroLists(page);
+      await expect(why).toHaveCount(0);
+      await expect(sheet.getByText(back)).toBeVisible();
+      await move.click();
+      await change(page);
+      await expect(sheet).toHaveCount(0);
+      expect(await sent(page)).toEqual([
+        expect.objectContaining({ account: "kiro:kiro", model: "auto" }),
+      ]);
+    });
+  });
+}
+
 test.describe("An agent that decides when it asks", () => {
   test.use(contextFor(SIZES[0]!));
 
   test("#2990: Cancel and Escape change nothing, and Runs on stays open", async ({ page }) => {
     await openFixture(page, PANE);
     await onEngine(page, "claude", "ask");
+    await kiroLists(page);
     const sheet = await runsOn(page);
-    const kiro = sheet.getByRole("radio", { name: /^Kiro/ });
-    await kiro.click();
+    await toKiro(page);
     await question(page).getByRole("button", { name: "Cancel" }).click();
     await expect(question(page)).toHaveCount(0);
     await expect(sheet).toBeVisible();
-    await kiro.click();
+    await sheet.getByRole("button", { name: "Move", exact: true }).click();
     await expect(question(page)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(question(page)).toHaveCount(0);
@@ -258,7 +341,7 @@ test.describe("An agent that decides when it asks", () => {
     expect(await sent(page)).toEqual([]);
   });
 
-  test("#2990: a bot that works without asking, or goes to Codex, changes on the first press", async ({
+  test("#2990: a bot that works without asking, or goes to Codex, changes with no question about it", async ({
     page,
   }) => {
     for (const [permissions, name, account] of [
@@ -267,13 +350,16 @@ test.describe("An agent that decides when it asks", () => {
     ] as const) {
       await openFixture(page, PANE);
       await onEngine(page, "claude", permissions);
+      await kiroLists(page);
       const sheet = await runsOn(page);
-      await sheet.getByRole("radio", { name }).click();
+      if (account === "kiro:kiro") await toKiro(page);
+      else await sheet.getByRole("radio", { name }).click();
+      await change(page);
       await expect(sheet).toHaveCount(0);
-      const [change, ...more] = await sent(page);
+      const [changed, ...more] = await sent(page);
       expect(more).toEqual([]);
-      expect(change).toMatchObject({ type: "changeBotAccount", account });
-      expect(change).not.toHaveProperty("withoutAsking");
+      expect(changed).toMatchObject({ type: "changeBotAccount", account });
+      expect(changed).not.toHaveProperty("withoutAsking");
     }
   });
 
@@ -282,9 +368,11 @@ test.describe("An agent that decides when it asks", () => {
   }) => {
     await openFixture(page, PANE);
     await onEngine(page, "claude", "full");
+    await kiroLists(page);
     const sheet = await runsOn(page);
     await refuse(page, { words: "Nothing was changed.", asksNow: true });
-    await sheet.getByRole("radio", { name: /^Kiro/ }).click();
+    await toKiro(page);
+    await change(page);
     await expect(question(page)).toBeVisible();
     await expect(sheet.getByRole("alert")).toHaveCount(0);
     await question(page).getByRole("button", { name: "Change to Kiro" }).click();
@@ -300,8 +388,9 @@ test.describe("An agent that decides when it asks", () => {
   }) => {
     await openFixture(page, PANE);
     await onEngine(page, "claude", "ask");
+    await kiroLists(page);
     const sheet = await runsOn(page);
-    await sheet.getByRole("radio", { name: /^Kiro/ }).click();
+    await toKiro(page);
     await refuse(page, { words: "That bot is deleting." });
     await question(page).getByRole("button", { name: "Change to Kiro" }).click();
     await expect(question(page)).toHaveCount(0);

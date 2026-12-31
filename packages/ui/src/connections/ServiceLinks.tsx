@@ -566,16 +566,17 @@ export function useServiceLinks({
             id={key}
             mark={<ServiceMark service={group.service} size={20} />}
             name={<PlaceName service={group.service} where={where} />}
+            // As on a Google account's row, the name has said where.
             line={
               <>
-                {where}
+                <span aria-hidden="true">
+                  {where}
+                  {needs && " · "}
+                </span>
                 {needs && (
-                  <>
-                    {" · "}
-                    <span className="cx-needs" data-tone="warn">
-                      {needsWords(needs)}
-                    </span>
-                  </>
+                  <span className="cx-needs" data-tone="warn">
+                    {needsWords(needs)}
+                  </span>
                 )}
                 {stands && <span className="cx-second">{stands}</span>}
               </>

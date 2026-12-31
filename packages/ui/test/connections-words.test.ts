@@ -2,16 +2,21 @@
 // the question before Remove, an attempt's outcome, and which attempts are today's.
 import {
   HostReplyLost,
+  initialState,
   type Bot,
+  type ClawtrateBridge,
   type GoogleAccount,
   type GoogleActivity,
   type GoogleSendActivity,
 } from "@clawtrate/core";
+import { FAULT_UNKNOWN } from "@clawtrate/engine/wire";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { mailWords } from "../src/cards/mail-words.ts";
 import { AbilityRows } from "../src/connections/AccountPage.tsx";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { SignInDialog } from "../src/connections/ConnectGoogle.tsx";
 import { ConnectionsList } from "../src/connections/ConnectionsList.tsx";
 import {
   ABILITY_WORDS,
@@ -20,6 +25,7 @@ import {
   accountNeeds,
   accountState,
   allowedFor,
+  answerLost,
   attemptName,
   attemptWords,
   changeFailed,
@@ -38,6 +44,9 @@ import {
   startOfDay,
   todays,
 } from "../src/connections/words.ts";
+import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
+
+setUpRailWorld();
 
 const desk: GoogleAccount = {
   id: "desk",
@@ -197,12 +206,9 @@ describe("Connections words", () => {
     expect(hasAccess(desk, "june")).toBe(false);
   });
 
-  it("#4249: names an attempt to send, and never says that no bot can send", () => {
+  it("#4249: names an attempt to send as Send email, and a draft as Save drafts", () => {
     expect(attemptName("send")).toBe("Send email");
     expect(attemptName("draft")).toBe("Save drafts");
-    expect(ACCESS_WORDS.whyNote).toBe(
-      "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
-    );
   });
 
   it("#4249: Remove's question names the bot and the account, and that other bots keep theirs", () => {
@@ -225,7 +231,13 @@ describe("Connections words", () => {
     expect(changeFailed(lost)).toBe(line);
     // The browser's host passes only the words, and the desktop app puts Electron's before them.
     for (const before of ["", "Error invoking remote method 'x': OutcomeUnknownError: "])
-      expect(changeFailed(new Error(`${before}The engine didn't confirm it.`))).toBe(line);
+      expect(
+        changeFailed(
+          new Error(
+            `${before}Your bots' computer didn't confirm this. Check whether it changed before you try again.`,
+          ),
+        ),
+      ).toBe(line);
     // The browser lost its own host first: the change may still have gone.
     expect(changeFailed(new HostReplyLost())).toBe(line);
     const refused = "The bot or account has changed.";
@@ -244,9 +256,19 @@ describe("Connections words", () => {
     expect(over("TypeError", fault)).toBe(ACCESS_WORDS.unknown);
     expect(over("TypeError [ERR_INVALID_ARG_TYPE]", fault)).toBe(ACCESS_WORDS.unknown);
     expect(changeFailed(new TypeError(fault))).toBe(ACCESS_WORDS.unknown);
-    // All the engine says of a fault of its own.
+    // What the engine says of a fault of its own, where it can't tell whether the change was made.
+    expect(over("EngineRefusal", FAULT_UNKNOWN)).toBe(ACCESS_WORDS.unknown);
+    expect(changeFailed(new Error(FAULT_UNKNOWN))).toBe(ACCESS_WORDS.unknown);
+    // The same from an engine before it had words for that.
     expect(over("EngineRefusal", "failed")).toBe(ACCESS_WORDS.unknown);
     expect(changeFailed(new Error("failed"))).toBe(ACCESS_WORDS.unknown);
+  });
+
+  it("#7303: a change the engine can't tell the outcome of counts as one with no answer, a refusal doesn't", () => {
+    for (const before of ["", "Error invoking remote method 'x': EngineRefusal: "]) {
+      expect(answerLost(new Error(before + FAULT_UNKNOWN))).toBe(true);
+      expect(answerLost(new Error(`${before}Nothing was changed.`))).toBe(false);
+    }
   });
 
   it("says an attempt was allowed or refused, Ask among the refused", () => {
@@ -350,7 +372,90 @@ describe("Send email's words", () => {
 
   it("#4244: no words here say that no bot can send, and drafts are said never to send", () => {
     expect(ACCESS_WORDS.whyNote).toBe(
-      "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
+      "Google has one permission for drafts and sending, so it mentions sending. Save drafts alone never sends: a draft stays in Gmail until you send it.",
     );
+  });
+});
+
+describe("Sending, as the pages say it together", () => {
+  const PIP = { id: "pip", name: "Pip" } as Bot;
+  const APPROVED = "An email goes only when Send email is on Ask and you approve that email.";
+  const offer = { groups: ["mail" as const, "calendar" as const], disconnect: true };
+  const holding = (send?: "ask" | "stale", more: Partial<GoogleAccount> = {}): GoogleAccount => ({
+    ...desk,
+    bots: [{ botId: "pip", allowed: ["draft"], renew: [], stored: true, ...(send && { send }) }],
+    ...more,
+  });
+  const bridge = {
+    getState: () => initialState,
+    subscribe: () => () => {},
+  } as unknown as ClawtrateBridge;
+  const rows = (account: GoogleAccount, canAsk: boolean | null, bot = PIP) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(AbilityRows, {
+          ...{ account, bot, busy: false, offer, onToggle: () => {} },
+          send: canAsk === null ? null : { canAsk, reviewed: 1, onChoose: () => {} },
+        }),
+      }),
+    ).replaceAll("&#x27;", "'");
+  /** Gmail's line on the card a sign-in starts from, where this app doesn't offer Ask. */
+  const connecting = async (...accounts: GoogleAccount[]) => {
+    let tree!: ReturnType<typeof create>;
+    await act(() => {
+      tree = create(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(SignInDialog, {
+            ...{ of: { kind: "connect" as const }, offer, accounts, reviewed: 1 },
+            stamp: { gatewayId: "engine", target: 1, hello: 1 },
+            fallbackFocus: { current: null },
+            ...{ onDone: () => {}, onAgain: () => {}, onShow: () => {}, onClose: () => {} },
+          }),
+        }),
+      );
+    });
+    const line = tree.root.findAll(
+      ({ type, props }) => type === "small" && String(props.id).endsWith("-mail-line"),
+    );
+    const said = line.map(textOf);
+    await act(() => tree.unmount());
+    return said;
+  };
+
+  it("#6672: where sending isn't available, Save drafts' note says why Google mentions it and names no setting for it", async () => {
+    for (const account of [holding(), holding("stale")]) {
+      const page = rows(account, null);
+      expect(page).toContain(ACCESS_WORDS.whyNote);
+      expect(page).toContain("Not available yet.");
+      expect(page).not.toContain(APPROVED);
+      expect(page).not.toMatch(/on Ask|approv/);
+    }
+    expect(await connecting(holding())).toEqual([
+      "Read mail and save drafts. Google will mention sending; no bot can send.",
+    ]);
+  });
+
+  it("#6672: with Ask recorded for the bot, the note, the row and the connect card all say an email waits for approval", async () => {
+    const page = rows(holding("ask"), null);
+    expect(page).toContain(`${ACCESS_WORDS.whyNote} ${APPROVED}`);
+    expect(page).toContain("Requires your approval every time.");
+    expect(page).not.toContain("Not available yet.");
+    expect(await connecting(holding("ask"))).toEqual([
+      "Read mail and save drafts. Send an email only after you approve it.",
+    ]);
+    // Another bot on that account can't send, and its note doesn't say it could.
+    expect(rows(holding("ask"), null, { id: "otto", name: "Otto" } as Bot)).not.toContain(APPROVED);
+  });
+
+  it("#6672: where Ask can be chosen the note says what it takes, and nowhere that it can't", () => {
+    expect(rows(holding(), true)).toContain(APPROVED);
+    // Not from this device, not with this sign-in, and not on this bot's model.
+    expect(rows(holding(), false)).not.toContain(APPROVED);
+    expect(rows(holding(undefined, { offered: ["calendar-read"] }), true)).not.toContain(APPROVED);
+    expect(
+      rows(holding(), true, { ...PIP, google: { access: "Not on this model." } }),
+    ).not.toContain(APPROVED);
   });
 });

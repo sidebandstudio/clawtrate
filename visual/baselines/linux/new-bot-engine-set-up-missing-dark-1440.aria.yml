@@ -1,0 +1,14 @@
+- dialog "Set up OpenCode":
+  - heading "Set up OpenCode" [level=2]
+  - list:
+    - listitem:
+      - paragraph: OpenCode
+      - paragraph: Step 1 of 2
+      - list:
+        - listitem:
+          - paragraph: Install OpenCode
+          - paragraph: Use OpenCode without an account or with your own provider. Not on this Mac.
+          - button "Install OpenCode": Install
+        - listitem:
+          - paragraph: Use OpenCode's models
+  - button "Done"

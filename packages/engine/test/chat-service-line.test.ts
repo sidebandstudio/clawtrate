@@ -321,6 +321,9 @@ it("#5859: an engine too old for the service says so, tries again only after an 
   expect(service.tried).toBe(2);
   engine.clock.advance(17 * 60_000);
   await soon(() => expect(service.tried).toBe(3));
+  // It says so since the try before. This one has ended once the next is set, over an hour away.
+  const next = () => engine.clock.due().map((at) => (at - engine.clock.now()) / 60_000);
+  await soon(() => expect(next().some((away) => away > 59 && away <= 75)).toBe(true));
   await outdated();
   // The person asks for it.
   await engine.call("retry");

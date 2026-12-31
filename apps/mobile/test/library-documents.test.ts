@@ -1,5 +1,5 @@
-// A document a bot sent in several formats, in the iPhone Library (the task's files, "Handed
-// over"), by the desktop Library's rules (#3324): its files are one row by the document's id,
+// A document a bot sent in several formats, in the iPhone Library (the task's files, "Sent
+// in chat"), by the desktop Library's rules (#3324): its files are one row by the document's id,
 // never by a name, at the place of its newest format; the row is the document's name and one chip
 // per format, each opening its own file.
 
@@ -9,7 +9,9 @@ import {
   type BridgeCommand,
   type ChatFile,
   type ClawtrateState,
+  type HandedFileList,
 } from "@clawtrate/core";
+import { NotAvailable } from "@clawtrate/engine-client";
 import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, expect, it, vi } from "vitest";
@@ -64,6 +66,11 @@ const BOT = { id: "ada", name: "Ada" } as Bot;
 const TASK = { key: "task-1", botId: "ada", sessionId: "task-1", title: "Water the beds" };
 const state: ClawtrateState = {
   ...initialState,
+  discovery: {
+    ...initialState.discovery,
+    status: "ready",
+    tasksRead: { ...stamp, connectedAt: 5 },
+  },
   connection: { ...initialState.connection, status: "connected", ...stamp, connectedAt: 5 },
 };
 const REPORT = "0f8fad5b-d9cb-469f-a165-70867728950e";
@@ -85,8 +92,12 @@ afterEach(() => {
 });
 
 async function draw(...items: ReturnType<typeof handed>[]) {
-  const send = vi.fn(async (command: BridgeCommand) => {
-    if (command.type === "listTaskFiles") return new Promise(() => {});
+  let shown = state;
+  const list = vi.fn<(after: number | null | undefined) => Promise<HandedFileList>>();
+  const shareFile = vi.fn(async () => "dismissed");
+  const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
+    if (command.type === "listHandedFiles") return list(command.after);
+    if (command.type === "listTaskFiles") return { files: [], omitted: 0, checkedAt: 1 };
     if (command.type === "readChatFile")
       return { status: "content", bytes: 3, transfer: { id: null, chunks: 1, data: "AQID" } };
     throw new Error(`unexpected ${command.type}`);
@@ -95,13 +106,13 @@ async function draw(...items: ReturnType<typeof handed>[]) {
   const runtime = {
     send,
     previews: { open, thumbnail: async () => null },
-    client: { store: { get: () => state, subscribe: () => () => {} } },
+    client: { store: { get: () => shown, subscribe: () => () => {} } },
     redact: (text: string) => text,
     readOn: () => ({ ...stamp, connectedAt: 5 }),
-    shareFile: async () => "dismissed",
+    shareFile,
     engine: true,
   } as unknown as Runtime;
-  const tree = (shown: typeof items) =>
+  const tree = (messages: typeof items, hasMore = false, key = TASK.key, besideChat = false) =>
     createElement(
       RuntimeContext.Provider,
       { value: runtime },
@@ -109,11 +120,12 @@ async function draw(...items: ReturnType<typeof handed>[]) {
         ThemeContext.Provider,
         { value: themeFor("dark") },
         createElement(TaskInfo, {
-          state,
+          state: shown,
           opened: stamp,
-          task: { ...TASK, status: "idle", updatedAt: 1, preview: null, unread: false },
+          besideChat,
+          task: { ...TASK, key, status: "idle", updatedAt: 1, preview: null, unread: false },
           bot: BOT,
-          transcript: transcript(TASK.key, shown),
+          transcript: transcript(key, messages, { hasMore }),
           onClose: () => {},
           left: 0,
           onPreviewChat: undefined,
@@ -130,6 +142,13 @@ async function draw(...items: ReturnType<typeof handed>[]) {
   drawn.push(renderer);
   return Object.assign(renderer, {
     open,
+    list,
+    send,
+    shareFile,
+    partial: (messages = items, connection = state.connection, key = TASK.key, beside = false) => {
+      shown = { ...state, connection };
+      return act(async () => renderer.update(tree(messages, true, key, beside)));
+    },
     show: (...next: typeof items) => act(async () => renderer.update(tree(next))),
   });
 }
@@ -276,4 +295,183 @@ it("#1488: retrying a document format returns focus to the same button on close"
   expect(focus).not.toHaveBeenCalled();
   await press(renderer, "Try again to open the file");
   expect(focus).toHaveBeenCalledExactlyOnceWith("Open report.docx", "focus");
+});
+
+const listed = (seq: number) => ({
+  artifactId: `f${seq}`,
+  name: `report-${seq}.pdf`,
+  mimeType: "application/pdf",
+  sizeBytes: 3,
+  seq,
+  at: seq,
+});
+const more = "Show more files sent in chat";
+
+const delivery = (seq: number) => ({ ...handed(`m${seq}`, seq, listed(seq)), handedOrdinal: seq });
+
+it("#8192: a smaller snapshot after reconnect keeps the files between it and the old history", async () => {
+  const prior = [delivery(2), delivery(3)];
+  const renderer = await draw(...prior);
+  const back = { ...state.connection, hello: state.connection.hello + 1, connectedAt: 6 };
+  const files = [4, 3, 2, 1].map(listed);
+  renderer.list.mockImplementation(async (after) => ({
+    files: files.filter((file) => after == null || file.seq < after),
+    total: files.length,
+    next: null,
+  }));
+  await renderer.partial(prior, { ...state.connection, status: "disconnected" });
+  await renderer.partial(prior, back);
+  await renderer.partial([delivery(4)], back);
+  expect(rows(renderer)).toEqual(files.map((file) => `file: ${file.name}`));
+  expect(renderer.list.mock.calls).toEqual([[null]]);
+});
+
+it("#8192: one Show more gets past a full page loaded behind the sheet", async () => {
+  const renderer = await draw();
+  const all = Array.from({ length: 60 }, (_, i) => listed(60 - i));
+  renderer.list.mockImplementation(async (after) => {
+    const left = all.filter((file) => after == null || file.seq < after);
+    const files = left.slice(0, 25);
+    return { files, total: 60, next: left.length > 25 ? files.at(-1)!.seq : null };
+  });
+  await renderer.partial();
+  expect(rows(renderer)).toHaveLength(25);
+  await renderer.partial(Array.from({ length: 51 }, (_, i) => delivery(i + 10)));
+  expect(rows(renderer)).toHaveLength(51);
+  await press(renderer, more);
+  expect(renderer.list.mock.calls).toEqual([[null], [36], [11]]);
+  expect(rows(renderer)).toEqual(all.map((file) => `file: ${file.name}`));
+  expect(textOf(renderer.root)).not.toContain("Show more");
+});
+
+it("#8192: the first read continues past files that appeared while it was waiting", async () => {
+  const renderer = await draw();
+  const first = Promise.withResolvers<HandedFileList>();
+  renderer.list
+    .mockReturnValueOnce(first.promise)
+    .mockResolvedValueOnce({ files: [listed(2)], total: 3, next: 2 });
+  await renderer.partial();
+  await renderer.partial([delivery(3)]);
+  await act(async () => first.resolve({ files: [listed(3)], total: 3, next: 3 }));
+  expect(rows(renderer)).toEqual(["file: report-3.pdf", "file: report-2.pdf"]);
+  expect(textOf(renderer.root)).toContain("Show more");
+});
+
+it("#8192: a large picture the bot only looked at stays out of Sent in chat", async () => {
+  const picture = {
+    alt: "sent.png",
+    artifactId: "sent",
+    sizeBytes: 6 * 1024 * 1024,
+    mimeType: "image/png",
+    width: null,
+    height: null,
+    prompt: null,
+  };
+  const renderer = await draw(
+    said("assistant", "reply", "", {
+      pictures: [picture, { ...picture, alt: "seen.png", artifactId: "seen", lookedAt: true }],
+    }),
+  );
+  expect(rows(renderer)).toEqual(["file: sent.png"]);
+});
+
+it("#8192: Sent in chat keeps live files while older pages load, retries the same page and opens and saves an older file", async () => {
+  const recent = delivery(3);
+  const renderer = await draw(recent);
+  const first = Promise.withResolvers<HandedFileList>();
+  renderer.list
+    .mockReturnValueOnce(first.promise)
+    .mockRejectedValueOnce(new Error("Read refused."))
+    .mockResolvedValueOnce({ files: [listed(2), listed(1)], total: 4, next: null });
+  await renderer.partial();
+  expect(textOf(renderer.root)).toContain("Sent in chat");
+  expect(textOf(renderer.root)).toContain("Loading files…");
+  expect(rows(renderer)).toEqual(["file: report-3.pdf"]);
+  await renderer.partial([delivery(4), recent]);
+  await act(async () => first.resolve({ files: [listed(3), listed(2)], total: 3, next: 2 }));
+  expect(rows(renderer)).toEqual([
+    "file: report-4.pdf",
+    "file: report-3.pdf",
+    "file: report-2.pdf",
+  ]);
+  await press(renderer, more);
+  expect(textOf(renderer.root)).toContain("Read refused.");
+  expect(rows(renderer)).toHaveLength(3);
+  await press(renderer, "Try again");
+  expect(renderer.list.mock.calls).toEqual([[null], [2], [2]]);
+  expect(rows(renderer)).toEqual([4, 3, 2, 1].map((n) => `file: report-${n}.pdf`));
+  expect(textOf(renderer.root)).not.toContain("Show more");
+  await press(renderer, "report-1.pdf, 3 B");
+  expect(renderer.open).toHaveBeenCalledWith(
+    "report-1.pdf",
+    Uint8Array.of(1, 2, 3),
+    expect.anything(),
+    expect.stringMatching(/^Sent /),
+  );
+  await press(renderer, "Save report-1.pdf");
+  expect(renderer.shareFile).toHaveBeenCalledWith(
+    "report-1.pdf",
+    Uint8Array.of(1, 2, 3),
+    expect.anything(),
+  );
+  expect(renderer.send).toHaveBeenLastCalledWith({
+    type: "readChatFile",
+    key: TASK.key,
+    artifactId: "f1",
+    stamp,
+  });
+});
+
+it("#8192: an older engine shows just the loaded files, and an unanswered list never says No files yet", async () => {
+  const renderer = await draw();
+  const first = Promise.withResolvers<HandedFileList>();
+  renderer.list.mockReturnValueOnce(first.promise);
+  await renderer.partial();
+  expect(textOf(renderer.root)).not.toContain("No files yet");
+  await act(async () => first.reject(new NotAvailable()));
+  expect(textOf(renderer.root)).toContain("Only files from loaded messages are shown.");
+  expect(textOf(renderer.root)).not.toMatch(/Try again|No files yet/);
+  await renderer.partial([handed("m1", 1, listed(1))]);
+  expect(rows(renderer)).toEqual(["file: report-1.pdf"]);
+  renderer.list.mockResolvedValueOnce({ files: [], total: 0, next: null });
+  await renderer.partial([], state.connection, "other");
+  expect(textOf(renderer.root)).toContain("No files yet");
+});
+
+it("#8192: a late file list cannot cross chats, computers or connections, and going offline keeps the files already shown", async () => {
+  const renderer = await draw();
+  const first = Promise.withResolvers<HandedFileList>();
+  const second = Promise.withResolvers<HandedFileList>();
+  renderer.list
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValueOnce({ files: [listed(3)], total: 2, next: 3 });
+  await renderer.partial();
+  await renderer.partial([], state.connection, "other");
+  await act(async () => first.resolve({ files: [listed(1)], total: 1, next: null }));
+  expect(rows(renderer)).toEqual([]);
+  const back = { ...state.connection, hello: state.connection.hello + 1 };
+  await renderer.partial([], back, "other");
+  await act(async () => second.resolve({ files: [listed(2)], total: 1, next: null }));
+  expect(rows(renderer)).toEqual(["file: report-3.pdf"]);
+  await renderer.partial([], { ...back, connectedAt: null, status: "disconnected" }, "other");
+  expect(rows(renderer)).toEqual(["file: report-3.pdf"]);
+  expect(textOf(renderer.root)).not.toContain("Show more");
+  await renderer.partial([], { ...back, gatewayId: "elsewhere" }, "other");
+  expect(rows(renderer)).toEqual([]);
+});
+
+it("#8192: the split view opens an older file beside the chat and reports when it is gone", async () => {
+  const renderer = await draw();
+  renderer.list.mockResolvedValueOnce({ files: [listed(1)], total: 1, next: null });
+  await renderer.partial([], state.connection, TASK.key, true);
+  renderer.send.mockResolvedValueOnce({
+    status: "failed",
+    gone: true,
+    message: "This file is gone.",
+  });
+  await press(renderer, "report-1.pdf, 3 B");
+  expect(textOf(renderer.root)).toContain("This file is gone.");
+  expect(textOf(renderer.root)).not.toContain("Try again");
+  expect(renderer.open).not.toHaveBeenCalled();
 });

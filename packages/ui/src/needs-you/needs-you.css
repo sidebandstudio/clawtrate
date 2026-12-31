@@ -38,7 +38,6 @@
   text-align: left;
   color: var(--text);
   cursor: pointer;
-  transition: opacity 180ms var(--ease-out);
 }
 
 .rail-need-kind {
@@ -90,19 +89,6 @@
   text-overflow: ellipsis;
 }
 
-/* Answered or closed, here or elsewhere: quiet, still a way back to its task. */
-.rail-need[data-settled] {
-  opacity: 0.62;
-}
-
-.rail-need[data-settled] .rail-need-kind {
-  color: var(--text-muted);
-}
-
-.rail-need[data-settled] .rail-need-decision {
-  -webkit-line-clamp: 1;
-}
-
 /* An address or a search, already cut to fit: shown to its end, so no site's name is cut. */
 .rail-need[data-whole] :is(.rail-need-decision, .rail-need-change) {
   -webkit-line-clamp: none;
@@ -127,12 +113,5 @@
   .rail-need:hover,
   .rail-needs-more:hover {
     background: var(--bg-hover);
-    opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .rail-need {
-    transition: none;
   }
 }

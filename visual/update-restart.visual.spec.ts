@@ -121,6 +121,21 @@ test("#531: Escape on Restart to update? goes back to Restart to Update while th
   await expect(restart).toBeFocused();
 });
 
+test("#8026: after a download check fails, check again and get a fresh Download without restarting", async ({
+  page,
+}) => {
+  await openFixture(page, "scene=main&updates=inspection-failed&signed=1", "dark");
+  await showList(page);
+  await page.getByRole("button", { name: "Open Updates" }).click();
+  const panel = page.getByTestId("settings");
+  await expect(panel.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(
+    0,
+  );
+  await panel.getByRole("button", { name: "Check for updates", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "Download", exact: true })).toBeEnabled();
+  await expect(panel.getByRole("button", { name: "Copy details" })).toHaveCount(0);
+});
+
 // A failed inspection's plain reason and its "Copy details" control, in both themes.
 for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
   for (const theme of THEMES)

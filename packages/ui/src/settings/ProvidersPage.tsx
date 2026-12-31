@@ -1,13 +1,15 @@
 // Settings › Providers on the engine, its list. Subscriptions: each with its agent's logo, its name,
 // its plan or what it needs (in words, amber), Default where its agent's new bots start, and the
-// faces of the bots on it; its page is behind its chevron. Bots: each with its label and the
-// subscription it runs on, which its row changes in the sheet the bot's own settings open. Last, a
-// way to Usage.
+// faces of the bots on it; its page is behind its chevron. Last there, Claude Code or Codex where
+// its program isn't on the computer, with Set up. Bots: each with its label and the subscription it
+// runs on, which its row changes in the sheet the bot's own settings open. Last, a way to Usage.
 
 import type { AccountsState, Bot, ConnectionState, GatewayAccount } from "@clawtrate/core";
-import { useRef, useState, type ReactNode } from "react";
+import { useRef, useState, type ReactElement, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
-import { useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { runsComputer } from "../access.ts";
+import { screenStamp, shownStamp } from "../stamp.ts";
 import { ChevronIcon, TrendIcon } from "../icons.tsx";
 import { LookAgain } from "../bots/AccountChoices.tsx";
 import { StateDot } from "../bots/parts.tsx";
@@ -23,6 +25,7 @@ import {
   RUNS_ON_WORDS,
   signedInDot,
   startsHereSaid,
+  stillRunning,
   usedUpLine,
 } from "../bots/runs-on-words.ts";
 import { WORKS_ON_WORDS } from "../bots/works-on-words.ts";
@@ -51,6 +54,61 @@ export const PROVIDERS_WORDS = {
   more: (count: number) => `+${count}`,
 } as const;
 
+/** A computer-wide choice, even when the person left setup without creating a bot. */
+export function FreeModelChoice({ announce }: { announce: (text: string) => void }) {
+  const { connection, freeModelChoice } = useClawtrateState();
+  const bridge = useBridge();
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (!freeModelChoice || !connection.engine || !connection.canManage || !runsComputer(connection))
+    return null;
+  const computer = connection.computer ?? "this computer";
+  const reset = async () => {
+    setSaving(true);
+    setFailed(false);
+    try {
+      const stamp = await screenStamp(bridge, shownStamp(connection));
+      await bridge.send({ type: "resetFreeModels", stamp });
+      announce(`Clawtrate will ask before another bot uses OpenCode's free models on ${computer}.`);
+    } catch {
+      setFailed(true);
+    } finally {
+      setSaving(false);
+    }
+  };
+  const update = freeModelChoice === "legacy";
+  return (
+    <SettingsGroup
+      foot={failed && <span role="alert">Couldn't change this choice. Try again.</span>}
+    >
+      <SettingsCard>
+        <SettingsRow
+          agent="opencode"
+          title="OpenCode's free models"
+          line={
+            update
+              ? `Update Clawtrate on ${computer} to change this choice.`
+              : `New bots on ${computer} can use these models. Existing bots keep their settings.`
+          }
+          testId="free-models-choice"
+          beside={
+            !update && (
+              <button
+                type="button"
+                className="button"
+                disabled={saving || connection.status !== "connected"}
+                onClick={() => void reset()}
+              >
+                Ask again for new bots
+              </button>
+            )
+          }
+        />
+      </SettingsCard>
+    </SettingsGroup>
+  );
+}
+
 /** The faces a subscription's row shows before it counts the rest. */
 const FACES = 3;
 
@@ -68,6 +126,7 @@ export function ProvidersList({
   onOpen,
   beside,
   onUsage,
+  missing,
 }: {
   rows: readonly GatewayAccount[];
   accounts: AccountsState;
@@ -79,6 +138,8 @@ export function ProvidersList({
   beside: (account: GatewayAccount) => ReactNode;
   /** Opens Usage; absent where there is none. */
   onUsage?: (() => void) | undefined;
+  /** The row of each agent that isn't on the computer, with its Set up; false where none may. */
+  missing: readonly ReactElement[] | false;
 }) {
   const computer = connection.computer ?? "this computer";
   const defaults = rows.some((each) => startsHereSaid(each, accounts.accounts));
@@ -104,8 +165,10 @@ export function ProvidersList({
               beside={beside(each)}
             />
           ))}
+          {missing && missing.map((row) => <li key={row.key}>{row}</li>)}
         </ul>
       </SettingsGroup>
+      <FreeModelChoice key={connection.target} announce={announce} />
       {bots.length > 0 && (
         <BotRows bots={bots} accounts={accounts} connection={connection} announce={announce} />
       )}
@@ -178,6 +241,7 @@ export function ProviderRow({
       <button
         type="button"
         className="b-choice providers-row"
+        data-signed-in={signedInDot(signIn) || undefined}
         ref={self}
         data-account={account.id}
         data-sign-in={signIn}
@@ -231,7 +295,7 @@ export function ProviderRow({
 
 /**
  * Each bot with its label and what it runs on. Pressing one opens the sheet its own settings open,
- * which moves it from its next task; one that works on another computer says so, and is changed
+ * which moves it from the next message on; one that works on another computer says so, and is changed
  * there, from its own settings.
  */
 function BotRows({
@@ -314,6 +378,12 @@ function BotRow({
         : account
           ? providerName(account, accounts.accounts)
           : undefined;
+  // While a job of it still runs where it moved from, its line says so in place of its label.
+  const { tasksByBot } = useClawtrateState();
+  const still =
+    account && bot.worksOn === undefined
+      ? stillRunning(bot.jobsOn, tasksByBot[bot.id] ?? [], account, accounts.accounts)
+      : null;
   const face = <Avatar bot={bot} className="providers-bot-face" />;
   const testId = `providers-bot-${bot.id}`;
   // Changed here only where the sheet can: on this computer, with its subscription read.
@@ -327,7 +397,7 @@ function BotRow({
     <SettingsOpenRow
       icon={face}
       title={bot.name}
-      line={bot.theme}
+      line={still ?? bot.theme}
       value={value && <span>{value}</span>}
       onOpen={onOpen}
       testId={testId}

@@ -47,6 +47,8 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-557:", // 12
     "on the engine: F-618:", // 3
     "#3824: on the engine:", // 34
+    "#1755: on the engine:", // 13
+    "on the engine: #5616:", // 4
   ],
   [
     "on the engine: F-003 F-009:", // 21, connecting, can't reach and Machines
@@ -80,6 +82,8 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-040 F-043 #2433:", // not timed
     "on the engine: F-020 F-323:", // not timed
     "on the engine: F-095 F-433:", // not timed
+    "#5625: on the engine:", // 8
+    "on the engine: #5845:", // 7
   ],
   [
     "on the engine: a routine's message:", // 9
@@ -90,6 +94,8 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-045:", // not timed
     "on the engine: F-694: on iPhone", // not timed
     "on the engine: F-674:", // not timed
+    "#1753: on the engine:", // 5
+    "on the engine: #5848:", // 4
   ],
   [
     "on the engine: F-005 F-714:", // 9
@@ -101,6 +107,8 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-694: a task past its first page", // not timed
     "on the engine: F-081 F-084 F-089:", // not timed
     "on the engine: F-715:", // not timed
+    "#1985: on the engine:", // 16
+    "on the engine: #5615:", // 3
   ],
   [
     "on the engine: F-001 F-263:", // 14
@@ -124,6 +132,8 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-649:", // not timed
     "on the engine: F-720:", // not timed
     "on the engine: F-061 F-096 F-281 F-282:", // not timed
+    "#5258 #5645: on the engine:", // 13
+    "on the engine: #5572:", // 4
   ],
   [
     "on the engine: on iPhone, a dropped connection", // 6
@@ -135,6 +145,9 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-038:", // not timed
     "on the engine: F-726:", // not timed
     "on the engine: F-647:", // not timed
+    "on the engine: #5574:", // 6
+    "#1680: on the engine:", // 5
+    "on the engine: #5923:", // 4
   ],
   [
     "on the engine: F-252:", // 3
@@ -148,6 +161,8 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: #3736:", // 6
     "on the engine: #4531:", // not timed
     "on the engine: #4647:", // 7
+    "on the engine: #5740:", // 7
+    "#5516 #5645: on the engine:", // 6
   ],
   [
     "on the engine: memory on iPhone:", // 31
@@ -165,6 +180,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
   [
     "#3369: on the engine: Home", // 11
     "#3369: on the engine: open Duo", // open on iPhone Duo: not timed
+    "#6634:", // only unfolded
     "on the engine: F-046:", // 10
     "on the engine: issue 3216:", // 9
     "on the engine: #3602:", // 7
@@ -197,6 +213,7 @@ export const DUO_JOBS: readonly (readonly string[])[] = [
     "on the engine: F-622:", // 8
     "on the engine: #3602:", // 5
     "#3369: on the engine: open Duo", // only unfolded
+    "#6634:", // only unfolded
     "on the engine: F-666:", // only unfolded
     "#3383:", // only unfolded
     "on the engine: F-667:", // only unfolded

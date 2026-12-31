@@ -71,19 +71,33 @@ const HOSTED =
   process.env.RUNNER_ENVIRONMENT === "github-hosted";
 const electron = OPT_IN && HOSTED ? electronBinary() : null;
 
+// A runner's first Windows PowerShell can take far longer to start than the next ones: over 15 s
+// once, where 2 s are usual (#6956). `powershellAsync` gives it two minutes and then says why it
+// failed, so this limit is past that one.
+const FIRST_START_MS = 130_000;
+/** From here the start is printed, so a slow run says how slow. */
+const SLOW_START_MS = 10_000;
+
 it.runIf(OPT_IN)(
   "#4005: the first window's native checks run on a disposable GitHub-hosted Windows runner, in Windows PowerShell 5.1, with the development Electron",
+  { timeout: FIRST_START_MS },
   async () => {
     expect(process.platform).toBe("win32");
     expect(process.env.GITHUB_ACTIONS).toBe("true");
     expect(process.env.RUNNER_ENVIRONMENT).toBe("github-hosted");
     expect(electron).not.toBeNull();
     // The PowerShell the trial runs its probe in.
-    expect(
-      await powershellAsync(
-        "'{0}.{1} {2}' -f $PSVersionTable.PSVersion.Major, $PSVersionTable.PSVersion.Minor, $PSVersionTable.PSEdition",
-      ),
-    ).toBe("5.1 Desktop");
+    const began = Date.now();
+    try {
+      expect(
+        await powershellAsync(
+          "'{0}.{1} {2}' -f $PSVersionTable.PSVersion.Major, $PSVersionTable.PSVersion.Minor, $PSVersionTable.PSEdition",
+        ),
+      ).toBe("5.1 Desktop");
+    } finally {
+      const took = Date.now() - began;
+      if (took > SLOW_START_MS) console.log(`Windows PowerShell's first run took ${took} ms.`);
+    }
   },
 );
 

@@ -17,12 +17,14 @@ import {
   type EngineRecord,
   type StoredEvent,
 } from "../src/index.ts";
+import { SAVED_ANSWERS_MIGRATION } from "../src/schema.ts";
 import type { Message } from "../src/wire/frames.ts";
 import {
   BEFORE_ANSWERS,
   BEFORE_ITEM_TIMES,
   BEFORE_REQUEST_ACTIONS,
   createTask,
+  recordAt,
   recordPath,
   taskIdOf,
   testRecord,
@@ -581,10 +583,11 @@ describe("turns", () => {
       `turn.began ${second}`,
       `turn.ended ${second}`,
     ]);
+    // Each message stands where it ran, with its answer below it (#6307).
     expect(record.snapshot(one).messages.map((message) => message.text)).toEqual([
       "Hello",
-      "Hello",
       "First",
+      "Hello",
       "Second",
     ]);
   });
@@ -1210,6 +1213,108 @@ describe("turns", () => {
         "bot",
       ]);
     }
+  });
+
+  it("#6512: upgrading an old chat leaves its replies unsaved and lets me save one", async () => {
+    const path = recordPath();
+    const { record, worker } = engine(
+      new ScriptedAgent({ turns: [[{ type: "say", pieces: ["By the gate."] }]] }),
+      path,
+    );
+    const taskId = taskIdOf(createTask(record));
+    send(record, taskId);
+    await worker.drain();
+    const before = record.snapshot(taskId);
+    const messageId = before.messages[1]!.id;
+    record.close();
+    const db = new DatabaseSync(path);
+    recordAt(db, SAVED_ANSWERS_MIGRATION - 1);
+    db.close();
+
+    const after = testRecord(path);
+    const kinds = new Set(["codex"]);
+    const list = () => after.savedAnswers(null, kinds, {}).value!.answers;
+    expect(list()).toEqual([]);
+    expect(after.saveAnswer(null, kinds, { messageId, saved: true }, 100)).toHaveProperty("value");
+    expect(list()).toMatchObject([{ messageId, text: "By the gate." }]);
+    expect(after.snapshot(taskId)).toEqual(before);
+  });
+
+  it("#6512: saved answers keep the exact message across reconnects and 200 newer messages without reading the task or running the bot", async () => {
+    const say = (text: string) => ({ type: "say", pieces: [text] }) as const;
+    const agent = new ScriptedAgent({
+      turns: [
+        [say("Same.")],
+        [say("Same.")],
+        Array.from({ length: 199 }, (_, i) => say(`Later ${i}`)),
+      ],
+    });
+    const path = recordPath();
+    const { record, worker, clock } = engine(agent, path);
+    const taskId = taskIdOf(createTask(record));
+    send(record, taskId);
+    await worker.drain();
+    send(record, taskId, "Again");
+    await worker.drain();
+    const [question, first, , second] = record.snapshot(taskId).messages;
+    expect(first!.id).not.toBe(second!.id);
+    const { port } = await serve(record, { clock });
+    const peer = await owner(port);
+    const save = (messageId: string) => peer.call("message.save", { messageId, saved: true });
+    const before = record.snapshot(taskId);
+    expect(await save(question!.id)).toMatchObject({ ok: false });
+    expect(await save(first!.id)).toMatchObject({ ok: true });
+    clock.advance(1);
+    expect(await save(second!.id)).toMatchObject({ ok: true });
+    clock.advance(1);
+    expect(await save(first!.id)).toMatchObject({ ok: true });
+    expect(record.snapshot(taskId)).toEqual(before);
+    peer.socket.close();
+    await peer.closed;
+
+    send(record, taskId, "More");
+    await worker.drain();
+    const recent = record.snapshot(taskId, 200);
+    expect(recent.messages).toHaveLength(200);
+    expect(recent.messages[0]!.text).toBe("More");
+    expect(recent.task?.unread).toBe(true);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const attempts = () => db.prepare("SELECT count(*) AS n FROM turn_attempts").get()!.n;
+    expect(attempts()).toBe(3);
+    const again = await owner(port);
+    const list = async (payload = {}) => {
+      again.send({ t: "read", id: "list", kind: "messages.saved", payload });
+      return again.next();
+    };
+    const answer = { taskId, botId: "bot-1", text: "Same." };
+    const newest = { ...answer, messageId: second!.id, savedAt: 10001 };
+    expect(await list()).toMatchObject({
+      ok: true,
+      value: { answers: [newest, { ...answer, messageId: first!.id, savedAt: 10000 }], next: null },
+    });
+    const after = { at: newest.savedAt, id: newest.messageId };
+    expect(await list({ limit: 1 })).toMatchObject({ value: { answers: [newest], next: after } });
+    const page = await list({ after });
+    expect(page).toMatchObject({
+      value: { answers: [{ messageId: first!.id }], next: null },
+    });
+    const { saveId } = (page.value as { answers: { saveId: string }[] }).answers[0]!;
+    for (let i = 0; i < 2; i++)
+      expect(
+        await again.call("message.save", { messageId: first!.id, saved: false, saveId }),
+      ).toMatchObject({ ok: true });
+    expect(await list()).toMatchObject({ value: { answers: [newest] } });
+    again.send({ t: "read", id: "find", kind: "messages.search", payload: { text: "Same." } });
+    const found = (await again.next()).value as { hits: { messageId: string }[] };
+    expect(found.hits.map((hit) => hit.messageId).sort()).toEqual([first!.id, second!.id].sort());
+    await worker.drain();
+    expect(agent.started).toHaveLength(3);
+    expect(attempts()).toBe(3);
+    expect(record.snapshot(taskId, 200)).toEqual(recent);
+    expect(command(record, "task.delete", { taskId }).receipt.status).toBe("accepted");
+    expect(await list()).toMatchObject({ value: { answers: [], next: null } });
+    expect(db.prepare("SELECT * FROM saved_answers").all()).toEqual([]);
   });
 
   it("sends a streaming reply to the task's sockets and refuses the runner's own commands", async () => {

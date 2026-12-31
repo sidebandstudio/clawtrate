@@ -17,6 +17,7 @@ import {
 import { useContext, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { OpenTaskContext, type OpenTask } from "../cards/context.tsx";
+import { ChatOrigin } from "../chat-origin.ts";
 import { engineLineWords } from "../engine-lines.ts";
 import { CloseIcon } from "../icons.tsx";
 import { canChangeBots, madeLineShows, OPEN, UNDO } from "./line-words.ts";
@@ -113,11 +114,13 @@ export async function openMadeBot(
   botId: string,
   mainKey: string,
   openTask: OpenTask | null,
+  stillHere: () => boolean,
 ): Promise<void> {
   const job = await bridge.invoke({ type: "readBotJob", botId }).then(
     (read) => read.job,
     () => null,
   );
+  if (!stillHere()) return;
   const ask: SetupAsk | null =
     job === null || job.trim() === ""
       ? null
@@ -142,6 +145,7 @@ export function MadeLine({
   const bridge = useBridge();
   const state = useClawtrateState();
   const openTask = useContext(OpenTaskContext);
+  const captureChat = useContext(ChatOrigin);
   const { connection } = state;
   // What this view's Undo of this line came to: running, or refused in the engine's words.
   const [pressed, setPressed] = useState<{ makeId: string; refused: string | null } | null>(null);
@@ -167,7 +171,7 @@ export function MadeLine({
     const key = botMainConversationKey(line.botId, state.tasksByBot[line.botId]);
     // A copy is set up as the bot it is a copy of: nothing to ask it first, as after Duplicate.
     if (line.copyOf !== undefined) openTask?.(line.botId, key);
-    else void openMadeBot(bridge, line.botId, key, openTask);
+    else void openMadeBot(bridge, line.botId, key, openTask, captureChat());
   };
   const words = engineLineWords(line, maker, removing)?.before;
   return (

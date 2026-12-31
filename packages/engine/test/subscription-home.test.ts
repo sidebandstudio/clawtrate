@@ -546,6 +546,24 @@ describe("removing a subscription whose folder the person gave", () => {
     expect(existsSync(given)).toBe(true);
   });
 
+  it("#6327: a kept folder inside the person's own is told of in short, and stays whole in the record", async () => {
+    const own = realpathSync(tempDir("person-"));
+    vi.stubEnv("HOME", own);
+    vi.stubEnv("USERPROFILE", own);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const e = engine();
+    const given = join(own, "work-account");
+    mkdirSync(given);
+    const id = madeId(
+      commit(e.record, "subscription.add", { agent: "codex", name: "Mine", home: given }),
+    );
+    await e.remove(id);
+    const sign = process.platform === "win32" ? "%USERPROFILE%" : "~";
+    expect(e.removal(id)).toMatchObject({ outcome: "given", home: join(sign, "work-account") });
+    expect(e.record.view((state) => state.subscriptionRemoval(id))?.home).toBe(given);
+    expect(existsSync(given)).toBe(true);
+  });
+
   it("never removes an agent's own default", async () => {
     const e = engine();
     expect(refusal(await e.remove("codex"))).not.toBeNull();

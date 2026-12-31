@@ -2,14 +2,20 @@
 // engine in this process.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ActiveRunError, MAX_HISTORY_ITEMS, tasksUnderBot, type Task } from "@clawtrate/core";
+import {
+  ActiveRunError,
+  MAX_HISTORY_ITEMS,
+  parseBridgeCommand,
+  tasksUnderBot,
+  type Task,
+} from "@clawtrate/core";
 import { SEARCH_SCAN_ROWS } from "@clawtrate/engine";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineClient } from "../src/client.ts";
 import { TASK_LIST_COMMANDS } from "../src/commands/task-list.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { NO_SUCH_TASK } from "../src/fold/transcript.ts";
-import { EngineRefusal } from "../src/requests.ts";
+import { canRepeat, EngineRefusal } from "../src/requests.ts";
 import { bot, connected, engine, peer, SECRET, stamp, until, type Peer } from "./engine.ts";
 
 const row = (me: Peer, botId: string, key: string): Task | undefined =>
@@ -36,6 +42,28 @@ const settled = (me: Peer, botId: string, keys: string[]) =>
   );
 
 describe("the task list on the engine", () => {
+  it("#7520: the engine checks the name seen before a chat was renamed on another Mac", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: null });
+    const other = await peer(address);
+    await until(other.client, () => row(other, botId, key)?.title === "New task");
+    await me.apply({
+      type: "renameTask",
+      key,
+      label: "Plants",
+      seen: "New task",
+      stamp: stamp(me.client),
+    });
+    const rename = (seen: string) =>
+      other.apply({ type: "renameTask", key, label: "Beds", seen, stamp: stamp(other.client) });
+    await expect(rename("New task")).rejects.toThrow("changed");
+    expect(row(me, botId, key)?.title).toBe("Plants");
+    await rename("Plants");
+    await until(me.client, () => row(me, botId, key)?.title === "Beds");
+  });
+
   it("renames, pins and marks a task, keeping what did not change the same objects", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
     const me = await peer(address);
@@ -71,8 +99,157 @@ describe("the task list on the engine", () => {
     const mark = { type: "markTask", key: second, opened: false, stamp: stamp(me.client) } as const;
     await me.apply({ ...mark, unread: true });
     expect(row(me, botId, second)?.unread).toBe(true);
-    await me.apply({ type: "markTask", key: second, unread: false, opened: true });
+    await me.apply({
+      type: "markTask",
+      key: second,
+      unread: false,
+      opened: true,
+      unreadMarker: row(me, botId, second)!.unreadMarker!,
+    });
     expect(row(me, botId, second)?.unread).toBe(false);
+  });
+
+  it("#6366: an automatic read only clears the unread mark seen by the viewer", async () => {
+    const { address, clock } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const key = me.client.state.tasksByBot[botId]![0]!.key;
+    const mark = { type: "markTask", key, opened: false, stamp: stamp(me.client) } as const;
+    const read = { type: "markTask", key, opened: true, unread: false } as const;
+    await me.apply({ ...mark, unread: true });
+    const first = row(me, botId, key)!.unreadMarker;
+    await me.apply({ ...mark, unread: false });
+    clock.advance(1);
+    await me.apply({ ...mark, unread: true });
+    const latest = row(me, botId, key)!.unreadMarker;
+    expect(latest).toBeGreaterThan(first!);
+
+    const writes = () =>
+      me.sockets.flatMap(({ sent }) => sent).filter((f) => f.kind === "task.mark");
+    const before = writes().length;
+    await me.apply(read);
+    await me.apply(parseBridgeCommand({ ...read, unreadMarker: first }));
+    expect(writes()).toHaveLength(before);
+    expect(row(me, botId, key)?.unreadMarker).toBe(latest);
+    await me.apply(parseBridgeCommand({ ...read, unreadMarker: latest }));
+    expect(writes()).toHaveLength(before + 1);
+    expect(writes().at(-1)).toMatchObject({ payload: { ifMarkedAt: latest } });
+    expect(row(me, botId, key)?.unread).toBe(false);
+  });
+
+  it.each([true, false])(
+    "#6366: a read delayed between window and host preserves a later reply (unread: %s)",
+    async (unread) => {
+      const { address } = await engine([
+        [{ type: "say", pieces: ["Monday."] }],
+        [{ type: "say", pieces: ["Tuesday."] }],
+      ]);
+      const other = await peer(address);
+      const botId = await bot(other);
+      const key = other.client.state.tasksByBot[botId]![0]!.key;
+      const me = await peer(address);
+      await other.apply({ type: "openSession", key, preview: true });
+      await sendAll(other, key, ["When?"]);
+      await until(
+        me.client,
+        () => row(me, botId, key)?.preview === "Monday." && row(me, botId, key)?.unread,
+      );
+      if (!unread)
+        await me.apply({
+          type: "markTask",
+          key,
+          opened: false,
+          unread: false,
+          stamp: stamp(me.client),
+        });
+      const first = row(me, botId, key)!;
+      expect(first.unread).toBe(unread);
+      const read = parseBridgeCommand({
+        type: "markTask",
+        key,
+        opened: true,
+        unread: false,
+        readThrough: first.readThrough,
+      });
+      await sendAll(other, key, ["And the next day?"]);
+      await until(
+        me.client,
+        () => row(me, botId, key)?.preview === "Tuesday." && row(me, botId, key)?.unread,
+      );
+      await me.apply(read);
+      expect(row(me, botId, key)?.unread).toBe(true);
+    },
+  );
+
+  it.each(["connected", "reconnecting"])(
+    "#6366: an automatic read in flight leaves the next reply unread while %s",
+    async (connection) => {
+      const { address } = await engine([
+        [{ type: "say", pieces: ["Monday."] }],
+        [{ type: "say", pieces: ["Tuesday."] }],
+      ]);
+      const other = await peer(address);
+      const botId = await bot(other);
+      const key = other.client.state.tasksByBot[botId]![0]!.key;
+      await other.apply({ type: "openSession", key, preview: true });
+      await sendAll(other, key, ["When?"]);
+      const held = Promise.withResolvers<Record<string, unknown>>();
+      let waiting = true;
+      const me = await peer(address, {
+        withhold(frame) {
+          if (!waiting || frame.kind !== "task.mark") return false;
+          waiting = false;
+          held.resolve(frame);
+          return true;
+        },
+      });
+      await until(me.client, () => row(me, botId, key)?.unread);
+      const read = me
+        .apply({ type: "markTask", key, opened: true, unread: false })
+        .catch((error: unknown) => error);
+      const frame = await held.promise;
+      const { socket } = me.sockets[0]!;
+      if (connection === "reconnecting") {
+        socket.terminate();
+        await until(me.client, (state) => state.connection.status === "reconnecting");
+      }
+      await sendAll(other, key, ["And the day after?"]);
+      await until(
+        other.client,
+        (state) => state.transcripts[key]?.runs.length === 2 && row(other, botId, key)?.unread,
+      );
+      if (connection === "connected") socket.send(JSON.stringify(frame));
+      else {
+        me.client.retry();
+        await connected(me.client);
+      }
+      const result = await read;
+      expect(row(me, botId, key)?.unread).toBe(true);
+      if (connection === "connected") expect(result).toBeUndefined();
+      else {
+        expect(me.sockets[1]!.sent.some((frame) => frame.kind === "task.mark")).toBe(false);
+        expect(result).toBeInstanceOf(OutcomeUnknownError);
+      }
+    },
+  );
+
+  it("#108: names the turn that runs, also while it waits, without its chat open", async () => {
+    const { address } = await engine([[{ type: "ask", id: "q", kind: "question", prompt: "Go?" }]]);
+    const me = await peer(address);
+    const list = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "One", label: null });
+    const running = await until(list.client, () => {
+      const task = row(list, botId, key);
+      return task?.status === "waiting" && task.running;
+    });
+    const run = await until(me.client, (state) =>
+      state.transcripts[key]?.runs.find(({ id, startedAt }) => id === running.turnId && startedAt),
+    );
+    expect(running.startedAt).toBe(run.startedAt);
+    await me.apply({ type: "stopRun", key, runId: run.id });
+    await until(list.client, () => row(list, botId, key)?.running === undefined);
+    expect(list.client.state.transcripts[key]).toBeUndefined();
   });
 
   it("archives a task out of the list and into Archived, and restores it", async () => {
@@ -430,4 +607,128 @@ it("#5365: with its answer lost and the engine left since, settling ends as not 
   const settling = me.apply({ type: "archiveTasks", keys: ["one"], ...on });
   await expect(settling).rejects.toThrow(OutcomeUnknownError);
   expect(asked).toHaveBeenCalledTimes(1);
+});
+
+it("#6505: Search checks Settled only on the connection it asked on", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address);
+  const botId = await bot(me);
+  const current = { ...stamp(me.client), hello: me.client.state.connection.hello };
+  const request = { type: "listArchived", botId, stamp: current } as const;
+  await expect(me.apply(request)).resolves.toEqual({ tasks: [], more: false });
+  await expect(
+    me.apply({ ...request, stamp: { ...current, hello: current.hello + 1 } }),
+  ).rejects.toThrow();
+});
+
+it("#8366: an older engine gets no turn list and no repeated Stop and settle", async () => {
+  const { address } = await engine([]);
+  const me = await peer(address, {
+    reshape(frame) {
+      if (frame.t === "welcome") delete frame.stopTargets;
+    },
+  });
+  const botId = await bot(me);
+  const { key } = await me.apply({ type: "newTask", botId, label: "Plan" });
+  await me.apply({ type: "archiveTask", key, stop: true, stamp: stamp(me.client) });
+  const payload = { taskId: key, stop: true };
+  const kind = "task.archive";
+  expect(me.sockets[0]!.sent.find((frame) => frame.kind === kind)?.payload).toEqual(payload);
+  expect(canRepeat({ frame: { kind, payload } }, {})).toBe(false);
+  expect(canRepeat({ frame: { kind, payload: { ...payload, turnIds: [] } } }, {})).toBe(false);
+});
+
+/** A window whose first `kind` never reaches the engine, because its connection drops. */
+async function losesFirst(address: string, kind: string) {
+  const sent = Promise.withResolvers<void>();
+  let first = true;
+  const me = await peer(address, {
+    withhold(frame) {
+      if (!first || frame.kind !== kind) return false;
+      first = false;
+      sent.resolve();
+      return true;
+    },
+  });
+  const drop = async () => {
+    await sent.promise;
+    me.sockets[0]!.socket.terminate();
+    await until(me.client, (s) => s.connection.status === "reconnecting");
+  };
+  const went = () => me.sockets.flatMap(({ sent }) => sent).filter((f) => f.kind === kind).length;
+  return { me, drop, went };
+}
+
+it("#8367: a manual Mark read repeated after a reconnect leaves a newer reply unread", async () => {
+  const { address } = await engine([
+    [{ type: "say", pieces: ["Monday."] }],
+    [{ type: "say", pieces: ["Tuesday."] }],
+  ]);
+  const writer = await peer(address);
+  const botId = await bot(writer);
+  const { key } = await writer.apply({ type: "newTask", botId, label: "Dates" });
+  await writer.apply({ type: "openSession", key, preview: true });
+  const send = (text: string) =>
+    writer.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+  const replied = (at: Peer, preview: string) =>
+    until(at.client, () => row(at, botId, key)?.preview === preview && row(at, botId, key)?.unread);
+  await send("When?");
+  const { me, drop, went } = await losesFirst(address, "task.mark");
+  await replied(me, "Monday.");
+  const mark = { type: "markTask", key, unread: false, opened: false } as const;
+  const read = me.apply({ ...mark, stamp: stamp(me.client) });
+  await drop();
+  await send("And then?");
+  await replied(writer, "Tuesday.");
+  me.client.retry();
+  await read;
+  expect(went()).toBe(2);
+  const fresh = await peer(address);
+  await until(fresh.client, () => row(fresh, botId, key)?.preview === "Tuesday.");
+  expect(row(fresh, botId, key)?.unread).toBe(true);
+  await fresh.apply({ ...mark, stamp: stamp(fresh.client) });
+  await until(fresh.client, () => row(fresh, botId, key)?.unread === false);
+});
+
+it("#8366: Stop and settle isn't sent again after a reconnect, so a later run goes on", async () => {
+  const gate = Promise.withResolvers<void>();
+  const { address } = await engine(
+    [
+      [
+        { type: "pause", ms: 1 },
+        { type: "say", pieces: ["Done."] },
+      ],
+      [{ type: "ask", id: "q", kind: "question", prompt: "Which day?" }],
+    ],
+    { agent: { clock: { sleep: () => gate.promise } } },
+  );
+  const writer = await peer(address);
+  const botId = await bot(writer);
+  const { key } = await writer.apply({ type: "createTask", botId, label: "Dates", text: "One" });
+  const { me, drop, went } = await losesFirst(address, "task.archive");
+  await until(me.client, () => row(me, botId, key)?.running);
+  const settle = me
+    .apply({ type: "archiveTask", key, stop: true, stamp: stamp(me.client) })
+    .catch((error: unknown) => error);
+  await drop();
+  gate.resolve();
+  await until(writer.client, (s) => s.transcripts[key]?.runs[0]?.state === "completed");
+  await writer.apply({ type: "sendMessage", key, text: "Two", mode: "auto", attachmentIds: [] });
+  await until(writer.client, () => row(writer, botId, key)?.status === "waiting");
+  me.client.retry();
+  expect(await settle).toBeInstanceOf(OutcomeUnknownError);
+  expect(went()).toBe(1);
+  await until(me.client, () => row(me, botId, key)?.status === "waiting");
+});
+
+it("#8366: only the commands that stop whatever runs are never repeated", () => {
+  const repeats = (kind: string, payload: Record<string, unknown>) =>
+    canRepeat({ frame: { kind, payload } }, {});
+  expect(repeats("botTeam.stop", { taskId: "t1" })).toBe(false);
+  expect(repeats("bot.make.undo", { makeId: "m1" })).toBe(false);
+  expect(repeats("task.archive", { taskId: "t1", stop: true })).toBe(false);
+  // Without `stop` the engine refuses a busy task, and one used since (#8480).
+  const settle = { frame: { kind: "task.archive", payload: { taskId: "t1", stop: false } } };
+  expect(canRepeat(settle, { repeatsSince: true })).toBe(true);
+  expect(repeats("turn.stop", { turnId: "r1" })).toBe(true);
 });

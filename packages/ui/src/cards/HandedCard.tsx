@@ -4,7 +4,7 @@
 // has no row of its own there (`withoutCardAnswers`). While that bot works, its task's
 // row in the list says whether it waits on the person: its questions and approvals are answered
 // here (BotRequests.tsx).
-import type { ClawtrateState, HandedTo, Task, TranscriptItem } from "@clawtrate/core";
+import type { HandedTo, Task, TranscriptItem } from "@clawtrate/core";
 import { Fragment, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useClawtrateSelector } from "../bridge.tsx";
@@ -15,8 +15,18 @@ import { writtenBy } from "../whose.ts";
 import { BotRequests, useOpenWhile, WAITING_WORD } from "./BotRequests.tsx";
 import { useCardEnv, type CardEnv } from "./context.tsx";
 import { BotWords, LineSummary, NoteItem, rememberReturn, useLanded } from "./MessagedCard.tsx";
-import { botFor, clockOf as clock, conversationLine, firstLineOf, spokenLine } from "./model.ts";
+import {
+  botFor,
+  clockOf as clock,
+  conversationLine,
+  firstLineOf,
+  listedTask,
+  spokenLine,
+} from "./model.ts";
+import { HANDED_WORDS } from "./handed-words.ts";
 import { Glyph } from "./parts.tsx";
+
+export { HANDED_WORDS };
 
 /** What the card says has become of the message. */
 type HandedKey =
@@ -39,22 +49,6 @@ const WORDS: Record<HandedKey, [string, "accent" | "warn" | "danger" | null]> = 
   "no-reply": ["Finished", null],
   settled: ["Sent", null],
 };
-
-export const HANDED_WORDS = {
-  /** A bot's own message to another reads "Messaged": the person's is told apart. */
-  messaged: (who: string) => `${who} messaged`,
-  you: "You",
-  sent: "sent",
-  replied: "replied",
-  failed: (bot: string) => `${bot}'s run for this message failed.`,
-  stopped: (bot: string) => `${bot}'s run for this message was stopped before it replied.`,
-  noReply: (bot: string) => `${bot}'s run finished without a reply.`,
-  open: (bot: string) => `Open in ${bot}`,
-} as const;
-
-/** The task the message opened, as the list here holds it: absent where it isn't listed. */
-const listedTask = (state: ClawtrateState, botId: string, key: string): Task | undefined =>
-  state.tasksByBot[botId]?.find((task) => task.key === key);
 
 /** What a task's status is while something works in it, or is about to. */
 const WORKS: ReadonlySet<Task["status"]> = new Set(["queued", "running", "waiting"]);
@@ -95,8 +89,21 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
   const canOpen = task !== undefined && env.openTask !== null;
   const openTheirs = (from: Element) => {
     rememberReturn(env.taskKey, env.bot?.id ?? null, domId, from);
-    env.openTask!(to.id, handed.taskKey);
+    // At the answer itself, whatever that bot did in the task since.
+    const theirs = handed.answer?.theirId;
+    env.openTask!(to.id, handed.taskKey, theirs === undefined ? undefined : { messageId: theirs });
   };
+  const openButton = canOpen && (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      title={HANDED_WORDS.open(to.name)}
+      onClick={(event) => openTheirs(event.currentTarget)}
+    >
+      {HANDED_WORDS.open(to.name)}
+    </button>
+  );
   const shownWord = lost && key === "working" ? `Last seen ${word.toLowerCase()}` : word;
 
   let cameBack: ReactNode;
@@ -154,7 +161,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
     );
   }
 
-  return (
+  const receipt = (
     <details
       ref={ref}
       className="peer-line"
@@ -179,6 +186,7 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
         onLanded={landed.end}
       />
       <div className="card peer-line-body">
+        {openButton && <div className="card-actions">{openButton}</div>}
         <ol className="exchange">
           <li className="exchange-item">
             <span className="exchange-you" aria-hidden="true" />
@@ -209,20 +217,15 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
           </li>
           {cameBack}
         </ol>
-        {canOpen && (
-          <div className="card-actions">
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              onClick={(event) => openTheirs(event.currentTarget)}
-            >
-              {HANDED_WORDS.open(to.name)}
-            </button>
-          </div>
-        )}
       </div>
     </details>
+  );
+  // The disclosure stays mounted as the answer comes: once it has, its task opens from the folded line.
+  return (
+    <div className="peer-line peer-send">
+      {receipt}
+      {!open && key === "replied" && openButton}
+    </div>
   );
 }
 

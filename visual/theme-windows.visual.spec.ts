@@ -242,16 +242,19 @@ test.describe("F-786: two windows on one device", () => {
     };
     await settings.getByRole("button", { name: "Import theme" }).click();
     const dialog = page.getByRole("dialog", { name: "Import theme" });
-    await dialog.getByRole("textbox", { name: "Theme JSON" }).fill(
-      JSON.stringify({
-        version: 1,
-        name: "Sky 201",
-        colors: { accent: "#abc" },
-        scene: "aurora",
-      }),
-    );
+    const text = dialog.getByRole("textbox", { name: "Theme JSON" });
+    const edited = JSON.stringify({
+      version: 1,
+      name: "Sky 201",
+      colors: { accent: "#abc" },
+      scene: "aurora",
+    });
+    await text.fill(edited);
     await dialog.getByRole("button", { name: "Import and apply" }).click();
-    await expect(settings.locator(".ap-notice")).toHaveText(`Couldn't save Sky 201: ${limit}`);
+    await expect(dialog.getByRole("alert")).toHaveText(`Couldn't save Sky 201: ${limit}`);
+    await expect(text).toHaveValue(edited);
+    await expect(text).toBeEditable();
+    await dialog.getByRole("button", { name: "Cancel" }).click();
     await expect(count).toHaveText("200 saved");
     await act(page, "Sky 1", "Duplicate");
     await expect(settings.locator(".ap-notice")).toHaveText(`Couldn't save Sky 1 copy: ${limit}`);

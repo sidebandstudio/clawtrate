@@ -4,7 +4,7 @@
 import { MAX_HISTORY_FILES, quoteTitle, type TranscriptItem } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { citedAnswers } from "../src/work/cited-answers.ts";
-import { citedPlace, loadedFiles } from "../src/work/cited-place.ts";
+import { citedPlace, loadedFiles, pressChoice } from "../src/work/cited-place.ts";
 
 const message = (
   id: string,
@@ -52,6 +52,39 @@ function drawing() {
 }
 
 describe("a conversation drawn again", () => {
+  it("#8423: a citation opens your document alone and asks which copy when the bot sent one too", () => {
+    const { items, runs } = answered(1);
+    const draw = drawing();
+    const sent = (fileId: string) =>
+      message("mine", "user", "Here.", {
+        attachments: [{ fileId, fileName: "report.csv", mimeType: "text/plain", sizeBytes: 40 }],
+      });
+    const mine = items.with(0, sent("one"));
+    expect(draw(mine, runs).cited[0]).toMatchObject({
+      kind: "open",
+      check: false,
+      handed: { file: { artifactId: "one" }, sentAt: 1, sender: null },
+    });
+    expect(draw(items.with(0, sent("two")), runs).cited[0]).toMatchObject({
+      handed: { file: { artifactId: "two" } },
+    });
+    expect(draw(mine.toSpliced(2, 0, sent("later")), runs).cited[0]).toBeNull();
+    const both = draw([items[0]!, ...mine], runs).cited[0]!;
+    expect(loadedFiles(both).map(({ file }) => file.artifactId)).toEqual(["one", "f-h"]);
+    const partial = draw(mine, runs, false).cited[0]!;
+    if (partial.kind !== "open" || !partial.check) throw new Error("Expected a file lookup");
+    expect(
+      pressChoice(partial, {
+        files: [
+          { artifactId: "f-h", name: "report.csv", mimeType: null, sizeBytes: 40, seq: 1, at: 0 },
+        ],
+        total: 1,
+      }),
+    ).toMatchObject({
+      many: [{ file: { artifactId: "one" } }, { file: { artifactId: "f-h" } }],
+    });
+  });
+
   it("#4223: looks only at the new answer, not again at every finished one", () => {
     const draw = drawing();
     const { items, runs } = answered(200);

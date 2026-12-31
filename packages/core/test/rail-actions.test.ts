@@ -60,6 +60,13 @@ describe("the rail's actions through the client", () => {
   });
 });
 
+it("#7445: the bridge keeps that a Connect again makes a new key first, and only a plain yes to it", () => {
+  const command = { type: "machineConnectAgain", homeId: "home-1", by: "w1" };
+  expect(parseBridgeCommand({ ...command, newKey: true })).toEqual({ ...command, newKey: true });
+  for (const newKey of [false, "yes", 1, null])
+    expect(parseBridgeCommand({ ...command, newKey })).toEqual(command);
+});
+
 it("#5442: a yes to a new computer's key crosses the bridge as its fingerprint alone, and nothing longer or else does", () => {
   const trust = `SHA256:${"k9".repeat(21)}x`;
   for (const command of [

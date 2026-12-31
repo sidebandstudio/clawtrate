@@ -152,6 +152,16 @@ describe("plainPreview", () => {
   it("keeps the words after a rule an engine preview already flattened onto its line", () => {
     expect(plainPreview("--- The deployment is complete.")).toBe("The deployment is complete.");
   });
+
+  it("#8431: a link the engine cut in the middle is its words, with none of its code", () => {
+    expect(plainPreview("What day is it? [Garden plot](clawtrate://thread/0f2a/8cc5…")).toBe(
+      "What day is it? Garden plot…",
+    );
+    expect(plainPreview("Read [the first](https://example.invalid/a) and [the sec…")).toBe(
+      "Read the first and the sec…",
+    );
+    expect(plainPreview("Use list[0] and then…")).toBe("Use list[0] and then…");
+  });
 });
 
 describe("a task's requested effort", () => {

@@ -21,6 +21,7 @@ export function FastSwitch({
   on,
   line,
   disabled,
+  refused = false,
   testId,
   onSwitch,
 }: {
@@ -30,6 +31,8 @@ export function FastSwitch({
   on: boolean;
   line: string | null;
   disabled: boolean;
+  /** The line says why the last press wasn't taken: a screen reader reads it as it appears. */
+  refused?: boolean;
   testId: string;
   onSwitch: (on: boolean) => void;
 }) {
@@ -39,7 +42,14 @@ export function FastSwitch({
         <span className="b-fast-text">
           <span id={`${id}-label`}>{label}</span>
           {line && (
-            <span className="b-fast-line" id={`${id}-line`} data-testid={`${testId}-line`}>
+            <span
+              // Another element than the grey line's: one that only changes its role isn't read.
+              key={refused ? "refused" : "line"}
+              className="b-fast-line"
+              id={`${id}-line`}
+              role={refused ? "alert" : undefined}
+              data-testid={`${testId}-line`}
+            >
               {line}
             </span>
           )}
@@ -102,6 +112,7 @@ export function BotFastMode({
       on={on}
       line={error ?? lost ?? botFastWords(own, gatewayDefault)}
       disabled={!admin || going !== null}
+      refused={error !== null}
       onSwitch={(next) => {
         setError(null);
         setGoing(next);

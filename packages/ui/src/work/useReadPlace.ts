@@ -30,13 +30,36 @@ const marksOf = (body: HTMLElement) => body.querySelectorAll<HTMLElement>(MARKS)
 /** The pane's scroller, which holds the reader. */
 const scrollerOf = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
 
+/**
+ * How much of the scroller's top the reader's held title row covers, or the bar that takes its
+ * place in the whole window: the first line a person sees is under it. The two differ in height.
+ */
+function heldTop(body: HTMLElement, scroller: HTMLElement): number {
+  const row = body
+    .closest(".reader")
+    ?.querySelector<HTMLElement>(":scope > :is(.files-head, .reading-bar)");
+  return parseFloat(getComputedStyle(scroller).paddingTop || "0") + (row?.offsetHeight ?? 0);
+}
+
+/** The room the file is laid out in: the body's width and the scroller's height. */
+const roomOf = (body: HTMLElement, scroller: HTMLElement) =>
+  `${body.clientWidth} ${scroller.clientHeight}`;
+
 /** Whether the body is drawn: not while another tab of the pane is shown. */
 const drawn = (body: HTMLElement) => body.getClientRects().length > 0;
 
-/** The line or block at the top of the scroller now; null at the start, or with none to measure. */
-export function topOf(body: HTMLElement, scroller: HTMLElement, marks = marksOf(body)): Top | null {
+/**
+ * The line or block at the top of the scroller now, under the `held` pixels covered there; null at
+ * the start, or with none to measure.
+ */
+export function topOf(
+  body: HTMLElement,
+  scroller: HTMLElement,
+  marks = marksOf(body),
+  held = 0,
+): Top | null {
   if (scroller.scrollTop <= 0) return null;
-  const edge = scroller.getBoundingClientRect().top;
+  const edge = scroller.getBoundingClientRect().top + held;
   // Measure only the path to the first block ending below the edge. Even a single Word
   // sheet can hold thousands of paragraphs when the file has no explicit page breaks.
   let at = 0;
@@ -47,24 +70,34 @@ export function topOf(body: HTMLElement, scroller: HTMLElement, marks = marksOf(
     else end = mid;
   }
   const box = marks[at]?.getBoundingClientRect();
-  if (!box) return null;
-  if (box.top > edge) return { at, within: 0, gap: box.top - edge };
+  if (!box) {
+    // At the end of a file its last block can be all under the title row.
+    const last = marks.length - 1;
+    const bottom = marks[last]?.getBoundingClientRect().bottom ?? -Infinity;
+    return bottom > edge - held ? { at: last, within: 1, gap: bottom - edge } : null;
+  }
+  // One that starts under the title row keeps its start where it is, as one below the row does.
+  if (box.top > edge - held) return { at, within: 0, gap: box.top - edge };
   const within = box.height > 0 ? (edge - box.top) / box.height : 0;
   return { at, within: Math.min(1, Math.max(0, within)) };
 }
 
-/** Scroll so `top`'s line or block is at the top of the scroller again. */
+/** Scroll so `top`'s line or block is at the top of the scroller again, under what is `held`. */
 export function scrollToTop(
   body: HTMLElement,
   scroller: HTMLElement,
   top: Top,
   marks = marksOf(body),
+  held = 0,
 ) {
   const mark = marks[top.at];
   if (!mark) return;
   const box = mark.getBoundingClientRect();
   scroller.scrollTop +=
-    box.top - scroller.getBoundingClientRect().top + top.within * box.height - (top.gap ?? 0);
+    box.top -
+    (scroller.getBoundingClientRect().top + held) +
+    top.within * box.height -
+    (top.gap ?? 0);
 }
 
 /** The pane back at the file's start, as a file read for the first time opens. */
@@ -152,13 +185,17 @@ export function useReadPlace<V extends string | null>(
     changed.observe(body, { childList: true, subtree: true });
     /** Where `settle` last scrolled to: the scroll it makes there is the pane's, not the person's. */
     let settled = -1;
+    /** The room the place was last put back or measured in. */
+    let room = roomOf(body, scroller);
     /** Back to the place: the kept top, or the file's start once its content changed. */
     const settle = () => {
       if (!drawn(body)) return;
+      room = roomOf(body, scroller);
       if (restart.current) {
         restart.current = false;
         toStart(scroller);
-      } else if (top.current) scrollToTop(body, scroller, top.current, blocks());
+      } else if (top.current)
+        scrollToTop(body, scroller, top.current, blocks(), heldTop(body, scroller));
       settled = scroller.scrollTop;
     };
     settle();
@@ -172,7 +209,10 @@ export function useReadPlace<V extends string | null>(
       frame = requestAnimationFrame(() => {
         frame = 0;
         if (!drawn(body)) return;
-        top.current = topOf(body, scroller, blocks());
+        // Going to the whole window and back, the browser moves a scroll that no longer fits.
+        // That is the new room's scroll, not the person's: the place is still the one kept.
+        if (room !== roomOf(body, scroller)) return settle();
+        top.current = topOf(body, scroller, blocks(), heldTop(body, scroller));
         keep();
       });
     };
@@ -184,6 +224,7 @@ export function useReadPlace<V extends string | null>(
     });
     scroller.addEventListener("scroll", onScroll, { passive: true });
     resized.observe(body);
+    resized.observe(scroller);
     return () => {
       cancelAnimationFrame(frame);
       scroller.removeEventListener("scroll", onScroll);
