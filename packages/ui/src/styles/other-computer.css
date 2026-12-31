@@ -798,6 +798,11 @@ div.other-added p {
   margin: 0;
 }
 
+/* What Remove can interrupt or deletes: in the title's colour, apart from its other lines. */
+.b-confirm .mh-remove-warning {
+  color: var(--text);
+}
+
 /* Remove's bots, apart from its buttons. */
 .mh-work-bots {
   margin-bottom: var(--space-5);
@@ -852,4 +857,41 @@ div.other-added p {
 
 .join-wait .copy-status:empty {
   display: none;
+}
+
+/* An engine that was copied asks above the chats (`CopiedCard.tsx`): under the title's band and as
+   wide as a message's column, or in one pane above the list of bots. What is under it scrolls below
+   it, so it needs no band of its own to fade in. */
+.copied-card {
+  flex: none;
+  padding: 0 16px;
+  animation: wait-in var(--dur-base) var(--ease-out) both;
+}
+
+.conversation > .copied-card {
+  width: min(560px, calc(100% - 32px));
+  margin: var(--header-height) auto var(--space-2);
+}
+
+.r-hint.copied-routines {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.copied-routines > .button {
+  flex: none;
+}
+
+.rail .copied-card {
+  margin: 0 12px var(--space-3);
+}
+
+.conversation[data-asks="true"] .transcript {
+  --under-pill: 0px;
+}
+
+.conversation[data-asks="true"] .transcript-inner {
+  padding-top: var(--space-5);
 }

@@ -446,6 +446,30 @@ describe("who may look for this Mac's background engine", () => {
 });
 
 describe("joining this Mac's background engine", () => {
+  it("#6058: only removals retried on this Mac's current listener belong on its page", async () => {
+    const at = mac();
+    const { engine, port } = await background(at.home);
+    const { here, open, client } = await start(at);
+    await connected(client!);
+    const computers = await withOtherComputer({
+      local: await here.engine!.started,
+      store: here.store,
+      open,
+      deviceName: "Studio Mac",
+      background: here,
+    });
+    onTestFinished(() => computers.client.stop());
+    const match = (via?: string) => computers.removalHome(engine.engineId, client!.engineKey!, via);
+    const { botHomeId } = computers.client.state;
+    expect(botHomeId).toBeTruthy();
+    expect(match()).toBe(botHomeId);
+    expect(match("lan")).toBeUndefined();
+    for (const host of ["127.0.0.1", "localhost", "[::1]"]) {
+      expect(match(`ws://${host}:${port}/ws`)).toBe(botHomeId);
+      expect(match(`ws://${host}:1/ws`)).toBeUndefined();
+    }
+  });
+
   it("#4124: the app opens on the bots that live there, with no code typed and no engine of its own", async () => {
     const at = mac();
     const { owner, devices } = await background(at.home);
@@ -967,6 +991,25 @@ describe("a wait for a yes", () => {
     });
     expect(removals.full).toBe(false);
     expect(await there.devices()).toHaveLength(1);
+  });
+
+  it("#6058: quit starts cleanup for other devices while a setup code deletion stalls", async () => {
+    const store = sealedComputerStore(join(tempDir("kept-"), "machine"), fakeBox());
+    const queue = store.cancelled!;
+    const { app, answer } = await codeThatWaits({ store }, (tablet) => tablet.says(true));
+    const stalled = Promise.withResolvers<void>();
+    const forget = vi.spyOn(queue, "forget").mockReturnValueOnce(stalled.promise);
+    const flush = vi.spyOn(queue, "flush");
+    app.runtime.client.stop();
+    const written = app.runtime.written();
+    try {
+      expect(await answer).toEqual({ kind: "cancelled" });
+      await vi.waitFor(() => expect(forget).toHaveBeenCalledOnce());
+      await vi.waitFor(() => expect(flush).toHaveBeenCalledOnce());
+    } finally {
+      stalled.resolve();
+      await written;
+    }
   });
 
   it("#6058: a slow removal after Cancel leaves the setup code off the list and retries after restart", async () => {
@@ -3170,6 +3213,65 @@ describe("starting and updating this Mac's background engine", () => {
     expect(here.shown()).toMatchObject({ state: "open", app: "on" });
     expect(updateOf(here)).toBeUndefined();
     expect(ran()).toEqual([]);
+  });
+
+  it("#6007: while an update begun elsewhere restarts the engine it is said to restart, and Start comes back only once that update is over", async () => {
+    const at = mac();
+    const { here, program, ran } = await stoppedBefore(at);
+    const stopped = drawn(here);
+    const lock = join(program.root, ".update.lock");
+    writeFileSync(lock, `${process.pid}\n`);
+    await here.press.look();
+    expect(updateOf(here)).toEqual({ state: "running", restarting: true });
+    expect(await here.press.start(stopped)).toEqual({ kind: "changed" });
+    expect(ran()).toEqual([]);
+    // It ended without the engine.
+    rmSync(lock);
+    await vi.waitFor(() => expect(updateOf(here)).toBeUndefined(), 10_000);
+    expect(here.shown()).toMatchObject({ state: "stopped", launcher: true });
+    // A lock whose update was cut off holds nothing up.
+    writeFileSync(lock, "1\n");
+    const answer = here.press.start(drawn(here));
+    await vi.waitFor(() => expect(ran()).toHaveLength(1), 10_000);
+    expect(updateOf(here)).toBeUndefined();
+    program.say({ refused: "no-session" });
+    expect(await answer).toEqual({ kind: "not-started", why: "no-session" });
+  });
+
+  it("#6007: a restart by an update begun elsewhere is said to be long once it is", async () => {
+    const at = mac();
+    const { here, program } = await stoppedBefore(at, { longRestartMs: 0 });
+    writeFileSync(join(program.root, ".update.lock"), `${process.pid}\n`);
+    await here.press.look();
+    expect(updateOf(here)).toEqual({ state: "running", restarting: true, long: true });
+  });
+
+  it("#6007: an update is said to restart the engine only while that one is away or getting ready", async () => {
+    const at = mac();
+    const { here, now, program } = await heldClosed(at);
+    writeFileSync(join(program.root, ".update.lock"), `${process.pid}\n`);
+    await here.press.look();
+    expect(updateOf(here)).toEqual({ state: "running" });
+    const says = (said: object, update: object) => {
+      now.said = said;
+      return vi.waitFor(() => expect(updateOf(here)).toEqual(update), 10_000);
+    };
+    const version = "2.0.0";
+    await says({ ok: false, reason: "settling", version }, { state: "running", restarting: true });
+    await says({ ok: true, version, turnsRunning: true }, { state: "waiting" });
+    await says({ ok: false, reason: "starting" }, { state: "running", restarting: true });
+    await says({ ok: true, version, turnsRunning: false }, { state: "running" });
+  });
+
+  it("#6007: Start that finds an update just begun leaves the engine to it, and says nothing failed", async () => {
+    const at = mac();
+    const { here, program, ran } = await stoppedBefore(at);
+    const answer = here.press.start(drawn(here));
+    await vi.waitFor(() => expect(ran()).toHaveLength(1), 10_000);
+    writeFileSync(join(program.root, ".update.lock"), `${process.pid}\n`);
+    program.say({ refused: "busy", message: "Words of its own." });
+    expect(await answer).toEqual({ kind: "changed" });
+    expect(updateOf(here)).toEqual({ state: "running", restarting: true });
   });
 });
 

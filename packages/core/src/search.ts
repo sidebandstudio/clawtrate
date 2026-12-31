@@ -34,6 +34,8 @@ export type MessageHit = {
    * bot's message, or a reply that came back from one.
    */
   fromBot?: string;
+  /** A helper's answer in this team chat, null for its own task, absent on older engines. */
+  teamAnswerIn?: string | null;
   /** With a team, who sent a person's message (`TranscriptItem.from`). */
   from?: PersonShown;
   /** On the engine, the service a person's message came through (`TranscriptItem.via`). */
@@ -71,6 +73,8 @@ export type MessageSearch = {
   searchedTo?: SearchedTo;
   /** On the engine, the settled chats with the query in their name, for a search that asks. */
   settled?: ArchivedTask[];
+  /** Where the next page of settled titles starts, independent of the message search. */
+  settledNext?: SearchedTo;
 };
 
 export type RoutineHit = {

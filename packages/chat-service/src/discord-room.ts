@@ -42,7 +42,7 @@ import {
   type Sign,
 } from "./installation-room.ts";
 import { isBefore, Mentions } from "./listener/mentions.ts";
-import type { Deleted, Heard } from "./listener/protocol.ts";
+import { madeAt, type Deleted, type Heard } from "./listener/protocol.ts";
 import { DAY, KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
 import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import { record, stableId, type CallAnswer } from "./slack.ts";
@@ -155,11 +155,18 @@ export class DiscordRoom extends InstallationRoom {
     const workspace = stableId(action.guild_id) ?? "@me";
     const now = this.parts.now();
     const say = (content: string) => ({ type: 4, data: quiet(content, PRIVATE) });
+    const notLinked = () => ({
+      type: 4,
+      data: {
+        ...quiet(LINES.notLinked(), PRIVATE),
+        components: [opensClawtrate(this.parts.settings.origin, true)],
+      },
+    });
     const usedUp = { over: LINES.today, full: () => LINES.full("Discord") };
 
     if (action.type === 2 && data.name === "clawtrate") {
       const hold = this.holding(user);
-      if (!hold || workspace === "@me") return say(LINES.notLinked());
+      if (!hold || workspace === "@me") return notLinked();
       const came = this.taken(user, id, full);
       if (came !== "new") return came === "before" ? null : say(usedUp[came]());
       const chosen = await this.choose(hold, channel, workspace, now, channelName(action.channel));
@@ -179,7 +186,7 @@ export class DiscordRoom extends InstallationRoom {
     if (press && (!link || (!pressed && isBefore(link, action.message))))
       return say(endedLine(press));
     // Nothing is written for someone who has no link.
-    if (!link) return say(LINES.notLinked());
+    if (!link) return notLinked();
     // A press on a card is about an answer that is there already.
     const begins = action.type !== 3 || press === "new-chat";
     const came = this.taken(user, id, full && begins);
@@ -212,7 +219,8 @@ export class DiscordRoom extends InstallationRoom {
         t: "event",
         linkId: link.linkId,
         eventId: id,
-        sentAt: now,
+        // As a message has it, so what came late still goes before what was sent after it.
+        sentAt: madeAt(id),
         threadId: pressed?.threadId ?? id,
         reply: { token, until },
         signed,
@@ -334,7 +342,11 @@ export class DiscordRoom extends InstallationRoom {
       if (reply !== undefined)
         this.host.background(
           this.turn(`${link.linkId} ${threadId}`, () =>
-            this.#toThem(link, reply, "line", replaced ? LINES.pressEnded() : LINES.unlinked()),
+            replaced
+              ? this.#toThem(link, reply, "line", LINES.pressEnded())
+              : this.#toThem(link, reply, "line", LINES.unlinked(), undefined, [
+                  opensClawtrate(this.parts.settings.origin, true),
+                ]),
           ),
         );
   }

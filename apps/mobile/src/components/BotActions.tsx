@@ -28,7 +28,7 @@ import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { NOTICE_MS } from "../../../../packages/ui/src/task-menu.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { homeArrangement } from "../lists.ts";
-import { copyOffer } from "../../../../packages/ui/src/bots/copy-words.ts";
+import { copyOffer, duplicateReason } from "../../../../packages/ui/src/bots/copy-words.ts";
 import {
   arrangementPlace,
   BOT_ACTION_WORDS as W,
@@ -428,20 +428,28 @@ export function useBotActions({
       share: engine && state.connection.status === "connected",
     });
     const offer: Offer = { at: stamp, synced: place.synced, pinned: shown.pinned };
+    const noCopy = duplicateReason(bot, state.connection, state.workMachines);
     const choose = (action: BotAction | undefined) => {
       if (action === "copy") {
         if (main) void copyMain(main, offer.at);
-      } else if (action === "duplicate") latest.current.onDuplicate?.(bot);
-      else if (action === "share") setSharing(bot);
+      } else if (action === "duplicate") {
+        // VoiceOver's action has no off state: choosing it says why.
+        if (noCopy) tell(noCopy);
+        else latest.current.onDuplicate?.(bot);
+      } else if (action === "share") setSharing(bot);
       else if (action) act(bot, action, offer);
     };
-    const menu = botMenu(bot.name, actions, place);
+    const menu = botMenu(bot.name, actions, place, noCopy);
     return {
       context: {
         menu: {
           offer: stamp.target,
           title: redact(menu.title),
-          rows: menu.rows.map((row) => ({ ...row, title: redact(row.title) })),
+          rows: menu.rows.map((row) => ({
+            ...row,
+            title: redact(row.title),
+            ...(row.subtitle && { subtitle: redact(row.subtitle) }),
+          })),
         },
         choose: ({ id, offer }) => {
           if (offer === stamp.target) choose(actions.find((action) => id === `bot:${action}`));
@@ -518,12 +526,11 @@ export function useBotActions({
     shareSheet: sharing && (
       <ShareSheet bot={sharing} draw={picture.draw} onClose={() => setSharing(null)} />
     ),
+    tell,
     held,
     swipe,
     unhide,
-    notice: notice && (
-      <TaskNotice notice={notice} onRestore={() => {}} onDismiss={() => setNotice(null)} />
-    ),
+    notice: notice && <TaskNotice notice={notice} onDismiss={() => setNotice(null)} />,
     pictureAgain: picture.node,
   };
 }

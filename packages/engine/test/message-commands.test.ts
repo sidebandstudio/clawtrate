@@ -21,7 +21,7 @@ import { createSituation } from "../src/situation.ts";
 import { ALREADY_READ, LEFT_ITS_MACHINE } from "../src/turns/commands.ts";
 import { recoverRunning } from "../src/effects.ts";
 import { KEPT_FILES_MIGRATION } from "../src/schema.ts";
-import { MAX_SENT_FILE_BYTES } from "../src/wire/frames.ts";
+import { MAX_SENT_FILE_BYTES, MAX_TASK_FILE_BYTES } from "../src/wire/frames.ts";
 import {
   BEFORE_HANDED,
   BEFORE_KEPT_FILES,
@@ -335,12 +335,18 @@ describe("taking a queued message back", () => {
     e.commit("files.expire", { before: at, keptBefore: 0 });
     expect(e.record.view((state) => state.unsentFileBytes())).toBe(0);
     expect(e.record.view((state) => half.every((id) => state.storedFile(id)))).toBe(true);
+    // As much again, taken back each time, until its own task is full.
+    while (e.record.view((state) => state.taskFileBytes(e.taskId)) < MAX_TASK_FILE_BYTES) {
+      const files = Array.from({ length: many }, (_, n) => e.put(`${n}.bin`, MAX_SENT_FILE_BYTES));
+      const messageId = e.send({ text: "Big", files });
+      expect(refusal(e.commit("queued.take-back", { messageId }))).toBe("accepted");
+    }
     for (const title of ["Fifth", "Sixth"]) {
       const task = e.task(title);
       for (let n = 0; n < many; n++) e.put(`${n}.bin`, MAX_SENT_FILE_BYTES, task);
     }
     // Their own task's room is what bounds them.
-    expect(oneMore(e.taskId)).toBe("This task has no room for more files.");
+    expect(oneMore(e.taskId)).toBe("This chat can't take more files. Send it in a new task.");
   });
 
   it("#4791: taken back, sent and taken back again, a file is one file, kept from the last time", async () => {
@@ -550,7 +556,8 @@ describe("a steered message", () => {
     await vi.waitFor(() => expect(e.turnOf(steered)).toBe("queued"));
     await e.release();
     await vi.waitFor(() => expect(e.given).toHaveLength(2));
-    const told = 'The person unlinked the thread "Budget": you can no longer read it.';
+    // Budget is the bot's own: it still reads it.
+    const told = 'The person unlinked the thread "Budget" from a message.';
     expect(e.given[1]).toMatchObject({ text: "Steered", links: undefined });
     expect(e.given[1]?.context).toContain(told);
   });
@@ -763,8 +770,8 @@ function turnsRecord(path = recordPath()) {
   const taskId = taskIdOf(createTask(record));
   const other = taskIdOf(createTask(record, "create-2"));
   /** A person's message: its id and its turn's. */
-  const send = (text: string, inTask = taskId, carries: Frame = {}) => {
-    const sent = commit("message.send", { taskId: inTask, text, ...carries });
+  const send = (text: string, inTask = taskId) => {
+    const sent = commit("message.send", { taskId: inTask, text });
     return {
       messageId: String(sent.receipt.made[0]),
       turnId: String(sent.events[0]?.payload.startsTurn),
@@ -777,305 +784,6 @@ function turnsRecord(path = recordPath()) {
       .map((event) => event.payload.handed);
   return { record, commit, taskId, other, send, turnEvents };
 }
-
-describe("#6218: Stop of a run whose program ended before it was given its message", () => {
-  /** A message with a file and a chat linked, its run begun; `back` puts it back to wait. */
-  const begun = () => {
-    const e = turnsRecord();
-    const payload = {
-      taskId: e.taskId,
-      name: "notes.txt",
-      type: "text/plain",
-      size: 3,
-      hash: HASH,
-    };
-    const file = (e.commit("file.put", payload).events[0]?.payload.file as { id: string }).id;
-    const { messageId, turnId } = e.send("Print this", e.taskId, {
-      files: [file],
-      links: [e.other],
-    });
-    e.commit("turn.begin", { turnId });
-    const back = () => e.commit("turn.requeue", { turnId, after: 90_000 });
-    const stop = () => e.commit("turn.stop", { turnId });
-    const shown = () => e.record.snapshot(e.taskId);
-    /** The message as it was sent, and its run stopped with nothing given. */
-    const isKept = () => {
-      expect(shown().turns).toMatchObject([
-        { id: turnId, status: "stopped", stopRequested: true, stopReason: null, handed: false },
-      ]);
-      expect(shown().messages).toMatchObject([
-        { id: messageId, text: "Print this", files: [{ id: file }], links: [{ taskId: e.other }] },
-      ]);
-    };
-    return { ...e, messageId, turnId, file, back, stop, shown, isKept };
-  };
-
-  it("#6218: keeps the message with its files and chats when the program ended first", () => {
-    const e = begun();
-    e.back();
-    expect(e.shown().turns).toMatchObject([{ status: "queued" }]);
-    expect(refusal(e.stop())).toBe("accepted");
-    e.isKept();
-    // It never begins again, and can be deleted as any message that never ran.
-    expect(e.commit("turn.begin", { turnId: e.turnId }).events).toEqual([]);
-    e.isKept();
-    expect(refusal(e.commit("message.delete", { messageId: e.messageId }))).toBe("accepted");
-    expect(e.shown().messages).toEqual([]);
-  });
-
-  it("#6218: keeps it as well when Stop came first", () => {
-    const e = begun();
-    e.stop();
-    expect(e.back().events).toEqual([]);
-    e.commit("turn.end", { turnId: e.turnId, status: "stopped" });
-    e.isKept();
-  });
-
-  it("#6218: keeps it when two devices press Stop, before and after the program ended", () => {
-    for (const order of [
-      ["back", "stop", "stop"],
-      ["stop", "back", "stop"],
-    ] as const) {
-      const e = begun();
-      for (const step of order) e[step]();
-      e.commit("turn.end", { turnId: e.turnId, status: "stopped" });
-      e.isKept();
-      expect(e.turnEvents("turn.stopping")).toEqual([false]);
-      expect(e.turnEvents("turn.ended")).toEqual([false]);
-    }
-  });
-
-  it("#6218: a Cancel after that Stop finds nothing waiting, and one before it takes the message back", () => {
-    const e = begun();
-    e.back();
-    e.stop();
-    expect(refusal(e.commit("queued.cancel", { messageId: e.messageId }))).toBe(NOT_WAITING);
-    e.isKept();
-
-    const first = begun();
-    first.back();
-    expect(refusal(first.commit("queued.cancel", { messageId: first.messageId }))).toBe("accepted");
-    expect(refusal(first.stop())).toBe("That turn does not exist.");
-    expect(first.shown().messages).toEqual([]);
-  });
-
-  it("#6218: after a restart a Stop keeps the message of a run that had begun, and takes back one that never did", () => {
-    const path = recordPath();
-    const db = new DatabaseSync(path);
-    onTestFinished(() => db.close());
-    const { record, commit, taskId, other, send } = turnsRecord(path);
-    const back = send("Print this");
-    commit("turn.begin", { turnId: back.turnId });
-    commit("turn.requeue", { turnId: back.turnId });
-    const never = send("And this", other);
-    // The engine had taken both starts, and ended before either run began.
-    db.prepare(
-      "UPDATE effects SET status = 'running' WHERE kind = 'turn.start' AND status = 'pending'",
-    ).run();
-    commit("turns.recover", {});
-    for (const { turnId } of [back, never]) {
-      expect(record.view((state) => state.attempt(turnId))).toMatchObject({ phase: "queued" });
-      expect(refusal(commit("turn.stop", { turnId }))).toBe("accepted");
-    }
-    expect(record.snapshot(taskId)).toMatchObject({
-      turns: [{ id: back.turnId, status: "stopped" }],
-      messages: [{ id: back.messageId, text: "Print this" }],
-    });
-    expect(record.snapshot(other)).toMatchObject({ turns: [], messages: [] });
-  });
-
-  it("#6218: archiving the chat keeps the message as sent, whether the program ended before or after", () => {
-    for (const order of [
-      ["back", "archive"],
-      ["archive", "back"],
-    ] as const) {
-      const e = begun();
-      const steps = {
-        back: e.back,
-        archive: () => e.commit("task.archive", { taskId: e.taskId, stop: true }),
-      };
-      for (const step of order) expect(refusal(steps[step]())).toBe("accepted");
-      e.commit("turn.end", { turnId: e.turnId, status: "stopped" });
-      expect(e.shown().task!.archivedAt).not.toBeNull();
-      e.isKept();
-      expect(e.turnEvents("turn.ended")).toEqual([false]);
-      // Back from the archive it is there still, and never begins again.
-      e.commit("task.restore", { taskId: e.taskId });
-      expect(e.commit("turn.begin", { turnId: e.turnId }).events).toEqual([]);
-      e.isKept();
-    }
-  });
-
-  /** A message with a file behind the one that began; `isThere`: both are, once, and nothing runs. */
-  const behind = (e: ReturnType<typeof begun>) => {
-    const more = { name: "more.txt", type: "text/plain", size: 3, hash: HASH };
-    const put = e.commit("file.put", { taskId: e.taskId, ...more }).events[0]!;
-    const { id: file } = put.payload.file as { id: string };
-    const { messageId, turnId } = e.send("And this", e.taskId, {
-      files: [file],
-      links: [e.other],
-    });
-    const isThere = () => {
-      expect(e.commit("turn.begin", { turnId }).events).toEqual([]);
-      const { turns, messages } = e.shown();
-      const ended = { status: "stopped", stopReason: null, handed: false };
-      expect(turns).toMatchObject([
-        { id: e.turnId, ...ended },
-        { id: turnId, startedAt: null, ...ended },
-      ]);
-      expect(messages).toHaveLength(2);
-      expect(messages).toMatchObject([
-        { id: e.messageId, files: [{ id: e.file }] },
-        { id: messageId, text: "And this", files: [{ id: file }], links: [{ taskId: e.other }] },
-      ]);
-    };
-    return { messageId, turnId, isThere };
-  };
-
-  it.each([
-    ["the run goes on", [], "stopped"],
-    ["the person had stopped it", ["stop"], "stopped"],
-    ["the run waits to go again", ["back"], "stopped"],
-    ["the bot may have it", [], "failed"],
-  ] as const)(
-    "#6218: a message sent into a run that comes back after an archive and a restore starts nothing, when %s",
-    (_, before, status) => {
-      const e = turnsRecord();
-      const { turnId } = e.send("Print this");
-      e.commit("turn.begin", { turnId, canSteer: true });
-      const { messageId } = e.commit("message.send", { taskId: e.taskId, text: "And this" })
-        .events[0]!.payload;
-      const steps = {
-        stop: () => e.commit("turn.stop", { turnId }),
-        back: () => e.commit("turn.requeue", { turnId }),
-      };
-      for (const step of before) expect(refusal(steps[step]())).toBe("accepted");
-      e.commit("task.archive", { taskId: e.taskId, stop: true });
-      e.commit("task.restore", { taskId: e.taskId });
-      e.commit("turn.end", { turnId, status: "stopped" });
-      // One the program was given and said nothing of asks to check first, as any does.
-      const unsaid = status === "failed";
-      if (unsaid) e.commit("message.hand", { messageId });
-      e.commit("message.requeue", { messageId, ...(!unsaid && { refused: true }) });
-      const { turns, messages } = e.record.snapshot(e.taskId);
-      expect(turns).toMatchObject([
-        { id: turnId, status: "stopped" },
-        { messageId, status },
-      ]);
-      expect(messages.map(({ text }) => text)).toEqual(["Print this", "And this"]);
-    },
-  );
-
-  it("#6218: archiving the chat keeps a message behind it that never began, and a restore starts neither", () => {
-    const e = begun();
-    const { isThere } = behind(e);
-    e.back();
-    e.commit("task.archive", { taskId: e.taskId, stop: true });
-    isThere();
-    e.commit("task.restore", { taskId: e.taskId });
-    isThere();
-  });
-
-  it("#6218: Cancel and Stop still take back a message whose run never began", () => {
-    for (const press of ["queued.cancel", "turn.stop"]) {
-      const e = begun();
-      const { messageId, turnId } = behind(e);
-      expect(refusal(e.commit(press, { messageId, turnId }))).toBe("accepted");
-      expect(e.shown().messages).toMatchObject([{ id: e.messageId }]);
-    }
-  });
-
-  it("#6218: deleting the chat removes the message with it", () => {
-    const e = begun();
-    e.back();
-    expect(refusal(e.commit("task.delete", { taskId: e.taskId }))).toBe("accepted");
-    expect(e.record.view((state) => state.task(e.taskId))).toBeUndefined();
-    expect(e.record.view((state) => state.message(e.messageId))).toBeUndefined();
-    expect(e.record.view((state) => state.turn(e.turnId))).toBeUndefined();
-  });
-
-  it("#6218: deleting the bot keeps its messages as sent, also one that never began, so Undo brings them back with the bot", () => {
-    for (const order of [
-      ["back", "remove"],
-      ["remove", "back"],
-    ] as const) {
-      const e = begun();
-      const { botId } = e.shown().task!;
-      const { isThere } = behind(e);
-      const steps = {
-        back: e.back,
-        remove: () => e.commit("bot.remove", { botId, stopWork: true }),
-      };
-      for (const step of order) expect(refusal(steps[step]())).toBe("accepted");
-      e.commit("turn.end", { turnId: e.turnId, status: "stopped" });
-      e.commit("bot.settle", { botId, work: "remove", ok: true, entry: "bot-1-removed" });
-      expect(e.record.view((state) => state.bot(botId))?.status).toBe("removed");
-      expect(refusal(e.commit("bot.restore", { botId }))).toBe("accepted");
-      expect(
-        refusal(e.commit("bot.settle", { botId, work: "restore", ok: true, name: "Ada" })),
-      ).toBe("accepted");
-      isThere();
-    }
-  });
-
-  it("#6218: archiving a chat or deleting its bot sets an answer that waits aside, and takes a bot's message that never began", () => {
-    for (const way of ["task.archive", "bot.remove"] as const) {
-      const path = recordPath();
-      const e = turnsRecord(path);
-      const { botId } = e.record.snapshot(e.taskId).task!;
-      const db = new DatabaseSync(path);
-      onTestFinished(() => db.close());
-      db.prepare(
-        `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status, subscription)
-         VALUES ('bo', 'Bo', 'null', 'codex', 'full', 0, 'ready', 'codex')`,
-      ).run();
-      // Bo asks the bot from a chat of its own.
-      const bos = taskIdOf(e.commit("task.create", { botId: "bo" }));
-      const asks = e.send("Ask for a look", bos);
-      e.commit("turn.begin", { turnId: asks.turnId });
-      const { turnId } = e.send("Print this");
-      e.commit("turn.begin", { turnId, canSteer: true });
-      e.commit("turn.hand", { turnId, told: [] });
-      const startedBy = { botId: "bo", taskId: bos, turnId: asks.turnId, tool: "message_bot" };
-      const helper = e.commit("task.start", { botId, text: "Look", startedBy }).receipt.made[0]!;
-      const card = { turnId, requestId: "q1", kind: "question", prompt: "Which?", options: [] };
-      e.commit("turn.request", { ...card, status: "open" });
-      e.commit("turn.end", { turnId, status: "finished" });
-      e.commit("request.answer", { turnId, requestId: "q1", answer: { text: "The left one" } });
-      for (const taskId of [e.taskId, helper])
-        expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({ status: "queued" });
-      if (way === "bot.remove") {
-        const settled = { botId, ok: true };
-        e.commit("bot.remove", { botId, stopWork: true });
-        e.commit("bot.settle", { ...settled, work: "remove", entry: "bot-1-removed" });
-        e.commit("bot.restore", { botId });
-        e.commit("bot.settle", { ...settled, work: "restore", name: "Ada" });
-      } else
-        for (const taskId of [e.taskId, helper]) {
-          e.commit("task.archive", { taskId, stop: true });
-          e.commit("task.restore", { taskId });
-        }
-      const { turns, messages, requests } = e.record.snapshot(e.taskId);
-      expect(turns, way).toMatchObject([{ id: turnId, status: "finished" }]);
-      expect(messages.filter(({ role }) => role === "person")).toMatchObject([
-        { text: "Print this" },
-        { text: 'Answer to "Which?": The left one' },
-      ]);
-      expect(requests).toMatchObject([{ id: "q1", status: "answered" }]);
-      expect(e.record.snapshot(helper), way).toMatchObject({ turns: [], messages: [] });
-    }
-  });
-
-  it("#6218: a bot doesn't move to another computer while its message waits to go again", () => {
-    const e = begun();
-    e.back();
-    const { botId } = e.shown().task!;
-    expect(refusal(e.commit("move.dropped", { botId, joinKey: null }))).toBe(
-      "That bot is working on a task. Stop it first.",
-    );
-    expect(e.shown().messages).toMatchObject([{ id: e.messageId, files: [{ id: e.file }] }]);
-  });
-});
 
 describe("whether a turn reached the agent's program", () => {
   it("is false for a turn whose program is not found, everywhere a turn is given, and its message goes", async () => {

@@ -124,7 +124,7 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - alert:
+    - group:
       - paragraph: This message didn't run
       - button "Dismiss this error"
       - paragraph: The agent wouldn't run Quill 9 for this turn.
@@ -137,5 +137,6 @@
   - button "Attach files"
   - textbox "Message Otto"
   - button "Send" [disabled]
+  - text: Runs on Claude Code
   - status
 - status

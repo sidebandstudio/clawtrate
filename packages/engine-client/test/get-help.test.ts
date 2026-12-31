@@ -144,6 +144,21 @@ describe("Get help on the engine", () => {
     expect(lines(true)[1]).toEqual(["computer", "ok", "Spare laptop is connected."]);
   });
 
+  it("#7464: Get help says a signed-in program needs a plan without offering sign-in again", () => {
+    const checks = engineHelpChecks(
+      {
+        agents: [{ agent: "claude", state: "needs-plan", signInCommand: null }],
+      },
+      OWNER,
+    );
+    const program = checks.find((each) => each.id === "program");
+    expect(program).toMatchObject({
+      outcome: "problem",
+      reason: "It needs a paid plan to run bots.",
+    });
+    expect(program).not.toHaveProperty("fix");
+  });
+
   it("#1649: a subscription goes by the name Providers shows, in each of its lines", () => {
     const line = (subscription: { id: string; name: string }, more: object = {}) =>
       engineHelpChecks(
@@ -397,24 +412,6 @@ describe("Get help on the engine", () => {
       });
       expect(attempt(kind, false)).not.toHaveProperty("fix");
     }
-  });
-
-  it("#6218: a run whose program ended says whether the message had reached it", () => {
-    const line = (handed?: boolean) => {
-      const failure = { failureKind: "process-ended", resetsAt: null } as const;
-      const turn = { id: "run-1", status: "failed", ...failure } as const;
-      return engineHelpChecks(
-        {
-          agents: [{ agent: "codex", state: "ready", signInCommand: null }],
-          turn: { ...turn, ...(handed === undefined ? {} : { handed }) },
-        },
-        OWNER,
-      ).at(-1)!.line;
-    };
-    expect(line(false)).toBe("Codex ended before the message reached it.");
-    expect(line(true)).toBe("Codex ended in the middle of this run.");
-    // An engine from before it told.
-    expect(line()).toBe("Codex ended in the middle of this run.");
   });
 
   it("#5230: a refused model is said to be the chat's when the chat has one of its own, else the bot's", async () => {

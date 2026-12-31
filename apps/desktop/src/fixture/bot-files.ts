@@ -8,6 +8,7 @@
 
 import {
   mapHistory,
+  MAX_CHAT_FILE_BYTES,
   RawTable,
   runsFromHistory,
   toBase64,
@@ -17,6 +18,8 @@ import {
   type HandedFilesSaveResult,
   type HandedSaveResult,
   type SaveResult,
+  type Transcript,
+  type WorkFilePlace,
 } from "@clawtrate/core";
 import type { TaskFile } from "@clawtrate/engine/wire";
 import { reviewsDraftPdf } from "../../../../tools/scripted-files.ts";
@@ -1031,16 +1034,23 @@ function wordDocumentRows(start: number): Exchange[] {
 }
 
 /** The document scene's reads: each file's bytes as the host hands them over. */
-function documentAnswer(artifactId: string): ChatFileRead | null {
+function documentAnswer(artifactId: string, chat?: Transcript): ChatFileRead | null {
   const file = documentFile(artifactId);
-  return file
-    ? {
-        status: "content",
-        mimeType: file.type,
-        bytes: file.data.length,
-        transfer: { id: null, chunks: 1, data: toBase64(file.data) },
-      }
-    : null;
+  if (!file) return null;
+  // A scene can grow a document in the chat without making a multi-megabyte sample.
+  // Like the engine client, decide whether it fits before returning any bytes.
+  const large = chat?.items.some((item) =>
+    item.files?.some(
+      (each) => each.artifactId === artifactId && (each.sizeBytes ?? 0) > MAX_CHAT_FILE_BYTES,
+    ),
+  );
+  if (large) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
+  return {
+    status: "content",
+    mimeType: file.type,
+    bytes: file.data.length,
+    transfer: { id: null, chunks: 1, data: toBase64(file.data) },
+  };
 }
 
 /**
@@ -1189,9 +1199,9 @@ export const MAIL_FILE_TEXTS: Readonly<Record<string, { text: string; mimeType: 
 };
 
 /** The host's read of a file: the PDF's bytes and the route's; the notes the gateway no longer has. */
-export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
+export function botFileAnswer(command: { artifactId: string }, chat?: Transcript): ChatFileRead {
   const kind =
-    documentAnswer(command.artifactId) ??
+    documentAnswer(command.artifactId, chat) ??
     kindAnswer(command.artifactId) ??
     compareAnswer(command.artifactId) ??
     longAnswer(command.artifactId) ??
@@ -1222,6 +1232,7 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
       bytes: 16,
       transfer: { id: null, chunks: 1, data: btoa("RIFF not a wave.") },
     };
+  if (command.artifactId === PHOTOS) return { status: "too-large", limit: MAX_CHAT_FILE_BYTES };
   if (command.artifactId === LOG)
     return { status: "unsupported", message: "The gateway lists this file, but not its content." };
   const pane =
@@ -1260,9 +1271,9 @@ export function botFileAnswer(command: { artifactId: string }): ChatFileRead {
 
 /**
  * What this host saved, by name, as base64: a check reads it back. A file saved by its ids has its
- * id and no bytes.
+ * id and no bytes; one of a bot's folder, by where it is.
  */
-export type SavedFile = { name: string; data: string; fileId?: string };
+export type SavedFile = { name: string; data: string; fileId?: string; file?: WorkFilePlace };
 
 /** The host's save: it says "saved" only once it has the bytes, and waits while answers are held. */
 export function botFileSave(
@@ -1290,6 +1301,20 @@ export function botFileSaveHanded(
       later(() => {
         saved.push({ name: file.name, data: "", fileId: file.fileId });
         resolve({ status: "saved", name: file.name });
+      }),
+    );
+}
+
+/** The host's save of a file of a bot's folder, named by where it is: no bytes read. */
+export function botFileSaveWork(
+  saved: SavedFile[],
+  later: (run: () => void) => void,
+): (asked: { file: WorkFilePlace; name: string }) => Promise<HandedSaveResult> {
+  return ({ file, name }) =>
+    new Promise((resolve) =>
+      later(() => {
+        saved.push({ name, data: "", file });
+        resolve({ status: "saved", name });
       }),
     );
 }

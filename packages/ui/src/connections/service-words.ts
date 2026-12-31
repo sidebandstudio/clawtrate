@@ -192,11 +192,17 @@ export const SERVICE_WORDS = {
     ended: "Link ended",
     unrevoked: "Remove it in Slack",
     unreachable: "Can't be reached",
+    outdated: "Needs an update",
   },
   needsOther: "Can't answer there",
   unreachable: (service: ChatServiceName) => `${SERVICE_NAMES[service]} can't reach your bots`,
   unreachableLine:
     "Clawtrate's server and your computer can't reach each other right now, so your bots can't answer.",
+  /** In its place once the engine on that computer (`machineName`) is too old for the service. */
+  outdatedLine: (service: ChatServiceName, computer: string) =>
+    `Clawtrate on ${computer} needs an update. After that your bots answer in ${SERVICE_NAMES[service]} again.`,
+  /** Beside it, where that page has the update and this one doesn't. */
+  openUpdates: "Open Updates",
   tryAgain: "Try again",
   cleanup: (service: ChatServiceName) =>
     `Unlinked. Still removing Clawtrate from ${SERVICE_NAMES[service]}.`,
@@ -217,8 +223,9 @@ export const SERVICE_WORDS = {
     admin: "Not linked. Your Slack admin has to approve Clawtrate first.",
     refused: "Couldn't link. Nothing changed.",
   },
-  /** For an end this app doesn't know, as a newer engine may send. */
-  endedOther: "Nothing was linked.",
+  /** For an end this app doesn't know, as a newer engine may send: something may be linked. */
+  endedOther:
+    "Clawtrate can't tell how this ended. Check whether the bot is listed here before you link it again.",
   expiredTitle: EXPIRED.title,
   expiredLine: EXPIRED.line,
   startAgain: "Start again",

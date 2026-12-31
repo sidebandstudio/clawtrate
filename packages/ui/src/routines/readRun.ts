@@ -9,7 +9,7 @@ export type Reading = {
   /** The chats marked as unread in this window, which stay so until they are opened again. */
   kept: ReadonlySet<string>;
   /** Reads a chat, where this window may. */
-  read: (key: string) => void;
+  read: (key: string, mark: number | null, through: number) => void;
 };
 
 /**
@@ -19,7 +19,7 @@ export type Reading = {
  * the run was opened stays. It gives the run as it was read last.
  */
 export function useReadRun(
-  chat: { key: string; mark: number | null } | null,
+  chat: { key: string; mark: number | null; unread: boolean } | null,
   first: Read<RunConversation>,
   again: () => Promise<RunConversation>,
   connected: boolean,
@@ -42,8 +42,11 @@ export function useReadRun(
   const unseen = useRef<Read<RunConversation> | null>(null);
   const seen = connected && reading.shown;
   useEffect(() => {
-    const whole = read.status === "ready" && read.value.status === "kept" && read.value.readsChat;
-    if (!whole || done.current) return;
+    const through =
+      read.status === "ready" && read.value.status === "kept" ? read.value.readThrough : undefined;
+    // A read lost with the connection is never replayed. Check what is still on screen first.
+    if (!connected && chat?.unread) done.current = false;
+    if (through === undefined || done.current) return;
     if (!seen) {
       unseen.current = read;
       return;
@@ -51,7 +54,7 @@ export function useReadRun(
     if (unseen.current !== read) {
       done.current = true;
       const { chat, reading, stays } = latest.current;
-      if (chat !== null && !stays) reading.read(chat.key);
+      if (chat !== null && !stays) reading.read(chat.key, chat.mark, through);
       return;
     }
     let live = true;
@@ -64,6 +67,6 @@ export function useReadRun(
     return () => {
       live = false;
     };
-  }, [read, seen]);
+  }, [read, seen, connected, chat?.unread]);
   return read;
 }

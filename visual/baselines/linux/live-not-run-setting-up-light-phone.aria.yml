@@ -70,7 +70,7 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group "You":
       - paragraph: Can you check the backup log from last night too?
-    - alert:
+    - group:
       - paragraph: The gateway couldn't run this message
       - button "Dismiss this error"
       - paragraph: The gateway was still setting up this task, so this message didn't run. Try again.

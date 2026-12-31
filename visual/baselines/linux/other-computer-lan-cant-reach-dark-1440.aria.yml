@@ -15,7 +15,7 @@
 - separator "Sidebar width"
 - status:
   - heading "Can't reach studio." [level=2]
-  - paragraph: Clawtrate may be switched off for your local network. Switch it on in System Settings › Privacy & Security › Local Network, then press Try again.
+  - paragraph: macOS may be blocking Clawtrate on your local network. Allow access, then press Try again.
 - button "Try again"
-- button "Open System Settings"
+- button "Open Local Network"
 - status

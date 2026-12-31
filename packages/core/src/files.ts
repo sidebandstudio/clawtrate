@@ -97,8 +97,8 @@ export type TaskFolder = {
 export type FileLimit =
   /** No reader sends files of this kind. */
   | { code: "not-text-or-media"; mimeType: string | null }
-  /** Text over what the get readers send. */
-  | { code: "text-too-large"; size: number | null; limit: number }
+  /** Text over what the get readers send. `savable`: the engine still gives all of it for a save. */
+  | { code: "text-too-large"; size: number | null; limit: number; savable?: true }
   /** A stylesheet or script over what `sessions.files.assets` sends. */
   | { code: "script-too-large"; size: number | null; limit: number }
   /** A recording or video over what `sessions.files.assets` sends. */

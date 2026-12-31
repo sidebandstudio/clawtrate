@@ -1,0 +1,59 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+      - button "Bot teams"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+- separator "Sidebar width"
+- region "Bot teams":
+  - heading "Bot teams" [level=3]
+  - button "Describe a team"
+  - button "New team"
+  - region "Real estate":
+    - heading "Real estate" [level=4]
+    - paragraph: 3 bots · Pip leads
+    - button "Open chat"
+  - group "How they work":
+    - heading "How they work" [level=4]
+    - button "Edit team"
+    - paragraph: Decide whether a listing is worth a tour and explain the price.
+    - text: Pip Lead Write one buyer brief with a recommendation. Otto Find homes that fit the buyer's brief. Marlow Compare asking prices with nearby sales. How Pip works, in every task Pip asks before changes, so you'll get a card before each message it sends to the team.
+    - radiogroup "How Pip works, in every task":
+      - radio "Work on its own"
+      - radio "Ask me first" [checked]
+    - text: Example task Compare 14 Willow Lane with recent sales and tell me whether to book a tour.
+    - button "Try in chat"
+  - group "Collaboration":
+    - heading "Collaboration" [level=4]
+    - text: Messages Each bot sends its replies to Pip only. Through the lead
+    - button "Ask a bot to change this team": Ask a bot to change this team Review a new goal, lead or role.
+    - button "Ask in a new chat": Ask in a new chat Draft a request to change this team with Otto. Nothing is sent.
+  - paragraph: Each bot keeps its own permissions. Joining a team shares no logins or private chats.
+  - button "Remove team"
+  - status
+- status
+- alertdialog "Let Pip work on its own?":
+  - heading "Let Pip work on its own?" [level=2]
+  - paragraph: This takes effect now for Pip in every task, not just this team. Canceling team setup won't undo it. Runs in progress may keep the old setting. Pip can message bots, edit files and run commands without asking you, unless its rules say otherwise. Your other bots keep their own settings.
+  - button "Cancel"
+  - button "Work on its own"

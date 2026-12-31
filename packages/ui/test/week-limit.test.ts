@@ -77,22 +77,25 @@ describe("#4659: a weekly limit's words", () => {
     };
     expect(row(null)).toEqual([
       "No weekly limit",
-      "Choose how many tokens Otto can use in a week.",
+      "Choose how many tokens Otto can use in a week across all its subscriptions.",
     ]);
-    expect(row(limit(4_000_000))).toEqual(["Weekly limit", "1.64M of 4M tokens · Pause new work"]);
+    expect(row(limit(4_000_000))).toEqual([
+      "Weekly limit",
+      "1.64M of 4M tokens across all its subscriptions · Pause new work",
+    ]);
     expect(row(limit(4_000_000, { until: NEXT }))[0]).toBe("This week only");
     expect(row(limit(1_500_000))).toEqual([
       "New work paused",
-      "1.64M of 1.5M tokens · Pause new work",
+      "1.64M of 1.5M tokens across all its subscriptions · Pause new work",
     ]);
     expect(row(limit(1_500_000, { pause: false }))).toEqual([
       "Limit reached",
-      "1.64M of 1.5M tokens · Warn only",
+      "1.64M of 1.5M tokens across all its subscriptions · Warn only",
     ]);
     // Not read yet: nothing it used is made up.
     expect(row(limit(4_000_000), null)).toEqual([
       "Weekly limit",
-      "Up to 4M tokens · Pause new work",
+      "Up to 4M tokens across all its subscriptions · Pause new work",
     ]);
   });
 

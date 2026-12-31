@@ -7,7 +7,6 @@ import type { AgentAdapter, AgentEvent, TurnFailure } from "@clawtrate/agents";
 import {
   FolderSettingsError,
   ProgramNotFoundError,
-  RulesNotHeldError,
   ScriptedAgent,
   SignInNeededError,
 } from "@clawtrate/agents";
@@ -98,6 +97,7 @@ const elsewhere = ({
   sendsFiles: () => undefined,
   models: () => undefined,
   canAskEveryTimeNow: async () => {},
+  asksNotYet: () => undefined,
 });
 
 type Clock = ReturnType<typeof manualClock>;
@@ -167,14 +167,13 @@ async function sent(program: Program, kind = "scripted", { opening, there = fals
     db.exec("UPDATE bots SET works_on = 'shed', subscription = 'scripted'");
     db.close();
   }
-  const send = (text: string) =>
+  for (const text of TEXTS)
     now.record.commit({
       id: `send-${text}`,
       kind: "message.send",
       payload: { taskId, text },
       at: clock.now(),
     });
-  for (const text of TEXTS) send(text);
   const statuses = () => statusesOf(now.record, taskId);
   return {
     at,
@@ -183,7 +182,6 @@ async function sent(program: Program, kind = "scripted", { opening, there = fals
     record: () => now.record,
     pause: (on: boolean) => now.pause(on),
     taskId,
-    send,
     async restart() {
       await now.close();
       now = engine(path, clock, made, kind);
@@ -280,32 +278,6 @@ describe("#6093: a message waiting behind a run whose agent program ended", () =
     expect(e.at.given).toEqual(["First", "Third"]);
   });
 
-  it("#6218: a Stop that comes just after its program ended keeps it in the chat, never given, and the next one goes once", async () => {
-    const e = await sent("dies");
-    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
-    await settled();
-    e.at.program = "shuts";
-    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
-    await vi.waitFor(() => expect(e.at.opened).toBe(2));
-    await settled();
-    expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]);
-    const { id: turnId } = e.record().snapshot(e.taskId).turns[1]!;
-    // Two devices that still show it running.
-    for (const id of ["stop-1", "stop-2"])
-      e.record().commit({ id, kind: "turn.stop", payload: { turnId }, at: e.clock.now() });
-    expect(e.statuses()).toEqual(["process-ended", "stopped", "queued"]);
-    e.at.program = "works";
-    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
-    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "stopped", "finished"]));
-    expect(e.at.given).toEqual(["First", "Third"]);
-    expect(
-      e
-        .record()
-        .snapshot(e.taskId)
-        .messages.map(({ text }) => text),
-    ).toEqual(TEXTS);
-  });
-
   it("#6093: waits behind a run whose program ended as it opened, too", async () => {
     const e = await sent("shuts");
     await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
@@ -370,71 +342,16 @@ describe("#6093: a message waiting behind a run whose agent program ended", () =
     expect(e.at.given).toEqual(TEXTS);
   });
 
-  it("#6213: fails with why once no program could be started for a minute, and the next one gets a minute of its own", async () => {
+  it("#6093: fails with why once no program could be started for long", async () => {
     const e = await sent("dies");
     await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
     e.at.program = "gone";
-    await settled();
-    e.clock.advance(PROGRAM_STARTS_WITHIN_MS);
-    const [ended, failed] = ["process-ended", "process-ended"];
-    await vi.waitFor(() => expect(e.statuses()).toEqual([ended, failed, "queued"]));
-    const why = { failureMessage: "It could not be started.", handed: false };
-    expect(e.record().snapshot(e.taskId).turns[1]).toMatchObject(why);
-    // Tried after each wait, until its own minute is over.
-    for (const opened of [3, 4]) {
-      await settled();
-      e.clock.advance(PROGRAM_ENDED_WAIT_MS);
-      await vi.waitFor(() => expect(e.at.opened).toBe(opened));
-      await vi.waitFor(() => expect(e.statuses()).toEqual([ended, failed, "queued"]));
-    }
-    await settled();
-    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
-    await vi.waitFor(() => expect(e.statuses()).toEqual([ended, failed, failed]));
-    expect(e.record().snapshot(e.taskId).turns[2]).toMatchObject(why);
-    expect(e.at.given).toEqual(["First"]);
-  });
-
-  it("#6213: goes once when a program starts in the minute after the one ahead failed", async () => {
-    const e = await sent("dies");
-    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
-    e.at.program = "gone";
-    await settled();
-    e.clock.advance(PROGRAM_STARTS_WITHIN_MS);
-    const failed = ["process-ended", "process-ended"];
-    await vi.waitFor(() => expect(e.statuses()).toEqual([...failed, "queued"]));
-    e.at.program = "works";
-    await settled();
-    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
-    await vi.waitFor(() => expect(e.statuses()).toEqual([...failed, "finished"]));
-    expect(e.at.given).toEqual(["First", "Third"]);
-  });
-
-  it("#6213: one sent after that minute fails at once when no program can be started", async () => {
-    const e = await sent("dies");
-    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
-    e.at.program = "works";
-    await settled();
-    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
-    const done = ["process-ended", "finished", "finished"];
-    await vi.waitFor(() => expect(e.statuses()).toEqual(done));
-    e.at.program = "dies";
-    e.send("Fourth");
-    await vi.waitFor(() => expect(e.statuses()).toEqual([...done, "process-ended"]));
-    e.at.program = "gone";
-    await settled();
-    e.clock.advance(PROGRAM_STARTS_WITHIN_MS);
-    e.send("Fifth");
-    await vi.waitFor(() => expect(e.statuses()).toEqual([...done, "process-ended", "other"]));
-  });
-
-  it("#6213: a refusal that says more than that no program started keeps its own words", async () => {
-    const e = await sent("dies");
-    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued", "queued"]));
-    e.at.program = "gone";
-    e.at.why = new RulesNotHeldError("This program can't be held to a rule of the bot's.");
     await settled();
     e.clock.advance(PROGRAM_STARTS_WITHIN_MS);
     await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "other", "other"]));
+    const { turns } = e.record().snapshot(e.taskId);
+    expect(turns[1]?.failureMessage).toBe("It could not be started.");
+    expect(e.at.given).toEqual(["First"]);
   });
 
   it.each([

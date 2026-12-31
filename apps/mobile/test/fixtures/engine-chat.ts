@@ -31,7 +31,6 @@ import {
 import { createAttached } from "../../src/attached.ts";
 import { historyStamps } from "../../src/bot-files.ts";
 import { createDrafts } from "../../src/drafts.ts";
-import { createQuestionDrafts } from "../../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../../src/runtime.ts";
 import { Chat } from "../../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../../src/theme/index.ts";
@@ -123,7 +122,6 @@ export interface EngineChat {
 async function heldPeer(
   address: string,
   fileLimits?: SendLimits,
-  reshape?: (frame: Frame) => void,
 ): Promise<{ me: Peer; held: Held }> {
   let waiting: Array<{ frame: Frame | null; go: () => void }> = [];
   /** What is held: everything, or the messages `which` picks; nothing when null. */
@@ -161,7 +159,6 @@ async function heldPeer(
   };
   const me = await peer(address, {
     ...(fileLimits === undefined ? {} : { fileLimits }),
-    ...(reshape && { reshape }),
     rewrite: (frame) => held.rewrite?.(frame),
     holdsQueued: true,
   });
@@ -177,8 +174,7 @@ async function heldPeer(
  * A task, made empty, of a bot named `name` on an engine whose agent plays one script of `turns`
  * for each message, its chat open. `agent` gives the scripted agent more of its options; a
  * `paced()` clock goes in as `agent.clock`. `files` and `fileLimits` stand for the phone's store
- * and the limits its client checks a message against, where a test needs the app's own. `reshape`
- * changes what the engine sends, as one from before something would.
+ * and the limits its client checks a message against, where a test needs the app's own.
  */
 export async function engineChat(
   turns: (readonly ScriptStep[])[],
@@ -188,14 +184,13 @@ export async function engineChat(
     label?: string;
     files?: AttachmentStore;
     fileLimits?: SendLimits;
-    reshape?: (frame: Frame) => void;
   } = {},
 ): Promise<EngineChat> {
   const { address, home, clock } = await engine(
     turns,
     options.agent ? { agent: options.agent } : {},
   );
-  const { me, held } = await heldPeer(address, options.fileLimits, options.reshape);
+  const { me, held } = await heldPeer(address, options.fileLimits);
   const botId = await makeBot(me, options.name ?? "Otto");
   const files = options.files ?? new PhoneFiles();
   const session = createEngineSession(me.client, { attachments: files });
@@ -225,8 +220,9 @@ export async function engineChat(
     task: () => me.client.state.tasksByBot[botId]!.find((each) => each.key === key)!,
     bot: () => me.client.state.bots.find((each) => each.id === botId)!,
     commands,
-    runtime: (extra = {}) =>
-      ({
+    runtime: (extra = {}) => {
+      const drafts = extra.drafts ?? createDrafts(memoryStorage(), me.client.store);
+      return {
         client: me.client,
         engine: true,
         work: me.client,
@@ -236,14 +232,15 @@ export async function engineChat(
         },
         redact: (text: string) => text,
         readOn: readOn.of,
-        drafts: createDrafts(memoryStorage(), me.client.store),
-        questions: createQuestionDrafts(me.client.store),
+        drafts,
+        questions: drafts.questions,
         attached: createAttached(files, { read: async () => "", remove: () => {} }),
         attachments: files,
         pickers: { pasted: () => () => {} },
         threadReads: createStore<readonly string[]>([]),
         ...extra,
-      }) as unknown as Runtime,
+      } as unknown as Runtime;
+    },
     sent: (kind) =>
       me.sockets
         .flatMap((socket) => socket.sent)

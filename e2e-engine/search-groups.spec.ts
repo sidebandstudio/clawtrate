@@ -91,6 +91,6 @@ test("F-033: a search on the engine finishes with message and file results and n
   // Its placeholder offers no routines either.
   await expect(field).toHaveAttribute(
     "placeholder",
-    "Search bots, tasks, messages, files, links and settings",
+    "Search bots, apps, tasks, messages, files, links and settings",
   );
 });

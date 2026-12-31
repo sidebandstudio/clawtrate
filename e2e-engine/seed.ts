@@ -40,8 +40,8 @@ export function command<T>(url: string, make: (state: ClawtrateState) => object)
 }
 
 /**
- * A bot named `name`, made as New bot makes one: it asks before changes, or with `full` works
- * without asking.
+ * A bot named `name`, made by a client that sends no choice of its own: it asks before changes, or
+ * with `full` works without asking.
  */
 export async function seedBot(url: string, name: string, permissions?: "full"): Promise<string> {
   const { botId } = await command<{ botId: string }>(url, ({ connection }) => ({

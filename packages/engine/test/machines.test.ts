@@ -1108,76 +1108,78 @@ describe("what the machine keeps for itself", () => {
     expect(program.opened).toHaveLength(MAX_SESSIONS);
   });
 
-  /** A chat of a bot on another computer: a message its running turn wasn't given, then an archive. */
-  function archivedWithSteer() {
+  it("#2531: a restart fails an unhanded steer in an archived machine task", () => {
     const path = recordPath();
     const record = testRecord(path);
     const taskId = taskIdOf(createTask(record));
     const db = new DatabaseSync(path);
-    onTestFinished(() => db.close());
     db.exec("UPDATE bots SET works_on = 'machine-1', subscription = 'codex' WHERE id = 'bot-1'");
+    db.close();
     let n = 0;
     const commit = (kind: string, payload: Frame) =>
       record.commit({ id: `c-${++n}`, kind, payload, at: 1000 });
     const turnId = commit("message.send", { taskId, text: "First" }).events[0]!.payload.startsTurn;
     commit("turn.begin", { turnId, canSteer: true, subscriptionId: "codex" });
-    const id = commit("message.send", { taskId, text: "Steered" }).receipt.made[0]!;
-    expect(record.view((state) => state.message(id))?.status).toBe("steered");
+    const [id] = commit("message.send", { taskId, text: "Steered" }).receipt.made;
+    const message = () => record.view((state) => state.message(id!));
+    expect(message()?.status).toBe("steered");
     commit("task.archive", { taskId, stop: true });
-    return { record, db, taskId, id, commit };
-  }
-
-  const STEPS = {
-    "the engine restarts": ["turns.recover", { remoteTurns: true }],
-    "its computer is back": ["machine.back", { machineId: "machine-1" }],
-  } as const;
-  it.each([
-    ["the engine restarts", "its computer is back", "the chat is restored"],
-    ["the engine restarts", "the chat is restored", "its computer is back"],
-    ["the chat is restored", "the engine restarts", "its computer is back"],
-  ] as const)(
-    "#2531: a message a bot on another computer wasn't given before its chat was archived stays and starts nothing: %s, %s, %s",
-    (...order) => {
-      const { record, db, taskId, id, commit } = archivedWithSteer();
-      for (const step of order) {
-        const [kind, payload] =
-          step === "the chat is restored" ? (["task.restore", { taskId }] as const) : STEPS[step];
-        expect(commit(kind, payload).receipt.status, step).toBe("accepted");
-      }
-      const { task, turns, messages } = record.snapshot(taskId);
-      expect(task).toMatchObject({ archivedAt: null });
-      expect(messages.filter(({ text }) => text === "Steered")).toMatchObject([{ id }]);
-      const own = turns.filter(({ messageId }) => messageId === id);
-      expect(own).toMatchObject([{ status: "stopped", startedAt: null, handed: false }]);
-      expect(turns.every(({ status }) => status === "stopped")).toBe(true);
-      expect(record.view((state) => state.given(id))).toBe(false);
-      // No start of its run waits for the computer.
-      const starts = db
-        .prepare(
-          "SELECT payload_json FROM effects WHERE kind = 'turn.start' AND status = 'pending'",
-        )
-        .all()
-        .map((row) => JSON.parse(String(row.payload_json)) as Frame);
-      expect(starts.filter(({ turnId }) => turnId === own[0]!.id)).toEqual([]);
-      // Sent again it runs, and this one makes way for that.
-      const again = commit("message.send", { taskId, text: "Steered" });
-      expect(again.events[0]!.payload.startsTurn).toEqual(expect.any(String));
-      expect(commit("message.delete", { messageId: id }).receipt.status).toBe("accepted");
-      expect(record.snapshot(taskId).turns.at(-1)).toMatchObject({ status: "queued" });
-    },
-  );
-
-  it("#2531: a restart fails such a message where the archive was an earlier engine's, and says why", () => {
-    const { record, db, id, commit } = archivedWithSteer();
-    // That one kept no mark on the turn it stopped.
-    db.exec("UPDATE events SET payload_json = json_remove(payload_json, '$.keepsSaid')");
     commit("turns.recover", { remoteTurns: true });
-    expect(record.view((state) => state.message(id))?.text).toBe("Steered");
-    expect(record.view((state) => state.turnOfMessage(id))).toMatchObject({
+    expect(message()?.text).toBe("Steered");
+    expect(record.view((state) => state.turnOfMessage(id!))).toMatchObject({
       status: "failed",
       handed: false,
       failureMessage: ARCHIVED,
     });
+  });
+
+  it("a computer that doesn't allow full access starts no bot on an agent that can't ask there yet, and says so", async () => {
+    const work = await joined(await home());
+    const agent = new ScriptedAgent({
+      turns: [],
+      capabilities: { permissionModes: ["full-access"] },
+    });
+    const running = working(work, { agents: new Map([["opencode", agent]]) });
+    const open = (permissionMode: PermissionMode) =>
+      running.open({ ...asked, agent: "opencode", permissionMode });
+    const cant = "Asking before changes doesn't work with OpenCode on Windows yet.";
+    await expect(open("ask")).rejects.toThrow(
+      `${cant} Choose another agent, or give this bot full access.`,
+    );
+    await (await open("full-access")).session.close();
+    // Only full access would do there, whatever the bot is set to.
+    for (const limit of ["ask", "auto-edit"] as const) {
+      setWork(work, { limit });
+      for (const mode of ["ask", "full-access"] as const)
+        await expect(open(mode)).rejects.toThrow(
+          `${cant} This computer doesn't allow full access, so choose another agent for this bot.`,
+        );
+    }
+    expect(agent.opened).toHaveLength(1);
+    setWork(work, { limit: "full-access" });
+    await (await open("full-access")).session.close();
+    await expect(open("ask")).rejects.toThrow(`${cant} Choose another agent, or give`);
+    expect(agent.opened).toHaveLength(2);
+  });
+
+  it("a computer tells its home when its limit stops allowing full access, and when it allows it again", async () => {
+    const said: unknown[] = [];
+    const at = await fakeHome((frame, socket) => {
+      if (frame.t === "hello") return socket.send(welcomeAs(FAKE_ENGINE));
+      const body = frame.body as Frame | undefined;
+      if (body?.kind === "agents") said.push(body.fullNotAllowed);
+    });
+    const work = keptJoined(at);
+    working(work, { agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]) });
+    await vi.waitFor(() => expect(said).toContain(undefined));
+    setWork(work, { limit: "auto-edit" });
+    await vi.waitFor(() => expect(said.at(-1)).toBe(true));
+    const count = said.length;
+    // Lower still says nothing new.
+    setWork(work, { limit: "ask" });
+    setWork(work, { limit: "full-access" });
+    await vi.waitFor(() => expect(said.at(-1)).toBeUndefined());
+    expect(said).toHaveLength(count + 1);
   });
 
   it("F-156 the most a bot may do here starts at no limit, and the stricter of it and the bot's own setting wins", async () => {
@@ -1531,8 +1533,7 @@ describe("after a machine is removed", () => {
     // Quince can't move to Codex, which is signed in here, but by a move: it stays on Claude Code.
     expect(await command(me, "bot.update", { botId: quince.botId, agent: "codex" })).toMatchObject({
       ok: false,
-      reason:
-        "Quince works on another machine, so what it runs on there changes only in its settings, under Where it works.",
+      reason: "Quince works on another machine. Only the person can change what it runs on there.",
     });
 
     expect(await ask(me, "call", "machine.remove", { machineId })).toEqual({ value: null });
@@ -1750,7 +1751,9 @@ describe("after a machine is removed", () => {
           createdAt: expect.any(Number),
           lastSeenAt: expect.any(Number),
           sendsFiles: true,
+          canDuplicate: true,
           connected: true,
+          moveLink: { id: expect.any(String) },
           ...(options.looks !== false && {
             agents: [
               { agent: "claude", state: "ready" },
@@ -1868,8 +1871,7 @@ describe("after a machine is removed", () => {
       command(at.me, "bot.update", { botId: at.botId, ...payload });
     const refused = {
       ok: false,
-      reason:
-        "Pip works on another machine, so what it runs on there changes only in its settings, under Where it works.",
+      reason: "Pip works on another machine. Only the person can change what it runs on there.",
     };
     expect(await update({ agent: "codex", subscription: "codex" })).toMatchObject(refused);
     expect(await update({ agent: "codex" })).toMatchObject(refused);

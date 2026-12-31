@@ -37,6 +37,6 @@
     - status
   - button "Attach files"
   - textbox "Message Otto"
-  - button "Send" [disabled]
+  - button "Send to Otto" [disabled]
   - status: Stopped
 - status

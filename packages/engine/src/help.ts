@@ -128,7 +128,6 @@ function facts(
           status: turn.status,
           failureKind: turn.failureKind,
           resetsAt: turn.resetsAt,
-          handed: turn.handed,
           // Where it ran, which its bot may have left since; named to who is told of that computer.
           elsewhere: turn.worksOn !== undefined,
           ...(ranOn !== undefined && { computer: ranOn }),

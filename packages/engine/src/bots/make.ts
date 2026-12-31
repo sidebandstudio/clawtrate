@@ -351,7 +351,7 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
    * Removes the bot the make `makeId` made, as `bot.remove` does, after stopping its turns; only
    * while no person has used it. Its line is marked undone when the removal is done.
    */
-  "bot.make.undo"(state, command, newId) {
+  "bot.make.undo"(state, command) {
     const { makeId } = command.payload;
     const make = typeof makeId === "string" ? state.botMake(makeId) : undefined;
     const row = make === undefined ? undefined : state.bot(make.botId);
@@ -364,15 +364,16 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (row.pending > 0 || state.botWorkWaiting(row.id)) return { refused: BUSY };
     // A turn another bot's message or its own check-in started is stopped.
     const by = deletedBy(state, command);
-    return stoppingRemoval(state, row, command.at, newId, { makeId: make.id, ...by });
+    return stoppingRemoval(state, row, command.at, { makeId: make.id, ...by });
   },
 
   /**
    * The engine's, after a client wrote one of the bot's files: a bot a bot made notes it. `skill`: the
    * one added, changed or put back from the bot's archive, whose lines lose their Undo.
+   * `instructions`: it was the bot's job or instructions, which an open view reads again.
    */
   "bot.file.written"(state, command) {
-    const { botId, skill } = command.payload;
+    const { botId, skill, instructions } = command.payload;
     if (typeof botId !== "string") return { events: [], effects: [] };
     return {
       events: [
@@ -380,6 +381,9 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
           ? settingWritten(state, ownSkillKey(botId, skill), command.id)
           : []),
         ...(state.madeDepth(botId) === 0 ? [] : [{ kind: "bot.touched", payload: { botId } }]),
+        ...(instructions === true
+          ? [{ kind: "bot.instructions.written", payload: { botId } }]
+          : []),
       ],
       effects: [],
     };
@@ -449,5 +453,10 @@ export const MAKE_PROJECTORS: Record<string, Projector> = {
   "bot.proposal.receipt": receiptProjector,
   "bot.touched"(db, event) {
     db.prepare("UPDATE bots SET client_changed = 1 WHERE id = ?").run(String(event.payload.botId));
+  },
+  "bot.instructions.written"(db, event) {
+    db.prepare("UPDATE bots SET instructions_rev = instructions_rev + 1 WHERE id = ?").run(
+      String(event.payload.botId),
+    );
   },
 };

@@ -54,26 +54,6 @@ export const CHECK_BOT_WORDS = {
     "and what you did, and stop.",
 } as const;
 
-/** Said with any of those when the bot may have worked on what its newest failed run was given. */
-export const CHECK_FIRST =
-  "It isn't known whether the bot got that message. Tell the person to check what the bot did " +
-  "before they send it again.";
-
-/** What stands for the words above that end in Try again, beside `CHECK_FIRST`. */
-const UNTRIED: Readonly<Record<string, string>> = {
-  [CHECK_BOT_WORDS.unclear]:
-    "Tell the person what you found. check_for_update says whether a newer Clawtrate is out.",
-  [CHECK_BOT_WORDS.worked]: "The repair worked. Tell the person what you did.",
-};
-
-/**
- * Whether the card of the failed `turn` says to check what the bot did before it is sent again: its
- * program ended before it showed that it had the message, or it is the turn of a message or an
- * answer that was given to a run and that nothing more was heard of, so it never began.
- */
-const maybeGiven = ({ failureKind, failureDetail, handed, startedAt }: Turn): boolean =>
-  failureDetail !== undefined && handed && (failureKind === "process-ended" || startedAt === null);
-
 /** What a look found: what is wrong, each with what can be done, and what isn't known. */
 interface Found {
   wrong: string[];
@@ -108,11 +88,13 @@ const ENDED: Readonly<Record<FailureKind, (program: string) => string>> = {
   other: (program) => `${program} didn't say why`,
 };
 
-/** The same of `turn`, whose program may have ended before it was given anything. */
-const endOf = ({ failureKind, handed }: Turn, program: string): string =>
-  failureKind === "process-ended" && !handed
-    ? `${program} ended before the message reached it`
-    : ENDED[failureKind ?? "other"](program);
+/** A free-text reason stays in the chat. It may contain the program's own words. */
+function endOf(turn: Turn, program: string): string {
+  if (turn.stopReason === "limit") return "Clawtrate stopped it at its time limit";
+  const kind = turn.failureKind ?? "other";
+  if (kind === "other" && turn.failureMessage?.trim()) return "the chat it ran in shows the reason";
+  return ENDED[kind](program);
+}
 
 /**
  * Why the bot can't start a run at all, as the engine says it before one (`whyNotRunnable`), each
@@ -149,6 +131,7 @@ function program(
   const on = "on the bot's computer";
   const say: Partial<Record<AgentState, () => void>> = {
     ready: () => found.fine.push(`${name} is installed ${on} and signed in.`),
+    "needs-plan": () => found.wrong.push(`${name} is signed in ${on} but needs a paid plan.`),
     "not-found": () =>
       found.wrong.push(
         `${name} isn't installed ${on}. ` +
@@ -189,6 +172,7 @@ function elsewhere(answer: HelpAnswer, found: Found): void {
   }
   const state = computer.program;
   if (state === "ready") found.fine.push(`${name} is installed and signed in on ${on}.`);
+  else if (state === "needs-plan") found.wrong.push(`${name} needs a paid plan on ${on}.`);
   else if (state === "not-found")
     found.wrong.push(`${name} isn't installed on ${on}. Only the person can install it, there.`);
   else if (state === "not-signed-in")
@@ -269,9 +253,9 @@ export const checkBot = defineTool({
   description:
     "Finds out why one of the person's bots may not answer, you included, as Get help in Clawtrate " +
     "does: whether its program is installed and signed in, its subscription's usage limit, its " +
-    "folder, the space on its computer, the computer it works on, and how its newest failed run " +
-    "ended. It looks afresh and changes nothing. Use it when the person asks what is wrong with a " +
-    "bot or to fix one. It says what can be done about each thing it finds and which of your tools " +
+    "folder, the space on its computer, the computer it works on, and the latest run that failed " +
+    "or reached its time limit. It looks afresh and changes nothing. Use it when the person asks " +
+    "why a bot stopped, what is wrong with it or how to fix it. It says what can be done and which tool " +
     "does it. Repair what you can once, then call it again to check that it worked. If something " +
     "is still wrong then, tell the person and stop: don't try one repair after another. Once you " +
     "have called it, moving a bot to another subscription, install_agent and update_clawtrate ask " +
@@ -332,6 +316,7 @@ export const checkBot = defineTool({
     const engine = `The computer Clawtrate runs on${named === undefined ? "" : `, ${quoted(named)},`}`;
     rest(answer, { at, chosen, engine }, found);
     const turn = failed && record.view((state) => state.turn(failed.id));
+    const limit = turn?.stopReason === "limit";
     // Only a later run on that same model says that it runs now.
     if (turn && !failed.same)
       found.wrong.push(...record.view((state) => refusedModel(state, turn)));
@@ -364,12 +349,15 @@ export const checkBot = defineTool({
       ...section("Fine:", fine),
       ...(turn
         ? [
-            `Its newest run that failed, ${at(turn.endedAt ?? turn.createdAt)}: ` +
-              `${endOf(turn, AGENT_NAMES[row.agent])}.` +
+            `Its newest run that ${limit ? "was cut short" : "failed"}, ` +
+              `${at(turn.endedAt ?? turn.createdAt)}: ${endOf(turn, AGENT_NAMES[row.agent])}.` +
               (failed.since ? " A later run of it finished." : ""),
           ]
         : []),
-      ...(turn && maybeGiven(turn) ? [CHECK_FIRST, UNTRIED[next] ?? next] : [next]),
+      // A time limit is a stop. There is no failed message to try again.
+      limit && (next === CHECK_BOT_WORDS.unclear || next === CHECK_BOT_WORDS.worked)
+        ? "Tell the person what you found."
+        : next,
     ].join("\n");
   },
 });

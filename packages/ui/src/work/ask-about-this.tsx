@@ -17,6 +17,7 @@ import {
 } from "react";
 import { canOperate } from "../access.ts";
 import { command } from "../Composer.tsx";
+import { menuHasKeyboard } from "../window-keys.ts";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { takesChats } from "../whose.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
@@ -89,6 +90,37 @@ function lineOf(view: Element, node: Node, offset: number): number | null {
   return [...view.children].indexOf(line) + 1;
 }
 
+/** Range.toString joins adjacent cells. Work on just the selected parts, including partial cells. */
+function previewText(preview: Element, range: Range): string {
+  const common = range.commonAncestorContainer;
+  if (
+    preview.matches(".pptx-deck") ||
+    !(common instanceof Element) ||
+    !common.querySelector("th, td")
+  )
+    return range.toString();
+
+  const piece = range.cloneContents();
+  // Word draws some borders as empty rows of their own.
+  for (const rule of piece.querySelectorAll('tr[aria-hidden="true"]')) rule.remove();
+  // Starting at the end of a cell leaves an empty copy. A cell containing the common ancestor
+  // isn't cloned, so the first cell in the copy then belongs to a nested table.
+  const start = range.startContainer;
+  const from = start instanceof Element ? start : start.parentElement;
+  const startCell = from?.closest("th, td");
+  const first = piece.querySelector("th, td");
+  if (first?.textContent === "" && startCell?.textContent && !startCell.contains(common))
+    first.remove();
+
+  for (const cell of piece.querySelectorAll("th, td")) {
+    if (cell.previousElementSibling) cell.before("\t");
+  }
+  // A selection can include the heading before the table or the paragraph after it.
+  for (const table of piece.querySelectorAll("table")) table.before("\n");
+  for (const row of piece.querySelectorAll("tr")) row.after("\n");
+  return piece.textContent ?? "";
+}
+
 /** The passage a selection in the reader's body makes, or null for none it is offered for. */
 export function selectionQuote(body: Element, range: Range, title: string): Quote | null {
   const inside = (node: Node) => body.contains(node);
@@ -111,7 +143,7 @@ export function selectionQuote(body: Element, range: Range, title: string): Quot
   const preview = element?.closest(".reader-preview");
   // A presentation names its slide and a Word document its heading; rendered Markdown, nothing.
   if (preview && body.contains(preview))
-    return quoteOf(range.toString(), title, officeWhere(preview, range) ?? null);
+    return quoteOf(previewText(preview, range), title, officeWhere(preview, range) ?? null);
   const pieces = pdfPieces(body, range);
   if (pieces) return pdfQuote(pieces, title);
   return null;
@@ -321,7 +353,12 @@ export function useAskAboutThis({
     const onKey = (event: KeyboardEvent) => {
       if (!command(event) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "l")
         return;
-      if (event.defaultPrevented || !body.contains(event.target as Node | null)) return;
+      if (
+        event.defaultPrevented ||
+        !body.contains(event.target as Node | null) ||
+        menuHasKeyboard()
+      )
+        return;
       event.preventDefault();
       ask(shown.quote);
     };

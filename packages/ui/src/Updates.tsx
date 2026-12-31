@@ -9,7 +9,14 @@ import {
   type UpdateTrack,
 } from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ENGINE_PROGRAM } from "./setup/machine-words.ts";
@@ -22,6 +29,7 @@ import {
   updatedElsewhere,
   updatedSaid,
   updateName,
+  updateOffered,
   workingBots,
   type EngineCard,
   type EngineResult,
@@ -228,7 +236,10 @@ function updateRow(
         if (s.install.reason === "artifact-changed")
           return { line: refusalLine(s.install.reason), action: "Check for updates" };
         if (s.install.reason === "inspection-failed")
-          return { line: `Clawtrate ${offered(state.version)} was downloaded.` };
+          return {
+            line: `Clawtrate ${offered(state.version)} was downloaded.`,
+            action: "Check for updates",
+          };
       }
       if (restartCapability(s))
         return {
@@ -331,21 +342,35 @@ function focusResultOnRemoval(button: HTMLButtonElement | null) {
 }
 
 /**
+ * The same for what goes for good: a row with its button, as after Cancel where it is only `offered`,
+ * or a button alone.
+ */
+export function focusTitleOnRemoval(node: HTMLElement | null) {
+  if (node)
+    return () => {
+      if (node.contains(document.activeElement))
+        document.getElementById("b-section-title")?.focus();
+    };
+}
+
+/**
  * One build's list of what it adds (F-554), behind a disclosure: plain lines,
- * no links. The offered build's is open; the others wait to be opened.
+ * no links. The panel's count opens all upcoming builds. Normally only the newest opens.
  */
 function WhatsNew({
   title,
   lines,
+  newest = false,
   open = false,
 }: {
   title: string;
   lines: readonly string[];
+  newest?: boolean;
   open?: boolean;
 }) {
   return (
     <details className="b-disclosure whats-new" data-testid="whats-new" open={open}>
-      <summary>
+      <summary data-testid={newest ? "update-changes" : undefined}>
         <ChevronIcon />
         {title}
       </summary>
@@ -418,6 +443,7 @@ export function useEngineResult(open: boolean): EngineResult | null {
     ({ engineUpdate, connection }) => ({
       ...gatewayStamp(connection),
       update: engineUpdate,
+      version: connection.status === "connected" ? connection.serverVersion : null,
       there: updatedElsewhere(connection),
     }),
     shallowEqual,
@@ -433,7 +459,7 @@ export function useEngineResult(open: boolean): EngineResult | null {
       setSeen({ ...gatewayStamp(current), to: update.to, there });
     return { to: update.to, there };
   }
-  if (seen && !sameStamp(seen, current)) {
+  if (seen && (!sameStamp(seen, current) || (current.version && current.version !== seen.to))) {
     setSeen(null);
     return null;
   }
@@ -443,17 +469,23 @@ export function useEngineResult(open: boolean): EngineResult | null {
 /**
  * The engine's own update, in the title bar's panel and in Settings › Updates: where it stands and
  * what can be done. `quiet` beside the app's own filled button, as a card has one (rule 9).
+ * `offered`: only where `updateOffered`, under a line that says why it has to be updated.
+ * `onHide`: a choice here closes the panel it is in.
  */
 export function EngineUpdate({
   engine,
   quiet = false,
+  offered = false,
   visible = true,
   result = null,
+  onHide,
 }: {
   engine: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
   quiet?: boolean;
+  offered?: boolean;
   visible?: boolean;
   result?: EngineResult | null;
+  onHide?: () => void;
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
@@ -461,6 +493,15 @@ export function EngineUpdate({
     result !== null ? { title: updatedSaid(result), actions: [] } : engineCard(engine, state);
   const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
   const row = useRef<HTMLDivElement>(null);
+  /** The card's height where the wait was chosen, kept until the update ends. */
+  const [held, setHeld] = useState(0);
+  const placed = useCallback(
+    (node: HTMLDivElement | null) => {
+      row.current = node;
+      return offered ? focusTitleOnRemoval(node) : undefined;
+    },
+    [offered],
+  );
   // When the illustration replaces the focused button in a short window, keep the
   // status below it in view. Leave anyone reading another part of the panel alone.
   useLayoutEffect(() => {
@@ -477,12 +518,17 @@ export function EngineUpdate({
   useEffect(() => {
     if (due) void bridge.invoke({ type: "checkEngineUpdate" }).catch(() => {});
   }, [due, bridge]);
-  if (!card) return null;
+  if (!card || (offered && !updateOffered(card, state.engineUpdate))) return null;
   return (
     <div
-      ref={row}
+      ref={placed}
       className="settings-card-row engine-update"
       data-scene={visible && scene ? scene : undefined}
+      // The warning goes with the choice. A shorter card would bring the next computer's row up
+      // under a second press.
+      style={{
+        minHeight: card.busy || card.actions[0]?.send === "now" ? held || undefined : undefined,
+      }}
       aria-busy={card.busy}
       tabIndex={-1}
       role="group"
@@ -506,13 +552,23 @@ export function EngineUpdate({
                 ref={focusResultOnRemoval}
                 key={label}
                 type="button"
+                data-send={send}
                 className="button"
                 data-variant={filled && !quiet ? "primary" : undefined}
                 onClick={(event) => {
-                  // A deferred update may wait a long time. Leave the panel up for an
-                  // immediate update so the person can follow it through the restart.
-                  if (send === "dismiss" || (send === "update" && workingBots(state)))
+                  // Keep the waiting card under a second click or tap. Closing the panel
+                  // would expose the sidebar. Keyboard presses and retries still close it.
+                  const pointerChoice =
+                    event.detail > 0 && card.actions.some((action) => action.send === "now");
+                  if (send === "update" && pointerChoice)
+                    setHeld(row.current?.getBoundingClientRect().height ?? 0);
+                  if (
+                    send === "dismiss" ||
+                    (send === "update" && !pointerChoice && workingBots(state))
+                  ) {
+                    onHide?.();
                     event.currentTarget.closest<HTMLElement>("[popover]")?.hidePopover();
+                  }
                   void bridge
                     .invoke(
                       send === "dismiss"
@@ -659,11 +715,13 @@ export function Updates({
   setIdleInstall,
   moveToApplications,
   moving = false,
+  showAllChanges = false,
   waitingMessages = "",
   onOpenSending = null,
   version,
   device,
 }: ReturnType<typeof useDesktopUpdateSnapshot> & {
+  showAllChanges?: boolean;
   waitingMessages?: string;
   /** Opens the chat with a message still on its way, which an install by itself waits for. */
   onOpenSending?: (() => void) | null;
@@ -1013,8 +1071,9 @@ export function Updates({
                 Install while this Mac is idle
               </span>
               <small className="sp-line" id="idle-install-line">
-                Only when the screen is locked, the Mac has been idle for 10 minutes, and no bot is
-                working or waiting for you.
+                {s.asksPassword
+                  ? "On this Mac an update needs an administrator's password, so it waits until you restart to update."
+                  : "Only when the screen is locked or the screen saver is on, this Mac has been idle for 10 minutes, and no bot on this Mac would be interrupted."}
               </small>
               {state.kind === "verified" && s.installsByItself && onOpenSending && (
                 <small className="sp-line update-waits">
@@ -1042,7 +1101,8 @@ export function Updates({
             key={build.version}
             title={`What's new in ${versionLabel(build.version, s.selectedTrack)}`}
             lines={build.items}
-            open={index === 0}
+            newest={index === 0}
+            open={showAllChanges || index === 0}
           />
         ))}
         <BuildDetails

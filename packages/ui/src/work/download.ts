@@ -6,14 +6,12 @@
 import type { ClawtrateBridge, HandedSaveResult } from "@clawtrate/core";
 
 export type DownloadOutcome =
-  | { ok: true; announcement: string }
+  | { ok: true; announcement: string; alreadyThere?: true }
   /** `busy`: the host is still saving this file from an earlier press; `announcement` says so, alone. */
   | { ok: false; announcement: string; detail: string | null; busy?: true };
 
-function browserDownload(name: string, data: Uint8Array): void {
-  const copy = new Uint8Array(data.length);
-  copy.set(data);
-  const url = URL.createObjectURL(new Blob([copy.buffer], { type: "application/octet-stream" }));
+export function browserDownload(name: string, blob: Blob): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -31,7 +29,7 @@ export async function downloadBytes(
   data: Uint8Array,
 ): Promise<DownloadOutcome | null> {
   if (!bridge.save) {
-    browserDownload(name, data);
+    browserDownload(name, new Blob([new Uint8Array(data)], { type: "application/octet-stream" }));
     return { ok: true, announcement: `Downloaded ${name}` };
   }
   const buffer = new ArrayBuffer(data.length);
@@ -47,8 +45,16 @@ export function saveHandedFile(
   return hostSave(file.name, () => bridge.saveHanded!(file));
 }
 
+/** Save a file of a bot's folder on the engine, the same way. */
+export function saveWorkFile(
+  bridge: ClawtrateBridge,
+  file: Parameters<NonNullable<ClawtrateBridge["saveWorkFile"]>>[0],
+): Promise<DownloadOutcome | null> {
+  return hostSave(file.name, () => bridge.saveWorkFile!(file));
+}
+
 /** How a save the host made ended, in words; null when its dialog was closed. */
-async function hostSave(
+export async function hostSave(
   name: string,
   save: () => Promise<HandedSaveResult>,
 ): Promise<DownloadOutcome | null> {
@@ -58,16 +64,20 @@ async function hostSave(
     if (result.status === "busy")
       return { ok: false, busy: true, announcement: result.message, detail: null };
     if (result.status === "saved") return { ok: true, announcement: `Saved ${result.name}` };
+    if (result.target === "saved-anyway")
+      return {
+        ok: true,
+        alreadyThere: true,
+        announcement: "The file already there has the same contents.",
+      };
     const where =
       result.target === "unchanged"
         ? "The file that was there is unchanged."
         : result.target === "absent"
           ? "Nothing was saved."
-          : result.target === "saved-anyway"
-            ? "The file there now holds these bytes."
-            : "The file there may be incomplete.";
+          : "The file there may be incomplete.";
     return {
-      ok: result.target === "saved-anyway",
+      ok: false,
       announcement: `Couldn't save ${name}.`,
       detail: `${result.message} ${where}`,
     };

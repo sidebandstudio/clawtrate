@@ -153,17 +153,6 @@ async function firstRuns() {
   const sent = () => record.snapshot(taskId).messages;
   const messages = () => sent().map(({ text }) => text);
   const statuses = () => turns().map((turn) => turn.failureKind ?? turn.status);
-  /** Try again on the first run, or the `which`th, pressed once; why nothing went, or null. */
-  const again = (which = 0) => {
-    const payload = { taskId, again: turns()[which]!.messageId };
-    return record.commit({ id: randomUUID(), kind: "message.send", payload, at: clock.now() })
-      .receipt.error;
-  };
-  const failure = () => turns()[0]?.failureMessage;
-  const text = (id: string) =>
-    record.snapshot(taskId).messages.find((each) => each.id === id)?.text;
-  const commit = (kind: string, payload: Record<string, unknown>) =>
-    record.commit({ id: randomUUID(), kind, payload, at: clock.now() });
   const stop = (turnId: string) =>
     record.commit({ id: randomUUID(), kind: "turn.stop", payload: { turnId }, at: clock.now() });
   /** Send now on the waiting message `text`. */
@@ -173,8 +162,21 @@ async function firstRuns() {
     record.commit({ id: randomUUID(), kind: "queued.send-now", payload, at: clock.now() });
   };
   return {
-    ...{ at, programs, clock, send, sendNow, times, statuses, version, turns, sent, messages },
-    ...{ stop, close, text, commit, again, failure },
+    ...{
+      at,
+      programs,
+      clock,
+      send,
+      sendNow,
+      times,
+      statuses,
+      version,
+      turns,
+      sent,
+      messages,
+      stop,
+    },
+    close,
   };
 }
 
@@ -347,42 +349,6 @@ it.each<[string, (program: Program) => void]>([
   },
 );
 
-it.each([
-  ["at once", 0],
-  ["nine seconds later", 9000],
-])(
-  "#6186: a message whose Claude Code ended just before its time to start was over waits and goes again, its version known %s",
-  async (_, ms) => {
-    const e = await firstRuns();
-    e.programs[0]!.says({ type: "system", subtype: "init", tools: [], mcp_servers: [] });
-    e.send("Second", true);
-    e.programs[0]!.ends();
-    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
-    await settled();
-    e.at.next = () => {};
-    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
-    await vi.waitFor(() => expect(e.programs).toHaveLength(2));
-    await settled();
-    e.clock.advance(START_ANSWER_MS - 1);
-    await settled();
-    e.programs[1]!.ends();
-    await settled();
-    e.clock.advance(1);
-    await settled();
-    e.clock.advance(ms);
-    await settled();
-    expect(e.turns()[1]).toMatchObject({ status: "running", handed: false });
-    e.version.resolve({ code: 1, stdout: "", stderr: "" });
-    await vi.waitFor(() => expect(e.statuses()).toEqual(["process-ended", "queued"]));
-    expect(e.turns()[1]).toMatchObject({ handed: false });
-    await settled();
-    e.at.next = (program) => program.starts();
-    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
-    await vi.waitFor(() => expect(e.times("Second")).toBe(1));
-    expect(e.programs).toHaveLength(3);
-  },
-);
-
 it("#6186: messages sent with Send now into a run that waits for Claude Code again go behind it, in the order they were sent so", async () => {
   const e = await threeWait(["Second", "Third", "Fourth", "Fifth"]);
   const order = () => {
@@ -429,29 +395,6 @@ it("#6186: when Claude Code never says anything and ends, the message its run be
   expect(e.programs[2]!.got[0]).toContain("Second");
   expect(e.statuses()).toEqual(["process-ended", "process-ended", "running"]);
   expect(e.turns()[1]).toMatchObject({ failureMessage: line });
-});
-
-it("#6186: when Claude Code says after a while that it took the first message and then ends, only one sent in after it goes again", async () => {
-  const e = await threeWait(["Second"]);
-  e.at.next = () => {};
-  await e.opens(2);
-  await e.passes(START_ANSWER_MS);
-  await e.given({ Second: 1 });
-  const [program] = e.programs.slice(1);
-  const [uuid] = program!.uuids;
-  program!.says({ type: "command_lifecycle", state: "started", command_uuid: uuid });
-  e.send("Extra");
-  await e.given({ Extra: 1 });
-  program!.ends();
-  await vi.waitFor(() =>
-    expect(e.statuses()).toEqual(["process-ended", "process-ended", "queued"]),
-  );
-  // It had the first one: nothing to check.
-  expect(e.turns()[1]).toMatchObject({ handed: true, failureMessage: null });
-  await settled();
-  e.at.next = (next) => next.starts();
-  await e.opens(3);
-  await e.given({ Second: 1, Extra: 2 });
 });
 
 it("#6186: Stop while Claude Code starts ends the run at once, and its message is kept and never given", async () => {
@@ -531,77 +474,3 @@ it.each([
     expect(e.times("Second")).toBe(0);
   },
 );
-
-it("#6185: Try again on a run leaves out a message that got a run of its own, waiting, over or failed", async () => {
-  for (const says of [["queued"], []]) {
-    const e = await endsWithExtra(says);
-    // What nobody can tell about has a failed run of its own, with its own Try again.
-    const failed = says.length === 0;
-    expect(e.statuses()).toEqual(["process-ended", failed ? "other" : "queued"]);
-    expect(e.failure() ?? "").not.toContain("could tell whether");
-    expect(e.again()).toBeNull();
-    expect(e.again()).toBe("That turn was tried again already.");
-    if (failed) expect(e.again(1)).toBeNull();
-    expect(e.messages()).toEqual(["First", "Extra", "First", ...(failed ? ["Extra"] : [])]);
-  }
-});
-
-it("#6185: Try again on a run sends one that Claude Code took in it along", async () => {
-  const e = await endsWithExtra(["queued", "started"]);
-  expect(e.statuses()).toEqual(["process-ended"]);
-  expect(e.failure() ?? "").not.toContain("could tell whether");
-  expect(e.again()).toBeNull();
-  expect(e.again()).toBe("That turn was tried again already.");
-  expect(e.messages()).toEqual(["First", "Extra", "First\n\nExtra"]);
-});
-
-it("#6185: a message that asks to check keeps its card, and Try again sends it alone, once the one after it has run by itself", async () => {
-  const e = await threeWait(["Second"]);
-  e.at.next = () => {};
-  await e.opens(2);
-  await e.passes(START_ANSWER_MS);
-  await e.given({ Second: 1 });
-  e.send("Extra");
-  await e.given({ Extra: 1 });
-  e.programs[1]!.ends();
-  await vi.waitFor(() =>
-    expect(e.statuses()).toEqual(["process-ended", "process-ended", "queued"]),
-  );
-  await settled();
-  e.at.next = (program) => program.starts();
-  await e.opens(3);
-  await e.given({ Extra: 2 });
-  const [uuid] = e.programs[2]!.uuids;
-  const done = { subtype: "success", is_error: false, num_turns: 1, result: "Done.", usage: {} };
-  e.programs[2]!.says({ type: "result", ...done, user_message_uuids: [uuid] });
-  await vi.waitFor(() => expect(e.statuses()[2]).toBe("finished"));
-  const line = stoppedUnsaidLine("Claude Code", "Bot");
-  expect(e.turns()[1]).toMatchObject({ handed: true, failureMessage: line, failureDetail: line });
-  expect(e.again(1)).toBeNull();
-  expect(e.again(1)).toBe("That turn was tried again already.");
-  await e.given({ Second: 2, Extra: 2 });
-  expect(e.messages()).toEqual(["First", "Second", "Extra", "Second"]);
-});
-
-it("#6185: a message said into a run as Claude Code starts, which then ends, goes by itself, and Try again sends the other alone", async () => {
-  const e = await threeWait();
-  e.at.next = () => {};
-  await e.opens(2);
-  // Its run took it on, and its program ended before it was given either.
-  e.send("Extra");
-  await settled();
-  expect(e.again(1)).toBe("That message is no longer available to retry.");
-  e.at.next = (program) => program.ends();
-  e.programs[1]!.ends();
-  await vi.waitFor(() => expect(e.statuses()[1]).toBe("queued"));
-  await settled();
-  for (let tries = 1; tries * PROGRAM_ENDED_WAIT_MS <= PROGRAM_STARTS_WITHIN_MS; tries += 1)
-    await e.opens(2 + tries);
-  await vi.waitFor(() => expect(e.statuses()[1]).toBe("process-ended"));
-  expect(e.turns()[1]).toMatchObject({ handed: false });
-  await settled();
-  expect(e.again(1)).toBeNull();
-  expect(e.again(1)).toBe("That turn was tried again already.");
-  expect(e.messages()).toEqual(["First", "Second", "Third", "Fourth", "Extra", "Second"]);
-  expect(e.programs.slice(1).flatMap(({ got }) => got)).toEqual([]);
-});

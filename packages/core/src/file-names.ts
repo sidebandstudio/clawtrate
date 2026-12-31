@@ -5,6 +5,20 @@ import { utf8Length } from "./encoding.ts";
 /** The longest file name shown or offered for saving, in UTF-8 bytes: what macOS, Linux and Windows file systems all take. */
 export const MAX_FILE_NAME_BYTES = 255;
 
+/**
+ * Why a file's name is refused, or undefined for one kept as it is. It is a name only: it never
+ * holds a separator, a control or format character, a line or paragraph separator, or a name a
+ * folder has of its own.
+ */
+export function nameRefusal(name: unknown): string | undefined {
+  if (typeof name !== "string" || name.trim() === "") return "A file needs a name.";
+  if (utf8Length(name) > MAX_FILE_NAME_BYTES) return "That file's name is too long.";
+  if (/[/\\:\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(name) || name === "." || name === "..") {
+    return "That file's name has a character a name can't have.";
+  }
+  return undefined;
+}
+
 /** As much of `text` as fits in `bytes` UTF-8 bytes, cut between characters. */
 function fitBytes(text: string, bytes: number): string {
   let out = "";

@@ -1,7 +1,10 @@
 import {
   App,
   appearanceStore,
+  askLastChatAhead,
   BridgeProvider,
+  draftCopy,
+  followCopied,
   followStorageWrites,
   followUnsent,
   leaveUndoKeyToMenu,
@@ -10,6 +13,7 @@ import {
 } from "@clawtrate/ui";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { DraftReturn, draftReturn } from "../../../../packages/ui/src/draft-return.ts";
 import { StartupTitleBar } from "../../../../packages/ui/src/TitleBar.tsx";
 import { createDesktopBridge } from "./bridge-desktop.ts";
 import { createWebBridge } from "./bridge-web.ts";
@@ -20,6 +24,7 @@ import { dispatchMenuShortcut } from "./menu-shortcut.ts";
 async function boot() {
   const root = createRoot(document.getElementById("root")!);
   const api = window.clawtrateHost;
+  let copy: ReturnType<typeof draftCopy> | undefined;
   document.documentElement.dataset.host = api ? "desktop" : "web";
   if (api) {
     document.documentElement.dataset.platform = api.platform;
@@ -35,7 +40,8 @@ async function boot() {
       if (!runUndoOnOffer()) api.undoInPage();
     });
     // What is typed here is on the disk soon after, also when the app ends without a quit.
-    followStorageWrites(api.storageWritten);
+    copy = draftCopy(api);
+    followStorageWrites(api.storageWritten, copy.changed);
     // An update that installs by itself waits while anything here is unsent.
     if (api.setUnsent) followUnsent(api.setUnsent);
     if (api.platform === "darwin")
@@ -55,7 +61,14 @@ async function boot() {
   const title = windowMenu && <StartupTitleBar />;
   if (title) root.render(<div className="app">{title}</div>);
   try {
-    const bridge = api ? await createDesktopBridge(api, window) : await createWebBridge();
+    // Asked for together. Only what follows reads a draft or a theme, once both are here.
+    const [bridge] = await Promise.all([
+      api ? createDesktopBridge(api, window) : createWebBridge(),
+      copy?.start(),
+    ]);
+    // Before the page hears of the chats, and so before it reads a draft of one.
+    followCopied(bridge);
+    askLastChatAhead(bridge);
     // The host can receive the theme's background once it has answered hello.
     if (api) appearanceStore().onBackground((color) => api.setBackground(color));
     const onUnreadCount = api
@@ -63,7 +76,13 @@ async function boot() {
       : import.meta.env.MODE === "engine-test"
         ? (window as Window & { clawtrateTestBadge?: (count: number) => void }).clawtrateTestBadge
         : undefined;
-    const app = <App info={bridge.info} onUnreadCount={onUnreadCount} windowMenu={windowMenu} />;
+    const page = <App info={bridge.info} onUnreadCount={onUnreadCount} windowMenu={windowMenu} />;
+    const app =
+      bridge.info.draftReturn && api?.draftPlace ? (
+        <DraftReturn.Provider value={draftReturn(api.draftPlace)}>{page}</DraftReturn.Provider>
+      ) : (
+        page
+      );
     // An end-to-end check that opens its page with `clawtrateTestSendAsk` true gets the choice of
     // whether a bot may ask to send email. Only that build reads it: every other keeps its own.
     const sendAsk =

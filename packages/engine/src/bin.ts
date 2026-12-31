@@ -29,6 +29,7 @@ import { realEngineOptions } from "./real.ts";
 import { Refusal, refusalJson } from "./refusal.ts";
 import {
   personCommandUnavailable,
+  runCopied,
   runLanOff,
   runLanOn,
   runPair,
@@ -47,15 +48,17 @@ import {
   type ServiceStarter,
 } from "./service.ts";
 import type { TrashPlace } from "./bots/trash.ts";
+import type { ReadComputer } from "./copied.ts";
 import type { Computer } from "./situation.ts";
 import { tailscaleStarter } from "./tunnel/tunnel.ts";
 import type { LanSetUp } from "./lan/lan.ts";
 import { PORT_TAKEN_EXIT, PortTakenError, startEngine, type Engine } from "./start.ts";
-import { runUpdate, UPDATE_FEED } from "./update.ts";
+import { packagedRoot, runUpdate, UPDATE_FEED } from "./update.ts";
 import { lastUpdateOf } from "./update-status.ts";
 import { updateStarter, type StartUpdate } from "./update-calls.ts";
 import { defaultWorkHome, runWorkCommand } from "./work.ts";
 import { UPDATE_KEYS } from "./update-keys.ts";
+import { APPS_OFF } from "./apps/on.ts";
 import { DEFAULT_FEED, ENGINE_FEED, ENGINE_TEAM_ID, ENGINE_VERSION } from "./version.ts";
 import { ENGINE_PROTOCOL } from "./wire/frames.ts";
 import { administratorsGroup, sudoTerminal } from "./devices/sudo-check.ts";
@@ -148,6 +151,7 @@ export interface RunEngineOptions {
   lan?: LanSetUp;
   /** The person's Trash, where a bot deleted for good goes; without it, its folder is deleted. */
   trash?: TrashPlace;
+  serial?: ReadComputer;
   /** What starts the engine's own update outside its service (`update-calls.ts`). */
   update?: StartUpdate;
 }
@@ -162,7 +166,8 @@ export interface RunningEngine {
 export async function runEngine(options: RunEngineOptions): Promise<RunningEngine> {
   const { home, secretFd } = parseEngineArgs(options.argv);
   const ownerSecret = await readSecret(secretFd);
-  const { agents, env, importFrom, stdin, computer, pushUrl, chat, lan, trash, update } = options;
+  const { agents, env, importFrom, stdin, computer, pushUrl, chat, lan, trash, serial, update } =
+    options;
   const google = options.google?.(home);
   const engine = await startEngine({
     home,
@@ -176,6 +181,7 @@ export async function runEngine(options: RunEngineOptions): Promise<RunningEngin
     ...(chat && { chat }),
     ...(lan && { lan }),
     ...(trash && { trash }),
+    ...(serial && { serial }),
     ...(update && { update }),
   });
   const { port, engineId } = engine;
@@ -223,6 +229,15 @@ const ownProgramRoot = (): string | undefined =>
     ? dirname(dirname(dirname(import.meta.filename)))
     : undefined;
 
+/** The service may have resolved its entry just before an update moved current back. */
+export function serveProgramRoot(node: string, entry: string, version: string): string | undefined {
+  try {
+    return packagedRoot(node, entry, version).root;
+  } catch {
+    return undefined;
+  }
+}
+
 /** This program's own `update`, run outside the engine's service by `engine.update`. */
 const ownUpdate = (): StartUpdate =>
   updateStarter(process.execPath, import.meta.filename, process.platform);
@@ -243,6 +258,8 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     process.once("SIGTERM", () => stop.abort());
     process.once("SIGINT", () => stop.abort());
     const real = realEngineOptions(process.env);
+    const programRoot =
+      serveProgramRoot(process.execPath, import.meta.filename, ENGINE_VERSION) ?? ownProgramRoot();
     const { closed } = await runServe({
       argv,
       ...real,
@@ -259,7 +276,7 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
       update: ownUpdate(),
       stdout,
       stop: stop.signal,
-      ...(ownProgramRoot() === undefined ? {} : { programRoot: ownProgramRoot()! }),
+      ...(programRoot === undefined ? {} : { programRoot }),
       ...(process.geteuid === undefined ? {} : { euid: process.geteuid() }),
       // Marking a device from the administrator's Terminal: a Mac first.
       ...(platform === "darwin" && {
@@ -294,6 +311,14 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     await runLanOn({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
   } else if (command === "lan" && argv[0] === "off") {
     await runLanOff({ argv: argv.slice(1), personHome, platform, stdout, program }).catch(fail);
+  } else if (command === "copied") {
+    const [answer, ...rest] = argv;
+    if (answer !== "here" && answer !== "not-here")
+      return fail(
+        new Refusal("Use: clawtrate-engine copied here|not-here [--home <folder>]", "usage"),
+      );
+    const options = { argv: rest, personHome, platform, stdout, program };
+    await runCopied(options, answer === "here").catch(fail);
   } else if (argv[0] !== "off") {
     const which = command === "tunnel" || command === "lan" ? "on|off" : "off";
     fail(new Refusal(`Use: clawtrate-engine ${command} ${which} [--home <folder>]`, "usage"));
@@ -409,7 +434,8 @@ async function workCommand(argv: readonly string[]): Promise<void> {
 /**
  * What `--version` prints: one line a person reads, or with `json` one JSON object. Its `team` is
  * the signing team `update` checks on macOS, or null for a build given none, which skips that check.
- * A build given a feed other than the release's says it: `feed` in the object, and in the line.
+ * A build given a feed other than the release's says it: `feed` in the object, and in the line. One
+ * packaged without apps says `"apps":"off"` in the object.
  */
 export function versionText(json: boolean, feed: string = ENGINE_FEED): string {
   const otherFeed = feed === DEFAULT_FEED ? undefined : feed;
@@ -421,6 +447,7 @@ export function versionText(json: boolean, feed: string = ENGINE_FEED): string {
       schema: SCHEMA_VERSION,
       team,
       ...(MAC_COMPUTER_LINK && { computerLink: 1 }),
+      ...(APPS_OFF !== undefined && { apps: "off" }),
     };
     return `${JSON.stringify(otherFeed === undefined ? said : { ...said, feed: otherFeed })}\n`;
   }
@@ -434,7 +461,7 @@ export function versionText(json: boolean, feed: string = ENGINE_FEED): string {
   return `clawtrate-engine${which}, protocol ${ENGINE_PROTOCOL}, record schema ${SCHEMA_VERSION}${updates}\n`;
 }
 
-const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel", "lan"]);
+const PERSON_COMMANDS = new Set(["serve", "pair", "status", "sharing", "tunnel", "lan", "copied"]);
 
 async function main(): Promise<void> {
   const [command, ...rest] = process.argv.slice(2);

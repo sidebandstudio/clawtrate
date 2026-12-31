@@ -5,6 +5,6 @@
     - listitem: Settings shows what an update adds
     - listitem: The download page lists what each beta added
     - listitem: Conversations hide a bot's thinking unless you turn it on
-    - listitem: iPhone Settings can show chats from Discord, Telegram and others
+  - button "2 more changes"
   - paragraph: Your bots keep working while Clawtrate updates.
   - button "Restart"

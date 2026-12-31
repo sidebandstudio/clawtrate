@@ -250,7 +250,8 @@ export function stamped(
     return { ...event, payload: { ...event.payload, speaker: who } };
   const message = event.kind === "message.sent" && event.payload.byClient === true;
   const routine =
-    (kind === "checkin.create" && event.kind === "checkin.created") ||
+    ((kind === "checkin.create" || kind === "checkin.team.create") &&
+      event.kind === "checkin.created") ||
     (event.kind === "checkin.changed" && isSender(event.payload.speaker));
   if (!message && !routine) return event;
   const speaker = {
@@ -853,20 +854,20 @@ export function chatUsesOwners(state: StateView, taskId: string): boolean {
 
 /**
  * Who a bot team's open chat is from, for the note a bot is given of it (`turns/chat-note.ts`), but
- * for the messages `without`, which wait or were stopped before a program had them: everyone who
- * spoke in it, `SEVERAL` for two or more, and the lowest right any of it was said with, at most
- * `manage`. All the rest of the chat counts, also what the note leaves out for its size, as the
- * bots' answers in it were given with all of that read. A word with no person counts as in
- * `peopleBehind`. Where the chat holds anything not known to be that person's (`allFrom`), or what
- * the note calls it (`called`) isn't, the note says so (`unproven`).
+ * for the messages `waiting` there: everyone who spoke in it, `SEVERAL` for two or more, and the
+ * lowest right any of it was said with, at most `manage`. All of the chat counts, also what the
+ * note leaves out for its size, as the bots' answers in it were given with all of that read. A
+ * word with no person counts as in `peopleBehind`. Where the chat holds anything not known to be
+ * that person's (`allFrom`), or what the note calls it (`called`) isn't, the note says so
+ * (`unproven`).
  */
 export function chatSpeaker(
   state: StateView,
   taskId: string,
-  without: readonly string[],
+  waiting: readonly string[],
   called: string,
 ): { speaker?: Payload; said: SaidThere } {
-  const words = state.wordsInChat(taskId, without);
+  const words = state.wordsInChat(taskId, waiting);
   const owner = state.ownerPerson();
   const team = state.team();
   const person = personOf(
@@ -877,7 +878,7 @@ export function chatSpeaker(
   const known = words.some((each) => each.allowed !== null);
   const allowed = known ? lowest(words, "manage") : null;
   // As `carriedFrom` says of what a turn hands on: all of it is known to be that person's, or not.
-  // So must the name be: a team renamed since the chat began has it from nobody the record names.
+  // So must the name be: where the chat isn't called as its team is, nobody the record names gave it.
   const named = called === state.task(taskId)?.title;
   const unproven =
     person !== null && !(named && state.namedFrom(taskId, person) && state.allFrom(taskId, person));

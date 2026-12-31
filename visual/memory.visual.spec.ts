@@ -128,6 +128,58 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(row).toBeFocused();
     });
 
+    test("#6692: what came from OpenClaw says so and when it was brought over, or that it changed since, and names no writer", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      await page.evaluate((old) => {
+        type Item = { text: string; source: { by: string } };
+        type Listed = { items: Item[]; unread: unknown[] };
+        type Notes = { files: Array<{ path: string; modifiedAt: number }> };
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const invoke = fixture.invoke.bind(fixture);
+        const from = { broughtFrom: "openclaw" };
+        fixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type === "listMemoryItems") {
+            const { items, unread } = answer as Listed;
+            // As just after it was brought over: no bot has saved anything here yet.
+            const there = items.filter(({ source }) => source.by !== "bot");
+            return {
+              items: there.map((item) => (item.text === old ? { ...item, ...from } : item)),
+              unread,
+            };
+          }
+          if (command.type !== "listMemory") return answer;
+          const { files, ...rest } = answer as Notes;
+          // One is as it came, and one was written in since.
+          return {
+            ...rest,
+            files: files.map((file) => ({
+              ...file,
+              ...from,
+              ...(file.path.includes("market") && { broughtAt: file.modifiedAt }),
+            })),
+          };
+        };
+      }, OLD_ITEM);
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      await expect(group(page, "About you").locator("small")).toHaveText(["You · Fri"]);
+      await expect(group(page, "Otto remembers").locator("small")).toHaveText([
+        "From OpenClaw · Brought over Nov 4",
+      ]);
+      const notes = group(page, "Notes");
+      await expect(notes.getByText("Files in Otto's memory.")).toBeVisible();
+      await expect(notes.locator("small")).toHaveText([
+        "From OpenClaw · Changed 5:40 PM",
+        "From OpenClaw · Brought over Fri",
+      ]);
+      await notes.getByRole("button").last().scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-brought-over-${size.name}.png`);
+    });
+
     test("#5249: a note that can't be read says why and is read again, and a bot with none has no Notes", async ({
       page,
     }) => {
@@ -266,6 +318,92 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(memory.getByText(OLD_ITEM, { exact: true })).toHaveCount(0);
     });
 
+    test("#6382: a note opens for editing with its link and code, and a refused edit keeps the text", async ({
+      page,
+    }) => {
+      const memory = await openMemory(page);
+      await group(page, "Otto remembers")
+        .getByRole("listitem")
+        .filter({ hasText: BOT_ITEM })
+        .getByRole("button", { name: "Edit", exact: true })
+        .click();
+      const editor = memory.getByLabel("Memory text");
+      await expect(editor).toHaveValue(
+        "Keep the [media box](https://example.com/media-box) disk under `80%` full.",
+      );
+      await expect(editor).toBeFocused();
+      await expect(memory.getByRole("button", { name: "Save memory" })).toBeInViewport({
+        ratio: 1,
+      });
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-edit-source-${size.name}.png`);
+
+      // As tall as its text, up to ten lines; a longer one scrolls.
+      const shown = () =>
+        editor.evaluate((box) => {
+          const line = Number.parseFloat(getComputedStyle(box).lineHeight);
+          const lines = Math.round((box.clientHeight - 20) / line);
+          return { lines, whole: box.scrollHeight <= box.clientHeight + 1 };
+        });
+      expect((await shown()).whole).toBe(true);
+      const lines = (count: number) =>
+        Array.from({ length: count }, (_, at) => `Check disk ${at + 1}.`).join("\n");
+      await editor.fill(lines(6));
+      expect(await shown()).toEqual({ lines: 6, whole: true });
+      await editor.fill(lines(14));
+      expect(await shown()).toEqual({ lines: 10, whole: false });
+
+      const two = [
+        "Keep the [media box](https://example.com/media-box) disk under `80%` full.",
+        "Clear the transcode cache first, then old container images.",
+        "- Ask before deleting anything.",
+      ].join("\n");
+      await editor.fill(two);
+      await memory.getByRole("button", { name: "Save memory" }).click();
+      await expect(memory.getByRole("alert")).toHaveText(
+        "That would become more than one note, so it wasn't saved.",
+      );
+      for (const part of [
+        memory.getByRole("alert"),
+        memory.getByRole("button", { name: "Cancel", exact: true }),
+        memory.getByRole("button", { name: "Save memory" }),
+      ])
+        await expect(part).toBeInViewport({ ratio: 1 });
+      await expect(editor).toHaveValue(two);
+      await expect(editor).toBeFocused();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-edit-refused-${size.name}.png`);
+      await memory.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(memory.getByText(BOT_ITEM)).toBeVisible();
+    });
+
+    test("#6382: a note that can't be edited says so under it, and stays to be read", async ({
+      page,
+    }) => {
+      const memory = await openMemory(page);
+      const refusal = "This note can't be edited here. Ask Otto to change it.";
+      await page.evaluate((refusal) => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type === "readMemoryItemSource") throw new Error(refusal);
+          return invoke(command);
+        };
+      }, refusal);
+      const item = group(page, "Otto remembers")
+        .getByRole("listitem")
+        .filter({ hasText: BOT_ITEM });
+      await item.getByRole("button", { name: "Edit", exact: true }).click();
+      await expect(item.getByRole("alert")).toHaveText(refusal);
+      await expect(item.getByRole("alert")).toBeInViewport({ ratio: 1 });
+      await expect(memory.getByRole("alert")).toHaveCount(1);
+      await expect(item.locator("p").first()).toHaveText(BOT_ITEM);
+      await expect(memory.getByLabel("Memory text")).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-edit-cant-${size.name}.png`);
+    });
+
     test("F-375: Forget takes an item away at once, and Undo puts it back", async ({ page }) => {
       const memory = await openMemory(page);
       await group(page, "About you")
@@ -282,6 +420,77 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(
         group(page, "About you").getByRole("listitem").filter({ hasText: PROFILE_ITEM }),
       ).toBeVisible();
+    });
+
+    test("#6390: a note too large to forget says so in place of Forget, and names its file", async ({
+      page,
+    }) => {
+      await openSettings(page, "admin");
+      await page.evaluate((large) => {
+        type Item = { text: string; tooLarge?: true };
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          const answer = await invoke(command);
+          if (command.type !== "listMemoryItems") return answer;
+          const { items, unread } = answer as { items: Item[]; unread: unknown[] };
+          return {
+            items: items.map((item) => (item.text === large ? { ...item, tooLarge: true } : item)),
+            unread,
+          };
+        };
+      }, BOT_ITEM);
+      await page.getByRole("button", { name: "Memory", exact: true }).click();
+      const item = group(page, "Otto remembers")
+        .getByRole("listitem")
+        .filter({ hasText: BOT_ITEM });
+      await expect(item).toContainText(
+        "This note is too large to forget here. Edit the original file to remove it. MEMORY.md",
+      );
+      // Its source's chat, and no Forget.
+      await expect(item.getByRole("button")).toHaveText([
+        "Disk almost full on the media box",
+        "Edit",
+      ]);
+      await item.scrollIntoViewIfNeeded();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-too-large-${size.name}.png`);
+    });
+
+    test("#6390: an Undo that can't put a note back says why and leaves its words to copy", async ({
+      page,
+    }) => {
+      const memory = await openMemory(page);
+      const refusal = "This file changed since it was read.";
+      await page.evaluate((refusal) => {
+        const fixture = (window as unknown as { clawtrateFixture: Fixture })
+          .clawtrateFixture as Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type === "putMemoryItemBack") throw new Error(refusal);
+          return invoke(command);
+        };
+      }, refusal);
+      await group(page, "About you")
+        .getByRole("listitem")
+        .filter({ hasText: PROFILE_ITEM })
+        .getByRole("button", { name: "Forget", exact: true })
+        .click();
+      await memory.getByRole("button", { name: "Undo" }).click();
+      const why =
+        "Your profile changed in the meantime, so this note wasn't put back. You can still copy it.";
+      await expect(memory.getByRole("alert")).toHaveText(why);
+      await expect(memory.getByRole("alert")).toBeInViewport({ ratio: 1 });
+      await expect(memory.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
+      const words = memory.getByLabel("Memory text");
+      await expect(words).toHaveValue(PROFILE_ITEM);
+      await expect(words).not.toBeEditable();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`memory-undo-refused-${size.name}.png`);
+      await memory.getByRole("button", { name: "Dismiss" }).click();
+      await expect(words).toHaveCount(0);
+      await expect(memory.getByRole("alert")).toHaveCount(0);
     });
 
     test("F-377 F-454: adds to About you and to what the bot remembers", async ({ page }) => {
@@ -442,13 +651,18 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-remembered-row-${size.name}.png`);
       await forget.click();
-      await expect(line.getByRole("status")).toHaveText(`Forgot “${BOT_ITEM}”.`);
+      await expect(line.getByRole("status")).toHaveText(`Forgot “${BOT_ITEM}”`);
       const sent = await page.evaluate(
         () => (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.sent,
       );
       expect(sent).toContainEqual(
-        expect.objectContaining({ type: "changeMemoryItem", botId: "otto", text: null }),
+        expect.objectContaining({ type: "removeMemoryItem", botId: "otto" }),
       );
+      const undo = line.getByRole("button", { name: `Undo: forgot ${BOT_ITEM}` });
+      await expect(undo).toBeFocused();
+      await undo.click();
+      await expect(line.getByRole("status")).toHaveText("Put back.");
+      await expect(forget).toBeFocused();
     });
 
     test("#3888: with Show commands on, a Remembered row shows once, in the run's line, with its Forget", async ({

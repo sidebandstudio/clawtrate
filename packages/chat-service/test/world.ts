@@ -27,6 +27,18 @@ export const TEAM = "T0TEAM";
 export const TEAM_NAME = "Canary Team";
 export const ANA = "U0ANA";
 
+/** The two values the browser hands back to the app when the person declines. */
+export async function declined(back: Response) {
+  const page = await back.text();
+  expect(page).toContain("<h1>Nothing was linked</h1>");
+  const href = /href="(clawtrate:\/\/chat-link\?[^"]+)">Go back to Clawtrate<\/a>/.exec(page)?.[1];
+  expect(href).toBeDefined();
+  const values = new URL(href!.replaceAll("&amp;", "&")).searchParams;
+  expect([...values.keys()]).toEqual(["request", "code"]);
+  expect(values.get("code")).toBeTruthy();
+  return { request: values.get("request")!, code: values.get("code")! };
+}
+
 export async function createWorld({
   origin = ORIGIN,
   reads,
@@ -65,6 +77,7 @@ export async function createWorld({
       now,
       log: (line) => lines.push(line),
       pressMs: () => world.pressMs,
+      protocol: () => world.protocol,
     });
   };
   await start();
@@ -75,6 +88,8 @@ export async function createWorld({
   const world = {
     /** How long a press waits for its engine, in place of the real time. */
     pressMs: undefined as number | undefined,
+    /** The version the service speaks, when that isn't the engine's. */
+    protocol: undefined as number | undefined,
     slack,
     discord,
     lines,

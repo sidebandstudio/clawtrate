@@ -246,11 +246,8 @@ describe("deleting the bot whose turn started them, its work stopped (#2516)", (
     const { e, ada, running, queued, later, read } = atWork();
     e.commit("bot.remove", { botId: "ada", stopWork: true });
     expect(read(ada.taskId).turns[0]).toMatchObject({ status: "running", stopRequested: true });
-    // Her queued turn never starts, and what the person sent stays.
-    expect(read(later)).toMatchObject({
-      turns: [{ status: "stopped", startedAt: null }],
-      messages: [{ text: "Later" }],
-    });
+    // Her queued turn is cancelled before it starts, as Stop cancels one.
+    expect(read(later).turns).toEqual([]);
     expect(read(running.taskId).turns[0]).toMatchObject({
       status: "running",
       stopRequested: false,

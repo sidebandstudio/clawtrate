@@ -17,6 +17,7 @@ import {
   JOBS,
   main,
   OUTCOMES,
+  engineApps,
   producingJobs,
   resultRecord,
   SELECT_FILES,
@@ -26,6 +27,8 @@ import {
   type ResultRecord,
 } from "../packaging/windows-beta.ts";
 import { WINDOWS_BETA_FEED_URL } from "../packaging/windows-feed.ts";
+import { gzipFixed, writeTar } from "../packaging/engine-tar.ts";
+import { APPS_OFF_TEXT } from "../../../packages/engine/src/apps/on.ts";
 
 const VERSION = "0.2.160";
 const TAG = `v${VERSION}`;
@@ -481,6 +484,32 @@ describe("the result record", () => {
     ["no jobs", { jobs: [] }, "no job IDs"],
   ] as const)("#4005: is refused with %s", (_name, change, message) => {
     expect(() => resultRecord({ ...base, ...(change as object) })).toThrow(message);
+  });
+});
+
+describe("whether the Windows build has apps", () => {
+  const ROOT = `clawtrate-engine-${VERSION}-linux-x64`;
+  const archiveOf = (engine: string, path = `${ROOT}/lib/engine.mjs`) =>
+    gzipFixed(writeTar([{ path, mode: 0o644, data: Buffer.from(engine) }], 0));
+  const feedOf = (archive: Buffer, version = VERSION) => {
+    const sha256 = createHash("sha256").update(archive).digest("hex");
+    return Buffer.from(JSON.stringify({ format: 1, version, files: { "linux-x64": { sha256 } } }));
+  };
+
+  it("is read from the beta's own Linux engine package, and nothing in it is run", () => {
+    // Run, it would throw.
+    const off = archiveOf(`throw new Error();\nconst OFF = "${APPS_OFF_TEXT}";\n`);
+    expect(engineApps(VERSION, feedOf(off), off)).toBe("off");
+    const on = archiveOf("throw new Error();\n");
+    expect(engineApps(VERSION, feedOf(on), on)).toBe("on");
+  });
+
+  it("is refused from a package its engine feed doesn't name, or one with no engine in it", () => {
+    const [on, other] = [archiveOf("1;"), archiveOf("2;")];
+    for (const feed of [feedOf(other), feedOf(on, "0.2.161"), Buffer.from("{}")])
+      expect(() => engineApps(VERSION, feed, on)).toThrow("is not the one 0.2.160's engine feed");
+    const empty = archiveOf("1;", `${ROOT}/lib/other.mjs`);
+    expect(() => engineApps(VERSION, feedOf(empty), empty)).toThrow("has no clawtrate-engine-");
   });
 });
 

@@ -1,8 +1,8 @@
 // A failed turn's card in a chat on iPhone on the engine, against a real engine in this process with
 // its scripted agent, as the desktop's tests run it: "couldn't run" comes only from the engine's
 // `handed`; the card offers Try again from what the engine holds, which sends the message again
-// with its file, from the engine's record or by the id the engine holds it under; Dismiss keeps the
-// message that never ran. The card's presses are in engine-not-run-card.test.ts.
+// with its file by the id the engine holds it under; Dismiss keeps the message that never ran. The
+// card's presses are in engine-not-run-card.test.ts.
 // Every name and text is invented.
 
 import { randomUUID } from "node:crypto";
@@ -24,7 +24,6 @@ import {
   until,
   type Peer,
 } from "../../../packages/engine-client/test/engine.ts";
-import type { Message } from "../../../packages/engine/src/wire/frames.ts";
 import { MODEL_REFUSED_LINE } from "../../../packages/engine/src/turns/runner.ts";
 import { endingRows, type TurnErrorRow } from "../src/presentation/endings.ts";
 
@@ -50,10 +49,9 @@ class PhoneStore extends AttachmentStore {
 
 /**
  * A task whose first message, with a file, gets the first of `turns`; `start: false` makes the
- * agent's program not start for it. `session` is the phone's, with its own store of files. `older`:
- * the engine is one from before it sent a run again from its own record.
+ * agent's program not start for it. `session` is the phone's, with its own store of files.
  */
-async function failed(turns: ScriptStep[][], start: boolean, older = false) {
+async function failed(turns: ScriptStep[][], start: boolean) {
   const { address, agent } = await engine(turns);
   if (!start) {
     const open = agent.openSession.bind(agent);
@@ -64,10 +62,7 @@ async function failed(turns: ScriptStep[][], start: boolean, older = false) {
       return Promise.reject(new Error("The program didn't start."));
     };
   }
-  const reshape = (frame: Record<string, unknown>) => {
-    if (older && frame.t === "welcome") delete frame.sendsRunAgain;
-  };
-  const me = await peer(address, { reshape });
+  const me = await peer(address);
   const botId = await bot(me);
   const store = new PhoneStore();
   const session = createEngineSession(me.client, { attachments: store });
@@ -104,59 +99,36 @@ const persons = (me: Peer, key: string) =>
 const frames = (me: Peer, kind: string) =>
   me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === kind);
 
-/** Engines a message goes again on: with one from before, the phone sends the words and the ids. */
-const ENGINES = [
-  ["an engine that sends a run again from its own record", false],
-  ["an engine from before that", true],
-] as const;
-/** What Try again sends for `message` there. */
-const again = (key: string, message: Message, older: boolean) => ({
-  taskId: key,
-  queue: true,
-  ...(older
-    ? { text: message.text, files: message.files.map((file) => file.id) }
-    : { again: message.id }),
-});
-const carried = ({ text, files }: Message) => [text, files.map(({ name, size }) => [name, size])];
-
 describe("a failed turn's card on the engine, on iPhone", () => {
-  it.each(ENGINES)(
-    "is the ordinary failed card when the engine handed the message on; its Try again sends its words and file: %s",
-    async (_, older) => {
-      const { me, session, key, messageId, turn } = await failed([FAIL, ANSWER], true, older);
-      expect(turn.handed).toBe(true);
-      const row = card(me, key, turn.id)!;
-      expect(row.title).toBe("Ada couldn't finish this turn");
-      expect(row).toMatchObject({ tryAgain: "offered", releases: false, notes: "" });
-      const first = persons(me, key)[0]!;
-      // What the card's Try again sends for it (engine-not-run-card.test.ts).
-      await session.apply({ type: "sendAgain", key, messageId });
-      expect(frames(me, "message.send").at(-1)!.payload).toEqual(again(key, first, older));
-      await until(me.client, () => persons(me, key).length === 2);
-      expect(carried(persons(me, key)[1]!)).toEqual(["Look at these", [["notes.txt", 27]]]);
-    },
-  );
+  it("is the ordinary failed card when the engine handed the message on; its Try again sends the file by id", async () => {
+    const { me, session, key, messageId, turn } = await failed([FAIL, ANSWER], true);
+    expect(turn.handed).toBe(true);
+    const row = card(me, key, turn.id)!;
+    expect(row.title).toBe("Ada couldn't finish this turn");
+    expect(row).toMatchObject({ tryAgain: "offered", releases: false, notes: "" });
+    const [held] = persons(me, key)[0]!.files;
+    // What the card's Try again sends for it (engine-not-run-card.test.ts).
+    await session.apply({ type: "sendAgain", key, messageId });
+    expect(frames(me, "message.send").at(-1)!.payload).toMatchObject({ files: [held!.id] });
+    await until(me.client, () => persons(me, key).length === 2);
+  });
 
-  it.each(ENGINES)(
-    "says it couldn't run only when the engine never handed the message on; Try again sends its words and file: %s",
-    async (_, older) => {
-      const { me, session, key, messageId, turn } = await failed([ANSWER], false, older);
-      expect(turn.handed).toBe(false);
-      const row = card(me, key, turn.id)!;
-      expect(row.title).toBe("This message didn't run");
-      expect(row).toMatchObject({ tryAgain: "offered", releases: true, notes: "" });
-      // A gateway's card reads what this device still holds of the file: none, so no Try again.
-      expect(card(me, key, turn.id, false)).toMatchObject({ tryAgain: null, releases: false });
-      const first = persons(me, key)[0]!;
-      await session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) });
-      expect(frames(me, "message.send").at(-1)!.payload).toEqual(again(key, first, older));
-      await until(
-        me.client,
-        () => persons(me, key).length === 1 && persons(me, key)[0]!.id !== messageId,
-      );
-      expect(carried(persons(me, key)[0]!)).toEqual(["Look at these", [["notes.txt", 27]]]);
-    },
-  );
+  it("says it couldn't run only when the engine never handed the message on; Try again sends it again by id", async () => {
+    const { me, session, key, messageId, turn } = await failed([ANSWER], false);
+    expect(turn.handed).toBe(false);
+    const row = card(me, key, turn.id)!;
+    expect(row.title).toBe("This message didn't run");
+    expect(row).toMatchObject({ tryAgain: "offered", releases: true, notes: "" });
+    // A gateway's card reads what this device still holds of the file: none, so no Try again.
+    expect(card(me, key, turn.id, false)).toMatchObject({ tryAgain: null, releases: false });
+    const [held] = persons(me, key)[0]!.files;
+    await session.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(me.client) });
+    expect(frames(me, "message.send").at(-1)!.payload).toMatchObject({ files: [held!.id] });
+    await until(
+      me.client,
+      () => persons(me, key).length === 1 && persons(me, key)[0]!.id !== messageId,
+    );
+  });
 
   it("#5899: keeps the message that never ran on Dismiss, with its file", async () => {
     const { me, session, key, messageId, turn } = await failed([ANSWER], false);
@@ -201,12 +173,12 @@ describe("a failed turn's card in the engine's words, on iPhone", () => {
     ...fields,
   });
 
-  it("keeps each connection's existing title and reason for turns stopped at the time limit", () => {
+  it("#8489: a turn stopped at the time limit names the page of iPhone Settings that holds it", () => {
     const run = ended({ state: "stopped", turnLimit: 30 });
     expect(alone(run, true)).toMatchObject({
       title: "Ada's turn reached the time limit",
       reason:
-        "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off.",
+        "Clawtrate stopped it at the time limit set in Settings › Conversation. Send a message to pick up where it left off.",
     });
     expect(alone(run, false)).toMatchObject({
       title: "Ada's turn reached its 30 minute limit",

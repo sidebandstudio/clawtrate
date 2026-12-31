@@ -158,7 +158,7 @@ describe("the UI's screens on the engine's state", () => {
     expect(textOf(chat!)).toContain("Looked at the files.");
     expect(textOf(chat!)).toContain("Delete b.ts?");
     expect(textOf(chat!)).not.toMatch(/Ran\s+ls/);
-    expect(textOf(block!)).toMatch(/Ran\s+ls\s+-la src/);
+    expect(textOf(block!)).toMatch(/Ran\s+ls\s+src/);
     expect(conversation).toContain('data-decision="allow-once"');
     expect(conversation).toContain('data-decision="deny"');
   });

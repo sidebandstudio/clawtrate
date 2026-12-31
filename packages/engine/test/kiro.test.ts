@@ -452,6 +452,7 @@ describe("Kiro, offered", () => {
     const { env, program, there, host } = installedLater();
     const file = fileURLToPath(new URL("../../agents/test/acp/fake-kiro.mjs", import.meta.url));
     const exits: Promise<void>[] = [];
+    const said: string[] = [];
     // A `start` of the test's own would skip the search for the program, so Node running the made-up
     // Kiro takes its place only as it is started.
     const { spawnCodex } = transport;
@@ -462,6 +463,7 @@ describe("Kiro, offered", () => {
         args: [file, ...launch.args],
       });
       exits.push(new Promise((resolve) => child.transport.onExit(() => resolve())));
+      child.transport.onFrame((frame) => said.push(JSON.stringify(frame)));
       return child;
     });
     onTestFinished(() => spawn.mockRestore());
@@ -481,7 +483,10 @@ describe("Kiro, offered", () => {
       });
     there.installed = true;
     await message("Hello");
-    expect(endOf(await ended(peer)).status).toBe("finished");
+    const first = endOf(await ended(peer));
+    // A failed run names its reason and all that the program said, its list of models included.
+    const why = [first.failureMessage, "The program said:", ...said].join("\n");
+    expect(first.status, why).toBe("finished");
     const [launch] = spawn.mock.calls[0]!;
     expect(launch).toMatchObject({ command: program, args: KIRO.args });
     expect(launch.env.Path).toBe(env.Path);
@@ -622,9 +627,7 @@ describe("Kiro, offered", () => {
       failureChoice: "auto",
       failureMessage: signInNeededLine("kiro"),
     });
-    expect(signInNeededLine("kiro")).toBe(
-      "Kiro isn't signed in. Sign in to it in Settings, then try again.",
-    );
+    expect(signInNeededLine("kiro")).toBe("Kiro isn't signed in.");
   });
 
   it("a session it won't open for want of a sign-in says to run its own sign-in", async () => {

@@ -9,6 +9,7 @@ import { useThemeEditor } from "./theme-choice.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { haptic } from "../haptics.ts";
 import { CloseIcon, UploadIcon } from "../icons.tsx";
+import { keptSheet, sheetKey, useKeptSheet } from "../kept-sheets.ts";
 import type { Mode } from "./colour.ts";
 import { Segments } from "./Segments.tsx";
 import { appearanceStore, SESSION_LINE } from "./store.ts";
@@ -26,7 +27,7 @@ import { VSCODE_THEME_LINES } from "./vscode-theme.ts";
 import { BUNDLE_LIMIT, unpackTheme, RENDER_ERROR } from "./wallpaper.ts";
 
 /** What the dialog reports as it closes; `session` when storage didn't keep it. */
-export type DialogNotice = { text: string; session?: true; refused?: true };
+export type DialogNotice = { text: string; session?: true };
 
 const SESSION_NOTICE: DialogNotice = { text: SESSION_LINE, session: true };
 
@@ -60,6 +61,10 @@ const SIDES = [
  */
 type Pairing = { files: ReadFile[]; sides: (Mode | null)[] };
 
+/** The theme as something else closed the dialog. Themes are this device's: no engine, no bot. */
+const KEPT = sheetKey("", null, "import-theme");
+type Left = { json: string; pairing: Pairing | null };
+
 export function ThemeDialog({
   onClose,
 }: {
@@ -69,15 +74,22 @@ export function ThemeDialog({
   const store = appearanceStore();
   const id = useId();
   const [error, setError] = useState("");
-  const [json, setJson] = useState("");
-  const [pairing, setPairing] = useState<Pairing | null>(null);
+  const [left] = useState(() => keptSheet<Left>(KEPT));
+  const [json, setJson] = useState(left?.json ?? "");
+  const [pairing, setPairing] = useState<Pairing | null>(left?.pairing ?? null);
   const [over, setOver] = useState(false);
+  const letGo = useKeptSheet(KEPT, json || pairing ? ({ json, pairing } satisfies Left) : null);
+  /** Imported, on to the panel, or cancelled. */
+  const end = (notice?: DialogNotice) => {
+    letGo();
+    onClose(notice);
+  };
 
   const pending = useRef<AbortController | null>(null);
   const editor = useThemeEditor(
     "your new theme",
     () => !!pending.current || !!json || !!pairing,
-    onClose,
+    end,
   );
   const [busy, setBusy] = useState(false);
   useEffect(() => () => pending.current?.abort(), []);
@@ -92,7 +104,7 @@ export function ThemeDialog({
       themePanel.finishFirst();
       return setError(`Finish editing ${edit.name} first.`);
     }
-    onClose();
+    end();
     themePanel.open({ kind: "import", draft: importDraft(paired.files) });
   };
 
@@ -111,6 +123,7 @@ export function ThemeDialog({
     // A file that names no side starts at the one its background suggests, said and changeable.
     const sides = ok.map((each) => sideOf(each).side);
     if (ok.length === 1 && sideOf(ok[0]!).stated) return preview(ok, sides);
+    setJson("");
     setPairing({ files: ok, sides });
   };
 
@@ -122,14 +135,12 @@ export function ThemeDialog({
     const bundle = await unpackTheme(json);
     if (job.signal.aborted) return;
     const done = store.importTheme(bundle.text, bundle.picture);
-    if (!done.ok)
-      return done.full ? onClose({ text: done.line, refused: true }) : setError(done.line);
-    onClose(done.kept ? { text: done.line } : SESSION_NOTICE);
+    if (!done.ok) return setError(done.line);
+    end(done.kept ? { text: done.line } : SESSION_NOTICE);
     haptic("confirm");
   };
 
   const readFiles = async (list: File[], job: AbortController) => {
-    setPairing(null);
     setError("");
     if (list.length === 0) return;
     if (list.length > 2) return setError(IMPORT_LINES.oneOrTwo);
@@ -146,12 +157,13 @@ export function ThemeDialog({
     if (job.signal.aborted) return;
     const kinds = files.map((file) => fileKind(file.text));
     if (files.length === 1 && kinds[0] === "clawtrate") {
+      setPairing(null);
       setJson(files[0]!.text);
       return;
     }
     // A Clawtrate theme file has both sides already: it never pairs with another file.
     if (kinds.includes("clawtrate")) return setError(IMPORT_LINES.oneOrTwo);
-    setJson("");
+    // A rejected replacement must leave the current text or file choices in place.
     take(files);
   };
 
@@ -193,12 +205,7 @@ export function ThemeDialog({
   const previewing = !!pairing || kind === "vscode";
 
   return (
-    <Dialog
-      kind="settings"
-      labelledBy={`${id}-title`}
-      onClose={() => onClose()}
-      testId="theme-dialog"
-    >
+    <Dialog kind="settings" labelledBy={`${id}-title`} onClose={() => end()} testId="theme-dialog">
       <form
         className="ap-dialog"
         noValidate
@@ -215,7 +222,7 @@ export function ThemeDialog({
             data-variant="quiet"
             aria-label="Close"
             title="Close (Esc)"
-            onClick={() => onClose()}
+            onClick={() => end()}
           >
             <CloseIcon />
           </button>
@@ -323,7 +330,7 @@ export function ThemeDialog({
           </p>
         )}
         <footer className="ap-dialog-foot">
-          <button type="button" className="button" data-variant="quiet" onClick={() => onClose()}>
+          <button type="button" className="button" data-variant="quiet" onClick={() => end()}>
             Cancel
           </button>
           <button disabled={busy || same} type="submit" className="button" data-variant="primary">

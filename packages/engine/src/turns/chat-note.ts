@@ -4,7 +4,7 @@
 // chat itself when the request goes to the bot's program, so nothing of them is kept twice, and
 // what was deleted meanwhile is not given.
 //
-// A chat keeps the way of talking it began with, so an open one was open from its first word.
+// Undo restores the chat, but what was said while the team was gone stays with the lead.
 import { isClosedTo } from "../bots/bot.ts";
 import type { BotRow } from "../bots/record.ts";
 import { runsCommand } from "../bots/agent-commands.ts";
@@ -13,18 +13,19 @@ import { cantBeGiven, keptFromBot, googleReadOnly } from "../connections/google-
 import { readTask } from "../tools/read-task.ts";
 import type { EngineRecord } from "../record.ts";
 import type { KeptChatNote, Message, NewEvent, StateView, Task } from "../types.ts";
-import type { ChatGiven } from "../wire/frames.ts";
+import type { ChatGiven, ChatGoing } from "../wire/frames.ts";
 import { replyWords } from "./commands.ts";
 import {
   fitHandoff,
   HANDOFF_READ_MESSAGES,
   HISTORY_CLOSE,
   HISTORY_OPEN,
+  quotedTooLong,
   taskHandoff,
   type HandoffEntry,
 } from "./handoff.ts";
 import { withQuotes } from "./quotes.ts";
-import { chatSpeaker, memberIn } from "./speaker.ts";
+import { carried, chatSpeaker, memberIn } from "./speaker.ts";
 
 /** A name as a label holds it: with no bracket, so none can end the label early. */
 const plain = (name: string): string => name.replace(/[[\]]/gu, "");
@@ -112,6 +113,7 @@ function entryOf(
       text: withQuotes(
         elsewhere ? wordsElsewhere(each, reader) : each.text,
         kept ? undefined : each.quotes,
+        (messageId) => state.leadOnlyInChat(chatId, messageId),
       ),
     })),
   );
@@ -121,8 +123,8 @@ function entryOf(
 }
 
 /** What the note says of itself, first: whose words these are, and that they ask for nothing. */
-function introOf(note: Pick<KeptChatNote, "team" | "before" | "left" | "more">): string {
-  const { team, before, left, more } = note;
+function introOf(note: Pick<KeptChatNote, "team" | "before" | "asked" | "left" | "more">): string {
+  const { team, before, asked, left, more } = note;
   return [
     `What was said in the chat of the bot team "${plain(team)}" before the message you are given, ` +
       "from Clawtrate's record. Each entry begins with who said it, in brackets, and what they " +
@@ -135,6 +137,13 @@ function introOf(note: Pick<KeptChatNote, "team" | "before" | "left" | "more">):
           "Some of what was said here was given to you in your task with the task_id " +
             `${before}: ${readTask.name} reads it there.`,
         ]),
+    // The same whatever was said since: that more was, or how much, isn't the bot's to know.
+    ...(asked
+      ? [
+          "The person was asked before this was sent. What you have of the chat here stops at what " +
+            "they were shown.",
+        ]
+      : []),
     ...(left === 0 && !more
       ? []
       : [
@@ -145,8 +154,19 @@ function introOf(note: Pick<KeptChatNote, "team" | "before" | "left" | "more">):
   ].join("\n");
 }
 
-/** What the line in the bot's task says in words, for a person and for an app from before it. */
-function lineText(team: string, name: string, { messages, left, more }: ChatGiven): string {
+/**
+ * What the line in the bot's task says in words, for a person and for an app from before it.
+ * `withheld`: more was said than the card listed, so none given isn't nothing new.
+ */
+function lineText(
+  team: string,
+  name: string,
+  { messages, left, more }: ChatGiven,
+  withheld: boolean,
+): string {
+  if (messages === 0 && withheld) {
+    return `Nothing more of what was said in the bot team "${team}" goes with this: the card didn't list it.`;
+  }
   if (messages === 0) {
     return `Nothing new was said in the bot team "${team}" since ${name} was last given it.`;
   }
@@ -187,6 +207,101 @@ function whyNot(
 }
 
 /**
+ * What of the chat may go with a request once the person said yes to its card, as it was when the
+ * card was made. What is said after that is neither given nor counted.
+ */
+export interface ChatApproved {
+  /** The messages that may go. */
+  ids: readonly string[];
+  /** How many were left out for their size, and whether there were older ones still. */
+  left: number;
+  more?: true;
+  /** Why the bot can't be given what was said, when that is why none may go. */
+  why?: string;
+}
+
+/** Who a request made in a chat goes to, and what of the chat may go with it. */
+interface ChatRequested {
+  source: Task;
+  target: BotRow;
+  request: ChatRequest;
+  text?: string;
+  /** When the person was asked first: no more than the card said may go. */
+  approved?: ChatApproved;
+  /** It is for the card that asks them. */
+  asking?: true;
+}
+
+/**
+ * What a request from `source` to `target` is given of a bot team's open chat now, or why it can't
+ * be (`why`). Undefined for any other task, one below the chat included, and while nothing was said.
+ */
+function chatPicked(state: StateView, requested: ChatRequested) {
+  const { source, target, request, text, approved, asking } = requested;
+  const chat = state.botTeamChat(source.id);
+  if (chat?.open !== true || chat.taskId !== source.id) return undefined;
+  // One that waits can still be taken back. A bot's answer stays, whenever the lead reads it.
+  const waiting = [...state.waitingMessages(chat.taskId)].filter(
+    (id) => state.message(id)?.fromTask === undefined,
+  );
+  const given = state.chatNotesGiven(chat.taskId, target.id);
+  const without = [...waiting, ...given.flatMap(({ read }) => read.map(({ id }) => id))];
+  // After a yes only what the card listed is looked up, however much was said since.
+  const ids = approved?.ids;
+  const found =
+    ids?.length === 0
+      ? []
+      : state.saidInChat(chat, without, ids?.length ?? HANDOFF_READ_MESSAGES + 1, ids);
+  const may = found.slice(-HANDOFF_READ_MESSAGES);
+  const entries = may.flatMap(
+    (each) => entryOf(state, chat.taskId, each, { reader: target.id }, false) ?? [],
+  );
+  const before = given[0]?.taskId;
+  if (entries.length === 0 && before === undefined && approved?.why === undefined) return undefined;
+  const command = text !== undefined && runsCommand(state, target.id, text);
+  // As it is now first. One that could be given it only since the card is given none all the same.
+  const why = whyNot(state, target, chat, request, command) ?? approved?.why;
+  if (why !== undefined) return { chat, why };
+  const more = approved ? approved.more === true : found.length > HANDOFF_READ_MESSAGES;
+  const about = {
+    ...{ team: chat.name, ...(before !== undefined && { before }) },
+    // On the card too, so what it lists has the room it takes.
+    ...((asking || approved) && { asked: true as const }),
+  };
+  // With the longest line for what is left out, so all that is picked fits when it is given.
+  const intro = introOf({ ...about, left: HANDOFF_READ_MESSAGES, more: true });
+  const fits = fitHandoff({ ...PARTS, intro, entries, timeZone: "UTC" })?.kept ?? 0;
+  const kept = entries.slice(entries.length - fits);
+  const left = (approved?.left ?? 0) + entries.length - kept.length;
+  const withheld =
+    ids !== undefined && kept.length === 0 && state.anySaidInChat(chat, [...without, ...ids]);
+  return { chat, waiting, about, more, kept, left, withheld };
+}
+
+/**
+ * What of the chat would go with a request a bot makes in the turn `turnId`, for the card that asks
+ * about it: how much (`said`), when any would, and what a yes to it is for (`approved`). Undefined
+ * where there is nothing to give or to say of it.
+ */
+export function chatGoing(
+  state: StateView,
+  to: { source: Task; target: BotRow; turnId: string },
+): { said?: ChatGoing; approved: ChatApproved } | undefined {
+  const { source, target, turnId } = to;
+  const request = carried(state, turnId).speaker as ChatRequest;
+  const picked = chatPicked(state, { source, target, request, asking: true });
+  if (picked === undefined) return undefined;
+  if (picked.why !== undefined) return { approved: { ids: [], left: 0, why: picked.why } };
+  const { kept, left, more, about } = picked;
+  const approved = { ids: kept.map(({ id }) => id), left, ...(more && { more: true as const }) };
+  if (kept.length === 0) return { approved };
+  // A long message is given shortened, so with one the conversation doesn't go whole either.
+  const cut = kept.some(quotedTooLong);
+  const part = left > 0 || more || about.before !== undefined || cut;
+  return { said: { messages: kept.length, ...(part && { part }) }, approved };
+}
+
+/**
  * What the write that starts the task `taskId` of `target` from `source` adds for a bot team's open
  * chat: a line in the new task, at `ordinal`, that keeps what the bot is given; or, when it can't
  * be given it, a line in the chat, at `chatOrdinal`, that says so and why. Nothing for any other
@@ -195,60 +310,32 @@ function whyNot(
  */
 export function chatNoteEvents(
   state: StateView,
-  to: {
-    source: Task;
-    target: BotRow;
-    taskId: string;
-    ordinal: number;
-    chatOrdinal: number;
-    request: ChatRequest;
-    text?: string;
-  },
+  to: ChatRequested & { taskId: string; ordinal: number; chatOrdinal: number },
   newId: () => string,
 ): NewEvent[] {
-  const { source, target } = to;
-  const chat = state.botTeamChat(source.id);
-  if (chat?.open !== true || chat.taskId !== source.id) return [];
-  // One that waits can still be taken back. A bot's answer stays, whenever the lead reads it.
-  const waiting = [...state.waitingMessages(chat.taskId)].filter(
-    (id) => state.message(id)?.fromTask === undefined,
-  );
-  const ungiven = [...waiting, ...state.stoppedUngiven(chat.taskId)];
-  const given = state.chatNotesGiven(chat.taskId, target.id);
-  const without = [...ungiven, ...given.flatMap(({ read }) => read.map(({ id }) => id))];
-  const found = state.saidInChat(chat, without, HANDOFF_READ_MESSAGES + 1);
-  const entries = found
-    .slice(-HANDOFF_READ_MESSAGES)
-    .flatMap((each) => entryOf(state, chat.taskId, each, { reader: target.id }, false) ?? []);
-  const before = given[0]?.taskId;
-  if (entries.length === 0 && before === undefined) return [];
+  const { target } = to;
+  const picked = chatPicked(state, to);
+  if (picked === undefined) return [];
+  const { chat } = picked;
   const line = (taskId: string, ordinal: number, text: string, more: NewEvent["payload"]) => ({
     kind: "message.sent",
     taskId,
     payload: { messageId: newId(), role: "system", status: "whole", text, ordinal, ...more },
   });
-  const command = to.text !== undefined && runsCommand(state, target.id, to.text);
-  const why = whyNot(state, target, chat, to.request, command);
-  if (why !== undefined) {
-    const text = `${target.name} wasn't given what was said here: ${why}.`;
+  if (picked.why !== undefined) {
+    const text = `${target.name} wasn't given what was said here: ${picked.why}.`;
     return [line(chat.taskId, to.chatOrdinal, text, {})];
   }
-  const more = found.length > HANDOFF_READ_MESSAGES;
-  const about = { team: chat.name, ...(before !== undefined && { before }) };
-  // With the longest line for what is left out, so all that is picked fits when it is given.
-  const intro = introOf({ ...about, left: HANDOFF_READ_MESSAGES, more: true });
-  const fits = fitHandoff({ ...PARTS, intro, entries, timeZone: "UTC" })?.kept ?? 0;
-  const kept = entries.slice(entries.length - fits);
-  const left = entries.length - kept.length;
+  const { waiting, about, more, kept, left, withheld } = picked;
   const counts = { messages: kept.length, left, ...(more && { more: true as const }) };
   const chatGiven: ChatGiven = { kind: "team-chat-given", ...counts };
-  const { said, ...speaker } = chatSpeaker(state, chat.taskId, ungiven, chat.name);
+  const { said, ...speaker } = chatSpeaker(state, chat.taskId, waiting, chat.name);
   const googleFrom = googleReadOnly(
     state,
     kept.flatMap(({ id }) => writtenIn(state, chat.taskId, id) ?? []),
   ).filter((from) => !keptFromBot(state, from, target.id));
   return [
-    line(to.taskId, to.ordinal, lineText(chat.name, target.name, chatGiven), {
+    line(to.taskId, to.ordinal, lineText(chat.name, target.name, chatGiven, withheld), {
       fromTask: chat.taskId,
       chatGiven,
       chatNote: { read: kept.map(({ id, at }) => ({ id, at })), ...about, said },
@@ -289,13 +376,12 @@ export function chatNoteText(
       "message you are given needs it.";
     return [HISTORY_OPEN, why, HISTORY_CLOSE].join("\n\n");
   }
-  // Stopped since, before any program had it.
-  const ungiven = state.stoppedUngiven(note.chatId);
-  const entries = note.read
-    .filter(({ id }) => !ungiven.has(id))
-    .flatMap(
-      (each) => entryOf(state, note.chatId, each, { reader, taskId: note.taskId }, elsewhere) ?? [],
-    );
+  // A note saved by an older engine can include entries for the lead alone.
+  const entries = note.read.flatMap((each) =>
+    state.leadOnlyInChat(note.chatId, each.id)
+      ? []
+      : (entryOf(state, note.chatId, each, { reader, taskId: note.taskId }, elsewhere) ?? []),
+  );
   if (entries.length > 0) {
     return fitHandoff({ ...PARTS, intro: introOf(note), entries, timeZone })?.text;
   }

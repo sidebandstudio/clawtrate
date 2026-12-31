@@ -685,6 +685,22 @@ describe("F-775: the conversation", () => {
     });
   });
 
+  it("#8503: Studio keeps Sign in with the question's subscription until the next request", async () => {
+    const { bridge, answer } = heldBridge();
+    const { host } = fakeHost();
+    const session = createDesignerSession(bridge);
+    session.type("midnight blue");
+    const first = session.ask(host, CHOICE);
+    answer({ kind: "signed-out", refused: "Codex is signed out." });
+    await first;
+    expect(session.get().signIn).toBe(CHOICE.subscription);
+    const next = session.ask(host, CHOICE);
+    expect(session.get().signIn).toBeUndefined();
+    answer({ kind: "busy", refused: "Busy." });
+    await next;
+    expect(session.get().signIn).toBeUndefined();
+  });
+
   it("F-787: shows the engine's plain refusal, and one line for an answer refused or missing", async () => {
     const { bridge, answer } = heldBridge();
     const { host, did } = fakeHost();
@@ -929,7 +945,7 @@ describe("Studio image opt-in", () => {
       );
       await act(() => (button("Yes").onClick as () => void)());
       expect(button("No")["aria-pressed"]).toBe(true);
-      expect(JSON.stringify(view.tree.toJSON())).toContain("GPT Image needs a ChatGPT plan.");
+      expect(JSON.stringify(view.tree.toJSON())).toContain("GPT Image needs a paid ChatGPT plan.");
       expect(write).not.toHaveBeenCalledWith("clawtrate.studio.imageGeneration", "yes");
     } finally {
       await view.close();
@@ -974,7 +990,7 @@ describe("Studio image opt-in", () => {
           (node) => node.props.className === "td-image-billing",
         )[0]!;
         expect(text(billing)).toBe(
-          `GPT Image needs a ChatGPT plan. Connect one in ${section}, or continue without it.`,
+          `GPT Image needs a paid ChatGPT plan. Connect one in ${section}, or continue without it.`,
         );
         const link = view.tree.root.findAll((node) => node.type === "a")[0]!;
         expect(text(link)).toBe(section);
@@ -2980,6 +2996,20 @@ describe("Studio waits for artwork", () => {
       failure: "Your ChatGPT image allowance is used up. Try later or set Use GPT Image Gen to No.",
     });
     expect(did).toEqual([]);
+  });
+
+  it("#5714: signed out before the artwork, it says that this takes a paid ChatGPT plan", async () => {
+    for (const kind of ["signed-out", "no-subscription"] as const) {
+      const { host, answer, sent, session } = start();
+      const job = session.ask(host, withImages);
+      answer({ answer: source });
+      await vi.waitFor(() => expect(sent).toHaveLength(2));
+      answer({ kind, refused: "Refused" });
+      await job;
+      expect(session.get().failure).toBe(
+        "Sign in to Codex with a paid ChatGPT plan under Providers or set Use GPT Image Gen to No. Your draft is here.",
+      );
+    }
   });
 
   it("Stop ends the second question and a late answer cannot paint, save or add history", async () => {

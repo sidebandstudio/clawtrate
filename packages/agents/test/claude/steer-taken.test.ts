@@ -101,14 +101,7 @@ async function running(quiet = false, mute = false, left = (): string[] => []) {
   };
   const ended = () =>
     events.flatMap((event) => (event.type === "turn_ended" ? [event.outcome] : []));
-  /** Whether the turn's failure says that something sent into it was left. */
-  const isLeft = () =>
-    events.flatMap((event) =>
-      event.type === "turn_ended" && event.outcome === "failed"
-        ? [event.failure.kind === "process_ended" && event.failure.steersUnsaid === true]
-        : [],
-    );
-  return { session, got, says, ends, lifecycle, result, steer, ended, isLeft };
+  return { session, got, says, ends, lifecycle, result, steer, ended };
 }
 
 /** It was surely not taken: a plain error. */
@@ -127,6 +120,29 @@ it("#6228: a message sent into a turn is open until Claude Code starts it", asyn
   e.result(e.got);
   await settled();
   expect(e.ended()).toEqual(["finished"]);
+});
+
+it("#7816: says a message was taken as Claude Code starts it, before what it says next", async () => {
+  const e = await running();
+  const order: string[] = [];
+  e.session.subscribe((event) => {
+    if (event.type === "message" && !event.streaming) order.push(event.text);
+  });
+  const says = (text: string) =>
+    e.says({
+      type: "assistant",
+      parent_tool_use_id: null,
+      message: { id: `msg_${text}`, role: "assistant", content: [{ type: "text", text }] },
+    });
+  void e.session.steerTurn({ text: "Second", taken: () => order.push("taken") });
+  await settled();
+  says("Before");
+  e.lifecycle("started", e.got.at(-1)!);
+  says("After");
+  await settled();
+  expect(order).toEqual(["Before", "taken", "After"]);
+  e.result(e.got);
+  await settled();
 });
 
 it("#6228: a message that comes as the turn ends is taken in one more round of it", async () => {
@@ -153,25 +169,6 @@ it("#6228: one that Claude Code never started before it ended was surely not tak
   expect(second.at.fate).toBe("taken");
   surelyNot(third.at.fate);
 });
-
-it.each([
-  ["says what it takes", false],
-  ["never does", true],
-])(
-  "#6185: the end of a Claude Code that %s says whether a message sent in was left",
-  async (_, quiet) => {
-    for (const took of [true, false]) {
-      const e = await running(quiet);
-      const { uuid } = await e.steer("Second");
-      if (took) e.lifecycle("started", uuid);
-      e.ends();
-      await expect.poll(() => e.isLeft()).toEqual([!took]);
-    }
-    const none = await running(quiet);
-    none.ends();
-    await expect.poll(() => none.isLeft()).toEqual([false]);
-  },
-);
 
 it("#6228: one it said it started in the last thing it said was taken", async () => {
   const e = await running();

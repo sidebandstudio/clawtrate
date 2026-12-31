@@ -305,6 +305,8 @@ function ServiceConsent({
   const [trying, setTrying] = useState(false);
   /** One was pasted and not taken: the button no longer uses the key kept before it by itself. */
   const [turnedDown, setTurnedDown] = useState(false);
+  // A refused replacement says nothing about whether the saved key can still be read.
+  const [savedUseFailed, setSavedUseFailed] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // Back, Close or Escape: a key still being tried isn't kept, and its answer comes to nobody.
   const here = useRef(false);
@@ -341,6 +343,7 @@ function ServiceConsent({
     setTrying(false);
     if (used) return onUsed(says);
     if (key) setTurnedDown(true);
+    else setSavedUseFailed(true);
     setProblem(says);
     input.focus();
   };
@@ -365,7 +368,7 @@ function ServiceConsent({
           autoComplete="off"
           spellCheck={false}
           readOnly={saving}
-          placeholder={trying ? W.trying : kept ? W.replace : W.paste}
+          placeholder={trying ? W.trying : kept && !savedUseFailed ? W.replace : W.paste}
           aria-invalid={problem ? true : undefined}
           aria-describedby={tries ? note : undefined}
           data-testid="speech-key"

@@ -429,6 +429,9 @@ export const RUN_LINE = {
   /** The run line's record: the model and the effort the task asks for, each only when reported. */
   record: (model: string | null, effort: string | null) =>
     [model, effort && `requested effort ${effort}`].filter(Boolean).join(" · "),
+  /** The model an engine's run asked for, beside another it reported or none on the record. */
+  asked: ({ model, unrecorded }: { model: string; unrecorded?: true }) =>
+    `Asked for: ${model}${unrecorded ? " · The model used wasn't recorded" : ""}`,
   actions: (n: number) => `${n} ${n === 1 ? "action" : "actions"}`,
   /** Of the run's actions, those kept here when some were not. */
   shown: (n: number) => `${n} shown`,

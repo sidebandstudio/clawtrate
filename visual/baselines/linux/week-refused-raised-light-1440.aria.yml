@@ -130,7 +130,7 @@
       - button "Dismiss notice"
   - list:
     - listitem:
-      - text: folders.txt 1 KB
+      - text: folders.txt 15 B
       - button "Remove folders.txt"
   - button "Attach files"
   - textbox "Message Otto": Clear the camera imports folder too, and tell me what it freed.

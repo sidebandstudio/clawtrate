@@ -69,7 +69,7 @@
     - status
   - list "Quoted":
     - listitem:
-      - text: "site-notes.docx in a table under Bridge ⟨U+202E⟩B2⟨U+202C⟩ at the fern gully: its boards, rail and footings as f… BoardsTwo cracked"
+      - text: "site-notes.docx in a table under Bridge ⟨U+202E⟩B2⟨U+202C⟩ at the fern gully: its boards, rail and footings as f… Boards Two cracked"
       - 'button "Remove the quote of in a table under Bridge ⟨U+202E⟩B2⟨U+202C⟩ at the fern gully: its boards, rail and footings as f… from site-notes.docx"'
   - button "Attach files"
   - textbox "Message Otto"

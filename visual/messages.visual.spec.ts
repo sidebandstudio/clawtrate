@@ -1680,6 +1680,49 @@ const barCovers = (message: Locator) =>
     return covered;
   });
 
+test.describe("scrolling with the pointer over a reply", () => {
+  test.use(
+    contextFor(
+      SIZES.find((each) => each.name === "1100")!,
+      "dark",
+    ),
+  );
+
+  test("#6656: a tall reply's actions move below it when scrolling makes room", async ({
+    page,
+  }) => {
+    await open(page, "message-actions", "dark");
+    const message = page
+      .getByTestId("message")
+      .filter({ hasText: "Done. The disk is now at 61%." });
+    const bubble = message.locator(".msg > .bubble").last();
+    const actions = message.getByTestId("message-actions");
+    // Leave too little room for the bar under the table.
+    await bubble.evaluate((el) => {
+      const chat = el.closest(".transcript")!;
+      chat.scrollTop +=
+        el.getBoundingClientRect().bottom + 32 - chat.getBoundingClientRect().bottom;
+    });
+    await settle(page);
+    const box = (await bubble.boundingBox())!;
+    await page.mouse.move(box.x + 24, box.y + 64);
+    await expect.poll(() => shown(actions)).toBe(true);
+    expect((await actions.boundingBox())!.y).toBeLessThan(box.y + box.height / 2);
+
+    // The same reply stays under the mouse. No second hover should be needed.
+    await page.mouse.wheel(0, 96);
+    await expect
+      .poll(async () => {
+        const reply = (await bubble.boundingBox())!;
+        return (await actions.boundingBox())!.y - (reply.y + reply.height);
+      })
+      .toBeGreaterThan(0);
+    expect(await shown(actions)).toBe(true);
+    expect(await barCovers(message)).toEqual([]);
+    await expect(actions).toHaveScreenshot("messages-scrolled-actions-dark-1100.png");
+  });
+});
+
 for (const size of [WIDE, SIZES.find((each) => each.name === "1100")!, PHONE]) {
   test.describe(`bot message actions at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));

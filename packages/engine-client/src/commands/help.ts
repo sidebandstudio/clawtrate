@@ -90,7 +90,16 @@ const check = (
   line: string,
   reason: string,
   source: string,
-): HelpCheck => ({ id, outcome, line, reason, source, words: null });
+  failureKind?: string,
+): HelpCheck => ({
+  id,
+  outcome,
+  line,
+  reason,
+  source,
+  words: null,
+  ...(failureKind && { failureKind }),
+});
 
 /** An engine from before these checks, on `computer`, as the app names the engine's computer. */
 export const olderEngineCheck = (computer: string): HelpCheck =>
@@ -100,6 +109,7 @@ export const olderEngineCheck = (computer: string): HelpCheck =>
     `${atStart(computer)} runs an older Clawtrate that can't do these checks. Update it, then choose Check again.`,
     "It answered that it doesn't know them.",
     ENGINE_SOURCE,
+    "older-engine",
   );
 
 /** The engine itself: whether this device reached it for these checks. */
@@ -113,6 +123,7 @@ export const engineCheck = (reached: "answered" | "not-connected" | "no-answer")
           // Whether it keeps trying is the panel's to say: only the window knows the host's wait.
           "Nothing else can be checked until it connects again.",
           "This device's connection.",
+          reached,
         ),
         // Anyone may reconnect: the window's own Reconnect, or Restart engine for its own engine.
         fix: "reconnect",
@@ -131,6 +142,7 @@ export const engineCheck = (reached: "answered" | "not-connected" | "no-answer")
           "The engine didn't answer these checks.",
           "Choose Check again in a moment.",
           ENGINE_SOURCE,
+          reached,
         );
 
 /** A program on the engine's computer; `account`, the subscription its sign-in or install is for. */
@@ -151,6 +163,14 @@ function programCheck(
         "ok",
         `${name} is installed and signed in.`,
         `Bots on it can answer.${found}`,
+        LOOK_SOURCE,
+      );
+    case "needs-plan":
+      return check(
+        "program",
+        "problem",
+        `${name} is signed in.`,
+        "It needs a paid plan to run bots.",
         LOOK_SOURCE,
       );
     case "not-signed-in":
@@ -219,6 +239,7 @@ function subscriptionCheck(
         "This bot's subscription is gone from the engine.",
         "Choose another one in the bot's settings.",
         BOT_SOURCE,
+        "gone",
       ),
       ...change,
     };
@@ -236,6 +257,7 @@ function subscriptionCheck(
         `${name}'s folder moved or changed, so nothing starts on it.`,
         "Confirm the folder in Settings, then choose Check again.",
         BOT_SOURCE,
+        "home-changed",
       ),
       // Only the owner's own app confirms a folder; someone who manages does it on that computer.
       ...(viewer.owner && agent !== undefined
@@ -252,6 +274,7 @@ function subscriptionCheck(
           ? "Its program didn't say when the limit resets."
           : `It resets ${resetTime(out.until)}. Bots on it answer again after that.`,
         BOT_SOURCE,
+        "usage-limit",
       ),
       ...change,
     };
@@ -317,17 +340,18 @@ function attemptCheck(
   // An engine from before it said where the run was: where the bot works now.
   const computer =
     turn.computer ?? ((turn.elsewhere ?? elsewhere) ? "the other computer" : viewer.computer);
+  const kind = turn.failureKind ?? "other";
+  const line = failed(kind, name, computer, chats);
   return {
     ...check(
       "attempt",
       "problem",
-      // One from an engine before it says no `handed`.
-      turn.failureKind === "process-ended" && turn.handed === false
-        ? `${name} ended before the message reached it.`
-        : failed(turn.failureKind ?? "other", name, computer, chats),
+      line,
       "The engine recorded this when the run ended.",
       RUN_SOURCE,
+      kind,
     ),
+    ...((kind === "other" || !line) && { unexplained: true as const }),
     ...(NEEDS_MODEL.has(turn.failureKind) && repair("model", viewer.manage, NOT_YOURS)),
   };
 }
@@ -344,6 +368,14 @@ function thereProgram(
   switch (computer.program) {
     case "ready":
       return check("program", "ok", `${name} is installed and signed in.`, THERE_REASON, said);
+    case "needs-plan":
+      return check(
+        "program",
+        "problem",
+        `${name} needs a paid plan on ${computer.name}.`,
+        THERE_REASON,
+        said,
+      );
     case "not-signed-in":
       return {
         ...check(
@@ -388,13 +420,16 @@ function elsewhereChecks(
   if (computer === undefined)
     return program
       ? [
-          check(
-            "program",
-            "unknown",
-            `This bot works on another computer. You can't check ${AGENT_NAMES[program.agent]} there from this device.`,
-            THERE_REASON,
-            BOT_SOURCE,
-          ),
+          {
+            ...check(
+              "program",
+              "unknown",
+              `This bot works on another computer. You can't check ${AGENT_NAMES[program.agent]} there from this device.`,
+              THERE_REASON,
+              BOT_SOURCE,
+            ),
+            agent: program.agent,
+          },
         ]
       : [];
   const { name, connected } = computer;
@@ -406,6 +441,7 @@ function elsewhereChecks(
           `Two computers have connected as ${name}, where this bot works.`,
           "Its runs wait until you choose one in Settings › Computers.",
           COMPUTER_SOURCE,
+          "two-computers",
         )
       : connected
         ? check("computer", "ok", `${name} is connected.`, "Its runs start there.", COMPUTER_SOURCE)
@@ -415,8 +451,17 @@ function elsewhereChecks(
             `This bot works on ${name}, which isn't connected.`,
             "Its runs wait until it connects again.",
             COMPUTER_SOURCE,
+            "machine-away",
           ),
-    ...(program ? [thereProgram(computer, program)] : []),
+    ...(program
+      ? [
+          {
+            ...thereProgram(computer, program),
+            agent: program.agent,
+            failureKind: computer.program ?? "unknown",
+          },
+        ]
+      : []),
   ];
 }
 
@@ -480,7 +525,12 @@ export function engineHelpChecks(
     engineCheck("answered"),
     ...(bot && elsewhere
       ? elsewhereChecks(bot, program, twoConnected)
-      : answer.agents.map((each) => programCheck(each, viewer, accountOf(each.agent)))),
+      : answer.agents.map((each) => ({
+          ...programCheck(each, viewer, accountOf(each.agent)),
+          agent: each.agent,
+          ...(each.version !== undefined && { version: each.version }),
+          failureKind: each.state,
+        }))),
     ...(bot && !elsewhere ? [subscriptionCheck(bot.subscription, viewer, program?.agent)] : []),
     ...(bot
       ? [

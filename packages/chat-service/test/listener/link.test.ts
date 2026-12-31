@@ -1,5 +1,5 @@
 import { generateKeyPairSync, sign } from "node:crypto";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AddressInfo } from "node:net";
@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import type { RoomSocket } from "../../src/handler.ts";
 import { ServiceLink } from "../../src/listener/link.ts";
-import { HEARD_A_DAY } from "../../src/listener/listener.ts";
+import { HEARD_A_DAY, type Resume } from "../../src/listener/listener.ts";
 import { ListenerRoom } from "../../src/listener/listener-room.ts";
 import { readSettings, sessionFile } from "../../src/listener/main.ts";
 import { createPosts } from "../../src/listener/posts.ts";
@@ -26,7 +26,7 @@ import { MINUTE } from "../../src/room.ts";
 import { LINES } from "../../src/words.ts";
 import { engineKey } from "../stand-ins.ts";
 import { LOGIN } from "./gateway-stand-in.ts";
-import { BEA, CHANNEL, createServer, DIRECT, EVE, soon, type Server } from "./server.ts";
+import { BEA, CHANNEL, createServer, DIRECT, EVE, idAt, soon, type Server } from "./server.ts";
 
 let server: Server;
 beforeEach(async () => {
@@ -49,6 +49,28 @@ describe("The listener and the service", () => {
     await soon(() => expect(second.health()).toContain("service=1"));
     await soon(() => expect(server.world.lines.join()).toContain("connection ended (4409)"));
   });
+
+  it.each(["hears Discord", "rests until Discord allows a new session"])(
+    "#6435: one whose place another took while it %s is over, and connects to nothing again",
+    async (how) => {
+      const rests = how !== "hears Discord";
+      if (rests) server.gateway.control.limit.remaining = 0;
+      const first = server.listen(rests ? { pause: () => new Promise(() => {}) } : {});
+      await soon(() => expect(first.health()).toContain(`discord=${Number(!rests)} service=1`));
+      const began = server.gateway.said.length;
+      server.gateway.control.limit.remaining = 1_000;
+      const second = server.listen();
+      expect(await first.done).toBe("replaced");
+      await server.ready(second);
+      const opened = server.opened.length;
+      // Longer than the pauses of these tests.
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(server.opened).toHaveLength(opened);
+      expect(first.health()).toContain("discord=0 service=0");
+      expect(second.health()).toContain("discord=1 service=1");
+      expect(server.gateway.said.slice(began).filter(({ op }) => op === 2)).toHaveLength(1);
+    },
+  );
 
   it("#4187: what is said while the service is away comes when it is back, once", async () => {
     const engine = await server.engine();
@@ -197,6 +219,17 @@ describe("The listener and the service", () => {
     await server.world.restart();
   });
 
+  it("#6281: something else that connects to the stand-in for Discord takes no message from the listener", async () => {
+    const listener = server.listen();
+    await server.ready(listener);
+    // Another test's program can still be trying the port its own server had.
+    const stranger = new WebSocket(`ws://127.0.0.1:${server.gateway.port}/`);
+    await new Promise((resolve) => stranger.addEventListener("open", resolve));
+    say("hello");
+    await soon(() => expect(listener.health()).toContain("heard=1 "));
+    stranger.close();
+  });
+
   it("#4187: one person is heard so many times a day, and then reads once an hour that nothing runs", async () => {
     const listener = server.listen();
     await server.ready(listener);
@@ -252,20 +285,16 @@ describe("The listener and the service", () => {
         log: () => {},
         call: async () => ({ ok: null }),
         done: () => {},
+        late: () => {},
       });
       void link.run();
       socket.say({ t: "ready" });
       let id = 0;
       for (let burst = 0; burst < 13; burst += 1) {
-        for (let one = 0; one < 190; one += 1)
-          link.hear({
-            id: String((id += 1)),
-            user: BEA,
-            channel: DIRECT,
-            server: null,
-            text: "",
-            files: [],
-          });
+        for (let one = 0; one < 190; one += 1) {
+          const ids = { id: String((id += 1)), user: BEA, channel: DIRECT, server: null };
+          link.hear({ ...ids, text: "", files: [] }, Date.now());
+        }
         await vi.advanceTimersByTimeAsync(8_000);
       }
       const most = Math.max(
@@ -276,6 +305,374 @@ describe("The listener and the service", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("a message the service doesn't take", () => {
+    const START = Date.UTC(2026, 0, 5);
+    const ids = { id: "7", user: BEA, channel: DIRECT, server: null };
+    const words = { ...ids, text: "canary-question", files: [] };
+    /** A link to a service that takes nothing, on a clock only the test moves. */
+    const link = () => {
+      const sent: string[] = [];
+      const said: string[] = [];
+      let skipped = 0;
+      class Socket extends EventTarget {
+        readyState = WebSocket.OPEN;
+        send(data: string) {
+          if (data !== PING) sent.push((JSON.parse(data) as { t: string }).t);
+        }
+        close() {
+          this.dispatchEvent(new Event("close"));
+        }
+      }
+      let socket: Socket;
+      const made = new ServiceLink({
+        origin: "https://chat.example.com",
+        sign: () => "",
+        open: () => (socket = new Socket()) as unknown as WebSocket,
+        pause: async () => {},
+        random: () => 0,
+        now: () => Date.now() + skipped,
+        log: () => {},
+        call: async () => ({ ok: null }),
+        done: (id) => void said.push(`done ${id}`),
+        late: (id) => void said.push(`late ${id}`),
+      });
+      void made.run();
+      return {
+        link: made,
+        said,
+        sent,
+        /** The machine slept: no timer saw that time. */
+        sleeps: (ms: number) => void (skipped += ms),
+        ready: () => socket.dispatchEvent(new MessageEvent("message", { data: '{"t":"ready"}' })),
+      };
+    };
+    beforeEach(() => void vi.useFakeTimers({ now: START }));
+    afterEach(() => void vi.useRealTimers());
+
+    it("#6435: waits two minutes from when it was written, and then its words are gone", async () => {
+      const at = link();
+      at.link.hear(words, START - 30_000);
+      at.link.hear({ ...words, id: "8" }, START);
+      await vi.advanceTimersByTimeAsync(89_999);
+      expect([at.link.waiting, at.said]).toEqual([2, []]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect([at.link.waiting, at.said]).toEqual([1, ["done 7", "late 7"]]);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect([at.link.waiting, at.link.dropped]).toEqual([0, 2]);
+      at.ready();
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(at.sent).toEqual([]);
+    });
+
+    it("#6435: never leaves after that, however late the machine's timers are", async () => {
+      const at = link();
+      at.link.hear(words, START);
+      at.sleeps(2 * MINUTE);
+      at.ready();
+      expect(at.sent).toEqual([]);
+      expect(at.said).toEqual(["done 7", "late 7"]);
+    });
+
+    it("#6435: that may have arrived all the same ends with no word to its person", async () => {
+      const [now, before] = [link(), link()];
+      now.ready();
+      now.link.hear(words, START);
+      expect(now.sent).toEqual(["heard"]);
+      // From before this program started. It never left this one.
+      before.link.hear(words, START, { left: true });
+      await vi.advanceTimersByTimeAsync(2 * MINUTE);
+      expect([now.said, before.said]).toEqual([["done 7"], ["done 7"]]);
+      expect(before.sent).toEqual([]);
+    });
+
+    it("#6435: goes no more once its person deleted it, and the service hears of that for three minutes", async () => {
+      const at = link();
+      at.ready();
+      at.link.hear(words, START);
+      expect(at.link.takeBack(ids, START)).toBe(true);
+      expect([at.link.waiting, at.sent]).toEqual([1, ["heard"]]);
+      // No word of either comes, so the connection is made anew.
+      await vi.advanceTimersByTimeAsync(11_000);
+      at.ready();
+      expect(at.sent).toEqual(["heard", "deleted", "deleted"]);
+      // One that never left, and one from before this program started.
+      at.link.hear({ ...words, id: "8" }, Date.now());
+      expect(at.link.takeBack({ ...ids, id: "8" }, Date.now())).toBe(false);
+      at.link.hear({ ...words, id: "9" }, Date.now(), { left: true });
+      expect(at.link.takeBack({ ...ids, id: "9" }, Date.now() - 2 * MINUTE)).toBe(true);
+      expect(at.link.waiting).toBe(2);
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      expect(at.link.waiting).toBe(1);
+      await vi.advanceTimersByTimeAsync(START + 3 * MINUTE - Date.now() - 1);
+      expect(at.link.waiting).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(at.link.waiting).toBe(0);
+      expect(at.said.filter((one) => one.startsWith("late"))).toEqual([]);
+    });
+
+    it("#6435: leaves no timer behind when the listener stops", async () => {
+      const at = link();
+      at.link.hear(words, START);
+      at.link.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
+
+  describe("while the service is away", () => {
+    /** The listener, a linked person and a service that is gone. */
+    const away = async () => {
+      const engine = await server.engine();
+      await server.link(engine, "direct");
+      const listener = server.listen();
+      await server.ready(listener);
+      await server.world.host.close();
+      await soon(() => expect(listener.health()).toContain("service=0"));
+      server.world.still();
+      const says = (text: string, ms = 0) => {
+        const message = server.direct(text, { id: idAt(server.world.now() - ms) });
+        server.gateway.happen("MESSAGE_CREATE", message);
+        return message;
+      };
+      return { engine, listener, says };
+    };
+
+    it("#6435: a question whose two minutes end is told so once and never runs", async () => {
+      const { engine, listener, says } = await away();
+      says("is it on?", 2 * MINUTE - 200);
+      await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([LINES.serverCouldnt()]));
+      // One that comes too late from Discord as well, with no second line in the same hour.
+      says("is it on now?", 2 * MINUTE);
+      await soon(() => expect(listener.health()).toMatch(/heard=2 .*waiting=0 dropped=2/));
+      const { seq, seen } = listener.session()!;
+      expect(seq).toBe(seen);
+      await server.world.restart();
+      await server.ready(listener);
+      await server.world.host.settled();
+      expect(engine.deliveries).toEqual([]);
+      expect(server.gateway.texts(DIRECT)).toEqual([LINES.serverCouldnt()]);
+    });
+
+    it("#6435: one from Discord that is too late already is told so, unless a listener had it before", async () => {
+      const { listener, says } = await away();
+      says("one");
+      await soon(() => expect(listener.health()).toContain("waiting=1"));
+      const session = listener.session()!;
+      listener.stop();
+      await listener.done;
+      const two = says("two");
+      server.world.pass(2 * MINUTE);
+      const second = server.listen({ session });
+      await soon(() => expect(second.health()).toContain("dropped=2"));
+      // The first may have been answered. Discord posts a line once for each message.
+      const content = LINES.serverCouldnt();
+      const lines = () => server.gateway.asked.filter(({ body }) => body.nonce !== undefined);
+      await soon(() => expect(lines()).toMatchObject([{ body: { content, nonce: two.id } }]));
+      await server.world.restart();
+    });
+  });
+
+  describe("over a restart of the listener", () => {
+    const FILE = {
+      id: "990000000000000001",
+      filename: "canary.txt",
+      content_type: "text/plain",
+      size: 5,
+      url: "https://cdn.discordapp.com/attachments/1/2/canary.txt?ex=1",
+    };
+    let folder: string;
+    beforeEach(() => void (folder = mkdtempSync(join(tmpdir(), "listener-"))));
+    afterEach(() => rmSync(folder, { recursive: true, force: true }));
+    /** A question that waits at the service for its computer, taken by the first listener. */
+    const waits = async (given: { behind?: number } = {}) => {
+      const engine = await server.engine();
+      await server.link(engine, "direct");
+      const listener = server.listen(given);
+      await server.ready(listener);
+      engine.socket.terminate();
+      await engine.closed;
+      const message = server.direct("canary-question", { attachments: [FILE] });
+      server.gateway.happen("MESSAGE_CREATE", message);
+      await soon(() => expect(server.world.waiting()).toHaveLength(1));
+      await soon(() => expect(listener.health()).toContain("waiting=0"));
+      await server.world.host.settled();
+      const deletes = () =>
+        server.gateway.happen("MESSAGE_DELETE", { id: message.id, channel_id: DIRECT });
+      /** As the program does it: what it was given is all that the next one has. */
+      const restarts = async () => {
+        sessionFile(folder).save(listener.session());
+        listener.stop();
+        await listener.done;
+        const next = server.listen({ session: sessionFile(folder).load() });
+        await server.ready(next);
+        return next;
+      };
+      return { deletes, listener, message, restarts };
+    };
+
+    it("#6435: a message deleted after it is taken back, and its ids alone were kept for that", async () => {
+      const { deletes, message, restarts } = await waits();
+      const next = await restarts();
+      const [name] = readdirSync(folder);
+      const kept = readFileSync(join(folder, name!), "utf8");
+      const { recent, ...session } = JSON.parse(kept) as Resume;
+      const at = Number(BigInt(message.id) >> 22n) + 1_420_070_400_000;
+      expect(recent).toEqual([{ id: message.id, user: BEA, channel: DIRECT, server: null, at }]);
+      expect(Object.keys(session).toSorted()).toEqual(["id", "me", "seen", "seq", "url"]);
+      expect(kept).not.toContain("canary");
+      deletes();
+      await soon(() => expect(server.world.waiting()).toEqual([]));
+      await soon(() => expect(next.health()).toContain("waiting=0"));
+      await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([]));
+    });
+
+    it("#6435: a message is taken back also where the machine's clock is behind", async () => {
+      const { deletes } = await waits({ behind: 5 * MINUTE });
+      deletes();
+      await soon(() => expect(server.world.waiting()).toEqual([]));
+    });
+
+    it("#6435: a deletion the service hadn't heard of before it is told after it", async () => {
+      const { deletes, listener, restarts } = await waits();
+      server.world.host.lost.add("takeBack");
+      deletes();
+      await soon(() => expect(listener.health()).toContain("waiting=1"));
+      await soon(() => expect(server.world.lines).toContain("A message wasn't taken."));
+      server.world.host.lost.delete("takeBack");
+      const next = await restarts();
+      await soon(() => expect(server.world.waiting()).toEqual([]));
+      await soon(() => expect(next.health()).toMatch(/heard=0 .*waiting=0/));
+      await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([]));
+    });
+
+    it.each([
+      ["a moment", 0],
+      ["longer than a question waits", 2 * MINUTE],
+    ])(
+      "#6435: of what was written while it was away for %s, a deleted message is never answered or mentioned",
+      async (_, ms) => {
+        const engine = await server.engine();
+        await server.link(engine, "direct");
+        const first = server.listen();
+        await server.ready(first);
+        sessionFile(folder).save(first.session());
+        first.stop();
+        await first.done;
+        const [gone, stays] = [server.direct("canary-gone"), server.direct("canary-stays")];
+        server.gateway.happen("MESSAGE_CREATE", gone);
+        server.gateway.happen("MESSAGE_CREATE", stays);
+        server.gateway.happen("MESSAGE_DELETE", { id: gone.id, channel_id: DIRECT });
+        server.world.still();
+        server.world.pass(ms);
+        // The service is there first, and Discord takes its time over what was missed.
+        server.gateway.control.replays = false;
+        const next = server.listen({ session: sessionFile(folder).load() });
+        await soon(() => expect(next.health()).toContain("service=1"));
+        await soon(() => expect(server.gateway.said.at(-1)?.op).toBe(6));
+        server.gateway.replay(2);
+        await soon(() => expect(next.health()).toContain("heard=2"));
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        expect(engine.deliveries).toEqual([]);
+        expect(server.gateway.asked).toEqual([]);
+        server.gateway.replay();
+        await server.ready(next);
+        const lines = () => server.gateway.asked.filter(({ body }) => body.nonce !== undefined);
+        if (ms === 0)
+          await soon(() => expect(engine.deliveries).toMatchObject([{ eventId: stays.id }]));
+        else
+          await soon(() =>
+            expect(lines()).toMatchObject([
+              { body: { content: LINES.serverCouldnt(), nonce: stays.id } },
+            ]),
+          );
+        await soon(() => expect(next.health()).toContain("waiting=0"));
+        await server.world.host.settled();
+        expect(engine.deliveries).toHaveLength(ms === 0 ? 1 : 0);
+        expect(JSON.stringify(server.gateway.asked)).not.toContain(gone.id);
+      },
+    );
+
+    it("#6435: someone who asked too often while it was away reads that once, and not for a message they deleted", async () => {
+      const engine = await server.engine();
+      await server.link(engine, "direct");
+      const first = server.listen();
+      await server.ready(first);
+      const session = first.session();
+      first.stop();
+      await first.done;
+      server.world.still();
+      const eve = { author: { id: EVE }, channel_id: "610000000000000002" };
+      // One minute's worth of each, and one more.
+      for (let one = 0; one < 40; one += 1) {
+        server.gateway.happen("MESSAGE_CREATE", server.direct("again"));
+        server.gateway.happen("MESSAGE_CREATE", server.direct("again", eve));
+      }
+      const [gone, stays] = [server.direct("one more"), server.direct("one more", eve)];
+      server.gateway.happen("MESSAGE_CREATE", gone);
+      server.gateway.happen("MESSAGE_CREATE", stays);
+      server.gateway.happen("MESSAGE_DELETE", { id: gone.id, channel_id: DIRECT });
+      server.gateway.control.replays = false;
+      const next = server.listen({ session });
+      await soon(() => expect(server.gateway.said.at(-1)?.op).toBe(6));
+      server.gateway.replay(82);
+      await soon(() => expect(next.health()).toContain("heard=80"));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(server.gateway.asked).toEqual([]);
+      server.gateway.replay();
+      await soon(() =>
+        expect(server.gateway.texts(eve.channel_id)).toContain(LINES.serverCouldnt()),
+      );
+      expect(server.gateway.texts(DIRECT)).not.toContain(LINES.serverCouldnt());
+    });
+
+    it("#6435: a deletion is told also after a second restart, from before Discord had sent anything again", async () => {
+      const { deletes, listener } = await waits();
+      // The service took the question, and the first listener was stopped before it heard so.
+      const session = listener.session()!;
+      const { seen } = session;
+      sessionFile(folder).save({ ...session, seq: session.seq - 1 });
+      listener.stop();
+      await listener.done;
+      deletes();
+      server.gateway.control.replays = false;
+      const second = server.listen({ session: sessionFile(folder).load() });
+      await soon(() => expect(server.gateway.said.at(-1)?.op).toBe(6));
+      expect(second.session()).toMatchObject({ seq: seen - 1, seen });
+      sessionFile(folder).save(second.session());
+      second.stop();
+      await second.done;
+      server.gateway.control.replays = true;
+      const third = server.listen({ session: sessionFile(folder).load() });
+      await server.ready(third);
+      await soon(() => expect(server.world.waiting()).toEqual([]));
+      await soon(() => expect(third.health()).toContain("waiting=0"));
+      await server.world.host.settled();
+      expect(server.gateway.texts(DIRECT)).toEqual([]);
+    });
+
+    it("#6435: ids are neither saved nor used once their three minutes are over", async () => {
+      const { deletes, listener } = await waits();
+      server.world.still();
+      const session = listener.session()!;
+      expect(session.recent).toHaveLength(1);
+      listener.stop();
+      await listener.done;
+      // The second is a clock that was set back.
+      for (const ms of [3 * MINUTE, -4 * MINUTE]) {
+        server.world.pass(ms);
+        const next = server.listen({ session });
+        expect(next.session()!.recent).toEqual([]);
+        await server.ready(next);
+        const { s } = deletes();
+        await soon(() => expect(next.session()!.seen).toBe(s));
+        expect(next.health()).toContain("waiting=0");
+        next.stop();
+        await next.done;
+        server.world.pass(-ms);
+      }
+      expect(server.world.waiting()).toHaveLength(1);
+    });
   });
 
   it("#4187: neither side takes a call or a message that isn't on the list", async () => {
@@ -539,8 +936,10 @@ describe("The listener and the service", () => {
     vi.useFakeTimers();
     try {
       const frames: { t: string; id: string }[] = [];
+      const settings = { origin: "https://chat.example.com", discord: { listenerKey: "key" } };
+      const listener = `key ${CHAT_PROTOCOL} ${settings.origin}`;
       const socket: RoomSocket = {
-        state: { id: "socket", nonce: "", signed: true, at: 0 },
+        state: { id: "socket", nonce: "", signed: true, at: 0, listener },
         send(data) {
           if (typeof data === "string") frames.push(JSON.parse(data));
           // Discord takes each piece at once.
@@ -549,7 +948,11 @@ describe("The listener and the service", () => {
         close: () => {},
       };
       const room = new ListenerRoom(
-        { now: Date.now, installation: () => ({ heardFile: async () => DIRECT }) } as never,
+        {
+          now: Date.now,
+          settings,
+          installation: () => ({ heardFile: async () => DIRECT }),
+        } as never,
         { sockets: () => [socket] } as never,
       );
       const given = {
@@ -647,9 +1050,10 @@ describe("The listener's settings", () => {
 
       const file = sessionFile(folder);
       expect(file.load()).toBeNull();
-      const session = { id: "session-1", url: "wss://again.discord.gg", seq: 4, me: "9" };
-      file.save(session);
-      expect(sessionFile(folder).load()).toEqual(session);
+      const recent = [{ id: "1", user: BEA, channel: DIRECT, server: null, at: 5 }];
+      const session = { id: "session-1", url: "wss://again.discord.gg", seq: 4, me: "9", seen: 6 };
+      file.save({ ...session, recent });
+      expect(sessionFile(folder).load()).toEqual({ ...session, recent });
       file.save(null);
       expect(file.load()).toBeNull();
     } finally {

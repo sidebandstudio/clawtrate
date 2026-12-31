@@ -10,6 +10,7 @@ import { ScriptedAgent, UnansweredError } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { MAX_ATTEMPTS, RETRY_BASE_MS, RETRY_MAX_MS } from "../src/effects.ts";
 import { createTurnRunner, ERROR_RETRY_MS, Live } from "../src/index.ts";
+import { RETURNED_WAIT_MS } from "../src/turns/runner.ts";
 import { stoppedUnsaidLine, unsaidLine } from "../src/turns/commands.ts";
 import { PROGRAM_ENDED_WAIT_MS, PROGRAM_STARTS_WITHIN_MS } from "../src/turns/recovery.ts";
 import { MAX_TASKLESS_LANES } from "../src/worker.ts";
@@ -373,6 +374,99 @@ describe("#6228: a message the program had and never took", () => {
     expect(ownRun(e, "Extra").turn).toMatchObject({ failureMessage: line, handed: true });
   });
 
+  /** The run was stopped, and what became of the message sent into it isn't known yet. */
+  const stopped = async (e: OnItsWay) => {
+    await stops(e);
+    e.bot.at.program = "works";
+    e.bot.at.stopped();
+    await vi.waitFor(() => expect(e.fates()[0]).toBe("First: stopped"));
+  };
+  const sendNow = (e: OnItsWay, text: string) =>
+    e.now.send({ messageId: ownRun(e, text).message.id }, "queued.send-now");
+
+  it.each([
+    ["one that waited behind another", ["Second", "Third"], "Third", ["Third", "Extra", "Second"]],
+    ["the only one that waits", ["Second"], "Second", ["Second", "Extra"]],
+  ])(
+    "#6286: with no run going, %s and is sent now goes ahead of one that then comes back",
+    async (_, after, chosen, order) => {
+      const e = await onItsWay([]);
+      for (const text of after) e.now.send({ taskId: e.taskId, text, queue: true });
+      await stopped(e);
+      sendNow(e, chosen);
+      e.bot.at.fails(never());
+      await vi.waitFor(() => expect(e.bot.at.given).toEqual(["First", ...order]));
+      e.clock.advance(PROGRAM_STARTS_WITHIN_MS);
+      await settled();
+      expect(e.bot.at.given).toEqual(["First", ...order]);
+    },
+  );
+
+  it("#6286: two sent now with no run going both go ahead of one that then comes back", async () => {
+    const e = await onItsWay([]);
+    for (const text of WAITING) e.now.send({ taskId: e.taskId, text, queue: true });
+    await stopped(e);
+    sendNow(e, "Third");
+    sendNow(e, "Fourth");
+    e.bot.at.fails(never());
+    const order = ["Fourth", "Third", "Extra", "Second"];
+    await vi.waitFor(() => expect(e.bot.at.given).toEqual(["First", ...order]));
+  });
+
+  /** Writing down that a message comes back fails `times` times. */
+  const failsToWrite = (e: OnItsWay, times: number) => {
+    const { record } = e.now;
+    const commit = record.commit.bind(record);
+    let tries = 0;
+    const full = vi.spyOn(record, "commit").mockImplementation((command) => {
+      if (command.kind === "message.requeue" && (tries += 1) <= times) throw new Error("disk full");
+      return commit(command);
+    });
+    onTestFinished(() => full.mockRestore());
+    return () => tries;
+  };
+
+  it("#6286: what was written after it waits until its return is written, when the first try fails", async () => {
+    const e = await onItsWay([]);
+    e.now.send({ taskId: e.taskId, text: "Third", queue: true });
+    const tries = failsToWrite(e, 1);
+    await stops(e);
+    e.bot.at.program = "works";
+    e.bot.at.fails(never());
+    e.bot.at.stopped();
+    await vi.waitFor(() => expect(tries()).toBe(1));
+    await settled();
+    expect(e.bot.at.given).toEqual(["First"]);
+    e.clock.advance(RETRY_BASE_MS);
+    await vi.waitFor(() => expect(e.bot.at.given).toEqual(["First", "Extra", "Third"]));
+    expect(tries()).toBe(2);
+  });
+
+  it("#6286: what was written after it goes on in the end when its return can't be written", async () => {
+    const e = await onItsWay([]);
+    e.now.send({ taskId: e.taskId, text: "Third", queue: true });
+    const tries = failsToWrite(e, Infinity);
+    await stops(e);
+    e.bot.at.program = "works";
+    e.bot.at.fails(never());
+    e.bot.at.stopped();
+    await vi.waitFor(() => expect(tries()).toBe(1));
+    e.clock.advance(RETURNED_WAIT_MS);
+    await vi.waitFor(() => expect(e.bot.at.given).toEqual(["First", "Third"]));
+    await e.now.close();
+  });
+
+  it("#6286: the engine closes at once while a return can't be written", async () => {
+    const e = await onItsWay([]);
+    const tries = failsToWrite(e, Infinity);
+    await stops(e);
+    e.bot.at.fails(never());
+    e.bot.at.stopped();
+    await vi.waitFor(() => expect(tries()).toBe(1));
+    // The clock stands still: nothing waits for a time to pass.
+    await e.now.close();
+  });
+
   it("#6228: a Stop reaches the program however many messages are on their way", async () => {
     const e = await onItsWay([]);
     const more = Array.from({ length: 2 * MAX_TASKLESS_LANES }, (_, at) => `More ${at}`);
@@ -471,11 +565,12 @@ describe("#6093: a message on its way to the bot's program", () => {
       "Codex hasn't said whether Ada got this. Check what Ada does before you send it again.",
     );
     expect(last()).toMatchObject({ failureMessage: line, failureDetail: line, handed: true });
-    /** The run ends, and those behind it go. */
-    const goesOn = async () => {
+    /** The run ends, and those behind it go, each below what went into the run. */
+    const goesOn = async (...taken: string[]) => {
+      const all = ["First: finished", ...taken, ...WENT];
       e.bot.at.program = "works";
       e.bot.at.finishes();
-      await vi.waitFor(() => expect(e.fates().slice(0, 4)).toEqual(["First: finished", ...WENT]));
+      await vi.waitFor(() => expect(e.fates().slice(0, all.length)).toEqual(all));
       await settled();
     };
     return { ...e, stands, line, last, extra, answers, goesOn };
@@ -501,8 +596,8 @@ describe("#6093: a message on its way to the bot's program", () => {
     await e.answers({ took: true });
     expect(e.fates()).toEqual(["First: running", ...WAIT, "Extra"]);
     expect(e.extra()).toMatchObject({ status: "steered", turnId: run, handed: true });
-    await e.goesOn();
-    expect(e.fates().at(-1)).toBe("Extra");
+    await e.goesOn("Extra");
+    expect(e.fates()).toEqual(["First: finished", "Extra", ...WENT]);
     expect(e.bot.at.given).toEqual(["First", ...WAITING]);
     expect(e.bot.at.steered).toEqual(["Extra"]);
   });
@@ -536,13 +631,9 @@ describe("#6093: a message on its way to the bot's program", () => {
     expect(e.fates().slice(4)).toEqual(["Extra", "Extra again", "Extra again: queued"]);
     expect(stands()).toEqual(before);
     e.bot.at.fails(new Error("no active turn to steer"));
-    await e.goesOn();
+    await e.goesOn("Extra");
     await vi.waitFor(() =>
-      expect(e.fates().slice(4)).toEqual([
-        "Extra",
-        "Extra again: finished",
-        "Extra again: finished",
-      ]),
+      expect(e.fates().slice(5)).toEqual(["Extra again: finished", "Extra again: finished"]),
     );
     expect(e.bot.at.given).toEqual(["First", ...WAITING, "Extra again", "Extra again"]);
   });

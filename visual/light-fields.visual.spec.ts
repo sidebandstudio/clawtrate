@@ -108,6 +108,7 @@ async function measureCardFields(page: Page): Promise<FieldCheck[]> {
 
 type TrackCheck = {
   label: string;
+  zeroBot: boolean;
   trackBg: string;
   cardBg: string;
   width: number;
@@ -141,6 +142,9 @@ async function measureMeterTracks(page: Page): Promise<TrackCheck[]> {
       const box = bar.getBoundingClientRect();
       results.push({
         label: bar.getAttribute("aria-label") ?? bar.parentElement?.textContent?.trim() ?? "bar",
+        zeroBot:
+          bar.closest('[data-testid="usage-bots"]') !== null &&
+          bar.nextElementSibling?.textContent === "0 tokens",
         trackBg: landed(bar),
         cardBg: landed(card),
         width: box.width,
@@ -183,10 +187,11 @@ test.describe("light mode fields and usage meter tracks (#2920)", () => {
     }
     // Gateway Usage also renders 0-token bars in By bot; each empty track stays visible on its card.
     await openUsage(page, "light", "gateway=on&scene=main&access=write&plimit=words");
+    // Provider limits can appear before the usage report supplies the bot rows.
+    await expect(page.getByTestId("usage-bots")).toBeVisible();
     const allTracks = await measureMeterTracks(page);
-    const zeroBars = allTracks.filter((track) => track.label.includes("0 tokens"));
-    expect(zeroBars.length).toBeGreaterThanOrEqual(1);
-    for (const track of zeroBars) {
+    expect(allTracks.filter((track) => track.zeroBot)).toHaveLength(2);
+    for (const track of allTracks) {
       expect(track.width, `${track.label} width`).toBeGreaterThan(0);
       expect(track.height, `${track.label} height`).toBeGreaterThan(0);
       expect(track.trackBg, `${track.label} track fill differs from card`).not.toBe(track.cardBg);

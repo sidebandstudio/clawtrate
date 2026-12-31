@@ -5,8 +5,7 @@
 import { CHANGED } from "../checkins/commands.ts";
 import { routineMark } from "../checkins/state.ts";
 import { SENDER, asksForWords, begunBy, stoppedBy } from "../turns/speaker.ts";
-import { handoffStop, lineIn, stopKeeping, stopTurn, targetEnded } from "../turns/commands.ts";
-import { cameBack } from "../turns/recovery.ts";
+import { handoffStop, lineIn, setAside, stopTurn, targetEnded } from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
 import type { Command, Decider, Decision, NewEffect, NewEvent, StateView } from "../types.ts";
 import { NO_PERSON, ROLES } from "./invites.ts";
@@ -24,8 +23,8 @@ const personOf = (state: StateView, { payload }: Command) => {
 };
 
 /**
- * Ends every run known to be theirs alone, going or waiting, wherever it is. What they sent stays in
- * its chat, never given (`stopKeeping`).
+ * Ends every run known to be theirs alone and takes back what they sent that still waits, wherever
+ * it is, as a Stop of each does: an answer that waits is set aside, with its question answered.
  * With `unasked`, only the runs going that don't ask before every change; what waits stays, and
  * begins by their role as it is then. One with someone else's words goes on without asking: it
  * holds only words that may manage (`asksForWords`), so whoever else is in it may have it go on.
@@ -33,7 +32,7 @@ const personOf = (state: StateView, { payload }: Command) => {
 function endWork(
   state: StateView,
   person: string,
-  { from, at }: Pick<Command, "from" | "at">,
+  from: Command["from"],
   newId: () => string,
   unasked = false,
 ): { events: NewEvent[]; effects: NewEffect[] } {
@@ -50,22 +49,19 @@ function endWork(
       if (queued && turn.retryOf !== undefined) continue;
       if (unasked && (queued || asksForWords(state, turn.id))) continue;
       if (!begunBy(state, turn, person)) continue;
-      const stopped = unasked ? stopTurn(turn) : stopKeeping(state, turn, at, newId);
+      const answer = queued && state.message(turn.messageId)?.answers !== undefined;
+      const stopped = answer ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
+      if (stopped.events.length === 0) continue;
       events.push(...stopped.events);
-      // A person's Stop of it came first, and has told of it.
-      if (stopped.events.length === 0 || (turn.stopRequested && turn.stopReason === null)) continue;
       effects.push(...stopped.effects);
-      // Nothing of one that never began ran for anyone to stop.
-      const by = queued && !cameBack(state, turn) ? undefined : stoppedBy(state, turn.id, from);
+      const by = queued ? undefined : stoppedBy(state, turn.id, from);
       if (by !== undefined) events.push(lineIn(state, taskId, by, newId()));
       // What became of it is told where it was asked for.
       const handoff = state.handoffOf(taskId);
-      // One that waited has ended just now, and told where it was handed from.
-      const over = queued && stopped.events.some(({ kind }) => kind === "turn.ended");
       if (handoff?.turnId !== turn.id) continue;
       if (handoff.tool === "message_bot" && handoff.stop === null)
-        events.push(handoffStop(handoff, over ? "stopped" : queued ? "cancelled" : "pending"));
-      else if (handoff.tool === "person" && queued && !over)
+        events.push(handoffStop(handoff, queued ? "cancelled" : "pending"));
+      else if (handoff.tool === "person" && queued)
         events.push(...targetEnded(state, handoff, "stopped"));
     }
   }
@@ -108,7 +104,7 @@ export const PERSON_DECIDERS: Record<string, Decider> = {
     // A Member's run asks before every change, which one already going can't be made to do.
     const { events, effects } =
       role === "member"
-        ? endWork(state, person.id, command, newId, true)
+        ? endWork(state, person.id, command.from, newId, true)
         : { events: [], effects: [] };
     const changed: NewEvent = {
       kind: "person.role.changed",
@@ -126,7 +122,7 @@ export const PERSON_DECIDERS: Record<string, Decider> = {
     if (person === undefined) return { refused: NO_PERSON };
     // Removed on another device first: that is what was asked for.
     if (person.removed) return NOTHING;
-    const { events, effects } = endWork(state, person.id, command, newId);
+    const { events, effects } = endWork(state, person.id, command.from, newId);
     const routines = state.routinesOn(person.id).map((checkInId): NewEvent => ({
       kind: "checkin.changed",
       payload: {

@@ -21,18 +21,6 @@ import { MAX_MESSAGE_FILES, MAX_SENT_FILE_BYTES } from "./wire/frames.ts";
 export const CARRY_PART_BYTES = 1024 * 1024;
 /** The files carried together add up to at most this many bytes. */
 export const MAX_CARRY_BYTES = 64 * 1024 * 1024;
-const MB = 1024 * 1024;
-/** Said of a run whose files can't go again together to a bot on another computer. */
-export const RUN_TOO_MUCH_TO_CARRY = `A bot on another computer takes at most ${MAX_MESSAGE_FILES} files and ${MAX_CARRY_BYTES / MB} MB at once, and this run has more. Send them in parts.`;
-
-/** Why `files` can't go together to a computer bots work on; undefined when they can. */
-export function tooMuchToCarry(
-  files: readonly { readonly size: number }[],
-): "too-many" | "too-large" | undefined {
-  if (files.length > MAX_MESSAGE_FILES) return "too-many";
-  return files.reduce((sum, { size }) => sum + size, 0) > MAX_CARRY_BYTES ? "too-large" : undefined;
-}
-
 /** A file's type is at most this many characters. */
 const TYPE_CHARS = 255;
 const HASH = /^[0-9a-f]{64}$/;

@@ -23,6 +23,8 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, ...extraExclude],
     // The run's own temporary folder, removed when it ends; tests that pass leave it empty.
     globalSetup: ["test/run-temp.ts"],
+    // No test finds an instruction file above that folder, where the person's own may be.
+    setupFiles: ["test/own-folders.ts"],
     // On a Mac, the records the tests open flush only to the drive's cache, as `openDatabase` says.
     env: { CLAWTRATE_TEST_NO_FULLFSYNC: "1" },
     // A test that drives a real server or a child process can pass the default five seconds on
@@ -38,6 +40,7 @@ export default defineConfig({
         import.meta.url,
       ).pathname,
       "@expo/ui/swift-ui": new URL("apps/mobile/test/expo-ui-native.ts", import.meta.url).pathname,
+      "expo-crypto": new URL("apps/mobile/test/crypto.ts", import.meta.url).pathname,
       "expo-haptics": new URL("apps/mobile/test/haptics.ts", import.meta.url).pathname,
       "expo-symbols": new URL("apps/mobile/test/symbols.ts", import.meta.url).pathname,
       "react-native-gesture-handler": new URL("apps/mobile/test/gesture-native.ts", import.meta.url)

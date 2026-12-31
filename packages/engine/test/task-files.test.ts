@@ -3097,6 +3097,7 @@ describe("a bot's folder", () => {
       type: "text/plain",
       size: 6,
       changedAt: expect.any(Number),
+      version: expect.stringMatching(/^[0-9a-f]{64}$/),
       offset: 0,
       bytes: Buffer.from("report").toString("base64"),
       done: true,
@@ -3272,6 +3273,58 @@ describe("a search of a bot's folder by file name", () => {
       });
     }
     expect(READ_SCOPES["bot.workspace.search"]).toBe("operate");
+  });
+
+  it("#6745: finds a file by its folder and by the folder and name shown, and nothing it left out", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const away = tempDir("engine-search-away-");
+    writeFileSync(join(away, "secret.md"), "not the bot's");
+    for (const at of ["notes/trip", "archive", "notes/node_modules/x"])
+      mkdirSync(join(folder, at), { recursive: true });
+    for (const path of [
+      "archive/Packing.md",
+      "notes/Packing.md",
+      "notes/Spare parts.csv",
+      "notes/trip/Packing.md",
+      "notes/node_modules/x/Packing.md",
+    ])
+      writeFileSync(join(folder, path), "");
+    symlinkSync(away, join(folder, "notes/linked"));
+    linkSync(join(away, "secret.md"), join(folder, "notes/hard.md"));
+    const paths = async (query: string) => {
+      const found = await read(e.peer, "bot.workspace.search", { botId, query });
+      expect(found.complete).toBe(true);
+      return (found.hits as Frame[]).map(({ path }) => path);
+    };
+    // The one in that folder, though others have the same name.
+    expect(await paths("notes/Packing.md")).toEqual(["notes/Packing.md"]);
+    expect(await paths("NOTES/spare parts.csv")).toEqual(["notes/Spare parts.csv"]);
+    expect(await paths("trip/pack")).toEqual(["notes/trip/Packing.md"]);
+    // A folder alone gives its files, without what a link, a shared file or node_modules holds.
+    expect(await paths("notes")).toEqual([
+      "notes/Packing.md",
+      "notes/Spare parts.csv",
+      "notes/trip/Packing.md",
+    ]);
+    expect(await paths("packing")).toEqual([
+      "archive/Packing.md",
+      "notes/Packing.md",
+      "notes/trip/Packing.md",
+    ]);
+    for (const query of ["linked", "secret", "hard", "node_modules", "/bot.json", botId])
+      expect(await paths(query)).toEqual([]);
+    // A file named so comes before a folder's files, however many there are.
+    mkdirSync(join(folder, "plan"));
+    for (let n = 0; n < 4; n++) writeFileSync(join(folder, "plan", `${n}.txt`), "");
+    writeFileSync(join(folder, "notes/trip/plan.md"), "");
+    expect(await read(e.peer, "bot.workspace.search", { botId, query: "plan", limit: 2 })).toEqual({
+      hits: [
+        { path: "notes/trip/plan.md", name: "plan.md" },
+        { path: "plan/0.txt", name: "0.txt" },
+      ],
+      complete: false,
+    });
   });
 
   it("stops at its bounds and says it did", async () => {

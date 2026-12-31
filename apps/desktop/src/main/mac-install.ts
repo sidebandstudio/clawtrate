@@ -218,12 +218,11 @@ const stageWithElectron: Stage = async (url, signal, handed) => {
     const ready = () => {
       if (!checking) return;
       finish(() => {
-        try {
-          if (handed() !== "defer") autoUpdater.quitAndInstall();
-          resolve();
-        } catch (error) {
-          reject(error);
-        }
+        resolve(
+          (async () => {
+            if ((await handed()) !== "defer" && !signal.aborted) autoUpdater.quitAndInstall();
+          })(),
+        );
       });
     };
     function finish(done: () => void) {
@@ -315,7 +314,14 @@ export async function serveMacArchive(
       stopped.promise,
     ]);
     host = "127.0.0.1:" + (listener.address() as AddressInfo).port;
-    await Promise.race([stage("http://" + host + prefix + "/feed", stop, handed), stopped.promise]);
+    await Promise.race([
+      stage("http://" + host + prefix + "/feed", stop, () => {
+        // The archive arrived. Waiting for an answer has no download deadline.
+        clearTimeout(timer);
+        return handed();
+      }),
+      stopped.promise,
+    ]);
   } finally {
     clearTimeout(timer);
     stop.removeEventListener("abort", abort);

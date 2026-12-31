@@ -4,6 +4,7 @@ import { stmt } from "./statements.ts";
 import { BOT_COMMANDS_PROJECTORS } from "./bots/agent-commands.ts";
 import { GOES_ON } from "./computer-adds.ts";
 import { REMOVE_GOES_ON } from "./computer-removals.ts";
+import { forOthers } from "./bots/ask-words.ts";
 import { LEARNED_PROJECTORS } from "./bots/learned.ts";
 import { CHANGE_PROJECTORS, changesView } from "./bots/changes.ts";
 import { MAC_ACCESS_PROJECTORS } from "./bots/mac-access.ts";
@@ -15,7 +16,10 @@ import { SETTING_CHANGE_PROJECTORS, settingChangeView } from "./setting-changes.
 import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
 import { BOT_PROJECTORS, botView, saidWithoutOf } from "./bots/record.ts";
+import { forgetLeadOnly } from "./bots/lead-only.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
+import { WIDGET_PROJECTORS, widgetView } from "./widgets.ts";
+import { APP_PROJECTORS, appView } from "./apps/apps.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
 import { anewFrom } from "./import/anew.ts";
 import { broughtFrom, IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
@@ -25,6 +29,7 @@ import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { scheduledTeamOf } from "./checkins/team-target.ts";
 import { passGoogleRead, passNamedReads } from "./connections/google-models.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { broughtIn, HEARD_SERVICE, othersFiles, type Outside } from "./chat/tables.ts";
@@ -33,7 +38,9 @@ import type { Role } from "./devices/roles.ts";
 import { SETTINGS_PROJECTORS, settingsView } from "./settings.ts";
 import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
+import { countSend, firstSuggestions } from "./tasks/first-suggestions.ts";
 import { atRest } from "./tasks/at-rest.ts";
+import { saidAfter } from "./tasks/said-after.ts";
 import { chainOf } from "./tasks/chain.ts";
 import {
   giverOf,
@@ -43,12 +50,23 @@ import {
   markRead,
   unreadOf,
 } from "./tasks/marks.ts";
-import { askingFrom, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
+import { askingFrom, noBriefSql, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
+import { forgetAgain, keepAgain, keepInstruction, sentAgain } from "./turns/again-kept.ts";
+import { repeatsAnswer } from "./turns/repeats-answer.ts";
+import { writtenFrom } from "./tools/written.ts";
 import {
   givenLate,
+  heldRun,
+  heldTo,
+  beganOn,
+  sendsFor,
+  sentFor,
+  startsOn,
+  steerSentFor,
   isChatNote,
+  HANDED_REPLY,
   latestAttempt,
   queueTurn,
   refreshTask,
@@ -56,7 +74,6 @@ import {
   TURN_PROJECTORS,
   turnView,
 } from "./turns/state.ts";
-import { againOf, keepAgain, sentAgain } from "./turns/again-kept.ts";
 import { RETRY_PROJECTORS, retryMayCome, retryView } from "./turns/retry.ts";
 import { ROUTINE_SKIPPED_LINE, runLimitView } from "./turns/run-limit.ts";
 import { keepWeekTold, weekLimitView } from "./turns/week-limit.ts";
@@ -70,7 +87,7 @@ import {
   titlePerson,
   type SaidThere,
 } from "./turns/speaker.ts";
-import { answerOf, PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
+import { answerOf, answerStart, PRESSED, REPLY_GIVEN, unknownSince } from "./turns/task-result.ts";
 import type {
   ChatNote,
   LinkState,
@@ -145,6 +162,11 @@ const linkStateOf = (link: KeptLink, states: ReadonlyMap<string, LinkState>): Li
 const PERSON_WROTE = `messages.role = 'person' AND messages.from_bot IS NULL
   AND messages.check_in_id IS NULL AND messages.source IS NULL`;
 
+/** A message row a person sent, from an app or a chat service, as SQL on the row `row`. */
+export const ownWords = (row: string): string => `${row}.role = 'person'
+  AND ${row}.from_bot IS NULL AND ${row}.check_in_id IS NULL AND ${row}.source IS NULL
+  AND (${row}.by_client = 1 OR ${row}.via IS NOT NULL)`;
+
 const EMPTY_LINKS: KeptLink[] = [];
 const EMPTY_STATES: ReadonlyMap<string, LinkState> = new Map();
 
@@ -165,12 +187,11 @@ const HANDED_ENDS_SQL = `SELECT h.task_id, latest.id AS latest_id, CASE
     WHEN latest.status = 'stopped' THEN 'stopped'
     WHEN latest.status = 'failed' AND latest.failure_kind = 'usage-limit' THEN 'limit'
     WHEN latest.status = 'failed' THEN 'failed'
-    WHEN latest.status = 'finished' AND NOT EXISTS (SELECT 1 FROM messages
-      WHERE messages.task_id = h.source_task_id AND messages.from_task = h.task_id)
-      THEN 'no-reply' END AS ended
+    WHEN latest.status = 'finished' AND NOT ${HANDED_REPLY} THEN 'no-reply' END AS ended
   FROM handoffs h LEFT JOIN turns first ON first.id = h.turn_id
   LEFT JOIN turns latest ON latest.id = (SELECT attempt.id FROM turns attempt
-    WHERE attempt.message_id = first.message_id ORDER BY attempt.rowid DESC LIMIT 1)
+    WHERE attempt.task_id = first.task_id AND attempt.message_id = first.message_id
+    ORDER BY attempt.rowid DESC LIMIT 1)
   WHERE h.tool = 'person' AND h.task_id IN (SELECT value FROM json_each(?))`;
 
 /** `HANDED_ENDS_SQL` for the tasks `ids`, a failure on a plan's limit weighed as of now. */
@@ -214,6 +235,47 @@ function handedTos(db: DatabaseSync, rows: readonly Row[]): (HandedTo | undefine
   });
 }
 
+/**
+ * What the run that answered each of the messages `ids` said, a bot's answers to a person's message
+ * handed to it: the words `SQL_MESSAGE_BOT_REPLY` reads for that hand-off, in their order.
+ */
+const HANDED_ANSWERS_SQL = `SELECT back.id AS answer_id, said.id, said.text, said.progress
+  FROM messages back
+  JOIN handoffs h ON h.task_id = back.from_task AND h.source_task_id = back.task_id
+    AND h.bot_id = back.from_bot AND h.tool = 'person'
+  JOIN messages said ON said.task_id = h.task_id AND said.turn_id = ${latestAttempt("h")}
+  WHERE back.id IN (SELECT value FROM json_each(?)) AND said.role = 'bot' AND said.file_json IS NULL
+  ORDER BY said.ordinal`;
+
+/** The message each answer of `rows` begins at in the task it was written in (`fromMessage`). */
+function answerStarts(db: DatabaseSync, rows: readonly Row[]): Map<string, string> {
+  const starts = new Map<string, string>();
+  // An answer has no turn of its own; a line in its place is the engine's word, not the bot's.
+  const ids = rows.flatMap((row) =>
+    row.from_task != null && row.from_bot != null && row.turn_id === null && row.line_json == null
+      ? [String(row.id)]
+      : [],
+  );
+  if (ids.length === 0) return starts;
+  const said = new Map<string, { id: string; text: string; progress?: true }[]>();
+  for (const row of stmt(db, HANDED_ANSWERS_SQL).all(JSON.stringify(ids))) {
+    const words = {
+      id: String(row.id),
+      text: String(row.text),
+      ...(row.progress === 1 && { progress: true as const }),
+    };
+    const answerId = String(row.answer_id);
+    const before = said.get(answerId);
+    if (before === undefined) said.set(answerId, [words]);
+    else before.push(words);
+  }
+  for (const [answerId, words] of said) {
+    const start = answerStart(words);
+    if (start !== undefined) starts.set(answerId, start.id);
+  }
+  return starts;
+}
+
 /** The rows as messages, each link with what has become of its task, read once for them all. */
 export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   if (rows.length === 0) return [];
@@ -231,17 +293,18 @@ export function toMessages(db: DatabaseSync, rows: readonly Row[]): Message[] {
   }
   const states = linkIds !== null ? linkStates(db, linkIds) : EMPTY_STATES;
   const handed = handedTos(db, rows);
-  const again = againOf(db, rows);
+  const starts = answerStarts(db, rows);
   return rows.map((row, i) => {
     const message = toMessage(row, states, parsedLinks?.[i] ?? EMPTY_LINKS);
+    if (message.line?.kind === "branched-from") {
+      const source = stmt(db, SQL_TASK_BY_ID).get(message.line.taskId);
+      message.line.state = !source ? "gone" : source.archived_at == null ? "open" : "archived";
+      if (source) message.line.title = String(source.title);
+    }
     const handedTo = handed?.[i];
-    const first = again?.get(message.id);
-    if (handedTo === undefined && first === undefined) return message;
-    return {
-      ...message,
-      ...(handedTo !== undefined && { handedTo }),
-      ...(first !== undefined && { again: first }),
-    };
+    if (handedTo !== undefined) return { ...message, handedTo };
+    const fromMessage = starts.get(message.id);
+    return fromMessage === undefined ? message : { ...message, fromMessage };
   });
 }
 
@@ -311,6 +374,18 @@ function keptLine(
   return line.kind === "run-limit-lowered" ? { line: null, limitLowered: line } : { line };
 }
 
+/** What a routine left on its line, as `missed_run_json` keeps it: told apart by `kind`. */
+type RoutineFacts =
+  | NonNullable<Message["missedRun"]>
+  | (NonNullable<Message["routineMade"]> & { kind: typeof ROUTINE_MADE });
+const ROUTINE_MADE = "routine-made";
+
+function routineFacts(kept: RoutineFacts): Pick<Message, "missedRun" | "routineMade"> {
+  if (kept.kind !== ROUTINE_MADE) return { missedRun: kept };
+  const { kind: _, ...routineMade } = kept;
+  return { routineMade };
+}
+
 const toMessage = (
   row: Row,
   states: ReadonlyMap<string, LinkState>,
@@ -323,6 +398,7 @@ const toMessage = (
   status: String(row.status),
   turnId: row.turn_id === null ? null : String(row.turn_id),
   ...(row.status === "steered" ? { handed: row.handed_at != null } : {}),
+  ...(row.status === "steered" && row.handed_at != null && { handedAt: Number(row.handed_at) }),
   fromBot: row.from_bot == null ? null : String(row.from_bot),
   ...(row.from_task == null ? {} : { fromTask: String(row.from_task) }),
   file: handedFile(row.file_json),
@@ -340,7 +416,7 @@ const toMessage = (
   ...keptLine(row),
   ...(row.missed_run_json == null
     ? {}
-    : { missedRun: JSON.parse(String(row.missed_run_json)) as NonNullable<Message["missedRun"]> }),
+    : routineFacts(JSON.parse(String(row.missed_run_json)) as RoutineFacts)),
   ...(row.runs_used == null ? {} : { runsUsed: Number(row.runs_used) }),
   ...(row.change_json == null
     ? {}
@@ -355,7 +431,10 @@ const toMessage = (
     : { quotes: JSON.parse(String(row.quotes_json)) as NonNullable<Message["quotes"]> }),
   ...(row.reply_json == null
     ? {}
-    : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
+    : row.role === "bot"
+      ? { thread: JSON.parse(String(row.reply_json)) as MessageReply }
+      : { replyTo: JSON.parse(String(row.reply_json)) as MessageReply }),
+  ...(row.app_id == null ? {} : { app: String(row.app_id) }),
   ...(row.answers_json == null
     ? {}
     : { answers: JSON.parse(String(row.answers_json)) as AnsweredRequest }),
@@ -365,6 +444,7 @@ const toMessage = (
   ...(row.call_id == null ? {} : { call: { id: String(row.call_id) } }),
   ...(row.heard_up_to == null ? {} : { heardUpTo: Number(row.heard_up_to) }),
   ...(row.progress === 1 ? { progress: true as const } : {}),
+  ...(row.role === "bot" && row.source != null && { importedReply: true as const }),
   ...(row.brief_json == null ? {} : { brief: JSON.parse(String(row.brief_json)) as Brief }),
   ...(row.via == null ? {} : { via: row.via as ChatService }),
 });
@@ -372,6 +452,8 @@ const toMessage = (
 const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
 const SQL_TASK_CHAIN = "SELECT chain_json FROM tasks WHERE id = ?";
 const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
+const SQL_ON_THEIR_OWN =
+  "SELECT id FROM tasks WHERE bot_id = ? AND (model IS NOT NULL OR effort IS NOT NULL) ORDER BY rowid";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
 // Found by the lines' own sources (`import/record.ts`), so no message above them is read.
 const OWN = `task_id = :taskId AND ordinal > COALESCE((SELECT MAX(ordinal) FROM messages
@@ -391,10 +473,16 @@ const SQL_MESSAGE_BOT_REPLY = `SELECT messages.* FROM handoffs
   ORDER BY messages.ordinal`;
 const SQL_MESSAGE_BY_ID = "SELECT * FROM messages WHERE id = ?";
 const SQL_RECEIPT =
-  "SELECT kind, status, made_json, accepted_at FROM receipts WHERE command_id = ?";
+  "SELECT kind, status, made_json, accepted_at, result_sequence FROM receipts WHERE command_id = ?";
 const SQL_START_OF = `SELECT made_json FROM receipts WHERE kind = 'task.start' AND status = 'accepted'
              AND json_extract(made_json, '$[1]') = ?`;
 const SQL_PERSON_WROTE = `SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`;
+const SQL_QUEUED_FOR_SETTLE = `SELECT messages.id FROM turns
+  JOIN messages ON messages.id = turns.message_id
+  WHERE turns.task_id = ? AND turns.status = 'queued' AND ${PERSON_WROTE}
+    AND messages.answers_json IS NULL
+    AND NOT EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)
+  ORDER BY messages.ordinal DESC`;
 const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
 // A turn's message and the replies given with it are marked at the same time (`turn.handed`), so a
 // retry finds those the attempt before it was given by its own message's mark. An answer goes too
@@ -418,6 +506,23 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+// A routine can fail before a reply. Other turns in the same chat aren't its runs.
+const SQL_FAILED_ROUTINE_RUN = `SELECT 1 FROM turns JOIN messages ON messages.id = turns.message_id
+  WHERE turns.status = 'failed' AND turns.failure_kind IS NOT 'machine-away'
+    AND messages.check_in_id IS NOT NULL`;
+// The task's first message says what the task is, so it moves only when the next is a person's too.
+const SQL_OVERTAKEN = `SELECT 1 FROM messages AS own
+  WHERE own.id = ? AND ${ownWords("own")}
+    AND EXISTS (SELECT 1 FROM messages AS later
+      WHERE later.task_id = own.task_id AND later.ordinal > own.ordinal
+        AND later.source IS NULL
+        AND (later.turn_id IS NOT NULL OR EXISTS (SELECT 1 FROM turns
+          WHERE turns.task_id = own.task_id AND turns.message_id = later.id
+            AND turns.started_at IS NOT NULL)))
+    AND (EXISTS (SELECT 1 FROM messages AS earlier WHERE earlier.task_id = own.task_id
+        AND earlier.ordinal < own.ordinal AND earlier.role = 'person')
+      OR (SELECT ${ownWords("next")} FROM messages AS next WHERE next.task_id = own.task_id
+        AND next.ordinal > own.ordinal ORDER BY next.ordinal LIMIT 1))`;
 const SQL_BEGAN_WITH = `SELECT check_in_id FROM messages
            WHERE task_id = ? AND role = 'person' ORDER BY ordinal LIMIT 1`;
 /** `unknownSince` of a message, but for one brought over, which reads as the owner's. */
@@ -483,11 +588,14 @@ const SQL_SEVERAL = "SELECT 1 FROM people WHERE removed_at IS NULL LIMIT 1";
 const SQL_PERSON = "SELECT name, role, removed_at FROM people WHERE id = ?";
 const SQL_PEOPLE =
   "SELECT id, name, role FROM people WHERE removed_at IS NULL ORDER BY added_at, rowid";
+// A branch line keeps whose words counted even when the original messages fell outside the copy.
+const HAS_WORDS = `(role = 'person' OR from_task IS NOT NULL
+  OR (role = 'system' AND json_extract(line_json, '$.kind') = 'branched-from'))`;
 // For real work a message from a service counts as its sender's also where it only got an answer, as
 // one they sent from elsewhere does: someone else's words in it are told of by `outside`.
 const SQL_PEOPLE_IN = `SELECT CASE WHEN messages.via IS NULL OR ?2 = 1 THEN messages.person_id
              ELSE '${SEVERAL}' END AS person_id FROM messages
-           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL) AND NOT ${PRESSED}
+           WHERE task_id = ?1 AND ${HAS_WORDS} AND NOT ${PRESSED}
              AND (person_id IS NOT NULL OR ${UNKNOWN_WORDS})
            UNION SELECT person_id FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
@@ -505,6 +613,18 @@ const SQL_UNKNOWN_FROM = `SELECT CASE WHEN messages.line_json IS NULL THEN (
            UNION SELECT NULL FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
              AND person_id IS NULL AND ${UNKNOWN_REPLY}`;
+const SQL_MESSAGES_BY_ROLE = `SELECT id FROM messages WHERE task_id = ?1 AND (
+             (json_extract(line_json, '$.kind') = 'bot-moved'
+              AND COALESCE(json_extract(line_json, '$.from'), json_extract(line_json, '$.notYet')) IS NOT NULL)
+             OR (source IS NOT NULL AND json_extract(line_json, '$.on') IS NOT NULL)
+             OR links_json IS NOT NULL
+             OR id IN (SELECT message_id FROM turns WHERE task_id = ?1 AND status = 'queued'))`;
+const SQL_TURNS_ASKING = "SELECT turn_id AS id FROM requests WHERE task_id = ? AND status = 'open'";
+const SQL_FAILURES = `SELECT id, failure_message AS why FROM turns WHERE task_id = ?
+             AND status = 'failed' AND failure_message IS NOT NULL`;
+const SQL_ROLE_SINCE = `SELECT 1 FROM events WHERE task_id IS NULL AND sequence > ?
+             AND kind = 'person.role.changed'
+             AND json_extract(payload_json, '$.personId') = ? LIMIT 1`;
 const SQL_ENDED_BY_DEVICE = `SELECT person_id FROM messages WHERE task_id = ?
              AND json_extract(line_json, '$.kind') = 'accounts-ended'
              AND json_extract(line_json, '$.device') IS NOT NULL`;
@@ -513,7 +633,7 @@ const SQL_ENDED_BY_DEVICE = `SELECT person_id FROM messages WHERE task_id = ?
 // chat by any run of the task counts too, and a name someone else gave the task, which its bot is
 // told. An answer that only chose an option is among them here.
 const SQL_NOT_FROM = `SELECT 1 FROM messages
-           WHERE task_id = ?1 AND (role = 'person' OR from_task IS NOT NULL)
+           WHERE task_id = ?1 AND ${HAS_WORDS}
              AND (${WHOSE} IS NOT ?2 OR (by_client IS NOT 1 AND unproven IS NOT 0))
            UNION ALL SELECT 1 FROM handoffs
            WHERE source_task_id = ?1 AND reply_back = ${REPLY_GIVEN}
@@ -594,23 +714,39 @@ const SQL_UNTOLD_LINES = `SELECT id FROM messages AS line
 /**
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
  * email's card, by its request's id, which name the account the card itself doesn't. `modelsThere`:
- * what the programs on other computers list, as those said last.
+ * what the programs on other computers list, as those said last. `pendingDrafts`: as `pendingMail`,
+ * of a draft's card.
  */
 export function stateView(
   db: DatabaseSync,
   botsRoot?: string,
   pendingMail: ReadonlyMap<string, { turnId: string; connectionId: string }> = new Map(),
   modelsThere: ModelsThere = () => undefined,
+  pendingDrafts: ReadonlyMap<
+    string,
+    { turnId: string; botId: string; connectionId: string }
+  > = new Map(),
+  movingBots: ReadonlySet<string> = new Set(),
 ): StateView {
   const turns = turnView(db);
   return {
     modelsThere,
+    movingBots,
     get engineId() {
       return readMeta(db, ENGINE_ID) ?? "";
     },
+    firstSuggestions: () => firstSuggestions(db),
     task(id) {
       const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
+    },
+    noBriefTurns(ids) {
+      const rows = stmt(
+        db,
+        `SELECT id FROM turns WHERE id IN (SELECT value FROM json_each(?))
+           AND ${noBriefSql}`,
+      ).all(JSON.stringify(ids));
+      return new Set(rows.map((row) => String(row.id)));
     },
     chain(taskId) {
       return chainOf(stmt(db, SQL_TASK_CHAIN).get(taskId)?.chain_json);
@@ -619,10 +755,36 @@ export function stateView(
       const row = stmt(db, SQL_MAIN_TASK).get(botId);
       return row === undefined ? undefined : toTask(row);
     },
+    tasksOnTheirOwn: (botId) =>
+      stmt(db, SQL_ON_THEIR_OWN)
+        .all(botId)
+        .map((row) => String(row.id)),
     messages(taskId) {
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
     },
+    branchMessages(taskId, through, reset, limit) {
+      const rows = db
+        .prepare(`SELECT *, ${allowedNow("messages")} AS effective FROM messages
+        WHERE task_id = ? AND ordinal <= ? AND source IS NULL AND from_task IS NULL
+          AND ((role = 'person' AND handed_at IS NOT NULL AND from_bot IS NULL
+                AND handed_to_json IS NULL AND check_in_id IS NULL
+                AND id NOT IN (SELECT value FROM json_each(?)))
+            OR (role = 'bot' AND ordinal > ? AND status = 'whole' AND COALESCE(progress, 0) = 0
+                AND (turn_id IS NULL OR EXISTS (SELECT 1 FROM turns
+                     WHERE turns.id = messages.turn_id AND turns.status = 'finished'))))
+        ORDER BY ordinal DESC LIMIT ?`)
+        .all(taskId, through, JSON.stringify([...turns.waitingMessages(taskId)]), reset, limit);
+      return rows.reverse().map((row) => ({
+        message: toMessage(row, EMPTY_STATES, EMPTY_LINKS),
+        speaker: speakerFrom({
+          person_id: row.person_id,
+          allowed: row.effective,
+          unproven: row.unproven,
+        }),
+      }));
+    },
+    overtaken: (messageId) => stmt(db, SQL_OVERTAKEN).get(messageId) !== undefined,
     ownMessages: (taskId) => toMessages(db, stmt(db, SQL_OWN_MESSAGES).all({ taskId })),
     ownAsked: (taskId, except, most) =>
       Number(stmt(db, SQL_OWN_ASKED).get({ taskId, except, most })?.count),
@@ -652,6 +814,7 @@ export function stateView(
             status: row.status === "refused" ? "refused" : "accepted",
             made: JSON.parse(String(row.made_json)) as string[],
             acceptedAt: Number(row.accepted_at),
+            resultSequence: Number(row.result_sequence),
           };
     },
     startOf(messageId) {
@@ -662,6 +825,11 @@ export function stateView(
     personWrote(id) {
       return stmt(db, SQL_PERSON_WROTE).get(id) !== undefined;
     },
+    queuedForSettle(taskId) {
+      return stmt(db, SQL_QUEUED_FOR_SETTLE)
+        .all(taskId)
+        .map((row) => String(row.id));
+    },
     given(id) {
       const row = stmt(db, SQL_GIVEN).get(id);
       return row?.handed_at != null;
@@ -671,7 +839,6 @@ export function stateView(
       const row = stmt(db, SQL_HELD_FILE).get(id, taskId);
       return row === undefined ? undefined : toStored(row);
     },
-    sentAgain: (messageId) => sentAgain(db, messageId),
     sentByClient(id) {
       return stmt(db, SQL_SENT_BY_CLIENT).get(id)?.by_client === 1;
     },
@@ -736,6 +903,20 @@ export function stateView(
       const id = stmt(db, SQL_ENDED_BY_DEVICE).get(taskId)?.person_id;
       return id == null ? undefined : String(id);
     },
+    saidByRole: (taskId) => [
+      ...stmt(db, SQL_MESSAGES_BY_ROLE)
+        .all(taskId)
+        .map(({ id }) => String(id)),
+      ...stmt(db, SQL_TURNS_ASKING)
+        .all(taskId)
+        .map(({ id }) => String(id)),
+      ...stmt(db, SQL_FAILURES)
+        .all(taskId)
+        .filter(({ why }) => forOthers(String(why)) !== why)
+        .map(({ id }) => String(id)),
+    ],
+    roleChangedSince: (person, sequence) =>
+      stmt(db, SQL_ROLE_SINCE).get(sequence, person) !== undefined,
     deviceName(id) {
       const row = stmt(db, "SELECT name FROM devices WHERE id = ?").get(id);
       return row === undefined ? undefined : String(row.name);
@@ -751,7 +932,9 @@ export function stateView(
       const row = stmt(db, SQL_TITLE).get(taskId);
       if (row?.title_person != null) return row.title_person === person;
       const words = stmt(db, SQL_NOT_FROM).get(taskId, person) === undefined;
-      return row !== undefined && row.title_source !== "person" && words;
+      // A person typed these, for the chat or for its team, and nobody known did.
+      const typed = row?.title_source === "person" || row?.title_source === "team";
+      return row !== undefined && !typed && words;
     },
     heardService: () => stmt(db, SQL_HEARD_SERVICE).get() !== undefined,
     othersFiles: () => othersFiles(db),
@@ -784,7 +967,19 @@ export function stateView(
     },
     askingFrom: (taskId, takes) => askingFrom(db, taskId, takes),
     unreadOf: (person) => unreadOf(db, person),
+    failedRoutineRun: (turnId) =>
+      stmt(db, `${SQL_FAILED_ROUTINE_RUN} AND turns.id = ?`).get(turnId) !== undefined,
+    newsAfter: (taskId, sequence) =>
+      stmt(
+        db,
+        `SELECT 1 FROM events WHERE task_id = ? AND sequence > ?
+           AND (kind IN ('bot.message', 'message.sent', 'file.sent', 'request.changed')
+             OR (kind = 'turn.ended' AND EXISTS (
+               ${SQL_FAILED_ROUTINE_RUN} AND turns.id = json_extract(events.payload_json, '$.turnId')
+             ))) LIMIT 1`,
+      ).get(taskId, sequence) !== undefined,
     atRest: (taskIds, now) => atRest(db, taskIds, now),
+    saidAfter: (sequence, where) => saidAfter(db, sequence, where),
     reactionsOn: (messageIds) =>
       new Map(
         stmt(db, SQL_REACTIONS)
@@ -822,6 +1017,8 @@ export function stateView(
           }),
       );
     },
+    sentAgain: (messageId) => sentAgain(db, messageId),
+    repeatsAnswer: (messageIds) => repeatsAnswer(db, messageIds),
     broughtFrom: (taskId) => broughtFrom(db, taskId),
     anewFrom: (taskId) => anewFrom(db, taskId),
     membersIn: (taskId) =>
@@ -857,6 +1054,21 @@ export function stateView(
         .all(taskId)
         .map((row) => String(row.id)),
     ...turns,
+    detachedWrite(messageId) {
+      const kept = readMeta(db, DETACHED_WRITE + messageId);
+      if (kept === undefined) return undefined;
+      return JSON.parse(kept) as { id: string | null; taskId: string };
+    },
+    detachedTeam(taskId, messageId) {
+      const kept = readMeta(db, DETACHED_TEAM + taskId);
+      if (kept === undefined) return undefined;
+      const { message, id, chat } = JSON.parse(kept) as {
+        message: string;
+        id: string | null;
+        chat: string;
+      };
+      return message === messageId ? { id, taskId: chat } : undefined;
+    },
     waitingMail: (connectionId) =>
       [...pendingMail].flatMap(([id, mail]) => {
         if (mail.connectionId !== connectionId) return [];
@@ -864,6 +1076,13 @@ export function stateView(
         return request?.status === "open" && request.action?.mail?.state === "waiting"
           ? [request]
           : [];
+      }),
+    draftsWithoutAccess: () =>
+      [...pendingDrafts].flatMap(([id, { turnId, botId, connectionId }]) => {
+        const request = turns.request(turnId, id);
+        if (request?.status !== "open") return [];
+        const use = connectionView(db).grantUse(connectionId, botId, "draft", true);
+        return use === "allow" ? [] : [request];
       }),
     unansweredMail: () =>
       db
@@ -882,12 +1101,21 @@ export function stateView(
         .all()
         .map((row) => String(row.task_id)),
     ...retryView(db),
+    heldTo: (turnId) => heldTo(db, turnId),
+    sentFor: (turnId) => sentFor(db, turnId),
+    sendsFor: (taskId, botId) => sendsFor(db, taskId, botId),
+    steerSentFor: (messageId) => steerSentFor(db, messageId),
+    beganOn: (turnId) => beganOn(db, turnId),
+    startsOn: (turnId, begins) => startsOn(db, turnId, begins),
+    heldRun: (taskId, commandId) => heldRun(db, taskId, commandId),
     ...runLimitView(db),
     ...weekLimitView(db),
     ...botView(db, botsRoot),
     ...makeView(db),
     ...botTeamView(db),
     ...botTeamChatView(db),
+    ...appView(db),
+    ...widgetView(db),
     ...importView(db),
     ...toolView(db),
     ...putView(db),
@@ -912,9 +1140,14 @@ const text = (event: StoredEvent, key: string): string => {
 };
 
 function touchTask(db: DatabaseSync, event: StoredEvent): void {
+  // The line under an imported chat is no activity there: the chat keeps its own time.
+  const { line } = event.payload as { line?: { kind?: unknown } | null };
   const changed = db
-    .prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?")
-    .run(event.occurredAt, event.sequence, event.taskId);
+    .prepare(
+      `UPDATE tasks SET last_sequence = ?1,
+         updated_at = CASE WHEN ?2 AND imported = 1 THEN updated_at ELSE ?3 END WHERE id = ?4`,
+    )
+    .run(event.sequence, line?.kind === "fresh-start" ? 1 : 0, event.occurredAt, event.taskId);
   if (changed.changes !== 1) throw new Error(`${event.kind} names no task`);
 }
 
@@ -957,6 +1190,53 @@ function handOff(db: DatabaseSync, event: StoredEvent, to: KeptHandedTo): void {
   ).run(to.taskId, event.taskId, text(event, "messageId"), to.botId, String(first.id));
 }
 
+const DETACHED_WRITE = "detached-write:";
+const DETACHED_TEAM = "detached-team:";
+
+/**
+ * A helper keeps its first message and any retry of it when the task that asked goes
+ * away. Before losing the handoff and its source turn, keep just the ids that bind
+ * that message to a team routine. Later messages in the same task are independent.
+ */
+function keepTeamOrigins(db: DatabaseSync, tasks: string, id: string): void {
+  const helpers = db.prepare(
+    `SELECT h.task_id, h.turn_id, t.message_id FROM handoffs h
+     JOIN turns t ON t.id = h.turn_id AND t.task_id = h.task_id
+     WHERE h.source_task_id IN (${tasks}) AND h.source_turn_id IS NOT NULL`,
+  );
+  let state: StateView | undefined;
+  for (const row of helpers.all(id)) {
+    state ??= stateView(db);
+    const source = scheduledTeamOf(state, String(row.turn_id));
+    if (!source) continue;
+    const kept = { message: row.message_id, id: source.id, chat: source.taskId };
+    writeMeta(db, DETACHED_TEAM + row.task_id, JSON.stringify(kept));
+  }
+  // A task can receive several follow-ups, even from different turns of the same
+  // sender. Only a message_task receipt identifies which turn sent each one.
+  const writes = db.prepare(
+    `SELECT id FROM messages WHERE from_task IN (${tasks}) AND task_id NOT IN (${tasks})
+       AND role = 'person' AND from_bot IS NOT NULL AND check_in_id IS NULL`,
+  );
+  for (const row of writes.all(id, id)) {
+    state ??= stateView(db);
+    const message = state.message(String(row.id));
+    const sender = message && writtenFrom(state, message);
+    if (!sender) continue;
+    const source = scheduledTeamOf(state, sender.id);
+    if (source) writeMeta(db, DETACHED_WRITE + row.id, JSON.stringify(source));
+  }
+  db.prepare(
+    `DELETE FROM meta WHERE key IN (
+       SELECT ? || id FROM messages WHERE task_id IN (${tasks}) AND from_task IS NOT NULL)`,
+  ).run(DETACHED_WRITE, id);
+  for (const row of db.prepare(`SELECT id FROM tasks WHERE id IN (${tasks})`).all(id))
+    forgetLeadOnly(db, String(row.id));
+  db.prepare(
+    `DELETE FROM meta WHERE key IN (SELECT ? || id FROM tasks WHERE id IN (${tasks}))`,
+  ).run(DETACHED_TEAM, id);
+}
+
 /** Built-in projectors, one an event kind. */
 export const PROJECTORS: Record<string, Projector> = {
   "task.created"(db, event) {
@@ -982,7 +1262,10 @@ export const PROJECTORS: Record<string, Projector> = {
     );
   },
   "message.sent"(db, event) {
-    const { missedRun, runsUsed, change } = event.payload;
+    countSend(db, event);
+    const { missedRun, routineMade, runsUsed, change } = event.payload;
+    const routine =
+      routineMade == null ? missedRun : { kind: ROUTINE_MADE, ...(routineMade as Payload) };
     const weekLine = event.payload.weekLine as Message["weekLine"];
     const { chatGiven, chatNote } = event.payload;
     const line =
@@ -1005,8 +1288,8 @@ export const PROJECTORS: Record<string, Projector> = {
       `INSERT INTO messages (id, task_id, role, text, status, turn_id, from_bot, created_at,
          ordinal, check_in_id, source, files_json, links_json, by_client, line_json, command_id,
          reply_json, calls_before, from_task, answers_json, quotes_json, call_id, missed_run_json,
-         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work, change_json)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         person_id, allowed, unproven, runs_used, first_message_id, handed_to_json, via, work, change_json, app_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(
       text(event, "messageId"),
       event.taskId,
@@ -1031,7 +1314,7 @@ export const PROJECTORS: Record<string, Projector> = {
       answersOf(event.payload.answers),
       event.payload.quotes == null ? null : JSON.stringify(event.payload.quotes),
       callOf(event.payload.call),
-      missedRun == null ? null : JSON.stringify(missedRun),
+      routine == null ? null : JSON.stringify(routine),
       ...speakerColumns(db, event.payload.speaker),
       typeof runsUsed === "number" ? runsUsed : null,
       typeof event.payload.firstMessageId === "string" ? event.payload.firstMessageId : null,
@@ -1039,6 +1322,7 @@ export const PROJECTORS: Record<string, Projector> = {
       typeof event.payload.via === "string" ? event.payload.via : null,
       typeof event.payload.work === "number" ? event.payload.work : null,
       change == null ? null : JSON.stringify(change),
+      typeof event.payload.app === "string" ? event.payload.app : null,
     );
     // Another task's words are someone else's there, its own bot's too: what it read isn't known here.
     // The engine's own word that a run there ended is nobody's.
@@ -1054,6 +1338,8 @@ export const PROJECTORS: Record<string, Projector> = {
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
     if (typeof event.payload.again === "string")
       keepAgain(db, text(event, "messageId"), event.payload.again);
+    if (typeof event.payload.instruction === "boolean")
+      keepInstruction(db, text(event, "messageId"), event.payload.instruction);
     copyFiles(db, event);
     linkFiles(db, text(event, "messageId"), files);
     touchTask(db, event);
@@ -1123,8 +1409,8 @@ export const PROJECTORS: Record<string, Projector> = {
   },
   ...TURN_PROJECTORS,
   /** The turn's input given to the agent's program, and the unlinks its note told. */
-  "turn.handed"(db, event) {
-    TURN_PROJECTORS["turn.handed"]?.(db, event);
+  "turn.handed"(db, event, beside) {
+    TURN_PROJECTORS["turn.handed"]?.(db, event, beside);
     for (const { messageId, taskId } of event.payload.told as {
       messageId: string;
       taskId: string;
@@ -1143,8 +1429,12 @@ export const PROJECTORS: Record<string, Projector> = {
   ...Object.fromEntries(
     PERSON_TURN_EVENTS.map((kind) => [
       kind,
-      (db: DatabaseSync, event: StoredEvent) => {
-        TURN_PROJECTORS[kind]?.(db, event);
+      (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+        TURN_PROJECTORS[kind]?.(db, event, beside);
+        if (kind === "turn.cancelled" && event.payload.answerKept !== true) {
+          const key = DETACHED_WRITE + text(event, "messageId");
+          db.prepare("DELETE FROM meta WHERE key = ?").run(key);
+        }
         // An answer given by what the person allowed for good: nobody was there.
         const nobody = (event.payload.answer as Payload | undefined)?.standing === true;
         if (
@@ -1166,6 +1456,21 @@ export const PROJECTORS: Record<string, Projector> = {
   ...CHANGE_PROJECTORS,
   ...DELETED_PROJECTORS,
   ...BOT_PROJECTORS,
+  "task.deleted"(db, event, beside) {
+    keepTeamOrigins(db, "?", String(event.taskId));
+    forgetAgain(db, "SELECT id FROM messages WHERE task_id = ?", String(event.taskId));
+    TASK_PROJECTORS["task.deleted"]!(db, event, beside);
+  },
+  "bot.purged"(db, event, beside) {
+    const its = "SELECT id FROM tasks WHERE bot_id = ?";
+    keepTeamOrigins(db, its, String(event.payload.botId));
+    forgetAgain(
+      db,
+      `SELECT id FROM messages WHERE task_id IN (${its})`,
+      String(event.payload.botId),
+    );
+    BOT_PROJECTORS["bot.purged"]!(db, event, beside);
+  },
   ...MAKE_PROJECTORS,
   ...LEARNED_PROJECTORS,
   ...PROPOSE_PROJECTORS,
@@ -1177,6 +1482,8 @@ export const PROJECTORS: Record<string, Projector> = {
   ...BOT_COMMANDS_PROJECTORS,
   ...BOT_TEAM_PROJECTORS,
   ...BOT_TEAM_CHAT_PROJECTORS,
+  ...APP_PROJECTORS,
+  ...WIDGET_PROJECTORS,
   ...IMPORT_PROJECTORS,
   ...MOVE_PROJECTORS,
   ...TOOL_PROJECTORS,
@@ -1184,8 +1491,8 @@ export const PROJECTORS: Record<string, Projector> = {
   ...Object.fromEntries(
     Object.entries(RETRY_PROJECTORS).map(([kind, project]) => [
       kind,
-      (db: DatabaseSync, event: StoredEvent) => {
-        project(db, event);
+      (db: DatabaseSync, event: StoredEvent, beside: Payload) => {
+        project(db, event, beside);
         refreshTask(db, event);
       },
     ]),

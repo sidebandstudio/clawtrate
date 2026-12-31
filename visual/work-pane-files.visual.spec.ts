@@ -209,7 +209,9 @@ for (const size of [WIDE, PHONE])
     }) => {
       await macTab(page);
       const panel = page.locator("#work-tabpanel-computer");
-      await expect(panel).toHaveText("Reconnecting… This Mac shows here once Clawtrate is back.");
+      await expect(panel.getByRole("paragraph")).toHaveText(
+        "Reconnecting… This Mac shows here once Clawtrate is back.",
+      );
       await rest(page);
       await expect(page).toHaveScreenshot(`work-pane-mac-reconnecting-dark-${size.name}.png`);
     });

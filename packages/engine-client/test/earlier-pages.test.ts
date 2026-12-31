@@ -3,7 +3,8 @@
 import type { SQLInputValue } from "node:sqlite";
 import type { ScriptStep } from "@clawtrate/agents";
 import type { TranscriptItem } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { EngineRefusal } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 import { team } from "./team.ts";
 
@@ -14,7 +15,7 @@ const answers = (kib = 0): readonly ScriptStep[] => [
   { type: "say", pieces: [`Done.${"x".repeat(kib * KIB)}`] },
 ];
 /** A run that takes ten steps, `kib` KiB of output in all, then answers. */
-const works = (kib: number): readonly ScriptStep[] => [
+const works = (kib: number, said = 0): readonly ScriptStep[] => [
   ...Array.from({ length: 10 }, (_, i): ScriptStep => {
     const detail = "y".repeat((kib * KIB) / 10);
     return {
@@ -26,7 +27,7 @@ const works = (kib: number): readonly ScriptStep[] => [
       status: "completed",
     };
   }),
-  ...answers(),
+  ...answers(said),
 ];
 const times = (count: number, turn: readonly ScriptStep[]) =>
   Array.from({ length: count }, () => turn);
@@ -95,6 +96,23 @@ async function readAll(me: Peer, key: string) {
 }
 
 describe("an earlier page too large to send", () => {
+  it.each([
+    ["steps", works(5000), 10],
+    ["steps and reply together", works(4050, 100), 10],
+    ["reply", answers(4200), 0],
+    ["reply in JSON", [{ type: "say", pieces: ['"\n'.repeat(1400 * KIB)] }] as const, 0],
+  ])(
+    "#5913: opening a chat keeps an older run whose %s are too large for history",
+    async (_, run, steps) => {
+      const { key, address, ids } = await chat([run, answers()]);
+      const me = await reader(address, key);
+      await readAll(me, key);
+      expect(shown(me, key)).toEqual(ids);
+      expect(steplessRuns(me, key)).toEqual([]);
+      expect(me.client.record(key)!.items).toHaveLength(steps);
+    },
+  );
+
   it("#5905: long replies come in smaller pages, each message once and in order", async () => {
     const { key, address, ids } = await chat([...times(50, answers(84)), ...times(50, answers())]);
     const me = await reader(address, key);
@@ -111,7 +129,7 @@ describe("an earlier page too large to send", () => {
     expect(me.client.state.transcripts[key]).toMatchObject({ hasMore: false });
     // What was shown before stays the same row, so the reader's place holds.
     expect(me.client.state.transcripts[key]!.items.at(-1)).toBe(newest);
-    expect(asked(me)).toEqual([100, 50, 50]);
+    expect(asked(me)).toEqual([100, 50]);
   }, 60_000);
 
   it("#5905: runs with many large steps come with every step, and a size that fit is kept for the next page", async () => {
@@ -121,12 +139,17 @@ describe("an earlier page too large to send", () => {
       ...times(50, answers()),
     ]);
     const me = await reader(address, key);
+    // An earlier engine refuses the first two reads instead of shortening the page itself.
+    const read = vi
+      .spyOn(me.client, "read")
+      .mockRejectedValueOnce(new EngineRefusal("too large"))
+      .mockRejectedValueOnce(new EngineRefusal("too large"));
     for (const from of [75, 50, 0]) {
       await me.apply({ type: "loadEarlier", key });
       expect(shown(me, key)).toEqual(ids.slice(from));
     }
     // Refused twice, then never again: the size that fit goes on, and grows once pages fit.
-    expect(asked(me)).toEqual([100, 50, 25, 25, 50]);
+    expect(read.mock.calls.map(([, payload]) => payload.limit)).toEqual([100, 50, 25, 25, 50]);
 
     const { turns, items } = me.client.record(key)!;
     expect(new Set(turns.map(({ id }) => id)).size).toBe(turns.length);
@@ -185,6 +208,10 @@ describe("an earlier page too large to send", () => {
     expect(shown(me, key)).toEqual([...ids.slice(0, 19), ...ids.slice(20)]);
     const { items } = me.client.state.transcripts[key]!;
     expect(wordsOf(items.slice(18, 21))).toEqual(["Note 10", MESSAGES, "Note 11"]);
+    // Find uses the system marker even once the engine has reached the start of the chat.
+    expect(items[19]).toMatchObject({ role: "system", id: `too-large-messages:${ids[19]}` });
+    expect(me.client.state.transcripts[key]!.hasMore).toBe(false);
+    expect(me.client.state.transcripts[key]!.earlierLimit).toBeUndefined();
     expect(wordsOf(items).filter((words) => words === MESSAGES || words === STEPS)).toHaveLength(1);
   }, 60_000);
 
