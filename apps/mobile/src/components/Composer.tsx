@@ -489,8 +489,11 @@ export function Composer({
   useEffect(() => {
     if (asideAt === asideSaid.current) return;
     asideSaid.current = asideAt;
+    // Another one's words are those already shown, which `useSpoken` takes as heard.
+    if (notice?.title === W.takenBack && notice.reason === W.afterAnswer)
+      say(`${W.takenBack} ${W.afterAnswer}`);
     setNotice({ title: W.takenBack, reason: W.afterAnswer, quiet: true });
-  }, [asideAt]);
+  }, [asideAt, notice]);
   // One send at a time: while one is handed over, another press does nothing. A task's message
   // lets go once its words leave the field, and the next waits behind it (`ahead`).
   const sending = useRef(false);

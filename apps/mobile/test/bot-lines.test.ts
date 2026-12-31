@@ -205,28 +205,30 @@ async function draw(
   const links = {
     open: (link: { key: string }) => opened.push(link.key),
   } as unknown as ThreadLinks;
-  await act(async () => {
-    view = create(
+  const tree = (now: EngineLine) =>
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
       createElement(
-        RuntimeContext.Provider,
-        { value: runtime },
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
         createElement(
-          ThemeContext.Provider,
-          { value: themeFor("dark") },
-          createElement(
-            ThreadLinksContext.Provider,
-            { value: links },
-            createElement(BotLine, { line: line as never, maker: "Otto", makerId: "otto" }),
-          ),
+          ThreadLinksContext.Provider,
+          { value: links },
+          createElement(BotLine, { line: now as never, maker: "Otto", makerId: "otto" }),
         ),
       ),
     );
+  await act(async () => {
+    view = create(tree(line));
   });
   const find = (id: string) =>
     view!.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
   return {
     sent,
     opened,
+    /** The line as the engine says it now. */
+    now: (next: EngineLine) => act(async () => view!.update(tree(next))),
     words: () => find("bot-line-words")[0]!.props.children as string,
     style: (id: string) => find(id)[0]!.props.style,
     job: () => (find("made-line-job")[0]?.props.children as string | undefined) ?? null,
@@ -293,7 +295,14 @@ describe("the made line on iPhone", () => {
     said.mockClear();
     const line = await draw(MADE, stateWith(), async () => {});
     await line.press("made-line-undo");
+    // The command also ends when the bot failed or the connection went.
+    expect(said).not.toHaveBeenCalled();
+    await line.now({ ...MADE, undone: true });
     expect(said.mock.calls).toEqual([["Undone", { queue: true }]]);
+    said.mockClear();
+    const elsewhere = await draw(MADE);
+    await elsewhere.now({ ...MADE, undone: true });
+    expect(said).not.toHaveBeenCalled();
     said.mockClear();
     const refused = await draw(MADE, stateWith(), async () => {
       throw new Error("Someone has written to Pip.");

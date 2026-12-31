@@ -661,12 +661,9 @@ it("#8155: Home opens the first team chat once, then returns to that chat by its
   await settle(() => has(drawn, id));
   expect(textOf(drawn.renderer.root)).toContain("Bot teams");
   expect(one(drawn, id).props.accessibilityLabel).toContain("Studio, Otto, Pip");
-  // A name that may take as many lines as it needs is drawn word by word (`Name`).
-  const whole = (on: Drawn) =>
-    one(on, id).findAll(
-      (node) => String(node.type) === "View" && node.props.accessibilityLabel === "Studio",
-    ).length === 1;
-  expect(whole(drawn)).toBe(false);
+  const name = (on: Drawn) =>
+    one(on, id).find((node) => String(node.type) === "Text" && textOf(node) === "Studio");
+  expect(name(drawn).props.numberOfLines).toBe(1);
   await press(one(drawn, id));
   await settle(() => onOpenChat.mock.calls.length === 1);
   const key = me.client.state.botTeams![0]!.chatKey;
@@ -674,9 +671,9 @@ it("#8155: Home opens the first team chat once, then returns to that chat by its
   await press(one(drawn, id));
   expect(onOpenChat).toHaveBeenNthCalledWith(2, expect.objectContaining({ key, botId }));
   expect(chat.commands.filter((each) => each.type === "openBotTeamChat")).toHaveLength(1);
-  // #8957: as every other row's name, whole at the largest text sizes.
+  // #8957: whole at the largest text sizes, one word longer than its line too: only `Name` cuts it.
   native.window = { ...native.window, fontScale: 3.12 };
   const large = await home(chat, settings(), shown);
   native.window = { ...native.window, fontScale: 1 };
-  expect(whole(large)).toBe(true);
+  expect(name(large).props.numberOfLines).toBeUndefined();
 });

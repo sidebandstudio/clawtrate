@@ -678,7 +678,7 @@ export function NewBotSheet({
                   label={JOB_PROMPT}
                   value={draft.job}
                   onChange={(job) => setDraft({ job })}
-                  onFocus={() => revealJob(true)}
+                  onFocus={() => revealJob(mayMove())}
                   onContentSizeChange={() => revealJob(false)}
                 />
                 {jobMissing && !hasJob && (

@@ -1889,13 +1889,14 @@ function HomeInner({
                     ))}
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Name
+                    {/* Not `Name`, which cuts a word longer than its line. */}
+                    <Txt
                       weight="strong"
                       size={S["text-base"]}
                       numberOfLines={stack ? undefined : 1}
                     >
                       {redact(team.name)}
-                    </Name>
+                    </Txt>
                     <Txt size={S["text-md"]} color="text-muted" numberOfLines={stack ? 2 : 1}>
                       {detail}
                     </Txt>

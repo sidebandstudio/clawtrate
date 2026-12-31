@@ -231,7 +231,7 @@ import {
 } from "../components/RunEnd.tsx";
 import { RunActivity } from "../components/RunActivity.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
-import { Button, EmptyPane, Txt, useSpoken } from "../components/ui.tsx";
+import { Button, EmptyPane, say, Txt } from "../components/ui.tsx";
 import { useGatewayRead, useOpenedOn } from "../gateway-read.ts";
 import { generationOf } from "../host/secrets.ts";
 import { redactCall, scrubAction } from "../presentation/action-details.ts";
@@ -1497,7 +1497,6 @@ export function Chat({
   const [lineOnScreen, setLineOnScreen] = useState(false);
   const [cardOnScreen, setCardOnScreen] = useState(false);
 
-  useSpoken(setupAsk?.refused !== undefined && refusalWords(setupAsk.refused, redact));
   // The task is open while its chat is on screen; what reads it waits until it is (`taskOpen`).
   const [taskOpen, setTaskOpen] = useState(false);
   useEffect(() => {
@@ -1589,6 +1588,14 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
+  const refusal = setupAsk?.refused === undefined ? null : refusalWords(setupAsk.refused, redact);
+  const refusalHeard = useRef(refusal);
+  useEffect(() => {
+    // It waits for the chat to be in view again.
+    if (refusal && obscured) return;
+    if (refusal && refusal !== refusalHeard.current) say(refusal);
+    refusalHeard.current = refusal;
+  }, [refusal, obscured]);
   // Under Task info, another screen or Control Center, the engine must leave replies unread.
   // Follow the other way first so the engine never sees the task unfollowed.
   const foreground = useInFront(true);

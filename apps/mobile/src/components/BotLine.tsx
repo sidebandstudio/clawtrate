@@ -23,7 +23,14 @@ import {
   type Store,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { useWindowDimensions, View } from "react-native";
 import {
   engineLineWords,
@@ -66,8 +73,21 @@ import { ThreadLinksContext } from "../thread-links.ts";
 import { S, stacked, TOUCH } from "../theme/index.ts";
 import { Button, say, Txt, useSpoken } from "./ui.tsx";
 
-// Its Undo goes as the line changes, so VoiceOver has nothing left there to read.
-const UNDONE = "Undone";
+/**
+ * VoiceOver hears "Undone" once a line whose Undo was pressed here says so itself: the command can
+ * end without it. A press calls what this returns with true, and with false once it came to nothing.
+ */
+function useUndoneSaid(undone: boolean) {
+  const asked = useRef(false);
+  useEffect(() => {
+    if (!undone || !asked.current) return;
+    asked.current = false;
+    say("Undone");
+  }, [undone]);
+  return (now: boolean) => {
+    asked.current = now;
+  };
+}
 
 /** This view's Undo of one line: which line, and what it came to. */
 type Pressed = LineUndo & { id: string };
@@ -99,11 +119,13 @@ export function BotLine({
           : line.changeId;
   const mine = pressed?.id === id ? pressed : null;
   useSpoken(mine && mine.refused !== null && redact(undoRefusedWords(mine.refused, mine.whole)));
+  const askedUndo = useUndoneSaid(line.undone);
   // The phone has no read-only host of its own: the connection says it all.
   const canChange = canChangeBots(state.connection);
   const yesTo = useYesToChange();
   // `withoutAsking`: the person's yes to Undo of a move back to an agent that decides that itself.
   const undo = (withoutAsking?: string) => {
+    askedUndo(true);
     setPressed({ id, refused: null });
     const stamp = gatewayStamp(state.connection);
     void send(
@@ -130,18 +152,17 @@ export function BotLine({
                     : { type: "undoRoutineChange", messageId: line.messageId, stamp },
     ).then(
       // A routine's Undo stays under way until its line says it is undone, as the desktop's does.
-      () => {
-        say(UNDONE);
-        if (!routine) setPressed(null);
-      },
-      (error: unknown) =>
+      () => !routine && setPressed(null),
+      (error: unknown) => {
+        askedUndo(false);
         setPressed({
           id,
           refused: error instanceof Error ? error.message : String(error),
           // Pressing it again may work: once what is in a routine's way is deleted, or as it is.
           again: routine ? refusedUndoBlocked(error) : refusedUndoUnfinished(error),
           at: Date.now(),
-        }),
+        });
+      },
     );
   };
   if (line.kind === "bot-made") {
@@ -383,6 +404,7 @@ export function SettingChangeLine({
   const pressed = useSyncExternalStore(press.subscribe, press.get);
   const shows = settingChangeShows(change, change.replaced ? null : pressed, connection);
   useSpoken(shows.refused !== null && redact(undoRefusedWords(shows.refused, pressed?.whole)));
+  const askedUndo = useUndoneSaid(change.undone);
   const undo = () => {
     const changeIn = (state: ClawtrateState) =>
       state.transcripts[taskKey]?.items.find((item) => item.settingChange?.changeId === changeId)
@@ -397,19 +419,21 @@ export function SettingChangeLine({
     )
       return;
     out.set(key, press);
+    askedUndo(true);
     press.set({ refused: null });
     // The change can be replaced and become current again while its row is off screen.
     let finished = false;
     const stop = client.store.subscribe((state) => {
-      if (sameStamp(opened, state.connection) && changeIn(state)?.replaced) finish(null);
+      if (sameStamp(opened, state.connection) && changeIn(state)?.replaced) lose(null);
     });
     void send({ type: "undoSetting", changeId, stamp: opened }).then(
-      () => {
-        say(UNDONE);
-        finish(null);
-      },
-      (error: unknown) => finish(settingUndoRefusal(error)),
+      () => finish(null),
+      (error: unknown) => lose(settingUndoRefusal(error)),
     );
+    function lose(result: LineUndo | null) {
+      askedUndo(false);
+      finish(result);
+    }
     function finish(result: LineUndo | null) {
       if (finished) return;
       finished = true;
