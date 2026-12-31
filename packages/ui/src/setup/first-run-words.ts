@@ -129,8 +129,9 @@ export const FIRST_RUN_WORDS = {
   setUpPair: "Set up Claude Code and Codex",
   looking: (where: string) => `Looking on ${where}…`,
   notHere: (where: string) => `Not on ${where}.`,
-  notYet: (where: string) => `Not on ${where} yet.`,
-  signInByHand: "Not signed in yet.",
+  notYet: (where: string) =>
+    `Not on ${where} yet. Install it with this command, then press Check again.`,
+  signInByHand: "Not signed in yet. Sign in with this command, then press Check again.",
   notSignedIn: "Not signed in",
   /** `where`: the machine the agent runs on, as `notHere` names it. */
   unreachable: (name: string, where: string) =>
@@ -153,10 +154,15 @@ export const FIRST_RUN_WORDS = {
     `${who} ${one ? "is" : "are"} waiting for an answer.`,
   didntUpdate: (name: string) => `${name} didn't update.`,
   brokeUpdating: (name: string) => `${name} didn't update, and now it doesn't start.`,
-  updateByHand: "After the update, press Check again.",
-  homebrewAhead: "Homebrew offers OpenCode 2, but bots need OpenCode 1.",
+  updateByHand: "Run this command in Terminal, then press Check again.",
+  /**
+   * Once bots run on OpenCode 2, this becomes "Homebrew installed this copy, so it updates there."
+   * with `brew upgrade opencode` under Other ways.
+   */
+  homebrewAhead:
+    "Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.",
   updateYourself: (name: string, version: string) =>
-    `Clawtrate can't update this copy of ${name} to version ${version}.`,
+    `Clawtrate can't update this copy of ${name}. Update it to version ${version} the way you installed it, then press Check again.`,
   ready: "Ready",
   needsPlan: "Needs a paid plan",
   setUp: "Set up",
@@ -285,6 +291,14 @@ export const FIRST_RUN_WORDS = {
   resume: "Resume",
   set: "You're set.",
   start: "Set up your first bot",
+};
+
+/** The Mac offers Get beside Check again. Other screens need the steps in words. */
+export const UPDATE_WITH_GET = {
+  updateByHand: "After the update, press Check again.",
+  homebrewAhead: "Homebrew offers OpenCode 2, but bots need OpenCode 1.",
+  updateYourself: (name: string, version: string) =>
+    `Clawtrate can't update this copy of ${name} to version ${version}.`,
 };
 
 /**

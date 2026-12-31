@@ -20,6 +20,7 @@ import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { RunEnding } from "../src/LiveTurn.tsx";
+import { agentUpdate } from "../src/setup/agent-update.ts";
 import { AgentUpdate, FirstRun } from "../src/setup/FirstRun.tsx";
 import { act, create, setUpRailWorld, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -276,6 +277,14 @@ describe("Update under the line of an old OpenCode", () => {
     expect(shown.lines()).toEqual([HOMEBREW]);
     expect(shown.commands()).toEqual([]);
     expect(shown.buttons()).toEqual(["Get OpenCode", "Check again"]);
+  });
+
+  it("#8258: without Get, the update explains how to reach the required version before checking again", () => {
+    const row = { ...unknown, agent: "claude", updateTo: "3.1" } as const;
+    expect(agentUpdate(row, initialState, null).byHand).toEqual({
+      line: "Clawtrate can't update this copy of Claude Code. Update it to version 3.1 the way you installed it, then press Check again.",
+      check: true,
+    });
   });
 
   it("#5658: a copy the engine can't tell the way of has a line with the version, Get OpenCode and Check again", async () => {

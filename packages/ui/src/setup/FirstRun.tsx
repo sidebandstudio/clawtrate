@@ -55,6 +55,7 @@ import {
   NO_PAID_PLAN,
   openCodePrice,
   SIGN_IN_ACCOUNTS,
+  UPDATE_WITH_GET,
   installs,
   isOff,
   startsSignIn,
@@ -310,7 +311,7 @@ function useAgentUpdate(row: EngineAgent | undefined) {
     (state) => ({ accounts: state.accounts, bots: state.bots, tasksByBot: state.tasksByBot }),
     shallowEqual,
   );
-  const status = agentUpdate(row, work, press);
+  const status = agentUpdate(row, work, press, UPDATE_WITH_GET);
   const { running, waits } = status;
   const waited = useRef(false);
   useEffect(() => {
