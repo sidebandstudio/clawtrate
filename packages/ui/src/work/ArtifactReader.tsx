@@ -341,6 +341,9 @@ export async function readArtifact(
       artifactId: file.artifactId,
       stamp,
     });
+    // Only the engine's answer that the file isn't there makes it gone (#3880), and it is gone
+    // for the preview that took this one's place too.
+    if (read.status === "failed" && read.gone) markGone(file);
     if (read.status !== "content" && !current()) return null;
     switch (read.status) {
       case "too-large":
@@ -350,8 +353,6 @@ export async function readArtifact(
       case "elsewhere":
         return { status: "elsewhere", url: read.url, host: read.host };
       case "failed":
-        // Only the engine's answer that the file isn't there makes it gone (#3880).
-        if (read.gone) markGone(file);
         return { status: "failed", message: read.message, ...(read.gone ? { gone: true } : {}) };
     }
     const data = await collectBytes(bridge, read.transfer, read.bytes, current);
