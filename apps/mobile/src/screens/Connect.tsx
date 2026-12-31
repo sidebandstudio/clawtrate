@@ -862,13 +862,19 @@ export function SetupCodeEntry({
       {page.name === "paste" && (
         <>
           {page.note && (
-            <Txt accessibilityRole="alert" testID="setup-code-camera-note">
+            <Txt
+              accessibilityRole="alert"
+              testID="setup-code-camera-note"
+              style={{ textAlign: "center" }}
+            >
               {page.note}
             </Txt>
           )}
           {page.note === C.cameraOff && (
             // A code already typed stays: only an empty page goes back to look at the camera.
-            <PhoneSettings onReturn={() => value === "" && showPage({ name: "scan" })} />
+            <View style={{ flexDirection: "row", justifyContent: "center" }}>
+              <PhoneSettings onReturn={() => value === "" && showPage({ name: "scan" })} />
+            </View>
           )}
           <Field
             testID="setup-code-field"
@@ -880,7 +886,11 @@ export function SetupCodeEntry({
             secret
           />
           {page.problem && (
-            <Txt accessibilityRole="alert" testID="setup-code-problem">
+            <Txt
+              accessibilityRole="alert"
+              testID="setup-code-problem"
+              style={{ textAlign: "center" }}
+            >
               {codeProblemWords(page.problem, page.engineHost)}
             </Txt>
           )}

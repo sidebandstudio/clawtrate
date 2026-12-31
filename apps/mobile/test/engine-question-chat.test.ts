@@ -2781,6 +2781,24 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(one(renderer, "composer-field").props.placeholder).toBe("Your answer");
   });
 
+  it("#8743: at the largest text sizes the buttons beside the lines over the message box stand under them", async () => {
+    native.fontScale = 3.1;
+    const direction = (node: ReactTestInstance) =>
+      Object.assign({}, ...[node.props.style].flat(4)).flexDirection;
+    const plain = await asked();
+    await written(plain, EARLIER);
+    let row = one(plain.renderer, "as-message").parent!;
+    while ((row.type as unknown) !== "View") row = row.parent!;
+    expect(direction(row)).toBe("column");
+
+    const { renderer } = await asked(SECRET);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "question-option-A"));
+    await settle(() => all(renderer, "secret-closed").length === 1);
+    expect(direction(one(renderer, "secret-closed"))).toBe("column");
+  });
+
   it("#5923: Send as the answer sends the words written before the question as its answer", async () => {
     const drawn = await asked();
     const { renderer, chat, transcript } = drawn;

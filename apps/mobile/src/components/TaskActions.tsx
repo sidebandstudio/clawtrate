@@ -353,6 +353,8 @@ export function useHostedTaskActions({
   const [renames, setRenames] = useState<Renaming[]>([]);
   const ownOnItsWay = (key: string) =>
     renames.some((each) => each.key === key && each.status === "sending");
+  /** The last rename sent of each task: a refusal of one it replaced is over. */
+  const lastRename = useRef(new Map<string, Renaming>());
   const { sheets, names } = renameSheets(client);
   const setRenaming = (open: OpenRename | null) =>
     putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
@@ -431,9 +433,9 @@ export function useHostedTaskActions({
     if (!listed && !notice.left) setNotice({ ...notice, left: true });
     else if (listed && notice.left) setNotice(null);
   }
-  // Every line goes after the desktop's time for it.
+  // Every line goes after the desktop's time for it, but one with Try again: it says what is left to do.
   useEffect(() => {
-    if (!notice) return;
+    if (!notice || notice.retry) return;
     const timer = setTimeout(() => setNotice(null), NOTICE_MS);
     return () => clearTimeout(timer);
   }, [notice?.text, notice?.restore]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -466,7 +468,7 @@ export function useHostedTaskActions({
     }
   }, [bot.id, client, nameRequests, notice, opened, pendingNames, state.connection, tell]);
   /** Run an action; a refusal is said in the notice, scrubbed and cut as the composer's are. */
-  const run = async (what: string, action: () => Promise<void>) => {
+  const run = async (what: string, action: () => Promise<void>, retry?: () => void) => {
     try {
       await action();
     } catch (failure) {
@@ -476,7 +478,7 @@ export function useHostedTaskActions({
       const text = lost
         ? unconfirmed(engineMachine(client.store.get().connection))
         : `Couldn't ${what}. ${refusalWords(failure, redact)}`;
-      tell({ text, tone: "danger" });
+      tell({ text, tone: "danger", ...(retry && { retry }) });
     }
   };
   /** Why a choice opened on `at` sends nothing now: the list gone, behind, elsewhere, or reading only. */
@@ -1178,7 +1180,13 @@ export function useHostedTaskActions({
             status: "sending",
           };
           setRenames((all) => [...all.filter((each) => each.key !== task.key), attempt]);
-          void run(W.renameFailed(task.title), async () => {
+          lastRename.current.set(task.key, attempt);
+          // The name typed is kept (`names`), and Try again opens the sheet with it.
+          const again = () => {
+            setNotice(null);
+            latestActions.choose("rename", held, false, false, at);
+          };
+          const sent = async () => {
             try {
               await send({
                 type: "renameTask",
@@ -1188,6 +1196,7 @@ export function useHostedTaskActions({
                 stamp: at,
               });
             } catch (failure) {
+              if (lastRename.current.get(task.key) !== attempt) return;
               // Refused: the old name comes back, and the gateway's words say why.
               if (mounted.current) setRenames((all) => all.filter((each) => each !== attempt));
               throw failure;
@@ -1198,7 +1207,8 @@ export function useHostedTaskActions({
                 all.map((each) => (each === attempt ? { ...each, status: "sent" } : each)),
               );
             say(TASK_SAID.renamed(label));
-          });
+          };
+          void run(W.renameFailed(task.title), sent, again);
           return null;
         }}
       />
@@ -1234,29 +1244,16 @@ export function useHostedTaskActions({
 /** The line under a list after an action: its words, Undo when it has one, and Dismiss. */
 export function TaskNotice({
   notice,
-  pinned = false,
   undo,
   onDismiss,
 }: {
   notice: Pick<Notice, "text" | "tone" | "retry">;
-  /** It stands over a screen, not in a list: its words scroll, so its buttons stay in reach. */
-  pinned?: boolean;
   undo?: { spoken: string; onPress: () => void; label?: string } | undefined;
   onDismiss: () => void;
 }) {
   const { c } = useTheme();
   const { redact } = useRuntime();
   const { fontScale, height } = useWindowDimensions();
-  const words = (
-    <Txt
-      testID="task-notice-text"
-      size={S["text-sm"]}
-      color={notice.tone === "danger" ? "danger" : "text"}
-      style={pinned ? undefined : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }}
-    >
-      {notice.text}
-    </Txt>
-  );
   return (
     <View
       testID="task-notice"
@@ -1272,22 +1269,25 @@ export function TaskNotice({
         backgroundColor: c["bg-bubble"],
       }}
     >
-      {pinned ? (
-        <ScrollView
-          testID="task-notice-words"
-          alwaysBounceVertical={false}
-          style={{
-            ...(accessibilitySize(fontScale)
-              ? { flexGrow: 0, flexShrink: 0, width: "100%" }
-              : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }),
-            maxHeight: height / 3,
-          }}
+      {/* The words scroll, so the buttons stay in reach. */}
+      <ScrollView
+        testID="task-notice-words"
+        alwaysBounceVertical={false}
+        style={{
+          ...(accessibilitySize(fontScale)
+            ? { flexGrow: 0, flexShrink: 0, width: "100%" }
+            : { flexGrow: 1, flexShrink: 1, flexBasis: 160 }),
+          maxHeight: height / 3,
+        }}
+      >
+        <Txt
+          testID="task-notice-text"
+          size={S["text-sm"]}
+          color={notice.tone === "danger" ? "danger" : "text"}
         >
-          {words}
-        </ScrollView>
-      ) : (
-        words
-      )}
+          {notice.text}
+        </Txt>
+      </ScrollView>
       {notice.retry && (
         <Button
           testID="task-notice-retry"

@@ -57,13 +57,20 @@ export function EngineUpdateSheet({
     ...(view.primary ? [{ ...view.primary, variant: "primary" as const }] : []),
   ];
   const heading = (
-    <ClockRow style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
+    // At the largest text sizes the title takes lines of its own, under Close.
+    <ClockRow
+      style={{
+        flexDirection: stack ? "column-reverse" : "row",
+        alignItems: stack ? "flex-end" : "center",
+        gap: S["space-3"],
+      }}
+    >
       <Txt
         accessibilityRole="header"
         size={22}
         weight="strong"
         testID="engine-update-heading"
-        style={{ flex: 1 }}
+        style={stack ? { alignSelf: "stretch" } : { flex: 1 }}
       >
         {update.phase === "available" || updateAsked(update)
           ? updateOn(computer)
@@ -224,14 +231,14 @@ export function useEngineUpdate(connection: ConnectionState) {
   const runtime = useRuntime();
   const { redact, engineSession } = runtime;
   const [updating, setUpdating] = useState<Runtime | null>(null);
-  const spoken = updateOn(
-    sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)),
-  );
+  const computer = sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession));
+  const spoken = updateOn(computer);
   const open =
     connection.status === "connected" && mayUpdateEngine(runtime, connection)
       ? () => setUpdating(runtime)
       : null;
   return {
+    computer,
     open,
     spoken,
     button: open && (

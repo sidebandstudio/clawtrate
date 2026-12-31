@@ -1349,16 +1349,18 @@ export function botReaders(options: {
         }
         if (NOT_ONE_LINE.test(query)) throw new BotError("invalid", NOT_A_QUERY);
         const limit = wholeNumber(given, "limit", 1, WORKSPACE_SEARCH_HITS);
-        return { botId, query, limit: Math.min(limit, WORKSPACE_SEARCH_HITS) };
+        const mention = given.mention === true;
+        return { botId, query, limit: Math.min(limit, WORKSPACE_SEARCH_HITS), mention };
       })(payload);
       if ("refused" in asked) return asked;
-      const { botId, query, limit } = asked.value as {
+      const { botId, query, limit, mention } = asked.value as {
         botId: string;
         query: string;
         limit: number;
+        mention: boolean;
       };
       try {
-        const search = searchBotFolder(botsRoot, botId, query, limit, { signal });
+        const search = searchBotFolder(botsRoot, botId, query, limit, { signal, mention });
         reading.set(signal, search);
         return { value: await search };
       } catch (error) {
