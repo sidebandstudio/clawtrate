@@ -127,7 +127,7 @@ test("#4322: a team's chat names the team, takes a helper's approval and questio
   await expect(asked).toHaveCount(0);
   await page.reload();
   await expect(card(page, "June", 0)).toContainText("Which part of town?");
-  await card(page, "June", 0).getByRole("radio", { name: "The north" }).click();
+  await card(page, "June", 0).getByRole("button", { name: "The north" }).click();
   await expect(card(page, "June", 0)).toContainText("Replied");
   await expect.poll(waits).toEqual([]);
 

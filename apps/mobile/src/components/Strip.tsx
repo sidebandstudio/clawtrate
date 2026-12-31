@@ -46,7 +46,7 @@ import { useReduceMotion } from "./motion.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { Dot, lineHeight, secondaryLine, Txt, type DotTone } from "./ui.tsx";
 import { phoneMachine } from "../presentation/gateway-state.ts";
-import { sharedMachineLabel } from "../machine.ts";
+import { sharedMachineInside } from "../machine.ts";
 
 /** Remember each task's drop for the lifetime of the shell. */
 export function useTaskSync(state: ClawtrateState) {
@@ -142,7 +142,7 @@ export function StatusStrip({
   const { send, redact, engine, engineSession } = runtime;
   // On the engine, its machine's name, from before the first welcome.
   const on = engine
-    ? (sharedMachineLabel(runtime) ?? phoneMachine(state.connection, engineSession))
+    ? (sharedMachineInside(runtime) ?? phoneMachine(state.connection, engineSession))
     : undefined;
   const { c } = useTheme();
   const { width, height, fontScale } = useWindowDimensions();

@@ -109,28 +109,28 @@ export function SettingsRow({
       </Txt>
     )
   );
-  const content = wrapValue ? (
-    <View style={{ flex: 1 }}>
-      <NameValueRow
-        label={label}
-        value={value}
-        state={state}
-        labelProps={labelProps}
-        valueProps={valueProps}
-      />
-    </View>
-  ) : (
+  const content = (
     <>
       <View style={{ flex: 1, gap: 2 }}>
-        <Txt {...labelProps}>{label}</Txt>
+        {wrapValue ? (
+          <NameValueRow
+            label={label}
+            value={value}
+            state={state}
+            labelProps={labelProps}
+            valueProps={valueProps}
+          />
+        ) : (
+          <Txt {...labelProps}>{label}</Txt>
+        )}
         {line && (
           <Txt testID={lineID} size={S["text-sm"]} color={lineTone}>
             {line}
           </Txt>
         )}
-        {below && valueText}
+        {!wrapValue && below && valueText}
       </View>
-      {!below && valueText}
+      {!wrapValue && !below && valueText}
     </>
   );
   if (!onPress)

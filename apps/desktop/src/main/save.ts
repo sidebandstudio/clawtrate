@@ -12,6 +12,7 @@ import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { createReadStream } from "node:fs";
 import type { Stats } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -80,11 +81,20 @@ const runProgram: RunProgram = (program, args, timeoutMs) =>
 export const downloadMark = (now: number) =>
   `0081;${Math.floor(now / 1000).toString(16)};Clawtrate;`;
 
+/** The mark Windows keeps with a downloaded file, as text in a stream of the file: from the internet. */
+export const WINDOWS_MARK = "[ZoneTransfer]\r\nZoneId=3\r\n";
+
+/** Writes the mark on Windows. */
+export type WriteMark = (path: string, text: string) => Promise<void>;
+
+/** A Linux disk Windows shows as a folder. It would keep the mark as a second file beside the first. */
+const LINUX_DISK = /^[\\/]{2}(?:[?.][\\/]UNC[\\/])?wsl(?:\$|\.localhost)[\\/]/iu;
+
 /**
- * Mark a saved file as a download, as macOS marks a file a browser saved: on macOS only, by
- * `xattr` with the path as its own argument. Resolves once that ends, or after `limitMs`,
- * and never rejects: a file system that can't hold the mark keeps the file. False only when it was
- * given up after `limitMs`.
+ * Mark a saved file as a download, as the system marks a file a browser saved: on macOS by `xattr`
+ * with the path as its own argument, on Windows in the file's own `Zone.Identifier` stream. Resolves
+ * once that ends, or after `limitMs`, and never rejects: a file system that can't hold the mark
+ * keeps the file. False only when it was given up after `limitMs`.
  */
 export function markDownloaded(
   path: string,
@@ -92,8 +102,10 @@ export function markDownloaded(
   platform: NodeJS.Platform = process.platform,
   now = Date.now(),
   limitMs = MARK_TIMEOUT_MS,
+  write: WriteMark = writeFile,
 ): Promise<boolean> {
-  if (platform !== "darwin") return Promise.resolve(true);
+  if (platform !== "darwin" && (platform !== "win32" || LINUX_DISK.test(path)))
+    return Promise.resolve(true);
   return new Promise((resolve) => {
     const timer = setTimeout(() => resolve(false), limitMs);
     const done = () => {
@@ -102,11 +114,13 @@ export function markDownloaded(
     };
     Promise.resolve()
       .then(() =>
-        run(
-          "/usr/bin/xattr",
-          ["-w", "-s", "--", "com.apple.quarantine", downloadMark(now), path],
-          limitMs,
-        ),
+        platform === "win32"
+          ? write(`${path}:Zone.Identifier`, WINDOWS_MARK)
+          : run(
+              "/usr/bin/xattr",
+              ["-w", "-s", "--", "com.apple.quarantine", downloadMark(now), path],
+              limitMs,
+            ),
       )
       .then(done, done);
   });
@@ -160,6 +174,23 @@ async function folderOf(fs: SaveFs, target: string) {
     return (error as NodeJS.ErrnoException).code === "ENOENT" ? null : undefined;
   }
 }
+
+/** One folder for the whole batch. Once it goes away, never continue at its old name. */
+export async function chosenFolder(fs: Pick<SaveFs, "stat">, folder: string) {
+  const current = async () => {
+    const info = await fs.stat(folder).catch(() => null);
+    return info?.isDirectory() ? identity(info) : null;
+  };
+  let chosen = await current();
+  return async () => {
+    if (chosen === null || (await current()) !== chosen) {
+      chosen = null;
+      throw new Error(CHANGED);
+    }
+  };
+}
+
+type CheckFolder = () => Promise<void>;
 
 /** The identity and last edit are available even for a file too large to read back. */
 const fileVersion = (file: Stats) =>
@@ -339,13 +370,20 @@ const taken = (error: unknown) => (error as { code?: string } | null)?.code === 
  * the name is that empty file, never a part of this one. Something else there by then is kept, and
  * this throws.
  */
-async function nameNew(fs: NewFileFs, from: string, target: string): Promise<boolean> {
+async function nameNew(
+  fs: NewFileFs,
+  from: string,
+  target: string,
+  check: CheckFolder,
+): Promise<boolean> {
+  await check();
   try {
     await fs.link(from, target);
     return true;
   } catch (error) {
     if (taken(error)) return false;
   }
+  await check();
   let claim: number;
   try {
     const file = await fs.open(target, "wx", 0o644);
@@ -360,6 +398,7 @@ async function nameNew(fs: NewFileFs, from: string, target: string): Promise<boo
   }
   const stillClaimed = async () => {
     const now = await fs.stat(target).catch(() => null);
+    await check();
     return now !== null && now.ino === claim && now.size === 0;
   };
   if (!(await stillClaimed())) throw new Error(NAME_LOST);
@@ -385,18 +424,33 @@ export async function writeNew(
   size: number,
   pieces: AsyncIterable<Uint8Array>,
   mark: Mark,
+  checkFolder?: CheckFolder,
 ): Promise<string> {
+  const check = checkFolder ?? (await chosenFolder(fs, folder));
+  await check();
   const temp = besideOf(join(folder, name));
+  const clean = async () => {
+    // A namesake in a replacement folder is never ours to clean up.
+    await check();
+    await fs.rm(temp, { force: true }).catch(() => {});
+  };
   try {
     const wanted = await receive(fs, temp, size, pieces);
+    await check();
     if ((await look(fs, temp)) !== wanted) throw new Error(NOT_SAME_BYTES);
+    await check();
     await mark(temp);
     for (let number = 1; ; number += 1) {
       const next = number === 1 ? name : numberedFileName(name, number);
-      if (await nameNew(fs, temp, join(folder, next))) return next;
+      if (await nameNew(fs, temp, join(folder, next), check)) {
+        // If the folder moves now, stop cleanup and later saves. This file moved with it.
+        await clean().catch(() => {});
+        return next;
+      }
     }
-  } finally {
-    await fs.rm(temp, { force: true }).catch(() => {});
+  } catch (error) {
+    await clean();
+    throw error;
   }
 }
 

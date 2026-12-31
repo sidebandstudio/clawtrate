@@ -12,6 +12,8 @@ import { BotError, entryAt, hashText, readSteadyBytes, walk, writeFile } from ".
 
 const FOLDER = ".claude";
 const NAME = "settings.local.json";
+/** The file's path in the bot's folder. */
+export const KEPT_ALWAYS_FILE = `${FOLDER}/${NAME}`;
 
 /** An entry of `permissions.allow`, and where it is in the file's text, its quotes included. */
 interface Entry {

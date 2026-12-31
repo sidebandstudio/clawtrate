@@ -257,8 +257,7 @@ describe("#4094: a bot changes its own settings from its chat", () => {
 
     shown = await e.turn("Garden instead");
     expect(refusal(shown, "personality")).toBe(
-      "Your job is a longer personality, which only the person changes, in Personality in your " +
-        "settings. Nothing was changed.",
+      "Only the person can edit your full personality. Nothing was changed.",
     );
     expect(await e.file("SOUL.md")).toBe(personality);
   });
@@ -650,6 +649,8 @@ describe("#4202: a bot's change to its own settings when saving fails", () => {
     expect(d.file("AGENTS.md").text).toBe("# Mine\n");
     expect(d.lines().map((line) => line.setting)).toEqual(["job", "instructions"]);
 
+    // There, with settings that can't be read: nothing says it isn't the bot's own.
+    mkdirSync(join(elsewhere, "ada"), { recursive: true });
     d.context.botsRoot = elsewhere;
     expect(await d.run(setJob, { job: "Plans hikes." })).toEqual({
       refused: "Your settings could not be read. Nothing was changed.",

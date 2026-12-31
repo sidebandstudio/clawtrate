@@ -25,7 +25,7 @@ import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
 import { connected, DESK, FREE, hasRead, LIST, model, PAID, setup } from "./google-models-setup.ts";
-import { moveTo, otherComputer } from "./moved.ts";
+import { moveTo, otherComputer, removeUnfinished } from "./moved.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
 const HELD =
@@ -253,6 +253,7 @@ describe("a bot moved from another computer", () => {
       });
       await expect(moving).rejects.toThrow(MOVE_CHANGED);
       expect(parts).toEqual(went);
+      await removeUnfinished(record);
       const { botId } = await moveTo({ record, botsRoot, working: true }, from, "Mac");
       expect(record.view((state) => state.googleReads(botId))).toEqual(["calendar"]);
     },
@@ -345,6 +346,23 @@ describe("choosing", () => {
     hasRead(s);
     expect(s.refusal("bot.runs-on.undo", { botId: "otto", changeId })).toBe(HELD);
     expect(s.row().model).toBe(PAID);
+  });
+
+  it("#7831: Undo of a move to another agent leaves a chat's own model that may not with the bot's", async () => {
+    const s = await setup();
+    s.stands({ model: PAID });
+    const [free, effort] = [s.chat(), s.chat()];
+    s.ok("task.model.set", { taskId: free, model: FREE });
+    s.ok("task.model.set", { taskId: effort, effort: "high" });
+    const change = { botId: "otto", agent: "codex", model: null, by: "bot", taskId: effort };
+    s.ok("bot.update", change, `${REPORT_ID_PREFIX}tool:1`);
+    const line = s.record.snapshot(effort).messages.find((each) => each.line != null)!.line!;
+    const { changeId } = line as unknown as { changeId: string };
+    hasRead(s);
+    expect(s.refusal("bot.runs-on.undo", { botId: "otto", changeId })).toBeNull();
+    expect(s.row().model).toBe(PAID);
+    expect(s.record.view((state) => state.task(free))).toMatchObject({ model: null });
+    expect(s.record.view((state) => state.task(effort))).toMatchObject({ effort: "high" });
   });
 
   it("#5570: a bot already on such a model still takes a new effort, a name and its other settings", async () => {

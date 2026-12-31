@@ -152,11 +152,17 @@ describe("Get help on the engine", () => {
       OWNER,
     );
     const program = checks.find((each) => each.id === "program");
-    expect(program).toMatchObject({
-      outcome: "problem",
-      reason: "It needs a paid plan to run bots.",
-    });
+    expect(program).toMatchObject({ outcome: "problem" });
     expect(program).not.toHaveProperty("fix");
+  });
+
+  it("#8867: a missing paid plan is said in the line beside its problem mark, not only behind its i", () => {
+    const { line, reason } = engineHelpChecks(
+      { agents: [{ agent: "claude", state: "needs-plan", signInCommand: null }] },
+      OWNER,
+    ).find((each) => each.id === "program")!;
+    expect(line).toBe(`Claude Code is signed in on ${OWNER.computer} but needs a paid plan.`);
+    expect(reason).toBe("Bots on it can't answer without one.");
   });
 
   it("#1649: a subscription goes by the name Providers shows, in each of its lines", () => {
@@ -250,6 +256,25 @@ describe("Get help on the engine", () => {
       "Attic is connected.",
       "Its runs start there.",
     ]);
+  });
+
+  it("#8570: Help offers the owner confirmation for the named subscription whose folder changed", () => {
+    const answer = {
+      agents: [{ agent: "codex" as const, state: "ready" as const, signInCommand: null }],
+      bot: {
+        id: "bot-1",
+        folderMissing: false,
+        subscription: { id: "work", name: "Work", homeChanged: true, out: null },
+      },
+    };
+    const check = (viewer: HelpViewer) =>
+      engineHelpChecks(answer, viewer).find(({ id }) => id === "subscription");
+    expect(check(OWNER)).toMatchObject({
+      fix: "confirm-folder",
+      account: "codex:work",
+      reason: "Only the owner can confirm that the folder still belongs to this subscription.",
+    });
+    expect(check({ ...OWNER, owner: false })).not.toHaveProperty("fix");
   });
 
   it("#1649: each repair is offered to someone who may make it, and who can or where is said in its place", () => {

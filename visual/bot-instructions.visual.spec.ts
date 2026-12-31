@@ -4,11 +4,21 @@
 // Clawtrate's own guide section kept out of the field; each file saved on its own, held to the
 // version read, and said from its own read-back; a file changed elsewhere shown, not overwritten;
 // text left unsaved kept; a file too long to edit only shown; below admin, text and the reason.
-// The pictures are dark at 1440 and phone width. The live checks, on the engine, are in
+// The pictures are at 1440 and phone width. The live checks, on the engine, are in
 // e2e-engine/bot-instructions.spec.ts.
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateBridge } from "../packages/core/src/index.ts";
 import { onEngine, openInstructions } from "./bots-helpers.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -16,7 +26,7 @@ const SETTINGS = `scene=main&${OTTO_DISK}&panel=open&tab=settings`;
 const TAB = `${SETTINGS}&access=read`;
 const ADMIN = `${SETTINGS}&access=admin`;
 type Fixture = {
-  clawtrateFixture: {
+  clawtrateFixture: ClawtrateBridge & {
     sent: Array<Record<string, unknown>>;
     setState(
       change: (state: {
@@ -114,6 +124,33 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`bot-instructions-tab-changed-dark-${size.name}.png`);
     });
 
+    test("#7951: saving by keyboard reaches the first choice and returns to Personality after saving over it", async ({
+      page,
+    }) => {
+      await open(page, `gateway=on&${ADMIN}&instructions=changed`);
+      await openPersonality(page);
+      await soul(page).fill("Brisk and exact.\n");
+      await save(page).focus();
+      await page.keyboard.press("Enter");
+      const overwrite = soulSheet(page).getByRole("button", { name: "Save mine over it" });
+      await expect(overwrite).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(soulSheet(page).getByRole("status")).toHaveText("Saved");
+      await expect(soul(page)).toBeFocused();
+    });
+
+    test("#7951: saving from the text leaves the keyboard there when a choice appears", async ({
+      page,
+    }) => {
+      await open(page, `gateway=on&${ADMIN}&instructions=changed`);
+      await openPersonality(page);
+      await soul(page).fill("Brisk and exact.\n");
+      await soul(page).press("Control+s");
+      await expect(page.getByTestId("instructions-changed-SOUL.md")).toBeVisible();
+      await settle(page);
+      await expect(soul(page)).toBeFocused();
+    });
+
     test("a save whose answer was lost says it couldn't check, with Check again", async ({
       page,
     }) => {
@@ -162,6 +199,47 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`bot-instructions-tab-over-limit-dark-${size.name}.png`);
     });
   });
+
+  for (const theme of THEMES)
+    test.describe(`bot instructions ${size.name} ${theme}: drafts`, () => {
+      test.use(contextFor(size, theme));
+
+      test("#8353: Next draft shows the other How it works draft and focuses its text", async ({
+        page,
+      }) => {
+        const first = "Check the backups every Friday.";
+        const second =
+          "# How you work\n\nCheck disk space every morning.\nAsk before you delete any files.";
+        await openFixture(page, ADMIN, theme);
+        await page.evaluate(
+          async ({ first, second }) => {
+            const { clawtrateFixture: bridge } = window as unknown as Fixture;
+            const { gatewayId, target } = bridge.getState().connection;
+            const [base] = await bridge.invoke({
+              type: "readBotInstructions",
+              botId: "otto",
+              stamp: { gatewayId, target },
+            });
+            localStorage.setItem(
+              `clawtrate.instructions-draft.${gatewayId}\notto`,
+              JSON.stringify({
+                "AGENTS.md": { base, text: first },
+                "AGENTS.md/second": { base, text: second },
+              }),
+            );
+          },
+          { first, second },
+        );
+        await openInstructions(page);
+        await expect(agents(page)).toHaveValue(first);
+        const next = pane(page).getByRole("button", { name: "Next draft" });
+        await expect(next).toBeVisible();
+        await next.click();
+        await expect(agents(page)).toHaveValue(second);
+        await expect(agents(page)).toBeFocused();
+        await picture(page, `bot-instructions-next-draft-${theme}-${size.name}.png`);
+      });
+    });
 }
 
 test.describe("bot instructions 1440 dark: too long", () => {

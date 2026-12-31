@@ -55,9 +55,11 @@ import {
   reactionSaid,
   questionQuoteWords,
   replyQuoteWords,
+  branchReplies,
   routineWords,
   wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
+import { wordsToCopy } from "../../../../packages/ui/src/words-to-copy.ts";
 import { quotedAs } from "../../../../packages/ui/src/whose.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
@@ -149,7 +151,8 @@ export type MessageEnv = {
   ) => void;
   select: (messageId: string, text: string, bubbleKey?: string) => void;
   selectIncoming: (itemId: string, text: string) => void;
-  /** Opens the routine editor with your message's words (#5961); absent where none can be made. */
+  branch?: ((messageId: string) => Promise<void>) | undefined;
+  repliesToBranch?: ReadonlySet<string> | undefined;
   makeRoutine?: ((words: string) => void) | undefined;
   /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
   sheet: (title: string, choices: SheetChoice[]) => void;
@@ -212,6 +215,7 @@ export function useMessageActions({
   covered,
   replies,
   composer,
+  branched,
   makeRoutine,
 }: {
   taskKey: string;
@@ -227,6 +231,7 @@ export function useMessageActions({
   replies: boolean;
   /** The chat has its message box, for Add to Chat and Quote: not in someone else's chat. */
   composer: boolean;
+  branched?: ((key: string) => void) | undefined;
   /** The connection, whose gateway the composer's draft belongs to, and whether it takes quotes. */
   connection: Pick<ConnectionState, "gatewayId" | "target" | "status" | "replyQuotes">;
   /** The gateway the chat was opened on (`useOpenedOn`): the one its sheets act on. */
@@ -460,7 +465,7 @@ export function useMessageActions({
   const copy = async (messageId: string, text: string, bubbleKey?: string) => {
     const whole = prepareRead(messageId, text, bubbleKey);
     if (!whole) return;
-    if ("text" in whole) return copyAndSay(whole.text);
+    if ("text" in whole) return copyAndSay(wordsToCopy(whole.text));
     if (copyInFlight.current === whole.visit) return;
     if (!whole.current()) {
       if (connection.gatewayId === null && !left && !covered) say(GATEWAY_APPEARANCE.idle.label);
@@ -473,7 +478,7 @@ export function useMessageActions({
       const result = await whole.read();
       if (!result || !whole.current()) return;
       if (result.failure === undefined) {
-        await copyAndSay(result.text);
+        await copyAndSay(wordsToCopy(result.text));
       } else {
         const failure = `${CUT_WORDS.copyFailed} ${result.failure} ${CUT_WORDS.notice}`;
         say(failure);
@@ -482,7 +487,7 @@ export function useMessageActions({
             label: W.copyShown,
             writes: false,
             act: () => {
-              if (whole.current()) void copyAndSay(whole.shownStart(), W.copiedShown);
+              if (whole.current()) void copyAndSay(wordsToCopy(whole.shownStart()), W.copiedShown);
             },
           },
         ]);
@@ -625,8 +630,22 @@ export function useMessageActions({
   const inlineOps = openQuote ? makeQuoteOps(openQuote.draft, openQuote.messageId) : null;
   const [last] = useState(() => createLast<object>());
   const canReadWhole = sameGateway && connection.status === "connected";
+  const branching = useRef(false);
+  const [lastReplies] = useState(() => createLast<Set<string>>());
+  const repliesToBranch =
+    branched && transcript && lastReplies([transcript.items], () => branchReplies(transcript));
   const drawn = last(
-    [botName, writes, replies, canReadWhole, canQuote, transcript?.reactions, quoted, !makeRoutine],
+    [
+      botName,
+      writes,
+      replies,
+      canReadWhole,
+      canQuote,
+      transcript?.reactions,
+      quoted,
+      !makeRoutine,
+      repliesToBranch,
+    ],
     () => ({}),
   );
   const env = useCurrent<MessageEnv>(
@@ -655,6 +674,20 @@ export function useMessageActions({
           select,
           selectIncoming: (id, text) => select(id, text, undefined, true),
           makeRoutine,
+          branch:
+            branched &&
+            (async (messageId) => {
+              const at = { taskKey, stamp: opened };
+              if (branching.current || !still(at, true)) return;
+              branching.current = true;
+              try {
+                const { key } = await send({ type: "branchTask", key: taskKey, messageId });
+                if (still(at, false) && latest.current.visit === visit) branched(key);
+              } finally {
+                branching.current = false;
+              }
+            }),
+          repliesToBranch,
           sheet,
           writable: () => still({ taskKey, stamp: opened }, true),
           shown: () => still({ taskKey, stamp: opened }, false),
@@ -818,7 +851,7 @@ function HeldBubble(props: Held) {
   const parts = props.parts ?? side === "bot";
   const { send, redact } = useRuntime();
   const [pending, setPending] = useState<PendingReaction[]>([]);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<{ words: string; label: string } | null>(null);
   const counter = useRef(0);
   const writingDraft = useRef(false);
   // What this bubble does as last drawn, for a sheet's choice made after: a reaction added or
@@ -843,6 +876,7 @@ function HeldBubble(props: Held) {
     replies: env.replies,
     words: bubbleText.trim() !== "",
     routine: !!routine,
+    branch: side === "bot" && env.repliesToBranch?.has(messageId) === true,
   });
   const text = () => shownSource(bubbleText, redact);
 
@@ -866,7 +900,7 @@ function HeldBubble(props: Held) {
       (error: unknown) => {
         settled();
         const words = redact(reactionRefused(error));
-        setRefused(words);
+        setRefused({ words, label: `${W.reactionFailed}. ${words}` });
         say(words);
       },
     );
@@ -894,7 +928,13 @@ function HeldBubble(props: Held) {
         env.reply({ ...target, sender: redact(target.sender), text: text() || (quote ?? "") });
     } else if (action === "react") chooseReaction();
     else if (action === "copy") env.copy(messageId, bubbleText, bubbleKey);
-    else if (action === "routine") {
+    else if (action === "branch") {
+      void env.branch?.(messageId).catch((error: unknown) => {
+        const words = redact(error instanceof Error ? error.message : String(error));
+        setRefused({ words, label: words });
+        say(words);
+      });
+    } else if (action === "routine") {
       if (routine) env.makeRoutine?.(routine);
     } else env.select(messageId, bubbleText, bubbleKey);
   };
@@ -902,7 +942,7 @@ function HeldBubble(props: Held) {
   const context: MenuActions = {
     menu: { offer: 0, ...menu },
     choose: ({ id }) => {
-      const writes = id.startsWith("react:") || id === "message:reply";
+      const writes = id.startsWith("react:") || id === "message:reply" || id === "message:branch";
       if (!(writes ? env.writable() : env.shown())) return;
       if (id.startsWith("react:")) return live.current?.react(id.slice("react:".length));
       const action = actions.find((each) => id === `message:${each}`);
@@ -995,12 +1035,12 @@ function HeldBubble(props: Held) {
       {refused && (
         <Txt
           testID="reaction-refused"
-          accessibilityLabel={`${W.reactionFailed}. ${refused}`}
+          accessibilityLabel={refused.label}
           size={S["text-sm"]}
           color="danger"
           style={{ alignSelf: side === "user" ? "flex-end" : "flex-start", paddingHorizontal: 14 }}
         >
-          {refused}
+          {refused.words}
         </Txt>
       )}
     </>

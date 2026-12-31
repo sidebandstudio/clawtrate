@@ -14,7 +14,7 @@ import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-
 import { waitForScreen as settle } from "./fixtures/render.ts";
 import { heldMenu, type HeldMenuShown } from "./fixtures/held-menu.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { bot } from "../../../packages/engine-client/test/engine.ts";
+import { bot, stamp } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import { createArrangements, type Arrangements } from "../src/arrangements.ts";
 import { BOT_ACTION_WORDS as W } from "../src/presentation/bot-actions.ts";
@@ -174,7 +174,7 @@ async function home(
         onSearch: () => {},
         ...options,
       }),
-    { runtime: chat.runtime({ arrangements } as never) },
+    { runtime: chat.runtime({ arrangements, redactExcerpt: (text: string) => text } as never) },
   );
   return { renderer, chat, arrangements };
 }
@@ -392,6 +392,29 @@ describe("Home's arrangement on the engine, kept on this iPhone", () => {
     askedNothing(drawn);
   });
 
+  it("#8896: folded, Hidden bots says that a bot in it has something to read, and unfolded the bot's row does", async () => {
+    const chat = await engineWithBots();
+    const drawn = await home(chat);
+    await choose(await hold(drawn, "bot-otto"), "Hide from sidebar");
+    await settle(() => has(drawn, "hidden-toggle"));
+    const { client } = chat.me;
+    const dots = () =>
+      one(drawn, "hidden-toggle").findAll(
+        (node) => (node.type as unknown) === "View" && node.props.style?.width === 8,
+      ).length;
+    expect(dots()).toBe(0);
+    const { key } = client.state.tasksByBot["otto"]![0]!;
+    const mark = { type: "markTask", key, unread: true, opened: false } as const;
+    await act(() => chat.session.apply({ ...mark, stamp: stamp(client) }));
+    await settle(() => client.state.tasksByBot["otto"]![0]!.unread);
+    expect(one(drawn, "hidden-toggle").props.accessibilityLabel).toBe("Hidden bots, 1, unread");
+    expect(dots()).toBe(1);
+    await press(one(drawn, "hidden-toggle"));
+    expect(one(drawn, "hidden-toggle").props.accessibilityLabel).toBe("Hidden bots, 1");
+    expect(dots()).toBe(0);
+    expect(one(drawn, "bot-otto").props.accessibilityLabel).toContain("unread");
+  });
+
   it("F-027: with every bot hidden, Show hidden bots opens them, and Unhide brings one back", async () => {
     const chat = await engineWithBots();
     const store = settings();
@@ -599,4 +622,49 @@ it("#6634: Home opens Apps, Routines and the pinned apps alone", async () => {
   expect(onRoutines).toHaveBeenCalledOnce();
   expect(onOpen).toHaveBeenCalledWith("sets");
   expect(has(drawn, "home-app-book")).toBe(false);
+});
+
+it("#8155: Home opens the first team chat once, then returns to that chat by its key", async () => {
+  const chat = await engineWithBots();
+  const { me, botId } = chat;
+  const onOpenChat = vi.fn();
+  const drawn = await home(chat, settings(), {
+    onOpenChat,
+    work: {
+      needs: [],
+      recent: [],
+      all: [],
+      allTasks: false,
+      open: vi.fn(),
+      start: vi.fn(),
+      toggle: vi.fn(),
+    },
+  });
+  expect(textOf(drawn.renderer.root)).not.toContain("Bot teams");
+  let id = "";
+  await act(async () => {
+    const { teamId } = await me.apply({
+      type: "createBotTeam",
+      stamp: stamp(me.client),
+      team: {
+        name: "Studio",
+        leadBotId: botId,
+        route: "open",
+        members: me.client.state.bots.map(({ id }) => ({ botId: id, role: "" })),
+        goal: "",
+        example: "",
+      },
+    });
+    id = "team:" + teamId;
+  });
+  await settle(() => has(drawn, id));
+  expect(textOf(drawn.renderer.root)).toContain("Bot teams");
+  expect(one(drawn, id).props.accessibilityLabel).toContain("Studio, Otto, Pip");
+  await press(one(drawn, id));
+  await settle(() => onOpenChat.mock.calls.length === 1);
+  const key = me.client.state.botTeams![0]!.chatKey;
+  expect(key).toBeTruthy();
+  await press(one(drawn, id));
+  expect(onOpenChat).toHaveBeenNthCalledWith(2, expect.objectContaining({ key, botId }));
+  expect(chat.commands.filter((each) => each.type === "openBotTeamChat")).toHaveLength(1);
 });

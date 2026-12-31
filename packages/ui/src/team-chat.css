@@ -94,3 +94,33 @@
 .team-who-state {
   flex: none;
 }
+
+/* The way to schedule a message in this chat, at the heading's end. */
+.conversation-header:has(.team-schedule) {
+  container: team-schedule / inline-size;
+}
+
+.header-side .team-schedule {
+  height: var(--title-pill-height);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-raised);
+  -webkit-app-region: no-drag;
+}
+
+/* With little room it is its clock alone, and on a phone the faces give the name theirs. */
+@container team-schedule (max-width: 920px) {
+  .team-schedule > span {
+    display: none;
+  }
+}
+
+@container team-schedule (max-width: 480px) {
+  .conversation-header:has(.team-schedule) .title-pill-faces {
+    display: none;
+  }
+}
+
+.r-team-chat > p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

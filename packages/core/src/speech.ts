@@ -61,7 +61,7 @@ export const MAX_RECORDING_MS = 10 * 60_000;
 export const RECORDING_KEPT = "Your recording is still here until you quit Clawtrate.";
 /** The same with another service chosen, or none: it goes to no other than the one it was made for. */
 export const recordingFor = (service: SpeechServiceId) =>
-  `This recording is for ${SPEECH_SERVICES[service].name}. To transcribe it, choose ${SPEECH_SERVICES[service].name} in Settings › Voice.`;
+  `This recording is for ${SPEECH_SERVICES[service].name}.`;
 
 /** What turns Dictate's speech into text: the device, a service the person said yes to, or nothing. */
 export type SpeechWith = "device" | "off" | SpeechServiceId;

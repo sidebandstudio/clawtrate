@@ -402,11 +402,12 @@ describe("your message on its way to the engine", () => {
     expect(all(renderer, "outgoing")).toHaveLength(0);
   });
 
-  it("#6319: a file the engine kept from a message taken back is in the box as a file, and goes with the next message under the engine's id", async () => {
+  async function takenBack() {
     const pace = paced();
-    const { chat, renderer, runtime, draft, send } = await drawn([[PAUSE], [], []], {
+    const screen = await drawn([[PAUSE], [], []], {
       agent: { clock: pace.clock },
     });
+    const { chat, runtime, draft } = screen;
     const { session, key } = chat;
     await act(() =>
       session.apply({
@@ -436,19 +437,55 @@ describe("your message on its way to the engine", () => {
     const back = await act(() => session.apply({ type: "takeBackMessage", key, messageId }));
     const kept = back.attachments[0]!.id;
     await act(async () => runtime.attached.putBack(draft(), back.attachments));
+    await act(() => pace.next());
+    await settle(() => chat.task().status !== "running");
+    return { ...screen, kept };
+  }
+
+  it("#6319: a file the engine kept from a message taken back is in the box as a file, and goes with the next message under the engine's id", async () => {
+    const { chat, renderer, kept, send } = await takenBack();
     // No copy of it is here to preview.
     expect(textOf(one(renderer, "attached-file"))).toContain("notes.txt");
     expect(one(renderer, "attached-file").findAll((node) => "source" in node.props)).toEqual([]);
-    await act(() => pace.next());
-    await settle(() => chat.task().status !== "running");
     await send(NEXT);
     await settle(() => chat.sent("message.send").length === 3);
     expect(chat.sent("message.send").at(-1)).toMatchObject({ text: NEXT, files: [kept] });
     await settle(() => all(renderer, "outgoing").length === 0);
-    const sent = chat.me.client.record(key)!.messages.find((m) => m.text === NEXT)!;
+    const sent = chat.me.client.record(chat.key)!.messages.find((m) => m.text === NEXT)!;
     expect(sent.files.map((each) => each.name)).toEqual(["notes.txt"]);
     expect(all(renderer, "attached-file")).toHaveLength(0);
   });
+
+  it.each([true, false])(
+    "#8326: a missing file taken back leaves a new file of the same name ready to retry (engine keeps uploads: %s)",
+    async (keeps) => {
+      const { chat, renderer, runtime, draft, kept, send } = await takenBack();
+      await act(() => chat.me.client.call("file.drop", { fileId: kept }));
+      if (!keeps)
+        chat.held.rewrite = (frame) => {
+          if (frame.kind === "file.keep") frame.kind = "file.keep.unknown";
+        };
+      await act(async () =>
+        one(renderer, "attach").props.onChoose({ nativeEvent: { id: "attach:files", offer: 0 } }),
+      );
+      await settle(() => all(renderer, "attached-file").length === 2);
+      await send(NEXT);
+      await settle(() => all(renderer, "composer-notice").length === 1);
+      expect(textOf(one(renderer, "attached-refused"))).toContain("Wasn't kept. Add it again.");
+      const [old, added] = runtime.attached.get(draft());
+      expect(old?.gone).toBe(true);
+      const uploaded = (chat.sent("message.send").at(-1) as { files: string[] }).files[1];
+      if (keeps) expect(added).toMatchObject({ uri: "", engine: { id: uploaded } });
+      else expect(added?.uri).toBe("file:///cache/notes.txt");
+      const puts = chat.sent("file.put.begin").length;
+      await press(one(renderer, "send"));
+      await settle(() => !!chat.me.client.record(chat.key)?.messages.some((m) => m.text === NEXT));
+      const sent = chat.me.client.record(chat.key)!.messages.find((m) => m.text === NEXT)!;
+      expect(sent.files.map((file) => file.name)).toEqual(["notes.txt"]);
+      if (keeps) expect(sent.files[0]!.id).toBe(uploaded);
+      expect(chat.sent("file.put.begin")).toHaveLength(puts + (keeps ? 0 : 1));
+    },
+  );
 
   it("whose answer is lost, keeps its row while it waits for the connection, and is in the chat once, with nothing given back", async () => {
     const { chat, renderer, runtime, transcript, draft, send } = await drawn([[]]);

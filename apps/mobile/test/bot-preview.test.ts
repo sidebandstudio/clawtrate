@@ -55,3 +55,15 @@ describe("a bot's line two", () => {
     );
   });
 });
+
+it("#8895: a routine's run that failed before a later one went well doesn't mark its bot", () => {
+  const run = (key: string, at: number, status: Task["status"]) =>
+    task({ key, status, activityAt: null, routine: { id: "water", name: "Morning watering", at } });
+  const failed = run("old", 10, "failed");
+  const stateOf = (...tasks: Task[]) => summarize(tasks, {}, null).state;
+  expect(stateOf(failed, run("new", 20, "done"))).toBeNull();
+  expect(stateOf(failed, run("new", 20, "running"))).toBe("failed");
+  expect(stateOf(failed, run("new", 20, "done"), task({ key: "own", status: "failed" }))).toBe(
+    "failed",
+  );
+});

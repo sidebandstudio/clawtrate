@@ -5,6 +5,7 @@ import {
   initialAccountsState,
   initialState,
   type Bot,
+  type BotHome,
   type BotWeek,
   type BridgeCommand,
   type ClawtrateBridge,
@@ -59,6 +60,7 @@ export async function openUsage({
   saveLimit,
   work = [],
   tasks = [],
+  botHomes,
 }: {
   accounts: GatewayAccount[];
   /** Each bot's id, which is its name too, and the subscription it is on. */
@@ -75,8 +77,10 @@ export async function openUsage({
   work?: WorkCounts["rows"];
   /** The first bot's tasks in the sidebar; none unless given. */
   tasks?: Task[];
+  /** The computers the sidebar lists; none unless given. */
+  botHomes?: BotHome[] | undefined;
 }) {
-  const state = {
+  let state = {
     ...initialState,
     connection: {
       ...initialState.connection,
@@ -84,6 +88,7 @@ export async function openUsage({
       ...{ canOperate: true, canManage: true, scopes: ["read", "operate", "manage", "owner"] },
     },
     bots: Object.keys(bots).map((id) => ({ id, name: id, weekLimit }) as unknown as Bot),
+    botHomes,
     tasksByBot: { [Object.keys(bots)[0]!]: tasks },
     accounts: {
       ...initialAccountsState,
@@ -122,10 +127,14 @@ export async function openUsage({
       ...week,
     },
   };
+  const listeners = new Set<() => void>();
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" },
     getState: () => state,
-    subscribe: () => () => {},
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     invoke: async (command: BridgeCommand) => {
       asked.push(command);
       if (command.type === "readUsageHistory") return historyOf(command.range);
@@ -156,6 +165,15 @@ export async function openUsage({
     asked,
     all,
     buttons,
+    /** The app connects to `gatewayId`, with these subscriptions. */
+    async connectTo(gatewayId: string, accounts: GatewayAccount[]) {
+      state = {
+        ...state,
+        connection: { ...state.connection, gatewayId },
+        accounts: { ...state.accounts, accounts },
+      };
+      await settle(() => listeners.forEach((listener) => listener()));
+    },
     /** What the part marked `testId` says; null where there is none. */
     says(testId: string) {
       const [part] = all((node) => node.props["data-testid"] === testId);

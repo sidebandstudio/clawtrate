@@ -5,6 +5,7 @@
 // letter outside the Basic Multilingual Plane too. The marks a browser draws for a real Ctrl+F are
 // held by visual/reader-find-unicode.visual.spec.ts.
 
+import { typedMarks } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { foldCase } from "../src/work/reader-find.ts";
 
@@ -68,7 +69,7 @@ describe("#1490: Greek sigma, letter case ignored", () => {
     for (let code = 0; code <= 0x10ffff; code += 1) {
       if (code >= 0xd800 && code <= 0xdfff) continue;
       const char = String.fromCodePoint(code);
-      if (foldCase(char) !== char.toLowerCase()) differs.push(code.toString(16));
+      if (foldCase(char) !== typedMarks(char).toLowerCase()) differs.push(code.toString(16));
     }
     // "İ" stays as it is, keeping offsets; a lone final sigma folds as sigma does.
     expect(differs).toEqual(["130", "3c2"]);
@@ -78,4 +79,12 @@ describe("#1490: Greek sigma, letter case ignored", () => {
     expect(found("ΟΔΟΣ", "ΟΞ")).toEqual([]);
     expect(found("ΟΔΟΣ", "ΣΟ")).toEqual([]);
   });
+});
+
+it("#8909: Find takes either kind of apostrophe, quote and hyphen, each match on its own letters", () => {
+  const text = "“İt’s” a check\u2011up, 2024–2025";
+  expect(found(text, "it's")).toEqual([]);
+  expect(found(text, "t's\"")).toEqual(["2:t’s”"]);
+  expect(found(text, "check-up")).toEqual(["9:check\u2011up"]);
+  expect(found("don't, check-up", "don’t")).toEqual(["0:don't"]);
 });
