@@ -35,6 +35,7 @@ jobs:
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       EXPO_PUBLIC_CLAWTRATE_PUSH_URL: https://push.clawtrate.dev
       EXPO_PUBLIC_CLAWTRATE_BRIEFS: "1"
+      EXPO_PUBLIC_CLAWTRATE_WIDGETS: "1"
     steps:
       - uses: actions/checkout@v7
         with:
@@ -77,7 +78,7 @@ jobs:
           app=apps/mobile/build/Clawtrate.xcarchive/Products/Applications/Clawtrate.app
           codesign -d --entitlements - --xml "$app" | plutil -extract aps-environment raw -
           group=$(plutil -extract ClawtrateBriefsGroup raw "$app/Info.plist")
-          for part in "$app" "$app/PlugIns/ClawtrateNotifications.appex"; do
+          for part in "$app" "$app/PlugIns/ClawtrateNotifications.appex" "$app/PlugIns/ClawtrateWidgets.appex"; do
             codesign -d --entitlements - --xml "$part" | grep -qF "<string>$group</string>"
           done
       # Preserve executable bits and symlinks through the artifact upload.
@@ -111,9 +112,10 @@ jobs:
           DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
           APP_PROFILE: ${{ secrets.APP_PROFILE }}
           NOTIFICATIONS_PROFILE: ${{ secrets.NOTIFICATIONS_PROFILE }}
+          WIDGETS_PROFILE: ${{ secrets.WIDGETS_PROFILE }}
           TEAM: ${{ needs.archive.outputs.team }}
         run: |
-          for name in ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID DIST_CERT_P12 DIST_CERT_PASSWORD APP_PROFILE NOTIFICATIONS_PROFILE; do
+          for name in ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID DIST_CERT_P12 DIST_CERT_PASSWORD APP_PROFILE NOTIFICATIONS_PROFILE WIDGETS_PROFILE; do
             [ -n "${!name}" ] || { echo "::error::Add $name to the testflight environment."; exit 1; }
           done
           set -o pipefail
@@ -124,7 +126,7 @@ jobs:
           key="$API_PRIVATE_KEYS_DIR/AuthKey_$ASC_KEY_ID.p8"
           keychain="$RUNNER_TEMP/signing.keychain-db"
           profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-          trap 'rm -f "$key" "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/profile" "$profiles/$app.mobileprovision" "$profiles/$notifications.mobileprovision"; security delete-keychain "$keychain"' EXIT
+          trap 'rm -f "$key" "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/profile" "$profiles/$app.mobileprovision" "$profiles/$notifications.mobileprovision" "$profiles/$widgets.mobileprovision"; security delete-keychain "$keychain"' EXIT
           printf '%s\n' "$ASC_KEY_P8" > "$key"
           base64 -d <<< "$DIST_CERT_P12" > "$RUNNER_TEMP/cert.p12"
           password=$(uuidgen)
@@ -146,6 +148,7 @@ jobs:
           }
           app=$(install_profile "$APP_PROFILE") || { echo "::error::APP_PROFILE can't be installed."; exit 1; }
           notifications=$(install_profile "$NOTIFICATIONS_PROFILE") || { echo "::error::NOTIFICATIONS_PROFILE can't be installed."; exit 1; }
+          widgets=$(install_profile "$WIDGETS_PROFILE") || { echo "::error::WIDGETS_PROFILE can't be installed."; exit 1; }
           cat > "$RUNNER_TEMP/export.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -160,6 +163,7 @@ jobs:
             <dict>
               <key>dev.clawtrate.mobile</key><string>$app</string>
               <key>dev.clawtrate.mobile.notifications</key><string>$notifications</string>
+              <key>dev.clawtrate.mobile.widgets</key><string>$widgets</string>
             </dict>
             <key>testFlightInternalTestingOnly</key><true/>
             <key>manageAppVersionAndBuildNumber</key><false/>
@@ -174,8 +178,10 @@ jobs:
           unzip -q "$ipa" -d "$RUNNER_TEMP/signed"
           signed="$RUNNER_TEMP/signed/Payload/Clawtrate.app"
           codesign --verify --deep --strict "$signed"
-          push=$(codesign -d --entitlements - --xml "$signed" | plutil -extract aps-environment raw - || true)
-          [ "$push" = production ] || { echo "::error::The signed app can't get notifications."; exit 1; }
+          for part in "$signed" "$signed/PlugIns/ClawtrateWidgets.appex"; do
+            push=$(codesign -d --entitlements - --xml "$part" | plutil -extract aps-environment raw - || true)
+            [ "$push" = production ] || { echo "::error::$(basename "$part") can't get pushes."; exit 1; }
+          done
           internal=$(plutil -extract TFInternalTestingOnly raw "$signed/Info.plist" || true)
           [ "$internal" = true ] || { echo "::error::The signed app isn't marked for internal testing only."; exit 1; }
           xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"

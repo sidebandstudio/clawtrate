@@ -42,6 +42,7 @@
     - paragraph:
       - text: The next answer will be in “Real estate”, with Otto, Marlow and Pip. The run may wait for approval.
       - button "Bot settings"
+    - paragraph: Routines on this Mac run only while Clawtrate is open and this Mac is awake.
     - text: Nothing is sent now.
     - button "Cancel"
     - button "Create routine"

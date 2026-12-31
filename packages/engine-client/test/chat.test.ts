@@ -300,6 +300,7 @@ describe("chat on the engine", () => {
     // The card has one question: a second answer, or another question's, is refused, not dropped.
     for (const answers of [
       { answer: [{ option: 0 }, "South"] },
+      { answer: [{ option: 0 }, { option: 0 }] },
       { answer: ["North"], other: ["x"] },
     ]) {
       const given = { type: "answerQuestion", key, questionId: question.id, answers } as const;

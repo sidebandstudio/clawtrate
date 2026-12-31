@@ -153,26 +153,36 @@ const SWITCHED: Record<string, readonly string[]> = {
   Off: ["off", "false", "0"],
 };
 
-/** Every field, unless the page surely stored them all since: its next start fills those in. */
+/** For recovery keep the whole form if anything is missing. For Refresh name the fields at risk. */
 export function onlyTyped(
   all: readonly TypedField[],
   before: PageValues,
   now: PageValues,
+  refresh?: PageValues,
 ): readonly TypedField[] {
   const since = now.filter(
     ([key, value]) => !before.some((was) => was[0] === key && was[1] === value),
   );
   // Whole values only: "20" is no part of "1200". A stored choice answers for one field.
-  const has = ([, words, picked]: TypedField) => {
-    const at = since.findIndex(([, value]) =>
+  const next = refresh && new Map(refresh);
+  const has = ([label, words, picked]: TypedField) => {
+    const matches = (value: string) =>
       picked
         ? value === words || SWITCHED[words]?.includes(value)
-        : value === words || value.includes(JSON.stringify(words)),
-    );
-    if (at >= 0 && picked) since.splice(at, 1);
-    return at >= 0;
+        : value === words || value.includes(JSON.stringify(words));
+    // Two fields can hold the same words. Prefer the field's own name when the page uses it.
+    const named = next ? since.findIndex(([key]) => key.toLowerCase() === label.toLowerCase()) : -1;
+    if (named >= 0 && !matches(since[named]![1])) return false;
+    const at = named >= 0 ? named : since.findIndex(([, value]) => matches(value));
+    if (at < 0) return false;
+    const [key] = since[at]!;
+    if (picked) since.splice(at, 1);
+    // Only a key this frame wrote can stand for a field. The same words elsewhere don't count.
+    if (!next) return true;
+    const value = next.get(key);
+    return value !== undefined && matches(value);
   };
-  return all.every(has) ? [] : all;
+  return next ? all.filter((field) => !has(field)) : all.every(has) ? [] : all;
 }
 const typedOnly = (page: Page) => onlyTyped(page.typed ?? [], page.stored, storedBy(page));
 
@@ -519,11 +529,16 @@ export function KeptPage({
   return <div ref={slot} className="kept-page" />;
 }
 
-/** Whether a refresh drops any of these fields. What an app's card already lists stays there. */
-export function useDrops(app: string | null, fields: readonly TypedField[] | null): boolean {
+/** Null when nothing is lost, empty when the page couldn't name the fields. Never show values. */
+export function useDroppedFields(app: string | null, fields: readonly TypedField[] | null) {
   const store = useContext(Pages);
-  const read = () =>
-    fields === null || (store && app ? store.unlisted(app, fields) : fields).length > 0;
+  const read = () => {
+    if (!fields) return "";
+    const lost = store && app ? store.unlisted(app, fields) : fields;
+    if (!lost.length) return null;
+    const labels = new Set(lost.map(([label]) => label).filter(Boolean));
+    return [...labels].map((label) => `“${label}”`).join(", ");
+  };
   return useSyncExternalStore(store?.subscribe ?? NEVER, read, read);
 }
 

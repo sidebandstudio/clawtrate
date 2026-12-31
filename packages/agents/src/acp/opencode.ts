@@ -675,19 +675,28 @@ function commandShell(env: Readonly<Record<string, string>>, host: LaunchHost): 
 /** npm's variable for the check of what it installs. */
 const NPM_AUDIT = "npm_config_audit";
 
+/** `text` as one word of a shell. */
+const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+
 /**
- * The shell of a bot whose commands can ask first: `commandShell`, without what only OpenCode's
- * start is given.
- * It keeps that shell's name, by which OpenCode tells the bot how to write a command.
+ * The shell a bot's commands run in: `commandShell`, without what only OpenCode's start is given.
+ * It keeps that shell's name, by which OpenCode tells the bot how to write a command. With full
+ * access OpenCode gets it as `SHELL`, which the commands get back as the person has it.
  */
 const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }, host) => {
-  if (permissionMode === "full-access" || host.platform === "win32") return undefined;
+  if (host.platform === "win32") return undefined;
   const shell = commandShell(env, host);
   const audit = setsForNpm(env, NPM_AUDIT) ? "" : ` ${NPM_AUDIT}`;
+  const full = permissionMode === "full-access";
   const words = [
-    "#!/bin/sh",
+    // A `sh` can drop the functions a person exports. With `-p`, bash hands them on unread, and
+    // leaves the file `BASH_ENV` names to the person's own shell.
+    full && host.exists("/bin/bash") ? "#!/bin/bash -p" : "#!/bin/sh",
     `unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD${audit}`,
-    `exec '${shell.replaceAll("'", "'\\''")}' "$@"`,
+    ...(full
+      ? [env.SHELL === undefined ? "unset SHELL" : `export SHELL=${quoted(env.SHELL)}`]
+      : []),
+    `exec ${quoted(shell)} "$@"`,
   ];
   return { name: posix.basename(shell), words: `${words.join("\n")}\n` };
 };
@@ -706,6 +715,7 @@ function withShell(
 const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
   access: { port, password },
   env,
+  permissionMode,
   file,
 }) => ({
   // Each value is a word of its own, which every version reads the same way.
@@ -716,7 +726,8 @@ const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
     ...(port === undefined ? [] : ["--port", String(port)]),
   ],
   env: {
-    ...withShell(env, file),
+    // With full access, a shell the person chose in OpenCode's own settings goes before this one.
+    ...(permissionMode === "full-access" ? file && { SHELL: file } : withShell(env, file)),
     ...(password === undefined
       ? {}
       : { OPENCODE_SERVER_USERNAME: LOCAL_USER, OPENCODE_SERVER_PASSWORD: password }),
@@ -771,6 +782,10 @@ export function openCodeSignedIn(stdout: string): boolean | undefined {
   return lines.some((line) => /^[●•]/u.test(line));
 }
 
+/** Whether `opencode debug info` says that the person added no plugin. */
+export const openCodeNoPlugins = (stdout: string): boolean =>
+  /^plugins:\r?\nnone\r?$/mu.test(stdout);
+
 export const OPENCODE: AcpAgent = {
   kind: "opencode",
   name: "OpenCode",
@@ -781,6 +796,12 @@ export const OPENCODE: AcpAgent = {
   // On its first start OpenCode installs a package of its own, and npm's check of it can keep
   // OpenCode from answering for minutes.
   npmSettings: { [NPM_AUDIT]: "false" },
+  // A look's short runs don't wait for that package, so they leave it to a bot's start.
+  shortRun: {
+    plugins: { args: ["debug", "info"], none: openCodeNoPlugins },
+    npmOffline: "npm_config_offline",
+    state: { variable: "XDG_STATE_HOME", folder: "opencode-state" },
+  },
   // No chat is put on a page of OpenCode's, also when the person's own OpenCode shares every chat.
   // The binding says so too, for a version from before the variable (1.1.26).
   everyStart: { [OPENCODE_NO_SHARING]: "1" },

@@ -391,16 +391,26 @@ describe("Rename on the engine (F-056)", () => {
     await settle(() => chat.sent("task.rename").length === 2);
     expect(titleOf(renderer, key)).toBe("Disk report");
     // The first is refused, the second still on its way: it keeps its name.
-    await act(() =>
-      chat.held.releaseUntil(() => native.announced.some((words) => words.startsWith("Couldn't"))),
-    );
-    await settle(() => all(renderer, "task-notice-text").length === 1);
-    expect(notice(renderer)).toBe("Couldn't rename Disk space. That task does not exist.");
-    expect(title()).toBe("Disk space");
-    expect(titleOf(renderer, key)).toBe("Disk report");
     await act(() => chat.held.release());
     await settle(() => title() === "Disk report");
     expect(titleOf(renderer, key)).toBe("Disk report");
+  });
+
+  it("#8744: a refused name that a newer one replaced says nothing, and leaves no Try again once the newer one is kept", async () => {
+    const { chat, renderer, title } = await listed();
+    const first = Promise.withResolvers<never>();
+    const apply = chat.session.apply;
+    chat.session.apply = ((command) =>
+      command.type === "renameTask" && command.label === "Disk check"
+        ? first.promise
+        : apply(command)) as typeof apply;
+    await rename(renderer, chat.key, "Disk check");
+    await rename(renderer, chat.key, "Disk report");
+    await act(async () => first.reject(new Error("The disk is full.")));
+    expect(all(renderer, "task-notice")).toHaveLength(0);
+    await settle(() => title() === "Disk report");
+    expect(all(renderer, "task-notice")).toHaveLength(0);
+    expect(native.announced.filter((words) => words.startsWith("Couldn't"))).toEqual([]);
   });
 
   it("#8481: a name changed on the Mac while Rename is open stays, and Save works once it was seen", async () => {

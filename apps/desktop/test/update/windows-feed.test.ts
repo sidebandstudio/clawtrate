@@ -28,6 +28,7 @@ function keyPair() {
 }
 const release = keyPair();
 const other = keyPair();
+const spare = keyPair();
 
 let server: FeedServer;
 let dir: { path: string; remove(): void };
@@ -90,15 +91,34 @@ const answering =
   (_request, response) =>
     void response.writeHead(status, headers).end();
 
-const windowsEngine = (currentVersion = "0.2.0", feed = "feed.json") =>
+const windowsEngine = (
+  currentVersion = "0.2.0",
+  feed = "feed.json",
+  signedFeedKeys = [release.pem],
+) =>
   engineFor(server, join(dir.path, "updates"), {
     feedAddress: `${server.origin}/windows/${feed}`,
     platform: "win32",
     arch: "x64",
     track: "nightly",
     currentVersion,
-    signedFeedKeys: [release.pem],
+    signedFeedKeys,
   });
+
+it.each([
+  ["the first", release, { kind: "available", version: "0.3.0" }],
+  ["the second", spare, { kind: "available", version: "0.3.0" }],
+  ["neither", other, { kind: "failed", cause: "feed-signature-refused" }],
+])(
+  "#9003: with two release keys, a Windows check answers a feed signed by %s as the list says",
+  async (_which, by, answer) => {
+    const file = payload();
+    serve(windowsFeed({ size: file.body.length, sha512: file.sha512 }), { by });
+    const { engine } = windowsEngine("0.2.0", "feed.json", [release.pem, spare.pem]);
+    expect(await engine.check()).toMatchObject(answer);
+    expect(server.requests).toEqual(TWO);
+  },
+);
 
 it("#4005: a Windows check takes a feed signed by a release key and keeps the installer it names", async () => {
   const file = payload();

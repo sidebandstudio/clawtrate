@@ -286,6 +286,21 @@ describe("what shows of this Mac's background engine", () => {
     expect(row(held)).toEqual({ line: restart, main: look });
   });
 
+  it("#5672: a held engine says which file is in the way, that the data is safe and that it tries again, with no way back", () => {
+    const blocked = { state: "held", version: "1.5.0", why: "blocked", app: "on" } as const;
+    const reason = "Another program is using /made/up/engine-start.json.";
+    const main = { send: "look", label: "Try again" };
+    expect(at({ ...blocked, reason, retries: true })).toMatchObject({
+      line: `${reason} Your data is safe. The update tries again by itself every five minutes. If this keeps happening, restart this Mac.`,
+      main,
+    });
+    // With no service that starts it again, and no file named.
+    expect(at(blocked)).toMatchObject({
+      line: "A file the update needs is in use by another program, or can't be changed. Your data is safe. Once that is fixed, start your bots again the way they were set up, then press Try again.",
+      main,
+    });
+  });
+
   it("#4124: going back says that it runs, and why it didn't go through, with no command", () => {
     const held = {
       state: "held",

@@ -9,6 +9,8 @@ import { bot, engine, peer } from "../../engine-client/test/engine.ts";
 import { KnowledgePage } from "../src/bots/BotKnowledge.tsx";
 import { SkillPage } from "../src/bots/BotSkills.tsx";
 import {
+  fileGoneLine,
+  givenLine,
   MEMORY_NOT_REMOVED,
   MEMORY_REMOVED,
   OPTIONS,
@@ -17,10 +19,17 @@ import {
   REMOVE_STEPS,
 } from "../src/bots/knowledge-words.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
+import { featureUpdateWords } from "../src/feature-update-words.ts";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { act, bridgeFor, create, setUpRailWorld, storage, type Instance } from "./rail-harness.ts";
 
 setUpRailWorld();
+
+it("#8666: the Knowledge warning tells a reader without a computer name which update is needed", () => {
+  expect(featureUpdateWords("steps").line).toBe(
+    "The engine needs an update to check these steps before removing them.",
+  );
+});
 
 const PLAN = "- See [the plan](https://example.com/one).\n";
 const MOVED = "- See [the plan](https://example.com/two).\n";
@@ -117,6 +126,19 @@ async function page(steps: "knowledge" | "skill" | null = null) {
     until,
     press,
     button,
+    root: tree.root,
+    choose: async (label: string) => {
+      const radio = await until(() =>
+        tree.root.findAllByProps({ role: "radio" }).find((node) => words(node).startsWith(label)),
+      );
+      await act(() => (radio.props.onClick as () => void)());
+    },
+    pick: async (name: string, text: string) => {
+      const input = tree.root.findAllByProps({ type: "file" })[0]!;
+      const pick = input.props.onChange as (event: { target: { files: File[] } }) => void;
+      await act(() => pick({ target: { files: [new File([text], name)] } }));
+      await until(() => tree.root.findAllByProps({ value: text }).length > 0);
+    },
     text: () => words(tree.root),
     skill,
     editKey: `engine:${me.client.state.connection.gatewayId}|skill-edit:${botId}/weekly`,
@@ -153,6 +175,50 @@ it("#7152: Knowledge keeps the proposed link in the form when its words are take
   expect(e.text()).toContain(why);
   expect(field().props.value).toBe(value);
   expect(e.file()).toBe(PLAN + OTHER);
+});
+
+it("#7331: saving and removing a note in About you name every bot that uses the profile", async () => {
+  const e = await page();
+  await e.choose("Remember this");
+  await e.choose("About you");
+  await e.pick("trip.txt", "Prefers the night ferry.");
+  await e.press("Remember for Ada");
+  await e.until(() => e.said.length > 0);
+  const saved = "Saved to About you for every bot that uses your profile.";
+  expect(e.said).toEqual([saved]);
+  expect(e.text()).toContain(saved);
+  await e.press(OPTIONS("Prefers the night ferry."));
+  await e.press(REMOVE);
+  const card = e.root.findAllByProps({ role: "group" })[0]!;
+  expect(card.props["aria-label"]).toBe(
+    "Remove this from About you for every bot that uses your profile?",
+  );
+  expect(words(card)).not.toContain("Ada stops getting this.");
+  const remove = card.findAll((node) => node.type === "button" && words(node) === "Remove")[0]!;
+  await act(() => (remove.props.onClick as () => void)());
+  await e.until(() => e.said.includes(MEMORY_REMOVED));
+  await e.until(() => !e.text().includes("Prefers the night ferry."));
+  expect(e.file()).toBe(PLAN + OTHER);
+});
+
+it("#7332: remembering a file's words without adding the file leaves the memory in place", async () => {
+  const e = await page();
+  await e.choose("Remember this");
+  await e.pick("trip.txt", "Prefers the night ferry.");
+  await e.press("Remember for Ada");
+  await e.until(() => e.button(OPTIONS("Prefers the night ferry.")));
+  expect(e.said).toEqual(["Saved to Ada's memory."]);
+  expect(e.text()).toContain("trip.txt isn't in Ada's files. The memory is still here.");
+  expect(e.text()).not.toContain("was removed");
+  await e.press(OPTIONS("Prefers the night ferry."));
+  await e.press(REMOVE);
+  expect(e.text()).toContain("Remove this memory?Ada stops getting this.");
+  expect(e.button(REMOVE_MEMORY)).toBeDefined();
+});
+
+it("#7331 #7332: a page that gives no scope and no bot, as the iPhone's, keeps its sentences", () => {
+  expect(givenLine("memory", "Ada")).toBe("Saved to Ada's memory.");
+  expect(fileGoneLine("trip.txt")).toBe("trip.txt was removed. This stays until you remove it.");
 });
 
 describe("#6390: Remove on a memory in Knowledge", () => {

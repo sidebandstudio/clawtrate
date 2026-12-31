@@ -139,9 +139,9 @@ test("#7347: a bot whose routine needs a file stays here, routine and file with 
     await expect(sheet.getByTestId("move-choose")).toHaveText(["Wren"]);
     await sheet.getByRole("button", { name: "Move 1 bot" }).click();
 
-    // Refused before anything goes, with what to do about it.
+    // The refusal names the destination. The bot, routine and file stay here.
     await expect(sheet.getByRole("alert")).toHaveText(
-      "A routine needs a file. Update Clawtrate on office before moving this bot.",
+      "The Clawtrate engine on office can't take a file this bot's routine needs.",
       { timeout: 30_000 },
     );
     await expect(sheet.getByTestId("move-bot")).toContainText("Didn't move");
@@ -152,7 +152,7 @@ test("#7347: a bot whose routine needs a file stays here, routine and file with 
     // Office is updated: the same bot goes, once a person there allows it.
     door.older = false;
     await sheet.getByRole("button", { name: "Move again" }).click();
-    await expect(sheet).toContainText("Allow it on office, in its Settings › Computers.", {
+    await expect(sheet).toContainText("The move continues once someone approves it on office.", {
       timeout: 30_000,
     });
     await office.owner.call("machine.move.allow", { machineId, bots: 1 });

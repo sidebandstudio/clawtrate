@@ -344,7 +344,7 @@ function windowCheck(
 const GONE = { kind: "failed", message: "The recording couldn’t be kept. Dictate it again." };
 const FOR_OPENAI = {
   kind: "failed",
-  message: "This recording is for OpenAI. To transcribe it, choose OpenAI in Settings › Voice.",
+  message: "This recording is for OpenAI.",
   kept: true,
 };
 
@@ -590,7 +590,7 @@ describe("the window of a dictation for a speech service", () => {
     await dictate(1, { problem: "key" });
     expect(last()).toEqual({
       kind: "failed",
-      message: "OpenAI refused the key. Check it in Settings › Voice.",
+      message: "OpenAI refused the key.",
       kept: true,
       key: true,
     });

@@ -9,7 +9,7 @@ import {
   type EngineUpdateState,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { updateView } from "../src/presentation/engine-update.ts";
+import { appUpdatesIt, updateView } from "../src/presentation/engine-update.ts";
 import { stripFor } from "../src/presentation/strip.ts";
 
 const strip = (status: ConnectionState["status"], restarting: boolean) =>
@@ -175,11 +175,19 @@ describe("#4704: on iPhone, an update that waits for the bots before its restart
       "Garden Mac",
     );
 
+  it("#8877: says how long it waits for runs and that the restart stops the rest, as the Mac does", () => {
+    const on = { computer: "Garden Mac", working: [], connected: true };
+    const line =
+      "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress.";
+    expect(updateView(waiting, on).line).toBe(`${line} Update now stops them immediately.`);
+    expect(updateView(waiting, { ...on, connected: false }).line).toBe(line);
+  });
+
   it("says it waits for the bots, offers Update now while connected, and claims no restart when the connection drops", () => {
     const on = { computer: "Garden Mac", working: [], connected: true };
     expect(updateView(waiting, on)).toEqual({
       title: "Updating Clawtrate on Garden Mac…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress. Update now stops them immediately.",
       secondary: [
         {
           id: "engine-update-now",
@@ -194,5 +202,36 @@ describe("#4704: on iPhone, an update that waits for the bots before its restart
       "Downloading and checking the new version.",
     );
     expect(strip("reconnecting")?.text).toBe("Reconnecting to Garden Mac");
+  });
+});
+
+describe("#6407: on iPhone, the update of an engine that the Clawtrate app on a Mac runs", () => {
+  const refused = { phase: "failed", reason: "not-packaged" } as const;
+  const of = (withApp: boolean | undefined, update?: EngineUpdateState) =>
+    appUpdatesIt(
+      { engineSession: { ...(withApp !== undefined && { withApp }) } },
+      () => "Studio",
+      update,
+    );
+
+  it("is the app's there; one that runs in the background, or is too old to say, has its own", () => {
+    for (const update of [undefined, refused]) {
+      expect(of(true, update)).toEqual({
+        title: "The Clawtrate app on Studio updates it.",
+        line: "Update the app there.",
+        secondary: [],
+      });
+      expect(of(false, update)).toBeNull();
+      expect(of(undefined, update)).toBeNull();
+    }
+  });
+
+  it("is said in place of a refused check, never of anything else the engine said", () => {
+    for (const other of [
+      { ...refused, asked: true },
+      { phase: "failed", reason: "no-feed" },
+      { phase: "available", current: "1.0.0", newest: "1.2.0" },
+    ] satisfies EngineUpdateState[])
+      expect(of(true, other)).toBeNull();
   });
 });

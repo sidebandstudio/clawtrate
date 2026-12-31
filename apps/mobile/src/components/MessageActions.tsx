@@ -59,6 +59,7 @@ import {
   routineWords,
   wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
+import { wordsToCopy } from "../../../../packages/ui/src/words-to-copy.ts";
 import { quotedAs } from "../../../../packages/ui/src/whose.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
@@ -109,7 +110,7 @@ import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, CopyIcon } from "./icons.tsx";
-import { Txt } from "./ui.tsx";
+import { Txt, foldState } from "./ui.tsx";
 
 /** How long a finger holds a message before its menu opens, as iOS's own long press. */
 export const HOLD_MS = 500;
@@ -464,7 +465,7 @@ export function useMessageActions({
   const copy = async (messageId: string, text: string, bubbleKey?: string) => {
     const whole = prepareRead(messageId, text, bubbleKey);
     if (!whole) return;
-    if ("text" in whole) return copyAndSay(whole.text);
+    if ("text" in whole) return copyAndSay(wordsToCopy(whole.text));
     if (copyInFlight.current === whole.visit) return;
     if (!whole.current()) {
       if (connection.gatewayId === null && !left && !covered) say(GATEWAY_APPEARANCE.idle.label);
@@ -477,7 +478,7 @@ export function useMessageActions({
       const result = await whole.read();
       if (!result || !whole.current()) return;
       if (result.failure === undefined) {
-        await copyAndSay(result.text);
+        await copyAndSay(wordsToCopy(result.text));
       } else {
         const failure = `${CUT_WORDS.copyFailed} ${result.failure} ${CUT_WORDS.notice}`;
         say(failure);
@@ -486,7 +487,7 @@ export function useMessageActions({
             label: W.copyShown,
             writes: false,
             act: () => {
-              if (whole.current()) void copyAndSay(whole.shownStart(), W.copiedShown);
+              if (whole.current()) void copyAndSay(wordsToCopy(whole.shownStart()), W.copiedShown);
             },
           },
         ]);
@@ -1306,9 +1307,7 @@ function QuoteLine({
       testID={unfolds ? "question-quote" : "reply-quote"}
       accessibilityRole="button"
       accessibilityLabel={unfolds ? questionQuoteWords(words) : `Replying to ${spoken}`}
-      {...(unfolds
-        ? { accessibilityState: { expanded: open } }
-        : { accessibilityHint: "Opens the thread" })}
+      {...(unfolds ? foldState(open) : { accessibilityHint: "Opens the thread" })}
       onPress={() => onPress()}
       style={{
         alignSelf: "flex-end",

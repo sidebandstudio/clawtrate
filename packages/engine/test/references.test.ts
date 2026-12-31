@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from "node:child_process";
 import {
+  appendFileSync,
   chmodSync,
   linkSync,
   existsSync,
@@ -456,9 +457,12 @@ describe("references a person gives a bot", () => {
   it("#3857: nothing listed claims a time a turn had it, a memory the turn's limit left out among them", async () => {
     const { folder, call, read, turn } = setUp();
     call("bot.reference.add", { name: "trip.txt", text: TRIP });
-    // USER.md fills the turn's memory, so a memory saved from the file is left out of it.
-    writeFileSync(join(folder, "USER.md"), `- ${"a".repeat(TURN_MEMORY_MAX_BYTES)}\n`);
     call("bot.memory.add", { scope: "bot", text: "Likes an aisle seat.", from: FILE });
+    // Newer notes fill the turn's memory, so the one saved from the file is left out of it.
+    appendFileSync(
+      join(folder, "MEMORY.md"),
+      "- A newer note.\n".repeat(TURN_MEMORY_MAX_BYTES / 16),
+    );
     const given = await turn();
     expect(given).toContain("- references/trip.txt");
     expect(given).not.toContain("Likes an aisle seat.");

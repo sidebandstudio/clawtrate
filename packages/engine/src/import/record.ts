@@ -10,6 +10,7 @@ import { hashText } from "../bots/files.ts";
 import {
   botWorkWaitingSql,
   createBot,
+  forgetLandingRoutineRemovals,
   namedOther,
   pictureInput,
   removal,
@@ -1258,6 +1259,8 @@ export const IMPORT_PROJECTORS: Record<string, Projector> = {
     // holder): it gives the source up, with its chats' and its routines', so the bot made again
     // holds them alone. Put back later, it comes back without them.
     const held = "SELECT id FROM bots WHERE source = ? AND id <> ?";
+    for (const row of db.prepare(held).all(source, botId))
+      forgetLandingRoutineRemovals(db, String(row.id));
     db.prepare(`UPDATE tasks SET source = NULL WHERE bot_id IN (${held})`).run(source, botId);
     db.prepare(`UPDATE check_ins SET source_id = NULL WHERE bot_id IN (${held})`).run(
       source,

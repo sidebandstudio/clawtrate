@@ -121,6 +121,69 @@ beforeEach(() => {
 });
 
 describe("the apps open in a window", () => {
+  it("#7139: reopening a refused deletion offers Discard without Try again", async () => {
+    const change = { ops: [{ op: "remove", id: "set", collection: "sets", revision: 1 }] };
+    kept.set(
+      `clawtrate.app-writes.eng.${id}:delete`,
+      JSON.stringify({ id: "delete", change, refused: "The entry changed." }),
+    );
+    const app = await open();
+    await settled();
+    const summary = { id, version: 1, name: "Sets", saved: true } as AppSummary;
+    const bar = renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(AppSurface, { app: summary }),
+      }),
+    );
+    expect(bar).toContain("The entry changed");
+    expect(bar).toContain("Discard");
+    expect(bar).not.toContain("Try again");
+    app.session.retry();
+    await settled();
+    expect(sent.some((command) => command.type === "writeApp")).toBe(false);
+    app.session.discard();
+    expect(kept.size).toBe(0);
+  });
+
+  it("#7139: a refused deletion shows Discard before a different missing edit offers Undo", async () => {
+    const change = { ops: [{ op: "remove", id: "set", collection: "sets", revision: 1 }] };
+    kept.set(
+      `clawtrate.app-writes.eng.${id}:delete`,
+      JSON.stringify({ id: "delete", change, refused: "The entry changed." }),
+    );
+    now = { ...now, connection: { ...now.connection, canOperate: true } };
+    const app = await open();
+    await settled();
+    const page = app.session.open(() => {});
+    page.receive({
+      appWrite: { n: 1, ops: [{ op: "update", id: "gone", set: { reps: 2 }, seen: { reps: 1 } }] },
+    });
+    const summary = { id, version: 1, name: "Sets", saved: true } as AppSummary;
+    const bar = () =>
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(AppSurface, { app: summary }),
+        }),
+      );
+    expect(app.session.state.unsaved).toBe(2);
+    const deletion = bar();
+    expect(deletion).toContain("Discard this change");
+    expect(deletion).not.toContain("Try again");
+    expect(deletion).not.toContain("What changed for Undo");
+    app.session.retry();
+    await settled();
+    expect(sent.some((command) => command.type === "writeApp")).toBe(false);
+    app.session.discard();
+    const edit = bar();
+    expect(edit).toContain("What changed for Undo");
+    expect(edit).not.toContain("Discard this change");
+    expect(edit).not.toContain("Try again");
+    page.close();
+    app.stop();
+  });
+
   it("#6634: two places that open an app at once share its session, and a new version keeps it", async () => {
     const [one, other] = await Promise.all([open(), open()]);
     expect(other).toBe(one);
@@ -197,14 +260,14 @@ describe("the apps open in a window", () => {
   it("#7032: a full queue never discards another window's waiting edit", async () => {
     values = [];
     const prefix = `clawtrate.app-writes.eng.${id}:`;
-    for (let n = 0; n <= 100; n++) {
+    for (let n = 0; n <= 200; n++) {
       const entry = { id: String(n), change: { values: [["name", String(n)]] } };
       kept.set(prefix + n, JSON.stringify(entry));
     }
     const app = await open();
     await settled();
-    expect(app.session.state.unsaved).toBe(100);
-    expect(kept.size).toBe(101);
+    expect(app.session.state.unsaved).toBe(200);
+    expect(kept.size).toBe(201);
     app.stop();
   });
 

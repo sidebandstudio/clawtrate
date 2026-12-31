@@ -91,6 +91,8 @@ export const BRING_WORDS = {
   /** While a bot can be put on them, and once one is: `name` is the agent whose models they are. */
   freeModelsRisk: (name: string) =>
     `The companies behind ${name}'s free models may use a bot's chats and memory to improve them. Don't choose them for a bot that knows anything private.`,
+  priceUnknown: (note: string) =>
+    note.replace(/^Free(?:\.|$)/u, "OpenCode didn't say what it costs."),
   /** The model OpenCode starts new bots on, by its name and with its own note where it has one. */
   startsOn: (model: string, note?: string) => (note === undefined ? model : `${model} · ${note}`),
   startsLine: (model: string, note: string) =>
@@ -139,6 +141,7 @@ export const BRING_WORDS = {
     `A bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agents on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
+  bringNewAnd: (n: number) => `Bring over what's new and add ${many(n, "bot")}`,
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
   here: "Here",
   next: "Next",
@@ -435,6 +438,16 @@ export const LEFT_GROUPS: readonly {
     title: "Skills with a name already used",
     line: "Your bot already has a different skill with this name.",
     codes: ["skillNameTaken"],
+  },
+  {
+    title: "Skills turned off in Hermes",
+    line: "To bring one over, turn it on in Hermes, then bring over again.",
+    codes: ["skillsOff"],
+  },
+  {
+    title: "Folders with more skills outside Hermes",
+    line: "They stay where they are. Copy the skills your bot needs by hand.",
+    codes: ["skillFolders"],
   },
   {
     title: "The oldest messages of very long chats",

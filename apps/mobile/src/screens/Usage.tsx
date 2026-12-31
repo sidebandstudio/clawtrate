@@ -95,7 +95,7 @@ import {
   SettingsRow,
   settingsRowStyle,
 } from "../components/SettingsRows.tsx";
-import { Button, Txt } from "../components/ui.tsx";
+import { Button, Txt, foldState } from "../components/ui.tsx";
 import { ChevronIcon } from "../components/icons.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import { NOT_YET } from "../not-available.ts";
@@ -225,6 +225,7 @@ function PlanList({
           name,
           provider: account.provider,
           status: account.status,
+          refused: account.launcherRefused,
           windows: windows.map((each) =>
             each.readAt === undefined && read !== null ? { ...each, readAt: read } : each,
           ),
@@ -339,7 +340,7 @@ function RecordedRuns({
       <Pressable
         testID="usage-runs-toggle"
         accessibilityRole="button"
-        accessibilityState={{ expanded: open }}
+        {...foldState(open)}
         accessibilityLabel={
           open && online && total > 0 ? `${RUNS_HEADING}, ${runsTotal(total)}` : RUNS_HEADING
         }

@@ -27,6 +27,7 @@ import {
   withDeadline,
   type StartProgram,
 } from "../name.ts";
+import { notingLauncher } from "../find.ts";
 import {
   codexAskCall,
   imageLaunch,
@@ -47,6 +48,7 @@ import {
   findCodexProgram,
   isToolServerList,
   refuseNul,
+  THIS_CODEX_HOST,
   type CodexHost,
   type CodexLaunch,
 } from "./launch.ts";
@@ -74,11 +76,17 @@ import {
   unenforced,
 } from "../rules.ts";
 import { Secrets } from "./scrub.ts";
-import { type AskPlan, AskPlanError, FIRST_PLAN, hooksNotTaken } from "./ask-plan.ts";
+import {
+  type AskPlan,
+  AskPlanError,
+  CODEX_ASKS_FROM,
+  FIRST_PLAN,
+  hooksNotTaken,
+} from "./ask-plan.ts";
 import { Asking } from "./asking.ts";
 import { AskingSession } from "./asking-session.ts";
 import { markFor, newMarkWord } from "./command-mark.ts";
-import { SYSTEM_CLOCK } from "./rpc.ts";
+import { isFrom, SYSTEM_CLOCK } from "./rpc.ts";
 import { CodexSession } from "./session.ts";
 import { spawnCodex, type CodexProcess } from "./transport.ts";
 import type { CodexProgram } from "./windows.ts";
@@ -307,11 +315,17 @@ export class CodexAdapter implements AgentAdapter {
    * The account and the models of the `codex` a session would start, read over one short-lived
    * `codex app-server`. The models ride on the program the look starts anyway, so they are read
    * at every look and `readModels` is not asked. Its limits are asked for when `readLimits` says so.
+   * A Codex older than one a bot that asks before changes runs on is said to be (`needs`).
    */
   async look(input: LookInput): Promise<AgentLook> {
-    const codex = await this.#find(input.env, input.signal).catch(() => null);
+    const { codexPath, host = THIS_CODEX_HOST } = this.#options;
+    const noted = notingLauncher("codex", host.files);
+    const noting = { ...host, files: noted.files };
+    const codex = await findCodexProgram(input.env, codexPath, noting, input.signal).catch(
+      () => null,
+    );
     if (codex === null || input.signal.aborted) return COULD_NOT_LOOK;
-    if (codex === undefined) return { found: false };
+    if (codex === undefined) return { found: false, ...(noted.met() && { launcherRefused: true }) };
     const start = this.#options.start ?? spawnCodex;
     let process: CodexProcess;
     try {
@@ -342,8 +356,11 @@ export class CodexAdapter implements AgentAdapter {
       const read = account.limits === null ? undefined : codexLimits(account.limits);
       const none = asked && NO_PLAN.includes(account.account?.type ?? "");
       const limits = read ?? (none ? { windows: [], none: true as const } : undefined);
+      const said = account.version;
+      const old = said !== undefined && !isFrom(CODEX_ASKS_FROM, account.userAgent);
       return {
         found: true,
+        ...(old && { needs: "asks" as const, tooOld: said }),
         signedIn: account.signedIn,
         ...(account.version === undefined ? {} : { version: account.version }),
         ...(plan === undefined ? {} : { plan }),

@@ -84,6 +84,11 @@ describe("finishedUpTo", () => {
 });
 
 describe("pieceOf", () => {
+  it("#8949: a call says the words after an address and its punctuation", () => {
+    const reply = "看 https://a.example/x，然后重启。";
+    expect(pieceOf(reply, 0, reply.length).text).toContain("，然后重启。");
+  });
+
   it("#4658: a call names code, a table, a list and a link, each once, and reads the words around them", () => {
     const text = [
       "Here they are:",

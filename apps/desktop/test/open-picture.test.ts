@@ -15,20 +15,50 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import type * as FilePromises from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { crc32, deflateSync, inflateSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   MAX_OPENED_PICTURES,
   MAX_WAITING_PICTURE_OPENS,
   NO_ANSWER,
+  NO_APP,
+  NO_ROOM,
   NOT_A_PICTURE,
   NOT_NOW,
+  NOT_WRITTEN,
   OpenedPictures,
   pictureFileName,
+  savePicture,
   TOO_LARGE,
 } from "../src/main/open-picture.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+
+/** Stand-ins for a disk that fails. Unset, every call goes to the real one. */
+const disk = vi.hoisted(() => ({
+  /** Takes the place of writing the file a save has just made. */
+  write: undefined as ((path: string, file: FilePromises.FileHandle) => Promise<void>) | undefined,
+  remove: undefined as ((path: string) => Promise<void>) | undefined,
+}));
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof FilePromises>();
+  return {
+    ...fs,
+    open: async (path: string, flags?: string, mode?: number) => {
+      const file = await fs.open(path, flags, mode);
+      const { write } = disk;
+      if (flags === "wx" && write) file.writeFile = () => write(path, file);
+      return file;
+    },
+    rm: (path: string, options?: { force?: boolean }) =>
+      disk.remove ? disk.remove(path) : fs.rm(path, options),
+  };
+});
+afterEach(() => {
+  disk.write = undefined;
+  disk.remove = undefined;
+});
 
 /** A whole PNG of one pixel. */
 const PNG = [
@@ -154,6 +184,15 @@ describe("a picture opened in the default app", () => {
     expect(lstatSync(opened[0]!).isSymbolicLink()).toBe(true);
   });
 
+  it("#8087: a failed copy points to the picture menu even when only a preview can be saved", async () => {
+    const { root, pictures } = setUp({ choose: async () => root });
+    rmSync(root, { recursive: true });
+    expect(await pictures.open({ name: "hill.png", data: buffer(PNG) })).toEqual({
+      status: "failed",
+      message: "Clawtrate couldn't save a copy. Use the picture menu to save it in another folder.",
+    });
+  });
+
   it("#7508: only unavailable Downloads asks for a folder and cancellation or failed saves open nothing", async () => {
     let chosen: string | null = null;
     let asked = 0;
@@ -169,7 +208,10 @@ describe("a picture opened in the default app", () => {
     rmSync(root, { recursive: true });
     expect(await pictures.open(file)).toEqual({ status: "cancelled" });
     chosen = join(data, "missing");
-    expect(await pictures.open(file)).toMatchObject({ status: "failed" });
+    expect(await pictures.open(file)).toEqual({
+      status: "failed",
+      message: "Clawtrate couldn't save a copy. Use the picture menu to save it in another folder.",
+    });
     expect(opened).toHaveLength(1);
     chosen = join(data, "other");
     mkdirSync(chosen);
@@ -181,6 +223,77 @@ describe("a picture opened in the default app", () => {
     expect(opened[1]).toBe(join(chosen, "one 2.png"));
     expect(readFileSync(join(chosen, "one.png"), "utf8")).toBe("mine");
     expect(asked).toBe(3);
+  });
+
+  it("#8968: a save that fails takes its own unfinished file away and leaves the files that were there", async () => {
+    const { root, data, pictures, opened } = setUp({ choose: async () => join(data, "other") });
+    const other = join(data, "other");
+    mkdirSync(other);
+    writeFileSync(join(root, "one.png"), "mine");
+    writeFileSync(join(other, "one.png"), "mine too");
+    const begun: string[] = [];
+    disk.write = async (path, file) => {
+      await file.write(Buffer.from(PNG.slice(0, 20)));
+      begun.push(path);
+      throw Object.assign(new Error("EIO"), { code: "EIO" });
+    };
+    const file = { name: "one.png", data: buffer(PNG) };
+    expect(await pictures.open(file)).toEqual({
+      status: "failed",
+      message: "Clawtrate couldn't save a copy. Use the picture menu to save it in another folder.",
+    });
+    expect(begun).toEqual([join(root, "one 2.png"), join(other, "one 2.png")]);
+    expect(opened).toEqual([]);
+    for (const [folder, words] of [
+      [root, "mine"],
+      [other, "mine too"],
+    ] as const) {
+      expect(readdirSync(folder)).toEqual(["one.png"]);
+      expect(readFileSync(join(folder, "one.png"), "utf8")).toBe(words);
+    }
+    // Trying again takes the same name: no unfinished file is in its way.
+    disk.write = undefined;
+    expect(await pictures.open(file)).toMatchObject({ status: "opened" });
+    expect(opened).toEqual([join(root, "one 2.png")]);
+  });
+
+  it("#8968: a file or a link that took the unfinished file's name stays when the save fails", async () => {
+    const { root, data } = setUp();
+    const theirs = join(data, "theirs.png");
+    writeFileSync(theirs, "theirs");
+    for (const [name, replace] of [
+      ["file.png", (path: string) => writeFileSync(path, "theirs")],
+      ["link.png", (path: string) => symlinkSync(theirs, path)],
+    ] as const) {
+      disk.write = async (path) => {
+        unlinkSync(path);
+        replace(path);
+        throw new Error("EIO");
+      };
+      await expect(savePicture(data, root, name, Uint8Array.from(PNG))).rejects.toThrow("EIO");
+      expect(readFileSync(join(root, name), "utf8")).toBe("theirs");
+    }
+    expect(lstatSync(join(root, "link.png")).isSymbolicLink()).toBe(true);
+  });
+
+  it("#8968: a failed save gives the write's own reason, also when its file can't be closed or taken away", async () => {
+    const { root, data } = setUp();
+    const full = Object.assign(new Error("ENOSPC"), { code: "ENOSPC" });
+    const refusedToGo: string[] = [];
+    disk.remove = async (path) => {
+      refusedToGo.push(path);
+      throw Object.assign(new Error("EPERM"), { code: "EPERM" });
+    };
+    disk.write = async (_path, file) => {
+      const close = file.close.bind(file);
+      file.close = async () => {
+        await close();
+        throw Object.assign(new Error("EIO"), { code: "EIO" });
+      };
+      throw full;
+    };
+    await expect(savePicture(data, root, "one.png", Uint8Array.from(PNG))).rejects.toBe(full);
+    expect(refusedToGo).toEqual([join(root, "one.png")]);
   });
 
   it("#1385: only a whole PNG is written and opened, whatever it is named; anything else is refused and nothing is written", async () => {
@@ -391,11 +504,31 @@ describe("a picture opened in the default app", () => {
   });
 
   it("#1385: a system refusal says the picture was saved and keeps system details private", async () => {
-    const { pictures } = setUp({ answer: "No application knows how to open this file." });
+    const { pictures } = setUp({
+      answer: "No application knows how to open /private/harbour.png.",
+    });
     expect(await pictures.open({ name: "harbour.png", data: buffer(PNG) })).toMatchObject({
       status: "failed",
-      message: "The default app didn’t open the picture.",
+      message: NO_APP,
       saved: { downloads: true },
     });
+  });
+
+  it("#7146: a failed save suggests what to do without showing a path or a system code", async () => {
+    for (const code of ["ENOSPC", "EDQUOT", "EACCES", "EROFS", "EIO"]) {
+      const { root, pictures, opened } = setUp({
+        choose: async () => {
+          throw Object.assign(new Error(`${code}: /private/harbour.png`), { code });
+        },
+      });
+      rmSync(root, { recursive: true });
+      const answer = await pictures.open({ name: "harbour.png", data: buffer(PNG) });
+      expect(answer).toEqual({
+        status: "failed",
+        message: code === "ENOSPC" || code === "EDQUOT" ? NO_ROOM : NOT_WRITTEN,
+      });
+      expect(opened).toEqual([]);
+    }
+    expect([NO_ROOM, NOT_WRITTEN, NO_APP].join(" ")).not.toMatch(/\bE[A-Z]+\b|\//);
   });
 });
