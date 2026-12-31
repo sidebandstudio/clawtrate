@@ -106,6 +106,7 @@ const LEFT_OUT = {
     "appearance/theme-panel-place.ts writePreference(KEY",
     "app-settings.ts deviceSwitch(useShowCommands",
     "app-settings.ts deviceSwitch(useShowThinking",
+    "import/left-out.ts writePreference(key(computer)",
     "panel-width.ts writePreference(KEY",
     "panel-width.ts writePreference(READING_KEY",
     'preferences.ts deviceSwitch("commands"',

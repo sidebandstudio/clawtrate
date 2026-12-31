@@ -1,5 +1,5 @@
 // Bring your bots over: one sheet, opened from the first run or the machine's ready page. The
-// sources found, then a source's bots, every one ticked, each with what it runs on; one press
+// sources found, then a source's bots, each with what it runs on; one press
 // brings them over in the engine, which carries on after Close. Then what came, Open and Undo, and
 // what stayed behind in plain groups. The sources are only read.
 import {
@@ -23,6 +23,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS } from "../setup/first-run-words.ts";
 import { decidesItself } from "../bots/decides-itself.ts";
 import { BringAsks, askingOf, asksOf, choiceOf, hasLimits, type AskChoice } from "./AskFirst.tsx";
+import { keepLeftOut, leftOutOn } from "./left-out.ts";
 import { FolderNote } from "./BringParts.tsx";
 export { BringNotice, BringOverRow, FolderNote, type StartNotices } from "./BringParts.tsx";
 import {
@@ -101,9 +102,11 @@ export function chooseLine(bot: ImportBotPreview, anyBefore: boolean, as?: strin
   return [...parts, unread > 0 && W.cantBeRead(unread)].filter(Boolean).join(" · ");
 }
 
-/** The press: how many bots go over, or only what is new when one was brought before. */
+/** The press: count new bots even when updating others. */
 export function pressWords(chosen: readonly ImportBotPreview[]): string {
-  return chosen.some((bot) => bot.before) ? W.bringNew : W.bring(chosen.length);
+  const added = chosen.filter((bot) => !bot.before).length;
+  if (added === chosen.length) return W.bring(added);
+  return added === 0 ? W.bringNew : W.bringNewAnd(added);
 }
 
 function Head({
@@ -461,10 +464,13 @@ function Choose({
   const state = useBridgeIfAny()?.getState() ?? null;
   const connection = state?.connection;
   const agents: readonly StartRow[] = state === null ? found : startRows(found, state);
+  // A retry has its own selection. On a fresh visit remember what this device left out.
+  const [leftOut] = useState(() => leftOutOn(connection?.gatewayId));
   const startsTicked = (bot: ImportBotPreview) =>
     tickedAtFirst(bot) &&
-    (!recovery ||
-      (Object.hasOwn(recovery.choices, bot.source) && !recovery.finished.has(bot.source)));
+    (recovery
+      ? Object.hasOwn(recovery.choices, bot.source) && !recovery.finished.has(bot.source)
+      : !leftOut.has(bot.source));
   const [asks, setAsks] = useState(kept?.asks ?? runAsks);
   const [ticked, setTicked] = useState(() => {
     // The new preview can narrow the last press, never widen it.
@@ -512,7 +518,12 @@ function Choose({
     return start === null ? [] : [[bot.source, start] as const];
   });
   if (given.length > 0) setHeld({ ...held, ...Object.fromEntries(given) });
+  // A refresh or recovery can leave a box empty without the person ever clearing it.
+  const cleared = useRef(new Set(kept?.cleared));
   const selection = (): HomeChoices => ({
+    cleared: home.bots
+      .filter(({ source }) => cleared.current.has(source) && !ticked.has(source))
+      .map(({ source }) => source),
     bots: new Map(
       home.bots.map(({ source, before, unfinished }) => [
         source,
@@ -575,12 +586,15 @@ function Choose({
     asks,
     where,
   );
-  const toggle = (source: string) =>
+  const toggle = (source: string) => {
+    if (ticked.has(source)) cleared.current.add(source);
+    else cleared.current.delete(source);
     setTicked((was) => {
       const next = new Set(was);
       if (!next.delete(source)) next.add(source);
       return next;
     });
+  };
   return (
     <>
       <Head title={W.from(home.product)} onBack={() => onBack(selection())} onClose={onClose} />
@@ -1283,6 +1297,7 @@ export type View =
 
 /** What the person left on a home's page. A fresh preview supplies all the bot details. */
 type HomeChoices = {
+  cleared?: readonly string[];
   bots: ReadonlyMap<
     string,
     { ticked: boolean; before: boolean; unfinished: boolean; asked: boolean }
@@ -1571,6 +1586,11 @@ export function BringBotsOver({
               return;
           }
           if (!sameEngine()) return;
+          keepLeftOut(
+            connection?.gatewayId,
+            only === undefined ? (selection.cleared ?? []) : [],
+            chosen.map((bot) => bot.source),
+          );
           setRunAsks(choice);
           remember(selection);
           over.start(choosing.id, choosing.product, chosen, choosing.path);
