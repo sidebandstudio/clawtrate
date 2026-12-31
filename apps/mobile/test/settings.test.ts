@@ -1078,6 +1078,18 @@ describe("#6407: the engine that the Clawtrate app on a Mac runs", () => {
     act(() => renderer.unmount());
   });
 
+  it("names the computer by its number beside another Mac of that name", () => {
+    const { renderer, one, two, machines } = pairedSettings(true, undefined, { withApp: true });
+    Object.assign(one.engineSession!, { withApp: true });
+    act(() => machines.set([one, two]));
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(shown(renderer, "engine-update-row-line")).toEqual([
+      "The Clawtrate app on Garden Mac 2 updates it. Update the app there.",
+    ]);
+    act(() => renderer.unmount());
+  });
+
   it("while it is away, its page says so too, and promises no check once it is back", () => {
     const { renderer } = pairedSettings(false, undefined, { withApp: true });
     press(renderer, "gateway-details-open");

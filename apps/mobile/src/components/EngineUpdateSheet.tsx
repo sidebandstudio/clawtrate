@@ -5,7 +5,7 @@ import { repairFor, type ConnectionState, type EngineUpdateState } from "@clawtr
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Modal, ScrollView, useWindowDimensions, View } from "react-native";
 import { FIRST_RUN_WORDS } from "../../../../packages/ui/src/setup/first-run-words.ts";
-import { sharedMachineInside } from "../machine.ts";
+import { computerName, sharedMachineInside } from "../machine.ts";
 import {
   appUpdatesIt,
   mayUpdateEngine,
@@ -217,7 +217,7 @@ export function EngineUpdate({ runtime, onClose }: { runtime: Runtime; onClose: 
   return (
     <EngineUpdateSheet
       view={
-        appUpdatesIt(runtime, engineUpdate) ??
+        appUpdatesIt(runtime, () => computerName(runtime), engineUpdate) ??
         updateView(update, { computer, working: workingBots(state).map(redact), connected })
       }
       update={update}

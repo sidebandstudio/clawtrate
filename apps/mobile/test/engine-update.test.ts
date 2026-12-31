@@ -11,7 +11,6 @@ import {
 import { describe, expect, it } from "vitest";
 import { appUpdatesIt, updateView } from "../src/presentation/engine-update.ts";
 import { stripFor } from "../src/presentation/strip.ts";
-import type { Runtime } from "../src/runtime.ts";
 
 const strip = (status: ConnectionState["status"], restarting: boolean) =>
   stripFor(
@@ -199,46 +198,32 @@ describe("#4704: on iPhone, an update that waits for the bots before its restart
 });
 
 describe("#6407: on iPhone, the update of an engine that the Clawtrate app on a Mac runs", () => {
-  /** The first of the paired computers, all called Studio: whether the app runs each one's engine. */
-  const paired = (...withApp: (boolean | undefined)[]) => {
-    const machines = { get: () => all };
-    const all: Runtime[] = withApp.map(
-      (runs) =>
-        ({
-          client: { state: { connection: { ...initialState.connection, computer: "Studio" } } },
-          engineSession: { computer: "studio", named: true, withApp: runs },
-          machines,
-          redact: (text: string) => text,
-        }) as unknown as Runtime,
-    );
-    return all[0]!;
-  };
   const refused = { phase: "failed", reason: "not-packaged" } as const;
-  const title = (...withApp: (boolean | undefined)[]) =>
-    appUpdatesIt(paired(...withApp), undefined)?.title;
+  const of = (withApp: boolean | undefined, update?: EngineUpdateState) =>
+    appUpdatesIt(
+      { engineSession: { ...(withApp !== undefined && { withApp }) } },
+      () => "Studio",
+      update,
+    );
 
-  it("names the computer, numbered only beside another Mac of that name", () => {
-    expect(title(true)).toBe("The Clawtrate app on Studio updates it.");
-    expect(title(true, false)).toBe("The Clawtrate app on Studio updates it.");
-    expect(title(true, true)).toBe("The Clawtrate app on Studio 1 updates it.");
-    expect(title(false)).toBeUndefined();
-    expect(title(undefined)).toBeUndefined();
+  it("is the app's there; one that runs in the background, or is too old to say, has its own", () => {
+    for (const update of [undefined, refused]) {
+      expect(of(true, update)).toEqual({
+        title: "The Clawtrate app on Studio updates it.",
+        line: "Update the app there.",
+        secondary: [],
+      });
+      expect(of(false, update)).toBeNull();
+      expect(of(undefined, update)).toBeNull();
+    }
   });
 
-  it("stands in for a check that wasn't sent or was refused, never for anything else the engine said", () => {
-    const own = paired(true);
-    const words = {
-      title: "The Clawtrate app on Studio updates it.",
-      line: "Update the app there.",
-      secondary: [],
-    };
-    expect(appUpdatesIt(own, undefined)).toEqual(words);
-    expect(appUpdatesIt(own, refused)).toEqual(words);
+  it("is said in place of a refused check, never of anything else the engine said", () => {
     for (const other of [
       { ...refused, asked: true },
       { phase: "failed", reason: "no-feed" },
       { phase: "available", current: "1.0.0", newest: "1.2.0" },
     ] satisfies EngineUpdateState[])
-      expect(appUpdatesIt(own, other)).toBeNull();
+      expect(of(true, other)).toBeNull();
   });
 });

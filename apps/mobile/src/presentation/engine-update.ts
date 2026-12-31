@@ -21,8 +21,6 @@ import {
 } from "../../../../packages/engine/src/update-words.ts";
 import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
-import { computerName } from "../machine-name.ts";
-import type { Runtime } from "../runtime.ts";
 
 export const updateOn = (computer: string) => `Update Clawtrate on ${computer}`;
 /** Where the phone says a dropped connection, while the update restarts the engine. */
@@ -169,22 +167,25 @@ export function updateEnded(update: EngineUpdateState | undefined) {
   );
 }
 
+type WithSession = { engineSession?: { withApp?: boolean } };
+
 /**
  * The engine that the Clawtrate app on a computer runs is updated with that app: a check of it can
  * only fail, so none is sent.
  */
-export const updatesWithApp = ({ engineSession }: Pick<Runtime, "engineSession">): boolean =>
+export const updatesWithApp = ({ engineSession }: WithSession): boolean =>
   engineSession?.withApp === true;
 
 /** What such an engine's update says in place of a check. Null for any other, or one too old to say. */
 export const appUpdatesIt = (
-  runtime: Runtime,
+  runtime: WithSession,
+  computer: () => string,
   update: EngineUpdateState | undefined,
 ): UpdateView | null =>
   updatesWithApp(runtime) &&
   (!update || (update.phase === "failed" && update.reason === "not-packaged" && !update.asked))
     ? {
-        title: updatedByApp(` on ${computerName(runtime)}`),
+        title: updatedByApp(` on ${computer()}`),
         line: UPDATE_THE_APP,
         secondary: [],
       }

@@ -137,6 +137,7 @@ import {
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import type { Permission } from "../host/push.ts";
 import {
+  computerName,
   machineInside,
   machineLabel,
   sharedMachineInside,
@@ -932,7 +933,7 @@ function GatewayDetails({
   const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
   const press = (which: MarkButton["press"]) => void mark?.model[which]();
   const problem = gatewayProblem(connection, machine);
-  const byApp = appUpdatesIt(runtime, undefined);
+  const byApp = appUpdatesIt(runtime, () => computerName(runtime), undefined);
   const actions = gatewayActions(connection);
   const server = serverWords(connection);
   const stamp = gatewayStamp(connection);
@@ -1305,7 +1306,7 @@ export function Settings({
         ? `Couldn't read this. ${[...new Set(facts.unread.map((file) => redact(file.reason)))].join(" ")}`
         : null;
   const canUpdate = manage && (connected || asked);
-  const byApp = canUpdate ? appUpdatesIt(runtime, update) : null;
+  const byApp = canUpdate ? appUpdatesIt(runtime, () => computerName(runtime), update) : null;
   const updateWords =
     canUpdate && machine !== undefined && update
       ? updateView(update, {
