@@ -180,6 +180,23 @@ describe("thin", () => {
     expect(record.snapshot(taskId)).toEqual(chat);
   });
 
+  it("#8984: a call an agent named thinking keeps its input, which comes only once, in a piece in between", () => {
+    const record = testRecord();
+    const { taskId, turnId } = working(record, "a");
+    const pieces = [{}, { input: { question: "Tides?" } }, {}, {}];
+    pieces.forEach((more, n) => {
+      const status = n === 3 ? "completed" : "running";
+      const payload = { turnId, itemId: "call", kind: "thinking", title: "Ask", status, ...more };
+      record.commit({ id: `item-${n}`, kind: "turn.item", payload, at: 2001 + n });
+    });
+    all(record);
+    const inputs = record
+      .eventsAfter(0, { taskId })
+      .filter((event) => event.payload.itemId === "call")
+      .map((event) => event.payload.input);
+    expect(inputs).toEqual([undefined, { question: "Tides?" }, undefined]);
+  });
+
   it("#8984: a record an earlier engine went through, which passed over thoughts, is gone through once more", () => {
     const path = recordPath();
     const record = testRecord(path);

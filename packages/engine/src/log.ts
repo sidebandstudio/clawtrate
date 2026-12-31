@@ -55,6 +55,9 @@ export type ThinnedReplies = Map<string, { sequence: number; first: boolean }>;
  * follower that reads the rest ends with the same chat, and no cursor has to move. One small batch a
  * call; false once there is nothing old left to look at.
  *
+ * A piece of a thought has six fields. One with more is of a call its agent named so, and carries
+ * what comes only once, such as the call's input: it stays.
+ *
  * `replies` is what the calls before met last of each reply still under way. An engine started again
  * begins with none, and leaves a piece or two more of a reply it was in the middle of.
  */
@@ -67,6 +70,7 @@ export function thin(db: DatabaseSync, now: number, replies: ThinnedReplies): bo
     `SELECT sequence, occurred_at, octet_length(payload_json) AS bytes,
        CASE WHEN kind = 'bot.message' THEN task_id || (payload_json -> '$.messageId')
          WHEN kind = 'item.changed' AND payload_json ->> '$.kind' = 'thinking'
+           AND (SELECT count(*) FROM json_each(payload_json)) = 6
            THEN (payload_json -> '$.turnId') || (payload_json -> '$.itemId') END AS reply,
        CASE WHEN kind IN ('bot.message', 'item.changed') THEN payload_json ->> '$.status' END
          AS status
