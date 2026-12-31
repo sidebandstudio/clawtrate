@@ -719,7 +719,7 @@ function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
     const once = request.options.find((option) => ALLOW_ONCE.has(option.id));
     return once && { optionId: once.id };
   }
-  // Never beside an option: who may answer is judged by that one (`request.answer` in `server.ts`).
+  // Several options chosen together, or one: never both.
   if (optionIds !== undefined)
     return optionId === undefined ? severalOf(request, optionIds) : undefined;
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;

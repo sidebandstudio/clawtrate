@@ -773,6 +773,26 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(drafts.aside(place)).toBe("Keep this message");
   });
 
+  it("#6256: in a helper's card, an option chosen after typing is marked, and Send sends the options and not the words", async () => {
+    const { chat, renderer, runtime, target } = await helperChat([
+      { ...ASKING[0]!, several: true } as ScriptStep,
+    ]);
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    const place = runtime.drafts.place(chat.me.client.state.connection, target.key).key;
+    await act(async () => one(renderer, "question-own").props.onChangeText("Old bridge"));
+    await press(one(renderer, "question-option-A"));
+    expect(one(renderer, "question-own").props.value).toBe("");
+    expect(runtime.drafts.questionId(place)).toBeNull();
+    expect(textOf(one(renderer, "question-progress"))).toBe("1 chosen");
+    await press(one(renderer, "question-option-B"));
+    expect(textOf(one(renderer, "question-progress"))).toBe("2 chosen");
+    await press(one(renderer, "question-send"));
+    await waitForScreen(() => chat.sent("request.answer").length > 0);
+    expect(chat.sent("request.answer")).toMatchObject([
+      { answer: { optionIds: ["lake", "ridge"] } },
+    ]);
+  });
+
   it("#8202: a private answer survives folding but is never saved for another launch", async () => {
     const { renderer, runtime, target, chat, storage } = await helperChat([
       { ...ASKING[0]!, secret: true } as ScriptStep,

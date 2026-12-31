@@ -70,7 +70,7 @@ it("#6256: options that aren't several of the question's own are refused, and it
   });
   for (const optionIds of [[], ["1", "1"], ["1", "9"], ["1", "decline"], "13", null])
     expect(give("beds", { optionIds }), String(optionIds)).toBe(NOT_AN_ANSWER);
-  // Who may answer is judged by the one option, so it never brings others along.
+  // One option and several are two kinds of answer.
   expect(give("beds", { optionId: "cancel", optionIds: ["1", "3"] })).toBe(NOT_AN_ANSWER);
   for (const id of ["one", "approval"])
     expect(give(id, { optionIds: ["1", "3"] }), id).toBe(NOT_AN_ANSWER);

@@ -560,6 +560,28 @@ describe("the composer during a run", () => {
     });
   });
 
+  it("#6256: over a question that takes several answers the box says to choose, not to pick one", () => {
+    const several = {
+      ...question(),
+      questions: [
+        {
+          ...{ id: "beds", header: "", question: "Which beds?", optionsOmitted: 0 },
+          options: [{ index: 0, label: "North", description: null, value: null }],
+          ...{ multiSelect: true, allowsOther: true },
+        },
+      ],
+    };
+    const asking = run({
+      state: "waiting",
+      pendingCards: [{ id: several.id, kind: "question", since: NOW }],
+    });
+    const engine = { ...otto, engine: true, canAnswer: true };
+    expect(composerFor(transcript([asking], { questions: [several] }), engine)).toMatchObject({
+      placeholder: "Type your answer, or choose above",
+      answers: several,
+    });
+  });
+
   it("F-468: an engine question left open after its run ends never holds a later message", () => {
     const engine = { ...otto, engine: true };
     for (const state of ["stopped", "failed", "completed"] as const) {

@@ -604,6 +604,8 @@ function Pending({
       refused: null,
       waiting: false,
     }));
+    // Words typed on this card would still be what Send sends (`choicesFor`).
+    if (place && !instant && !onOwn && typedHere()) box.set(place, "");
     if (instant) answer(choices);
   };
   const type = (item: QuestionItem, own: string) => {

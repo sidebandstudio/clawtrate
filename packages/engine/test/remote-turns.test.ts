@@ -5795,6 +5795,18 @@ describe("the home's remote adapter", () => {
       expect(said(`bad-${at_}`, bad)).toBeUndefined();
   });
 
+  it("#6256: a question from another computer that says anything but yes to several answers is shown on no card", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const options = [{ id: "1", label: "North" }];
+    const about = { kind: "question", status: "open", prompt: "Which beds?", options };
+    for (const several of [true, "yes", 1])
+      at.event({ type: "request", turnId: "t1", id: `q-${several}`, ...about, several });
+    expect(at.seen.filter(({ type }) => type === "request")).toMatchObject([
+      { id: "q-true", several: true },
+    ]);
+  });
+
   it("#2531: a call a rule stopped there is said in the home's words, and only for a rule of that bot's own", async () => {
     const at = await opened({ rules: { deny: ["shell"], writeOnly: ["habits.md"] } });
     await at.start("t1");
