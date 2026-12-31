@@ -842,7 +842,6 @@ export class ClaudeSession implements AgentSession {
     if (this.#turn) this.#endTurn(this.#turn, { outcome: "stopped" });
     const query = this.#query;
     this.#query = null;
-    this.#startWait?.stop.abort();
     this.#prompts.end();
     query?.close();
     this.#emit({ type: "session", status: "closed" });
@@ -1780,6 +1779,7 @@ export class ClaudeSession implements AgentSession {
     const event = this.#secrets.value(raw);
     this.#open.track(event);
     if (event.type === "session") this.#state = event;
+    if (this.#state.status === "closed") this.#startWait?.stop.abort();
     if (event.type === "notice" && this.#listeners.size === 0) {
       if (this.#unheard.length < UNHEARD_NOTICES) this.#unheard.push(event);
       return;
