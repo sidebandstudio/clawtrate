@@ -1094,7 +1094,7 @@ describe("#6407: the engine that the Clawtrate app on a Mac runs", () => {
     // By the computer's name alone.
     act(() => machines.set([two]));
     press(renderer, "gateway-details-open");
-    press(renderer, "machine-open-2");
+    press(renderer, "machine-open");
     expect(two.send).toHaveBeenCalledExactlyOnceWith(check);
     act(() => second.update((state) => ({ ...state, ...refused })));
     expect(shown(renderer, "engine-update-row-line")).toEqual([
