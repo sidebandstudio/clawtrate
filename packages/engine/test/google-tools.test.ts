@@ -680,8 +680,24 @@ on its way. It comes to <b>&#8364;20</b>, not &#x20AC;25&#133;</p>
   );
   // Lines laid out by hand stay, and a code that isn't one is left as it is.
   expect(
-    await html("One<br>two<br><br><br>three<pre>a  1\nb  2</pre>&nosuch; &#99999999; R&D"),
-  ).toBe("One\ntwo\n\nthree\na 1\nb 2\n&nosuch; &#99999999; R&D");
+    await html("One<br>two<br><br><br>three<pre>a  1\n  b  2</pre>&nosuch; &#99999999; R&D"),
+  ).toBe("One\ntwo\n\nthree\na  1\n  b  2\n&nosuch; &#99999999; R&D");
+  // A sign that begins no tag is the sender's, and one in quotes ends none.
+  expect(await html("<p>Age < 12, I <3 it, &#163 5</p>")).toBe("Age < 12, I <3 it, £ 5");
+  expect(await html(`<a title="A > B" href="https://a.example">Go</a> on`)).toBe(
+    "Go [1] on\n[1] https://a.example",
+  );
+  expect(await html(`<p class="big>Still</p> <b>here</b>`)).toBe("Still\nhere");
+  // An address written inside another value isn't where the link goes.
+  expect(
+    await html(`<a title=' href="https://bank.example"' href="https://a.example">Go</a>`),
+  ).toBe("Go [1]\n[1] https://a.example");
+  // Two parts of a mail count their links together.
+  const part = (address: string) => textIn("text/html", `<a href="${address}">Go</a>`);
+  const parts = [part("https://a.example"), part("https://b.example")];
+  expect(await body({ mimeType: "multipart/mixed", headers: [], parts })).toBe(
+    "Go [1]\nGo [2]\n[1] https://a.example\n[2] https://b.example",
+  );
   // The search list writes them too.
   s.fake.messages = [{ id: "m1", snippet: "Don&#39;t wait &amp;amp; see", payload: {} }];
   expect(await read({})).toMatchObject({ messages: [{ snippet: "Don't wait &amp; see" }] });
@@ -700,6 +716,13 @@ it("#8734: the long addresses of a newsletter never cost its words, and the bot 
   const listed = read.split("\n").filter((line) => /^\[\d+\] /.test(line));
   expect(listed.every((line) => line.endsWith("x".repeat(400)))).toBe(true);
   expect(read.endsWith(`\n(${60 - listed.length} more link addresses don't fit here.)`)).toBe(true);
+  // A mail too long itself says that its links' addresses are missing, and never half a number.
+  const link = `<a href="https://news.example/${"x".repeat(80)}">Go</a>`;
+  const early = (await body(textIn("text/html", `${link} ${"y".repeat(20_000)}`)))!;
+  expect(early).toMatch(/^Go \[1\] y+…\n\(1 more link addresses don't fit here\.\)$/);
+  expect(early.length).toBeLessThanOrEqual(16_000);
+  const late = (await body(textIn("text/html", `${"y".repeat(15_934)} ${link}`)))!;
+  expect(late).toMatch(/^y+ Go…\n\(1 more/);
 });
 
 it("#8734: a mail built to be slow to read is read at once", async () => {
@@ -712,6 +735,11 @@ it("#8734: a mail built to be slow to read is read at once", async () => {
     "<img alt=' ",
     "\u200b ",
     "<a href='https://a.example/'>",
+    '<a title="',
+    '<a =">',
+    "<a = = ",
+    "< ",
+    "<pre> \n",
   ];
   for (const piece of slow) {
     const began = performance.now();
@@ -743,6 +771,7 @@ it("#8735: a bot hears which files a mail has, also when it has no words", async
   const most = await message({ mimeType: "multipart/mixed", parts: many }, file("last.pdf"));
   expect(most.files).toHaveLength(50);
   expect(most).toMatchObject({ files_left_out: 1 });
+  expect(await message(...many, file("last.pdf"))).toMatchObject({ files_left_out: 1 });
   expect(s.fake.api.filter((path) => path.includes("/attachments/"))).toEqual([]);
 });
 
@@ -873,7 +902,7 @@ it("#3634: HTML is read in one pass, a script or style dropped, an unclosed one 
   s.fake.messages = [
     html("<p>Dock A</p><script>alert(1)</script><style>p{}</style>Dock&nbsp;B &amp; C<br>", "m1"),
     html(`Opens <b>today</b>${"<script".repeat(20_000)}`, "m2"),
-    html(`Before${"<".repeat(20_000)}`, "m3"),
+    html(`Before${"<b".repeat(20_000)}`, "m3"),
   ];
   const read = async (id: string) =>
     (

@@ -182,7 +182,7 @@ function attached(part: Record<string, unknown>): boolean {
   return typeof disposition === "string" && /^\s*attachment\b/i.test(disposition);
 }
 
-/** One of the message's own text parts: its words, or where Gmail stores them apart (`stored`). */
+/** One of the message's own text parts, as written, or where Gmail stores it apart (`stored`). */
 interface TextPart {
   html: boolean;
   charset: string;
@@ -190,7 +190,11 @@ interface TextPart {
   stored?: string;
 }
 
-const plain = (words: string, html: boolean) => cut(html ? htmlText(words) : words, Infinity);
+/** The number of each address that a message's text links to. */
+type Links = Map<string, number>;
+
+const plain = (words: string, html: boolean, links: Links = new Map()) =>
+  cut(html ? htmlText(words, links) : words, Infinity);
 
 function textPart(part: Record<string, unknown>, html: boolean): TextPart {
   const type = header(part.headers, "content-type");
@@ -203,7 +207,7 @@ function textPart(part: Record<string, unknown>, html: boolean): TextPart {
   return {
     html,
     charset,
-    text: plain(decoded(data, charset, true), html),
+    text: decoded(data, charset, true),
     ...(stored && { stored: attachmentId }),
   };
 }
@@ -220,7 +224,7 @@ function textsOf(part: Record<string, unknown>, depth = 0): TextPart[] {
   const type = typeof part.mimeType === "string" ? part.mimeType.toLowerCase() : "";
   if (type === "text/plain" || type === "text/html") {
     const own = textPart(part, type === "text/html");
-    return own.text || own.stored ? [own] : [];
+    return plain(own.text, own.html) || own.stored ? [own] : [];
   }
   if (depth >= 8) return [];
   const parts = list(part.parts)
@@ -237,9 +241,7 @@ function textsOf(part: Record<string, unknown>, depth = 0): TextPart[] {
 function filesOf(part: Record<string, unknown>, depth = 0): string[] {
   if (attached(part)) return [cut(part.filename, FIELD_CHARS) || cut(part.mimeType, FIELD_CHARS)];
   if (depth >= 8) return [];
-  return list(part.parts)
-    .slice(0, 50)
-    .flatMap((child) => filesOf(record(child), depth + 1));
+  return list(part.parts).flatMap((child) => filesOf(record(child), depth + 1));
 }
 
 /** The names HTML gives U+00A0 to U+00FF, in their order. */
@@ -267,7 +269,7 @@ const ENTITIES = new Map<string, string>([
 
 /** Text with each character that HTML writes as a code put back, once: `&amp;lt;` is `&lt;`. */
 const unescaped = (text: string) =>
-  text.replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]+\d*));/gi, (whole, ten, sixteen, name) => {
+  text.replace(/&(?:#(\d+);?|#x([\da-f]+);?|([a-z]+\d*);)/gi, (whole, ten, sixteen, name) => {
     if (name) return ENTITIES.get(name) ?? whole;
     const code = ten ? Number(ten) : parseInt(sixteen, 16);
     // HTML reads these as the characters Windows has there, such as 146 for ’.
@@ -279,8 +281,6 @@ const unescaped = (text: string) =>
 /** What begins and ends on a line of its own. */
 const BLOCK =
   /^(?:address|article|blockquote|center|d[dlt]|div|footer|form|h[1-6r]|header|li|main|nav|ol|p|pre|section|table|tr|ul)$/;
-const HREF = /\shref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i;
-const ALT = /\salt\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"']+))/i;
 
 /** An address without what people leave out when they write it. */
 const bare = (address: string) =>
@@ -289,25 +289,43 @@ const bare = (address: string) =>
     .replace(/\/$/, "")
     .toLowerCase();
 
-const attribute = (tag: string, name: RegExp) => {
-  const found = name.exec(tag);
-  return unescaped(found?.[1] ?? found?.[2] ?? found?.[3] ?? "")
-    .replace(/\s+/g, " ")
-    .trim();
+/** A tag's attribute, the first of that name: never one written inside another's value. */
+const attribute = (tag: string, name: string) => {
+  const inside = tag.replace(/^<[^\s/]*/, "");
+  for (const [, key, ...values] of inside.matchAll(
+    /([^\s=>"'/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?/g,
+  ))
+    if (key!.toLowerCase() === name)
+      return unescaped(values.find((value) => value !== undefined) ?? "")
+        .replace(/\s+/g, " ")
+        .trim();
+  return "";
 };
+
+/** Where the tag that opens at `open` ends: a ">" in an attribute's quotes is not its end. */
+function tagEnd(html: string, open: number): number {
+  const mark = />|=\s*(["'])/g;
+  mark.lastIndex = open;
+  for (let found = mark.exec(html); found; found = mark.exec(html)) {
+    if (found[1] === undefined) return found.index;
+    const quote = html.indexOf(found[1], mark.lastIndex);
+    // Never closed: a ">" ends it after all, or every word after it would be lost.
+    if (quote === -1) return html.indexOf(">", open);
+    mark.lastIndex = quote + 1;
+  }
+  return -1;
+}
 
 /**
  * HTML as plain text, in one pass: a line for each block, a picture as the words it has for who
  * can't see it, and nothing of a comment, script, style or title. An unclosed one ends the text, as
- * an unclosed tag does. A link has a number after its words, and its address stands under the text,
- * so that the long addresses of a newsletter never push its words past the limit.
+ * an unclosed tag does. A link has a number after its words, from `links`, which gets its address.
  */
-function htmlText(html: string): string {
+function htmlText(html: string, links: Links): string {
   // Only A to Z folded, so every offset in `lower` is the same in `html`: a full lowercasing can
   // lengthen the text (İ becomes two characters) and move a tag out from under its index.
   const lower = html.replace(/[A-Z]/g, (letter) => String.fromCharCode(letter.charCodeAt(0) + 32));
   const lines: string[] = [];
-  const links = new Map<string, number>();
   let line = "";
   let link: { address: string; words: string } | undefined;
   let pre = false;
@@ -327,10 +345,8 @@ function htmlText(html: string): string {
   };
   const endLine = (blank: boolean) => {
     // Newsletters fill the line under their subject with characters nobody sees.
-    const said = line
-      .replace(/[\p{Cf}\u034f]/gu, "")
-      .replace(/\s+/g, " ")
-      .trim();
+    const seen = line.replace(/[\p{Cf}\u034f]/gu, "");
+    const said = pre ? seen.trimEnd() : seen.replace(/\s+/g, " ").trim();
     if (said || (blank && lines.at(-1) !== "")) lines.push(said);
     line = "";
   };
@@ -359,7 +375,13 @@ function htmlText(html: string): string {
       at = end + 3;
       continue;
     }
-    const close = html.indexOf(">", open + 1);
+    if (!/[a-z/!?]/.test(lower[open + 1] ?? "")) {
+      // No tag begins so: it is the sign a person wrote.
+      say("<");
+      at = open + 1;
+      continue;
+    }
+    const close = tagEnd(html, open);
     if (close === -1) break;
     const inside = lower.slice(open + 1, close);
     const closing = inside.startsWith("/");
@@ -376,9 +398,9 @@ function htmlText(html: string): string {
       say(" ");
     } else if (name === "a") {
       endLink();
-      const address = closing ? "" : attribute(html.slice(open, close), HREF);
+      const address = closing ? "" : attribute(html.slice(open, close), "href");
       if (/^https?:\/\/\S+$/i.test(address)) link = { address, words: "" };
-    } else if (name === "img") say(` ${attribute(html.slice(open, close), ALT)} `);
+    } else if (name === "img") say(` ${attribute(html.slice(open, close), "alt")} `);
     else if (name === "br") endLine(true);
     else if (BLOCK.test(name)) {
       endLine(false);
@@ -389,11 +411,20 @@ function htmlText(html: string): string {
   }
   endLink();
   endLine(false);
-  let text = lines.join("\n");
+  return lines.join("\n");
+}
+
+/**
+ * A message's text with the addresses it links to under it, so that the long ones of a newsletter
+ * never push its words past the limit.
+ */
+function withAddresses(words: string, links: Links): string {
+  if (links.size === 0) return cut(words, BODY_CHARS);
+  // Room for the line that says how many are missing. A number cut in half names no link.
+  let text = cut(words, BODY_CHARS - 60).replace(/ ?\[\d*…$/, "…");
   let left = 0;
   for (const [address, number] of links) {
     const listed = `\n[${number}] ${address}`;
-    // Room for the line that says how many are missing.
     if (text.length + listed.length > BODY_CHARS - 60) left++;
     else text += listed;
   }
@@ -872,8 +903,9 @@ export function googleApi(testOrigin?: string) {
       const replyTo = cut(header(headers, "reply-to"), FIELD_CHARS);
       const texts = textsOf(record(item.payload));
       const files = filesOf(record(item.payload));
+      const links: Links = new Map();
       let body = texts
-        .map(({ text }) => text)
+        .map(({ text, html }) => plain(text, html, links))
         .filter(Boolean)
         .join("\n");
       const [part] = texts;
@@ -881,13 +913,13 @@ export function googleApi(testOrigin?: string) {
         const stored = `${path}/attachments/${encodeURIComponent(part.stored)}`;
         const answer = await call("gmail", stored, await access(), signal);
         if (typeof answer.data !== "string") throw new GoogleRefused(0);
-        body = plain(decoded(answer.data, part.charset, false), part.html);
+        body = plain(decoded(answer.data, part.charset, false), part.html, links);
       }
       return {
         ...message(item),
         ...(cc && { cc }),
         ...(replyTo && { reply_to: replyTo }),
-        body: cut(body, BODY_CHARS),
+        body: withAddresses(body, links),
         ...(files.length > 0 && { files: files.slice(0, MAX_FILES) }),
         ...(files.length > MAX_FILES && { files_left_out: files.length - MAX_FILES }),
       };
