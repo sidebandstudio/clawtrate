@@ -416,7 +416,13 @@ test("#3783: a question left open while another run goes still waits after it, t
     await row.click();
     const question = page.getByTestId("question-card");
     await expect(question).toContainText("Which bed should I water?");
-    await expect(question.getByRole("button", { name: "North bed" })).toBeEnabled();
+    const north = question.getByRole("radio", { name: "North bed" });
+    const send = question.getByRole("button", { name: "Send as new message" });
+    await expect(north).toBeEnabled();
+    await expect(send).toBeDisabled();
+    await north.click();
+    await expect(north).toBeChecked();
+    await expect(send).toBeEnabled();
   } finally {
     notified.stop();
     here.close();
