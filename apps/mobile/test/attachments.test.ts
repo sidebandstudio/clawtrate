@@ -55,6 +55,8 @@ const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   /** The menus "+" opened, the latest last. */
   sheets: [] as Sheet[],
+  /** Who hears that the app went away or came back. */
+  appChanges: new Set<(state: string) => void>(),
   /** What Expo's modules were asked, in order (the pickers' own checks). */
   asked: [] as Array<[string, ...unknown[]]>,
   /** The camera's answer when it is asked for. */
@@ -70,6 +72,8 @@ const native = vi.hoisted(() => ({
   /** The free space the system reports, in bytes. */
   free: 64_000_000_000,
 }));
+
+const announced = vi.hoisted((): string[] => []);
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -87,10 +91,16 @@ vi.mock("react-native", async () => {
     ),
     Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
     useWindowDimensions: () => native.window,
-    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AppState: {
+      currentState: "active",
+      addEventListener: (_event: string, changed: (state: string) => void) => {
+        native.appChanges.add(changed);
+        return { remove: () => native.appChanges.delete(changed) };
+      },
+    },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
-      announceForAccessibilityWithOptions: () => {},
+      announceForAccessibilityWithOptions: (words: string) => announced.push(words),
       sendAccessibilityEvent: () => {},
     },
     ActionSheetIOS: {
@@ -1369,7 +1379,10 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     // Put as it is, under its own name and type; the engine keeps its name and bytes, and tells
     // its type from them itself.
     expect(chat.sent("file.put.begin")).toEqual([
-      { taskId: chat.key, name: "scan.heic", size: scan.length, type: "image/heic" },
+      {
+        ...{ taskId: chat.key, uploadId: expect.any(String) },
+        ...{ name: "scan.heic", size: scan.length, type: "image/heic" },
+      },
     ]);
     expect(keptFiles()).toEqual([
       [{ name: "scan.heic", type: expect.any(String), size: scan.length }],
@@ -1389,14 +1402,109 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
       "This device has no camera. Choose Photos or Files instead.",
     ]);
     await choose(drawn, "camera", new Error("Missing camera or camera roll permission"));
-    expect(texts(drawn, "attach-line")).toEqual(["Couldn't open Camera."]);
+    expect(texts(drawn, "attach-line")).toEqual(["Nothing was added from Camera. Try again."]);
     expect(chips(drawn)).toEqual([]);
     // The next pick starts afresh.
     await choose(drawn, "files", new Error("No view to present from"));
-    expect(texts(drawn, "attach-line")).toEqual(["Couldn't open Files."]);
+    expect(texts(drawn, "attach-line")).toEqual([
+      "Nothing was added from Files. Try again, or choose fewer at a time.",
+    ]);
     await choose(drawn, "files", files(chosen(drawn.pickers, "a.txt", "text/plain", 5)));
     expect(all(drawn, "attach-line")).toHaveLength(0);
     expect(chips(drawn)).toEqual(["file: a.txt, 5 B"]);
+  });
+
+  it("#8935: Send waits while iOS still hands over the chosen photos, so the words never go without them", async () => {
+    const { drawn, sent, kept } = await onEngine();
+    await type(drawn, "What is in these?");
+    const picked = deferred<Picked>();
+    drawn.pickers.photos = () => picked.promise;
+    announced.length = 0;
+    await act(async () => pick(drawn, "photos"));
+    await press(one(drawn, "send"));
+    await act(() => sleep(50));
+    expect(sent()).toEqual([]);
+    expect(announced).toEqual(["Adding your files…"]);
+    expect(texts(drawn, "attach-line")).toEqual(["Adding your files…"]);
+    expect(one(drawn, "send").props).toMatchObject({
+      disabled: true,
+      accessibilityHint: "Adding your files…",
+    });
+    await act(async () =>
+      picked.resolve(files(chosen(drawn.pickers, "shot.png", "image/png", SHOT))),
+    );
+    expect(all(drawn, "attach-line")).toHaveLength(0);
+    await press(one(drawn, "send"));
+    await settle(() => kept().length === 1);
+    expect(kept()).toEqual([["What is in these?", ["shot.png"]]]);
+  });
+
+  it("#8935: Send is free again once a pick is closed or fails, and never waits for another chat's", async () => {
+    const { chat, drawn } = await onEngine();
+    const { key: other } = await act(() =>
+      chat.session.apply({ type: "newTask", botId: chat.botId, label: "Backups" }),
+    );
+    await settle(() => chat.me.client.state.tasksByBot[chat.botId]!.some((t) => t.key === other));
+    const task = (key: string) =>
+      chat.me.client.state.tasksByBot[chat.botId]!.find((each) => each.key === key)!;
+    await type(drawn, "Hello");
+    const held = () => one(drawn, "send").props.disabled;
+    for (const end of ["cancelled", "failed"]) {
+      const picked = deferred<Picked>();
+      drawn.pickers.files = () => picked.promise;
+      await act(async () => pick(drawn, "files"));
+      expect(held()).toBe(true);
+      await act(async () =>
+        end === "failed"
+          ? picked.reject(new Error("No view to present from"))
+          : picked.resolve({ status: "cancelled" }),
+      );
+      expect(held()).toBe(false);
+    }
+    drawn.pickers.photos = () => deferred<Picked>().promise;
+    await act(async () => pick(drawn, "photos"));
+    await drawn.update({ task: task(other) });
+    await type(drawn, "Back up now");
+    expect(held()).toBe(false);
+    expect(all(drawn, "attach-line")).toHaveLength(0);
+  });
+
+  it("#8935: Send still waits for the photos after the chat was left and opened again", async () => {
+    const { drawn, sent, kept } = await onEngine();
+    await type(drawn, "What is in these?");
+    const photos = deferred<Picked>();
+    drawn.pickers.photos = () => photos.promise;
+    await act(async () => pick(drawn, "photos"));
+    await drawn.update({ newTask: true });
+    await drawn.update({});
+    expect(one(drawn, "composer-field").props.value).toBe("What is in these?");
+    expect(one(drawn, "send").props.disabled).toBe(true);
+    // A second pick that fails first says so only once the photos are there.
+    await choose(drawn, "files", new Error("No view to present from"));
+    expect(texts(drawn, "attach-line")).toEqual(["Adding your files…"]);
+    await press(one(drawn, "send"));
+    expect(sent()).toEqual([]);
+    await act(async () =>
+      photos.resolve(files(chosen(drawn.pickers, "shot.png", "image/png", SHOT))),
+    );
+    expect(texts(drawn, "attach-line")).toEqual([
+      "Nothing was added from Files. Try again, or choose fewer at a time.",
+    ]);
+    await press(one(drawn, "send"));
+    await settle(() => kept().length === 1);
+    expect(kept()).toEqual([["What is in these?", ["shot.png"]]]);
+  });
+
+  it("#8936: photos iOS can't hand over say none was added and what to try, not that Photos didn't open", async () => {
+    const { drawn } = await onEngine();
+    await type(drawn, "What is in these?");
+    // One photo still in iCloud, with no network, fails the whole pick.
+    await choose(drawn, "photos", new Error("Failed to load the selected image"));
+    expect(texts(drawn, "attach-line")).toEqual([
+      "Nothing was added from Photos. Try again, or choose fewer at a time.",
+    ]);
+    expect(chips(drawn)).toEqual([]);
+    expect(one(drawn, "send").props.disabled).toBe(false);
   });
 
   it("#8489: a refused camera opens Clawtrate's page of iPhone Settings, and what was typed stays", async () => {
@@ -1409,6 +1517,31 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     await press(one(drawn, "open-iphone-settings"));
     expect(native.asked).toEqual([["openURL", "app-settings:"]]);
     expect(one(drawn, "composer-field").props.value).toBe("Is this mould?");
+  });
+
+  it("#8716: back from iPhone Settings, the camera is tried again: it opens when on, and stays said when still off", async () => {
+    const { drawn } = await onEngine();
+    const camera = vi.spyOn(drawn.pickers, "camera");
+    const back = async (picked: Picked) => {
+      drawn.pickers.next = { camera: picked };
+      await act(async () => {
+        for (const change of [...native.appChanges]) change("background");
+        for (const change of [...native.appChanges]) change("active");
+      });
+    };
+    await choose(drawn, "camera", { status: "camera-off" });
+    // Coming back from anywhere else asks nothing.
+    await back({ status: "cancelled" });
+    expect(camera).toHaveBeenCalledTimes(1);
+    await press(one(drawn, "open-iphone-settings"));
+    await back({ status: "camera-off" });
+    expect(camera).toHaveBeenCalledTimes(2);
+    expect(all(drawn, "open-iphone-settings")).toHaveLength(1);
+    await press(one(drawn, "open-iphone-settings"));
+    await back(files(chosen(drawn.pickers, "photo.jpg", "image/jpeg", SHOT)));
+    expect(camera).toHaveBeenCalledTimes(3);
+    expect(all(drawn, "attach-line")).toHaveLength(0);
+    expect(all(drawn, "attached-file")).toHaveLength(1);
   });
 
   it('F-708 F-284: a new task\'s composer has "+", and Send makes the task and sends the files into it', async () => {

@@ -12,13 +12,14 @@ import type * as MobileRuntime from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { mount } from "./fixtures/render.ts";
 
+const text = vi.hoisted(() => ({ scale: 1 }));
 vi.mock("react-native", async () => ({
   ...(await import("./animated-native.ts")).animatedNative(),
   View: "View",
   Text: "Text",
   Pressable: "Pressable",
   TextInput: "TextInput",
-  useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+  useWindowDimensions: () => ({ width: 402, height: 874, fontScale: text.scale, scale: 3 }),
 }));
 vi.mock("expo-haptics", () => ({}));
 vi.mock("../src/host/index.ts", () => ({}));
@@ -49,6 +50,31 @@ function textOf(node: ReactTestInstance | string): string {
   return typeof node === "string" ? node : node.children.map(textOf).join("");
 }
 
+/** A late question whose turn has gone on: folded to a line. */
+function late() {
+  const card: LateQuestion = {
+    id: "late:run-1:call-1",
+    runId: "run-1",
+    toolCallId: "call-1",
+    stepId: "step-1",
+    kind: "plain",
+    questions: [{ id: "pots", question: ASKED, options: ["Yes", "No"] }],
+    waitMs: 60_000,
+    state: "closed",
+    askedAt: 1,
+    gatewayIds: [],
+  };
+  return createElement(LateQuestionCard, {
+    card,
+    sessionId: "s1",
+    botName: "Wren",
+    taskKey: "t1",
+    connection: READ_ONLY,
+    opened: { gatewayId: "engine-1", target: 1 },
+    wait: null,
+  });
+}
+
 describe("what a bot asked, outside its open card, on iPhone", () => {
   it("#4731: the asked line says the question's words, without a link's brackets or address", async () => {
     const find = await drawn(
@@ -62,31 +88,22 @@ describe("what a bot asked, outside its open card, on iPhone", () => {
   });
 
   it("#4731: a late question folded once closed says its words, without a link's brackets or address", async () => {
-    const card: LateQuestion = {
-      id: "late:run-1:call-1",
-      runId: "run-1",
-      toolCallId: "call-1",
-      stepId: "step-1",
-      kind: "plain",
-      questions: [{ id: "pots", question: ASKED, options: ["Yes", "No"] }],
-      waitMs: 60_000,
-      state: "closed",
-      askedAt: 1,
-      gatewayIds: [],
-    };
-    const find = await drawn(
-      createElement(LateQuestionCard, {
-        card,
-        sessionId: "s1",
-        botName: "Wren",
-        taskKey: "t1",
-        connection: READ_ONLY,
-        opened: { gatewayId: "engine-1", target: 1 },
-        wait: null,
-      }),
-    );
+    const find = await drawn(late());
     const folded = find("late-question-folded");
     expect(folded.props.accessibilityLabel).toBe(`Wren asked · ${WORDS}`);
     expect(textOf(folded)).toBe(`Wren asked · ${WORDS}`);
+  });
+
+  it.each([
+    [1, 1],
+    [3.12, undefined],
+  ])("#8957: at text size %s a folded late question takes %s line", async (scale, lines) => {
+    text.scale = scale;
+    const find = await drawn(late());
+    const words = find("late-question-folded").findAll(
+      (node) => String(node.type) === "Text" && textOf(node) === `Wren asked · ${WORDS}`,
+    );
+    expect(words[0]!.props.numberOfLines).toBe(lines);
+    text.scale = 1;
   });
 });

@@ -12,7 +12,7 @@ import type { MenuItemConstructorOptions, MessageBoxOptions, Rectangle } from "e
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { duplexPair } from "node:stream";
 import { pathToFileURL } from "node:url";
 import { inspect } from "node:util";
@@ -47,6 +47,9 @@ type FakeWindow = {
   destroy(): void;
   show(): void;
   listeners: Map<string, Listener>;
+  /** What stands over the page. */
+  contentView: { children: unknown[] };
+  accessibleTitle: string;
 };
 
 const recorded = vi.hoisted(() => ({
@@ -132,6 +135,18 @@ vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
 
 vi.mock("electron", () => {
   const { calls } = recorded;
+  // When the app's process began: now, as far as a test's own clock goes.
+  process.getCreationTime = () => null;
+  class View {
+    children: unknown[] = [];
+    addChildView = (view: unknown) => void this.children.push(view);
+    removeChildView = (view: unknown) =>
+      void (this.children = this.children.filter((each) => each !== view));
+    setBackgroundColor() {}
+    setBackgroundBlur() {}
+    setBounds() {}
+    setImage() {}
+  }
   class BrowserWindow {
     static getFocusedWindow() {
       return null;
@@ -144,6 +159,8 @@ vi.mock("electron", () => {
     focused = false;
     bounds: Partial<Rectangle>;
     closed = false;
+    accessibleTitle = "";
+    contentView = new View();
     listeners = new Map<string, Listener>();
     webContents = {
       mainFrame: { url: "about:blank", detached: false },
@@ -342,6 +359,8 @@ vi.mock("electron", () => {
   return {
     app,
     BrowserWindow,
+    View,
+    ImageView: View,
     Notification: { isSupported: () => false },
     screen: {
       getPrimaryDisplay: () => ({ workArea: { x: 0, y: 24, width: 1440, height: 840 } }),
@@ -389,7 +408,11 @@ vi.mock("electron", () => {
     },
     nativeImage: {
       createFromBitmap: () => ({}),
-      createFromBuffer: () => ({ addRepresentation() {}, setTemplateImage() {} }),
+      createFromBuffer: () => ({
+        addRepresentation() {},
+        setTemplateImage() {},
+        resize: () => ({ toPNG: () => Buffer.alloc(0) }),
+      }),
     },
     Menu: {
       getApplicationMenu: () => ({
@@ -524,7 +547,10 @@ vi.mock("../src/engine/process.ts", async (importOriginal) => {
           recorded.runtimeUse.push("engine.stop");
           await recorded.engineStop;
         },
-        pauseRuns: async (on: boolean) => void recorded.runtimeUse.push(`engine.pauseRuns ${on}`),
+        pauseRuns: async (on: boolean, _startsOnly?: boolean, holdsAnswers?: boolean) =>
+          void recorded.runtimeUse.push(
+            `engine.pauseRuns ${on}${holdsAnswers ? " and answers" : ""}`,
+          ),
       };
     },
   };
@@ -1682,31 +1708,36 @@ it("#6091: on Windows somebody is at a chat only in a window that can be seen, o
   }
 });
 
-it("#5901: a start that takes long shows the small window until the app's own is up, and never quits for it", async () => {
-  recorded.ranBefore = true;
-  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-  onTestFinished(() => void vi.useRealTimers());
-  let engineReady!: () => void;
-  recorded.engineReady = new Promise<void>((resolve) => (engineReady = resolve));
-  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
-  recorded.packaged = true;
-  recorded.appPath = join(import.meta.dirname, "..");
-  const { SLOW_START_MS } = await import("../src/main/starting-window.ts");
-  await import("../src/main/index.ts");
-  while (recorded.windows.length === 0) await new Promise((resolve) => setImmediate(resolve));
-  const own = recorded.windows[0]!;
+it("#8771: a start that takes long has one window, which shows the logo until its page has something", async () => {
+  const { window: own, first, engineReady } = await pageWaits();
+  const content = Promise.withResolvers<unknown>();
+  own.webContents.executeJavaScript = () => content.promise;
   const shown = own.listeners.get("ready-to-show")!();
-  vi.advanceTimersByTime(SLOW_START_MS);
-  expect(recorded.windows).toHaveLength(2);
-  const small = recorded.windows[1]!;
-  small.listeners.get("ready-to-show")!();
-  expect([own.visible, small.visible]).toEqual([false, true]);
-  // Command-W leaves it: the start would go on unseen.
-  small.close();
-  expect(small.closed).toBe(false);
+  vi.advanceTimersByTime(2_999);
+  expect([own.visible, own.contentView.children.length]).toEqual([false, 0]);
+  vi.advanceTimersByTime(1);
+  expect([own.visible, own.contentView.children.length]).toEqual([true, 1]);
+  vi.advanceTimersByTime(7_000);
+  // Its chats are what takes long, as after an update.
+  expect(own.accessibleTitle).toContain("Getting your chats ready");
+  // Opened again meanwhile, it comes to the front, and no second one opens.
+  recorded.calls.length = 0;
+  emit("activate");
+  expect(recorded.calls).toEqual(["show"]);
+  recorded.calls.length = 0;
   engineReady();
+  await first;
+  for (let turn = 0; turn < 3; turn += 1) await new Promise((next) => setImmediate(next));
+  expect(own.contentView.children, "the page is still empty").toHaveLength(1);
+  content.resolve(undefined);
   await shown;
-  expect([own.visible, small.closed]).toEqual([true, true]);
+  expect([own.visible, own.contentView.children.length, own.accessibleTitle]).toEqual([
+    true,
+    0,
+    "",
+  ]);
+  expect(recorded.calls, "it isn't brought forward again").not.toContain("show");
+  expect(recorded.windows).toEqual([own]);
   expect(recorded.quits).toBe(0);
 });
 
@@ -1716,19 +1747,55 @@ it.each([
   // On Windows the system decides which app may come to the front.
   ["win32", false, "show"],
 ] as const)(
-  "#5901: on %s, with Clawtrate in front: %s, the small window comes up by %s",
+  "#8771: on %s, with Clawtrate in front: %s, the logo comes up by %s",
   async (system, active, how) => {
     recorded.active = active;
     const { engineReady, first } = await pageWaits(true, system);
-    vi.advanceTimersByTime(10_000);
-    const small = recorded.windows[1]!;
     recorded.calls.length = 0;
-    small.listeners.get("ready-to-show")!();
+    vi.advanceTimersByTime(3_000);
     expect(recorded.calls).toEqual([how]);
     engineReady();
     await first;
   },
 );
+
+it.each([
+  [1, 0, null],
+  [4, 1, null],
+  [12, 1, "This Mac is busy. Clawtrate is still opening."],
+])(
+  "#8771: a page that is there after %i s finds the logo up %i times, and the line %j",
+  async (seconds, times, line) => {
+    const { window, engineReady, first } = await pageWaits(false);
+    engineReady();
+    await first;
+    await turnsUntil(() => recorded.handlers.has("clawtrate:link:take"));
+    recorded.calls.length = 0;
+    vi.advanceTimersByTime(seconds * 1_000);
+    expect(recorded.calls.filter((call) => /^show/u.test(call))).toHaveLength(times);
+    expect(window.contentView.children).toHaveLength(times);
+    expect(window.accessibleTitle || null).toBe(line);
+    await window.listeners.get("ready-to-show")!();
+    // Nothing of it comes later.
+    vi.advanceTimersByTime(60_000);
+    expect([window.visible, window.contentView.children.length]).toEqual([true, 0]);
+    expect(recorded.calls.filter((call) => /^show/u.test(call))).toEqual(["show"]);
+    expect(recorded.windows).toEqual([window]);
+  },
+);
+
+it("#8771: a window closed while the logo stands stays away once its page is there", async () => {
+  const { window, engineReady, first } = await pageWaits(false);
+  engineReady();
+  await first;
+  await turnsUntil(() => recorded.handlers.has("clawtrate:link:take"));
+  vi.advanceTimersByTime(3_000);
+  window.close();
+  expect([window.closed, window.visible]).toEqual([false, false]);
+  await window.listeners.get("ready-to-show")!();
+  vi.advanceTimersByTime(60_000);
+  expect([window.visible, window.contentView.children.length]).toEqual([false, 0]);
+});
 
 it.each([
   ["darwin", true, ["show"]],
@@ -1750,14 +1817,20 @@ it.each([
   },
 );
 
-it("#5901: the very first start shows no small window, however long it takes", async () => {
+it("#5901: the very first start speaks of no chats, however long it takes", async () => {
   const { window, first, engineReady } = await pageWaits(false);
   vi.advanceTimersByTime(60_000);
   expect(recorded.windows).toEqual([window]);
+  expect(window.accessibleTitle).toBe("This Mac is busy. Clawtrate is still opening.");
   engineReady();
   await first;
   expect(recorded.windows).toEqual([window]);
 });
+
+/** Waits without a turn of the test's own clock, which `vi.waitFor` would move. */
+async function turnsUntil(there: () => boolean) {
+  while (!there()) await new Promise((resolve) => setImmediate(resolve));
+}
 
 /** The app's page asks for its first state, and the engine isn't there until `engineReady`. */
 async function pageWaits(before = true, system: NodeJS.Platform = "darwin") {
@@ -1789,8 +1862,8 @@ async function pageWaits(before = true, system: NodeJS.Platform = "darwin") {
 it("#6109: after a start that takes long, the app's window is told of every change", async () => {
   const { first, engineReady, change } = await pageWaits();
   vi.advanceTimersByTime(10_000);
-  // The small window came up meanwhile.
-  expect(recorded.windows).toHaveLength(2);
+  // The logo came up meanwhile, in the same window.
+  expect(recorded.windows).toHaveLength(1);
   engineReady();
   await first;
   expect(change("a")).toEqual([
@@ -1822,12 +1895,29 @@ it("#5901: the small window going ends nothing that the app's own page waits for
   onTestFinished(() => {
     vi.restoreAllMocks();
   });
-  const { window, first, engineReady } = await pageWaits();
+  // At login, where the person opens Clawtrate before its own window is made.
+  vi.doMock("../src/main/login-item.ts", async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    opensWindow: () => false,
+  }));
+  onTestFinished(() => void vi.doUnmock("../src/main/login-item.ts"));
+  recorded.ranBefore = true;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  let engineReady!: () => void;
+  recorded.engineReady = new Promise<void>((resolve) => (engineReady = resolve));
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  recorded.packaged = true;
+  recorded.appPath = join(import.meta.dirname, "..");
+  await import("../src/main/index.ts");
+  await turnsUntil(() => recorded.handlers.has("clawtrate:hello") && !recorded.dockVisible);
+  emit("activate");
   vi.advanceTimersByTime(10_000);
-  expect(recorded.windows).toHaveLength(2);
-  const small = recorded.windows[1]!;
+  expect(recorded.windows).toHaveLength(1);
+  const small = recorded.windows[0]!;
   engineReady();
-  await first;
+  await turnsUntil(() => recorded.windows.length === 2);
+  const window = recorded.windows[1]!;
   leave.mockClear();
   commit(small, "data:text/html,");
   small.webContents.emit("render-process-gone", {}, { reason: "crashed" });
@@ -2784,6 +2874,55 @@ describe("quitting with bots on this Mac", () => {
   const open = { botId: "a", key: "open", status: "running" } as Task;
   const other = { ...open, key: "other" };
 
+  it("#7171: Quit and an idle install wait while this Mac still has to retry another computer's update", async () => {
+    const { DesktopUpdateService } = await import("../src/main/update/service.ts");
+    const install = vi.spyOn(DesktopUpdateService.prototype, "installWhenIdle");
+    const machines = vi.spyOn(await import("../src/host/machines.ts"), "withMachines");
+    const { powerMonitor } = await import("electron");
+    Object.assign(powerMonitor, { getSystemIdleTime: () => 3600 });
+    onTestFinished(() => {
+      Reflect.deleteProperty(powerMonitor, "getSystemIdleTime");
+      vi.restoreAllMocks();
+    });
+    await startWith("darwin", []);
+    emit("lock-screen");
+    const store: Store<ClawtrateState> = (await machines.mock.results[0]!.value).client.store;
+    const [, handoff] = install.mock.calls[0]!;
+    const home = {
+      id: "desk",
+      name: "Office",
+      current: false,
+      connected: true,
+      bots: [],
+      tasksByBot: {},
+    };
+    const change = (update: NonNullable<ClawtrateState["engineUpdate"]>, ended?: true) =>
+      store.update((state) => ({
+        ...state,
+        botHomes: [{ ...home, engineUpdate: update, ...(ended && { ended }) }],
+      }));
+    change({ phase: "waiting" });
+    expect(handoff()).toBe("keep");
+    expect(quit()).toBe(true);
+    expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        message: "Quitting cancels the update waiting for Office. Quit anyway?",
+        buttons: ["Cancel", "Quit anyway"],
+        defaultId: 0,
+        cancelId: 0,
+      }),
+    );
+    expect(recorded.runtimeUse).not.toContain("engine.stop");
+    change({ phase: "updating" });
+    expect(handoff()).toBe("keep");
+    change({ phase: "updating", waitsForBots: true });
+    expect(handoff()).toBeUndefined();
+    change({ phase: "updating", stopsBots: true });
+    expect(handoff()).toBeUndefined();
+    change({ phase: "waiting" }, true);
+    expect(handoff()).toBeUndefined();
+  });
+
   it("F-749: Keep working closes the window and leaves the open task running", async () => {
     recorded.tasks = { a: [open] };
     const window = await startWith("darwin", []);
@@ -2868,9 +3007,12 @@ describe("quitting with bots on this Mac", () => {
     recorded.tasks = { a: [open, other], b: [{ ...open, botId: "b", key: "third" }] };
     recorded.ask.mockReturnValue(1);
     await startWith("darwin", []);
+    const answered = new Promise<void>((done) => setImmediate(done));
     expect(quit()).toBe(true);
+    await answered;
+    expect(recorded.quits).toBe(0);
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
-    expect(quit()).toBe(false);
+    await gone();
     expect(recorded.ask).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         message: "2 bots are still working. Quit and stop them?",
@@ -3376,6 +3518,37 @@ describe("leaving Clawtrate on Windows", () => {
     expect(recorded.quits).toBe(0);
   });
 
+  it("#8655: Restart to Update says how much to free when the update doesn't fit, and holds nothing", async () => {
+    const room = await import("../src/main/update/windows-room.ts");
+    const look = vi.spyOn(room, "updateShortfall").mockResolvedValue(null);
+    onTestFinished(() => {
+      look.mockRestore();
+      vi.unstubAllEnvs();
+    });
+    const { window, options } = await onWindows();
+    vi.stubEnv("TEMP", "second");
+    vi.stubEnv("TMP", "first");
+    const file = { path: "setup.exe" } as Parameters<NonNullable<typeof options.hasRoom>>[0];
+    expect(await options.hasRoom!(file)).toBe(true);
+    expect(recorded.sheet).not.toHaveBeenCalled();
+    look.mockResolvedValue({ drive: "C:", bytes: 120 * 1024 * 1024 });
+    // Answered while its words still show.
+    expect(await options.hasRoom!(file)).toBe(false);
+    const running = dirname(process.execPath);
+    expect(look).toHaveBeenLastCalledWith("setup.exe", running, "first");
+    vi.stubEnv("TMP", "");
+    look.mockResolvedValue(null);
+    await options.hasRoom!(file);
+    expect(look).toHaveBeenLastCalledWith("setup.exe", running, "second");
+    expect(recorded.sheet).toHaveBeenCalledExactlyOnceWith(
+      window,
+      expect.objectContaining({
+        message: "There isn't enough room on drive C: for the update.",
+        detail: "Free up about 150 MB there, then choose Restart to Update again.",
+      }),
+    );
+  });
+
   it("#8609: once the installer has started, the app quits for it without asking again", async () => {
     const { window, options } = await onWindows([open]);
     options.quitAfterLaunch!();
@@ -3468,6 +3641,65 @@ describe("leaving Clawtrate on Windows", () => {
     // A pause of the updater's is let go of again too.
     await options.pauseRuns!(false);
     expect(pauses()).toHaveLength(3);
+  });
+
+  it("#8652: a sign-out the person cancels while Restart checks the file lets runs start at once", async () => {
+    const { options, restarting } = await onWindows();
+    const end = restarting();
+    await turn();
+    sessionEnds();
+    sessionSettled(false);
+    expect(pauses()).toEqual(["engine.pauseRuns true", "engine.pauseRuns false"]);
+    // A pause of Restart's own is left to it.
+    await options.pauseRuns!(true);
+    sessionEnds();
+    sessionSettled(false);
+    expect(pauses().slice(2)).toEqual(["engine.pauseRuns true", "engine.pauseRuns true"]);
+    await options.pauseRuns!(false);
+    expect(pauses().at(-1)).toBe("engine.pauseRuns false");
+    await end();
+  });
+
+  it("#8652: the end of the session leaves answers to the installer's start, and a failed one has them work again", async () => {
+    const { options } = await onWindows();
+    void options.pauseRuns!(true, false, true);
+    sessionEnds();
+    await options.pauseRuns!(false);
+    expect(pauses()).toEqual([
+      "engine.pauseRuns true and answers",
+      "engine.pauseRuns true and answers",
+      // The session may still end, so the runs wait on.
+      "engine.pauseRuns true",
+    ]);
+  });
+
+  it("#8652: a sign-out cancelled while Clawtrate quits for the installer lets no answer through", async () => {
+    const { options } = await onWindows();
+    await options.pauseRuns!(true, false, true);
+    options.quitAfterLaunch!();
+    sessionEnds();
+    sessionSettled(false);
+    expect(new Set(pauses())).toEqual(new Set(["engine.pauseRuns true and answers"]));
+  });
+
+  it("#8652: an answer that came just before answers were held is in Restart's last look", async () => {
+    const { options } = await onWindows();
+    const reads = () => recorded.runtimeUse.filter((use) => use === "client.readNow").length;
+    await options.pauseRuns!(true);
+    const before = reads();
+    // Nothing is known of an engine that doesn't answer, so the installer doesn't start.
+    expect(await options.pauseRuns!(true, false, true)).toBe(false);
+    expect(reads()).toBe(before + 1);
+  });
+
+  it("#8652: answers work while Restart's last look asks its question", async () => {
+    const { options, restart, answer } = await onWindows([open]);
+    const ask = await restart();
+    void options.pauseRuns!(true, false, true);
+    const asked = ask();
+    expect(pauses()).toEqual(["engine.pauseRuns true and answers", "engine.pauseRuns true"]);
+    await answer(1);
+    expect(await asked).toBe("cancel");
   });
 
   it("#8609: a crashed page doesn't hide a bot at work, and what only the page knew isn't asked about", async () => {
@@ -3645,9 +3877,13 @@ describe("the notifications a quit leaves on a Mac", () => {
     expect(stop).not.toHaveBeenCalled();
     recorded.ask.mockReturnValue(1);
     quit();
+    expect(stop).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    // Electron asks again once the engine has caught up.
+    expect(quit()).toBe(true);
     expect(stop).toHaveBeenCalledOnce();
     expect(recorded.runtimeUse).not.toContain("engine.stop");
-    await vi.waitFor(() => expect(recorded.quits).toBe(1));
+    await vi.waitFor(() => expect(recorded.quits).toBe(2));
   });
 
   /** The app started on `os`, with one question's notification to leave, and what it holds at a quit. */
@@ -3680,7 +3916,9 @@ describe("the notifications a quit leaves on a Mac", () => {
     recorded.ask.mockReturnValue(1);
     quit();
     await vi.waitFor(() => expect(recorded.quits).toBe(1));
-    quit();
+    expect(quit()).toBe(true);
+    await vi.waitFor(() => expect(recorded.quits).toBe(2));
+    expect(quit()).toBe(false);
     expect(held).not.toHaveBeenCalled();
     emit("quit");
     expect(held).toHaveBeenCalledExactlyOnceWith(["the question's"]);

@@ -13,7 +13,7 @@ import {
   type SignInAccount,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Linking } from "react-native";
+import { AccessibilityInfo, Alert, Linking } from "react-native";
 import { ENGINE_AGENT_NAMES } from "../../../packages/ui/src/bots/words.ts";
 import { machineName } from "../../../packages/ui/src/format.ts";
 import { mayUpdateAgent } from "../../../packages/ui/src/setup/agent-update.ts";
@@ -41,6 +41,8 @@ export type Doing =
       words: string | null;
       ref?: string;
       stopped?: string | null;
+      /** Cancelled, until the engine has stopped it. */
+      stopping?: true;
     }
   | ({ key: string; step: "device"; url: string; code: string; expiresAt: number } & Mark)
   | ({ key: string; step: "paste"; url: string; expiresAt: number; sent: boolean } & Mark);
@@ -88,6 +90,10 @@ const signInRecord = (state: SignInState, account: string) => {
       };
 };
 
+/** The agents that aren't on the computer. */
+const missing = ({ engineAgents }: Pick<SignInState, "engineAgents">) =>
+  (engineAgents ?? []).filter((each) => each.state === "not-found").map((each) => each.agent);
+
 /** `onFinished`: the engine recorded a sign-in as finished, and the screen looks again. */
 export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
   const { client, send, redactExcerpt } = useRuntime();
@@ -101,22 +107,36 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
   const left = useRef(false);
   const sheet = useRef({});
   const { connection } = state;
+  /**
+   * What wasn't there as Check again was pressed, once it was answered: `missedNow` until one of
+   * them is found. One still being looked at then isn't counted: a look shows every agent so.
+   */
+  const [missed, setMissed] = useState<EngineAgentKind[] | null>(null);
   const [opened, setOpened] = useState(() => gatewayStamp(connection));
   if (opened.gatewayId !== connection.gatewayId || opened.target !== connection.target) {
     setOpened(gatewayStamp(connection));
     setDoing(null);
+    setMissed(null);
   }
   const current = () => {
     const now = client.store.get().connection;
     return sameStamp(connection, now) && now.status === "connected" && mayUpdateAgent(now);
   };
   const checking = useRef(false);
-  const check = () => {
+  /** `pressed`: the person pressed Check again, and hears when it found nothing. */
+  const check = (pressed = false) => {
     if (left.current || checking.current || !current()) return;
     if (onFinished) return onFinished();
     checking.current = true;
+    const before = missing(client.store.get());
+    setMissed(null);
     void send({ type: "refreshAccounts", fresh: true })
-      .catch(() => {})
+      .then(
+        () => {
+          if (pressed && !left.current) setMissed(before);
+        },
+        () => {},
+      )
       .finally(() => {
         checking.current = false;
       });
@@ -250,10 +270,28 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
       },
     );
   };
-  /** Signs in subscription `key`, once the person has said how where the engine asks them to. */
+  /**
+   * Signs in subscription `key`, once the person has said how where the engine asks them to. This
+   * screen holds one page or code at a time, on its way or shown, so starting another asks first.
+   */
   const start = (key: string) => {
-    if (left.current || !current() || (held.current?.key === key && held.current.step !== "said"))
-      return;
+    const going = held.current;
+    if (left.current || !current() || (going?.key === key && going.step !== "said")) return;
+    const signsIn =
+      going !== null && ("expiresAt" in going || (going.words === null && !going.stopping));
+    if (!signsIn) return choose(key);
+    const { agent } = signInOf(going.key);
+    Alert.alert(
+      W.stopSigningIn(ENGINE_AGENT_NAMES[agent] ?? agent),
+      W.stopSigningInLine,
+      [
+        { text: W.keepSigningIn, style: "cancel" },
+        { text: W.stopAndSignIn, onPress: () => choose(key) },
+      ],
+      { userInterfaceStyle: scheme },
+    );
+  };
+  const choose = (key: string) => {
     const { agent } = signInOf(key);
     const accounts = state.engineAgents?.find((each) => each.agent === agent)?.signInAccounts;
     if (accounts === undefined) return begin(key);
@@ -277,7 +315,7 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
   const cancel = (key: string) => {
     if (left.current || !current() || held.current?.step !== "device") return;
     const ref = held.current.ref;
-    const stopping: Doing = { key, step: "busy", words: null };
+    const stopping: Doing = { key, step: "busy", words: null, stopping: true };
     held.current = stopping;
     setDoing(stopping);
     void stop(key, ref).then(() => setDoing((now) => (now === stopping ? null : now)));
@@ -303,5 +341,6 @@ export function useAgentSignIn(state: SignInState, onFinished?: () => void) {
     return true;
   };
   const busy = doing !== null && doing.step !== "said";
-  return { doing, busy, install, start, cancel, sendCode, leave, current, check };
+  const missedNow = missed !== null && missed.every((agent) => missing(state).includes(agent));
+  return { doing, busy, install, start, cancel, sendCode, leave, current, check, missedNow };
 }

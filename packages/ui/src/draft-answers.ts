@@ -86,9 +86,12 @@ export function storeDraftAnswers(key: string): void {
   if (known !== undefined) keepAnswers(key, known.question, known.press !== undefined);
 }
 
-/** The box of `key` is drawn empty while `question` could be answered from it. */
-export function boxEmptied(key: string, question: string | null): void {
-  drawnWith(key, "");
+/**
+ * The box of `key` is drawn empty while `question` could be answered from it. `blank`: the spaces it
+ * may hold. They are this window's, and go as other words take their place.
+ */
+export function boxEmptied(key: string, question: string | null, blank = ""): void {
+  drawnWith(key, blank);
   if (here.get(key)?.question) keepAnswers(key, null);
   here.delete(key);
   if (empty.has(key) && empty.get(key) === question) return;

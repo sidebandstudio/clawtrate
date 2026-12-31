@@ -1,9 +1,17 @@
 // Moving this engine's bots to the engine this computer joined, for the app (#2535). A move goes on
 // the link `work` (`work.ts`) holds to that engine, and only this engine can read and drop its bots
-// (`move.ts`'s `OwnBots`), so the two run in one process. The engine holds that link only while a
-// move runs: opened by `bots.move`, closed once the move ends or stops. The shell says whether this
+// (`move.ts`'s `OwnBots`), so the two run in one process. For an invitation accepted in the app,
+// it also holds a link between moves. The shell says whether this
 // computer has joined, read from the work home, and how the last move went, bot by bot: after a
 // restart, the one the record says left here with no word yet that they arrived.
+import { hostname } from "node:os";
+import type {
+  LocalWorkRequest,
+  LocalWorkResult,
+  WorkInvitation,
+  WorkJoinResult,
+} from "@clawtrate/core";
+import { isDeviceName } from "./wire/frames.ts";
 import { randomUUID } from "node:crypto";
 import type { AgentAdapter } from "@clawtrate/agents";
 import { shownComputer } from "./computer-name.ts";
@@ -19,12 +27,15 @@ import {
   MOVE_NOT_TAKEN,
   MOVE_NO_ASK_FIRST,
   MOVE_NO_LIMITS,
+  MOVE_NO_ROUTINE_FILES,
+  MOVE_NO_SKIP,
   MOVE_NO_WEEK_LIMIT,
   MOVE_OTHER_JOIN,
   MOVE_TOO_LARGE,
   MOVE_TOO_MANY,
   MOVE_TOO_OLD,
   MOVE_UNKNOWN_JOIN,
+  MOVE_UPDATE_THERE,
   MoveRefused,
   NOT_OURS,
   OTHER_DISK,
@@ -38,7 +49,19 @@ import { MOVE_ALLOW_MS, MOVE_BOTS_MAX } from "./remote.ts";
 import type { DirectCall } from "./server.ts";
 import type { TurnClock } from "./turns/runner.ts";
 import type { Payload, ShellMove, ShellWork } from "./wire/frames.ts";
-import { joinKey, readWork, Said, startWork, WORK_HELD, type Work } from "./work.ts";
+import {
+  desktopHome,
+  markLeaving,
+  joinHome,
+  joinKey,
+  readWork,
+  RECONNECT_MAX_MS,
+  tellDepartures,
+  Said,
+  startWork,
+  WORK_HELD,
+  type Work,
+} from "./work.ts";
 
 /** How often the work home is read for a join made or left meanwhile, as `work join` does. */
 const JOIN_LOOK_MS = 10_000;
@@ -72,22 +95,25 @@ export function moveWords(here = "the engine's computer", there = `the computer 
     [MOVE_NOT_LINKED, `${at(here)} isn't connected to ${there}.`],
     [MOVE_LOST, `${at(there)} stopped answering part way. Move the bots again to finish.`],
     [MOVE_NOT_ALLOWED, `${at(there)} hasn't allowed ${here} to bring bots.`],
-    [
-      MOVE_TOO_OLD,
-      `Clawtrate on ${there} is too old to take bots. Update it, then move them again.`,
-    ],
+    [MOVE_TOO_OLD, `The Clawtrate engine on ${there} can't take bots.`],
     [
       MOVE_NO_WEEK_LIMIT,
-      `Clawtrate on ${there} is too old for weekly limits, so that bot's limit can't go along. Update it, or remove the limit, then move the bot again.`,
+      `The Clawtrate engine on ${there} can't keep that bot's weekly limit, so the bot stays on ${here}.`,
     ],
     [
       MOVE_NO_ASK_FIRST,
-      `Clawtrate on ${there} is too old to ask before each use of a tool, as that bot does. Update it, then move the bot again.`,
+      `The Clawtrate engine on ${there} can't ask before each use of a tool, so the bot stays on ${here}.`,
     ],
     [
       MOVE_NO_LIMITS,
-      `Clawtrate on ${there} can't take that bot's permissions and rules, so the bot stays on ${here}. Update Clawtrate there, then move the bot again.`,
+      `The Clawtrate engine on ${there} can't keep that bot's permissions and rules, so the bot stays on ${here}.`,
     ],
+    [
+      MOVE_NO_ROUTINE_FILES,
+      `The Clawtrate engine on ${there} can't take a file this bot's routine needs.`,
+    ],
+    [MOVE_NO_SKIP, `The Clawtrate engine on ${there} can't keep the skipped run.`],
+    [MOVE_UPDATE_THERE, `The Clawtrate engine on ${there} can't confirm the earlier move.`],
     [updateFirst(), updateFirst(here)],
     [
       MOVE_TOO_MANY,
@@ -104,7 +130,7 @@ export function moveWords(here = "the engine's computer", there = `the computer 
     ],
     [
       MOVE_CHANGED,
-      `That bot changed while it moved, so it stayed on ${here}. Move it again to finish.`,
+      `That bot changed while it moved, so it stayed on ${here}. Remove its unfinished copy on ${there}, then move it again.`,
     ],
     [FOLDER_GONE, `That bot's folder isn't on ${here}.`],
     [
@@ -115,14 +141,8 @@ export function moveWords(here = "the engine's computer", there = `the computer 
       OTHER_SIGN_IN,
       `That bot runs on another sign-in of its agent, and a bot moved to another engine can only run on its agent's own sign-in on ${here}.`,
     ],
-    [
-      MOVE_OTHER_JOIN,
-      `That bot is already on the computer it moved to, but ${here} has left that one. Open Clawtrate there, choose the bot's subscription and turn its routines on.`,
-    ],
-    [
-      MOVE_UNKNOWN_JOIN,
-      `${at(here)} can't confirm where that bot went. Check the computer it moved to. If the bot is there, choose its subscription and turn its routines on.`,
-    ],
+    [MOVE_OTHER_JOIN, `${at(here)} left the computer that bot moved to.`],
+    [MOVE_UNKNOWN_JOIN, `${at(here)} can't confirm where that bot went.`],
   ]);
   return (said: string): string => {
     const name = alreadyThere(said);
@@ -147,11 +167,16 @@ export interface KeptWork {
   shell(manages: boolean): ShellWork;
   /** `listener` is called when what `shell` shows has changed. */
   subscribe(listener: () => void): () => void;
+  /** Private to the local app. Never exposed as a call on the engine socket. */
+  localWork(request: LocalWorkRequest): LocalWorkResult;
+  join(invitation: WorkInvitation): Promise<WorkJoinResult>;
   callers: { "bots.move": DirectCall };
   close(): Promise<void>;
 }
 
 export function keepWork(options: {
+  /** Only the desktop app that runs this engine can accept a work invitation. */
+  desktopEngineId?: string;
   /** This computer's `work` home, where `clawtrate-engine work join` keeps the engine it joined. */
   home: string;
   agents: ReadonlyMap<string, AgentAdapter>;
@@ -179,6 +204,22 @@ export function keepWork(options: {
   let running: Promise<void> | undefined;
   let cancel = (): void => {};
 
+  let ready = false;
+  let joining = false;
+  let telling: Promise<void> | undefined;
+  let nextNotice = 0;
+  let desktop: { work: Work; end: AbortController } | undefined;
+  const linkFor = (end: AbortController, desktopOnly: boolean) =>
+    startWork({
+      home,
+      agents,
+      env,
+      own,
+      desktopOnly,
+      signal: AbortSignal.any([stop.signal, end.signal]),
+      ...(log && { log }),
+    });
+
   const restore = (): void => {
     if (!joined) return;
     const bots = own.unconfirmed(joined).slice(0, MOVE_BOTS_MAX);
@@ -200,10 +241,40 @@ export function keepWork(options: {
 
   const look = (): void => {
     if (stop.signal.aborted) return;
+    ready = true;
+    if (options.desktopEngineId && !telling && clock.now() >= nextNotice) {
+      nextNotice = clock.now() + RECONNECT_MAX_MS;
+      telling = tellDepartures(home, stop.signal)
+        .catch(() => {})
+        .finally(() => {
+          telling = undefined;
+        });
+    }
     let now: string | undefined;
     let name: string | undefined;
     try {
-      const kept = readWork(home).home;
+      const { home: kept, on } = readWork(home);
+      if (
+        options.desktopEngineId &&
+        kept?.desktop === true &&
+        (on || kept.leaving) &&
+        !joining &&
+        !desktop &&
+        move?.state !== "moving"
+      ) {
+        // A busy link (a move or another program) gets another look on the next tick.
+        try {
+          const end = new AbortController();
+          const work = linkFor(end, true);
+          desktop = { work, end };
+          const clear = () => {
+            if (desktop?.work === work) desktop = undefined;
+          };
+          void work.done.then(clear, clear);
+        } catch {
+          // Leave the saved session in place.
+        }
+      }
       if (kept && !kept.leaving) {
         now = joinKey(kept);
         name = kept.name;
@@ -268,20 +339,13 @@ export function keepWork(options: {
 
   const run = async (moving: ShellMove): Promise<void> => {
     const startedOn = joined;
-    const ended = new AbortController();
+    const ended = desktop?.end ?? new AbortController();
     let work: Work | undefined;
     // Left here already, with no word yet that they arrived: finished whatever the others can.
     const left = new Set(own.unconfirmed().map((bot) => bot.id));
     let checked = false;
     try {
-      const link = startWork({
-        home,
-        agents,
-        env,
-        own,
-        signal: AbortSignal.any([stop.signal, ended.signal]),
-        ...(log && { log }),
-      });
+      const link = desktop?.work ?? linkFor(ended, false);
       work = link;
       for (const [at, bot] of moving.bots.entries()) {
         if (!checked && !left.has(bot.id)) {
@@ -332,6 +396,68 @@ export function keepWork(options: {
   };
 
   return {
+    localWork(request) {
+      if (!options.desktopEngineId || !ready || stop.signal.aborted) return "unavailable";
+      if (request.kind === "read") return desktopHome(readWork(home).home);
+      if (request.kind !== "leave" || !request.home) return "unavailable";
+      try {
+        markLeaving(home, request.home);
+      } catch {
+        return "unavailable";
+      } finally {
+        desktop?.work.refresh();
+        cancel();
+        look();
+      }
+      return null;
+    },
+    async join({ host, engineId, code, via, fingerprint }) {
+      if (
+        !options.desktopEngineId ||
+        !ready ||
+        stop.signal.aborted ||
+        joining ||
+        move?.state === "moving"
+      )
+        return "unavailable";
+      if (engineId === options.desktopEngineId) return "failed";
+      joining = true;
+      try {
+        const state = readWork(home);
+        // A pending app departure has already stopped taking work. An active join can only renew.
+        const prior = state.home;
+        if (prior?.leaving) {
+          if (prior.desktop !== true) return "leaving";
+          // The new link starts after this one closes. A failed exchange resumes the departure.
+          desktop?.end.abort();
+        } else if (
+          prior &&
+          (!prior.desktop ||
+            !state.on ||
+            prior.engineId !== engineId ||
+            (prior.pin ?? prior.key) === fingerprint)
+        )
+          return "occupied";
+        const address = "wss://" + host + (via === "key" ? "#key=" + fingerprint : "");
+        const name = shownComputer(hostname());
+        const confirmed = await joinHome(
+          home,
+          { address, engineId, ...(via === "pin" && { pin: fingerprint }) },
+          code,
+          isDeviceName(name) ? name : "Clawtrate Desktop",
+          stop.signal,
+          true,
+        );
+        return confirmed ? "joined" : "unconfirmed";
+      } catch {
+        return "failed";
+      } finally {
+        if (desktop?.end.signal.aborted) await desktop.work.done.catch(() => {});
+        joining = false;
+        cancel();
+        look();
+      }
+    },
     shell(manages) {
       const named = manages ? there : undefined;
       const said = moveWords(options.computerName?.(), named && shownComputer(named));
@@ -363,7 +489,7 @@ export function keepWork(options: {
         ) {
           return { refused: moveCount };
         }
-        if (move?.state === "moving") return { refused: MOVE_RUNNING };
+        if (joining || move?.state === "moving") return { refused: MOVE_RUNNING };
         const bots = botIds.map((id) => ({
           id: String(id),
           name: typeof id === "string" ? options.name(id) : undefined,
@@ -388,6 +514,8 @@ export function keepWork(options: {
       stop.abort();
       cancel();
       await running;
+      await telling;
+      await desktop?.work.done.catch(() => {});
     },
   };
 }

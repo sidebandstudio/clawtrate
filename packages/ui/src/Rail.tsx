@@ -120,7 +120,7 @@ import {
   UnreadIcon,
 } from "./icons.tsx";
 import { listenForShortcuts } from "./window-keys.ts";
-import { Menu, type MenuEntry } from "./Menu.tsx";
+import { allAbout, Menu, type MenuEntry } from "./Menu.tsx";
 import {
   ArchivedGroup,
   RailDialog,
@@ -177,6 +177,7 @@ import {
   APPS_CHANGED,
   archivedMenuItems,
   CHECK_APPS,
+  chatIs,
   deleteQuestion,
   isActive,
   linkOffered,
@@ -185,6 +186,7 @@ import {
   pinWords,
   SETTLED_WORDS,
   SETTLE_BUSY,
+  settleIs,
   settleNote,
   settleWords,
   sortTasksPinnedFirst,
@@ -230,6 +232,7 @@ import { needsYouRows } from "./needs-you/fold.ts";
 import { NeedsYou } from "./needs-you/NeedsYou.tsx";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { railTaskTitles } from "./rail-task-title.ts";
+import { shortcutKeys } from "./shortcut-keys.ts";
 
 /** The longest the question before a delete waits to hear of apps that go with the chat. */
 const APPS_WAIT_MS = 2_000;
@@ -1231,14 +1234,12 @@ export const Rail = memo(function Rail({
   onShowList,
   onShowWaiting,
   onFold,
-  foldKeys = "⌘B",
   top,
   aboveList,
   botsPaused = false,
   notice,
   unseen = false,
   onOpenSettings,
-  settingsKeys = "⌘,",
   onNewBot,
   onDuplicateBot = null,
   duplicateReason = () => null,
@@ -1248,7 +1249,6 @@ export const Rail = memo(function Rail({
   inert,
   interactive = false,
   sidebar,
-  newTaskHint = "⌘T",
   routines = [],
   showRoutineRuns = false,
   routinesOpen = false,
@@ -1258,7 +1258,6 @@ export const Rail = memo(function Rail({
   appsOpen = false,
   chatVisible = !routinesOpen && !appsOpen,
   onOpenPalette,
-  paletteKeys = "⌘K",
   updating = null,
   engineRestarting = false,
   settingsSlot = null,
@@ -1296,8 +1295,6 @@ export const Rail = memo(function Rail({
   onShowWaiting: () => boolean;
   /** Fold the sidebar to its rail of pictures, or bring back its width, as ⌘B does. */
   onFold?: (() => void) | undefined;
-  /** The fold's keys as this platform names them, for the button's tooltip. */
-  foldKeys?: string;
   /** The one-pane layout's brand and update button, at the start of the top band (titlebar.md). */
   top?: ReactNode;
   /** A question that stays above the scrolling list in one pane. */
@@ -1309,8 +1306,6 @@ export const Rail = memo(function Rail({
   /** The bots are there but this app can't see them (another computer out of reach): no empty line. */
   unseen?: boolean;
   onOpenSettings: (section?: SettingsSection) => void;
-  /** Settings' keys as this platform names them, for the gear's tooltip. */
-  settingsKeys?: string;
   /**
    * "New bot" in the "+" menu (visual-language.md section 7, bots.md section
    * 3); absent, with the "+" itself, when the connection may not write.
@@ -1331,8 +1326,6 @@ export const Rail = memo(function Rail({
   interactive?: boolean;
   /** The arrangement as the gateway keeps it. */
   sidebar?: SidebarState | undefined;
-  /** The New task shortcut as this host takes it: ⌘T in the desktop app, ⌥T in a browser. */
-  newTaskHint?: string;
   /** The gateway's routines: a bot works while one of its routines runs (F-024), and each run shows under it (F-193). */
   routines?: Routine[];
   /** List every routine's latest run under its bot, not only a failed one: with "Show sessions from other tools" on (F-563). */
@@ -1348,8 +1341,6 @@ export const Rail = memo(function Rail({
   onOpenRoutineRun?: (id: string, runAt: number | null) => void;
   /** The round search button opens the search palette (search.md §3). */
   onOpenPalette?: () => void;
-  /** The palette's keys as this platform names them, for the tooltip. */
-  paletteKeys?: string;
   /** OpenClaw updating on the gateway, as the update engine knows it: the footer says so. */
   updating?: UpdatingHere | null;
   /** The engine restarts on its own update: the footer says so, as the strip does. */
@@ -1948,6 +1939,7 @@ export const Rail = memo(function Rail({
     const shown = listedOn();
     const choice = selection.choice.current;
     const wasOpen = selection.task?.key === task.key;
+    const wasUnread = isUnread(task, selection.unreadSeen);
     const act = async (stop: boolean) => {
       setSettling((current) => new Set(current).add(task.key));
       const stays = leavesHere(shown.gatewayId, [task.key]);
@@ -1964,6 +1956,8 @@ export const Rail = memo(function Rail({
         notSettling(task.key);
         throw failure;
       }
+      // Another computer is in front by now: its rail says nothing of a task it doesn't have.
+      if (bridge.getState().botHomeId !== botHomeId) return;
       haptic("confirm");
       // Settled, said with Undo, which puts the task back where it was. The archive ends anything
       // running in the task: a run that had just started, seen to end as stopped, is said instead.
@@ -1974,7 +1968,8 @@ export const Rail = memo(function Rail({
           label: UNDO_SETTLE,
           undo: true,
           // The task that was open opens again.
-          onSelect: () => restore({ key: task.key, title, botId: bot.id }, wasOpen),
+          onSelect: () =>
+            restore({ key: task.key, title, botId: bot.id }, wasOpen, wasUnread ? task : null),
         },
         // Reopened somewhere else, from Search or Settled, it is listed again: nothing to undo.
         still: () => !bridge.getState().tasksByBot[bot.id]?.some((other) => other.key === task.key),
@@ -2174,10 +2169,14 @@ export const Rail = memo(function Rail({
     );
   };
 
-  /** Reopen a settled task (the engine's restore): `open` opens its conversation too. */
+  /**
+   * Reopen a settled task (the engine's restore): `open` opens its conversation too. The engine
+   * reads a task it settles, so Undo marks the one that was `unread` again.
+   */
   const restore = (
     task: Pick<ArchivedTask, "key" | "title" | "botId"> & { archivedAt?: number | null },
     open = false,
+    unread: Task | null = null,
   ) => {
     notSettling(task.key);
     const stillHere = captureChat();
@@ -2186,6 +2185,7 @@ export const Rail = memo(function Rail({
       haptic("return");
       goneFromArchive(task);
       setAnnouncement(TASK_SAID.restored(task.title));
+      if (unread) mark(unread, true);
       if (!stillHere()) return;
       if (open) openTask(task.botId, task.key);
       setFocusTask({ key: task.key, bot: task.botId });
@@ -2901,6 +2901,11 @@ export const Rail = memo(function Rail({
   ];
 
   const menuBot = menu?.kind === "bot" ? bots.find((b) => b.id === menu.botId) : undefined;
+  /** Where the rows of an open menu are of: a restored copy of it has the same bots and chats. */
+  const rowsFrom = () => {
+    const { gatewayId, target } = listedOn();
+    return `${gatewayId} ${target}`;
+  };
   const botEntries = (bot: Bot): MenuEntry[] => {
     const tasks = tasksByBot[bot.id] ?? [];
     const hidden = roster.prefs.hidden.includes(bot.id);
@@ -2917,6 +2922,12 @@ export const Rail = memo(function Rail({
     const unreadTasks = tasks.filter((each) => isUnread(each, selection.unreadSeen));
     const only = tasks.length === 1 ? tasks[0]! : null;
     const onlyItems = only ? taskMenuItems(only, interactive) : [];
+    // What a row acts on, where another chat could take its place while the menu is open.
+    const onlyIs = only && chatIs(only);
+    const latest = tasks.reduce<Task | null>(
+      (a, b) => (a === null || (b.updatedAt ?? 0) > (a.updatedAt ?? 0) ? b : a),
+      null,
+    );
     return tidy([
       ...(interactive && startsChats(connection, bot)
         ? [
@@ -2983,19 +2994,16 @@ export const Rail = memo(function Rail({
               ? {
                   kind: "item" as const,
                   label: "Mark as read",
+                  about: JSON.stringify(unreadTasks.map(chatIs).sort()),
                   icon: <UnreadIcon />,
                   onSelect: after(() => unreadTasks.forEach((each) => mark(each, false))),
                 }
               : {
                   kind: "item" as const,
                   label: "Mark as unread",
+                  about: latest && chatIs(latest),
                   icon: <UnreadIcon />,
-                  onSelect: after(() =>
-                    mark(
-                      tasks.reduce((a, b) => ((b.updatedAt ?? 0) > (a.updatedAt ?? 0) ? b : a)),
-                      true,
-                    ),
-                  ),
+                  onSelect: after(() => mark(latest!, true)),
                 },
           ]
         : []),
@@ -3005,6 +3013,7 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: "Rename task…",
+              about: onlyIs,
               icon: <EditIcon />,
               onSelect: () => {
                 const trigger = menu?.trigger ?? null;
@@ -3046,6 +3055,7 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: TASK_MENU_WORDS.copyLink,
+              about: chatIs(task),
               icon: <CopyIcon />,
               onSelect: after(() => copyLink(task)),
             },
@@ -3117,6 +3127,8 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: "Settle task",
+              // Whether it asks first, too: it does while something runs there.
+              about: `${onlyIs} ${settleIs(only)}`,
               note: settleNote(only),
               icon: <ArchiveIcon />,
               onSelect: () => {
@@ -3132,6 +3144,7 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: "Delete task…",
+              about: onlyIs,
               icon: <TrashIcon />,
               tone: "danger" as const,
               onSelect: () => {
@@ -3220,6 +3233,7 @@ export const Rail = memo(function Rail({
       {
         kind: "item",
         label: LINK_CHAT_WORDS.here,
+        about: JSON.stringify([task && chatIs(task), selectedKey]),
         icon: <LinkIcon />,
         // The focus goes to the message box, where the chat went.
         onSelect: () => {
@@ -3331,6 +3345,7 @@ export const Rail = memo(function Rail({
             {
               kind: "item" as const,
               label: settleWords(task),
+              about: settleIs(task),
               note: settleNote(task),
               icon: <ArchiveIcon />,
               onSelect: () => {
@@ -3973,14 +3988,14 @@ export const Rail = memo(function Rail({
         className="rail-find"
         aria-label="Search"
         aria-haspopup="dialog"
-        title={`Search (${paletteKeys})`}
+        title={`Search (${shortcutKeys("⌘K")})`}
         onClick={onOpenPalette ?? openSearch}
       >
         <SearchIcon />
         {!pictures && (
           <>
             <span aria-hidden="true">Search</span>
-            <kbd aria-hidden="true">{paletteKeys}</kbd>
+            <kbd aria-hidden="true">{shortcutKeys("⌘K")}</kbd>
           </>
         )}
       </button>
@@ -3992,7 +4007,7 @@ export const Rail = memo(function Rail({
       className="icon-button rail-fold"
       data-variant="quiet"
       aria-label={foldLabel}
-      title={`${foldLabel} (${foldKeys})`}
+      title={`${foldLabel} (${shortcutKeys("⌘B")})`}
       onClick={onFold}
     >
       <PanelIcon />
@@ -4048,7 +4063,7 @@ export const Rail = memo(function Rail({
             data-testid="plus"
             aria-haspopup="dialog"
             aria-label="Add a bot"
-            title="Add a bot (⌘N)"
+            title={shortcutKeys("Add a bot (⌘N)")}
             disabled={!onNewBot}
             onClick={() => {
               setTip(null);
@@ -4085,7 +4100,8 @@ export const Rail = memo(function Rail({
               className="icon-button rail-new-task-picture"
               data-variant="quiet"
               aria-label="New task"
-              title={`New task for ${openBot.name} (${newTaskHint})`}
+              // A browser keeps ⌘T and Ctrl+T for its tabs.
+              title={`New task for ${openBot.name} (${shortcutKeys(bridge.info.kind === "desktop" ? "⌘T" : "⌥T")})`}
               onClick={(event) => {
                 if (event.detail > 1) return;
                 newTask(openBot);
@@ -4371,7 +4387,7 @@ export const Rail = memo(function Rail({
           className="icon-button settings-gear"
           data-variant="quiet"
           aria-label="Settings"
-          title={`Settings (${settingsKeys})`}
+          title={`Settings (${shortcutKeys("⌘,")})`}
           onClick={(event) => {
             // The gear is what opened Settings, so focus returns to it as Settings closes (#3249),
             // also where a press doesn't focus the button it presses (Safari).
@@ -4403,6 +4419,7 @@ export const Rail = memo(function Rail({
       )}
       {menu?.kind === "bot" && menuBot && (
         <Menu
+          key={menuBot.id}
           label={menuBot.name}
           className="rail-menu"
           style={{
@@ -4410,7 +4427,8 @@ export const Rail = memo(function Rail({
             // Room for its longest list, Move up, Move down, Duplicate… and Export… included.
             top: Math.max(8, Math.min(menu.y, window.innerHeight - 480)),
           }}
-          entries={botEntries(menuBot)}
+          entries={allAbout(rowsFrom(), botEntries(menuBot))}
+          inPlace="close"
           onClose={closeMenu}
           trigger={menu.trigger}
           fitWindow
@@ -4436,13 +4454,15 @@ export const Rail = memo(function Rail({
           if (!bot || !task) return null;
           return (
             <Menu
+              key={task.key}
               label={titleIn(bot.id, task)}
               className="rail-menu task-menu"
               style={{
                 left: Math.max(8, Math.min(menu.x, window.innerWidth - 244)),
                 top: Math.max(8, Math.min(menu.y, window.innerHeight - 300)),
               }}
-              entries={taskEntries(bot, task)}
+              entries={allAbout(`${rowsFrom()} ${chatIs(task)}`, taskEntries(bot, task))}
+              inPlace="close"
               onClose={closeMenu}
               trigger={menu.trigger}
             />

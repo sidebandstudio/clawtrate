@@ -835,7 +835,7 @@ export function TableView({
                 className="button"
                 data-variant="primary"
                 data-testid="ask-about-cells"
-                title={ASK_WORDS.title}
+                title={ASK_WORDS.title()}
                 onClick={askRange}
               >
                 {ASK_WORDS.action}

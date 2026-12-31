@@ -162,6 +162,23 @@ it("#3617: no build lets anyone manage people yet, and with it off the engine of
   expect(value).not.toHaveProperty("nobodys");
 });
 
+it("#6762: before any Google account is connected only the owner sees whether reads would ask", async () => {
+  const { me, joins } = await engine();
+  const sam = await joins("Sam", "member");
+  for (const peer of [me, sam.peer]) peer.send({ t: "follow", stream: "shell" });
+  expect(await until(me, (frame) => frame.t === "shell")).toMatchObject({
+    connections: [],
+    connectionReadsAsk: true,
+  });
+  expect(await until(sam.peer, (frame) => frame.t === "shell")).not.toHaveProperty(
+    "connectionReadsAsk",
+  );
+  me.send({ t: "command", id: "remove", kind: "person.remove", payload: { personId: sam.person } });
+  expect(
+    await until(me, (frame) => frame.t === "shell" && frame.connectionReadsAsk === false),
+  ).toMatchObject({ connections: [] });
+});
+
 it("#3617: an Owner invites someone by name and role, and the code brings in that one person, once", async () => {
   const { port, me, people, invite, record } = await engine();
   await ask(me, "command", "owner.name.set", { name: "Robin" });
@@ -980,7 +997,7 @@ it.each(["a run that didn't start", "a bot that moved here"])(
     for (const _ of [1, 2]) expect(await pages()).toEqual([]);
     expect(await role("member")).toMatchObject({ ok: true });
     const [others, ...more] = await pages();
-    expect(others).toMatch(/Ask a Manager or the owner|another computer/u);
+    expect(others).toMatch(/A Manager or the owner|another computer/u);
     expect(more).toEqual([]);
     expect(await pages()).toEqual([]);
     expect(await role("manager")).toMatchObject({ ok: true });

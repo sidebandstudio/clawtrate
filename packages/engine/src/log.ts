@@ -4,6 +4,7 @@ import { pageCalls } from "./calls/record.ts";
 import { readMeta, writeMeta } from "./schema.ts";
 import { stmt } from "./statements.ts";
 import { fittingMessages, SIZED } from "./tasks/page-size.ts";
+import { ANYONES } from "./tasks/shown.ts";
 import { ownWords, stateView, toMessages } from "./state.ts";
 import {
   ITEMS,
@@ -15,7 +16,7 @@ import {
   TURNS,
   turnsOf,
 } from "./turns/state.ts";
-import type { FollowCursor, FollowResult, Message, Snapshot, StoredEvent } from "./types.ts";
+import type { FollowCursor, FollowResult, Message, Snapshot, StoredEvent, Turn } from "./types.ts";
 
 /** A follower this far behind gets a snapshot instead of the events. */
 export const FOLLOW_MAX_EVENTS = 128;
@@ -41,17 +42,21 @@ export const toEvent = (row: Record<string, unknown>): StoredEvent => ({
 export const prunedThrough = (db: DatabaseSync): number =>
   Number(readMeta(db, PRUNED_THROUGH) ?? 0);
 
-const THINNED_THROUGH = "events_thinned_through";
+// The mark without a number was set by an engine that passed over thoughts: all is looked at once more.
+const THINNED_THROUGH = "events_thinned_through_2";
 
-/** The last streamed piece `thin` met of each reply, and whether it is the first it met. */
+/** The last streamed piece `thin` met of each reply and thought, and whether it is the first it met. */
 export type ThinnedReplies = Map<string, { sequence: number; first: boolean }>;
 
 /**
- * Takes the pieces in between out of streamed replies older than the retention: each piece holds
- * the reply so far, so the ones after it hold its words too. The first stays, as it dates and
- * places the message, and the last, which after a crash is all that says the bot said something. So
- * a follower that reads the rest ends with the same chat, and no cursor has to move. One small
- * batch a call; false once there is nothing old left to look at.
+ * Takes the pieces in between out of streamed replies and thoughts older than the retention: each
+ * piece holds all of it so far, so the ones after it hold its words too. The first stays, as it dates
+ * and places it, and the last, which after a crash is all that says the bot said something. So a
+ * follower that reads the rest ends with the same chat, and no cursor has to move. One small batch a
+ * call; false once there is nothing old left to look at.
+ *
+ * A piece of a thought has six fields. One with more is of a call its agent named so, and carries
+ * what comes only once, such as the call's input: it stays.
  *
  * `replies` is what the calls before met last of each reply still under way. An engine started again
  * begins with none, and leaves a piece or two more of a reply it was in the middle of.
@@ -63,8 +68,12 @@ export function thin(db: DatabaseSync, now: number, replies: ThinnedReplies): bo
   const rows = stmt(
     db,
     `SELECT sequence, occurred_at, octet_length(payload_json) AS bytes,
-       CASE kind WHEN 'bot.message' THEN task_id || (payload_json -> '$.messageId') END AS reply,
-       CASE kind WHEN 'bot.message' THEN payload_json ->> '$.status' END AS status
+       CASE WHEN kind = 'bot.message' THEN task_id || (payload_json -> '$.messageId')
+         WHEN kind = 'item.changed' AND payload_json ->> '$.kind' = 'thinking'
+           AND (SELECT count(*) FROM json_each(payload_json)) = 6
+           THEN (payload_json -> '$.turnId') || (payload_json -> '$.itemId') END AS reply,
+       CASE WHEN kind IN ('bot.message', 'item.changed') THEN payload_json ->> '$.status' END
+         AS status
      FROM events WHERE sequence > ? ORDER BY sequence LIMIT 64`,
   ).iterate(after);
   const drop = stmt(db, "DELETE FROM events WHERE sequence = ? AND occurred_at < ?");
@@ -86,7 +95,7 @@ export function thin(db: DatabaseSync, now: number, replies: ThinnedReplies): bo
     // One at or past this row was met in a call that was rolled back.
     const before = met !== undefined && met.sequence < through ? met : undefined;
     if (before !== undefined && !before.first) dropped.push(before.sequence);
-    if (row.status === "streaming")
+    if (row.status === "streaming" || row.status === "running")
       replies.set(reply, { sequence: through, first: before === undefined });
     else replies.delete(reply);
   }
@@ -125,9 +134,9 @@ export function eventsAfter(
 
 type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlier" | "calls">;
 
-/** What a bot may read, the same for a page and a single message: never a line only the owner is sent. */
+/** What a bot may read, the same for a page and a single message: never a line only some are sent. */
 const GIVEN = `AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)
-  AND COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'`;
+  AND ${ANYONES}`;
 
 /**
  * The parts of a task that holds a chat brought over (`StateView.broughtFrom`): what was said in it
@@ -243,6 +252,35 @@ export function page(
 }
 
 /**
+ * The ids of the task's turns from those of a page to the one it was read before, whichever way, in
+ * their order: a message sent ahead leaves it other than the messages'. `before` is the message the
+ * page was read before, and its ordinal.
+ */
+export function orderOf(
+  db: DatabaseSync,
+  taskId: string,
+  turns: readonly Turn[],
+  before: { id: string; ordinal: number },
+): string[] {
+  return stmt(
+    db,
+    `WITH ends AS (
+       SELECT rowid AS place FROM turns WHERE id IN (SELECT value FROM json_each(?2))
+       UNION ALL
+       -- The app's messages can begin inside a run, with none after them that starts another.
+       SELECT rowid FROM turns WHERE id = (SELECT turn_id FROM messages WHERE id = ?3)
+       UNION ALL
+       SELECT * FROM (SELECT turns.rowid FROM turns JOIN messages ON messages.id = turns.message_id
+         WHERE turns.task_id = ?1 AND messages.ordinal >= ?4 ORDER BY messages.ordinal LIMIT 1))
+     SELECT id FROM turns WHERE task_id = ?1
+       AND rowid BETWEEN (SELECT MIN(place) FROM ends) AND (SELECT MAX(place) FROM ends)
+     ORDER BY rowid`,
+  )
+    .all(taskId, JSON.stringify(turns.map((turn) => turn.id)), before.id, before.ordinal)
+    .map((row) => String(row.id));
+}
+
+/**
  * The calls a page of `messages` shows: those its messages were said in, those started from its
  * first message (from the task's start on its first page) up to the message it stops before, and
  * with `atWork` the call on.
@@ -267,13 +305,16 @@ function callsAmong(
   return pageCalls(db, taskId, { said, from, to, live: page.atWork });
 }
 
-/** The person's own messages before the place `before` that still wait for their turn. */
+/**
+ * The person's own messages before the place `before` that still wait for their turn. Found by those
+ * turns: `+` keeps SQLite from going through every message of the chat for them.
+ */
 const waitsAbove = (db: DatabaseSync, taskId: string, before: number): Message[] =>
   toMessages(
     db,
     stmt(
       db,
-      `SELECT * FROM messages WHERE task_id = ?1 AND ordinal < ?2 AND ${ownWords("messages")}
+      `SELECT * FROM messages WHERE +task_id = ?1 AND +ordinal < ?2 AND ${ownWords("messages")}
          AND id IN (SELECT message_id FROM turns WHERE task_id = ?1 AND status = 'queued')
        ORDER BY ordinal`,
     ).all(taskId, before),

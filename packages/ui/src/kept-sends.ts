@@ -13,9 +13,10 @@ import {
   type OutgoingMessage,
 } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
+import { asPressed, earlierReturns } from "./came-back.ts";
 import { keptReason } from "./draft-why.ts";
 import type { HandTo } from "./hand-to.ts";
-import { onDropped, storage } from "./kept-drafts.ts";
+import { beforeDraftWrite, keptDraft, onDropped, storage } from "./kept-drafts.ts";
 import { PRIVATE_FILE, unnamed } from "./private-files.ts";
 import type { HeldQuote } from "./quotes.ts";
 import { holdFiles, holdSend, takeFileMarks } from "./unsent-here.ts";
@@ -52,6 +53,8 @@ export type KeptSend = {
    * `id` is the one it goes out under. It is "sent" while it stays in the chat.
    */
   edit?: string;
+  /** Stop and settle separates each returned message from the next with a blank line. */
+  paragraph?: true;
   app?: string;
   /**
    * Taken out by a Stop and settle that isn't over, from an engine that doesn't say when it was
@@ -62,6 +65,14 @@ export type KeptSend = {
   emptied?: true;
   /** Length of the draft about to receive these words, while both copies can be on disk. */
   back?: number;
+  /**
+   * Its words go back into the draft in the next write (#6623). The old length without
+   * trailing space, then a boolean once checked. On disk a negative length stands
+   * for a blank tail after earlier returns (`read`).
+   */
+  into?: number | boolean;
+  /** Length of earlier returns before this one, even after checking an interrupted write. */
+  after?: number;
   /**
    * A new bot's first request (#6638): when its engine made that bot. Its id may be another bot's
    * by the next start, which is never given these words (`endSends`).
@@ -75,6 +86,8 @@ export type KeptSend = {
   request?: true;
   unsure?: true;
   repeats?: true;
+  /** A send whose answer was lost. Keep it apart from later drafts until its engine settles it. */
+  checking?: true;
   /** The question it was to wait behind, and not to answer. */
   queueFor?: string;
   /** Why it is back, while it waits for the box to be free (`boxTaken`). */
@@ -265,6 +278,10 @@ export function keepSend(key: string, send: KeptSend) {
     returning(words: string, why: Why) {
       if (kept && !ended && !mine.dropped) markReturn(name, now, words, why);
     },
+    /** Its words go into the draft `home` in the next write. */
+    goesInto(home: string) {
+      if (!ended && !mine.dropped && kept) goingInto(home, name, send);
+    },
     /** Its engine answered, or its words are back in the box. */
     settled() {
       if (ended) return;
@@ -289,9 +306,14 @@ export function keepSend(key: string, send: KeptSend) {
      * Its answer can't come any more: it stays kept, to be asked for. `unsure`: and its chat says so
      * meanwhile. False with none kept.
      */
-    leaves(unsure = false) {
-      if (ended || !kept) return false;
-      if (unsure && !put(name, { ...now, unsure: true })) return false;
+    leaves(unsure = false, files = now.files) {
+      if (ended || mine.dropped || !kept) return false;
+      if (unsure) {
+        const waiting: KeptSend = now.request
+          ? { ...now, unsure: true }
+          : { ...now, files, emptied: true, checking: true };
+        if (!put(name, waiting)) return false;
+      }
       left.add(send.id);
       end();
       if (unsure) {
@@ -318,6 +340,71 @@ export function alreadyBack(send: KeptSend, words: string): boolean {
   return send.back === words.length && words.includes(send.text);
 }
 
+// A draft can change in another window before recovery. Point that window to the one
+// write it must check against the old words, even if it is about to type identical ones.
+const writingAt = (home: string) => `clawtrate.draft-writing.${home}`;
+const nextWrite = new Map<string, string>();
+function goingInto(
+  home: string,
+  name: string,
+  { emptied: _, after: _after, ...send }: KeptSend,
+  after = 0,
+) {
+  const box = keptDraft(home);
+  try {
+    checkWriting(home, name);
+    storage().setItem(writingAt(home), name);
+    nextWrite.set(home, name);
+  } catch {
+    // When storage is full the smaller marker can still fit in place of emptied.
+  }
+  const into = box.trimEnd().length;
+  if (after && into <= after) put(name, { ...send, into: -after });
+  else put(name, { ...send, into, ...(after && { after }) });
+}
+
+/** Whether the write inserted the whole message where it was going, before any later typing. */
+function gotInto(home: string, { into, text, after = 0 }: KeptSend): boolean {
+  if (typeof into !== "number") return into === true;
+  const words = keptDraft(home).trimEnd();
+  if (after && words[after] !== "\n") return false;
+  // Stop and settle leaves a blank line after an earlier one.
+  const starts = after ? [after + 1, ...(words[after + 1] === "\n" ? [after + 2] : [])] : [0];
+  if (into <= after) {
+    const line = text.trimEnd();
+    return starts.some((from) => words.slice(from) === line || words.startsWith(`${text}\n`, from));
+  }
+  const added = words.length - into;
+  return starts.some(
+    (from) =>
+      (added === text.length + 1 && words.startsWith(`${text}\n`, from)) ||
+      (added === text.length + 2 && words.startsWith(`${text}\n\n`, from)),
+  );
+}
+
+function checked(home: string, send: KeptSend): KeptSend {
+  const into = !unwritten.has(send.id) && gotInto(home, send);
+  return { ...send, into };
+}
+function checkWriting(home: string, mine?: string) {
+  const key = writingAt(home);
+  const name = storage().getItem(key);
+  if (!name || name === mine || !isKeptSend(name)) return;
+  const send = read(name);
+  if (send && typeof send.into === "number" && !put(name, checked(home, send))) {
+    // Make room for the answer before this window changes the words.
+    storage().removeItem(key);
+    put(name, checked(home, send));
+    return;
+  }
+  storage().removeItem(key);
+}
+beforeDraftWrite((home) => {
+  const mine = nextWrite.get(home);
+  nextWrite.delete(home);
+  checkWriting(home, mine);
+});
+
 function put(name: string, send: KeptSend): boolean {
   try {
     const isPrivate = send.files.some(({ besideSecret }) => besideSecret);
@@ -336,6 +423,8 @@ function remove(name: string, retrying = false): void {
   whole.delete(name);
   try {
     storage().removeItem(name);
+    const home = name.slice(START.length, name.lastIndexOf("|"));
+    if (storage().getItem(writingAt(home)) === name) storage().removeItem(writingAt(home));
     removed();
   } catch {
     // Storage may be unavailable: then none is kept there.
@@ -357,8 +446,14 @@ function read(name: string): KeptSend | null {
   try {
     const stored = storage().getItem(name) ?? "null";
     const mine = whole.get(name);
-    const kept = mine?.stored === stored ? mine.send : (JSON.parse(stored) as KeptSend | null);
+    const kept =
+      mine?.stored === stored ? { ...mine.send } : (JSON.parse(stored) as KeptSend | null);
     if (typeof kept?.id !== "string" || typeof kept.text !== "string") return null;
+    // Keep the position separate so deciding whether the words arrived cannot erase it.
+    if (typeof kept.into === "number" && kept.into < 0) {
+      kept.after = -kept.into;
+      kept.into = 0;
+    }
     return {
       ...kept,
       ...(kept.back !== undefined && { emptied: true as const }),
@@ -476,11 +571,12 @@ export type WaitingSend = {
 /** Those of the drafts `keys`, in the order they were pressed. */
 export const waitingSends = (keys: readonly string[]): WaitingSend[] =>
   keptFor(keys).flatMap(({ name, send }): WaitingSend[] => {
+    if (send.into !== undefined && !unwritten.has(send.id)) return [];
     const said = send.said ?? unwritten.get(send.id);
     if (said) return [{ name, send: { ...send, said } }];
     if (send.unsure) return [{ name, send: { ...send, said: UNKNOWN }, unsure: true }];
     // One the box still holds is there to read.
-    if (!send.emptied || (unsaid.get(send.id)?.since ?? 0) < SLOW_MS) return [];
+    if (!send.checking && (!send.emptied || (unsaid.get(send.id)?.since ?? 0) < SLOW_MS)) return [];
     return [{ name, send: { ...send, said: CHECKING }, asked: true }];
   });
 /** What asks the host for one of the chat `key`. */
@@ -559,13 +655,20 @@ const ASK_AGAIN_MS = 5_000;
 const ASK_AGAIN_MAX_MS = 60_000;
 type Ask = (send: KeptSend) => Promise<Became>;
 export type MarkReturn = (words: string, why: Why) => void;
-type Settle = (send: KeptSend, became: Became, behind: boolean, mark: MarkReturn) => Why | null;
+type Settle = (
+  send: KeptSend,
+  became: Became,
+  behind: boolean,
+  mark: MarkReturn,
+  goesInto: (home: string) => void,
+) => Why | null;
 /**
  * What a page that ended left on its way for the drafts `keys`, and what waits there for a free box.
  * `ask` says what became of a message, each by itself, as one may still be on its way; one it can't
  * say of yet is asked for again, under the same id, until this is stopped. Each goes to `settle`
  * with that: null once it is over, else why it is back while it waits on, as one that is `behind` a
- * later one does. Then `stored` is told that it is kept no more. One nobody has said of in
+ * later one does. It calls `goesInto` right before it writes the words of one that Edit took out
+ * into a draft. Then `stored` is told that it is kept no more. One nobody has said of in
  * `UNSURE_MS` with a connection (`connected`) is over too, as one that may have arrived. Gives back
  * what stops the asking again.
  */
@@ -623,14 +726,32 @@ async function recoverOnce(
   settle: Settle,
   stored: () => void,
 ): Promise<boolean> {
-  /** False while nobody can say of a first request: it stays apart from the box. */
+  /** False while an unconfirmed send stays apart from the box. */
   const over = async (name: string, kept: KeptSend): Promise<boolean> => {
     // One known already, with no room to say it: its engine isn't asked again.
     const known = kept.said ?? unwritten.get(kept.id);
-    const send: KeptSend = known ? { ...kept, emptied: true, said: known } : kept;
-    const became: Became = known || send.newTask ? { found: "unsure" } : await askFor(send, ask);
+    const { into, ...rest } = kept;
+    const there = into !== undefined && !unwritten.has(kept.id) && gotInto(keys[0]!, kept);
+    const send: KeptSend = there
+      ? { ...rest, into: true }
+      : known || into !== undefined
+        ? { ...rest, emptied: true, ...(known && { said: known }) }
+        : kept;
+    // Its words were going into the draft: its engine had let go of it.
+    const became: Became =
+      into !== undefined
+        ? { found: "taken-back", reason: "" }
+        : known || send.newTask
+          ? { found: "unsure" }
+          : await askFor(send, ask);
     // Gone meanwhile: with its chat, or given back in another window.
     if (read(name) === null) return true;
+    // Taking it back offline can end the send before the engine answers. A timeout
+    // or another lost connection still says nothing about delivery.
+    // A return mark can outlive its explanation when storage fills. It was
+    // written only after the check had already settled.
+    if (kept.checking && kept.back === undefined && !known && became.found === "unsure")
+      return false;
     if (kept.request && became.found === "unsure") {
       const repeats = became.repeats === true;
       if (!kept.unsure || (repeats && !kept.repeats))
@@ -642,17 +763,38 @@ async function recoverOnce(
         });
       return false;
     }
-    const said = settle(send, became, isBehind(keys, send), (words, why) =>
-      markReturn(name, send, words, why),
+    const said = settle(
+      send,
+      became,
+      isBehind(keys, send),
+      (words, why) => markReturn(name, send, words, why),
+      (home) => {
+        // A message on its way has its own mark (`markReturn`).
+        if (send.edit === undefined) return;
+        const box = keptDraft(home);
+        // A restart loses the order remembered by cameBack. Restore just the earlier part.
+        const { after } = kept;
+        if (after && (box.length === after || box[after] === "\n"))
+          asPressed(
+            home,
+            send.at,
+            box.slice(0, after),
+            box.length === after ? send.paragraph : box.startsWith("\n\n", after),
+          );
+        goingInto(home, name, send, earlierReturns(home, send.at, box));
+      },
     );
     unwritten.delete(send.id);
     if (said === null) {
       // Only now: the draft it is in is on the disk first. A full store has room for both after it.
       remove(name);
       stored();
+    } else if (there) {
+      // With no box to go on in, its files and the like wait for one: its words are in the draft.
+      if (into !== true) put(name, send);
     } else {
       const { unsure: _unsure, repeats: _repeats, ...back } = send;
-      if (!kept.said && !put(name, { ...back, emptied: true, said })) {
+      if ((!kept.said || into !== undefined) && !put(name, { ...back, emptied: true, said })) {
         unwritten.set(send.id, said);
         changed();
       }
@@ -660,7 +802,6 @@ async function recoverOnce(
     return true;
   };
   const recover = async (name: string, send: KeptSend): Promise<boolean> => {
-    if (!send.said && !send.newTask) ids.add(send.id);
     if (here.has(send.id)) {
       again.add(send.id);
       return false;
@@ -670,12 +811,34 @@ async function recoverOnce(
     let known = false;
     // Not connected, or no answer in time: asked again on the next connection, or after a pause.
     await alone(send.id, async () => {
-      known = await over(name, send);
+      const current = read(name);
+      known = !current || (await over(name, current));
     }).catch(() => {});
     // That connection came before this answer, or its box was free meanwhile.
     const now = again.delete(send.id) ? read(name) : null;
     return now === null ? known : recover(name, now);
   };
-  const all = await Promise.all(keptFor(keys).map(({ name, send }) => recover(name, send)));
+  const pending = keptFor(keys);
+  for (const { send } of pending) if (!send.said && !send.newTask) ids.add(send.id);
+  // Finish interrupted writes first. Otherwise an earlier message can put identical words
+  // into the draft, or be left behind a later one if this start also ends mid-write.
+  const writing = pending.filter(({ send }) => send.into !== undefined);
+  if (writing.length > 1) {
+    // Save each answer against the same draft before any of these can change it.
+    for (const { name, send } of writing) {
+      if (typeof send.into !== "number") continue;
+      if (here.has(send.id)) return false;
+      let saved = false;
+      await alone(send.id, () => {
+        const current = read(name);
+        if (!current || typeof current.into !== "number") return;
+        saved = put(name, checked(keys[0]!, current));
+      });
+      if (!saved) return false;
+    }
+  }
+  for (const { name, send } of writing.reverse()) if (!(await recover(name, send))) return false;
+  const rest = pending.filter(({ send }) => send.into === undefined);
+  const all = await Promise.all(rest.map(({ name, send }) => recover(name, send)));
   return all.every(Boolean);
 }

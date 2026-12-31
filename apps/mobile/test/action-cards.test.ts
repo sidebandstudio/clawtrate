@@ -1857,6 +1857,20 @@ it("#7457: only the newest finished run shows the widget, small first, with the 
   await act(async () => drawn.renderer.unmount());
 });
 
+it("#8743: at the largest text sizes a widget's Remove stands under its name", async () => {
+  for (const [fontScale, direction] of [
+    [1, "row"],
+    [3.1, "column"],
+  ] as const) {
+    native.window = { width: 390, height: 844, fontScale, scale: 3 };
+    const { drawn } = await widgetChat();
+    const row = one(drawn, "widget-card").children[0] as ReactTestInstance;
+    expect(textOf(row)).toContain("Remove");
+    expect(styleOf(row).flexDirection).toBe(direction);
+    await act(async () => drawn.renderer.unmount());
+  }
+});
+
 it("#7457: a Lock Screen widget gives the steps for that screen", async () => {
   const { client, drawn } = await widgetChat();
   await act(async () =>

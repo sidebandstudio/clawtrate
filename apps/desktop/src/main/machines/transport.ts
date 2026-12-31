@@ -16,6 +16,7 @@ import {
   isSocketPath,
   PEERS_LIMIT_BYTES,
   SSH_CHECK_OPTIONS,
+  SSH_FAILED,
   SSH_FORWARD_OPTIONS,
   SSH_KEYS_OPTIONS,
   SSH_NEW_KEY_OPTIONS,
@@ -417,8 +418,10 @@ function start(
     child.once("close", (code) => {
       closed = true;
       const stopped = timedOut || cut || aborted;
+      // Windows OpenSSH can report its own failure as -1 read as an unsigned exit code.
+      const sshFailed = here.windows && file === "ssh" && code === 0xffff_ffff;
       resolve({
-        code: stopped ? null : code,
+        code: stopped ? null : sshFailed ? SSH_FAILED : code,
         stdout: stdout(),
         stderr: stderr(),
         timedOut,

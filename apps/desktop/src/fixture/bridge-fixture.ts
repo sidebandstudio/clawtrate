@@ -245,6 +245,7 @@ function loaded(now: number, gateway: boolean): ClawtrateState {
   const connected = linked(gateway);
   return {
     connection: { ...connected, connectedAt: now - 1000 },
+    hasTeam: false,
     discovery: {
       status: "ready",
       error: null,
@@ -1947,6 +1948,7 @@ export function createFixtureBridge(
 
   return {
     desktopUpdates: options.desktopUpdates ?? noDesktopUpdates,
+    openTailscaleCertificates: async () => true,
     info: {
       ...FIXTURE_INFO,
       ...(!gateway && { engine: true }),

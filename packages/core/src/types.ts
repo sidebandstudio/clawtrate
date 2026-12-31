@@ -18,7 +18,12 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
 import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
-import { initialRoutinesState, type RoutineSchedule, type RoutinesState } from "./routines.ts";
+import {
+  initialRoutinesState,
+  type MissedWhy,
+  type RoutineSchedule,
+  type RoutinesState,
+} from "./routines.ts";
 import type { ApprovalAction, ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import type { TaskActivity } from "./runs.ts";
@@ -135,6 +140,8 @@ export type ConnectionState = {
   routineRestore?: boolean;
   /** The engine can send a message again at its plan's reset (its welcome's `sendsAtReset`). */
   sendsAtReset?: boolean;
+  /** Try again takes along all the person said into a run (its welcome's `sendsRunAgain`). */
+  sendsRunAgain?: boolean;
   /** The engine proves creates by receipt and guards edits and removals against later changes. */
   routineGuards?: boolean;
   /**
@@ -490,6 +497,14 @@ export type PhoneStamp = GatewayStamp & { hello: number };
  * wait, so nothing a window asked of one engine, or of one connection, reaches another.
  */
 export type HelloStamp = GatewayStamp & { hello: number };
+export const helloStamp = ({ gatewayId, target, hello }: HelloStamp): HelloStamp => ({
+  gatewayId,
+  target,
+  hello,
+});
+
+export const sameHello = (a: HelloStamp, b: HelloStamp) => sameStamp(a, b) && a.hello === b.hello;
+
 export type ImportStamp = HelloStamp & { clientId: string };
 
 /**
@@ -1009,6 +1024,8 @@ export type Task = {
    * true only meanwhile.
    */
   loadsTools?: true;
+  /** Only while the engine checks an app for the task's running turn. */
+  checkingApp?: true;
   /**
    * On the engine, how many whole minutes are left before the time limit stops its run, as the
    * engine counts them: present only in the last few, and not while the run waits for the person.
@@ -1261,6 +1278,11 @@ export type MissedRun = {
   timeZone: string;
   /** Local calendar and clock fields as UTC milliseconds, independent of the viewer's zone data. */
   wallAt: number | null;
+  /** For several missed in one gap, up to this one: the first's `wallAt`, and on how many days. */
+  sinceWallAt?: number;
+  days?: number;
+  /** Why nothing ran, where the engine knows. */
+  why?: MissedWhy;
   /** The plan's id, what it was called then, and when it resets. */
   plan?: { id: string; name: string; until: number };
 };
@@ -1498,6 +1520,10 @@ export type TranscriptItem = {
    */
   settingChange?: {
     changeId: string;
+    /** The bot whose own Always allow list this Ask again line changed. */
+    rulesBotId?: string;
+    /** The program on an install line. Its result can arrive after the bot stopped. */
+    installAgent?: string;
     setting?: string;
     undone: boolean;
     replaced: boolean;
@@ -1752,6 +1778,11 @@ export type EngineAgent = {
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
   /**
+   * With `not-found`: a launcher of its name is on that Windows computer, and Clawtrate can't start
+   * it. Absent from an engine from before it.
+   */
+  launcherRefused?: true;
+  /**
    * With `unknown`: not signed in, and all it can run are its own models, which the person has
    * `chosen` to use here or not yet (`offered`).
    */
@@ -1777,6 +1808,8 @@ export type EngineAgent = {
   homebrewAhead?: true;
   /** Only the person can update it, the way they installed it: the version it needs. */
   updateTo?: string;
+  /** The same, where any later one will do too. */
+  updateFrom?: string;
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;
@@ -1840,9 +1873,10 @@ export type EngineUpdateFailure =
  * What was the matter where `EngineUpdateFailure` doesn't tell: `no-room`, no free space to back the
  * record up first; `disk-full`, none to download or unpack the new version; `unfinished`, on
  * `not-running`, the engine runs, and an earlier update of it is neither finished nor undone;
- * `unexpected`, on `failed`, no file was the matter.
+ * `unexpected`, on `failed`, no file was the matter; `in-app`, on `not-packaged`, the desktop app
+ * there runs the engine and updates it with itself.
  */
-export type EngineUpdateDetail = "no-room" | "disk-full" | "unfinished" | "unexpected";
+export type EngineUpdateDetail = "no-room" | "disk-full" | "unfinished" | "unexpected" | "in-app";
 
 /**
  * On an end of an update that went over SSH (`machineUpdateEngine`), as one tried again does too:
@@ -2210,6 +2244,8 @@ export type EngineLine =
   | { kind: "folder-tools-off" }
   /** `folder-asks-each`: it asks about every command, for its folder's own settings. */
   | { kind: "folder-asks-each" }
+  /** The bot that couldn't use Google. No account, address or grant travels with this line. */
+  | { kind: "google-access"; botId: string; botSequence: number }
   /** `folder-settings-off`: it works without those, and `missing` and `skills` of its folder. */
   | {
       kind: "folder-settings-off";
@@ -2631,7 +2667,10 @@ export type DiscoveryState = {
   error: string | null;
   /** The gateway's own words for the failure, when `error` says it plainly; null otherwise. */
   detail: string | null;
-  /** True when the gateway reported more tasks than the client loaded. */
+  /**
+   * True when the gateway reported more tasks than the client loaded. On an engine the others are on
+   * their way then: `status` is `loading` and `tasksRead` null until they came.
+   */
   partial: boolean;
   /** Where the task list shown was read (`ReadStamp`); null before the first list. */
   tasksRead: ReadStamp | null;
@@ -2854,6 +2893,8 @@ export type ClawtrateState = {
    * read otherwise now. Absent anywhere else, and Settings then has no People.
    */
   people?: number;
+  /** Whether the engine had a team when it sent the current bot list. Unknown before that read. */
+  hasTeam?: boolean;
   /** On the desktop app: a bot on another computer asks for a change to its computers. */
   computerAsks?: ComputerAsks;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */
@@ -3246,9 +3287,13 @@ export interface GoogleBotAccess {
    * all. The Ask on drafts that is left once sending is turned off counts as none: it allows nothing.
    */
   stored: boolean;
+  /** It can use none of it until the engine can open its settings file, and all of it stays as set. */
+  paused?: true;
 }
 
 export interface ConnectionsState {
+  /** Even before connecting the first account, a read would ask for approval. */
+  readsAsk?: true;
   /** The engine's sequence these were read at: a choice made on them is sent with it. */
   reviewed: number;
   accounts: GoogleAccount[];

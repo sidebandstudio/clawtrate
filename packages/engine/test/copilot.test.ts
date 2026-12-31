@@ -213,7 +213,7 @@ describe("GitHub Copilot, offered", () => {
     });
     expect(COPILOT_LINES).toEqual({
       posix: "curl -fsSL https://gh.io/copilot-install | VERSION=v1.0.129 bash",
-      windows: "npm install -g @github/copilot@1",
+      windows: "npm.cmd install -g @github/copilot@1",
     });
     expect(fetched).toEqual([]);
     const asked = await send(peer, "call", "agent.install", { agent: "copilot" });

@@ -234,6 +234,22 @@ describe("starting the engine", () => {
     });
   });
 
+  it("#7237: a correction of its environment reaches the next program it starts", async () => {
+    const env: Record<string, string> = { PATH: "/before" };
+    const bot = scripted([say("One")]);
+    const engine = await startEngine({
+      ...{ home: newHome(), ownerSecret: SECRET, agents: bot.agents, env },
+      clock: manualClock(),
+    });
+    onTestFinished(() => engine.close());
+    const peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    env.PATH = "/after:/before";
+    await sent(peer, taskId, "Hi");
+    await eventOf(peer, "turn.ended");
+    expect(bot.agent.opened.at(-1)?.env).toEqual({ PATH: "/after:/before" });
+  });
+
   it("F-762: a turn discovers a moved folder before the agent starts", async () => {
     const home = newHome();
     const bot = scripted([]);

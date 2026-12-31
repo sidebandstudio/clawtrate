@@ -21,6 +21,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { MinusIcon, PlusIcon } from "../icons.tsx";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import { PdfFind } from "./PdfFind.tsx";
 import { PdfStrip } from "./PdfStrip.tsx";
 import type { PdfFindControl } from "./ReaderFind.tsx";
@@ -1033,7 +1034,7 @@ export function ZoomGroup({
         className="icon-button"
         data-variant="quiet"
         aria-label="Zoom out"
-        title="Zoom out (⌘−)"
+        title={shortcutKeys("Zoom out (⌘−)")}
         disabled={out === null}
         onClick={() => out !== null && zoom.onZoom(out)}
       >
@@ -1043,7 +1044,7 @@ export function ZoomGroup({
         type="button"
         className="pdf-zoom-level"
         aria-label={zoom.zoom === "fit" ? "Zoom: fit width" : `Zoom: ${words}. Fit width`}
-        title="Fit width (⌘0)"
+        title={shortcutKeys("Fit width (⌘0)")}
         onClick={() => zoom.onZoom("fit")}
         data-testid="pdf-zoom-level"
       >
@@ -1054,7 +1055,7 @@ export function ZoomGroup({
         className="icon-button"
         data-variant="quiet"
         aria-label="Zoom in"
-        title="Zoom in (⌘+)"
+        title={shortcutKeys("Zoom in (⌘+)")}
         disabled={into === null}
         onClick={() => into !== null && zoom.onZoom(into)}
       >

@@ -12,6 +12,7 @@
 // else reads who can, or where, in its place. When something is wrong with a bot, one that can
 // answer is offered to take it over (`help-ask.ts`): its new chat opens in the panel's place.
 
+import { helloStamp } from "@clawtrate/core";
 import type { EngineAgentKind, HelpCheck, HelpFix, HelpState, HelpSubject } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
@@ -77,7 +78,9 @@ function CheckRow({
   restart = false,
   busy = false,
   primary = false,
+  openRules,
 }: {
+  openRules?: (() => void) | undefined;
   check: HelpCheck;
   /** More of what was found, under the line. */
   note?: string | null;
@@ -120,7 +123,20 @@ function CheckRow({
           </button>
         </span>
       )}
-      {!fix && check.instead && (
+      {openRules && (
+        <span className="help-fix">
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            disabled={busy}
+            onClick={openRules}
+          >
+            Open Rules
+          </button>
+        </span>
+      )}
+      {!openRules && !fix && check.instead && (
         <span className="help-fix help-instead" data-testid={`${id}-instead`}>
           {check.instead}
         </span>
@@ -278,7 +294,11 @@ export function HelpSheet({
       // Settings' own Confirm: one press, one write; refused, the panel says why.
       setConfirming(true);
       void bridge
-        .invoke({ type: "confirmAccountHome", profileId: account })
+        .invoke({
+          type: "confirmAccountHome",
+          profileId: account,
+          stamp: helloStamp(state.connection),
+        })
         .then(
           () => send({ type: "helpCheck" }).catch(() => {}),
           (failure: unknown) =>
@@ -297,16 +317,56 @@ export function HelpSheet({
       return;
     }
     if (botId === null) return;
+    if (fix === "model" && check.id === "attempt" && helpCause(state) === "free-models") {
+      const now = bridge.getState();
+      const bot = state.bots.find((each) => each.id === botId);
+      if (
+        !bot ||
+        now.connection.gatewayId !== state.connection.gatewayId ||
+        now.connection.target !== state.connection.target ||
+        !now.connection.canManage ||
+        now.connection.onlyReads ||
+        now.connection.status !== "connected" ||
+        !now.bots.some((each) => each.id === bot.id && each.createdAt === bot.createdAt)
+      )
+        return;
+      onClose();
+      requestRunModel(now, botId, help?.subject?.run?.key);
+      return;
+    }
     onClose();
     if (fix === "model") requestRunModel(state, botId, help?.subject?.run?.key);
     else requestBotSettings(botId, fix === "subscription" ? "runs-on" : fix);
   };
   // The note and the outgoing request use the same reason.
   const cause = helpCause(state);
+  const rulesBot =
+    cause === "rules" &&
+    status === "connected" &&
+    state.connection.canManage &&
+    !state.connection.onlyReads &&
+    state.bots.find((bot) => bot.id === botId);
+  const openRules = rulesBot
+    ? () => {
+        const now = bridge.getState();
+        if (
+          now.connection.gatewayId !== state.connection.gatewayId ||
+          now.connection.target !== state.connection.target ||
+          now.connection.status !== "connected" ||
+          !now.connection.canManage ||
+          now.connection.onlyReads ||
+          !now.bots.some((bot) => bot.id === rulesBot.id && bot.createdAt === rulesBot.createdAt)
+        )
+          return;
+        onClose();
+        requestBotSettings(rulesBot.id, "rules");
+      }
+    : undefined;
   const taker = onOpenTask ? helpAsk(state, cause) : null;
   // On an engine the panel has one main button: the first problem's own repair, else the bot to ask.
+  const checks = help?.checks.map((check) => withReason(check, state)) ?? [];
   const main = onEngine
-    ? (help?.checks.findIndex((each) => each.outcome === "problem" && offersFix(each, botId)) ?? -1)
+    ? checks.findIndex((each) => each.outcome === "problem" && offersFix(each, botId))
     : -1;
   const shown = useRef(true);
   useEffect(() => {
@@ -384,13 +444,16 @@ export function HelpSheet({
               ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
               : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
         </p>
-        {help && help.checks.length > 0 && (
+        {checks.length > 0 && (
           <ul className="help-checks" data-testid="help-checks">
-            {help.checks.map((check, index) => (
+            {checks.map((check, index) => (
               <CheckRow
                 // An engine checks each of its programs under one id.
                 key={`${check.id}:${index}`}
-                check={withReason(check, state)}
+                check={check}
+                openRules={
+                  check.id === "attempt" && check.outcome === "problem" ? openRules : undefined
+                }
                 note={
                   onEngine && check.id === "subscription" && check.outcome === "problem"
                     ? limitNote(state)
@@ -433,7 +496,7 @@ export function HelpSheet({
         )}
         {taker === "none" && (
           <p className="help-none" data-testid="help-ask-none">
-            {HELP_ASK_WORDS.none(help?.checks.some((each) => offersFix(each, botId)) ?? false)}
+            {HELP_ASK_WORDS.none(checks.some((each) => offersFix(each, botId)))}
           </p>
         )}
         <p className="help-status" role="status" aria-live="polite" data-testid="help-status">

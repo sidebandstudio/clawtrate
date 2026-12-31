@@ -51,7 +51,13 @@ import type { OpenTask } from "./settings/BotTeams.tsx";
 import { DialogsWait, FromSettings } from "./bots/Dialog.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
-import { ChatCovered, OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
+import {
+  AppUpdateOffered,
+  ChatCovered,
+  OpenSettings,
+  returnFocus,
+  settingsReturn,
+} from "./settings-close.ts";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
 import { GetHelp } from "./GetHelp.tsx";
 import { ComputerQuestionProvider } from "./joining/ComputerQuestion.tsx";
@@ -59,7 +65,8 @@ import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
-import { ArrivedQuestion } from "./Updates.tsx";
+import { FeatureUpdates, type FeatureUpdateReading } from "./feature-update.tsx";
+import { ArrivedQuestion, offersBackgroundDownload, shownUpdateAction } from "./Updates.tsx";
 import { TrustComputer } from "./TrustComputer.tsx";
 import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
@@ -109,20 +116,28 @@ function firstControl(): HTMLElement | undefined {
  * whether Settings covers the chat.
  */
 function ShellContexts({
+  appUpdate,
   openClaw,
   openSettings,
+  updates,
   covered,
   children,
 }: {
+  appUpdate: boolean;
   openClaw: () => void;
   openSettings: (section?: SettingsSection, openClaw?: boolean, row?: string | null) => void;
+  updates: FeatureUpdateReading;
   covered: boolean;
   children: ReactNode;
 }) {
   return (
     <OpenOpenClawUpdates.Provider value={openClaw}>
       <OpenSettings.Provider value={openSettings}>
-        <ChatCovered.Provider value={covered}>{children}</ChatCovered.Provider>
+        <AppUpdateOffered.Provider value={appUpdate}>
+          <FeatureUpdates.Provider value={updates}>
+            <ChatCovered.Provider value={covered}>{children}</ChatCovered.Provider>
+          </FeatureUpdates.Provider>
+        </AppUpdateOffered.Provider>
       </OpenSettings.Provider>
     </OpenOpenClawUpdates.Provider>
   );
@@ -493,7 +508,7 @@ export function App({
                   {!settingsOpen &&
                     (updated.snapshot?.state.kind === "preparing" ||
                       updated.snapshot?.state.kind === "handing-off") && (
-                      <Restarting state={state} />
+                      <Restarting state={state} platform={bridge.info.setup?.platform} />
                     )}
                   {helpOpen && (
                     <GetHelp
@@ -527,6 +542,17 @@ export function App({
                   {drawn !== "shell" && settings}
                   {drawn === "shell" ? (
                     <ShellContexts
+                      appUpdate={
+                        offersBackgroundDownload(updated.snapshot) ||
+                        shownUpdateAction(updated.snapshot, updated.pending) !== null
+                      }
+                      updates={{
+                        connection: state.connection,
+                        app:
+                          !updated.working &&
+                          shownUpdateAction(updated.snapshot, updated.pending) !== null,
+                        engine: updated.engine,
+                      }}
                       openClaw={openOpenClawUpdates}
                       openSettings={openSettings}
                       covered={!!settings}

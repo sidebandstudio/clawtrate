@@ -280,6 +280,8 @@ export async function createDesktopBridge(
     openPicture: (file) => api.openPicture(file),
     showPicture: (id) => api.showPicture(id),
     pasteSetupLink: () => api.pasteSetupLink(),
+    ...(api.localWork && { localWork: plainly(api.localWork) }),
+    ...(api.joinWork && { joinWork: plainly(api.joinWork) }),
     chooseFolder: () => api.chooseFolder(),
     gatewayWelcomeSeen: () => api.gatewayWelcomeSeen(),
     onConnectDevice: (listener) =>
@@ -288,6 +290,9 @@ export async function createDesktopBridge(
       }),
     onChatLink: (listener) => api.onChatLink(listener),
     notifications: api.notifications,
+    ...(api.openTailscaleCertificates && {
+      openTailscaleCertificates: api.openTailscaleCertificates,
+    }),
     ...(api.speech ? { speech: api.speech } : {}),
     ...(api.call ? { callSpeech: api.call.speech, voice: api.call.voice } : {}),
     ...(api.haptic ? { haptic: api.haptic } : {}),

@@ -73,6 +73,11 @@ export function splitSkill(text: string): SkillParts {
   return { description: unquote(value), body };
 }
 
+/** Whether its front matter keeps it from being run by name: the agent alone starts it. */
+export const isAgentsAlone = (text: string): boolean =>
+  cut(text).front?.some((line) => /^user-invocable:\s*(["']?)false\1\s*(?:#.*)?$/i.test(line)) ===
+  true;
+
 /**
  * `text` with its description and instructions replaced: every other front matter line stays as
  * it was. A file with no front matter gets one, with `name`, once it has a description.

@@ -147,7 +147,7 @@ export const engineCheck = (reached: "answered" | "not-connected" | "no-answer")
 
 /** A program on the engine's computer; `account`, the subscription its sign-in or install is for. */
 function programCheck(
-  { agent, state, version }: HelpProgram,
+  { agent, state, version, launcherRefused }: HelpProgram,
   viewer: HelpViewer,
   account: string,
 ): HelpCheck {
@@ -169,8 +169,8 @@ function programCheck(
       return check(
         "program",
         "problem",
-        `${name} is signed in.`,
-        "It needs a paid plan to run bots.",
+        `${name} is signed in on ${computer} but needs a paid plan.`,
+        "Bots on it can't answer without one.",
         LOOK_SOURCE,
       );
     case "not-signed-in":
@@ -189,8 +189,12 @@ function programCheck(
         ...check(
           "program",
           "problem",
-          `${name} isn't installed on ${computer}.`,
-          "Bots on it can't answer until it is.",
+          launcherRefused
+            ? `Clawtrate can't start ${name} on ${computer}.`
+            : `${name} isn't installed on ${computer}.`,
+          launcherRefused
+            ? "Bots on it can't answer until there's a copy Clawtrate can start."
+            : "Bots on it can't answer until it is.",
           LOOK_SOURCE,
         ),
         ...repair("install", repairs, instead, account),
@@ -237,7 +241,7 @@ function subscriptionCheck(
         "subscription",
         "problem",
         "This bot's subscription is gone from the engine.",
-        "Choose another one in the bot's settings.",
+        "This bot needs another subscription before it can answer.",
         BOT_SOURCE,
         "gone",
       ),
@@ -255,7 +259,7 @@ function subscriptionCheck(
         "subscription",
         "problem",
         `${name}'s folder moved or changed, so nothing starts on it.`,
-        "Confirm the folder in Settings, then choose Check again.",
+        "Only the owner can confirm that the folder still belongs to this subscription.",
         BOT_SOURCE,
         "home-changed",
       ),

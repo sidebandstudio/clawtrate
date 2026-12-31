@@ -123,8 +123,9 @@ class FakeChild extends EventEmitter implements EngineChild<FakePort> {
 
 function supervised(
   portTaken?: (port: number) => boolean,
-  held?: (held: { why: "failing" | "no-copy" | "no-space" }) => boolean,
+  held?: (held: EngineHeldError["held"]) => boolean | Promise<boolean>,
   computerHost?: ComputerHost,
+  reachesHome = false,
 ) {
   const { clock, move, pending } = handClock();
   const children: FakeChild[] = [];
@@ -135,6 +136,7 @@ function supervised(
   const engine = startEngineProcess({
     home: "/data/engine",
     agents: "scripted",
+    reachesHome,
     fork: (...args: unknown[]) => {
       forkArgs.push(args);
       const child = new FakeChild();
@@ -159,6 +161,73 @@ function supervised(
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("the engine's process, from the main process", () => {
+  it("#8679: only the local engine takes the invitation once and an exit leaves its answer uncertain", async () => {
+    const isolated = supervised();
+    isolated.children[0]!.listening(4444);
+    await isolated.engine.ready;
+    expect(await isolated.engine.joinWork("sample")).toBe("unavailable");
+    expect(await isolated.engine.localWork({ kind: "read" })).toBe("unavailable");
+    expect(isolated.channels[0]!.port1.sent).toEqual([]);
+    isolated.children[0]!.emit("exit");
+    const { engine, children, channels } = supervised(undefined, undefined, undefined, true);
+    children[0]!.listening(4444);
+    await engine.ready;
+    const first = engine.joinWork("sample");
+    expect(await engine.joinWork("another")).toBe("unavailable");
+    expect(channels[0]!.port1.sent).toEqual([{ type: "join-work", text: "sample" }]);
+    children[0]!.emit("exit");
+    expect(await first).toBe("unconfirmed");
+  });
+  it("#8679: Leave goes to this app’s engine alone and a late read cannot confirm it", async () => {
+    const { engine, children, channels } = supervised(undefined, undefined, undefined, true);
+    children[0]!.listening(4444);
+    await engine.ready;
+    const home = { id: "one", name: "Studio" };
+    const read = engine.localWork({ kind: "read" });
+    const leave = engine.localWork({ kind: "leave", home });
+    const { port1, port2 } = channels[0]!;
+    expect(port1.sent).toEqual([
+      { type: "local-work", id: 1, request: { kind: "read" } },
+      { type: "local-work", id: 2, request: { kind: "leave", home } },
+    ]);
+    port2.postMessage({ type: "local-work-result", id: 2, result: null });
+    port2.postMessage({ type: "local-work-result", id: 1, result: home });
+    expect(await leave).toBeNull();
+    expect(await read).toEqual(home);
+    const pending = engine.localWork({ kind: "read" });
+    children[0]!.emit("exit");
+    expect(await pending).toBe("unavailable");
+  });
+  it("#8679: a stalled engine holds at most two local requests and releases them on timeout or stop", async () => {
+    const { engine, children, channels, move, pending } = supervised(
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    children[0]!.listening(4444);
+    await engine.ready;
+    const { port1, port2 } = channels[0]!;
+    const read = () => engine.localWork({ kind: "read" });
+    const first = read();
+    const second = read();
+    const excess = read();
+    expect(port1.sent).toHaveLength(2);
+    expect(await excess).toBe("unavailable");
+    await move(10_000);
+    expect(await Promise.all([first, second])).toEqual(["unavailable", "unavailable"]);
+    const next = read();
+    port2.postMessage({ type: "local-work-result", id: 1, result: null });
+    port2.postMessage({ type: "local-work-result", id: 3, result: { id: "one", name: "Studio" } });
+    expect(await next).toEqual({ id: "one", name: "Studio" });
+    expect(pending()).toEqual([]);
+    const last = read();
+    const stopped = engine.stop();
+    expect(await last).toBe("unavailable");
+    expect(pending()).toEqual([STOP_WAIT_MS]);
+    children[0]!.emit("exit");
+    await stopped;
+  });
   it("#6079: a pause of the runs waits for the engine's word, two seconds at most, and none is sent where no engine listens", async () => {
     const { engine, children, channels, move } = supervised();
     await engine.pauseRuns(true);
@@ -168,9 +237,9 @@ describe("the engine's process, from the main process", () => {
     let paused = false;
     const pause = engine.pauseRuns(true).then(() => (paused = true));
     await settle();
-    expect(channels[0]!.port1.sent).toEqual([{ type: "pause-runs", on: true }]);
+    expect(channels[0]!.port1.sent).toEqual([{ type: "pause-runs", id: 1, on: true }]);
     expect(paused).toBe(false);
-    channels[0]!.port2.postMessage({ type: "runs-paused" });
+    channels[0]!.port2.postMessage({ type: "runs-paused", id: 1 });
     await pause;
     // An engine that never says so, or ends, holds no update.
     paused = false;
@@ -187,18 +256,83 @@ describe("the engine's process, from the main process", () => {
     await ended;
   });
 
-  it("#7165: an older utility can acknowledge and release the same bounded pause before consent", async () => {
+  it("#7165: the pause before consent says it holds starts only, and is let go of again", async () => {
     const { engine, children, channels } = supervised();
     children[0]!.listening(4100);
     await engine.ready;
     const pause = engine.pauseRuns(true, true);
-    channels[0]!.port2.postMessage({ type: "runs-paused" });
+    channels[0]!.port2.postMessage({ type: "runs-paused", id: 1 });
     await pause;
     await engine.pauseRuns(false);
     expect(channels[0]!.port1.sent).toEqual([
-      { type: "pause-runs", on: true, startsOnly: true },
-      { type: "pause-runs", on: false },
+      { type: "pause-runs", id: 1, on: true, startsOnly: true },
+      { type: "pause-runs", id: 2, on: false },
     ]);
+  });
+
+  it("#8652: an update that is handed over has the engine hold answers as well", async () => {
+    const { engine, children, channels } = supervised();
+    children[0]!.listening(4100);
+    await engine.ready;
+    const pause = engine.pauseRuns(true, false, true);
+    channels[0]!.port2.postMessage({ type: "runs-paused", id: 1 });
+    expect(await pause).toBe(true);
+    expect(channels[0]!.port1.sent).toEqual([
+      { type: "pause-runs", id: 1, on: true, holdsAnswers: true },
+    ]);
+  });
+
+  /** An engine that listens, and what each pause came to: undefined while it waits. */
+  async function pausing() {
+    const { engine, children, channels, move } = supervised();
+    children[0]!.listening(4100);
+    await engine.ready;
+    const came: (boolean | void)[] = [];
+    const pause = (...asked: Parameters<typeof engine.pauseRuns>) => {
+      const at = came.push(undefined) - 1;
+      void engine.pauseRuns(...asked).then((held) => (came[at] = held));
+    };
+    const confirm = async (id: number) => {
+      channels[0]!.port2.postMessage({ type: "runs-paused", id });
+      await settle();
+    };
+    return { pause, confirm, came, move };
+  }
+
+  it("#8872: a late confirmation of a pause that timed out doesn't confirm the later one", async () => {
+    const { pause, confirm, came, move } = await pausing();
+    pause(true);
+    await move(PAUSE_WAIT_MS);
+    expect(came).toEqual([false]);
+    pause(true, false, true);
+    await confirm(1);
+    expect(came).toEqual([false, undefined]);
+    await confirm(2);
+    expect(came).toEqual([false, true]);
+    // Nor does one keep a pause that is never confirmed from its own time limit.
+    pause(true);
+    await confirm(2);
+    await move(PAUSE_WAIT_MS);
+    expect(came).toEqual([false, true, false]);
+  });
+
+  it("#8872: two pauses at once are each confirmed by their own answer", async () => {
+    const { pause, confirm, came } = await pausing();
+    pause(true);
+    pause(true, false, true);
+    await confirm(1);
+    expect(came).toEqual([true, undefined]);
+    await confirm(2);
+    expect(came).toEqual([true, true]);
+  });
+
+  it("#8872: a pause let go of before its confirmation came isn't confirmed by it", async () => {
+    const { pause, confirm, came, move } = await pausing();
+    pause(true);
+    pause(false);
+    await confirm(1);
+    await move(PAUSE_WAIT_MS);
+    expect(came).toEqual([false, undefined]);
   });
 
   it("#6079: letting the runs go says so to the engine and waits for nothing", async () => {
@@ -206,7 +340,7 @@ describe("the engine's process, from the main process", () => {
     children[0]!.listening(4100);
     await engine.ready;
     await engine.pauseRuns(false);
-    expect(channels[0]!.port1.sent).toEqual([{ type: "pause-runs", on: false }]);
+    expect(channels[0]!.port1.sent).toEqual([{ type: "pause-runs", id: 1, on: false }]);
   });
 
   it("hands the secret over the process's port alone", async () => {
@@ -753,6 +887,55 @@ describe("what the app says when its engine can't start", () => {
     }
   });
 
+  it("#7167: an older copy offers the latest version or Quit without trying to open the chats again", async () => {
+    quietErrors();
+    for (const button of [0, 1]) {
+      const { dialog, boxes, errors } = fakeDialog([button, 1]);
+      const open = vi.fn(async (_url: string) => {});
+      const { engine, channels, children } = supervised();
+      const start = vi.fn(() => engine.ready);
+      const result = startSayingWhy(start, dialog, () => false, open);
+      channels[0]!.port2.postMessage({ type: "failed", code: "HELD", why: "too-new" });
+      await settle();
+      children[0]!.emit("exit", 1);
+      expect(await result).toBeNull();
+      expect(start).toHaveBeenCalledOnce();
+      expect(boxes).toMatchObject([
+        {
+          detail:
+            "These chats need a newer Clawtrate. Open the newer copy or install the latest version.",
+          buttons: ["Get latest version", quitWord(process.platform)],
+          cancelId: 1,
+        },
+      ]);
+      expect(errors).toEqual([]);
+      expect(open.mock.calls).toEqual(button === 0 ? [["https://clawtrate.dev/download/"]] : []);
+      expect(channels[0]!.port1.sent).toEqual([{ type: "stop" }]);
+    }
+  });
+
+  it("#7167: after a restart the older copy gives the download address if it can't open the browser", async () => {
+    const { dialog, boxes, errors } = fakeDialog([0]);
+    const open = vi.fn(async () => {
+      throw new Error("browser failed");
+    });
+    const { children, channels, move, pending } = supervised(undefined, (held) =>
+      tryAgainWhenHeld(dialog, held, "win32", open),
+    );
+    children[0]!.listening(4100);
+    children[0]!.emit("exit", 1);
+    await settle();
+    await move(RETRY_FIRST_MS);
+    channels[1]!.port2.postMessage({ type: "failed", code: "HELD", why: "too-new" });
+    await settle();
+    children[1]!.emit("exit", 1);
+    await settle();
+    expect(boxes[0]?.buttons).toEqual(["Get latest version", "Exit"]);
+    expect(errors[0]?.[1]).toContain("https://clawtrate.dev/download/");
+    expect(pending()).toEqual([]);
+    expect(children).toHaveLength(2);
+  });
+
   it("says the engine is held, with Try again, which starts it again, for each reason", async () => {
     quietErrors();
     const reason =
@@ -765,13 +948,21 @@ describe("what the app says when its engine can't start", () => {
         needed: 200 * 1024 * 1024,
         free: 1024 * 1024,
       }),
-      new EngineHeldError("no-copy", { reason: "EACCES" }),
+      new EngineHeldError("no-copy", {
+        reason: "Clawtrate isn't allowed to open or change a file.",
+      }),
+      new EngineHeldError("blocked", { reason: "Another program is using engine-start.json." }),
+      new EngineHeldError("no-copy", { reason: "The copy couldn't be written." }),
+      new EngineHeldError("blocked", { reason: "The disk is full." }),
     ];
     const words = [
       "Clawtrate's engine failed to start 3 times after this update, so it put its records back and stopped trying. The last failure: Port 4790 is in use by another program; the engine keeps its port for its devices. Fix that and try again, or reinstall the version of Clawtrate you had before.",
       "Clawtrate's engine failed to start 3 times after this update, so it put its records back and stopped trying. Try again, or reinstall the version of Clawtrate you had before.",
       `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${process.platform === "darwin" ? "this Mac" : "this computer"} has 1 MB, so the update wasn't installed. Free some space, then try again.`,
-      "Clawtrate couldn't keep a copy of its records before this update changes them (EACCES), so the update wasn't installed. Try again, or reinstall the version of Clawtrate you had before.",
+      "Clawtrate couldn't keep a copy of its records before this update changes them, so the update wasn't installed. Clawtrate isn't allowed to open or change a file. Try again, or reinstall the version of Clawtrate you had before.",
+      `Clawtrate can't go on with this update yet. Another program is using engine-start.json. Your chats are safe. Fix that, then try again. If it goes on, restart ${process.platform === "darwin" ? "this Mac" : "this computer"}.`,
+      "Clawtrate couldn't keep a copy of its records before this update changes them, so the update wasn't installed. The copy couldn't be written. Try again, or reinstall the version of Clawtrate you had before.",
+      `Clawtrate can't go on with this update yet. The disk is full. Your chats are safe. Fix that, then try again. If it goes on, restart ${process.platform === "darwin" ? "this Mac" : "this computer"}.`,
     ];
     for (const [at, held] of helds.entries()) {
       expect(heldDetail(held.held)).toBe(words[at]);
@@ -796,11 +987,11 @@ describe("what the app says when its engine can't start", () => {
       expect(errors).toEqual([]);
       // Its other button leaves.
       const leaving = fakeDialog([1]);
-      expect(tryAgainWhenHeld(leaving.dialog, held.held)).toBe(false);
+      expect(await tryAgainWhenHeld(leaving.dialog, held.held)).toBe(false);
     }
   });
 
-  it("#5641: calls the computer a Mac only on a Mac when there is too little space for the copy", () => {
+  it("#5641: calls the computer a Mac only on a Mac when there is too little space for the copy", async () => {
     const held = { why: "no-copy", needed: 200 * 1024 * 1024, free: 1024 * 1024 } as const;
     for (const [platform, here] of [
       ["win32", "this computer"],
@@ -808,7 +999,7 @@ describe("what the app says when its engine can't start", () => {
       ["linux", "this computer"],
     ] as const) {
       const { dialog, boxes } = fakeDialog([1]);
-      tryAgainWhenHeld(dialog, held, platform);
+      await tryAgainWhenHeld(dialog, held, platform);
       expect(boxes[0]).toMatchObject({
         detail: `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${here} has 1 MB, so the update wasn't installed. Free some space, then try again.`,
       });
@@ -869,6 +1060,34 @@ describe("what the app says when its engine can't start", () => {
         message: "Clawtrate couldn't start",
         detail:
           "Not enough space to update your chats. Free up some space, then try again. Your chats are safe.",
+        buttons: ["Try again", quitWord(process.platform)],
+      },
+    ]);
+    expect(errors).toEqual([]);
+  });
+
+  it("#8820: says another program has the record, not that an update waits, with Try again", async () => {
+    quietErrors();
+    const { engine, channels } = supervised();
+    const said = {
+      why: "blocked",
+      reason: "Another program is using record.sqlite.",
+      record: true,
+    };
+    channels[0]!.port2.postMessage({ type: "failed", code: "HELD", ...said });
+    const held = await engine.ready.catch((error: unknown) => error as EngineHeldError);
+    expect(held).toMatchObject({ code: "HELD", held: said });
+    const { dialog, boxes, errors } = fakeDialog([0]);
+    const start = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(held)
+      .mockResolvedValueOnce("runtime");
+    expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+    const here = process.platform === "darwin" ? "this Mac" : "this computer";
+    expect(boxes).toMatchObject([
+      {
+        message: "Clawtrate couldn't start",
+        detail: `Clawtrate can't open your chats yet. Another program is using record.sqlite. Your chats are safe. Fix that, then try again. If it goes on, restart ${here}.`,
         buttons: ["Try again", quitWord(process.platform)],
       },
     ]);
@@ -1153,6 +1372,59 @@ describe("the desktop app on its engine", () => {
       );
       await rounds();
       expect(agent.started.map((turn) => turn.text)).toEqual(["Hello"]);
+    },
+  );
+
+  it("#8872: the engine confirms each of two pauses at once by its own id", async () => {
+    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
+    const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
+    onTestFinished(() => desktop.stop());
+    await desktop.started;
+    const both = [desktop.pauseRuns(true), desktop.pauseRuns(true, false, true)];
+    expect(await Promise.all(both)).toEqual([true, true]);
+  });
+
+  it.each(["the update goes no further", "the engine itself starts again"])(
+    "#8652: an answer while the installer is being started says to try again, and works once %s",
+    async (end) => {
+      const agent = new ScriptedAgent({
+        turns: [
+          [
+            {
+              type: "ask",
+              id: "q",
+              kind: "question",
+              prompt: "Which day?",
+              options: [
+                { id: "mon", label: "Monday" },
+                { id: "tue", label: "Tuesday" },
+              ],
+            },
+          ],
+        ],
+      });
+      const engine = inProcessEngine(join(tempDir("engine-process-"), "home"), undefined, agent);
+      const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
+      onTestFinished(() => desktop.stop());
+      const runtime = await desktop.started;
+      const { window, botId } = await newBot(runtime);
+      const { key } = await window.apply({ type: "createTask", botId, text: "Hello", label: null });
+      await window.apply({ type: "openSession", key });
+      const card = () => runtime.client.state.transcripts[key]?.questions[0];
+      await until(runtime, () => card() !== undefined);
+      const questionId = card()!.id;
+      const answers = { answer: [{ option: 0 }] };
+      const answer = () => window.apply({ type: "answerQuestion", key, questionId, answers });
+      await desktop.pauseRuns(true, false, true);
+      await expect(answer()).rejects.toThrow("Clawtrate is updating. Try again in a moment.");
+      expect(card()).toMatchObject({ id: questionId, status: "pending" });
+      if (end === "the update goes no further") await desktop.pauseRuns(false);
+      else {
+        engine.ports[0]!.emit("close");
+        await until(runtime, (state) => state.connection.status === "reconnecting");
+        await until(runtime, (state) => state.connection.status === "connected");
+      }
+      await answer();
     },
   );
 
