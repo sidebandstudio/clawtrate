@@ -1,13 +1,14 @@
 // The engine's own update from iPhone Settings (F-791): what each phase of `engineUpdate` says
 // and what it offers to press. Pure, so the unit tests cover it.
 
-import type {
-  ClawtrateState,
-  EngineUpdateDetail,
-  EngineUpdateFailure,
-  EngineUpdateState,
+import {
+  longRestartLine,
+  notBackLine,
+  type ClawtrateState,
+  type EngineUpdateDetail,
+  type EngineUpdateFailure,
+  type EngineUpdateState,
 } from "@clawtrate/core";
-import { RESTART_WAIT_MS } from "@clawtrate/engine-client";
 import {
   MAKE_ROOM,
   UPDATE_REASONS,
@@ -16,6 +17,7 @@ import {
   updateUnexpected,
   updateUnfinished,
 } from "../../../../packages/engine/src/update-words.ts";
+import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
 
 export const updateOn = (computer: string) => `Update Clawtrate on ${computer}`;
@@ -26,6 +28,12 @@ export const UPDATE_COMMAND = "clawtrate-engine update";
 /** The engine's update has restarted it: the drop is expected, with nothing to retry. */
 export const engineRestarting = (state: ClawtrateState) =>
   state.connection.status !== "connected" && state.engineUpdate?.phase === "restarting";
+
+/** Updates are an Owner's: the rest are offered none. */
+export const mayUpdateEngine = (
+  { engine, sample }: { engine?: true; sample?: unknown },
+  connection: ClawtrateState["connection"],
+) => engine === true && !sample && connection.canManage && runsComputer(connection);
 
 export type UpdatePress =
   | { type: "checkEngineUpdate" }
@@ -107,7 +115,7 @@ const FAILURES: Record<
   },
   "not-connected": { line: (on) => `${atStart(on)} isn't connected.`, then: "again" },
   "not-running": {
-    line: (on) => `Clawtrate on ${on} hasn't come back after ${RESTART_WAIT_MS / 60_000} minutes.`,
+    line: (on) => notBackLine(`Clawtrate on ${on}`),
     then: "again",
   },
   // The command refuses there too.
@@ -220,7 +228,12 @@ export function updateView(
         busy: true,
       };
     case "restarting":
-      return { title: restartingOn(computer), secondary: [], busy: true };
+      return {
+        title: restartingOn(computer),
+        ...(update.long && { line: longRestartLine() }),
+        secondary: [],
+        busy: true,
+      };
     case "updated":
       return {
         title: update.atNextStart

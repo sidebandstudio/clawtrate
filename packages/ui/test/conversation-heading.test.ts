@@ -115,6 +115,8 @@ type Drawn = {
   botHomes?: BotHome[];
   botTeams?: BotTeam[];
   setupAsk?: { state: "unasked"; ask: () => void; drop: () => void } | null;
+  /** What the engine says of the agents and of the bot's own. */
+  runsOn?: Partial<Pick<ClawtrateState, "accounts" | "engineAgents" | "workMachines">>;
 };
 
 /** The real Conversation, as HTML. */
@@ -132,6 +134,7 @@ function drawn(options: Drawn): string {
     connection,
     discovery: { status: "ready", error: null, detail: null, partial: false, tasksRead: null },
     bots: [bot],
+    ...options.runsOn,
     ...(options.botHomes && { botHomes: options.botHomes }),
     ...(options.botTeams && { botTeams: options.botTeams }),
     tasksByBot: { otto: options.tasks ?? (shown ? [shown] : []) },
@@ -290,6 +293,104 @@ describe("#5716: a new bot's empty chat offers an example of a first message", (
     }
     expect(chatExample("Plans my week.")).toBe(FIRST_REQUEST_EXAMPLE);
     for (const none of [null, undefined, ""]) expect(chatExample(none)).toBe(NO_JOB_EXAMPLE);
+  });
+});
+
+describe("#6641: a new bot's empty chat says what it does by itself and when it asks", () => {
+  const on = (provider: string, account: object = {}) =>
+    ({
+      engineAgents: [
+        { agent: "claude", canAskFirst: true },
+        { agent: "codex", canAskFirst: true },
+        { agent: "opencode", canAskFirst: true },
+        { agent: "kiro", canAskFirst: false },
+      ],
+      accounts: {
+        ...initialState.accounts,
+        accounts: [{ id: provider, provider, ...account }],
+        bindings: [{ botId: "otto", provider, account: provider }],
+      },
+    }) as unknown as NonNullable<Drawn["runsOn"]>;
+  const said = (more: Partial<Bot>, options: Drawn = {}) =>
+    /<p class="empty-does" data-testid="does-by-itself">([^<]*)<\/p>/.exec(
+      drawn({
+        task: main,
+        transcript: transcriptOf("ready"),
+        runsOn: on("claude"),
+        bot: { ...bot, ...more },
+        ...options,
+      }),
+    )?.[1];
+  const ASKS =
+    "Otto can answer and read most files in its folder by itself. It asks before it changes files " +
+    "or runs a command";
+  const FREE =
+    "Otto can read and change files and run commands without asking. " +
+    "Some things, such as deleting a bot, still need a yes.";
+
+  it("#6641: with asking on and off, also in first setup's chat, and never names what is left out", () => {
+    const asksWithout = "While Otto asks before changes, it can't hand parts of its work on.";
+    for (const firstConversation of [false, true]) {
+      expect(said({ permissions: "ask", asksWithout }, { firstConversation })).toBe(
+        `${ASKS} that changes something, unless that was already allowed.`,
+      );
+      expect(said({ permissions: "full" }, { firstConversation })).toBe(FREE);
+    }
+    const computer =
+      "Otto can answer by itself and read most files on the computer it runs on. " +
+      "It asks before it changes files or runs a command";
+    expect(said({ permissions: "ask", asksWithout }, { runsOn: on("opencode") })).toBe(
+      `${computer}.`,
+    );
+    expect(said({ permissions: "ask" }, { runsOn: on("codex") })).toBe(
+      `${computer} that changes something, unless that was already allowed.`,
+    );
+  });
+
+  it("#6641: no promise of full access on a computer that no longer allows it", () => {
+    const there = (limited?: true) =>
+      ({
+        ...on("opencode"),
+        workMachines: [{ id: "studio", asksNotYet: { agents: ["opencode"], limited } }],
+      }) as unknown as NonNullable<Drawn["runsOn"]>;
+    const away = { permissions: "full", worksOn: "studio" } as const;
+    expect(said(away, { runsOn: there() })).toBe(FREE);
+    expect(said(away, { runsOn: there(true) })).toBeUndefined();
+  });
+
+  it("#6641: the bot's rules keep either setting from promising more", () => {
+    const askFirst = ["shell"];
+    expect(said({ permissions: "full", askFirst })).toBe(
+      "Otto works without asking, but its rules can still stop it or make it ask. " +
+        "Some things, such as deleting a bot, still need a yes.",
+    );
+    expect(said({ permissions: "ask", askFirst })).toContain(
+      "Its rules can also stop it or make it ask.",
+    );
+  });
+
+  it("#6641: an agent that decides by itself is said to, whatever the setting", () => {
+    for (const permissions of ["ask", "full"] as const)
+      expect(said({ permissions }, { runsOn: on("kiro") })).toBe(
+        "Kiro decides by itself when it asks.",
+      );
+  });
+
+  it("#6641: nothing where it isn't known, or the bot can't ask there yet", () => {
+    expect(said({})).toBeUndefined();
+    expect(said({ permissions: "ask" }, { runsOn: {} })).toBeUndefined();
+    for (const cant of [{ asksNotYet: true }, { programNeeds: "asks" }]) {
+      const runsOn = on("opencode", cant);
+      expect(said({ permissions: "ask" }, { runsOn })).toBeUndefined();
+      expect(said({ permissions: "full" }, { runsOn })).toBe(FREE);
+    }
+  });
+
+  it("#6641: not once someone has written to the bot, there or in another task", () => {
+    const permissions = "ask";
+    expect(said({ permissions }, { transcript: transcriptOf("ready", ["Hello"]) })).toBeUndefined();
+    expect(said({ permissions }, { tasks: [main, task] })).toBeUndefined();
+    expect(said({ permissions, archivedTasks: 1 })).toBeUndefined();
   });
 });
 

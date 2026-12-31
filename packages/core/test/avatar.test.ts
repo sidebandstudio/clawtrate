@@ -228,6 +228,15 @@ describe("every family, part and state", () => {
     expect(count("lantern")).toBe(4 * 4 * 2 * 14);
   });
 
+  it("#7506: gives no shape both an origin and a transform, which a browser would apply about it", () => {
+    const both = choices.flatMap((choice) =>
+      AVATAR_STATES.flatMap((state) =>
+        shapes(choice, state).filter((shape) => shape.origin && shape.transform),
+      ),
+    );
+    expect(both).toEqual([]);
+  });
+
   it("resolves to a drawable scene, on the grid, whose motions all exist", () => {
     // Problems are collected and compared once: thousands of separate assertions are slow.
     const problems: string[] = [];

@@ -42,7 +42,9 @@ import {
 } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
 import { asReleaseWrote, recordAt } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { keepFolderHelper, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+keepFolderHelper();
 
 /** v0.2.192's last migration. */
 const V0_2_192 = 96;

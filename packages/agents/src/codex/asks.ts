@@ -1,7 +1,7 @@
 // Codex's requests waiting for the person: shown as request events, answered part by part, and
 // replied to once every part has its answer.
 
-import type { RequestAnswer, RequestEvent } from "../adapter.ts";
+import { NotTakenError, type RequestAnswer, type RequestEvent } from "../adapter.ts";
 import type { CodexAsk } from "./requests.ts";
 import type { RpcId } from "./rpc.ts";
 import type { Turn } from "./turn.ts";
@@ -30,6 +30,7 @@ export class OpenAsks {
       status: "open",
       ...(part.action === undefined ? {} : { action: part.action }),
       ...(part.secret && { secret: true as const }),
+      ...(part.kind === "question" && !part.freeText && { optionsOnly: true as const }),
       ...(ask.itemId === undefined ? {} : { itemId: ask.itemId }),
       ...part.details,
     }));
@@ -38,11 +39,18 @@ export class OpenAsks {
     return events;
   }
 
-  /** The answered event, and Codex's reply once the last part is answered. */
+  /**
+   * The answered event, and Codex's reply once the last part is answered. `given`: the requests
+   * whose answers are in that reply, none before it.
+   */
   answer(
     requestId: string,
     answer: RequestAnswer,
-  ): { readonly event: RequestEvent; readonly reply?: { id: RpcId; result: unknown } } {
+  ): {
+    readonly event: RequestEvent;
+    readonly given: readonly string[];
+    readonly reply?: { id: RpcId; result: unknown };
+  } {
     const asked = this.#byEvent.get(requestId);
     if (!asked) throw new Error(`no open request ${requestId}`);
     const index = asked.events.findIndex((event) => event.id === requestId);
@@ -51,13 +59,14 @@ export class OpenAsks {
       "optionId" in answer
         ? part.options.some((option) => option.id === answer.optionId)
         : part.freeText;
-    if (!fits) throw new Error(`request ${requestId} does not take that answer`);
+    if (!fits) throw new NotTakenError(`request ${requestId} does not take that answer`);
     this.#byEvent.delete(requestId);
     asked.answers[index] = answer;
     const event: RequestEvent = { ...asked.events[index]!, status: "answered" };
-    if (asked.answers.some((given) => given === undefined)) return { event };
+    if (asked.answers.some((given) => given === undefined)) return { event, given: [] };
     const result = asked.ask.reply(asked.answers as (RequestAnswer | null)[]);
-    return { event, reply: { id: asked.rpcId, result } };
+    const ids = asked.events.map(({ id }) => id);
+    return { event, given: ids, reply: { id: asked.rpcId, result } };
   }
 
   /** Codex settled the request itself; the parts still open are dismissed. */

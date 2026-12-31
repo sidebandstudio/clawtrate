@@ -2,6 +2,7 @@
 // chat the run it started is in; and where Make routine is. No React and no DOM: the iPhone app
 // imports it too.
 import {
+  gatewayStamp,
   listedBots,
   type ClawtrateState,
   type ConnectionState,
@@ -16,6 +17,43 @@ export function canManage(connection: ConnectionState): boolean {
 }
 
 /**
+ * Whether Delete goes at once, said with Undo: only on an engine that said, as it welcomed this
+ * connection, that it keeps a deleted routine to put back. Anywhere else Delete asks first.
+ */
+export function deletesAtOnce(connection: Pick<ConnectionState, "routineRestore">): boolean {
+  return connection.routineRestore === true;
+}
+
+export function skipCommand({ connection, routines: store }: ClawtrateState, row: Routine) {
+  const skip = row.skipAction === "skip";
+  const slot = skip ? row.nextRunAt : row.skipAt;
+  if (
+    !canManage(connection) ||
+    connection.gatewayId === null ||
+    !connection.routineSkip ||
+    store.status !== "loaded" ||
+    store.listedOn !== connection.hello ||
+    !row.skipAction ||
+    (skip && !row.enabled) ||
+    slot == null ||
+    row.purpose === "brief" ||
+    (row.schedule.kind !== "every" && row.schedule.kind !== "cron")
+  )
+    return null;
+  return {
+    type: "setRoutineSkip" as const,
+    id: row.id,
+    slot,
+    skip,
+    ifChange: row.change ?? null,
+    listedOn: store.listedOn,
+    stamp: gatewayStamp(connection),
+  };
+}
+
+export const skipLabel = (skip: boolean) => (skip ? "Skip next run" : "Undo skip");
+
+/**
  * The bot whose routines Make routine starts in this chat (#5961): its own bot, listed, for someone
  * who may make routines. Null in a bot team's chat, whose messages a routine of one bot would lose.
  */
@@ -25,6 +63,12 @@ export const routineBotOf = (state: ClawtrateState, task: Task): string | null =
   listedBots(state).some((bot) => bot.id === task.botId)
     ? task.botId
     : null;
+
+/** Whether its runs go to a bot team's chat, where the engine lets a routine keep no files. */
+export const inTeamChat = (state: ClawtrateState, routine: Routine): boolean =>
+  state.tasksByBot[routine.botId]?.some(
+    (task) => task.key === routine.sharedSessionKey && task.teamChat !== undefined,
+  ) === true;
 
 export const running = (routine: Routine) =>
   routine.runningAt !== null || routine.lastTurn === "running";

@@ -235,7 +235,7 @@ const says = (item: Element, term: string): boolean =>
   foundWords(item, term).length > 0 ||
   [...item.querySelectorAll("[data-markdown] pre")].some(
     (block) =>
-      foldCase(cutBlocks.get(block) ?? "").includes(foldCase(term)) && !unreadIn(item, block),
+      foldCase(cutBlocks.get(block)?.text ?? "").includes(foldCase(term)) && !unreadIn(item, block),
   );
 
 /**

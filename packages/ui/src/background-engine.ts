@@ -63,8 +63,8 @@ export const BACKGROUND_WORDS = {
   openLoginItems: "Open Login Items",
   held: "Your bots on this Mac couldn't finish updating",
   heldWhy: {
-    failing: "The new version didn't start. Your data is as it was before the update.",
-    "no-copy": "Your data couldn't be backed up first, so nothing was changed.",
+    failing: "The new version didn't start. Your data was put back.",
+    "no-copy": "Your data couldn't be backed up first, so the update wasn't installed.",
   },
   heldBack: (to: string) => `You can go back to version ${to}.`,
   /** Its next start tries the update again. */
@@ -549,6 +549,14 @@ export const awayWords = (connection: ConnectionState): string =>
   connection.scopes.includes("owner") && botsInApp(connection)
     ? "was asleep or Clawtrate was closed"
     : "was away";
+/**
+ * Why a message promised for a plan's reset didn't go then: the same for a computer asleep, a closed
+ * app and a stopped engine. Another computer than this one is named.
+ */
+export const notRunningWords = ({ computer }: Pick<ConnectionState, "computer">): string =>
+  computer === undefined || ["this Mac", "this PC", "this computer"].includes(computer)
+    ? "Clawtrate wasn't running"
+    : `Clawtrate wasn't running on ${computer}`;
 /** What the foot says while an update of it goes on, the app on it: null else. */
 export const backgroundUpdating = ({
   backgroundEngine: engine,

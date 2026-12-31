@@ -40,7 +40,8 @@
 //   {"resumed":true}          after "resume": a fresh recognition request is ready
 //   {"refused":"microphone"}  or "speech": the system refused; nothing was heard
 //   {"failed":"…"}            listening stopped on its own; a sentence says why, and the words
-//                             heard before it stand
+//                             heard before it stand. Also Dictate after "stop", when the
+//                             recognizer didn't settle them within a second
 #import <AVFoundation/AVFoundation.h>
 #import <Foundation/Foundation.h>
 #import <Speech/Speech.h>

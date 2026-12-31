@@ -1,7 +1,8 @@
 // Find in the open conversation. Cmd/Ctrl+F opens a field in the title pill's
 // place; every match is highlighted, the current one more strongly, and Enter
 // and Shift+Enter step through them. Matches inside a folded group of steps
-// count too, and the group opens when its match becomes the current one.
+// count too, and the group opens when its match becomes the current one. So do
+// those in the end of a block of code behind Show all.
 
 import {
   useCallback,
@@ -12,13 +13,23 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
+import { MAX_SEARCH_QUERY_CHARS } from "@clawtrate/core";
+import {
+  foldedMatches,
+  matchIndex,
+  matchPlace,
+  searchEarlier,
+  type findHistory,
+} from "./find-history.ts";
 import { keepRevealed, keepShown, leaveLanding, prepareHistoryJump } from "./reading-line.ts";
 import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
+import { cutBlocks } from "./work/code-lines.ts";
 import { foldCase } from "./work/reader-find.ts";
 
 const ALL = "clawtrate-find";
 const CURRENT = "clawtrate-find-current";
+const NO_MATCHES: Range[] = [];
 
 type Highlights = {
   get(name: string): Iterable<Range> | undefined;
@@ -31,8 +42,9 @@ export const HighlightClass = (
   globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }
 ).Highlight;
 
-/** Who gave a reaction: hidden until its badge is pointed at, so no match can be shown there. */
-const UNSEEN = ".reaction-tip";
+/** Hidden reaction tips, the page loader and a block's Show all are not conversation text. */
+const UNSEEN =
+  '.reaction-tip, .reply-code > .unfold, [data-testid="earlier-loading"], [data-testid="earlier-not-shown"]';
 
 /** The nearest ancestor of `node` under `root` that is not laid out inline: its block. */
 function blockOf(node: Node, root: Element, cache: Map<Element, boolean>): Element {
@@ -130,6 +142,25 @@ export function findRanges(root: Element, needle: string, skip?: string): Range[
   return ranges;
 }
 
+/**
+ * Every match in the chat, in its order. One in the end of a block of code behind Show all has no
+ * text to mark yet: it stands as an empty range at the end of the block's `pre`.
+ */
+function findInChat(root: Element | null, needle: string): Range[] {
+  if (!root) return [];
+  const ranges = findRanges(root, needle, UNSEEN);
+  const folded = [...root.querySelectorAll(".reply-code > pre")].flatMap((pre) => {
+    const count = foldedMatches(cutBlocks.get(pre)?.text ?? "", needle);
+    if (count === 0) return [];
+    const end = document.createRange();
+    end.selectNodeContents(pre);
+    end.collapse(false);
+    return Array.from({ length: count }, () => end);
+  });
+  if (folded.length === 0) return ranges;
+  return [...ranges, ...folded].sort((a, b) => a.compareBoundaryPoints(Range.START_TO_START, b));
+}
+
 /** Open the folded groups around a node, so a match inside one is drawn. Whether any was closed. */
 function reveal(node: Node): boolean {
   let opened = false;
@@ -147,14 +178,26 @@ function reveal(node: Node): boolean {
 
 export function FindBar({
   scope,
+  history,
+  connectedAt,
+  first,
+  readEarlier,
+  onSearch,
   onClose,
 }: {
+  history: ReturnType<typeof findHistory>;
+  connectedAt: number | null;
+  first: string | undefined;
+  readEarlier: () => Promise<void>;
+  onSearch: ((query: string) => void) | undefined;
   /** The conversation whose transcript is searched. */
   scope: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
+  const available = history !== "unavailable";
   const [query, setQuery] = useState("");
-  const [matches, setMatches] = useState<Range[]>([]);
+  const [ranges, setRanges] = useState<Range[]>(NO_MATCHES);
+  const matches = available ? ranges : NO_MATCHES;
   const [current, setCurrent] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -170,16 +213,51 @@ export function FindBar({
     if (scroller) leaveLanding(scroller);
   }, [scope]);
 
+  const place = useRef<ReturnType<typeof matchPlace>>(null);
+  // A reconnect can deliver the new follow in the same update, with the same first row.
+  // Keep the field, but start the search again without the old selection.
+  const searchedAt = useRef(connectedAt);
   // Find on every keystroke, and again whenever the transcript's text changes.
   const show = useCallback((found: Range[]) => {
-    setMatches(found);
+    setRanges(found);
     setCurrent((index) => (found.length === 0 ? 0 : Math.min(index, found.length - 1)));
   }, []);
   const queryRef = useRef(query);
-  useEffect(() => {
+  const rescan = useCallback(() => {
+    const root = scope.current?.querySelector(".transcript-inner") ?? null;
+    const found = findInChat(root, queryRef.current);
+    setCurrent(matchIndex(found, place.current));
+    if (found.length && !place.current) leave();
+    else again.current = true;
+    setRanges(found);
+  }, [scope, leave]);
+
+  // Looked at once more before the next paint, after a commit whose blocks of code say only at its
+  // end what they hold back: a new page's, and one just shown whole for its match.
+  const [looks, setLooks] = useState(0);
+  const lookAgain = useCallback(() => setLooks((n) => n + 1), []);
+  /** Whether the person's own move is what showed a block whole. */
+  const unfolding = useRef(false);
+  useLayoutEffect(() => {
+    if (looks === 0 || !queryRef.current) return;
+    rescan();
+    if (unfolding.current) again.current = false;
+  }, [looks, rescan]);
+
+  // Recheck the new page before painting its count. Observe live updates between pages.
+  useLayoutEffect(() => {
+    if (!available) {
+      show(NO_MATCHES);
+      return;
+    }
+    if (searchedAt.current !== connectedAt) {
+      searchedAt.current = connectedAt;
+      place.current = null;
+    }
     const section = scope.current;
     if (!section) return;
     let searched = section.querySelector(".transcript-inner");
+    if (queryRef.current) lookAgain();
     const observer = new MutationObserver((changes) => {
       if (!queryRef.current) return;
       const root = section.querySelector(".transcript-inner");
@@ -187,11 +265,11 @@ export function FindBar({
       if (root === searched && !changes.some(({ target }) => root?.contains(target))) return;
       searched = root;
       again.current = true;
-      show(root ? findRanges(root, queryRef.current, UNSEEN) : []);
+      show(findInChat(root, queryRef.current));
     });
     observer.observe(section, { childList: true, characterData: true, subtree: true });
     return () => observer.disconnect();
-  }, [scope, show]);
+  }, [scope, show, first, history, available, connectedAt, lookAgain]);
 
   // Draw the highlights and bring the current match into view.
   useLayoutEffect(() => {
@@ -199,13 +277,26 @@ export function FindBar({
     again.current = false;
     const registry = highlights();
     const match = matches[current];
+    place.current = matchPlace(matches, current);
     if (registry && HighlightClass) {
-      registry.set(ALL, new HighlightClass(...matches));
+      if (matches.length) registry.set(ALL, new HighlightClass(...matches));
+      else registry.delete(ALL);
       if (match) registry.set(CURRENT, new HighlightClass(match));
       else registry.delete(CURRENT);
     }
+    const unfolded = unfolding.current;
+    unfolding.current = false;
     if (!match) return;
-    const opened = reveal(match.startContainer);
+    const opened = reveal(match.startContainer) || unfolded;
+    // A match behind Show all starts at its block, any other in a text.
+    const from = match.startContainer;
+    const cut = from instanceof Element ? cutBlocks.get(from) : undefined;
+    if (cut) {
+      unfolding.current = moved;
+      cut.showAll();
+      lookAgain();
+      return;
+    }
     prepareHistoryJump(match.startContainer);
     const scroller = scope.current?.querySelector<HTMLElement>(".transcript");
     if (!scroller) return;
@@ -221,9 +312,9 @@ export function FindBar({
     // Only for the person's move: a run that ends folds its updates, and a chat that follows its end
     // goes on to the answer though the search run again opens them (#4410).
     if (opened && moved) keepRevealed(scroller);
-  }, [matches, current, scope]);
+  }, [matches, current, scope, lookAgain]);
 
-  useEffect(
+  useLayoutEffect(
     () => () => {
       highlights()?.delete(ALL);
       highlights()?.delete(CURRENT);
@@ -240,10 +331,10 @@ export function FindBar({
     [matches.length, leave],
   );
 
-  const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+  const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
     // Enter or Escape that ends a text composition belongs to the input method.
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && event.target === inputRef.current) {
       event.preventDefault();
       step(event.shiftKey ? -1 : 1);
     } else if (event.key === "Escape") {
@@ -253,14 +344,18 @@ export function FindBar({
     }
   };
 
-  const count = !query
-    ? ""
-    : matches.length === 0
-      ? "No matches"
-      : `${current + 1} of ${matches.length}`;
+  const incomplete = available && query !== "" && history !== "complete";
+  const wider =
+    history === "limited" && query.trim() !== "" && query.length <= MAX_SEARCH_QUERY_CHARS;
+  const count =
+    !available || !query || (incomplete && !matches.length)
+      ? ""
+      : matches.length === 0
+        ? "No matches"
+        : `${current + 1} of ${matches.length}`;
 
   return (
-    <div className="find-bar" role="search" data-testid="find-bar">
+    <div className="find-bar" role="search" data-testid="find-bar" onKeyDown={onKey}>
       <SearchIcon />
       <input
         ref={inputRef}
@@ -269,13 +364,13 @@ export function FindBar({
         onChange={(event) => {
           queryRef.current = event.target.value;
           setQuery(event.target.value);
+          if (!available) return;
           setCurrent(0);
-          const root = scope.current?.querySelector(".transcript-inner");
-          const found = root ? findRanges(root, event.target.value, UNSEEN) : [];
+          const root = scope.current?.querySelector(".transcript-inner") ?? null;
+          const found = findInChat(root, event.target.value);
           if (found.length > 0) leave();
           show(found);
         }}
-        onKeyDown={onKey}
         placeholder="Find in conversation"
         aria-label="Find in conversation"
         autoComplete="off"
@@ -316,6 +411,63 @@ export function FindBar({
       >
         <CloseIcon />
       </button>
+      {incomplete && (
+        <div className="find-history" role="status">
+          {history === "searching" ? (
+            <EarlierSearch
+              key={JSON.stringify([connectedAt, first, query])}
+              read={readEarlier}
+              retry={() => {
+                rescan();
+                inputRef.current?.focus();
+              }}
+            />
+          ) : (
+            <>
+              {matches.length ? "Only loaded messages searched." : "No matches in loaded messages."}
+              {wider && onSearch && (
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={() => {
+                    onClose();
+                    onSearch(query);
+                  }}
+                >
+                  Search all chats
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      )}
     </div>
+  );
+}
+
+/** A failed read belongs to this page and query alone. Retry keeps the field and its matches. */
+function EarlierSearch({ read, retry }: { read: () => Promise<void>; retry: () => void }) {
+  const [failed, setFailed] = useState(false);
+  useLayoutEffect(() => {
+    if (!failed) return searchEarlier(read, () => setFailed(true));
+  }, [read, failed]);
+
+  if (!failed) return <>Searching earlier messages…</>;
+  return (
+    <>
+      Couldn’t search earlier messages.
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        onClick={() => {
+          retry();
+          setFailed(false);
+        }}
+      >
+        Retry
+      </button>
+    </>
   );
 }

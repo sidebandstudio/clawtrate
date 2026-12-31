@@ -23,7 +23,9 @@ import {
 import { openDatabase, readMeta, SCHEMA_VERSION, writeMeta } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
 import { BEFORE_LAST_MIGRATION, othersKept } from "./helpers.ts";
-import { manualClock, SECRET } from "./socket.ts";
+import { keepFolderHelper, manualClock, SECRET } from "./socket.ts";
+
+keepFolderHelper();
 
 const BEFORE = SCHEMA_VERSION - 1;
 /** Long past the date of a copy made at 0. */

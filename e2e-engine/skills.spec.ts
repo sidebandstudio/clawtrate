@@ -103,7 +103,7 @@ test("F-071 F-070: / lists the bot's skills by name and its agent's commands, a 
   await expect(composer(page)).toBeFocused();
   await page.keyboard.type("Ask @");
   const mentions = page
-    .getByRole("listbox", { name: "Mention a bot, routine or task" })
+    .getByRole("listbox", { name: "Mention a bot, routine or chat" })
     .getByRole("option");
   await expect(mentions.filter({ hasText: "@Marlow" })).toContainText("Bot");
   // Otto's own task: a message there reaches Otto already, so he isn't listed.

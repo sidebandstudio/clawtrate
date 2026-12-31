@@ -611,6 +611,8 @@ if (args[0] === "serve") {
       const socket = String(details.socket);
       expect(lstatSync(socket).mode & 0o777).toBe(0o600);
       driver.close();
+      // #6835: whoever waits for the driver to be gone is told once it is.
+      await driver.gone;
       await vi.waitFor(() => expect(existsSync(dirname(socket))).toBe(false), { timeout: 5000 });
     } finally {
       driver.close();

@@ -43,6 +43,9 @@ export const inLanguage =
  * framework and look at the helper's file. Discard works meanwhile.
  */
 const CHECK_MS = 10_000;
+// The helper gets no more time to listen or recognize. Once stopped, its pipe may still
+// hold a complete answer. Bound the drain by its own LAST_LINE_SECONDS (speech-session.m).
+const LAST_LINE_MS = 500;
 const MAX_WORDS = 32_000;
 // A UTF-16 code unit may need six bytes as a JSON escape. Limit even an unfinished line.
 const MAX_LINE = MAX_WORDS * 6 + 64;
@@ -315,14 +318,19 @@ export function check(
   return end;
 }
 
-export type Report = SpeechEvent | { kind: "hidden" };
+type ListeningReport = SpeechEvent | { kind: "hidden" };
+/** Only the preload sees this question. The bar hears "limit" once the window answers. */
+export type Report = ListeningReport | { kind: "at-limit" };
 /** `keep` ends it as the person leaves: a recording is held for them, and nothing is sent. */
 export type Dictate = {
   finish(): void;
   cancel(): void;
   keep(): void;
-  hide(): void;
+  /** A recording interrupted by a window that stopped responding reports what it kept. */
+  hide(reason?: string): void;
   received(): void;
+  /** The window answered this recording's limit, separately from Ready and the levels. */
+  atLimit?(): void;
 };
 
 /**
@@ -333,7 +341,7 @@ export type Dictate = {
  */
 export function listen(
   start: StartHelper,
-  send: (event: Report) => void,
+  send: (event: ListeningReport) => void,
   chosen: string | null = null,
 ): Dictate {
   const run = inLanguage(start, chosen);
@@ -346,13 +354,18 @@ export function listen(
   let words: Extract<SpeechEvent, { kind: "words" }> | undefined;
   let level: Extract<SpeechEvent, { kind: "level" }> | undefined;
   let heard = false;
-  const end = (last?: Report) => {
+  const stopHelper = () => {
+    const running = child;
+    child = undefined;
+    running?.stdin.end();
+    running?.kill();
+  };
+  const end = (last?: ListeningReport) => {
     if (closed) return;
     closed = true;
     stopCheck?.();
     clearTimeout(timer);
-    child?.stdin.end();
-    child?.kill();
+    stopHelper();
     if (!last) return;
     if (words && last.kind !== "words") send(words);
     send(last);
@@ -398,7 +411,9 @@ export function listen(
       child = run("--listen");
       child.once("error", fail);
       child.once("close", fail);
-      child.stdin.on("error", fail);
+      child.stdin.on("error", () => {
+        if (child) fail();
+      });
       child.stdout.on("error", fail);
       child.stdout.once("end", fail);
       child.stdout.on("data", data);
@@ -419,7 +434,12 @@ export function listen(
     finish() {
       if (closed || timer) return;
       if (!ready) return end({ kind: "hidden" });
-      timer = setTimeout(fail, 1000);
+      timer = setTimeout(() => {
+        // Stop at one second even if the helper is stuck. Read through EOF or close:
+        // a final line already written can reach us after the timer runs.
+        timer = setTimeout(fail, LAST_LINE_MS);
+        stopHelper();
+      }, 1000);
       try {
         child!.stdin.write("stop\n");
       } catch {

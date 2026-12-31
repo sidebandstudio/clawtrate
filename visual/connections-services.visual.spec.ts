@@ -26,10 +26,19 @@ const TRANSIT =
 
 const title = (page: Page) => page.locator("#b-section-title");
 
+/** What the address says of Google for each `google`, where that isn't two accounts alone. */
+const GOOGLE: Readonly<Record<string, string>> = {
+  false: "",
+  offered: "&connections=on&google=mail,calendar",
+  mixed: "&connections=mixed",
+  off: "&connections=none&google=off",
+};
+
 /**
  * Settings › Connections open on its list, with Slack and Discord in the scene's state. `says`: how
  * the engine answers, at once unless named. `google`: Google accounts are connected too, and with
- * "offered" another can be, and with "mixed" some bots hold access there.
+ * "offered" another can be, and with "mixed" some bots hold access there; with "off" there is none
+ * and none can be; and false is a person the engine shows no accounts.
  */
 async function connections(
   page: Page,
@@ -38,11 +47,14 @@ async function connections(
   {
     says,
     google = true,
-  }: { says?: "refuse" | "wait" | "late" | "not"; google?: boolean | "offered" | "mixed" } = {},
+  }: {
+    says?: "refuse" | "wait" | "late" | "not";
+    google?: boolean | "offered" | "mixed" | "off";
+  } = {},
 ) {
   await openFixture(
     page,
-    `scene=main&${OTTO_DISK}&panel=closed&engine=on${google ? `&connections=${google === "mixed" ? google : "on"}` : ""}${google === "offered" ? "&google=mail,calendar" : ""}&services=${scene}${says ? `&servicesay=${says}` : ""}`,
+    `scene=main&${OTTO_DISK}&panel=closed&engine=on${GOOGLE[String(google)] ?? "&connections=on"}&services=${scene}${says ? `&servicesay=${says}` : ""}`,
     theme,
   );
   return openConnections(page);
@@ -824,7 +836,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
               },
             }));
           }, linking);
-        await expect(page.getByTestId("service-linking")).toContainText("Nothing was linked.");
+        await expect(page.getByTestId("service-linking")).toContainText(
+          "Clawtrate can't tell how this ended.",
+        );
         await expect(page.getByTestId("link-link-discord")).toContainText("Goes to Pip.");
       });
 
@@ -1593,7 +1607,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       test("#4187: with no Google account and nothing linked there are no connections yet, and Add app has the services alone", async ({
         page,
       }) => {
-        const list = await connections(page, "offered", theme, { google: false });
+        const list = await connections(page, "offered", theme, { google: "off" });
         await expect(list).toContainText("No connections yet");
         await expect(list).toContainText(
           "Emails and Google accounts aren't available yet for bots on ",
@@ -1606,7 +1620,7 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
           page.getByTestId("connections-add").getByRole("button", { name: /Connect$/ }),
         ).toHaveText([/^Slack/, /^Discord/]);
 
-        await connections(page, "linked", theme, { google: false });
+        await connections(page, "linked", theme, { google: "off" });
         await expect(row(page, "slack:T0HARBOUR")).toBeVisible();
         await expect(page.getByRole("button", { name: "Activity" })).toHaveCount(0);
         await page.getByRole("radio", { name: "By bot" }).click();
@@ -1621,6 +1635,48 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(page.getByTestId("connections-bot")).toHaveText(
           "No Google account is connected.",
         );
+      });
+
+      test("#6358: a device the engine shows no Google accounts is told nothing about them there", async ({
+        page,
+      }) => {
+        const list = await connections(page, "offered", theme, { google: false });
+        await expect(list).toContainText("No connections to show");
+        await expect(list).not.toContainText("Google");
+        await picture(page, name("viewer"));
+
+        await connections(page, "linked", theme, { google: false });
+        await expect(row(page, "slack:T0HARBOUR")).toBeVisible();
+        await expect(list).not.toContainText("Google");
+        await expect(page.getByRole("button", { name: "Activity" })).toHaveCount(0);
+        await page.getByRole("radio", { name: "By bot" }).click();
+        const bots = page.getByTestId("connections-by-bot");
+        await expect(bots.getByRole("button", { name: "Otto" })).toHaveText(/Slack$/);
+        const juniper = bots.getByRole("button", { name: "Juniper", exact: true });
+        await expect(juniper).toHaveText("Juniper");
+        await juniper.click();
+        await expect(page.getByTestId("connections-bot")).toHaveText(
+          "Google accounts aren't shown here.",
+        );
+      });
+
+      test("#6358: each place's row says it once, with what it needs after it", async ({
+        page,
+      }) => {
+        await connections(page, "linked", theme, { google: "mixed" });
+        const slack = row(page, "slack:T0HARBOUR");
+        await expect(slack).toHaveAccessibleName(/^Slack, /);
+        await expect(slack).toHaveAccessibleDescription("");
+        await page.getByRole("radio", { name: "By bot" }).click();
+        await page.getByTestId("connections-by-bot").getByRole("button", { name: "Pip" }).click();
+        const place = page.getByTestId("bot-places").getByRole("button");
+        await expect(place).toHaveAccessibleName("Discord, #rota");
+        await expect(place).toHaveAccessibleDescription("");
+        await expect(place).toHaveText("DiscordDiscord, #rota#rota");
+
+        await connections(page, "over", theme);
+        await expect(slack).toHaveAccessibleName(/^Slack, /);
+        await expect(slack).toHaveAccessibleDescription("Link ended");
       });
 
       test("#4187: by bot, each bot's line names the services it answers in, and its page opens theirs", async ({

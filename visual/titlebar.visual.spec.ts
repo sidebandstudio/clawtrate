@@ -309,6 +309,58 @@ for (const size of [DESKTOP, PHONE])
         });
     });
 
+for (const size of SIZES)
+  test.describe(`The update panel at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    for (const count of [3, 4, 27])
+      test(`#6836: read all ${count} changes without restarting or losing a draft`, async ({
+        page,
+      }) => {
+        await openFixture(
+          page,
+          `access=write&scene=main&${OTTO_DISK}&panel=closed&updates=ready&buildTrack=nightly&whatsNew=${count}`,
+          "dark",
+        );
+        await setFixture(page, "here");
+        const draft = page.getByTestId("composer-input");
+        await draft.fill("Keep this draft");
+        await showList(page);
+        await updateButton(page).click();
+        const popup = panel(page);
+        const restart = popup.getByRole("button", { name: "Restart", exact: true });
+        await expect(restart).toBeFocused();
+        await expect(restart).toHaveAttribute("data-variant", "primary");
+        await expect(popup.getByRole("listitem")).toHaveCount(4);
+        const more = popup.getByRole("button", { name: /more changes?$/ });
+        await settle(page);
+        await expect(popup).toHaveScreenshot(`titlebar/changes-${count}-${size.name}-dark.png`);
+        if (count === 3) {
+          await expect(more).toHaveCount(0);
+          await page.keyboard.press("Escape");
+        } else {
+          await expect(more).toHaveAccessibleName(
+            count === 4 ? "1 more change" : "24 more changes",
+          );
+          await page.keyboard.press("Shift+Tab");
+          await expect(more).toBeFocused();
+          if (count === 4) await more.click();
+          else await page.keyboard.press("Enter");
+          await expect(popup).toHaveCount(0);
+          await expect(page.getByTestId("update-changes")).toBeFocused();
+          await expect(page.getByTestId("update-changes")).toBeInViewport();
+          const lines = page.getByTestId("whats-new").getByRole("listitem");
+          await expect(lines).toHaveCount(count + 1);
+          await expect(lines.last()).toHaveText(`Another change ${count}`);
+          await escapeSettings(page);
+        }
+        await expect(updateButton(page)).toHaveAccessibleName(/^Restart to Update/);
+        if (size.phone)
+          await page.locator('[data-testid="task"][data-key="agent:otto:disk-space"]').click();
+        await expect(draft).toHaveValue("Keep this draft");
+      });
+  });
+
 test.describe("1440 dark", () => {
   test.use(contextFor(DESKTOP, "dark"));
 
@@ -368,13 +420,19 @@ test.describe("1440 dark", () => {
       "Settings shows what an update adds",
       "The download page lists what each beta added",
       "Conversations hide a bot's thinking unless you turn it on",
-      "iPhone Settings can show chats from Discord, Telegram and others",
     ]);
-    await expect(panel(page).getByRole("button")).toHaveText(["Download"]);
+    await expect(panel(page).getByRole("button")).toHaveText(["2 more changes", "Download"]);
     await settle(page);
     await expect(panel(page)).toHaveScreenshot("titlebar/panel-offered-1440-dark.png");
     // It settles in, and stands still with reduced motion.
     await expect(panel(page)).not.toHaveCSS("transition-duration", /^0s/);
+    await panel(page).getByRole("button", { name: "2 more changes" }).click();
+    await expect(page.getByTestId("whats-new").nth(1).getByRole("listitem")).toHaveText([
+      "iPhone Settings can show chats from Discord, Telegram and others",
+      "Holding a message on a touch screen opens its actions",
+    ]);
+    await escapeSettings(page);
+    await expect(updateButton(page)).toHaveAccessibleName(/^Update available/);
     await openFixture(page, "scene=main&updates=offered&buildTrack=nightly&motion=reduce", "dark");
     await updateButton(page).click();
     await expect(panel(page)).toHaveCSS("transition-duration", /^0s/);
@@ -481,7 +539,7 @@ test.describe("1440 dark", () => {
         await showList(page);
         await updateButton(page).click();
         await expect(panel(page)).toContainText(
-          "1 run on this Mac stops when Clawtrate restarts. Or leave it. It installs by itself while you're away and no bot is working.",
+          "1 run on this Mac stops when Clawtrate restarts. Or leave it. It installs by itself while you're away and no bot is working or waiting for you.",
         );
         await settle(page);
         await expect(panel(page)).toHaveScreenshot(`titlebar/panel-leave-it-${size.name}-dark.png`);

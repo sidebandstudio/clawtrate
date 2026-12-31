@@ -60,7 +60,7 @@ export function JobLine({
     since: number;
   }>();
   const [closed, setClosed] = useState(() => recall<string[]>(CLOSED) ?? []);
-  // Read again when the bot changes its job from a chat, or that is undone (`instructionsRev`).
+  // Read again when its job changes, by the bot or on any device (`instructionsRev`).
   const instructionsRev = bot.instructionsRev ?? 0;
   useEffect(() => {
     if (!online) return;

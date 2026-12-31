@@ -16,6 +16,7 @@ import {
   previewOf,
   typeWords,
 } from "./work/artifact.ts";
+import type { FileSender } from "./work/file-sender.ts";
 import { formatSize } from "./work/files-format.ts";
 import { CodeBlock } from "./work/CodeBlock.tsx";
 import { WorkLinksContext } from "./work/links.tsx";
@@ -252,12 +253,14 @@ export function HandedNote({
 function OpenInPane({
   taskKey,
   file,
+  sender,
   sentAt,
   shown,
   blockId,
 }: {
   taskKey: string;
   file: ChatFile;
+  sender: FileSender | null | undefined;
   sentAt: number | null;
   shown: ShownStamp;
   blockId: string;
@@ -270,7 +273,7 @@ function OpenInPane({
       className="button"
       data-size="sm"
       aria-label={`Open ${file.name} in the Work pane`}
-      onClick={() => open({ taskKey, file, sentAt, shown, rowId: blockId })}
+      onClick={() => open({ taskKey, file, sender, sentAt, shown, rowId: blockId })}
     >
       Open in the pane
     </button>
@@ -367,10 +370,12 @@ export function HandedPage({
 export function HandedCode({
   taskKey,
   file,
+  sender,
   sentAt,
 }: {
   taskKey: string;
   file: ChatFile;
+  sender: FileSender | null | undefined;
   sentAt: number | null;
 }) {
   const [onScreen, watch] = useOnScreen<HTMLDivElement>();
@@ -380,7 +385,14 @@ export function HandedCode({
   // Cut to what is drawn before any line is built; Copy and Save give the whole file.
   const preview = useMemo(() => (read.status === "shown" ? previewOf(read.text) : null), [read]);
   const open = (
-    <OpenInPane taskKey={taskKey} file={file} sentAt={sentAt} shown={shown} blockId={blockId} />
+    <OpenInPane
+      taskKey={taskKey}
+      file={file}
+      sender={sender}
+      sentAt={sentAt}
+      shown={shown}
+      blockId={blockId}
+    />
   );
   const waiting = read.status === "loading" || read.status === "waiting";
   // Under another gateway the row stands alone, as a row with no file does.

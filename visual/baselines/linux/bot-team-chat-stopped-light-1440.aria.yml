@@ -50,6 +50,7 @@
     - listitem:
       - button "Show all 5 bots": All 5 bots
   - status
+  - button "Bot teams"
   - button "Routines"
   - button "This Mac, running."
   - button "Settings"
@@ -81,6 +82,6 @@
     - status
   - button "Attach files"
   - textbox "Message Otto"
-  - button "Send" [disabled]
+  - button "Send to Otto" [disabled]
   - status: Stopped
 - status

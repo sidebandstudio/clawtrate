@@ -1,0 +1,182 @@
+name: TestFlight build
+
+# Builds the iPhone app from main and uploads it to TestFlight for the team's own testers. Apple
+# never offers a build marked "internal testing only" to the public beta or the App Store.
+#
+# Two jobs, so the App Store Connect key and the certificate never share a machine with the
+# repository's packages: the first builds and holds no secret, the second signs and uploads and runs
+# no repository code. The secrets are in the `testflight` environment, which only main can use.
+# docs/development/ios.md, "A TestFlight build", has the setup.
+#
+#   gh workflow run testflight.yml
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+# The Xcode the iOS checks use (ios.yml).
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+jobs:
+  archive:
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    outputs:
+      team: ${{ steps.numbers.outputs.team }}
+    env:
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      EXPO_PUBLIC_CLAWTRATE_PUSH_URL: https://push.clawtrate.dev
+      EXPO_PUBLIC_CLAWTRATE_BRIEFS: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      # Tried once more, as in ios.yml (#4771).
+      - id: pnpm
+        uses: pnpm/action-setup@v6
+        continue-on-error: true
+      - if: steps.pnpm.outcome == 'failure'
+        uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      # The version is the newest desktop beta's. The build number has to rise with every upload,
+      # so it counts the seconds since 2026 began, as the builds made by hand do.
+      - name: Set the version and build number
+        id: numbers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list --limit 1 --exclude-drafts --json tagName --jq '.[0].tagName')
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::The newest release has no version of three numbers."; exit 1; }
+          gh release download "$tag" --pattern latest-mac.json --dir "$RUNNER_TEMP"
+          team=$(jq -er .teamIdentifier "$RUNNER_TEMP/latest-mac.json")
+          [[ "$team" =~ ^[A-Z0-9]{10}$ ]] || { echo "::error::The newest release names no Apple team."; exit 1; }
+          build=$(( $(date -u +%s) - 1767225600 ))
+          jq --arg version "${tag#v}" --arg build "$build" \
+            '.expo.version = $version | .expo.ios.buildNumber = $build' apps/mobile/app.json > "$RUNNER_TEMP/app.json"
+          mv "$RUNNER_TEMP/app.json" apps/mobile/app.json
+          echo "team=$team" >> "$GITHUB_OUTPUT"
+          echo "Clawtrate ${tag#v} ($build) from $GITHUB_SHA" | tee -a "$GITHUB_STEP_SUMMARY"
+      - run: pnpm install --frozen-lockfile
+      - run: node apps/mobile/scripts/build.ts archive "$TEAM"
+        env:
+          TEAM: ${{ steps.numbers.outputs.team }}
+      # Without these the app installs and runs, but no notification arrives, or only a general one.
+      - name: Check that the app can get notifications
+        run: |
+          app=apps/mobile/build/Clawtrate.xcarchive/Products/Applications/Clawtrate.app
+          codesign -d --entitlements - --xml "$app" | plutil -extract aps-environment raw -
+          group=$(plutil -extract ClawtrateBriefsGroup raw "$app/Info.plist")
+          for part in "$app" "$app/PlugIns/ClawtrateNotifications.appex"; do
+            codesign -d --entitlements - --xml "$part" | grep -qF "<string>$group</string>"
+          done
+      # Preserve executable bits and symlinks through the artifact upload.
+      - run: tar -czf "$RUNNER_TEMP/archive.tar.gz" -C apps/mobile/build Clawtrate.xcarchive
+      - uses: actions/upload-artifact@v7
+        with:
+          name: testflight-archive
+          path: ${{ runner.temp }}/archive.tar.gz
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # Never check out the repository or install a package here: this job reads the secrets.
+  upload:
+    needs: archive
+    runs-on: xcode-27
+    timeout-minutes: 30
+    environment: testflight
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: testflight-archive
+          path: ${{ runner.temp }}
+      - run: tar -xzf "$RUNNER_TEMP/archive.tar.gz" -C "$RUNNER_TEMP"
+      - name: Sign and upload
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          DIST_CERT_P12: ${{ secrets.DIST_CERT_P12 }}
+          DIST_CERT_PASSWORD: ${{ secrets.DIST_CERT_PASSWORD }}
+          APP_PROFILE: ${{ secrets.APP_PROFILE }}
+          NOTIFICATIONS_PROFILE: ${{ secrets.NOTIFICATIONS_PROFILE }}
+          TEAM: ${{ needs.archive.outputs.team }}
+        run: |
+          for name in ASC_KEY_P8 ASC_KEY_ID ASC_ISSUER_ID DIST_CERT_P12 DIST_CERT_PASSWORD APP_PROFILE NOTIFICATIONS_PROFILE; do
+            [ -n "${!name}" ] || { echo "::error::Add $name to the testflight environment."; exit 1; }
+          done
+          set -o pipefail
+          umask 077
+          # altool finds the key by this name in the folder it is told.
+          export API_PRIVATE_KEYS_DIR="$RUNNER_TEMP/keys"
+          mkdir "$API_PRIVATE_KEYS_DIR"
+          key="$API_PRIVATE_KEYS_DIR/AuthKey_$ASC_KEY_ID.p8"
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          trap 'rm -f "$key" "$RUNNER_TEMP/cert.p12" "$RUNNER_TEMP/profile" "$profiles/$app.mobileprovision" "$profiles/$notifications.mobileprovision"; security delete-keychain "$keychain"' EXIT
+          printf '%s\n' "$ASC_KEY_P8" > "$key"
+          base64 -d <<< "$DIST_CERT_P12" > "$RUNNER_TEMP/cert.p12"
+          password=$(uuidgen)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$DIST_CERT_PASSWORD" -T /usr/bin/codesign
+          # Without this, codesign waits for somebody to allow it in a window.
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          mkdir -p "$profiles"
+          # Bash doesn't stop at an error inside $(...), and plutil prints its own where the ID goes.
+          install_profile() {
+            base64 -d <<< "$1" > "$RUNNER_TEMP/profile" &&
+              id=$(security cms -D -i "$RUNNER_TEMP/profile" | plutil -extract UUID raw -) &&
+              [[ "$id" =~ ^[0-9A-Fa-f-]{36}$ ]] &&
+              mv "$RUNNER_TEMP/profile" "$profiles/$id.mobileprovision" &&
+              echo "$id"
+          }
+          app=$(install_profile "$APP_PROFILE") || { echo "::error::APP_PROFILE can't be installed."; exit 1; }
+          notifications=$(install_profile "$NOTIFICATIONS_PROFILE") || { echo "::error::NOTIFICATIONS_PROFILE can't be installed."; exit 1; }
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>teamID</key><string>$TEAM</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>dev.clawtrate.mobile</key><string>$app</string>
+              <key>dev.clawtrate.mobile.notifications</key><string>$notifications</string>
+            </dict>
+            <key>testFlightInternalTestingOnly</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/Clawtrate.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" \
+            -exportPath "$RUNNER_TEMP/export"
+          ipa=$(ls "$RUNNER_TEMP"/export/*.ipa)
+          unzip -q "$ipa" -d "$RUNNER_TEMP/signed"
+          signed="$RUNNER_TEMP/signed/Payload/Clawtrate.app"
+          codesign --verify --deep --strict "$signed"
+          push=$(codesign -d --entitlements - --xml "$signed" | plutil -extract aps-environment raw - || true)
+          [ "$push" = production ] || { echo "::error::The signed app can't get notifications."; exit 1; }
+          internal=$(plutil -extract TFInternalTestingOnly raw "$signed/Info.plist" || true)
+          [ "$internal" = true ] || { echo "::error::The signed app isn't marked for internal testing only."; exit 1; }
+          xcrun altool --upload-app --type ios --file "$ipa" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          echo "Uploaded. Apple usually takes a few minutes to process it." >> "$GITHUB_STEP_SUMMARY"

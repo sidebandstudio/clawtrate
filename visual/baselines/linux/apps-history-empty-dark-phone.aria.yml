@@ -1,0 +1,13 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - iframe
+  - status
+  - dialog "What changed":
+    - heading "What changed" [level=2]
+    - button "Back"
+    - paragraph: No recent changes
+- status

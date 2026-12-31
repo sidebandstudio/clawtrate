@@ -53,6 +53,9 @@ export function placeWords(name: string, index: number, count: number): string {
   return `${name}, ${index + 1} of ${count}`;
 }
 
+/** Said once a move from another sort put the list in the person's own order. */
+export const OWN_ORDER = "Bots are in your order now.";
+
 /** What a screen reader hears when a move would take a bot past the end of its group. */
 export function edgeWords(name: string, first: boolean): string {
   return `${name} is already ${first ? "first" : "last"}`;

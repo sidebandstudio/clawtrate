@@ -1,14 +1,22 @@
 // Bringing bots over through the client, from a made-up OpenClaw home in a temporary folder: the
 // homes and bots it reads, the run's progress in the state, the routines that come over paused by
 // their reason, the line where a main chat ends, and Undo.
-import { realpathSync } from "node:fs";
+import { realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { avatarFor, choiceFromPicture, defaultAvatar } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { listedCreature, listedPictures } from "../../ui/src/import/run.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { makeHome, message, writeChat, writeEvents } from "../../import/test/make-home.ts";
+import {
+  DECOY,
+  makeHome,
+  message,
+  treeHash,
+  write,
+  writeChat,
+  writeEvents,
+} from "../../import/test/make-home.ts";
 import { IMPORT_COMMANDS, IMPORT_MOVED, IMPORT_STILL_RUNNING } from "../src/commands/imports.ts";
 import { createStartRecovery, RETRY_FIRST_MS } from "../src/index.ts";
 import type { Viewer } from "../src/session.ts";
@@ -17,7 +25,7 @@ import { engine, peer, stamp, until } from "./engine.ts";
 /** A home's two bots brought over; `turns` scripts what their agent does when given a task. */
 async function broughtOver(turns: Parameters<typeof engine>[0] = []) {
   const made = makeHome();
-  const { address } = await engine(turns, {
+  const { address, home: engineHome } = await engine(turns, {
     importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
   });
   const me = await peer(address);
@@ -51,7 +59,7 @@ async function broughtOver(turns: Parameters<typeof engine>[0] = []) {
   await until(me.client, (state) => state.engineImport === undefined);
   const result = await me.apply({ type: "importResult", importId });
   expect(result.status).toBe("done");
-  return { me, home, importId, result, preview, made };
+  return { me, home, importId, result, preview, made, engineHome };
 }
 
 /** Pebble brought over, then a second run that adds two new chats, "Seven" and "Eight", to it. */
@@ -90,10 +98,120 @@ async function addedLater() {
   expect(second.bots[0]!.came.chats).toBe(2);
   expect(second.bots[0]!.added).toBe(2);
   await until(me.client, () => titles().length === earlier.length + 2);
+  // The very chats that came, by the keys the list has them under: Undo in the app takes only these.
+  const listed = me.client.state.tasksByBot[pebble.botId!]!;
+  expect(
+    second.bots[0]!.addedKeys!.map((key) => listed.find((task) => task.key === key)?.title).sort(),
+  ).toEqual(["Eight", "Seven"]);
   return { me, pebble, titles, earlier, path, later, second };
 }
 
 describe("bringing bots over through the client", () => {
+  it("#7882: the preview names only the kinds of limits a new bot leaves behind and drops them once it is here", async () => {
+    const { root, dir, researchWorkspace } = makeHome();
+    write(
+      join(dir, "openclaw.json"),
+      JSON.stringify({
+        agents: {
+          entries: {
+            main: { default: true, tools: { allow: ["read"] } },
+            research: { workspace: researchWorkspace, tools: { profile: DECOY } },
+          },
+        },
+      }),
+    );
+    const before = treeHash(root);
+    const { address } = await engine([], {
+      importFrom: { home: root, env: { OPENCLAW_STATE_DIR: dir } },
+    });
+    const me = await peer(address);
+    const [found] = await me.apply({ type: "importHomes" });
+    const home = found!.id;
+    const preview = () => me.apply({ type: "importPreview", home });
+    const { bots } = await preview();
+    expect(bots.map((bot) => bot.limits)).toEqual([["read"], ["unknown"]]);
+    expect(JSON.stringify(bots)).not.toContain(DECOY);
+    // A client from before sends just the agent, even with the new engine.
+    const { importId } = await me.apply({
+      type: "importStart",
+      home,
+      bots: [bots[0]!.source],
+      agent: "codex",
+    });
+    if (importId === null) throw new Error("the start was not confirmed");
+    await until(me.client, (state) => state.engineImport === undefined);
+    expect((await me.apply({ type: "importResult", importId })).status).toBe("done");
+    const again = await preview();
+    expect(again.bots[0]!.before).toBe(true);
+    expect(again.bots[0]).not.toHaveProperty("limits");
+    expect(again.bots[1]!.limits).toEqual(["unknown"]);
+    expect(treeHash(root)).toEqual(before);
+  });
+
+  async function routineHome() {
+    const made = makeHome();
+    const { address } = await engine([], {
+      importFrom: { home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } },
+    });
+    const me = await peer(address);
+    const [found] = await me.apply({ type: "importHomes" });
+    const home = found!.id;
+    const preview = () => me.apply({ type: "importPreview", home });
+    const bring = async (source: string) => {
+      const before = treeHash(made.root);
+      const { importId } = await me.apply({
+        type: "importStart",
+        home,
+        bots: [source],
+        agent: "codex",
+      });
+      if (importId === null) throw new Error("the start was not confirmed");
+      await until(me.client, (state) => state.engineImport === undefined);
+      const result = await me.apply({ type: "importResult", importId });
+      expect(result.status).toBe("done");
+      expect(treeHash(made.root)).toEqual(before);
+      return result;
+    };
+    return { path: join(made.dir, "state/openclaw.sqlite"), preview, bring };
+  }
+
+  it("#7897: a failed routine check warns once and a later import brings the routine once, paused", async () => {
+    const { path, preview, bring } = await routineHome();
+    renameSync(path, path + ".saved");
+    expect(await preview()).not.toHaveProperty("routineWarning");
+    writeFileSync(path, "damaged");
+    const list = await preview();
+    expect(list.routineWarning).toBe("unchecked");
+    const scout = list.bots[1]!.source;
+    const first = await bring(scout);
+    expect(first.routineWarning).toBe("unchecked");
+    expect(first.bots[0]!.came.schedules).toBeUndefined();
+    renameSync(path + ".saved", path);
+    expect(await preview()).not.toHaveProperty("routineWarning");
+    const retry = await bring(scout);
+    expect(retry).not.toHaveProperty("routineWarning");
+    expect(retry.bots[0]).toMatchObject({ came: { schedules: 1 }, paused: 1 });
+    expect((await bring(scout)).bots[0]!.came.schedules).toBeUndefined();
+  });
+
+  it("#7900: routines for a missing bot count once across kinds and an unchecked bot keeps its own", async () => {
+    const { path, preview, bring } = await routineHome();
+    const db = new DatabaseSync(path);
+    db.exec(
+      "UPDATE cron_jobs SET owner_agent_id = 'gone', agent_id = 'gone' WHERE job_id IN ('j-cron', 'j-system')",
+    );
+    db.close();
+    const list = await preview();
+    expect(list.routineWarning).toEqual({ withoutBot: 2 });
+    const first = await bring(list.bots[0]!.source);
+    expect(first.routineWarning).toEqual({ withoutBot: 2 });
+    expect(first.bots).toHaveLength(1);
+    expect(first.bots[0]!.left.scheduleKinds).toBe(4);
+    const later = await bring(list.bots[1]!.source);
+    expect(later.bots[0]).toMatchObject({ came: { schedules: 1 }, paused: 1 });
+    expect(later.routineWarning).toEqual({ withoutBot: 2 });
+  });
+
   it("arrives with the creature it was listed with", async () => {
     const { me, preview, result } = await broughtOver();
     const ids = result.bots.map((bot) => bot.botId);
@@ -175,6 +293,23 @@ describe("bringing bots over through the client", () => {
     expect(found.hits).toEqual([]);
   });
 
+  it("#6695: a chat outside Main, found by search, says where it was brought over from", async () => {
+    const { me, result } = await broughtOver();
+    const botId = result.bots[0]!.botId!;
+    const { hits } = await me.apply({ type: "searchMessages", query: "Hi again", botId });
+    const chat = me.client.state.tasksByBot[botId]!.find((task) => !task.isMain)!;
+    expect(hits.map((hit) => hit.sessionKey)).toEqual([chat.key]);
+    await me.apply({ type: "openSession", key: chat.key });
+    const items = await until(me.client, (state) => {
+      const shown = state.transcripts[chat.key];
+      return shown?.status === "ready" && shown.items.length > 0 && shown.items;
+    });
+    expect(items.flatMap(({ engineLine }) => engineLine ?? [])).toEqual([
+      { kind: "fresh-start", product: "openclaw", at: expect.any(Number) },
+    ]);
+    expect(items.at(-1)?.engineLine).toBeDefined();
+  });
+
   it("F-751: one Undo removes both bots of a run across two agents", async () => {
     const made = makeHome();
     const { address } = await engine([], {
@@ -207,6 +342,31 @@ describe("bringing bots over through the client", () => {
     await until(me.client, (state) => state.bots.length === 0);
   });
 
+  it("#7363: bringing over what's new leaves a bot removed after the preview in Removed Bots", async () => {
+    const { me, home, importId, result } = await broughtOver();
+    const preview = await me.apply({ type: "importPreview", home });
+    const bot = preview.bots[0]!;
+    expect(bot.before).toBe(true);
+    const bots = [bot.source];
+    await me.apply({ type: "importUndo", importId, sources: bots });
+    await until(me.client, (state) => !state.bots.some((each) => each.id === bot.botId));
+    const run = await me.apply({ type: "importStart", home, bots, existing: bots, agent: "codex" });
+    if (run.importId === null) throw new Error("the start was not confirmed");
+    await until(me.client, (state) => state.engineImport === undefined);
+    const again = await me.apply({ type: "importResult", importId: run.importId });
+    expect(again.bots).toEqual([
+      expect.objectContaining({
+        source: bot.source,
+        botId: null,
+        refused: "The bot that was here was removed since. Look again before you choose.",
+      }),
+    ]);
+    // Said to the app, which offers Finish for such a bot only then (#6444).
+    expect(again.leavesRemoved).toBe(true);
+    expect(me.client.state.bots).toHaveLength(1);
+    expect(result.bots[0]?.made).toBe(true);
+  });
+
   it("undoes only the bots that run made", async () => {
     const { me, importId, result } = await broughtOver();
     const [pebble, scout] = result.bots.map((bot) => bot.botId!);
@@ -218,6 +378,88 @@ describe("bringing bots over through the client", () => {
       (state) => !state.bots.some((bot) => bot.id === pebble) && state.bots,
     );
     expect(left.map((bot) => bot.id)).toEqual([scout]);
+  });
+
+  it("#7246: Undo leaves a new bot with the imported bot's id, even from the same source", async () => {
+    const { me, home, importId, result } = await broughtOver();
+    const { source, botId } = result.bots[0]!;
+    if (botId === null) throw new Error("Missing imported bot");
+    const other = await peer(me.sockets[0]!.requested);
+    await until(other.client, () => other.client.bot(botId)?.status === "ready");
+    for (const again of [false, true]) {
+      await other.client.command("bot.remove", { botId });
+      await until(other.client, () => other.client.bot(botId)?.status === "removed");
+      await other.client.command("bot.purge", { botId });
+      await until(other.client, () => other.client.bot(botId) === undefined);
+      if (again) {
+        await other.apply({ type: "importStart", home, bots: [source], agent: "codex" });
+        await until(other.client, (state) => state.engineImport === undefined);
+      } else {
+        await other.client.command("bot.create", {
+          name: "Pebble",
+          job: "New job",
+          agent: "codex",
+        });
+      }
+      await until(other.client, () => other.client.bot(botId)?.status === "ready");
+      const sequence = other.client.bot(botId)?.botSequence;
+      await until(me.client, () => me.client.bot(botId)?.botSequence === sequence);
+      expect(await me.apply({ type: "importUndo", importId, sources: [source] })).toEqual({
+        removed: 1,
+        notRemoved: 0,
+        unsure: 0,
+      });
+      expect(me.sockets[0]!.sent.some((frame) => frame.kind === "bot.remove")).toBe(false);
+      expect(me.client.bot(botId)?.status).toBe("ready");
+    }
+  });
+
+  it("#7246: a restored original whose source belongs to a later import counts as kept", async () => {
+    const { me, home, importId, result } = await broughtOver();
+    const { source, botId } = result.bots[0]!;
+    if (botId === null) throw new Error("Missing imported bot");
+    await me.client.command("bot.remove", { botId });
+    await until(me.client, () => me.client.bot(botId)?.status === "removed");
+    await me.apply({ type: "importStart", home, bots: [source], agent: "codex" });
+    await until(me.client, (state) => state.engineImport === undefined);
+    await me.client.command("bot.restore", { botId });
+    await until(me.client, () => me.client.bot(botId)?.status === "ready");
+    expect(await me.apply({ type: "importUndo", importId, sources: [source] })).toEqual({
+      removed: 0,
+      notRemoved: 1,
+      unsure: 0,
+    });
+    expect(me.client.bot(botId)?.status).toBe("ready");
+  });
+
+  it("#7246: Undo counts a failed folder move as a bot kept", async () => {
+    const { me, engineHome, importId, result } = await broughtOver();
+    const { source, botId } = result.bots[0]!;
+    renameSync(join(engineHome, "bots", botId!), join(engineHome, "aside"));
+    expect(await me.apply({ type: "importUndo", importId, sources: [source] })).toEqual({
+      removed: 0,
+      notRemoved: 1,
+      unsure: 0,
+    });
+    expect(me.client.bot(botId!)?.status).not.toBe("removed");
+  });
+
+  it("#7246: an older engine stops Undo without a removal by id alone", async () => {
+    const { me, importId, result } = await broughtOver();
+    const older = await peer(me.sockets[0]!.requested, {
+      rewrite(frame) {
+        if (frame.kind === "import.undo.bot") frame.kind = "import.unknown";
+      },
+    });
+    const sources = result.bots.map((bot) => bot.source);
+    await until(older.client, (state) => state.bots.length === 2);
+    expect(await older.apply({ type: "importUndo", importId, sources })).toEqual({
+      removed: 0,
+      notRemoved: 2,
+      unsure: 0,
+    });
+    expect(older.client.state.bots).toHaveLength(2);
+    expect(older.sockets[0]!.sent.some((frame) => frame.kind === "bot.remove")).toBe(false);
   });
 
   it("Undo of a later run that only added chats removes those it can and leaves the bot", async () => {
@@ -293,6 +535,18 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     gatewayId: state.connection.gatewayId,
     target: state.connection.target,
     connectedAt: state.connection.connectedAt,
+  });
+
+  it("#2594: a window connected after the import can read its result without ever seeing progress", async () => {
+    const { me, importId } = await broughtOver();
+    const other = await peer(me.sockets[0]!.requested);
+    await until(other.client, (state) => state.bots.length === 2);
+    expect(other.client.state.engineImport).toBeUndefined();
+    expect(other.client.state.lastEndedImportId).toBe(importId);
+    expect(await other.apply({ type: "importResult", importId })).toMatchObject({
+      id: importId,
+      status: "done",
+    });
   });
 
   it("refuses a start asked on another connection, and starts nothing", async () => {
@@ -470,7 +724,7 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     me.client.stop();
     expect(await undo).toEqual(said);
     const sent = me.sockets.flatMap((socket) => socket.sent);
-    expect(sent.filter((frame) => frame.kind === "bot.remove")).toHaveLength(1);
+    expect(sent.filter((frame) => frame.kind === "import.undo.bot")).toHaveLength(1);
   });
 
   it.each([
@@ -712,7 +966,9 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
     const { me, importId, result } = await broughtOver();
     const sources = result.bots.map((bot) => bot.source);
     const removes = () =>
-      me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "bot.remove");
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === "import.undo.bot");
     // The first removal's answer is held, and the viewer goes meanwhile.
     me.hold.when = (frame) => frame.t === "result";
     const undo = me.apply({

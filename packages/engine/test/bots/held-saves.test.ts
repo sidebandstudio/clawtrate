@@ -242,6 +242,39 @@ it("#6117: editing a memory retries without losing another item saved in the mea
   expect(e.attempts).toEqual([0, 100]);
 });
 
+it.each(["bot", "profile"])(
+  "#6382: an edit of a note's source in a held %s file is tried again, and saved once",
+  async (whose) => {
+    const e = await setUp(whose === "bot" ? "MEMORY.md" : "profile/USER.md", "EBUSY");
+    const { id, revision } = e.memory()[0]!;
+    const saved = e.peer.call(`${whose}.memory.edit`, { botId, id, revision, text });
+    await e.ping();
+    e.clock.advance(100);
+    expect(await saved).toMatchObject({ ok: true });
+    expect(e.attempts).toEqual([0, 100]);
+    expect(e.read()).toBe(text);
+  },
+);
+
+it.each(["bot", "profile"])(
+  "#6390: a Forget of a note in a held %s file is tried again, and its Undo still puts it back",
+  async (whose) => {
+    const e = await setUp(whose === "bot" ? "MEMORY.md" : "profile/USER.md", "EBUSY");
+    const { id, revision } = e.memory()[0]!;
+    const removed = e.peer.call(`${whose}.memory.remove`, { botId, id, revision });
+    await e.ping();
+    e.clock.advance(100);
+    const answer = await removed;
+    expect(answer).toMatchObject({ ok: true });
+    expect(e.attempts).toEqual([0, 100]);
+    expect(e.read()).toBe("");
+    const cut = (answer as unknown as { value: { undo: string; text: string } }).value;
+    const back = await e.peer.call(`${whose}.memory.put-back`, { botId, ...cut });
+    expect(back).toMatchObject({ ok: true });
+    expect(e.read()).toBe(before);
+  },
+);
+
 it.each(["add", "item"])("#6117: profile.memory.%s retries the same held profile", async (kind) => {
   const e = await setUp("profile/USER.md", "EBUSY");
   const payload = kind === "add" ? { text } : { id: e.memory()[0]!.id, text };
@@ -274,7 +307,7 @@ it.each(["EBUSY", "EACCES", "ENOSPC"])(
     expect(e.read()).toBe(before);
     const reason =
       code === "ENOSPC"
-        ? "Bot bot-1: ENOSPC."
+        ? "The computer your bots live on is full. Make some room there, then try again."
         : "The memory didn't change, but its archive still has a copy. Close any program using either file and try again.";
     expect(await saved).toMatchObject({ ok: false, reason });
   },
