@@ -33,6 +33,8 @@ import { recordPath, testConnection, testRecord } from "../helpers.ts";
 /** Runs once, just after the file at `file` is read and closed: a folder swapped in mid-read. */
 const afterRead = vi.hoisted(() => ({ file: "", fd: -1, run: () => {} }));
 const unavailable = vi.hoisted(() => ({ file: "" }));
+/** The next look at the folder at `path` fails, as Windows can for a moment. */
+const unseen = vi.hoisted(() => ({ path: "" }));
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof fs>();
   const openSync = ((path: fs.PathLike, ...rest: unknown[]) => {
@@ -49,11 +51,19 @@ vi.mock("node:fs", async (importOriginal) => {
     afterRead.fd = -1;
     afterRead.run();
   }) as typeof fs.closeSync;
+  const lstatSync = ((path: fs.PathLike, ...rest: unknown[]) => {
+    if (unseen.path !== "" && unseen.path === String(path)) {
+      unseen.path = "";
+      throw Object.assign(new Error("Cannot look at it"), { code: "EPERM" });
+    }
+    return (original.lstatSync as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof fs.lstatSync;
   return {
     ...original,
     openSync,
     closeSync,
-    default: { ...original, openSync, closeSync },
+    lstatSync,
+    default: { ...original, openSync, closeSync, lstatSync },
   };
 });
 
@@ -865,6 +875,32 @@ it("#8612: a start that can't open bot.json keeps the bot from its accounts also
   await checkBots(f);
   expect([f.grants(), f.use()]).toEqual([MAY_READ, "allow"]);
 });
+
+it.each(["run", "start"])(
+  "#8612: a %s that can't look at the bot's folder for a moment keeps its accounts and links",
+  async (kind) => {
+    const f = granted();
+    f.db.exec(`INSERT INTO chat_links (id, service, installation_id, workspace_id, place_id,
+      sender_id, person_id, bot_id, audience, name, linked_at)
+      VALUES ('link-1', 'slack', 'slack:W1', 'W1', 'U1', 'U1', 'me', '${BOT_ID}', 'private', '', 1)`);
+    const has = () => [f.grants(), f.db.prepare("SELECT id FROM chat_links").all().length, f.use()];
+    const look = async () => {
+      if (kind === "start") return void (await checkBots(f));
+      return (await f.resolve(BOT_ID))!.withoutAccounts;
+    };
+    unseen.path = join(f.botsRoot, BOT_ID);
+    expect(await look()).toBe(kind === "run" ? true : undefined);
+    expect(unseen.path).toBe("");
+    expect(has()).toEqual([MAY_READ, 1, "held"]);
+    expect(await look()).toBeUndefined();
+    expect(has()).toEqual([MAY_READ, 1, "allow"]);
+    // Nor does the look before a routine take the folder for gone.
+    unseen.path = join(f.botsRoot, BOT_ID);
+    recheckFolder(f.record, f.botsRoot, BOT_ID);
+    expect(unseen.path).toBe("");
+    expect(has()).toEqual([MAY_READ, 1, "allow"]);
+  },
+);
 
 it("#8612: bot.json closed between two looks of one start is held, not taken as another bot's", async () => {
   const f = granted();

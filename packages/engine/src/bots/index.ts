@@ -986,8 +986,8 @@ function ownBotJson(
 
 /**
  * Whether `folder` in `root` is the bot's: the one of its id, unless named. A damaged settings file
- * can be rewritten, but cannot establish the bot's identity. One that can't be opened now (`held`)
- * says nothing yet.
+ * can be rewritten, but cannot establish the bot's identity. A folder that can't be looked at now, or
+ * a settings file that can't be opened (`held`), says nothing yet.
  */
 export function folderIdentity(
   root: string,
@@ -996,8 +996,9 @@ export function folderIdentity(
   whole?: FoundBot["seen"],
 ): "own" | "held" | "unverified" | "missing" {
   try {
-    const { folders } = botFolder(root, folder, whole);
-    return guard(label(bot.id), () => ownBotJson(folders, bot)) ? "own" : "unverified";
+    return guard(label(bot.id), () =>
+      ownBotJson(botFolder(root, folder, whole).folders, bot) ? "own" : "unverified",
+    );
   } catch (error) {
     return isUnavailable(error) ? "held" : "missing";
   }
