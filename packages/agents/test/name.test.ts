@@ -140,6 +140,7 @@ describe("#8797: a task's name costs what naming needs", () => {
     const { start, named } = standIn({ code: 0, stdout: "Login failure\n" });
     await ADAPTERS.codex.adapter(start).nameTask(input);
     expect(named()[0]?.args.join("\n")).toContain(CODEX_NO_TOOLS.join("\n"));
+    expect(named()[0]?.args).toContain("features.image_generation=false");
   });
 });
 

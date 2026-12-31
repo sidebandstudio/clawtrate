@@ -266,6 +266,40 @@ describe("previewing a task's next turn", () => {
       await turn(next.peer, taskId, "Once more");
       expect(next.agent.started[0]?.context).toContain(NAMED_FILE_TEXT);
     });
+
+    it("is told again at once what a run that failed was told, in the session still open", async () => {
+      const failing: ScriptStep[] = [
+        { type: "end", outcome: "failed", failure: { kind: "other" } },
+      ];
+      const home = join(tempDir("turn-context-"), "home");
+      const { agent, peer } = await engineOn(home, true, [say("Noted."), failing, say("Noted.")]);
+      const { taskId } = await botAndTask(peer, "Ada");
+      await turn(peer, taskId, "Hello");
+      await command(peer, "task.rename", { taskId, title: "Trip" });
+      await turn(peer, taskId, "Again");
+      await turn(peer, taskId, "Once more");
+      expect(agent.opened).toHaveLength(1);
+      expect(agent.started[1]?.context).toContain('This task is now "Trip".');
+      expect(agent.started[2]?.context).toContain('"Trip"');
+    });
+
+    it("is told again what changed since its start text once Claude Code compacted it", async () => {
+      const home = join(tempDir("turn-context-"), "home");
+      const compacting: ScriptStep[] = [{ type: "compacted" }, ...say("Noted.")];
+      const script = [say("Noted."), compacting, say("Noted."), say("Noted.")];
+      const { agent, peer } = await engineOn(home, true, script);
+      const { taskId } = await botAndTask(peer, "Ada", "claude");
+      await turn(peer, taskId, "Hello");
+      await command(peer, "task.rename", { taskId, title: "Trip" });
+      for (const text of ["Again", "Once more", "And again"]) await turn(peer, taskId, text);
+      expect(agent.opened).toHaveLength(1);
+      expect(agent.started.map(({ context }) => context!.includes('"Trip"'))).toEqual([
+        false,
+        true,
+        true,
+        false,
+      ]);
+    });
   });
 
   it("#3561: of the main task when none is named, says what the size limit left out", async () => {
@@ -560,6 +594,47 @@ describe("previewing a task's next turn", () => {
         expect(await bot.next()).not.toMatch(TOLD);
       },
     );
+
+    it("#8796: tells the line of what was left out to fit apart from the person's profile", () => {
+      const text = (profile: string, left: string) =>
+        givenText(
+          {
+            ...{ folder: "/srv/ada", agent: "codex", instructions: "" },
+            parts: [
+              ...(profile === ""
+                ? []
+                : [
+                    {
+                      kind: "memory" as const,
+                      scope: "personal" as const,
+                      file: "USER.md",
+                      text: profile,
+                    },
+                  ]),
+              { kind: "memory", scope: "bot", file: "MEMORY.md", text: "- Likes tea." },
+              ...(left === "" ? [] : [{ kind: "left-out" as const, text: left }]),
+            ],
+          },
+          undefined,
+        )!;
+      const cut = "[Left out to fit: the rest of MEMORY.md.]";
+      const [both, trimmed, fits] = [text("- Lives in Lisbon.", cut), text("", cut), text("", "")];
+      expect(changedText(trimmed.hash, fits)).toEqual({
+        memoryParts: "[Nothing is left out to fit any more.]",
+      });
+      expect(changedText(fits.hash, trimmed)).toEqual({ memoryParts: cut });
+      expect(changedText(both.hash, trimmed)).toEqual({
+        memoryParts: "[Now empty: the person's profile.]",
+      });
+      for (const [before, now] of [
+        [trimmed, fits],
+        [both, trimmed],
+      ] as const)
+        expect(changedText(before.hash, now, false)).toEqual({});
+      // Kept before that line had a hash of its own.
+      const older = fits.hash.split(".").slice(0, -1).join(".");
+      expect(changedText(older, fits)).toEqual({});
+    });
 
     it("#8796: a conversation on Codex is told only the part of its memory that changed", async () => {
       const bot = await begun();

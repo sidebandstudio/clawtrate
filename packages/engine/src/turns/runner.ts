@@ -1272,6 +1272,8 @@ interface Held {
   text: GivenText | undefined;
   /** The hashes of that in the start text its program was opened with. */
   readonly startHash: string | undefined;
+  /** What that start text says of what can change. */
+  readonly startTold: Told | undefined;
   /** The hashes of that its conversation has: older ones until a turn that told of new ones answers. */
   given?: string | undefined;
   /**
@@ -1371,6 +1373,8 @@ interface Running {
   answered: boolean;
   /** What the session knows once the agent has taken this turn and its note. */
   told?: Told;
+  /** What the session knew before that. */
+  toldBefore?: Told | undefined;
   /** Its note has what changed of the bot's own text: its conversation has it once it answers. */
   tellsText?: boolean;
   whenStarted: Promise<void>;
@@ -2283,6 +2287,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (status === "finished" && held?.sessionId && held.told?.others !== undefined)
         lastTold.set(turn.taskId, { conversation: held.sessionId, told: held.told });
       else lastTold.delete(turn.taskId);
+      // Compacted meanwhile, it has its start text's.
+      if (status !== "finished" && held !== undefined && held.told === turn.told)
+        held.told = turn.toldBefore;
     }
     if (held?.ownFolder !== undefined) void closeSession(turn.taskId, held);
     else if (held !== undefined && sessions.get(turn.taskId) === held) {
@@ -2425,6 +2432,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     delete turn.session;
     delete turn.settings;
     delete turn.told;
+    delete turn.toldBefore;
     delete turn.tellsText;
     turn.sending = false;
     const { markStarted, markEnded } = turn;
@@ -3029,6 +3037,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const again = id === held.sessionId;
     // The summary may lack what it was told or saved since it opened: only its start text is sure.
     const compacted = again && event.compacted === true;
+    if (compacted) held.told = held.startTold;
     if (again && event.model === undefined && (!compacted || held.given === held.startHash)) return;
     held.sessionId = id;
     // Another conversation than the one it asked for began with the start text of now.
@@ -3267,6 +3276,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     switch (event.type) {
       case "turn_started":
+        turn.toldBefore = held.told;
         if (turn.told !== undefined) held.told = turn.told;
         turn.markStarted();
         // A Stop sent as it started is given again: a program may take one only once it has the turn.
@@ -3807,6 +3817,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           machine,
           text,
           startHash: text?.hash,
+          startTold: start?.told,
           given,
           unconfirmed: 0,
           moved,

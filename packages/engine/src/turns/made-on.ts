@@ -22,8 +22,14 @@ const MEMORY: Readonly<Record<string, string>> = {
   task: "this task's notes",
 };
 
-/** The parts of the bot's own text hashed apart, in the order their hashes are kept. */
-const PARTS = ["instructions", "job", ...Object.keys(MEMORY)];
+/** The line that says what of its memory was left out to fit: the engine's own, no file. */
+const LEFT_OUT = "left-out";
+
+/**
+ * The parts of the bot's own text hashed apart, in the order their hashes are kept. A new one goes
+ * last: a conversation from before it has no hash of it, and keeps the others.
+ */
+const PARTS = ["instructions", "job", ...Object.keys(MEMORY), LEFT_OUT];
 
 /** Which of `MEMORY` a memory file is, by its name and scope. */
 export const memoryPart = (file: string, scope: MemoryScope): string =>
@@ -77,13 +83,8 @@ export function givenText(bot: BotSetup, machine: string | undefined): GivenText
     machine !== undefined || ownSettingsOnly(bot.agent, bot.botRules, bot.permissions === "ask");
   const unread = new Set(bot.unread);
   if (bot.agent === "claude" && !gives) unread.add("instructions");
-  // The line that says what was left out to fit can name the person's profile, so goes with it.
   const partOf = ({ kind, scope, file }: ContextPart): string =>
-    kind === "left-out"
-      ? "personal"
-      : scope === undefined || file === undefined
-        ? kind
-        : memoryPart(file, scope);
+    scope === undefined || file === undefined ? kind : memoryPart(file, scope);
   const joined = (keep: (name: string) => boolean) =>
     own
       .filter((part) => keep(partOf(part)))
@@ -104,7 +105,10 @@ export function givenText(bot: BotSetup, machine: string | undefined): GivenText
   const memory = (keep: (name: string) => boolean) => {
     const names = Object.keys(MEMORY).filter(keep);
     const stands = names.filter((name) => unread.has(name)).map((name) => MEMORY[name]);
-    const text = joined((name) => names.includes(name));
+    // The line of what was left out to fit can name the person's profile, so goes with it.
+    const text = joined(
+      (name) => names.includes(name) || (name === LEFT_OUT && names.includes("personal")),
+    );
     return stands.length === 0
       ? text
       : `${text}\n\n[Not read this time, so as you had it: ${stands.join("; ")}.]`.trim();
@@ -210,9 +214,15 @@ export function changedText(
     return text === undefined ? false : hash ? hash !== hashOf(text) : text !== "";
   };
   const files = Object.keys(MEMORY).filter((name) => profile || name !== "personal");
-  const changed = files.filter(differs);
+  const changed = [...files, ...(profile ? [LEFT_OUT] : [])].filter(differs);
   const stands = files.some((name) => now.parts[name] && !differs(name));
-  const parts = changed.map((name) => now.parts[name] || `[Now empty: ${MEMORY[name]}.]`);
+  const parts = changed.map(
+    (name) =>
+      now.parts[name] ||
+      (name === LEFT_OUT
+        ? "[Nothing is left out to fit any more.]"
+        : `[Now empty: ${MEMORY[name]}.]`),
+  );
   return {
     ...(differs("instructions") && { instructions: now.texts.instructions }),
     ...(differs("job") && { job: now.texts.job }),
