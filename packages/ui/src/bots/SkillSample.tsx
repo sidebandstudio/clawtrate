@@ -267,7 +267,7 @@ function SampleForm({
           {trying
             ? "Trying the sample…"
             : result && "answer" in result
-              ? "Nothing was opened or sent."
+              ? "The model answered."
               : ""}
         </span>
         {result && "answer" in result && " The bot's own files and scripts weren't used."}
