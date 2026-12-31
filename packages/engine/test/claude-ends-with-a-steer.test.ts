@@ -7,6 +7,7 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   ClaudeAdapter,
   type ClaudeAdapterOptions,
@@ -102,7 +103,12 @@ async function firstRuns() {
   const version = Promise.withResolvers<{ code: number; stdout: string; stderr: string }>();
   const startProgram: StartProgram = () => ({ ended: version.promise, stop() {} });
   const clock = manualClock();
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
+  // The record's bot is on Claude Code as well, so its runs are on the bot's own plan.
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE bots SET agent = 'claude'");
+  db.close();
   const runner = createTurnRunner({
     record,
     agents: new Map([
@@ -258,7 +264,8 @@ it("#6185: a message Claude Code took and never answered goes along with Try aga
   const first = e.sent()[0]!.id;
   const { error, made } = e.again(first);
   expect(error).toBeNull();
-  expect(e.again(first).made).toEqual(made);
+  // Pressed once more, it is the message the first press made.
+  expect(e.again(first)).toMatchObject({ error: null, made: [made[0]] });
   const words = e.sent().flatMap(({ role, text }) => (role === "person" ? [text] : []));
   expect(words).toEqual(["First", "Extra", "First\n\nExtra"]);
   e.clock.advance(PROGRAM_ENDED_WAIT_MS);

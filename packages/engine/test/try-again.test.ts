@@ -208,7 +208,7 @@ describe("Try again sends everything the person said into a run that failed", ()
     // Each message's own fit in the room left, and both together don't.
     const { e, first } = withFiles(3, 100 * 1024 * 1024);
     const count = e.messages().length;
-    expect(e.again(first).error).toMatch(/room/);
+    expect(e.again(first).error).toBe("This chat can't take more files. Send it in a new task.");
     expect(e.messages()).toHaveLength(count);
     expect(e.marks()).toEqual([]);
     e.db.prepare("UPDATE files SET size = 1").run();
@@ -338,10 +338,12 @@ describe("the whole run goes once", () => {
       const presses = [() => e.olderAgain(first), () => e.again(first)];
       if (order === "newer first") presses.reverse();
       const [one, two] = presses.map((press) => press());
-      expect(one).toMatchObject({ error: null });
-      expect(two).toMatchObject({ error: null, made: one!.made });
+      expect(one!.error).toBeNull();
+      // The first press made the message and its run. The second one is answered with that message.
+      const copy = one!.made[0]!;
+      expect(two).toMatchObject({ error: null, made: [copy] });
       // Nor does a second older device's press, under an id of its own.
-      expect(e.olderAgain(first, 2).made).toEqual(one!.made);
+      expect(e.olderAgain(first, 2).made).toEqual([copy]);
       expect(e.said()).toEqual(["One", "Two", "One\n\nTwo"]);
       expect(e.turns().map((turn) => turn.status)).toEqual(["failed", "queued"]);
     },
@@ -380,8 +382,10 @@ describe("the whole run goes once", () => {
   it("#6185: sent again from a copy that never ran, all of it still went once", () => {
     const { e, first } = failed();
     const copy = e.again(first).made[0]!;
-    e.ok("task.archive", { taskId: e.taskId, stop: true });
-    e.ok("task.restore", { taskId: e.taskId });
+    // Stopped before its program was given it.
+    const turnId = e.begin(copy);
+    e.ok("turn.stop", { turnId });
+    e.ok("turn.end", { turnId, status: "stopped" });
     expect(e.turns().at(-1)).toMatchObject({ messageId: copy, status: "stopped", handed: false });
     const newer = e.again(copy).made[0]!;
     // The app takes away the one that never ran. The newer one is what sent the first run again now.
