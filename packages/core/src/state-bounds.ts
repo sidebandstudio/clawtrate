@@ -48,6 +48,7 @@ import {
   type DeviceRequest,
   type DeviceRequestsState,
 } from "./device-approval.ts";
+import type { UpdateRoom } from "./desktop-updates.ts";
 import { MAX_UPDATED_RUNS, type UpdatedRun } from "./update-notice.ts";
 import { MAX_FOUND, type FoundAccount, type FoundAccounts } from "./found-accounts.ts";
 import {
@@ -3161,6 +3162,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       cutOff: FLAG,
       detail: ENUM,
       missing: NUMBER,
+      room: object<UpdateRoom>()({ needed: NUMBER, free: NUMBER }),
       ssh: ENUM,
     }),
   }),

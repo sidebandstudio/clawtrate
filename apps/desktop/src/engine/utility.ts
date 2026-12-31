@@ -20,6 +20,7 @@ import {
   realAgents,
   realEngineOptions,
   RecordTooNewError,
+  SCHEMA_VERSION,
   setUpStarter,
   startEngine,
   tailscaleStarter,
@@ -56,6 +57,8 @@ export interface EngineReady {
   engineId: string;
   /** For an engine that was copied from another Mac: the id of the first one. */
   copiedFrom?: string;
+  /** The schema it keeps its record in. */
+  schema?: number;
 }
 
 /**
@@ -439,7 +442,7 @@ export function serveEngine(
         ({ port, engineId, copiedFrom }) => {
           if (!stopped)
             main.postMessage({
-              ...{ type: "ready", port, engineId },
+              ...{ type: "ready", port, engineId, schema: SCHEMA_VERSION },
               ...(copiedFrom !== undefined && { copiedFrom }),
             });
         },

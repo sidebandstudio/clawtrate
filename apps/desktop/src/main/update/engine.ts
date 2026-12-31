@@ -174,6 +174,7 @@ interface Found {
   readonly version: Version;
   readonly releaseDate: string;
   readonly file: FeedFile;
+  readonly record: number | null;
 }
 
 /** Thrown inside a download to end it with a typed cause. */
@@ -223,6 +224,11 @@ export class UpdateEngine {
 
   get offeredBytes(): number | null {
     return this.found?.file.size ?? null;
+  }
+
+  /** The schema the found version keeps its record in; null when its feed doesn't say. */
+  get offeredRecord(): number | null {
+    return this.found?.record ?? null;
   }
 
   /** F-010 now: the last check found a newer version and this build is more than 14 days old. */
@@ -358,7 +364,7 @@ export class UpdateEngine {
       this.releases,
     );
     if (!read.ok) return this.report({ kind: "failed", stage: "check", cause: read.cause });
-    const { version, releaseDate, file } = read.feed;
+    const { version, releaseDate, file, record } = read.feed;
     if (!isNewer(version, this.running)) {
       return this.report({ kind: "up-to-date", latest: formatVersion(version) });
     }
@@ -368,7 +374,7 @@ export class UpdateEngine {
     if (file.size > this.limits.maxDownloadBytes) {
       return this.report({ kind: "failed", stage: "check", cause: "too-large" });
     }
-    this.found = { version, releaseDate, file };
+    this.found = { version, releaseDate, file, record };
     return this.report({ kind: "available", version: formatVersion(version), releaseDate });
   }
 

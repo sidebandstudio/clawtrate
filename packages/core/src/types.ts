@@ -9,6 +9,7 @@ import type {
   TeamChat,
   TeamStopped,
 } from "./bot-teams.ts";
+import type { UpdateRoom } from "./desktop-updates.ts";
 import type { ShownWidget } from "./widgets.ts";
 import type { AppSummary } from "./apps.ts";
 import type { ReplyQuote } from "./quotes.ts";
@@ -1938,6 +1939,8 @@ export type EngineUpdateState =
       detail?: EngineUpdateDetail;
       /** With `no-room`: how many bytes more have to be free, where the engine said it. */
       missing?: number;
+      /** With `no-room`: how many have to be free and how many are, where the engine said both. */
+      room?: UpdateRoom;
       ssh?: EngineUpdateSsh;
     };
 
