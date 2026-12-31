@@ -281,4 +281,47 @@ describe("#5845: selectable bot reply alignment", () => {
     expect(passage.text).toBe("See the sign-in check and Ada on Friday.");
     expect(engineAccepts(text, [{ messageId: "m-1", ...passage, comment: "" }])).toHaveLength(1);
   });
+
+  it("#8948: a quote from a reply with wrapped sentences, fields and tags is one the engine takes", () => {
+    const text = [
+      "The backup ran last night and copied every folder to the new disk, which",
+      "now has 1.2 TB free on it.",
+      "",
+      "Disk: north",
+      "State: full",
+      "",
+      "Press <kbd>Cmd</kbd>, or use <Button> once.<br>Then wait.",
+      "",
+      "<details>",
+      "<summary>Then wait</summary>",
+      "",
+      "| Do |",
+      "| --- |",
+      "| Stop.<br>Then wait. |",
+      "",
+      "The end, then wait.",
+    ].join("\n");
+    const doc = buildSelectableDoc(text, null, OPTS);
+    const shown = doc.segments.flatMap((each) => (each.kind === "selectable" ? [each] : []));
+    expect(shown.map((each) => each.plain)).toEqual([
+      "The backup ran last night and copied every folder to the new disk, which now has 1.2 TB free on it.\nDisk: north\nState: full\nPress Cmd, or use <Button> once.\nThen wait.",
+      "The end, then wait.",
+    ]);
+    for (const [segment, words] of [
+      [shown[0]!, "disk, which now has"],
+      [shown[0]!, "north\nState"],
+      [shown[0]!, "once.\nThen wait"],
+      [shown[1]!, "then wait"],
+    ] as const) {
+      const passage = passageFromSelection(
+        doc.words,
+        segment.wordOffsets,
+        rangeOf(segment.plain, words),
+      )!;
+      // The engine counts a single line break as a space; an explicit one as a line.
+      expect(passage.text).toBe(words === "north\nState" ? "north State" : words);
+      expect(engineAccepts(text, [{ messageId: "m-1", ...passage, comment: "" }])).toHaveLength(1);
+      expect(passageRange(text, passage)).not.toBeNull();
+    }
+  });
 });

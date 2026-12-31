@@ -1,5 +1,5 @@
-// Where a link that opens nothing in the app goes, in words: a file's path or an email address, for
-// the chat, its Copy and the iPhone.
+// Where a link that opens nothing in the app goes, in words: a file's path, an email address or a
+// phone number, for the chat, its Copy and the iPhone.
 
 export const FILE_LINK = "clawtrate://file/";
 const PATH = /^(?:file:|sandbox:|[a-z]:[/\\]|(?:~|\.\.?)?[/\\])/i;
@@ -68,13 +68,19 @@ export function labelHasPath(label: string, path: string): boolean {
 
 /**
  * What stands after the words of a link that isn't to the web, so where it goes can be read and
- * copied: a file's path, or an email address. Null when the words say it already, and for an
+ * copied: a file's path, an email address or a phone number. Null when the words say it already, and for an
  * address the chat shows nothing of.
  */
 export function addressBeside(url: string, label: string): string | null {
   if (isFileLink(url)) {
     const path = fileLinkPath(url);
     return labelHasPath(label, path) ? null : path;
+  }
+  if (/^tel:/i.test(url)) {
+    const number = url.slice("tel:".length);
+    const digits = (text: string) => text.replace(/\D/g, "");
+    // However the words space it, and also where they leave out the country's code.
+    return digits(label).length > 5 && digits(number).endsWith(digits(label)) ? null : number;
   }
   if (!/^(?:mailto|ircs?|xmpp):/i.test(url)) return null;
   const address = url.replace(/^mailto:/i, "");

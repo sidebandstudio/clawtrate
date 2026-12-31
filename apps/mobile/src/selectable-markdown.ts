@@ -173,7 +173,7 @@ function skipBlock(block: Block, words: string, cursor: { at: number }) {
       for (const child of block.children) skipBlock(child, words, cursor);
       break;
     case "code":
-      alignToWords(block.text, words, cursor);
+      alignToWords(block.text, words, cursor, block.tags);
       break;
     case "table":
       for (const row of [block.header, ...block.rows]) {
@@ -490,7 +490,7 @@ export function buildSelectableDoc(
       emitBlock(block, 0, false, null, S["space-2"]);
     } else if (block.t === "code") {
       flushSelectable();
-      const offsets = alignToWords(block.text, words, cursor);
+      const offsets = alignToWords(block.text, words, cursor, block.tags);
       segments.push({ kind: "code", text: block.text, wordOffsets: offsets });
     } else {
       flushSelectable();

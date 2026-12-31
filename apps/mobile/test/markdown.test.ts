@@ -16,6 +16,7 @@ import {
   parseMarkdown,
   sentThreadLinks,
   spokenText,
+  type Block,
   type Inline,
 } from "../src/markdown.ts";
 
@@ -515,10 +516,9 @@ describe("the bot's markdown on iOS", () => {
   });
 
   it("shows raw HTML as text", () => {
-    const html = parseMarkdown("<b>bold</b>")[0]!;
-    expect(
-      html.t === "p" && html.children.map((c) => (c.t === "text" ? c.text : c.t)).join(""),
-    ).toBe("<b>bold</b>");
+    expect(read(parseMarkdown('<a href="x">bold</a> <!-- note -->'))).toEqual([
+      '<a href="x">bold</a> <!-- note -->',
+    ]);
     // Autolinks from GitHub's extension.
     expect(parseMarkdown("see https://b.example")[0]).toMatchObject({
       children: [
@@ -539,6 +539,8 @@ describe("the bot's markdown on iOS", () => {
       ["[notes](<./my notes.md>)", "notes (./my notes.md)"],
       ["[auth.ts](C:/work/auth.ts:42)", "auth.ts (C:/work/auth.ts:42)"],
       ["[Ada](mailto:ada@example.com)", "Ada (ada@example.com)"],
+      ["[Call the clinic](tel:+15550100)", "Call the clinic (+15550100)"],
+      ["[555-0100](tel:+15550100)", "555-0100"],
       ["[the check][1]\n\n[1]: src/auth.ts:42", "the check (src/auth.ts:42)"],
       // Already said by the words.
       ["[`src/auth.ts:42`](src/auth.ts#L42)", "src/auth.ts:42"],
@@ -593,6 +595,99 @@ describe("the bot's markdown on iOS", () => {
         },
       ]);
     }
+  });
+
+  /** A reply's lines as they are read, one a block, a table's cells apart. */
+  const read = (blocks: Block[]) =>
+    blocks.map((block) => {
+      if (block.t === "table")
+        return [block.header, ...block.rows].map((row) => row.map((cell) => said(cell)));
+      if (block.t === "code") return { code: block.text };
+      return block.t === "p" || block.t === "h" ? said(block.children) : block.t;
+    });
+  const said = (nodes: Inline[]): string =>
+    nodes
+      .map((node) =>
+        node.t === "break" ? "\n" : "children" in node ? said(node.children) : inlineText([node]),
+      )
+      .join("");
+
+  it("#8947: a line break tag breaks the line, and a key, an exponent or a comment reads as on the Mac", () => {
+    expect(
+      read(
+        parseMarkdown(
+          "| Step | Do |\n| --- | --- |\n| 1 | Stop it.<br>Start it.<br/>Look. |\n\nPress <kbd>Cmd</kbd>+<kbd>K</kbd>, 10<sup>3</sup> and H<sub>2</sub>O.<br>\nThen a List<T> or </b>.",
+        ),
+      ),
+    ).toEqual([
+      [
+        ["Step", "Do"],
+        ["1", "Stop it.\nStart it.\nLook."],
+      ],
+      "Press Cmd+K, 103 and H2O.\nThen a List<T> or </b>.",
+    ]);
+    expect(parseMarkdown("<b>bold</b> <i>slant</i> <s>gone</s>")).toEqual([
+      {
+        t: "p",
+        children: [
+          { t: "strong", children: [{ t: "text", text: "bold" }] },
+          { t: "text", text: " " },
+          { t: "em", children: [{ t: "text", text: "slant" }] },
+          { t: "text", text: " " },
+          { t: "del", children: [{ t: "text", text: "gone" }] },
+        ],
+      },
+    ]);
+    // Tags on lines of their own are code, as on the Mac, and nothing is ever HTML.
+    expect(parseMarkdown("<details>\n<summary>More</summary>\n\nInside")).toEqual([
+      { t: "code", text: "<details>\n<summary>More</summary>", tags: true },
+      { t: "p", children: [{ t: "text", text: "Inside" }] },
+    ]);
+  });
+
+  it("#8948: sentences wrapped at a width run on, and one field a line keeps its lines", () => {
+    const wrapped =
+      "The backup ran last night and copied every folder to the new disk, which\nnow has 1.2 TB free. Two **old\nphotos** could not be read.";
+    const flowed = wrapped.replaceAll("\n", " ").replaceAll("*", "");
+    const fields = "Name: Ada\nRole: Admin\nCity: Paris";
+    for (const parse of [parseMarkdown, createStreamingMarkdown()]) {
+      expect(read(parse(wrapped))).toEqual([flowed]);
+      expect(read(parse(fields))).toEqual([fields]);
+      expect(read(parse(`${fields}\n\n\`\`\`\na\nb\n\`\`\`\n\n${wrapped}`))).toEqual([
+        fields,
+        { code: "a\nb" },
+        flowed,
+      ]);
+    }
+    const [list, quote] = parseMarkdown("- Name: Ada\n  Role: Admin\n\n> one\n> two");
+    expect(list?.t === "list" && read(list.items[0]!)).toEqual(["Name: Ada Role: Admin"]);
+    expect(quote?.t === "quote" && read(quote.children)).toEqual(["one two"]);
+  });
+
+  it("#8949: an address ends at Chinese or Japanese punctuation, and the next one opens too", () => {
+    expect(
+      links(
+        "见 https://a.example/x。然后（https://b.example/y）、https://c.example/z、www.d.example，好",
+      ).map((link) => [link.url, inlineText(link.children), link.plain]),
+    ).toEqual([
+      ["https://a.example/x", "https://a.example/x", true],
+      ["https://b.example/y", "https://b.example/y", true],
+      ["https://c.example/z", "https://c.example/z", true],
+      ["http://www.d.example/", "www.d.example", true],
+    ]);
+  });
+
+  it("#8951: words above a list's first mark are no heading while it is being written", () => {
+    for (const reply of ["Changed files:\n- a.ts\n- b.ts", "1. Backend\n   - API\n2. Frontend"]) {
+      const parse = createStreamingMarkdown();
+      for (let i = 0; i <= reply.length; i++)
+        expect(JSON.stringify(parse(reply.slice(0, i))), reply.slice(0, i)).not.toContain(
+          '"t":"h"',
+        );
+    }
+    const heading = createStreamingMarkdown()("Plan\n---\n\nFirst");
+    expect(heading.map((block) => block.t)).toEqual(["h", "p"]);
+    expect(parseMarkdown("Plan\n---")[0]!.t).toBe("h");
   });
 
   it("gives each table column one width in every row, from its longest cell, within the bounds", () => {

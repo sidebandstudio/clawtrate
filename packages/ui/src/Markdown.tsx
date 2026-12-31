@@ -15,6 +15,7 @@ import {
   MAX_COPY_HTML_CHARS,
   MAX_MARKDOWN_NESTING,
 } from "@clawtrate/core";
+import { endBareAddresses } from "@clawtrate/engine/bare-addresses";
 import { questionTree } from "@clawtrate/engine/question-words";
 import type { Root } from "mdast";
 import remarkGfm from "remark-gfm";
@@ -34,7 +35,8 @@ import { ThreadLinkChip } from "./ThreadLink.tsx";
 import { WebLink, WithoutLinkSites } from "./LinkSites.tsx";
 import { addressBeside, isFileLink } from "./link-paths.ts";
 import { ReplyFileLink, unhandedFileLink } from "./ReplyFiles.tsx";
-import { drawLines, LINES, replyMarkup, replyPageOf, typedMarkup } from "./reply-markup.ts";
+import { drawLines, LINES } from "./message-lines.ts";
+import { replyMarkup, replyPageOf, typedMarkup } from "./reply-markup.ts";
 import { nestingOf } from "./work/artifact.ts";
 
 // A diagram's reader, loaded only when a document has one (F-639).
@@ -463,7 +465,11 @@ function useCleanCopy() {
 /** Only the custom anchor sees a local path. It never becomes an href or an image source. */
 const keepLinks = (url: string, key: string) =>
   key === "href" &&
-  (parseThreadLink(url) || parseSettingAddress(url) || parsePlaceAddress(url) || isFileLink(url))
+  (parseThreadLink(url) ||
+    parseSettingAddress(url) ||
+    parsePlaceAddress(url) ||
+    isFileLink(url) ||
+    /^tel:/i.test(url))
     ? url
     : defaultUrlTransform(url);
 
@@ -472,13 +478,16 @@ function parsedAlready(this: { parser?: unknown }, tree: Root) {
   this.parser = () => tree;
 }
 
-const PLAIN_REMARK_PLUGINS = [remarkGfm];
+const bareAddresses = () => endBareAddresses;
+
+const PLAIN_REMARK_PLUGINS = [remarkGfm, bareAddresses];
 const TYPED_REMARK_PLUGINS: Options["remarkPlugins"] = [
   remarkGfm,
+  bareAddresses,
   typedMarkup,
   [drawLines, { typed: true }],
 ];
-const REPLY_REMARK_PLUGINS = [remarkGfm, replyMarkup, drawLines];
+const REPLY_REMARK_PLUGINS = [remarkGfm, bareAddresses, replyMarkup, drawLines];
 const REHYPE_PLUGINS = [numberDiagrams, breakOnce, keepCodeWhole];
 
 // Keep recent replies for a return to the same chat. Never keep the rendered

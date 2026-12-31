@@ -15,12 +15,13 @@ import {
   MAX_MARKDOWN_NESTING,
   MAX_PREVIEW_CHARS,
 } from "@clawtrate/core";
+import { endBareAddresses } from "@clawtrate/engine/bare-addresses";
 import type { Nodes, Parent, PhrasingContent, Root } from "mdast";
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { addressBeside, isFileLink } from "./link-paths.ts";
-import { inLines, LINES } from "./reply-markup.ts";
+import { inLines, LINES } from "./message-lines.ts";
 import { nestingOf } from "./work/artifact.ts";
 import { shownText } from "./work/chart.ts";
 import { cutBlocks } from "./work/code-lines.ts";
@@ -223,6 +224,7 @@ export function htmlOfMarkdown(
       extensions: [gfm()],
       mdastExtensions: [gfmFromMarkdown()],
     });
+    endBareAddresses(tree);
     readTags?.(tree, markdown);
     addresses = definitionsOf(tree);
     try {
