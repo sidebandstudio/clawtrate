@@ -44,15 +44,22 @@ const connection: ConnectionState = {
   engine: true,
   scopes: ["read", "operate", "manage"],
   backgroundEngine: engine,
+  gatewayId: "engine-1",
 };
 
 let shown: Renderer;
 let asked: BridgeCommand[];
 /** The card for `way`; each press is answered by the next of `answers`, or never. */
-async function open(way: LetInWay, answers: BackgroundEngineAnswer[], wifiOff = true) {
+async function open(
+  way: LetInWay,
+  answers: (BackgroundEngineAnswer | { kind: "looked"; available: boolean })[],
+  wifiOff = true,
+  openers: Partial<Pick<ClawtrateBridge, "openTailscaleCertificates" | "openTailscaleApp">> = {},
+) {
   asked = [];
   const state = { ...initialState, connection };
   const bridge = {
+    ...openers,
     getState: () => state,
     subscribe: () => () => {},
     invoke: (command: BridgeCommand) => {
@@ -66,7 +73,10 @@ async function open(way: LetInWay, answers: BackgroundEngineAnswer[], wifiOff = 
     shown = create(createElement(BridgeProvider, { bridge, children: card }));
   });
 }
-afterEach(() => act(() => shown.unmount()));
+afterEach(async () => {
+  await act(() => shown.unmount());
+  vi.unstubAllGlobals();
+});
 
 const textOf = (node: Instance | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
@@ -95,9 +105,7 @@ describe("letting devices in, on this Mac's page", () => {
     await open("tailscale", [closed]);
     expect(labels()).toEqual(["Let devices in"]);
     await press("Let devices in");
-    expect(alerts()).toEqual([
-      "Tailscale isn't running on this Mac. Open it, then press Try again.",
-    ]);
+    expect(alerts()).toEqual(["Tailscale isn't running on this Mac."]);
     expect(labels()).toEqual(["Try again", "Use Wi-Fi instead"]);
     await press("Use Wi-Fi instead");
     expect(asked).toEqual([letIn("tailscale"), letIn("wifi")]);
@@ -209,3 +217,39 @@ describe("letting devices in, on this Mac's page", () => {
     expect(labels()).toEqual(["Let devices in"]);
   });
 });
+
+it.each(["not-running", "not-signed-in", "no-https"] as const)(
+  "#8792: Let devices in opens the right Tailscale control for %s and returning never turns sharing on",
+  async (tailscale) => {
+    const browser = new EventTarget();
+    vi.stubGlobal("window", browser);
+    const app = vi.fn(async () => true);
+    const certificates = vi.fn(async () => true);
+    await open(
+      "tailscale",
+      [
+        { kind: "not-let-in", tailscale },
+        { kind: "looked", available: false },
+        { kind: "looked", available: true },
+      ],
+      true,
+      { openTailscaleApp: app, openTailscaleCertificates: certificates },
+    );
+    await press("Let devices in");
+    expect(labels()).toEqual(["Try again", "Open Tailscale", "Use Wi-Fi instead"]);
+    await press("Open Tailscale");
+    expect(app).toHaveBeenCalledTimes(tailscale === "no-https" ? 0 : 1);
+    expect(certificates).toHaveBeenCalledTimes(tailscale === "no-https" ? 1 : 0);
+    const back = () =>
+      act(async () => {
+        browser.dispatchEvent(new Event("focus"));
+      });
+    await back();
+    expect(labels()).toContain("Open Tailscale");
+    await back();
+    expect(labels()).toEqual(["Let devices in"]);
+    await back();
+    const look = { type: "phoneTailscaleLook", engineId: "engine-1" };
+    expect(asked).toEqual([letIn("tailscale"), look, look]);
+  },
+);

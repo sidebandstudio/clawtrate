@@ -534,8 +534,8 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
     const lines: Record<TailscaleProblem, string> = {
       "not-found":
         "Tailscale isn't installed on this PC. Install it and sign in, then press Try again.",
-      "not-signed-in": "Tailscale on this PC isn't signed in. Sign in, then press Try again.",
-      "not-running": "Tailscale isn't running on this PC. Open it, then press Try again.",
+      "not-signed-in": "Tailscale on this PC isn't signed in.",
+      "not-running": "Tailscale isn't running on this PC.",
       "no-https": "HTTPS certificates are off for your Tailscale network.",
       version: "Tailscale on this PC is too old. Update it, then press Try again.",
       "not-supported": "Clawtrate can't use Tailscale on this PC.",
@@ -659,7 +659,7 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
     expect(button(failed, "Try again")).toBeDefined();
     expect(button(failed, "Cancel")).toBeDefined();
     const stopped = body({ kind: "ended", answer: { kind: "failed", reason: "not-running" } });
-    expect(stopped).toContain("Tailscale isn't running on this PC. Open it, then press Try again.");
+    expect(stopped).toContain("Tailscale isn't running on this PC.");
     for (const [entry, line] of [
       [
         "changed",

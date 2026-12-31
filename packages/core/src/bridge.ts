@@ -3145,6 +3145,8 @@ export type ClawtrateBridge = {
   notifications?: DesktopNotifications;
   /** Opens Tailscale's HTTPS certificate controls in the browser. Only the host knows the URL. */
   openTailscaleCertificates?(): Promise<boolean>;
+  /** Open the installed app on this computer. The host alone chooses its path. */
+  openTailscaleApp?(): Promise<boolean>;
   /**
    * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
    * only to the window in front and never in quick succession. Absent everywhere else.

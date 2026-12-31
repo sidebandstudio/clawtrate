@@ -757,15 +757,9 @@ describe("what the app can't do yet on this Mac's background bots", () => {
     const wifi = (wifi: WifiProblem) => letInFailedWords("wifi", { kind: "not-let-in", wifi });
     const tailscale = (tailscale: TailscaleProblem) =>
       letInFailedWords("tailscale", { kind: "not-let-in", tailscale });
-    expect(tailscale("not-running")).toBe(
-      "Tailscale isn't running on this Mac. Open it, then press Try again.",
-    );
-    expect(tailscale("not-signed-in")).toBe(
-      "Tailscale on this Mac isn't signed in. Sign in, then press Try again.",
-    );
-    expect(tailscale("no-https")).toBe(
-      "HTTPS certificates are off for your Tailscale network. Turn them on in Tailscale's admin console, then press Try again.",
-    );
+    expect(tailscale("not-running")).toBe("Tailscale isn't running on this Mac.");
+    expect(tailscale("not-signed-in")).toBe("Tailscale on this Mac isn't signed in.");
+    expect(tailscale("no-https")).toBe("HTTPS certificates are off for your Tailscale network.");
     expect(tailscale("slow")).toBe("Tailscale took too long to answer. Press Try again.");
     expect(wifi({ kind: "port-taken", port: 4791 })).toBe(
       "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
