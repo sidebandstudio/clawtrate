@@ -49,6 +49,8 @@ import {
   leavingFor,
   MOVE_NO_ASK_FIRST,
   MOVE_NO_LIMITS,
+  MOVE_NO_ROUTINE_FILES,
+  MOVE_NO_SKIP,
   MOVE_NO_WEEK_LIMIT,
   MOVE_TOO_LARGE,
   MOVE_TOO_MANY,
@@ -764,7 +766,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     const takes = [true, true, MOVED_LIMITS] as const;
     const move = (botId: string) =>
       moveOut(own, ask, parent, "home/join", [botId], undefined, ...takes);
-    const why = "Update Clawtrate on";
+    const why = MOVE_NO_ROUTINE_FILES;
     await expect(leavingFor(own, parent, "home/join", at.wren, ...takes)).rejects.toThrow(why);
     await expect(move(at.wren)).rejects.toThrow(why);
     expect(sent).toEqual([]);
@@ -825,7 +827,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     await expect(move()).rejects.toThrow(MOVE_NOT_ALLOWED);
     expect(sent).toHaveLength(2);
     expect(moveWords("studio", "office")(MOVE_NO_WEEK_LIMIT)).toBe(
-      "Clawtrate on office is too old for weekly limits, so that bot's limit can't go along. Update it, or remove the limit, then move the bot again.",
+      "The Clawtrate engine on office can't keep that bot's weekly limit, so the bot stays on studio.",
     );
   });
 
@@ -1046,7 +1048,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     },
   );
 
-  it("#4320: a bot is made only from a part that names all that limits a bot; without, it stays on its computer, which is told to update, and goes once it has", async () => {
+  it("#4320: a bot is made only from a part that names all that limits a bot; without, it stays on its computer, which can't send every limit, and goes once it has", async () => {
     const at = await thisComputerAndHome({ joined: true });
     await limitWren(at, ["closedTo", "macViewOnly"]);
     const parent = join(at.work, "bots", at.home.running.engineId);
@@ -1071,7 +1073,7 @@ describe("moving this computer's bots to the engine it joined", () => {
         MOVED_LIMITS,
       );
     // An engine from before the names sends none, and shows the words as they come.
-    const update = "Update Clawtrate on This Mac, then move the bot again.";
+    const update = "The Clawtrate engine on This Mac can't send all the bot's limits.";
     await expect(move()).rejects.toThrow(update);
     for (const limit of MOVED_LIMITS) {
       const rest = MOVED_LIMITS.filter((each) => each !== limit);
@@ -1090,10 +1092,10 @@ describe("moving this computer's bots to the engine it joined", () => {
       }),
     );
     expect(updateFirst()).toBe(
-      "Update Clawtrate on the computer that bot is on, then move it again.",
+      "The Clawtrate engine on the computer sending the bot can't send all the bot's limits.",
     );
     expect(moveWords("studio", "office")(updateFirst())).toBe(
-      "Update Clawtrate on studio, then move the bot again.",
+      "The Clawtrate engine on studio can't send all the bot's limits.",
     );
     await settle(() => expect(at.mac.running.own!.read(at.wren)).toBeTypeOf("object"));
     // The same allowing takes it once its computer names them all.
@@ -1103,7 +1105,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect(landed).toMatchObject({ id: moved!.botId, closedTo: "all", macViewOnly: true });
   });
 
-  it("#4320: a bot with a weekly limit and another is told to update the engine it goes to, and a one-week limit that has ended keeps no bot here", async () => {
+  it("#4320: a bot with a weekly limit and another stays when the destination can't keep both, and a one-week limit that has ended keeps no bot here", async () => {
     const at = await thisComputerAndHome({ joined: true });
     const parent = join(at.work, "bots", at.home.running.engineId);
     mkdirSync(parent, { recursive: true });
@@ -3094,7 +3096,7 @@ describe("moving this computer's bots to the engine it joined", () => {
     expect((await shellNow(at.mac.me)).work).toEqual({ joined: true });
   });
 
-  it("F-713 #4489: a drop from before joins were recorded that a home before 0.2.190 refuses says to update Clawtrate there, and a newer home's refusal keeps its words", async () => {
+  it("F-713 #4489: a drop from before joins were recorded that a home before 0.2.190 refuses says the move is unconfirmed, and a newer home's refusal keeps its words", async () => {
     const at = await thisComputerAndHome({ joined: true });
     await cutAfterDrop(at);
     await at.restartMac((db) =>
@@ -4148,6 +4150,27 @@ describe("moving this computer's bots from the app, on a link held only while th
     await settle(() => expect(kept.shell(true).move).toMatchObject({ moved: 2, state: "moved" }));
     // Waiting for Allow was Wren's alone: Otto goes on the allowance that came.
     expect(seen).not.toContainEqual(expect.objectContaining({ moved: 1, waitsForAllow: true }));
+  });
+
+  it("#8671: a blocked move identifies the engine that lacks support and never suggests dropping a limit", () => {
+    const say = moveWords("studio", "office");
+    for (const reason of [
+      MOVE_TOO_OLD,
+      MOVE_NO_WEEK_LIMIT,
+      MOVE_NO_ASK_FIRST,
+      MOVE_NO_LIMITS,
+      MOVE_NO_ROUTINE_FILES,
+      MOVE_NO_SKIP,
+      MOVE_UPDATE_THERE,
+    ]) {
+      expect(say(reason)).toContain("engine on office can't");
+      expect(reason + say(reason)).not.toMatch(/update|remove|try again/i);
+    }
+    expect(say(updateFirst())).toContain("engine on studio can't");
+    for (const reason of [MOVE_OTHER_JOIN, MOVE_UNKNOWN_JOIN]) {
+      expect(say(reason)).toContain("studio");
+      expect(say(reason)).not.toMatch(/office|open|choose|turn on/i);
+    }
   });
 
   it("F-713 #4489: each sentence a move shows names the computers it is about, and none says this computer", () => {

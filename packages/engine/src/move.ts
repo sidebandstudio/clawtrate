@@ -87,22 +87,22 @@ export const FOLDER_GONE = "That bot's folder isn't on this computer.";
 export const FOLDER_STAYED =
   "That bot's folder couldn't be moved to where it works for that engine.";
 /** Why a move stops at once: the home's engine is from before moves. */
-export const MOVE_TOO_OLD =
-  "The engine this computer joined is too old to take its bots. Update it, then move them again.";
+export const MOVE_TOO_OLD = "The engine this computer joined can't take bots.";
 /** Why a bot with a weekly limit stays here: a home from before the limits would drop its limit. */
 export const MOVE_NO_WEEK_LIMIT =
-  "The engine this computer joined is too old for weekly limits, so that bot's limit can't go along. Update it, or remove the limit, then move the bot again.";
+  "The engine this computer joined can't keep that bot's weekly limit.";
 /** The same for a bot that asks before each use of a tool: that home would not ask. */
 export const MOVE_NO_ASK_FIRST =
-  "The engine this computer joined is too old to ask before each use of a tool, as that bot does. Update it, then move the bot again.";
+  "The engine this computer joined can't ask before each use of a tool.";
 /** The same for anything else that limits a bot (`MOVED_LIMITS`), and the home's refusal of one it can't take. */
 export const MOVE_NO_LIMITS =
-  "The engine this computer joined can't take that bot's permissions and rules, so the bot stays here. Update Clawtrate there, then move the bot again.";
+  "The engine this computer joined can't keep that bot's permissions and rules.";
+export const MOVE_NO_ROUTINE_FILES =
+  "The engine this computer joined can't take a file this bot's routine needs.";
+export const MOVE_NO_SKIP = "The engine this computer joined can't keep the skipped run.";
 /** The home's refusal of a bot whose computer, `name`, doesn't name all of `MOVED_LIMITS`. */
 export const updateFirst = (name?: string): string =>
-  name === undefined
-    ? "Update Clawtrate on the computer that bot is on, then move it again."
-    : `Update Clawtrate on ${name}, then move the bot again.`;
+  `The Clawtrate engine on ${name ?? "the computer sending the bot"} can't send all the bot's limits.`;
 /** The home's refusal of one more bot than a person there allowed. */
 export const MOVE_TOO_MANY =
   "The engine this computer joined allowed fewer bots than that. Allow more there, then move them again.";
@@ -214,13 +214,10 @@ const MAX_ENTRIES = 20_000;
 const MAX_ROUTINES = 1000;
 
 /** Why a dropped bot isn't sent again: this computer left the engine it went to, and joined another. */
-export const MOVE_OTHER_JOIN =
-  "That bot is already on the computer it moved to, but this computer has left that one. Open Clawtrate there, choose the bot's subscription and turn its routines on.";
-export const MOVE_UNKNOWN_JOIN =
-  "This computer can't confirm where that bot went. Check the computer it moved to. If the bot is there, choose its subscription and turn its routines on.";
+export const MOVE_OTHER_JOIN = "This computer left the computer that bot moved to.";
+export const MOVE_UNKNOWN_JOIN = "This computer can't confirm where that bot went.";
 /** A home from before 0.2.190 can't finish the move of a bot dropped before joins were kept. */
-export const MOVE_UPDATE_THERE =
-  "Update Clawtrate on the computer that bot moved to, then move it again.";
+export const MOVE_UPDATE_THERE = "The engine this computer joined can't confirm the earlier move.";
 
 /** A refusal in this file's own words: what the home tells the machine, and the machine its app. */
 export class MoveRefused extends Error {}
@@ -998,14 +995,11 @@ export async function leavingFor(
   // Only the engine it was dropped for holds what came of it: another would take it as removed.
   if (leaving.dropped && leaving.joinKey !== null && leaving.joinKey !== joinKey)
     throw new OtherJoin(leaving.joinKey ? MOVE_OTHER_JOIN : MOVE_UNKNOWN_JOIN);
-  // Refused before anything goes: the person updates that engine. Only one whose weekly limit
-  // alone keeps it here is told that removing the limit helps too.
+  // Keep every limit in force. Refuse before sending any part of the bot.
   if (!leaving.dropped) {
     // An older home ignores the file names and starts the routine without them.
     if (!routineFiles && leaving.routines.some((routine) => routine.files?.length))
-      throw new MoveRefused(
-        `A routine needs a file. Update Clawtrate on ${HOME} before moving this bot.`,
-      );
+      throw new MoveRefused(MOVE_NO_ROUTINE_FILES);
     const missing = MOVED_LIMITS.filter(
       (limit) => isLimited(leaving, limit) && !limits.includes(limit),
     );
@@ -1014,7 +1008,7 @@ export async function leavingFor(
       !limits.includes("routineSkip") &&
       leaving.routines.some((each) => each.skipThrough !== undefined)
     )
-      throw new MoveRefused("Update Clawtrate on the other computer to keep the skipped run.");
+      throw new MoveRefused(MOVE_NO_SKIP);
     // An older home would read an account from that chat without asking.
     if (leaving.readUnproven && !limits.includes("readUnproven"))
       throw new MoveRefused(MOVE_NO_LIMITS);
