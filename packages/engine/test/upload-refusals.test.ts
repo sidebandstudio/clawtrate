@@ -233,7 +233,7 @@ it.each(["EINVAL", "ENOTSUP", "EOPNOTSUPP", "ENOSYS"])(
 it.each<Through>(["file", "folder", "home"])(
   "#8659: while a slow disk writes the %s through, another file goes up and the first still counts",
   async (what) => {
-    const { put, come, call, clock, stored, unsentBytes } = await uploads();
+    const { put, come, call, clock, stored, sweep, unsentBytes } = await uploads();
     const slow = await come("film.mov");
     const go = slowDisk(what);
     const first = call("file.put.end", slow);
@@ -258,6 +258,9 @@ it.each<Through>(["file", "folder", "home"])(
     // One stored copy for the two of the same bytes, for as long as one of them is there.
     expect([recorded(), stored().length]).toEqual([3, 2]);
     await call("file.drop", { fileId: (answer as { value: { fileId: string } }).value.fileId });
+    // Looked at before the next file of the same bytes could bring them back.
+    sweep();
+    expect([unsentBytes(), stored().length]).toEqual([8, 2]);
     expect(await put("rota.txt")).toBeNull();
     expect([unsentBytes(), stored().length]).toEqual([12, 2]);
   },
@@ -303,7 +306,7 @@ it("#8659: an end not said yet is only the connection's that began the upload", 
 });
 
 it.each(
-  (["file", "folder"] as const).flatMap((what) =>
+  (["file", "folder", "home"] as const).flatMap((what) =>
     ["its connection closes", "its task is deleted", "the engine closes"].flatMap((why) =>
       [null, what].map((fails) => ({ what, why, fails })),
     ),
