@@ -1019,7 +1019,8 @@ export function importEffectHandlers(options: {
           if (kept) continue;
           for (const { file, parts, read } of writable) {
             try {
-              if (addSkillFile(botsRoot, botId, parts, read, folder)) folder.written = true;
+              if (addSkillFile(botsRoot, botId, parts, read, folder, file.runs))
+                folder.written = true;
               else if (!skillFileFits(botsRoot, botId, parts, read, folder)) {
                 left("skillNameTaken", skill.dir);
                 kept = true;
