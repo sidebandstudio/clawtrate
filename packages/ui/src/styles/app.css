@@ -2130,7 +2130,16 @@ button.thread-link:hover {
 }
 
 .msg[data-role="user"] .md code {
-  background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+  background: color-mix(in srgb, var(--bubble-user-text) 12%, transparent);
+}
+
+/* A block of code there is the pane's own colour, as in a reply, and so are its words. */
+:is(.msg, .thread-msg)[data-role="user"] .md .reply-code {
+  color: var(--text);
+}
+
+:is(.msg, .thread-msg)[data-role="user"] .md .reply-code code {
+  background: none;
 }
 
 .msg[data-role="user"] .md li::marker {

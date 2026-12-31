@@ -2,6 +2,7 @@
 // which other bots may message it, whether it reads About you, what it does without asking, and what
 // it asks about before each use (#5129), which it only ever adds to.
 // Less goes at once, with a line the person can undo. More always asks the person on a card.
+import { settingRefusal } from "../setting-refusal.ts";
 import {
   allowedText,
   ASK_FIRST_TOOLS,
@@ -238,11 +239,17 @@ export const askBeforeEachUse = defineTool({
       return refuse(
         other === undefined
           ? "No bot of the person's has that name. Nothing was changed."
-          : `You can only add to your own list. For ${other.name}, the person opens ${other.name}'s Bot settings, then Rules.`,
+          : settingRefusal(
+              `You can only add to your own list. Only the person can change ${other.name}'s list.`,
+              { part: "rules", botId: other.id },
+            ),
       );
     if (on === false)
       return refuse(
-        "You can only add to this list. The person can take one off in Bot settings, then Rules. Nothing was changed.",
+        settingRefusal(
+          "You can only add to this list. Only the person can take one off. Nothing was changed.",
+          { part: "rules" },
+        ),
       );
     if (plain(name) === "send_gmail")
       return "Sending from a connected Google account always asks the person already. Nothing was changed.";

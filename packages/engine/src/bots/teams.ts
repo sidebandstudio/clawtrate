@@ -1,6 +1,7 @@
 // Bot teams (#4322): several of a person's bots, one that leads, and what each does
 // there. Joining changes nothing of a bot: its rules, access, memory, folder and subscription stay
 // its own, and a role is words, never a permission. Nothing here starts a run.
+import { settingRefusal } from "../setting-refusal.ts";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
 import type { Decider, Payload, Projector, Reader, StateView, StoredEvent } from "../types.ts";
@@ -51,7 +52,7 @@ export const BOT_TEAM_LEAD_GONE = "Choose a new lead";
 export const BOT_TEAM_ROUTE_REFUSED = "Choose how the team talks.";
 export const BOT_TEAMS_FULL = `Clawtrate shows ${BOT_TEAMS_MAX} bot teams at most. Remove one first.`;
 export const botTeamClosed = (bot: string, lead: string): string =>
-  `${bot} doesn't take messages from ${lead}. Allow them in ${bot}'s settings first.`;
+  `${bot} doesn't take messages from ${lead}. Only the person can allow those messages.`;
 
 type Member = Pick<BotTeamMember, "botId" | "role">;
 /** A team as its rows keep it, without what its bots are now. */
@@ -194,7 +195,10 @@ function settingsOf(
     const joins = before?.members.some((member) => member.botId === botId) !== true;
     const bot = state.bot(botId)!;
     if ((joins || newLead) && isClosedTo(bot.closedTo, leader.id)) {
-      return { refused: botTeamClosed(bot.name, leader.name) };
+      return settingRefusal(botTeamClosed(bot.name, leader.name), {
+        part: "messages",
+        botId: bot.id,
+      });
     }
   }
   return {

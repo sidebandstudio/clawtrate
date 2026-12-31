@@ -350,6 +350,9 @@ export function BotTeamsSection({
   const [changing, setChanging] = useState(false);
   const notices = useActionRunner(announce);
   const team = (chosen === null ? teams[0] : teams.find((each) => each.id === chosen)) ?? null;
+  // A create can return its id before the list includes it.
+  const [beforeCreate, setBeforeCreate] = useState<BotTeam[] | null>(null);
+  if (beforeCreate && (team || !chosen || beforeCreate !== botTeams)) setBeforeCreate(null);
   const { opening, cancelOpen, open } = useOpenTeamChat(state, team, onOpenTask);
   const busy = changing || opening;
   useLayoutEffect(() => cancelOpen, [cancelOpen, describing, sheet]);
@@ -365,12 +368,13 @@ export function BotTeamsSection({
     let savedId: string;
     try {
       if (of === null) {
-        const { teamId } = await bridge.invoke({
+        const { teamId, unavailable } = await bridge.invoke({
           type: "createBotTeam",
           team: settings,
           stamp: at,
         });
         savedId = teamId;
+        setBeforeCreate(unavailable ? null : (bridge.getState().botTeams ?? null));
       } else {
         await bridge.invoke({
           type: "updateBotTeam",
@@ -534,8 +538,10 @@ export function BotTeamsSection({
           <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} onHold={notices.hold} />
         )}
         {team === null && chosen !== null && (
-          <div className="sp-teams-none" role="status">
-            <h4>{botTeams ? "That team is unavailable." : "Waiting for the team…"}</h4>
+          <div className="sp-teams-none" role={beforeCreate ? undefined : "status"}>
+            <h4>
+              {botTeams && !beforeCreate ? "That team is unavailable." : "Waiting for the team…"}
+            </h4>
             {teams.length > 0 && (
               <button type="button" className="button" onClick={() => choose(null)}>
                 Show other teams

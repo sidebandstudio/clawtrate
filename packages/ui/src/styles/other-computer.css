@@ -798,6 +798,11 @@ div.other-added p {
   margin: 0;
 }
 
+/* What Remove can interrupt or deletes: in the title's colour, apart from its other lines. */
+.b-confirm .mh-remove-warning {
+  color: var(--text);
+}
+
 /* Remove's bots, apart from its buttons. */
 .mh-work-bots {
   margin-bottom: var(--space-5);

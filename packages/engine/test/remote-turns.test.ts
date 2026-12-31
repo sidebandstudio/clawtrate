@@ -2,6 +2,7 @@
 // runs its own program with its own sign-in, and what it reports lands in the home's record. A home
 // engine and the machine's `work`, each in a temporary home of its own on one computer, with the
 // scripted agent.
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import type * as nodeFs from "node:fs";
 import {
@@ -2178,6 +2179,60 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect(await answer).toMatchObject({
       value: { agents: [{ agent: "codex", models: [{ id: "gpt-x" }] }] },
     });
+  });
+
+  it("#6469: the task list says which computer a run in progress is on, until it ends, whatever its bot moved to", async () => {
+    const holds: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }];
+    const token = randomBytes(32).toString("base64url");
+    const digest = createHash("sha256").update(token).digest("hex");
+    const at = await machineAndHome(scripted(holds), undefined, undefined, {
+      record: (db) =>
+        db
+          .prepare(
+            `INSERT INTO devices (id, name, scopes_json, token_hash, host, created_at, last_seen_at, claimed)
+             VALUES (?, 'Operator', '["read","operate"]', ?, NULL, 0, 0, 1)`,
+          )
+          .run(randomUUID(), digest),
+    });
+    const runningOn = async (peer = at.me) => {
+      peer.send({ t: "follow", stream: "shell" });
+      const shell = await until(peer, (frame) => frame.t === "shell");
+      peer.send({ t: "unfollow", stream: "shell" });
+      return (shell.tasks as Frame[]).find((task) => task.id === at.taskId)!.runningOn;
+    };
+    expect(await runningOn()).toBeUndefined();
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    expect(await runningOn()).toBe(at.machineId);
+    // To a connection that manages the engine alone, as the machines are.
+    const operator = await connect(at.running.port);
+    operator.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await operator.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+    expect(await runningOn(operator)).toBeUndefined();
+
+    // Its bot works here from its next task: this run is still there.
+    const home = { botId: at.botId, worksOn: null, subscription: "codex" };
+    expect(await command(at.me, "bot.relocate", home)).toMatchObject({ ok: true });
+    expect(await runningOn()).toBe(at.machineId);
+
+    const { machineId } = at;
+    expect(await ask(at.me, "call", "machine.remove", { machineId })).toEqual({ value: null });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    expect(await runningOn()).toBeUndefined();
+  });
+
+  it("#6469: a run in progress on the engine's own computer is said to be on no other", async () => {
+    const holds: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }];
+    const at = await machineAndHome(scripted(holds), null);
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.tasks).toContainEqual(expect.objectContaining({ id: at.taskId, runningOn: null }));
   });
 
   it("#2531: a steer the machine took and never confirmed is never run again, here or there, once the machine is removed", async () => {

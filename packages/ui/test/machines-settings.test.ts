@@ -1185,7 +1185,8 @@ describe("#4082: removing any computer", () => {
   });
 
   it("#7086: with a message typed there and not sent, Remove says it goes too, for each kind of computer, and never otherwise", () => {
-    const goes = "Messages you haven't sent there go too, with their files.";
+    const goes = (from: string) =>
+      `Unsent words or files in 1 chat will be deleted from ${from}. To keep any, go back and copy them first.`;
     const homes = ["e-studio", "e-other"].map((gatewayId) => ({ id: gatewayId, gatewayId }));
     const state = { botHomes: homes as unknown as NonNullable<ClawtrateState["botHomes"]> };
     const kinds: Partial<Machine>[] = [
@@ -1194,7 +1195,11 @@ describe("#4082: removing any computer", () => {
       { kind: "code", thisMac: true },
     ];
     const says = (home: string) =>
-      kinds.map((each) => sheet(null, { ...each, homeId: home }, state).includes(goes));
+      kinds.map((each) =>
+        sheet(null, { ...each, homeId: home }, state).includes(
+          goes(each.thisMac ? "this app" : "this Mac"),
+        ),
+      );
     expect(says("e-studio")).toEqual([false, false, false]);
     writeDraft("engine:e-studio|t1", "Water the beds");
     try {
@@ -1207,10 +1212,12 @@ describe("#4082: removing any computer", () => {
         state,
       );
       expect(failed).toContain("Only remove it from this Mac");
-      expect(failed).toContain(goes);
+      expect(failed).toContain(goes("this Mac"));
       // The same engine added twice: its other entry keeps them.
       const twice = [...homes, { id: "again", gatewayId: "e-studio" }] as unknown as BotHome[];
-      expect(sheet(null, { homeId: "e-studio" }, { botHomes: twice })).not.toContain(goes);
+      expect(sheet(null, { homeId: "e-studio" }, { botHomes: twice })).not.toContain(
+        goes("this Mac"),
+      );
     } finally {
       writeDraft("engine:e-studio|t1", "");
     }
@@ -1289,8 +1296,13 @@ describe("#4082: removing any computer", () => {
     expect(asked).toContain("Den · 3F9A");
     expect(asked).toContain(own);
     // Read out with the question.
-    expect(asked).toContain('aria-describedby="machine-remove-own machine-remove-line"');
+    const read = (drawn: string) => /aria-describedby="([^"]*)"/.exec(drawn)?.[1];
+    expect(read(asked)).toBe("machine-remove-own machine-remove-line machine-remove-run");
+    expect(asked).toContain('id="machine-remove-run"');
     const failed = sheet({ state: "save-failed" }, names);
+    // With no line about runs, none is named (#6469).
+    expect(read(failed)).toBe("machine-remove-own machine-remove-line");
+    expect(failed).not.toContain('id="machine-remove-run"');
     expect(failed).toContain("Den · 3F9A is still on it.");
     expect(failed).toContain(own);
     // Under its own name there is nothing more to say.

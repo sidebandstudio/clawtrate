@@ -76,12 +76,14 @@ vi.mock("react-native", async () => ({
     announceForAccessibilityWithOptions: vi.fn(),
   },
 }));
+vi.mock("react-native-svg", () => ({ default: "Svg", SvgAst: "SvgAst", parse: () => null }));
 vi.mock("react-native-safe-area-context", () => ({ SafeAreaView: "SafeAreaView" }));
 vi.mock("../src/components/Top.tsx", () => ({ BackButton: "BackButton" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/icons.tsx", () => ({
   ChevronIcon: "ChevronIcon",
+  CloseIcon: "CloseIcon",
   EyeIcon: "EyeIcon",
   PinIcon: "PinIcon",
 }));
@@ -2252,6 +2254,8 @@ async function knowledge(manage = true) {
   const write = vi.fn(async (_command: BridgeCommand) => {});
   const send = async (command: BridgeCommand) => {
     switch (command.type) {
+      case "checkEngineUpdate":
+        return;
       case "listBotReferences":
         return references();
       case "readBotReference":
@@ -2386,6 +2390,24 @@ it("#8256: an older engine offers an update instead of giving files, and a retry
   expect(page.find("knowledge-give")).toBeUndefined();
   await page.press("knowledge-retry");
   expect(page.find("knowledge-give")).toBeDefined();
+});
+
+it("#8489: Knowledge and Skills on an older computer offer Update there, which opens the update over the page", async () => {
+  const page = await knowledge();
+  expect(page.text()).toContain("Update Clawtrate on your bots' machine to change skills.");
+  expect(spoken(page.find("profile-skills-update")!)).toMatch(/^Update Clawtrate on /);
+  await page.press("profile-skills-update");
+  expect(page.find("engine-update-sheet")).toBeDefined();
+  await page.press("engine-update-close");
+  expect(page.find("engine-update-sheet")).toBeUndefined();
+  page.references.mockRejectedValueOnce(new Error("unknown read"));
+  await page.press("profile-knowledge");
+  await page.press("engine-update-here");
+  expect(page.find("engine-update-sheet")).toBeDefined();
+  await page.press("engine-update-close");
+  await page.press("knowledge-retry");
+  expect(page.find("knowledge-give")).toBeDefined();
+  expect(page.find("engine-update-here")).toBeUndefined();
 });
 
 it("#8256: a picked file keeps its text and name after a collision or lost answer and only one save goes out", async () => {
@@ -2539,7 +2561,7 @@ it("#8256: memory follows the profile switch and character limit, and steps take
     type: "addMemoryItem",
     botId,
     stamp: page.stamp,
-    text: "Pack light.",
+    text: "  Pack light.  ",
     scope: "bot",
     from: { kind: "passage" },
   });

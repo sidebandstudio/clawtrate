@@ -1968,7 +1968,7 @@ export function followEngine<State extends NoticeState>(
 }
 
 /**
- * The eight channels the window uses. Each answers only the app's own page (`fromAppPage`):
+ * The channels the window uses. Each answers only the app's own page (`fromAppPage`):
  * anything else gets nothing and changes nothing.
  */
 export function serveNotifications<Caller>(
@@ -1978,7 +1978,11 @@ export function serveNotifications<Caller>(
     handle(channel: string, answer: (caller: Caller, ...args: unknown[]) => unknown): void;
     on(channel: string, listen: (caller: Caller, ...args: unknown[]) => void): void;
   },
+  openSystem: () => Promise<boolean> = async () => false,
 ): void {
+  ipc.handle("clawtrate:notifications:system", (caller) =>
+    fromAppPage(caller) ? openSystem() : null,
+  );
   ipc.handle("clawtrate:notifications:get", (caller) =>
     fromAppPage(caller) ? notifications.get() : null,
   );

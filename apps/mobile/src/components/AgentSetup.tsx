@@ -23,14 +23,14 @@ import { Button, Txt } from "./ui.tsx";
 type Setup = NonNullable<ReturnType<typeof botAccounts>["setup"]> &
   ReturnType<typeof useAgentSignIn>;
 
-function Code({
+export function Code({
   held,
   row,
   setup,
 }: {
   held: Extract<Doing, { step: "device" | "paste" }>;
-  row: EngineAgent;
-  setup: Setup;
+  row: Pick<EngineAgent, "agent" | "signsInBy">;
+  setup: Pick<Setup, "current" | "cancel" | "sendCode">;
 }) {
   const { c } = useTheme();
   const [typed, setTyped] = useState("");
@@ -81,8 +81,14 @@ function Code({
           fontSize: TOUCH.bodyText,
         }}
       />
-      <Button testID="setup-send" label={W.signIn} disabled={!typed.trim()} onPress={submit} />
-      <Button label={W.openSignInPage} onPress={open} />
+      <Button
+        testID="setup-send"
+        label={W.signIn}
+        disabled={!typed.trim()}
+        style={{ minHeight: TOUCH.taskRow }}
+        onPress={submit}
+      />
+      <Button label={W.openSignInPage} style={{ minHeight: TOUCH.taskRow }} onPress={open} />
     </>
   );
 }

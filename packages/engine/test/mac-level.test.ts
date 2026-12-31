@@ -355,8 +355,7 @@ describe("#4657: the engine's rules for View only", () => {
     host.close.mockClear();
     expect(await use(CLICK)).toEqual({ said: viewOnly, error: true });
     expect(viewOnly).toBe(
-      "You can only look at studio. To click or type, ask the person to choose View and control " +
-        "for you in Settings, under Computer use. Don't try another way.",
+      "You can only look at studio. Clicking and typing need the person's permission. Don't try another way.",
     );
     expect(await e.cards(taskId)).toEqual([]);
     for (const touched of [inspect, host.perform, host.activity, host.prepareCapture, host.close])
@@ -1004,7 +1003,7 @@ describe("#4657: a bot changes its own level", () => {
     expect(await e.now()).toEqual([false, "view"]);
   });
 
-  it("#4657: in a run another bot's message started it can't ask, and is told where the choice is", async () => {
+  it("#4657: a run another bot started cannot ask for control", async () => {
     const e = await engineOn(mac());
     await e.level("view");
     const bo = await e.working(String((await e.bot("Bo")).id));

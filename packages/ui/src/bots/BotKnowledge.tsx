@@ -6,7 +6,12 @@
 // remembered from it, and the other way round. Someone who may only read sees the list, with
 // nothing to give or remove. Nothing here grants anything: what the bot may do is its
 // Permissions, which the engine enforces.
-import { MAX_REFERENCE_BYTES, type BotReferences, type ConnectionState } from "@clawtrate/core";
+import {
+  MAX_REFERENCE_BYTES,
+  utf8Strict,
+  type BotReferences,
+  type ConnectionState,
+} from "@clawtrate/core";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useBridge } from "../bridge.tsx";
 import {
@@ -333,16 +338,17 @@ export function KnowledgePage({
     // Cancel must leave the same file available for a second pick.
     if (picker.current) picker.current.value = "";
     if (picked.size > MAX_REFERENCE_BYTES) return setError(FILE_TOO_LARGE);
-    let words: string;
+    let bytes: ArrayBuffer;
     try {
-      words = await picked.text();
+      bytes = await picked.arrayBuffer();
     } catch {
       if (mine === edits.current) setError(FILE_UNREAD);
       return;
     }
     // Something came after this pick: its read changes nothing.
     if (mine !== edits.current) return;
-    if (notText(words)) return setError(NOT_TEXT_FILE);
+    const words = utf8Strict(new Uint8Array(bytes));
+    if (words === null || notText(words)) return setError(NOT_TEXT_FILE);
     replace({ name: picked.name, text: words });
   };
 

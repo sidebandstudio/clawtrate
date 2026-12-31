@@ -63,7 +63,7 @@ import { ChatMenuButton } from "./ChatMenuButton.tsx";
 import { CloseIcon, FileIcon } from "./icons.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, PhoneSettings, SHEET_TURNS, Txt } from "./ui.tsx";
 
 const MENU = [
   { what: "photos", title: W.photos, symbol: "photo.on.rectangle" },
@@ -269,6 +269,7 @@ export function AttachedFiles({
           {line}
         </Txt>
       )}
+      {line === W.cameraOff && <PhoneSettings />}
       {(view.rows.length > 0 || tasks.length > 0) && (
         <ScrollView
           testID="attached-list"

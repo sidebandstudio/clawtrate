@@ -3,7 +3,7 @@
 // remove, and how a send takes the file with it. The reader sets it while the view shows and clears
 // it as it goes; the composer of that conversation alone reads it.
 
-import type { AttachmentInfo } from "@clawtrate/core";
+import { trimTyped, type AttachmentInfo } from "@clawtrate/core";
 import { useSyncExternalStore } from "react";
 
 export type ReadingAsk = {
@@ -92,7 +92,7 @@ export function pagedText(
   const line = lead.line.trim();
   // Built with that line first; were it not, the page's line would go before the command.
   if (!composed.startsWith(line)) return composed;
-  return [line, page, composed.slice(line.length).trim()].filter(Boolean).join("\n\n");
+  return [line, page, trimTyped(composed.slice(line.length + 1))].filter(Boolean).join("\n\n");
 }
 
 /** The page's chip's words: "Page 3". */
