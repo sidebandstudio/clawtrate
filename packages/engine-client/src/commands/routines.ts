@@ -14,6 +14,7 @@ import {
   MAX_ROUTINE_RUNS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
+  MISSED_WHYS,
   onlyOthers,
   randomId,
   ROUTINE_FAILURES,
@@ -46,7 +47,12 @@ import {
   type RoutineWrite,
   type RunWait,
 } from "@clawtrate/core";
-import { PLAN_SKIPPED, routineRunReason, WEEK_SKIPPED } from "@clawtrate/engine/wire";
+import {
+  MISSED_REASONS,
+  PLAN_SKIPPED,
+  routineRunReason,
+  WEEK_SKIPPED,
+} from "@clawtrate/engine/wire";
 import { scheduleOf, type Schedule } from "../schedule.ts";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
@@ -400,6 +406,8 @@ export function runOf(run: CheckInRun): RoutineRun {
   const failedTurn = run.turn !== null && run.turn.state === "failed";
   const { state } = turnOf(run.turn);
   const skip = failedTurn ? undefined : skipFor(run.status, run.reason);
+  const missed =
+    skip === "missed" ? MISSED_WHYS.find((why) => MISSED_REASONS[why] === run.reason) : undefined;
   const due = dueOf(run);
   return {
     jobId: run.checkInId,
@@ -409,6 +417,7 @@ export function runOf(run: CheckInRun): RoutineRun {
     status:
       run.status === "failed" || failedTurn ? "error" : run.status === "sent" ? "ok" : "skipped",
     ...(skip === undefined ? {} : { skip }),
+    ...(missed === undefined ? {} : { missed }),
     ...(failedTurn && run.turn?.failureKind === "machine-away" ? { cutOff: true } : {}),
     completion: null,
     error: routineRunReason(failedTurn ? (run.turn?.failureMessage ?? null) : run.reason),
@@ -784,8 +793,7 @@ async function saved(client: EngineClient, id: string) {
 // Older editors reuse a form key after a refusal and replace it when retrying. Give each
 // press its own id. Only their most recent create can be checked, never offered for replay.
 const lastCreate = new WeakMap<EngineClient, { key: string; commandId: string }>();
-const UNCONFIRMED =
-  "Clawtrate couldn’t confirm this save. Look in Routines before creating it again.";
+const UNCONFIRMED = "Clawtrate couldn’t confirm this save. Check again in a moment.";
 
 const sameFields = (a: RoutineFields, b: RoutineFields) => changedFields(a, b).length === 0;
 
@@ -1204,6 +1212,7 @@ export const ROUTINE_COMMANDS = {
     briefing(client);
     const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
+    const { hello } = client.state.connection;
     // A press on a proposal's card goes only to an engine that writes its receipt with it.
     if (command.proposal !== undefined && client.state.connection.proposalReceipts !== true)
       return { status: "not-sent", reason: "gateway" };
@@ -1223,6 +1232,25 @@ export const ROUTINE_COMMANDS = {
           : await client.commandOnce("checkin.create", payload, command.commandId);
       made = committed.made[0]!;
     } catch (error) {
+      // The refusal names the winner. Only a current read of that same brief can
+      // open it. A failed read leaves the refusal intact, never a retryable save.
+      const id = error instanceof EngineRefusal ? error.briefId : undefined;
+      const { botId, taskId } = command.input;
+      const stale = () => notSent(client, command.stamp, "canManage", hello);
+      if (id && taskId && !stale() && error instanceof EngineRefusal) {
+        const read = client.readNow("checkin.get", { checkInId: id });
+        if (read === null) return failed(error);
+        const one = (await read.catch(() => null)) as CheckIn | null;
+        if (
+          !stale() &&
+          one?.id === id &&
+          one.botId === botId &&
+          one.purpose === "brief" &&
+          one.target === "one-task" &&
+          one.taskId === taskId
+        )
+          return { status: "refused" as const, error: error.reason, existingBrief: routineOf(one) };
+      }
       return failed(error);
     }
     const back = await readBack(client, made);

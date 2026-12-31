@@ -242,7 +242,7 @@ export function proposedWords({
 }
 
 /** The engine's refusal of a Turn on for a chat that already has a brief routine. */
-const CHAT_HAS_BRIEF = "That chat already has a brief routine.";
+export const CHAT_HAS_BRIEF = "That chat already has a brief routine.";
 
 /**
  * The command id of a Turn on: the proposal's own, and what the press showed. A press again with
@@ -262,7 +262,12 @@ const turnOnId = (press: ProposalPress, phone: boolean) =>
 /** What is said on a day with nothing new, and on a day the brief can't be written. */
 export const QUIET_WORDS = "A short brief says so. If it can't run, this chat says why instead.";
 
-const said = (id: string, text: string, update?: string) => ({ id, text, update });
+const said = (id: string, text: string, update?: string, open?: Pick<Routine, "id" | "botId">) => ({
+  id,
+  text,
+  update,
+  open,
+});
 
 /** A receipt stays as the engine recorded it even if the routine changes or goes away. */
 export function proposalSummary(line: Proposed, name: string, items: readonly TranscriptItem[]) {
@@ -297,7 +302,7 @@ export function useProposal(
   // A press the engine took: the card waits for the receipt that write left on it.
   const [pressTaken, setTaken] = useState(false);
   // A Turn on the engine refused, the chat already having a brief routine.
-  const [refused, setRefused] = useState(false);
+  const [refused, setRefused] = useState<{ key: string; hello: number; id?: string } | null>(null);
   const pressing = useRef(false);
   const stamp = () => gatewayStamp(env.connection);
 
@@ -344,10 +349,18 @@ export function useProposal(
       `${name} proposed ${proposedWords(line)}.`,
       "Update the engine to turn this on from chat.",
     );
-  if (refused)
+  if (refused && refused.key === key)
     return said(
       "proposal-taken",
-      "Couldn't turn it on. This chat already has a brief routine. Change it in Routines.",
+      "Couldn't turn it on. This chat already has a brief routine.",
+      undefined,
+      refused.id &&
+        refused.hello === env.connection.hello &&
+        env.connected &&
+        env.connection.canManage &&
+        !env.connection.onlyReads
+        ? { id: refused.id, botId: line.botId }
+        : undefined,
     );
   if (change && shown === null) return null;
   if (change && routine === null)
@@ -409,7 +422,14 @@ export function useProposal(
       letGo();
     }
     if (result.status === "saved") return setTaken(true);
-    if (result.status === "refused" && result.error === CHAT_HAS_BRIEF) return setRefused(true);
+    if (result.status === "refused" && result.error === CHAT_HAS_BRIEF) {
+      const one = result.existingBrief;
+      const exact =
+        one?.purpose === "brief" &&
+        one.sharedSessionKey === env.taskKey &&
+        one.botId === line.botId;
+      return setRefused({ key, hello: env.connection.hello, ...(exact && { id: one.id }) });
+    }
     setNote(writeNote("turn it on", result));
   };
 

@@ -4482,7 +4482,17 @@ describe("iPhone Settings on the engine", () => {
         ] as ClawtrateState["bots"],
         accounts: {
           ...initialState.accounts,
-          accounts: [own("codex"), own("claude"), own("gemini", "expired")],
+          accounts: [
+            own("codex"),
+            own("claude"),
+            own("gemini", "expired"),
+            {
+              ...own("gemini", "not-found"),
+              id: "gemini:work",
+              label: "Work",
+              launcherRefused: true,
+            },
+          ],
         },
       });
       await screen.button("usage-open");
@@ -4495,6 +4505,10 @@ describe("iPhone Settings on the engine", () => {
       expect(textOf(screen.byId("usage-plan-gemini:gemini"))).not.toMatch(/%/u);
       expect(textOf(screen.byId("usage-plan-gemini:gemini"))).toMatch(
         /Signed out of .+, so its limits can't be read\.$/u,
+      );
+      // #5684: a launcher of its program is there, and can't be started.
+      expect(textOf(screen.byId("usage-plan-gemini:work"))).toMatch(
+        /Clawtrate can't start .+ on Garden Mac, so its limits can't be read\.$/u,
       );
       // The runs are read only once the person opens them, and are never a share of a plan.
       expect(counts).not.toHaveBeenCalled();
@@ -4819,6 +4833,45 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in-kiro")).toEqual(
       [],
     );
+  });
+
+  it("#8657: Windows' long sign-in line wraps in full above Copy at the iPhone's largest text, and Copy takes it as one line", () => {
+    const command = 'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& opencode auth login"';
+    onTestFinished(() => void (native.window.fontScale = 1));
+    native.window.fontScale = 3.1;
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        ...extra,
+        accounts: {
+          ...accounts,
+          accounts: [account("opencode:opencode", { status: "missing" })],
+          bindings: [],
+        },
+        engineAgents: [
+          { agent: "opencode", state: "not-signed-in", signInCommand: command },
+        ] as EngineAgent[],
+      },
+    );
+    press(renderer, "providers-open");
+    press(renderer, "providers-other-ways-opencode");
+    const drawn = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.children === command,
+    );
+    for (const cut of ["numberOfLines", "ellipsizeMode", "maxFontSizeMultiplier"])
+      expect(drawn.props[cut], cut).toBeUndefined();
+    expect(drawn.parent!.parent!.props.style).toMatchObject({
+      flexDirection: "column",
+      alignItems: "stretch",
+    });
+    press(renderer, "providers-copy-opencode");
+    expect(native.copy).toHaveBeenLastCalledWith(command, expect.anything());
   });
 
   describe("OpenCode's free models", () => {

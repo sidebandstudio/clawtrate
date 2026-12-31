@@ -18,7 +18,12 @@ import type { OpenClawUpdate } from "./gateway-update.ts";
 import type { OpenClawUpdateState } from "./openclaw-update.ts";
 import type { DeviceRequestsState } from "./device-approval.ts";
 import { initialAccountsState, type AccountsState, type CatalogModel } from "./accounts.ts";
-import { initialRoutinesState, type RoutineSchedule, type RoutinesState } from "./routines.ts";
+import {
+  initialRoutinesState,
+  type MissedWhy,
+  type RoutineSchedule,
+  type RoutinesState,
+} from "./routines.ts";
 import type { ApprovalAction, ApprovalCard } from "./approvals.ts";
 import type { InterSessionMessage, LinkedRun, McpToolIdentity } from "./cards.ts";
 import type { TaskActivity } from "./runs.ts";
@@ -1276,6 +1281,11 @@ export type MissedRun = {
   timeZone: string;
   /** Local calendar and clock fields as UTC milliseconds, independent of the viewer's zone data. */
   wallAt: number | null;
+  /** For several missed in one gap, up to this one: the first's `wallAt`, and on how many days. */
+  sinceWallAt?: number;
+  days?: number;
+  /** Why nothing ran, where the engine knows. */
+  why?: MissedWhy;
   /** The plan's id, what it was called then, and when it resets. */
   plan?: { id: string; name: string; until: number };
 };
@@ -1771,6 +1781,11 @@ export type EngineAgent = {
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
   /**
+   * With `not-found`: a launcher of its name is on that Windows computer, and Clawtrate can't start
+   * it. Absent from an engine from before it.
+   */
+  launcherRefused?: true;
+  /**
    * With `unknown`: not signed in, and all it can run are its own models, which the person has
    * `chosen` to use here or not yet (`offered`).
    */
@@ -2232,6 +2247,8 @@ export type EngineLine =
   | { kind: "folder-tools-off" }
   /** `folder-asks-each`: it asks about every command, for its folder's own settings. */
   | { kind: "folder-asks-each" }
+  /** The bot that couldn't use Google. No account, address or grant travels with this line. */
+  | { kind: "google-access"; botId: string; botSequence: number }
   /** `folder-settings-off`: it works without those, and `missing` and `skills` of its folder. */
   | {
       kind: "folder-settings-off";
@@ -2859,6 +2876,8 @@ export type ClawtrateState = {
   runsHeld?: true;
   /** The engine holds a bot to what the person saw (`ReviewedStart`); absent from one before that. */
   reviewsStarts?: true;
+  /** This connection may preview a project on this engine for New bot. */
+  projectFolders?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
   /** A hint to read the result when no progress reached this window. */
@@ -2879,6 +2898,8 @@ export type ClawtrateState = {
    * read otherwise now. Absent anywhere else, and Settings then has no People.
    */
   people?: number;
+  /** Whether the engine had a team when it sent the current bot list. Unknown before that read. */
+  hasTeam?: boolean;
   /** On the desktop app: a bot on another computer asks for a change to its computers. */
   computerAsks?: ComputerAsks;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */

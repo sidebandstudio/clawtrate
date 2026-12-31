@@ -586,6 +586,7 @@ export function planState({
   name,
   provider,
   status,
+  refused = false,
   windows,
   none = false,
   noReading = noPlanLimits(provider),
@@ -598,6 +599,8 @@ export function planState({
   provider: string;
   /** The account's status: `missing` or `expired` signed out, `not-found` no program. */
   status: string | null;
+  /** With `not-found`: a launcher of it is there, and can't be started. */
+  refused?: boolean | undefined;
   windows: readonly LimitWindow[];
   /** Its program gives no plan limits for the sign-in. */
   none?: boolean;
@@ -619,11 +622,13 @@ export function planState({
     };
   if (status === "missing" || status === "expired")
     return { kind: "signed-out", line: `Signed out of ${service}, so its limits can't be read.` };
-  if (status === "not-found")
+  if (status === "not-found") {
+    const program = ENGINE_AGENT_NAMES[provider] ?? service;
     return {
       kind: "not-installed",
-      line: `${ENGINE_AGENT_NAMES[provider] ?? service} isn't on ${machine}, so its limits can't be read.`,
+      line: `${refused ? `Clawtrate can't start ${program}` : `${program} isn't`} on ${machine}, so its limits can't be read.`,
     };
+  }
   if (none) return { kind: "none", line: noLimitsGiven(provider) };
   if (windows.length === 0 && endedAt !== undefined)
     return { kind: "stale", line: staleLine(endedAt, now) };

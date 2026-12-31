@@ -26,7 +26,7 @@ export type OriginalPicture = {
 
 /**
  * Whether the original can be had now: the engine it is on is connected here, and the page has its
- * task open, as a save needs. A picture kept from before shows in a routine's run without that.
+ * task open, as a save needs. The shell holds the chat of a routine's run open while the run shows.
  */
 export function hasOriginal(
   bridge: ClawtrateBridge,

@@ -32,6 +32,7 @@ import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { zonedTime } from "./schedule-check-in.ts";
 import {
   askable,
+  showGoogleAccess,
   elsewhere,
   ACCOUNTS_HELD,
   hasAccess,
@@ -135,9 +136,9 @@ function refusal(why: Exclude<Why, "off" | "model">, ability: Ability, address: 
     case "unconfirmed":
       return `The identity of ${address} is not confirmed, so it can't be used. The owner can only disconnect it.`;
     case "disconnected":
-      return `${address} is not connected. The owner needs to reconnect it.`;
+      return `${address} is not connected.`;
     case "missing-scope":
-      return `${address} was connected without permission to ${what}. The owner needs to reconnect it and allow that.`;
+      return `${address} was connected without permission to ${what}.`;
     case "changed":
       return `The owner changed your permission to ${what} on ${address} while this ran, so Clawtrate held back the result. Try again.`;
     // Only once a draft's request was sent: it may have landed, so a second try could save another.
@@ -182,6 +183,8 @@ const told = (
   began = false,
 ): string => {
   if (why === "model") return modelRefused(context);
+  if (why === "stale" || why === "missing-scope" || why === "disconnected")
+    showGoogleAccess(context);
   return why === "off" || (why === "someone-else" && !began)
     ? usable(context, ability)
     : refusal(why, ability, named);
@@ -419,8 +422,10 @@ async function using(
       if (!wordsMay(context, connectionId)) return refuse(refusal("someone-else", ability, named));
     }
     const lost = record.view((state) => state.grantUse(connectionId, botId, ability, true));
-    if ((status === -1 || status === 401) && lost === "disconnected")
-      return refuse(`${named} needs the owner to reconnect it before you can use it.`);
+    if ((status === -1 || status === 401) && lost === "disconnected") {
+      showGoogleAccess(context);
+      return refuse(`${named} is not connected.`);
+    }
     if (status === 404) return refuse(`Nothing with that ID is on ${named}.`);
     if (status === 429 && ability === "calendar-read")
       return refuse("Google is limiting calendar requests right now.");

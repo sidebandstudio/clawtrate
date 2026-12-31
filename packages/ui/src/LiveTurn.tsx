@@ -20,7 +20,7 @@ import {
   usedUpOf,
 } from "./bots/runs-on-words.ts";
 import { canChangeBots } from "./bots/line-words.ts";
-import { ENGINE_AGENT_NAMES, modelsOf } from "./bots/words.ts";
+import { cantStart, ENGINE_AGENT_NAMES, modelsOf } from "./bots/words.ts";
 import { useRetryUpdate } from "./bots/retry-update.tsx";
 import { shouldRetryAsRun, retryPlace, retryTarget } from "./bots/retry-target.ts";
 import { ranOnComputer } from "./bots/works-on-words.ts";
@@ -1463,7 +1463,9 @@ function RunEndingCard({
             {unpaid
               ? NO_PLAN_WORDS.line
               : missing
-                ? FR.notOn(name, where)
+                ? there === undefined && cantStart(accounts.accounts, agent)
+                  ? FR.cantStartOn(name, where)
+                  : FR.notOn(name, where)
                 : FR.notSignedInOn(name, where)}
           </p>
         )}

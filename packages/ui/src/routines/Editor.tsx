@@ -31,6 +31,7 @@ import {
   type ReactNode,
 } from "react";
 import { Avatar } from "../Avatar.tsx";
+import { BriefShellContext } from "../brief/shell.ts";
 import { useBridge } from "../bridge.tsx";
 import { focusUnmoved } from "../chat-focus.ts";
 import {
@@ -329,6 +330,7 @@ function Form({
   openChat = null,
   onClose,
   onSaved,
+  onRecovered,
   onDetails,
   onUnsaved,
   onOpenTask,
@@ -340,6 +342,8 @@ function Form({
   openChat?: Task | null;
   onClose: () => void;
   onSaved: (routine: Routine, created: boolean) => void;
+  /** Opening an earlier create is navigation. It does not report a new save. */
+  onRecovered?: (routine: Routine) => void;
   /**
    * For a routine that is already made: leave for its page, where its runs, anything waiting for
    * the person, the task it runs in, and Pause, Run now and Delete are.
@@ -352,6 +356,7 @@ function Form({
   onKeepTeam?: (routine: Routine, proof: string) => void;
 }) {
   const bridge = useBridge();
+  const shell = useContext(BriefShellContext);
   const { connection, bots, routines: store } = state;
   const localRuns = localRunsLine(state);
   // The bots a new routine can be for: the ones the rail lists (F-562).
@@ -442,7 +447,7 @@ function Form({
   const teamNow = team ? teamPlaceOf(state, draft.botId, team.taskId) : null;
   const moved = team ? teamChanges(state, team) : [];
   const [review, reviewAgain] = useKeyedRead(
-    teamNow && moved.length === 0
+    !left?.pending && teamNow && moved.length === 0
       ? JSON.stringify([gateway, connection.hello, team!.taskId, teamNow.team.revision])
       : null,
     () =>
@@ -480,12 +485,45 @@ function Form({
   }, [replaced, onClose]);
 
   // A restart keeps only enough to check the receipt. It never resends a stripped draft.
-  const [receipt] = useKeyedRead(
-    left?.pending && left.commandId && !replaced && admin && connection.routineGuards
-      ? JSON.stringify([gateway, stamp.target, connection.hello, left.commandId])
+  const commandId = left?.pending ? left.commandId : undefined;
+  const canCheck =
+    !!commandId &&
+    !!gateway &&
+    connection.gatewayId === gateway &&
+    (connection.pairingId ?? "") === (pairing ?? "") &&
+    !replaced &&
+    admin &&
+    !connection.onlyReads &&
+    connection.routineGuards === true;
+  const [receipt, checkAgain] = useKeyedRead(
+    canCheck
+      ? JSON.stringify([
+          gateway,
+          pairing,
+          stamp.target,
+          connection.hello,
+          commandId,
+          store.revision,
+        ])
       : null,
-    () => bridge.invoke({ type: "readRoutineCreate", commandId: left!.commandId!, stamp }),
+    async () => {
+      const made = await bridge.invoke({ type: "readRoutineCreate", commandId: commandId!, stamp });
+      if (!made) return null;
+      const one = await bridge.invoke({ type: "readRoutine", id: made, stamp });
+      if (one === null) return { routine: null };
+      if (
+        one.id !== made ||
+        one.botId !== left?.draft.botId ||
+        (team && one.sharedSessionKey !== team.taskId)
+      )
+        return null;
+      return { routine: one };
+    },
+    bridge,
   );
+  const confirmed = receipt.status === "ready" ? receipt.value : null;
+  const recovered = confirmed?.routine;
+  const checking = canCheck && receipt.status === "loading";
 
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
@@ -582,7 +620,7 @@ function Form({
   }
   // A new routine opened for a bot that leaves the gateway's list closes; one opened with no
   // fixed bot switches to another listed bot so the picker never holds a deleted id.
-  const newBotMissing = mode.mode === "new" && !busy && !bot;
+  const newBotMissing = mode.mode === "new" && !left?.pending && !busy && !bot;
   const closeMissingBot =
     newBotMissing && (bots.length === 0 || (target.mode === "new" && target.botId === draft.botId));
   const fallbackBotId =
@@ -1487,10 +1525,14 @@ function Form({
           <div className="b-body">
             {left?.pending ? (
               <>
-                <p>
-                  {receipt.status === "ready" && receipt.value
-                    ? "This routine was created. Look in Routines for any later changes."
-                    : "Clawtrate closed while this was being saved. Look in Routines before you create it again."}
+                <p role="status">
+                  {recovered
+                    ? "This routine was created."
+                    : confirmed
+                      ? "This routine was created but is no longer available."
+                      : checking
+                        ? "Checking whether this routine was created…"
+                        : "Clawtrate closed while this was being saved. Your draft is still here."}
                 </p>
                 <input className="input" aria-label="Routine name" readOnly value={draft.name} />
                 <textarea
@@ -1507,6 +1549,30 @@ function Form({
           </div>
           <footer className="b-foot">
             <div className="b-actions">
+              {recovered && (onRecovered || shell) ? (
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  onClick={() => {
+                    if (onRecovered) return onRecovered(recovered);
+                    onClose();
+                    shell?.openRoutine({ id: recovered.id, botId: recovered.botId });
+                  }}
+                >
+                  Open in Routines
+                </button>
+              ) : left?.pending && canCheck && !confirmed ? (
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  disabled={checking}
+                  onClick={checkAgain}
+                >
+                  Check again
+                </button>
+              ) : null}
               <button
                 type="button"
                 className="button"
@@ -1518,7 +1584,7 @@ function Form({
               <button
                 type="button"
                 className="button"
-                data-variant="danger"
+                data-variant={left?.pending ? undefined : "danger"}
                 onClick={() => {
                   over();
                   asking();

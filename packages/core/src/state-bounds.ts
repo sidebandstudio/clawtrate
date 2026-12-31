@@ -1194,6 +1194,11 @@ const engineLine = union<EngineLine, "kind">("kind")({
     agent: ENUM,
   }),
   "folder-tools-off": object<Extract<EngineLine, { kind: "folder-tools-off" }>>()({ kind: ENUM }),
+  "google-access": object<Extract<EngineLine, { kind: "google-access" }>>()({
+    kind: ENUM,
+    botId: ID,
+    botSequence: NUMBER,
+  }),
   "folder-asks-each": object<Extract<EngineLine, { kind: "folder-asks-each" }>>()({ kind: ENUM }),
   "folder-settings-off": object<Extract<EngineLine, { kind: "folder-settings-off" }>>()({
     kind: ENUM,
@@ -1526,6 +1531,9 @@ const missedRun = object<MissedRun>()({
   dueAt: NUMBER,
   timeZone: NAME,
   wallAt: NUMBER,
+  sinceWallAt: NUMBER,
+  days: NUMBER,
+  why: ENUM,
   plan: object<NonNullable<MissedRun["plan"]>>()({ id: BRIEF_ID, name: NAME, until: NUMBER }),
 });
 const limitLowered = object<LimitLowered>()({
@@ -2432,6 +2440,7 @@ const account = object<GatewayAccount>()({
   programNeeds: ENUM,
   asksNotYet: FLAG,
   programUntried: NUMBER,
+  launcherRefused: FLAG,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
@@ -2827,6 +2836,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installSlow: FLAG,
       installUnfinished: FLAG,
       signedOutBecause: ENUM,
+      launcherRefused: FLAG,
       version: text(100),
       programNeeds: ENUM,
       programUntried: NUMBER,
@@ -2880,6 +2890,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   cantMakeBots: FLAG,
   runsHeld: FLAG,
   reviewsStarts: FLAG,
+  projectFolders: FLAG,
   connections: object<ConnectionsState>()({
     readsAsk: FLAG,
     reviewed: NUMBER,
@@ -3030,6 +3041,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
   }),
   people: NUMBER,
+  hasTeam: FLAG,
   joining: object<Joining>()({
     letIn: FLAG,
     requests: list(

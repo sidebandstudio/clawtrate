@@ -5,6 +5,7 @@ import type { ChatServiceConfig } from "./chat/service-config.ts";
 import { chatCallers, ChatServices } from "./chat/service.ts";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { uptime } from "node:os";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
 import { type AgentAdapter, asksNotYet, unusedSkills } from "@clawtrate/agents";
@@ -23,6 +24,7 @@ import { diskNames, linkBotSkills, removeHalfMade, skillLinksEnded } from "./bot
 import { openingWait, prepareFolderReads } from "./bots/hold-windows.ts";
 import { keepBefore, keepCutOff, keepRun, lookBefore, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
+import { readProjectFolder } from "./bots/from-folder.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { type CantAskYet, notYetThere } from "./bots/ask-words.ts";
@@ -170,6 +172,7 @@ import {
   type TurnClock,
   type TurnRunner,
 } from "./turns/runner.ts";
+import { awakeTime, readAwake } from "./turns/awake.ts";
 import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult, Decider } from "./types.ts";
 import { DECIDERS } from "./commands.ts";
@@ -387,6 +390,8 @@ export const RUNS_PAUSED_MS = 2 * 60_000;
 export const SYSTEM_CLOCK: TurnClock = {
   now: Date.now,
   elapsed: () => performance.now(),
+  awake: readAwake,
+  up: () => uptime() * 1000,
   after(ms, fn) {
     const timer = setTimeout(fn, ms);
     timer.unref();
@@ -953,6 +958,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const questionLog = log ?? logTo(process.stderr);
     if (copied() === undefined) await recoverQuestionFolders(folder, questionLog);
     else later(() => void recoverQuestionFolders(folder, questionLog));
+    // Whether a run found running may go on is held to the time this computer was awake since. The
+    // start doesn't wait for that, which can take seconds: only such a run does (`pastLimit`).
+    record.awake = awakeTime(clock);
+    const wasRunning = record.view((state) =>
+      state.unfinishedTurns().some(({ id }) => state.awakeAt(id) !== undefined),
+    );
+    if (wasRunning) void record.awake.look();
     asker = createAsker({
       home: folder,
       log: questionLog,
@@ -1237,7 +1249,21 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...t3CodeReaders(t3Code),
         ...(importFrom === undefined
           ? IMPORT_UNAVAILABLE.readers
-          : importReaders({ record, importFrom, engineHome: folder, botsRoot })),
+          : {
+              ...importReaders({ record, importFrom, engineHome: folder, botsRoot }),
+              "bot.folder.preview": async ({ path }: Payload) => {
+                const homes = held.view((state) =>
+                  state.subscriptions().flatMap(({ home }) => (home ? [home] : [])),
+                );
+                const value = await readProjectFolder(path, {
+                  ...importFrom,
+                  excluded: [folder, botsRoot, ...homes],
+                });
+                return value
+                  ? { value }
+                  : { refused: "Choose a project folder you can open on this computer." };
+              },
+            }),
       },
       callers: {
         ...accounts.callers,
@@ -1554,6 +1580,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         record,
         clock,
         recheckBot: (botId, signal) => recheckFolder(record, botsRoot, botId, signal),
+        bootedAt: scheduledFrom - uptime() * 1000,
         // A bot asks before a step on this Mac's screen: a later answer would find another screen.
         mayEnd: (turnId) => turns.onlyAsks(turnId) && tools?.usedMac(turnId) !== true,
         lostFiles,

@@ -197,7 +197,12 @@ const editor = (
     return open
       ? createElement(Editor, {
           ...{ state: now, target },
-          ...{ onClose: go("closed"), onSaved: go("saved"), onDetails: go("details") },
+          ...{
+            onClose: go("closed"),
+            onSaved: go("saved"),
+            onDetails: go("details"),
+            onRecovered: go("details"),
+          },
         })
       : null;
   };
@@ -783,7 +788,7 @@ describe("a routine's sheet", () => {
     await restart();
     const back = await editor(NEW);
     expect(back.value("e-text")).toBe("Water.");
-    expect(back.text()).toContain("Look in Routines");
+    expect(back.text()).toContain("Your draft is still here.");
     expect(back.button("Check now") ?? back.button("Create routine")).toBeUndefined();
     await back.press("Discard");
     await restart();
@@ -804,10 +809,66 @@ describe("a routine's sheet", () => {
       { type: "readRoutineCreate", commandId: first.key, stamp: first.stamp },
     ]);
     await restart();
-    const confirmed = await editor(NEW, state, async () => "r9");
+    const confirmed = await editor(NEW, state, async ({ type }) =>
+      type === "readRoutineCreate" ? "r9" : { ...ROUTINE, id: "r9" },
+    );
     expect(confirmed.text()).toContain("This routine was created.");
-    expect(confirmed.sent).toEqual(back.sent);
+    expect(confirmed.sent).toEqual([
+      ...back.sent,
+      { type: "readRoutine", id: "r9", stamp: first.stamp },
+    ]);
     expect(confirmed.button("Save again") ?? confirmed.button("Create routine")).toBeUndefined();
+  });
+
+  it("#8662: Check again keeps a crashed draft and opens only its confirmed routine without a second create", async () => {
+    const state = stateOf({ routineGuards: true });
+    const page = await editor(NEW, state);
+    await page.type("e-name", ROUTINE.name);
+    await page.type("e-text", ROUTINE.text);
+    await page.press("Create routine");
+    const first = page.sent.find((each) => each.type === "createRoutine")!;
+    await restart();
+    let answer: Routine | undefined;
+    const back = await editor(NEW, state, async ({ type }) =>
+      type === "readRoutineCreate" ? (answer ? "r9" : null) : answer,
+    );
+    expect(back.value("e-text")).toBe(ROUTINE.text);
+    expect(back.button("Open in Routines")).toBeUndefined();
+    answer = { ...ROUTINE, id: "r9", botId: "june" };
+    await back.press("Check again");
+    expect(back.button("Open in Routines")).toBeUndefined();
+    answer = { ...ROUTINE, id: "r9", name: "Renamed" };
+    await back.press("Check again");
+    expect(back.sent.map((command) => command.type)).toEqual([
+      "readRoutineCreate",
+      "readRoutineCreate",
+      "readRoutine",
+      "readRoutineCreate",
+      "readRoutine",
+    ]);
+    for (const command of back.sent) {
+      if (command.type === "readRoutineCreate") expect(command.commandId).toBe(first.key);
+      if (command.type === "readRoutine") expect(command.id).toBe("r9");
+    }
+    await back.press("Open in Routines");
+    expect(back.gone).toEqual({ closed: 0, details: 1, saved: 0 });
+  });
+
+  it("#8662: a receipt for a deleted routine leaves the words and no way to send or open it", async () => {
+    const state = stateOf({ routineGuards: true });
+    const page = await editor(NEW, state);
+    await page.type("e-name", "Beds");
+    await page.type("e-text", "Water.");
+    await page.press("Create routine");
+    await restart();
+    const back = await editor(NEW, state, async ({ type }) =>
+      type === "readRoutineCreate" ? "removed" : null,
+    );
+    expect(back.text()).toContain("no longer available");
+    expect(back.value("e-text")).toBe("Water.");
+    expect(back.sent.map((command) => command.type)).toEqual(["readRoutineCreate", "readRoutine"]);
+    for (const label of ["Open in Routines", "Save again", "Create routine"])
+      expect(back.button(label)).toBeUndefined();
   });
 
   it("#7036: an unwritable create marker leaves no draft to send again", async () => {

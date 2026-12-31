@@ -176,9 +176,9 @@ export const notYetThere = (
 export const notYetLine = (cant: true | "limited", program: string, name?: string): string =>
   (cant === "limited" ? fullNotAllowedLine : asksNotYetLine)(program, name);
 
-/** Whom someone asks who can't change the bot `name` themselves, and for what. */
+/** The choices a Manager or the owner has when the reader can't change this bot. */
 const othersChoose = (name: string, limited: boolean): string =>
-  `Ask a Manager or the owner to choose another agent for ${name}${limited ? "" : `, or to give ${name} full access`}.`;
+  `A Manager or the owner can choose another agent for ${name}${limited ? "" : ` or give ${name} full access`}.`;
 
 /** Either line, whole, with the bot's name in it. */
 const NOT_YET =

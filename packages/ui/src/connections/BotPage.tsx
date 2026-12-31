@@ -45,6 +45,7 @@ export function BotPage({
   onRemoveAll,
   onPlace,
   onSignInAgain,
+  onConnect,
 }: {
   bot: Bot;
   /** None while no engine has said which there are. */
@@ -68,6 +69,7 @@ export function BotPage({
   onPlace: (place: ServicePlace) => void;
   /** Opens the account's own page, where its sign-in is renewed. */
   onSignInAgain: (account: GoogleAccount) => void;
+  onConnect?: (() => void) | undefined;
 }) {
   const held = heldAccounts(accounts ?? [], bot.id);
   const left = notRemoved.filter((each) => held.some((account) => account.id === each.accountId));
@@ -137,6 +139,11 @@ export function BotPage({
           </SettingsGroup>
         )}
         {!accounts?.length && places.length === 0 && <p className="cx-line">{none}</p>}
+        {onConnect && (
+          <button className="button" type="button" disabled={busy} onClick={onConnect}>
+            Connect Google account
+          </button>
+        )}
       </div>
     </SettingsPage>
   );

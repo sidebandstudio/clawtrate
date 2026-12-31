@@ -1567,7 +1567,7 @@ it("#3668: a grant removed or an account disconnected while Google answers gives
   };
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
     refused: true,
-    text: `${DESK} is not connected. The owner needs to reconnect it.`,
+    text: `${DESK} is not connected.`,
   });
   expect(s.fake.api).toHaveLength(2);
   expect(s.history(desk)).toEqual([
@@ -1620,7 +1620,7 @@ it("#3668: when Google revokes access, the owner is asked to reconnect and the a
   s.fake.refreshStatus = 400;
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
-    text: `${DESK} needs the owner to reconnect it before you can use it.`,
+    text: `${DESK} is not connected.`,
   });
   expect(s.fake.refreshes).toBe(1);
   expect(s.record.shell().connections![0]).toMatchObject({ state: "needs-reconnect", grants: [] });
@@ -1714,7 +1714,7 @@ it("#5940: a sign-in that goes missing while the engine runs ends that account's
   await s.google.keychain.delete(desk);
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
     refused: true,
-    text: `${DESK} needs the owner to reconnect it before you can use it.`,
+    text: `${DESK} is not connected.`,
   });
   expect([s.fake.api, s.fake.refreshes]).toEqual([[], 0]);
   expect(s.history(desk)).toMatchObject([{ outcome: "failed", count: 0 }]);
@@ -1762,7 +1762,7 @@ it("#5940: a sign-in found missing just before the owner signs in again doesn't 
   expect(await s.accounts.use!.access(desk, signal)).toBe("access-newer");
 });
 
-it("#3683: when a build no longer offers a group the account holds, renewal is refused and the bot is told the owner must reconnect it", async () => {
+it("#3683: when a build no longer offers a group the account holds, renewal is refused and the bot hears that the account disconnected", async () => {
   const s = await setup();
   s.fake.expires = 1;
   const desk = await s.connect(DESK);
@@ -1786,9 +1786,7 @@ it("#3683: when a build no longer offers a group the account holds, renewal is r
     refused = error;
   }
   expect(refused).toBeInstanceOf(ToolRefusal);
-  expect((refused as ToolRefusal).message).toBe(
-    `${DESK} needs the owner to reconnect it before you can use it.`,
-  );
+  expect((refused as ToolRefusal).message).toBe(`${DESK} is not connected.`);
   expect(s.fake.refreshes).toBe(0);
   expect(s.fake.api).toHaveLength(0);
   expect(s.record.shell().connections!.find((c) => c.id === desk)).toMatchObject({

@@ -35,6 +35,7 @@ import {
   memoryGroups,
   memorySourceParts,
   OPENING_CHAT,
+  memoryWriterFor,
   profileOffLine,
   readingTurns,
   readsFromHere,
@@ -164,12 +165,20 @@ export function useMemoryItems({
   const canEdit = online && connection.canManage;
   // A missing folder keeps every change shown but unusable, and the page says why.
   const locked = busy || !!missingFolder;
+  const botNames = useMemo(
+    () => new Map(state.bots.map((bot) => [bot.id, bot.name])),
+    [state.bots],
+  );
+  const titles = useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const tasks of Object.values(state.tasksByBot))
+      for (const { key, title } of tasks) if (!byKey.has(key)) byKey.set(key, title);
+    return byKey;
+  }, [state.tasksByBot]);
   const names: MemoryNames = {
-    bot: (id) => state.bots.find((bot) => bot.id === id)?.name ?? null,
-    task: (id) =>
-      Object.values(state.tasksByBot)
-        .flat()
-        .find((task) => task.key === id)?.title ?? null,
+    person: memoryWriterFor(state),
+    bot: (id) => botNames.get(id) ?? null,
+    task: (id) => titles.get(id) ?? null,
   };
 
   // The chat a memory was saved in, being opened from its row, or why it wasn't (#6696).
@@ -592,7 +601,7 @@ export function useMemoryItems({
         {couldnt(failed)}
         {kept(list, (item) => item.scope === key)}
         {list.length > 0 ? (
-          <MemoryList rows={list.map(rowOf)} />
+          <MemoryList items={list} row={rowOf} />
         ) : (
           !adding &&
           failed.length === 0 && (
@@ -726,6 +735,8 @@ export function EngineMemory({
     if (document.activeElement !== noteRow.current) title.current?.focus();
   }, [note]);
 
+  const groups = useMemo(() => items && memoryGroups(items, usesProfile), [items, usesProfile]);
+  const turns = useMemo(() => groups && readingTurns(groups), [groups]);
   if (previewing)
     return (
       <ContextPreview
@@ -736,8 +747,6 @@ export function EngineMemory({
       />
     );
 
-  const groups = items && memoryGroups(items, usesProfile);
-  const turns = groups && readingTurns(groups);
   const tooLong = !!turns && turns.size > 0;
   /** An item's row, under the line where the bot's reading stops or starts when it does so there. */
   const rowOf = (item: MemoryEntry) =>
@@ -755,9 +764,10 @@ export function EngineMemory({
   const editedTask = draft && "item" in draft ? draft.item.taskId : undefined;
   // So does one whose notes couldn't be read, which says so under its name.
   const unreadTasks = unread.flatMap((file) => (file.taskId === undefined ? [] : [file.taskId]));
+  const conversations = [...(groups?.tasks ?? [])];
   for (const taskId of [editedTask, ...unreadTasks])
-    if (groups && taskId && !groups.tasks.some((each) => each.taskId === taskId))
-      groups.tasks.push({ taskId, items: [] });
+    if (taskId && !conversations.some((each) => each.taskId === taskId))
+      conversations.push({ taskId, items: [] });
   const page = (
     // Kept while a note is open, so the list is as it was after it.
     <div data-testid="memory-page" hidden={note !== null}>
@@ -811,16 +821,16 @@ export function EngineMemory({
             { scope: "bot", label: `Add something ${name} remembers` },
             rowOf,
           )}
-          {groups.tasks.length > 0 && (
+          {conversations.length > 0 && (
             <section data-group="task">
               <h4 className="b-group">{THIS_CONVERSATION}</h4>
               <p className="b-hint">{conversationLine(name)}</p>
-              {groups.tasks.map(({ taskId, items: notes }) => (
+              {conversations.map(({ taskId, items: notes }) => (
                 <section key={taskId}>
                   <h5 className="b-group">{names.task(taskId) ?? "A conversation"}</h5>
                   {couldnt(unread.filter((file) => file.taskId === taskId))}
                   {kept(notes, (item) => item.taskId === taskId)}
-                  <MemoryList rows={notes.map(rowOf)} />
+                  <MemoryList items={notes} row={rowOf} />
                 </section>
               ))}
             </section>

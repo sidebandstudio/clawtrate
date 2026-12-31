@@ -49,6 +49,15 @@ const state = (over: Partial<ServiceLinksState>): ServiceLinksState => ({
 });
 
 describe("#4187: Slack and Discord in Connections", () => {
+  it("#5898: Ask my bot names both links that let a person ask in a channel", () => {
+    expect(SERVICE_WORDS.askLine.slack).toContain(
+      "Link the channel or your direct messages in that workspace first.",
+    );
+    expect(SERVICE_WORDS.askLine.discord).toContain(
+      "Link the channel or your direct messages first.",
+    );
+  });
+
   it("#4187: shows links only for a service the engine offers, one row for each workspace", () => {
     expect(serviceGroups(undefined)).toEqual([]);
     const links = [

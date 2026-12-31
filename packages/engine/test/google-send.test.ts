@@ -1961,7 +1961,7 @@ it("#4108: a refusal from Gmail reads Not sent and an answer without its receipt
   s.fake.apiStatus = 200;
   const unconfirmed = {
     result: {
-      text: `Gmail did not confirm whether the email from ${DESK} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`,
+      text: `Gmail did not confirm whether the email from ${DESK} was sent. It may have gone. Don't send it again.`,
       error: true,
     },
     state: "unconfirmed",
@@ -2574,7 +2574,7 @@ it.each([
     "never answers",
     true,
     "unconfirmed",
-    `Gmail did not confirm whether the email from ${DESK} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`,
+    `Gmail did not confirm whether the email from ${DESK} was sent. It may have gone. Don't send it again.`,
   ],
   ["confirms it", false, "sent", `Sent the email from ${DESK}. Gmail confirmed it.`],
 ] as const)(
@@ -3073,7 +3073,7 @@ for (const [answer, status, state, text] of [
     "did not confirm it",
     503,
     "unconfirmed",
-    `Gmail did not confirm whether the email from ${DESK} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`,
+    `Gmail did not confirm whether the email from ${DESK} was sent. It may have gone. Don't send it again.`,
   ],
 ] as const)
   it(`#4177: when Gmail ${answer} and the card can't be recorded twice in a row, it still ends ${state}, with no restart and nothing sent again`, async () => {
@@ -3824,7 +3824,7 @@ it("#4176: an email whose files Gmail refuses ends Not sent and is never tried a
     ],
     [
       () => ((s.fake.apiStatus = 200), (s.fake.dropSend = true)),
-      `Gmail did not confirm whether the email from ${DESK} was sent. Don't send it again: ask the person to check the Sent folder in Gmail first.`,
+      `Gmail did not confirm whether the email from ${DESK} was sent. It may have gone. Don't send it again.`,
       "unconfirmed",
     ],
   ] as const) {

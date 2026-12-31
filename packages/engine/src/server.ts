@@ -1642,6 +1642,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         offered: [...AGENTS],
         runsOnItsOwn: options.runsOnItsOwn === true,
         reviewsStarts: true as const,
+        ...(managing &&
+          doesOwners(viewer.standing) &&
+          Object.hasOwn(readers, "bot.folder.preview") && { projectFolders: true as const }),
         sharing: devices.sharing(),
         ...(you !== undefined && { you }),
         ...((member || onlyReads) && { cantMakeBots: true as const }),
@@ -3292,7 +3295,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           // A press taken while another task has the Mac would end the wait with nothing looked at.
           const inUse =
             request.status === "open" && request.action?.macBlocked !== undefined && !declines
-              ? tools?.macInUse?.(request.turnId)
+              ? tools?.macInUse?.(request.turnId, watchesMac(connection))
               : undefined;
           if (inUse !== undefined) return { t: "result", id, ok: false, reason: inUse };
           // Its card stays as it is while the bot's settings file can't be opened, to be pressed again.
@@ -3430,6 +3433,25 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const { refusedFor, refusedKind, refusedDetail } = receipt;
         const error = receipt.error ?? "refused";
         const reason = error === STILL_ARRIVING ? stillArriving(payload.botId) : error;
+        // A replay can arrive after the brief has moved or been replaced. A receipt
+        // never points to the replacement or reveals a routine in a different chat.
+        const briefId = refusedDetail?.briefId;
+        const showBrief =
+          kind === "checkin.create" &&
+          receipt.kind === kind &&
+          scopes.includes("read") &&
+          typeof briefId === "string" &&
+          typeof payload.taskId === "string" &&
+          payload.purpose === "brief" &&
+          record.view((state) => {
+            const existing = state.checkIn(briefId);
+            return (
+              existing?.purpose === "brief" &&
+              existing.botId === payload.botId &&
+              existing.target === "one-task" &&
+              existing.taskId === payload.taskId
+            );
+          });
         if (refusedKind === "app-record-changed") {
           // As it is now, for the writer to look at: the receipt keeps no value.
           const { appId } = payload;
@@ -3451,6 +3473,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           id,
           ok: false,
           reason,
+          ...(showBrief && { briefId }),
           ...(refusedFor !== null && { taskId: refusedFor }),
           ...(refusedKind !== null && { kind: refusedKind }),
           ...(refusedKind === "week-limit" &&

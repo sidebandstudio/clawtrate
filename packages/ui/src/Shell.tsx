@@ -249,7 +249,7 @@ import { command, draftHome, onComposerSent } from "./Composer.tsx";
 import { addLinkWords } from "./link-words.ts";
 import { draftScopeOf } from "./legacy-drafts.ts";
 import { onReadingSent } from "./work/reading-ask.ts";
-import { CoveredBot, openedOver, type Behind } from "./settings-close.ts";
+import { CoveredBot, openedOver, OpenNewBot, type Behind } from "./settings-close.ts";
 import { SettingsSlotsContext, type SettingsSection } from "./settings-meta.ts";
 import { EngineUpdatedNotice } from "./Updates.tsx";
 import { ComputerNotice } from "./joining/ComputerQuestion.tsx";
@@ -1511,15 +1511,24 @@ export function Shell({
   const [atHide, setAtHide] = useState<HiddenTask | null>(null);
   // Only a reply unread as the window hides counts by itself. One that turns unread later is
   // measured against what was there, and stays quiet when it was heard on a call.
-  const hiddenTask = windowShown || (task?.unread && atHide?.key !== task.key) ? null : task;
+  // What a call says while Settings or a dialog covers the chat was heard as well.
+  const heard =
+    !conversationVisible &&
+    task !== null &&
+    (quietOnCall(task, calling) ||
+      (atHide?.onCall === true && atHide.key === task.key && atHide.updatedAt === task.updatedAt));
+  const hiddenTask =
+    !heard && (windowShown || (task?.unread && atHide?.key !== task.key)) ? null : task;
   // Keep words exchanged on this call quiet even after hang-up.
-  if (hiddenTask?.key !== atHide?.key) setAtHide(hiddenTask);
+  if (hiddenTask?.key !== atHide?.key || (atHide?.unread && !hiddenTask?.unread))
+    setAtHide(hiddenTask && { key: hiddenTask.key, updatedAt: hiddenTask.updatedAt });
+  else if (atHide && hiddenTask?.unread && !atHide.unread) setAtHide({ ...atHide, unread: true });
   else if (
     hiddenTask &&
     quietOnCall(hiddenTask, calling) &&
     (!atHide?.onCall || hiddenTask.updatedAt !== atHide.updatedAt)
   )
-    setAtHide({ key: hiddenTask.key, updatedAt: hiddenTask.updatedAt, onCall: true });
+    setAtHide({ ...atHide, key: hiddenTask.key, updatedAt: hiddenTask.updatedAt, onCall: true });
   // This window's own call: its replies are heard, so they count for nothing, hidden or not.
   const badge = appBadge(state, {
     kept: selection.kept,
@@ -4086,7 +4095,9 @@ export function Shell({
         {settingsShown && settingsNav && settingsPane && (
           <SettingsSlotsContext.Provider value={settingsSlots}>
             <CoveredBot.Provider value={bot?.id ?? null}>
-              <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+              <OpenNewBot.Provider value={interactive && makesHere ? openNewBot : null}>
+                <ThemeEditor.Provider value={themeEditor}>{settings}</ThemeEditor.Provider>
+              </OpenNewBot.Provider>
             </CoveredBot.Provider>
           </SettingsSlotsContext.Provider>
         )}

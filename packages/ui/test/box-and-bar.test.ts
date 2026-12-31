@@ -287,7 +287,7 @@ it("with a bot that runs for nobody yet, the bar says why and whom to ask in pla
     );
   const others = "only Managers and the owner can use it.";
   expect(drawn()).toContain(others);
-  const why = "Ask a Manager or the owner to choose another agent for Ada.";
+  const why = "A Manager or the owner can choose another agent for Ada.";
   expect(drawn(why)).toContain(why);
   expect(drawn(why)).not.toContain(others);
 });
