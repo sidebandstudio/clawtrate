@@ -1,5 +1,5 @@
 // The folders a bot's files are read from, and the folders no setting can lead the reader into.
-import { readdirSync, realpathSync, statSync, type Stats } from "node:fs";
+import { realpathSync, statSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { WHY, entriesOrNone, findInside, isDir, rootFolder, type SeenFolder } from "./files.ts";
 import { foldersOf, isOneOf, isWithin, type Folders } from "./same-folder.ts";
@@ -67,11 +67,6 @@ export function checkRoot(policy: HomePolicy, path: string): Root {
   if (resolved === undefined) return { why: WHY.missing };
   if (isOneOf(resolved, policy.exact) || isWithin(resolved, policy.sealed)) {
     return { why: WHY.neverRead };
-  }
-  try {
-    readdirSync(path);
-  } catch {
-    return { why: WHY.unreadable };
   }
   return { path, outside: !isWithin(resolved, policy.home), folders };
 }

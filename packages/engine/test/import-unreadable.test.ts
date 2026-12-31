@@ -141,6 +141,7 @@ it.runIf(canLock).each([
   ["workspace/IDENTITY.md", { filesUnreadable: 1 }],
   // With the three of the later places: one of them may have the name of a skill in there.
   ["workspace/skills", { skillsUnreadable: 4 }],
+  ["workspace/.agents", { skillsUnreadable: 3 }],
   ["workspace/skills/brew", { skillsUnreadable: 1 }],
   ["workspace", { workspacesNotFound: 1 }],
   ["agents/main", { unreadableStores: 2 }],

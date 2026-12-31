@@ -351,7 +351,15 @@ function readBot(
     ? named(context, entry.agentDir)
     : builtRoot(context.policy, dir, `agents/${id}/agent`);
   if ("why" in agentDir && agentDir.why !== WHY.missing) {
-    skipped.push({ what: "agent folder", where: id, why: agentDir.why });
+    skipped.push({
+      what: "agent folder",
+      where: id,
+      why: agentDir.why,
+      // The default folder's database is looked at below, and counted there.
+      ...(entry.agentDir !== undefined && agentDir.why === WHY.unreadable
+        ? { left: "unreadableStores" as const, count: 1 }
+        : {}),
+    });
   }
   const skills = readSkills(
     [
@@ -423,8 +431,15 @@ function workspaceOf(
   isDefault: boolean,
 ): Placed {
   const { dir, policy } = context;
-  const place = (root: Root, where: string): Placed =>
-    "why" in root ? { why: root.why, where } : root;
+  const place = (root: Root, where: string): Placed => {
+    if ("why" in root) return { why: root.why, where };
+    try {
+      readdirSync(root.path);
+      return root;
+    } catch {
+      return { why: WHY.unreadable, where };
+    }
+  };
   if (entry.workspace) return place(named(context, entry.workspace), entry.workspace);
   const shared = config.defaultWorkspace;
   if (isDefault) {

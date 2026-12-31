@@ -10,11 +10,10 @@ import {
   isDir,
   isFile,
   readText,
-  skipUnlessMissing,
   unchanged,
   type SeenFolder,
 } from "../files.ts";
-import { changedSkill, frontMatter, linkedSkill } from "../skills.ts";
+import { changedSkill, frontMatter, leaveSkills, linkedSkill } from "../skills.ts";
 import type { OpenClawSkill, Skipped } from "../types.ts";
 import type { SkillSettings } from "./settings.ts";
 import { HERMES_WHY } from "./why.ts";
@@ -49,7 +48,7 @@ export function readHermesSkills(
   const skills: OpenClawSkill[] = [];
   const top = findInside(profile, "skills");
   if (!isDir(top)) {
-    skipUnlessMissing(skipped, "skills", join(profile, "skills"), top);
+    leaveSkills(skipped, join(profile, "skills"), top);
     return skills;
   }
   if (settings.externalDirs > 0) {

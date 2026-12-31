@@ -5,6 +5,7 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  renameSync,
   rmSync,
   symlinkSync,
 } from "node:fs";
@@ -384,6 +385,15 @@ describe("what a Hermes bot leaves behind", () => {
       ["coder", { linkedFiles: 1 }],
       ["writer", { linkedFiles: 1 }],
     ]);
+  });
+
+  it("#8565: is counted for its bot: a folder of skills that is a link", () => {
+    const made = makeHermesHome();
+    const skills = join(made.dir, "skills");
+    renameSync(skills, join(made.root, "skills"));
+    symlinkSync(join(made.root, "skills"), skills);
+    expect(leftOf(made.dir)[0]).toEqual(["default", { scheduleKinds: 1, linkedFiles: 1 }]);
+    expect(readHermesHome(made.dir).bots[0]?.skills).toEqual([]);
   });
 
   it("#8565: is counted for its bot: chats and routines that couldn't be read", () => {

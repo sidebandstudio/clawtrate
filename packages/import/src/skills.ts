@@ -9,6 +9,7 @@ import {
   readText,
   skipUnlessMissing,
   unchanged,
+  type Found,
   type SeenFolder,
 } from "./files.ts";
 import type { Allowed } from "./roots.ts";
@@ -41,6 +42,15 @@ export const linkedSkill = (where: string): Skipped => ({
   count: 1,
 });
 
+/** Records a whole folder of skills that isn't read, and says whether it may be on the next look. */
+export function leaveSkills(skipped: Skipped[], where: string, found: Found): boolean {
+  const why = "why" in found ? found.why : undefined;
+  if (why === WHY.unreadable) skipped.push(changedSkill("skills", where));
+  else if (why === WHY.link) skipped.push({ ...linkedSkill(where), what: "skills" });
+  else skipUnlessMissing(skipped, "skills", where, found);
+  return why === WHY.unreadable;
+}
+
 /** The person's skills in `places`, in order; a later skill with a name already taken is skipped. */
 export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSkill[] {
   const skills: OpenClawSkill[] = [];
@@ -51,7 +61,7 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
   for (const { from, root, rel } of places) {
     const folder = findInside(root.path, rel);
     if (!isDir(folder)) {
-      skipUnlessMissing(skipped, "skills", join(root.path, rel), folder);
+      lost = leaveSkills(skipped, join(root.path, rel), folder) || lost;
       continue;
     }
     // Each folder on the way to the skills, the place's own root first.

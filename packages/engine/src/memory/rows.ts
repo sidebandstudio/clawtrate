@@ -187,19 +187,23 @@ export function memoryRows(db: DatabaseSync, changed: (file: string) => void): M
         const kept = items(file);
         // Notes with a `§` between them were kept as one before it parted them. Each keeps what is
         // known of that one, and an unchanged file is looked at again for them.
-        const parted = new Map(
-          [...kept].flatMap(([text, row]) => {
-            const parts = text.split(/^§$/mu);
-            return parts.length < 2 ? [] : parts.map((part) => [part.trim(), row] as const);
-          }),
-        );
-        if (!identified && last?.hash === hash && parted.size === 0) return;
-        if (last !== undefined && (last.hash !== hash || parted.size > 0)) changed(file);
+        const joined = [...kept].filter(([text]) => /^§$/mu.test(text));
+        if (!identified && last?.hash === hash && joined.length === 0) return;
         const texts = new Map<string, string[]>();
         for (const item of memoryItems(content)) {
           const source = hashText(memoryItemSource(content, item));
           texts.set(item.text, [...(texts.get(item.text) ?? []), source]);
         }
+        // One that still reads so, as in a fenced block, is one note and stays it.
+        const parted = new Map(
+          joined
+            .filter(([text]) => !texts.has(text))
+            .flatMap(([text, row]) =>
+              text.split(/^§$/mu).map((part) => [part.trim(), row] as const),
+            ),
+        );
+        if (!identified && last?.hash === hash && parted.size === 0) return;
+        if (last !== undefined && (last.hash !== hash || parted.size > 0)) changed(file);
         const added = [...texts.keys()].filter((text) => !kept.has(text));
         // An item whose source is its text needs no more than its id, until another reads the same.
         const oneJson = (
