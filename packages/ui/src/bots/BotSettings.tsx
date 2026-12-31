@@ -108,6 +108,7 @@ import {
   noFastLine,
   providerName,
   stateWord,
+  inARun,
 } from "./words.ts";
 import { availableMac } from "../format.ts";
 import { folderWords } from "../live.ts";
@@ -522,6 +523,7 @@ export function BotSettings({
           activity={tasks
             .map((task) => `${task.key}:${task.status}:${task.updatedAt ?? ""}`)
             .join("\n")}
+          filesRev={bot.filesRev}
           admin={admin}
           connection={connection}
           announce={announce}
@@ -735,6 +737,7 @@ export function BotSettings({
       agent={agentName}
       unused={unusedSkills}
       commandsRev={bot.commandsRev ?? 0}
+      filesRev={bot.filesRev}
       runs={running}
       admin={admin}
       connection={connection}
@@ -988,12 +991,7 @@ export function BotSettings({
               name={name}
               agent={mainProvider}
               permissions={bot.permissions}
-              running={tasks.some(
-                (task) =>
-                  task.botId === bot.id &&
-                  (task.status === "running" ||
-                    (task.status === "waiting" && (task.asking?.live || task.liveHiddenQuestion))),
-              )}
+              running={inARun(tasks.filter((task) => task.botId === bot.id))}
               admin={admin}
               // What is known of its program is of the one on this computer.
               cant={bot.worksOn == null ? cantAskLine(account, computer) : null}

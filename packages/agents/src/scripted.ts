@@ -87,6 +87,7 @@ export type ScriptStep =
       readonly ruleAsked?: true;
       readonly secret?: true;
       readonly optionsOnly?: true;
+      readonly several?: true;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -108,6 +109,8 @@ export type ScriptStep =
       readonly unheld?: readonly string[];
       readonly unheldTools?: readonly string[];
     }
+  /** Compacts its conversation, as a program does as its context fills up. */
+  | { readonly type: "compacted" }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
   /**
@@ -407,7 +410,7 @@ class ScriptedSession implements AgentSession {
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
         const { id, kind, prompt, options = [], action, itemId, text, textCut } = step;
-        const { ownerOnly, ruleAsked, secret, optionsOnly, within } = step;
+        const { ownerOnly, ruleAsked, secret, optionsOnly, several, within } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -425,6 +428,7 @@ class ScriptedSession implements AgentSession {
           ...(ruleAsked === undefined ? {} : { ruleAsked }),
           ...(secret === undefined ? {} : { secret }),
           ...(optionsOnly === undefined ? {} : { optionsOnly }),
+          ...(several === undefined ? {} : { several }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<RequestAnswer | undefined>((resolve) => (turn.wake = resolve));
@@ -444,6 +448,8 @@ class ScriptedSession implements AgentSession {
         this.#emit({ type: "commands", commands: step.commands });
       } else if (step.type === "tools") {
         this.#emit(step);
+      } else if (step.type === "compacted") {
+        this.#emit({ ...this.#state, compacted: true });
       } else if (step.type === "notice") {
         this.#emit({ type: "notice", notice: step.notice });
       } else if (step.type === "tool") {

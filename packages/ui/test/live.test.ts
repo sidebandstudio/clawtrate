@@ -26,7 +26,7 @@ import { messageRefusal, refusalFor, size } from "../src/Composer.tsx";
 import { stoppedWithLines } from "../src/LiveTurn.tsx";
 import { handoffLines, handoffWords } from "../src/live.ts";
 import type { HandoffStop } from "@clawtrate/core";
-import { availableScreen } from "../src/format.ts";
+import { availableScreen, sessionMac } from "../src/format.ts";
 import { liveFlags, type SyncPhase } from "../src/StatusStrip.tsx";
 import {
   composerFor,
@@ -156,6 +156,38 @@ describe("the status line", () => {
     expect(at({}, run({ ...using, state: "stopping" })).phrase).toBe("Stopping…");
     expect(at({ connected: false }).phrase).toBe(
       "Reconnecting. Last seen waiting while you use the Mac",
+    );
+  });
+
+  it("#8004: a chat names the Mac in use through takeover and reconnect, even without a viewer", () => {
+    const working = run();
+    const bot = { id: "otto", canUseMac: true } as Bot;
+    const at = (connection: ConnectionState, held = false, connected = true) =>
+      statusLineFor(working, transcript([working]), {
+        ...live,
+        connected,
+        personAtMac: sessionMac(connection),
+        pausedOn: pausedOn(held ? { macWaits: true } : {}, bot, connection),
+      }).phrase;
+    for (const remote of [
+      { scopes: ["read"] },
+      { scopes: ["manage"], macComputer: true },
+      { scopes: ["owner"], otherComputer: { current: true } },
+    ]) {
+      const connection = {
+        ...initialState.connection,
+        engine: true,
+        computer: "Studio Mac",
+        ...remote,
+      } as ConnectionState;
+      expect(at(connection)).toBe("Waiting while someone uses Studio Mac");
+      expect(at(connection, true)).toBe("Paused on Studio Mac");
+      expect(at(connection, false, false)).toBe(
+        "Reconnecting. Last seen waiting while someone uses Studio Mac",
+      );
+    }
+    expect(at({ ...initialState.connection, scopes: ["owner"] })).toBe(
+      "Waiting while you use the Mac",
     );
   });
 
@@ -560,6 +592,28 @@ describe("the composer during a run", () => {
     });
   });
 
+  it("#6256: over a question that takes several answers the box says to choose, not to pick one", () => {
+    const several = {
+      ...question(),
+      questions: [
+        {
+          ...{ id: "beds", header: "", question: "Which beds?", optionsOmitted: 0 },
+          options: [{ index: 0, label: "North", description: null, value: null }],
+          ...{ multiSelect: true, allowsOther: true },
+        },
+      ],
+    };
+    const asking = run({
+      state: "waiting",
+      pendingCards: [{ id: several.id, kind: "question", since: NOW }],
+    });
+    const engine = { ...otto, engine: true, canAnswer: true };
+    expect(composerFor(transcript([asking], { questions: [several] }), engine)).toMatchObject({
+      placeholder: "Type here, or choose above",
+      answers: several,
+    });
+  });
+
   it("F-468: an engine question left open after its run ends never holds a later message", () => {
     const engine = { ...otto, engine: true };
     for (const state of ["stopped", "failed", "completed"] as const) {
@@ -663,7 +717,7 @@ describe("how a run ends", () => {
     });
     expect([engine.title, engine.reason]).toEqual([
       "Otto's turn reached the time limit",
-      "Clawtrate stopped it at the time limit set in Settings › General. Send a message to pick up where it left off.",
+      "Clawtrate stopped this reply.",
     ]);
     const gateway = turnErrorOf(stopped, ending, transcript([stopped]), "task", "Otto");
     expect(gateway.title).toBe("Otto's turn reached its 10 minute limit");

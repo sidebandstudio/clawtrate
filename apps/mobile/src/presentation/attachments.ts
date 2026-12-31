@@ -9,10 +9,10 @@ import { ENGINE_ATTACHMENTS } from "@clawtrate/engine-client";
 import type { Chip } from "../attached.ts";
 import { TOUCH } from "../theme/tokens.ts";
 import {
+  attachedSize,
   DEFAULT_LIMITS,
   messageRefusal,
   refusalFor,
-  size,
 } from "../../../../packages/ui/src/file-limits.ts";
 
 export const ATTACH_WORDS = {
@@ -22,6 +22,8 @@ export const ATTACH_WORDS = {
   camera: "Camera",
   files: "Files",
   cancel: "Cancel",
+  /** Chosen, and iOS hasn't handed them over yet: the line over the box, and why Send waits. */
+  adding: "Adding your files…",
   /** Camera chosen, and iOS has the camera off for the app. */
   cameraOff: "Camera access is off for Clawtrate. Turn it on in Settings.",
   /** Camera chosen on a device with no camera, such as the Simulator. */
@@ -57,8 +59,9 @@ export function notKeptNote(names: readonly string[]): string {
 
 /** The name of the button that takes a file away, the desktop's. */
 export const removeName = (name: string) => `Remove ${name}`;
-/** A picker that didn't open. */
-export const couldNotOpen = (what: string) => `Couldn't open ${what}.`;
+/** A picker that didn't open, or one file of a pick iOS couldn't hand over, which fails them all. */
+export const nothingAdded = (what: string) =>
+  `Nothing was added from ${what}. Try again${what === ATTACH_WORDS.camera ? "" : ", or choose fewer at a time"}.`;
 /** Files a pick gave past the message's limit, which weren't added. */
 export const notAdded = (count: number, most: number) =>
   `${count === 1 ? "1 file wasn't" : `${count} files weren't`} added. A message can carry up to ${most} files.`;
@@ -138,7 +141,9 @@ export function attachedView(
     return {
       key: chip.key,
       name: chip.name,
-      line: refusal ?? (chip.unkept ? ATTACH_WORDS.notKeptIfClosed(chip.unkept) : size(chip.bytes)),
+      line:
+        refusal ??
+        (chip.unkept ? ATTACH_WORDS.notKeptIfClosed(chip.unkept) : attachedSize(chip.bytes)),
       refused: refusal !== null,
       // One the engine keeps has no copy here to show.
       picture: !chip.gone && !chip.engine && isImageType(chip.mimeType),

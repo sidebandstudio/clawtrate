@@ -191,7 +191,7 @@ async function mounted(
     invoke: (command: Record<string, unknown>) => {
       sent.push(command);
       return command.type === "listTaskModels"
-        ? Promise.resolve({ status: "ready", models: MODELS })
+        ? Promise.resolve({ status: "ready", models: state.accounts.models })
         : new Promise(() => {});
     },
   } as unknown as ClawtrateBridge;
@@ -402,6 +402,37 @@ describe("a model that doesn't count where the bot runs now", () => {
           { botId: "ada", model: "bravo/large", effort: "medium", shownEffort: "high" },
         ]);
       } else expect(page.efforts()).toEqual([]);
+    }
+  });
+
+  it("#7557: a chat previews and saves an offered effort when its next model refuses the old one", async () => {
+    for (const from of ["chat", "bot", "supported", "unspecified", "unknown levels"]) {
+      const state = stateWith({
+        binding: { effort: from === "bot" || from === "supported" ? "high" : null },
+      });
+      if (from === "chat" || from === "unknown levels") state.tasksByBot.ada![0]!.effort = "high";
+      if (from === "supported") state.tasksByBot.ada![0]!.effort = "low";
+      state.accounts.models = [
+        { ...model("bravo/large"), levels: ["low", "medium", "high"] },
+        {
+          ...model("bravo/small"),
+          ...(from !== "unknown levels" && { levels: ["low", "medium"], defaultLevel: "medium" }),
+          note: "Costs extra",
+        },
+      ];
+      const { select, sent } = await details(state);
+      const changes = from === "chat" || from === "bot";
+      expect(select.choices).toContainEqual(
+        expect.objectContaining({
+          value: "bravo/small",
+          note: changes ? "Costs extra · How hard it thinks changes to Medium" : "Costs extra",
+        }),
+      );
+      expect(sent()).toEqual([]);
+      await act(async () => select.onChoose("bravo/small"));
+      expect(sent().map((request) => request.patch)).toEqual([
+        { model: "opencode/bravo/small", ...(changes && { thinkingLevel: "medium" }) },
+      ]);
     }
   });
 

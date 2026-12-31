@@ -130,7 +130,8 @@ export function fromSnapshot(frame: Snapshot, held?: TaskRecord): TaskRecord {
     ...begun,
     ...calls,
   });
-  return frame.upToDate && held?.task && task ? withEarlier(now, held) : now;
+  if (!frame.upToDate || !held?.task || !task) return now;
+  return withEarlier(now, { ...held, order: held.turns.map(({ id }) => id) });
 }
 
 /** The page before a record's oldest message, as the engine's `task.history` reads it. */
@@ -140,6 +141,11 @@ export type EarlierPage = Pick<
 > & {
   /** On a page with none of its messages, the oldest of those the engine left out. */
   oldest?: string;
+  /**
+   * The ids of the runs from the page's to the one it was read before, whichever way, in the
+   * engine's order. None from an engine that doesn't say it.
+   */
+  order?: readonly string[];
 };
 
 /** The oldest message of the record's pages. */
@@ -202,6 +208,7 @@ export function newestRun(page: EarlierPage): EarlierPage {
     items: page.items.filter(({ turnId }) => kept.has(turnId)),
     requests: page.requests.filter(({ turnId }) => kept.has(turnId)),
     earlier: true,
+    ...(page.order && { order: page.order }),
     ...(page.calls && {
       calls: page.calls.filter(
         ({ id, startedAt }) => said.has(id) || startedAt >= messages[0]!.createdAt,
@@ -229,9 +236,42 @@ function stillApart(record: TaskRecord, page: EarlierPage): string[] {
 const ofTurn = (row: { turnId: string; id: string }) => `${row.turnId}\n${row.id}`;
 
 /**
- * The older page joined before what the record holds: each row once, oldest first. Turns go by
- * the messages that started them; one whose message is older than all held stays first.
+ * The runs held with those of an older page, in the order the engine keeps them, which isn't always
+ * their messages': one can be sent ahead of another. An engine that doesn't say its `order` leaves
+ * only the messages to go by; one whose message is older than all that are loaded stays first.
  */
+function joinedTurns(
+  held: readonly Turn[],
+  { turns: page, order }: EarlierPage,
+  messages: readonly Message[],
+): Turn[] {
+  const added = missing(held, page, (row) => row.id);
+  const ordinal = new Map(messages.map((message) => [message.id, message.ordinal]));
+  const at = (turn: Turn) => ordinal.get(turn.messageId) ?? Number.MIN_SAFE_INTEGER;
+  if (order === undefined) return [...added, ...held].sort((a, b) => at(a) - at(b));
+  const turns = [...held];
+  const here = new Set(held.map(({ id }) => id));
+  const isHere = (id: string) => here.has(id);
+  const placeOf = (id: string) => turns.findIndex((turn) => turn.id === id);
+  for (const turn of added) {
+    const place = order.indexOf(turn.id);
+    const next = order.slice(place + 1).find(isHere);
+    const last = order.slice(0, place).findLast(isHere);
+    let to = turns.length;
+    if (next !== undefined) to = placeOf(next);
+    else if (last !== undefined) to = placeOf(last) + 1;
+    else {
+      // None of its neighbors was sent, as beside a message too large to send.
+      const later = turns.findIndex((each) => at(each) > at(turn));
+      if (later !== -1) to = later;
+    }
+    turns.splice(to, 0, turn);
+    here.add(turn.id);
+  }
+  return turns;
+}
+
+/** The older page joined before what the record holds: each row once, oldest first. */
 export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
   const messages = [
     ...withCommandIds(missing(record.messages, page.messages, (row) => row.id)),
@@ -239,15 +279,11 @@ export function withEarlier(record: TaskRecord, page: EarlierPage): TaskRecord {
   ].sort((a, b) => a.ordinal - b.ordinal);
   const apart = stillApart(record, page);
   const { apart: _, ...rest } = record;
-  const ordinal = new Map(messages.map((message) => [message.id, message.ordinal]));
-  const at = (turn: Turn) => ordinal.get(turn.messageId) ?? Number.MIN_SAFE_INTEGER;
   return {
     ...rest,
     messages,
     ...(apart.length > 0 && { apart }),
-    turns: [...missing(record.turns, page.turns, (row) => row.id), ...record.turns].sort(
-      (a, b) => at(a) - at(b),
-    ),
+    turns: joinedTurns(record.turns, page, messages),
     items: [...missing(record.items, page.items, ofTurn), ...record.items],
     requests: [...missing(record.requests, page.requests, ofTurn), ...record.requests],
     earlier: page.earlier,

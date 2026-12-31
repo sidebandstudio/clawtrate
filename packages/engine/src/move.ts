@@ -33,6 +33,7 @@ import {
   writeBotFile,
   type DiskNames,
 } from "./bots/index.ts";
+import { checkFolder, type CheckedFolder } from "./bots/own-folder.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { RECEIVED_FOLDER } from "./bots/received.ts";
 import {
@@ -42,11 +43,17 @@ import {
   REFERENCES_FOLDER,
 } from "./bots/references.ts";
 import { FOLDER_UNCHECKED, recheckFolder } from "./bots/work.ts";
-import { skippedThrough, type CheckIn, type ListedCheckIn } from "./checkins/state.ts";
+import {
+  endRoutineLanding,
+  skippedThrough,
+  type CheckIn,
+  type ListedCheckIn,
+} from "./checkins/state.ts";
 import { isOfTeam } from "./checkins/team-target.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
+import { landedNotes } from "./memory/index.ts";
 import { writersLeaving } from "./moved-writer.ts";
 import type { EngineRecord } from "./record.ts";
 import type { Decider, NewEvent, Payload, Projector } from "./types.ts";
@@ -87,22 +94,22 @@ export const FOLDER_GONE = "That bot's folder isn't on this computer.";
 export const FOLDER_STAYED =
   "That bot's folder couldn't be moved to where it works for that engine.";
 /** Why a move stops at once: the home's engine is from before moves. */
-export const MOVE_TOO_OLD =
-  "The engine this computer joined is too old to take its bots. Update it, then move them again.";
+export const MOVE_TOO_OLD = "The engine this computer joined can't take bots.";
 /** Why a bot with a weekly limit stays here: a home from before the limits would drop its limit. */
 export const MOVE_NO_WEEK_LIMIT =
-  "The engine this computer joined is too old for weekly limits, so that bot's limit can't go along. Update it, or remove the limit, then move the bot again.";
+  "The engine this computer joined can't keep that bot's weekly limit.";
 /** The same for a bot that asks before each use of a tool: that home would not ask. */
 export const MOVE_NO_ASK_FIRST =
-  "The engine this computer joined is too old to ask before each use of a tool, as that bot does. Update it, then move the bot again.";
+  "The engine this computer joined can't ask before each use of a tool.";
 /** The same for anything else that limits a bot (`MOVED_LIMITS`), and the home's refusal of one it can't take. */
 export const MOVE_NO_LIMITS =
-  "The engine this computer joined can't take that bot's permissions and rules, so the bot stays here. Update Clawtrate there, then move the bot again.";
+  "The engine this computer joined can't keep that bot's permissions and rules.";
+export const MOVE_NO_ROUTINE_FILES =
+  "The engine this computer joined can't take a file this bot's routine needs.";
+export const MOVE_NO_SKIP = "The engine this computer joined can't keep the skipped run.";
 /** The home's refusal of a bot whose computer, `name`, doesn't name all of `MOVED_LIMITS`. */
 export const updateFirst = (name?: string): string =>
-  name === undefined
-    ? "Update Clawtrate on the computer that bot is on, then move it again."
-    : `Update Clawtrate on ${name}, then move the bot again.`;
+  `The Clawtrate engine on ${name ?? "the computer sending the bot"} can't send all the bot's limits.`;
 /** The home's refusal of one more bot than a person there allowed. */
 export const MOVE_TOO_MANY =
   "The engine this computer joined allowed fewer bots than that. Allow more there, then move them again.";
@@ -214,13 +221,10 @@ const MAX_ENTRIES = 20_000;
 const MAX_ROUTINES = 1000;
 
 /** Why a dropped bot isn't sent again: this computer left the engine it went to, and joined another. */
-export const MOVE_OTHER_JOIN =
-  "That bot is already on the computer it moved to, but this computer has left that one. Open Clawtrate there, choose the bot's subscription and turn its routines on.";
-export const MOVE_UNKNOWN_JOIN =
-  "This computer can't confirm where that bot went. Check the computer it moved to. If the bot is there, choose its subscription and turn its routines on.";
+export const MOVE_OTHER_JOIN = "This computer left the computer that bot moved to.";
+export const MOVE_UNKNOWN_JOIN = "This computer can't confirm where that bot went.";
 /** A home from before 0.2.190 can't finish the move of a bot dropped before joins were kept. */
-export const MOVE_UPDATE_THERE =
-  "Update Clawtrate on the computer that bot moved to, then move it again.";
+export const MOVE_UPDATE_THERE = "The engine this computer joined can't confirm the earlier move.";
 
 /** A refusal in this file's own words: what the home tells the machine, and the machine its app. */
 export class MoveRefused extends Error {}
@@ -998,14 +1002,11 @@ export async function leavingFor(
   // Only the engine it was dropped for holds what came of it: another would take it as removed.
   if (leaving.dropped && leaving.joinKey !== null && leaving.joinKey !== joinKey)
     throw new OtherJoin(leaving.joinKey ? MOVE_OTHER_JOIN : MOVE_UNKNOWN_JOIN);
-  // Refused before anything goes: the person updates that engine. Only one whose weekly limit
-  // alone keeps it here is told that removing the limit helps too.
+  // Keep every limit in force. Refuse before sending any part of the bot.
   if (!leaving.dropped) {
     // An older home ignores the file names and starts the routine without them.
     if (!routineFiles && leaving.routines.some((routine) => routine.files?.length))
-      throw new MoveRefused(
-        `A routine needs a file. Update Clawtrate on ${HOME} before moving this bot.`,
-      );
+      throw new MoveRefused(MOVE_NO_ROUTINE_FILES);
     const missing = MOVED_LIMITS.filter(
       (limit) => isLimited(leaving, limit) && !limits.includes(limit),
     );
@@ -1014,7 +1015,7 @@ export async function leavingFor(
       !limits.includes("routineSkip") &&
       leaving.routines.some((each) => each.skipThrough !== undefined)
     )
-      throw new MoveRefused("Update Clawtrate on the other computer to keep the skipped run.");
+      throw new MoveRefused(MOVE_NO_SKIP);
     // An older home would read an account from that chat without asking.
     if (leaving.readUnproven && !limits.includes("readUnproven"))
       throw new MoveRefused(MOVE_NO_LIMITS);
@@ -1074,14 +1075,14 @@ export async function moveOut(
     const { bot, tasks, dropped } = leaving;
     // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.
     const unknown = dropped && leaving.joinKey === null;
-    // Kept before anything goes.
-    if (!dropped) own.landing(from, joinKey);
+    // The first try kept this before anything went. A retry on that join writes nothing here.
+    if (!dropped && leaving.joinKey !== joinKey) own.landing(from, joinKey);
     const landed = await ask({
       part: "bot",
       ...key,
       bot: unknown ? { agent: bot.agent } : bot,
       tasks,
-      ...(dropped ? { dropped } : { limits: MOVED_LIMITS }),
+      ...(dropped ? { dropped } : { limits: MOVED_LIMITS, fresh: true }),
     }).catch((error: unknown) => {
       // It has another one, and took nothing of this.
       if (!dropped && error instanceof Error && alreadyThere(error.message) !== undefined)
@@ -1275,6 +1276,12 @@ function limitedTo(botId: string, was: Limits, now: Limits): NewEvent[] {
 }
 
 /**
+ * The chats a link still brings messages of, in the order those come: of each bot by its source,
+ * each chat's id at its machine and its task here.
+ */
+export type ArrivingChats = Map<string, Map<string, string>>;
+
+/**
  * The home's side: each part a machine sends, landed for the bot of that machine's own source
  * alone. A bot lands with no subscription chosen and its routines off, so it starts nothing here
  * until it arrives; once it has, nothing more of it is taken from the machine, wherever it works
@@ -1298,6 +1305,8 @@ export function moveLander(options: {
   agents: readonly string[],
   mayBring: (source: string) => boolean,
   once: (part: string) => boolean,
+  /** The link's own, so it ends with the link. */
+  arriving?: ArrivingChats,
 ) => Promise<Payload> {
   const { record, botsRoot, machineName, now = Date.now, carries = new Map() } = options;
   const commit = (kind: string, payload: Payload) =>
@@ -1309,7 +1318,7 @@ export function moveLander(options: {
     return written;
   };
 
-  return async (machineId, body, agents, mayBring, once) => {
+  return async (machineId, body, agents, mayBring, once, arriving = new Map()) => {
     const { from, born } = body;
     if (typeof from !== "string" || !BOT_FOLDER.test(from) || from.length > 64 || !isTime(born)) {
       throw new MoveRefused(MOVE_NOT_TAKEN);
@@ -1324,10 +1333,13 @@ export function moveLander(options: {
         throw new MoveRefused(MOVE_NOT_TAKEN);
       }
     };
+    let checked: CheckedFolder = {};
     const held = () => {
       const botId = record.view((state) => state.botOfSource(source));
       const row = botId === undefined ? undefined : record.view((state) => state.bot(botId));
-      if (row?.status !== "ready") throw new MoveRefused(MOVE_NOT_TAKEN);
+      if (row) checked = checkFolder(record, botsRoot, row.id);
+      if (row?.status !== "ready" || checked.refused !== undefined)
+        throw new MoveRefused(MOVE_NOT_TAKEN);
       return row;
     };
     /** Arrived and works on that machine: a try whose answer never reached it is told so again. */
@@ -1366,6 +1378,21 @@ export function moveLander(options: {
         const { limits: named } = body;
         const all = Array.isArray(named) && MOVED_LIMITS.every((limit) => named.includes(limit));
         if (lands && !dropped && !all) throw new MoveRefused(updateFirst(machineName?.(machineId)));
+        // Both copies may have changed. Stop before the import can touch even the settings.
+        // Earlier senders omit fresh. After a drop this may be the only copy left.
+        if (body.fresh === true && !dropped && before?.arriving) {
+          if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
+          const original = inWords(typeof name === "string" ? name : before.name);
+          const copy = inWords(before.name);
+          const where =
+            copy === original
+              ? `An unfinished copy of ${original} from the last try is on ${HOME}.`
+              : `The unfinished copy of ${original} is called ${copy} on ${HOME}.`;
+          const again = copy === original ? original : "the original";
+          throw new MoveRefused(
+            `${where} Save anything you need from it. Remove it there, then move ${again} again. ${original} is still complete here.`,
+          );
+        }
         onlyOnce();
         // Dropped there once all of it landed here, so a person here removed it since: never made
         // again, empty.
@@ -1412,6 +1439,8 @@ export function moveLander(options: {
           }
           if (task.archived === true) taken("task.archive", { taskId: taskOf(task.from) });
         }
+        const chats = (tasks as unknown as MovingTask[]).map((task) => task.from);
+        arriving.set(source, new Map(chats.map((chat) => [chat, taskOf(chat)!])));
         return { botId: row.id, arrived: false };
       }
 
@@ -1423,13 +1452,19 @@ export function moveLander(options: {
         // A task's notes are named by its task, which has another id here; others keep their name.
         const note = /^memory\/tasks\/([^/]+)\.md$/.exec(sent)?.[1];
         const taskId = note === undefined ? undefined : taskOf(note);
+        // Deleted here once the time had run out, before a person allowed more.
+        if (taskId === undefined && arriving.get(source)?.has(note!)) break;
         const name = taskId === undefined ? sent : `memory/tasks/${taskId}.md`;
         const read = Buffer.from(bytes, "base64");
         if (read.length > BOT_FILE_MAX_BYTES) break;
         try {
-          const here = readBotFileBytes(botsRoot, botId, name);
-          writeBotFile(botsRoot, botId, name, read, here.hash);
+          const here = readBotFileBytes(botsRoot, botId, name, checked.own);
+          writeBotFile(botsRoot, botId, name, read, here.hash, undefined, checked.own);
           record.keepLastLook(botId, null);
+          if (taskId !== undefined) {
+            const text = new TextDecoder().decode(read);
+            landedNotes({ record, botsRoot }, botId, taskId, text, now());
+          }
         } catch (error) {
           if (error instanceof BotError) break;
           throw error;
@@ -1468,6 +1503,12 @@ export function moveLander(options: {
         if (!entries.every(isEntry)) break;
         // Known by what it holds: a chat's parts have no names.
         onlyOnce(task, entries);
+        // A machine sends one chat after another, as it listed them: those before it are all here.
+        const missing = arriving.get(source);
+        for (const chat of missing?.has(task) ? missing.keys() : []) {
+          if (chat === task) break;
+          missing!.delete(chat);
+        }
         const taskId = taskOf(task);
         if (taskId === undefined || record.view((state) => state.task(taskId)?.botId) !== botId) {
           break;
@@ -1497,6 +1538,8 @@ export function moveLander(options: {
         const { routine } = body;
         if (!isObject(routine) || !isKey(routine.from)) break;
         onlyOnce(routine.from);
+        // Routines come after every chat.
+        arriving.delete(source);
         const { name, text, schedule, target, task, purpose, reads, deliver } = routine;
         const { googleRead, files } = routine;
         if (googleRead !== undefined && !isGoogleReads(googleRead)) break;
@@ -1717,6 +1760,7 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
   // A sign-in chosen on the machine is never chosen here, as with `bot.relocated`: once that
   // machine goes, the bot needs one chosen here.
   "bot.arrived"(db, event) {
+    endRoutineLanding(db, String(event.payload.botId));
     db.prepare(
       `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0, arrived = 1
        WHERE id = ?`,

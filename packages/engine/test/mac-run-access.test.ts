@@ -418,11 +418,81 @@ it("#6630: a run that was refused its press still leaves the Mac to another task
   await vi.waitFor(() => expect(s.pictures()).toBe(2));
   // The first run's next call needs no press, so only the check as it takes the Mac can hold it.
   go();
-  expect((await s.ended(one, 1)).said).toBe("studio is already in use.");
+  expect((await s.ended(one, 1)).said).toBe("Bo is using studio. Stop Bo first.");
   expect(s.pictures()).toBe(2);
   expect(perform.mock.lastCall![1].aborted).toBe(false);
   picture.resolve(PICTURE);
   expect(await s.ended(other, 1)).toEqual({ said: SAW, cards: 0 });
+});
+
+/** Ada's run has the Mac until `go`. `first`: what the first call of another task's run is told. */
+async function adaHasIt(people = false) {
+  const s = await studio("local", undefined, people);
+  for (const botId of Object.values(s.bots))
+    await send(s.me, "call", "computer.set", { botId, on: true });
+  const go = s.hold();
+  const ada = await s.task();
+  await s.ask(ada);
+  await vi.waitFor(() => expect(s.pictures()).toBe(1));
+  const first = async (bot: string, peer = s.me) => {
+    const taskId = await made(peer, "task.create", { botId: s.bots[bot], title: "Note" });
+    await made(peer, "message.send", { taskId, text: "Look at the Mac" });
+    return vi.waitFor(async () => {
+      const said = (await s.record(taskId)).messages.find((each) => each.role === "bot");
+      expect(said).toBeDefined();
+      return said!.text;
+    });
+  };
+  return { s, go, ada, first };
+}
+const TAKEN = "studio is already in use.";
+
+it("#7300: a bot that can't have the Mac names the bot that has it, and never itself", async () => {
+  const { s, go, ada, first } = await adaHasIt();
+  expect(await first("Bo")).toBe("Ada is using studio. Stop Ada first.");
+  // Another task of Ada's.
+  expect(await first("Ada")).toBe(TAKEN);
+  expect(s.pictures()).toBe(1);
+  go();
+  expect((await s.ended(ada, 1)).said).toBe(SAW);
+});
+
+it("#7300: with a team only the owner's own words are told which bot has the Mac", async () => {
+  const { s, go, ada, first } = await adaHasIt(true);
+  const { value } = await send(s.me, "call", "person.invite", { name: "Robin", role: "owner" });
+  const robin = await connect(s.port);
+  const { code } = value as { code: string };
+  robin.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Robin's Mac" } });
+  expect(await robin.next()).toMatchObject({ t: "welcome" });
+  expect(await first("Bo", robin)).toBe(TAKEN);
+  expect(await first("Bo")).toBe("Ada is using studio. Stop Ada first.");
+  go();
+  await s.ended(ada, 1);
+});
+
+it("#7300: a press of Check again while another bot has the Mac is told which one", async () => {
+  const s = await studio("local");
+  for (const botId of Object.values(s.bots))
+    await send(s.me, "call", "computer.set", { botId, on: true });
+  const perform = vi.mocked(s.computerHost.perform);
+  perform.mockResolvedValueOnce({ status: "unopened" });
+  const [one, other] = [await s.task(), await s.task("Bo")];
+  await s.ask(one);
+  const card = await vi.waitFor(async () => {
+    const [request] = (await s.record(one)).requests;
+    expect(request).toMatchObject({ status: "open", action: { macBlocked: "unopened" } });
+    return request!;
+  });
+  const picture = Promise.withResolvers<typeof PICTURE>();
+  perform.mockImplementationOnce(() => picture.promise);
+  await s.ask(other);
+  await vi.waitFor(() => expect(s.pictures()).toBe(2));
+  expect(await s.answer(card, offered(card, "Check again"))).toMatchObject({
+    ok: false,
+    reason: "Bo is using studio. Stop Bo first.",
+  });
+  picture.resolve(PICTURE);
+  await s.ended(other, 1);
 });
 
 it("#6630: access removed from a task settled while it waited isn't given back by its request, and it asks anew", async () => {

@@ -4,6 +4,7 @@
 import {
   initialState,
   type Bot,
+  type BotHome,
   type BotTeam,
   type BridgeCommand,
   type ClawtrateBridge,
@@ -147,6 +148,20 @@ function view(state: ClawtrateState, nav: Partial<RoutinesNav> = {}): string {
     }),
   );
 }
+
+it("#8929: with several computers the page says whose routines it lists, also when there are none", () => {
+  const title = (homes?: Partial<BotHome>[], listed = LISTED) => {
+    const page = view({ ...stateOf(listed), ...(homes && { botHomes: homes as BotHome[] }) });
+    return /<h1[^>]*>(.*?)<\/h1>/.exec(page)![1]!.replace(/<[^>]+>/g, "");
+  };
+  const mac: Partial<BotHome> = { id: "here", name: "This Mac", kind: "here", bots: [bot] };
+  const studio: Partial<BotHome> = { id: "studio", name: "Studio", kind: "code", bots: [] };
+  expect(title()).toBe("Routines");
+  expect(title([{ ...mac, current: true }])).toBe("Routines");
+  expect(title([{ ...mac, current: true }, studio])).toBe("Routines on this Mac");
+  expect(title([mac, { ...studio, current: true }], [])).toBe("Routines on Studio");
+});
+
 const draw = (chosen: string | null = null) => view(stateOf(LISTED), { bot: chosen });
 
 const editor = (editing?: Routine, given?: ClawtrateState) => {
@@ -524,9 +539,9 @@ describe("the Routines page on the engine", () => {
     onTestFinished(() => void vi.useRealTimers());
     const at = new Date(2026, 6, 15, 10).getTime();
     const job = routine("garden", "Garden", true);
-    expect(editor({ ...job, nextRunAt: at })).toContain("at 10:00 AM");
+    expect(editor({ ...job, nextRunAt: at })).toContain("at 10:00\u202fAM");
     const after = editor({ ...job, nextRunAt: at + 3_600_000, skipAt: at, skipAction: "undo" });
-    expect(after).toContain("at 11:00 AM");
+    expect(after).toContain("at 11:00\u202fAM");
     expect(after).toMatch(/Next run · Today at 11:00\sAM<br\/>Skipping · Today at 10:00\sAM</u);
     const day = 24 * 3_600_000;
     const days = (skipAt: number, nextRunAt: number) =>
@@ -1036,6 +1051,21 @@ describe("the Routines page on the engine", () => {
     expect(view(paired)).not.toContain("only while Clawtrate is open");
   });
 
+  it("#7418: a new routine's form says it runs only while the app is open, where the page does", () => {
+    const line = "Routines on this Mac run only while Clawtrate is open and this Mac is awake.";
+    expect(editor()).toContain(line);
+    // Its page says it for one already there.
+    expect(editor(LISTED[0])).not.toContain("only while Clawtrate is open");
+    const paired = stateOf(LISTED, { connection: { scopes: [], computer: "Ada's Mac" } });
+    const listed = stateOf(LISTED);
+    const unread = { ...listed, routines: { ...listed.routines, status: "loading" as const } };
+    const copied = { ...listed, engineCopied: { state: "not-here" as const } };
+    for (const state of [paired, unread, copied]) {
+      expect(view(state)).not.toContain("only while Clawtrate is open");
+      expect(editor(undefined, state)).not.toContain("only while Clawtrate is open");
+    }
+  });
+
   it("says each sent run by how its turn went, and its last one on its row", () => {
     answer([
       run({ runId: "a", turn: "running" }),
@@ -1149,12 +1179,12 @@ describe("the Routines page on the engine", () => {
   });
 });
 
-it("#6762: before saving, the editor distinguishes a fresh task, a reused task and a missing chat", () => {
+it("#6762: the editor names a reused or missing chat and keeps just the approval for a fresh task", () => {
   const current = routine("garden", "Count the plants", true);
   const state = stateOf([current]);
   state.bots = [{ ...bot, permissions: "ask" }];
   const created = editor(undefined, state);
-  expect(created).toContain("The next answer will be in a new task under Otto.");
+  expect(created).not.toContain("The next answer will be in a new task");
   const footer = created.match(/<footer[^>]*>(.*?)<\/footer>/)?.[1] ?? "";
   expect(footer).toMatch(/routine-summary.*Otto asks before changes.*Bot settings.*Create routine/);
   expect(editor(current, state)).toContain("Otto asks before changes");

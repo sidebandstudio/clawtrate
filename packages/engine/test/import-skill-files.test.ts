@@ -1,14 +1,16 @@
 import {
+  chmodSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import type * as Sync from "node:fs";
 import type * as Files from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { ScriptedAgent } from "@clawtrate/agents";
 import type * as Import from "@clawtrate/import";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -252,6 +254,21 @@ describe("a skill's files when bots come over", () => {
     expect(inBrew.sort()).toEqual([join(brew, "SKILL.md"), join(brew, "scripts", "run.sh")]);
   });
 
+  // Windows has no mark that says a file may be run.
+  it.skipIf(process.platform === "win32")(
+    "#8905: a skill's script that could be run can be run by the bot that got it, and no other file",
+    async () => {
+      const { bringOver, brew, skills } = await withBrew({
+        "scripts/run.sh": "#!/bin/sh\n",
+        "notes.md": "Grind.\n",
+      });
+      chmodSync(join(brew, "scripts/run.sh"), 0o755);
+      const at = join(skills(await bringOver()), "brew");
+      const runs = (name: string) => (statSync(join(at, name)).mode & 0o111) !== 0;
+      expect(["scripts/run.sh", "notes.md", "SKILL.md"].map(runs)).toEqual([true, false, false]);
+    },
+  );
+
   it("#2112: a program's own folder for sign-ins is named once as one, and not looked into", async () => {
     const { bringOver, brew, copied } = await withBrew({
       ".ssh/config": "Host garden\n",
@@ -281,8 +298,10 @@ describe("a skill's files when bots come over", () => {
     const e = await engine({ home: made.root, env: {} });
     const row = await e.bringOver();
     expect(left(row)).toEqual([
+      `skillFolders ${resolve("/opt/team-skills").replaceAll(sep, "/")}`,
       "skillSecretFiles skills/brew/cookies.txt",
       "skillSecretFiles skills/brew/data/export.txt",
+      "skillsOff skills/house/tidy",
     ]);
     const skills = join(e.home, "bots", String(row.bots[0]?.botId), "skills");
     expect(filesUnder(join(skills, "brew"))).toEqual(["SKILL.md"]);

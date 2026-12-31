@@ -1,0 +1,41 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This PC, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on your own Claude or ChatGPT plan. Set up the one you have.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Clawtrate found Claude Code on this PC but can't start this copy. Install Claude Code from Anthropic, then press Check again.
+      - button "Get Claude Code"
+      - button "Check again"
+      - group: Other ways
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Clawtrate found Codex on this PC but can't start this copy. Install Codex from OpenAI, then press Check again.
+      - button "Get Codex"
+      - button "Check again"
+      - group: Other ways
+  - button "Skip for now"
+  - button "Set up your first bot" [disabled]
+- status

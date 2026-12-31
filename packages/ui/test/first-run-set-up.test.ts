@@ -77,15 +77,13 @@ describe("Set up under way", () => {
     expect(installEnd(quiet, undefined)).toBeUndefined();
   });
 
-  it("never shows a command shown earlier while it checks, where it has no toggle", () => {
-    // Show command was pressed during an earlier install; Try again checks first.
-    const press = { install: "pending", command: true };
+  it("keeps the installer and its alternatives out of the initial check", () => {
+    const press = { install: "pending" };
     expect(setUpUnderWay(row("claude", "not-found"), press)).toEqual({
       title: "Checking Claude Code…",
       installer: false,
-      command: false,
     });
-    expect(setUpUnderWay(row("claude", "not-found", true), press)?.command).toBe(true);
+    expect(setUpUnderWay(row("claude", "not-found", true), press)?.installer).toBe(true);
   });
 
   it("then the engine's look turns the row Ready", () => {

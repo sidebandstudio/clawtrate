@@ -2,6 +2,7 @@
 import {
   canRemoveFolder,
   JOB_CHANGED,
+  JOB_TOO_LONG,
   EDIT_PERSONALITY,
   LabelChangedError,
   labelChangedElsewhere,
@@ -124,6 +125,12 @@ describe("a bot's files on the engine", () => {
       stamp: at,
       expected: opened,
     });
+    expect((await me.apply({ type: "readBotJob", botId })).job).toBe("Weeds the beds.");
+
+    // #8490: never the first 400 characters of it.
+    await expect(
+      me.apply({ type: "setBotJob", botId, job: "Weeds. ".repeat(80), stamp: at }),
+    ).rejects.toThrow(JOB_TOO_LONG);
     expect((await me.apply({ type: "readBotJob", botId })).job).toBe("Weeds the beds.");
 
     const memory = await me.apply({ type: "readMemory", botId, path: "MEMORY.md" });
@@ -740,6 +747,16 @@ describe("Undo of a delete that kept the bot's folder", () => {
     await until(other.client, (state) => state.bots.some((each) => each.id === botId));
     expect(await undo()).toEqual({ kind: "restored" });
     expect(sent()).toHaveLength(1);
+  });
+
+  it("#7389: with its name taken meanwhile in another window the bot is back with a number, and says so", async () => {
+    const { address, me, botId, tasks, undo } = await deleted();
+    const other = await peer(address);
+    await connected(other.client);
+    await bot(other, "Ada");
+    expect(await undo()).toEqual({ kind: "restored", name: "Ada 2" });
+    expect(me.client.state.bots.map((each) => each.name).toSorted()).toEqual(["Ada", "Ada 2"]);
+    expect(me.client.state.tasksByBot[botId]).toEqual(tasks);
   });
 
   it("#4726: with another folder in its place the bot stays deleted, and Undo works once that is gone", async () => {

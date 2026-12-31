@@ -23,6 +23,7 @@
     "test/new-bot.test.ts",
     "test/first-bot.test.ts",
     "test/composer-menus.test.ts",
+    "test/at-files.test.ts",
     "test/status-line.test.ts",
     "test/send-modes.test.ts",
     "test/search-screen.test.ts",

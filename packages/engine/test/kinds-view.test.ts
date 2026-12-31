@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { answerForKinds, listsByKind, shellForKinds } from "../src/kinds-view.ts";
 import { createAsker } from "../src/tasks/asking.ts";
-import { KINDS_READ_UNNAMED, offerUnreleased } from "../src/wire/frames.ts";
+import { KINDS_READ_UNNAMED, offerUnreleased, type ShellConnection } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
@@ -68,6 +68,25 @@ const agentsOf = (shell: Frame) => ({
 });
 
 describe("the agent kinds a connection is sent", () => {
+  it("#8823: an app isn't told that access is paused for a bot whose kind it can't read", () => {
+    const { held } = record();
+    const desk: ShellConnection = {
+      id: "desk",
+      provider: "google",
+      address: "desk@example.com",
+      state: "connected",
+      scopes: [],
+      connectedAt: 1,
+      grants: [],
+      heldBots: ["bot-1", "otto"],
+    };
+    const shell = { ...held.shell(), connections: [desk] };
+    const heldFor = (...kinds: string[]) =>
+      shellForKinds(shell, new Set(kinds)).connections![0]!.heldBots;
+    expect(heldFor("codex", "claude")).toEqual(["bot-1"]);
+    expect(heldFor("codex", "claude", "opencode")).toEqual(["bot-1", "otto"]);
+  });
+
   it("an app that names none is sent Codex and Claude Code alone", async () => {
     const { held } = record();
     const { port } = await serve(held);

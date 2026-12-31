@@ -6,6 +6,7 @@ import {
   type MemoryEntry,
   type MemoryScope,
 } from "@clawtrate/core";
+import { featureUpdateWords } from "../feature-update-words.ts";
 import { machineName } from "../format.ts";
 
 /** A stored edit keeps no source (null). An older draft without one began as plain words and can only be copied. */
@@ -17,7 +18,7 @@ export const sameItem = (a: MemoryEntry, b: MemoryEntry) =>
   a.id === b.id && a.revision === b.revision;
 
 export const engineTooOld = (connection: ConnectionState) =>
-  `Update Clawtrate on ${machineName(connection)} to make this change.`;
+  featureUpdateWords("memory", machineName(connection)).line;
 
 /** A profile has no bot. An edit stays with the item and file version the person saw. */
 export function memoryEdits(
