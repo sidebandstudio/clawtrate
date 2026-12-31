@@ -6,6 +6,7 @@ import "./row-gestures.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
+  JOB_TOO_LONG,
   readBotFile,
   sha256Hex,
   utf8Bytes,
@@ -720,5 +721,37 @@ describe("a Clawtrate bot file added on iPhone", () => {
     await press(one(renderer, "import-send"));
     await settle(() => closed.length > 0);
     expect(named(chat, "Wren")).toMatchObject({ id: closed[0], permissions: "full" });
+  });
+
+  it("#8490: on iPhone, the import review keeps all of a job that is too long and says so, and Add Bot waits until it fits", async () => {
+    const chat = await engineChat([]);
+    const long = "Keeps the garden. ".repeat(40).trim();
+    const bytes = writeBotFile(WREN);
+    const pickers = {
+      read: async () => Buffer.from(bytes).toString("base64"),
+      remove: () => {},
+    } as unknown as Pickers;
+    const opened = {
+      ...{ uri: "file:///app/Documents/Inbox/wren.json", name: "wren.json" },
+      ...{ mimeType: "application/json", bytes: bytes.length },
+    };
+    const closed: Array<string | null> = [];
+    const renderer = await drawOver(
+      chat,
+      (state) =>
+        createElement(ImportSheet, { state, opened, onClose: (open) => void closed.push(open) }),
+      { runtime: chat.runtime({ pickers } as never) },
+    );
+    await settle(() => all(renderer, "import-job").length > 0);
+    await settle(() => !textOf(one(renderer, "import-settings")).includes("Reading"));
+    await act(async () => one(renderer, "import-job").props.onChangeText(long));
+    expect(one(renderer, "import-job").props.value).toBe(long);
+    expect(textOf(one(renderer, "import-job-too-long"))).toBe(JOB_TOO_LONG);
+    expect(one(renderer, "import-send").props.accessibilityState).toMatchObject({ disabled: true });
+    await act(async () => one(renderer, "import-job").props.onChangeText("Keeps the garden."));
+    expect(all(renderer, "import-job-too-long")).toHaveLength(0);
+    await press(one(renderer, "import-send"));
+    await settle(() => closed.length > 0);
+    expect(named(chat, "Wren")).toBeDefined();
   });
 });

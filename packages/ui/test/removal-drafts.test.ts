@@ -245,6 +245,26 @@ const send = {
   files: [],
   quotes: [],
 };
+it.each([
+  ["held", "gone"],
+  ["engine", "sent"],
+  ["unread", "gone"],
+  ["unread", undefined],
+])(
+  "#8066: Remove Computer ignores a missing reading file after restart (%s, %s)",
+  async (list, missing) => {
+    const name = `clawtrate.draft-${list}-files.${DRAFT}`;
+    const placeholder = { ...file.info, id: "pdf", reading: { key: "beds", page: 3 }, missing };
+    storage.set(name, JSON.stringify([placeholder]));
+    await ask();
+    expect(described()).toEqual([KEEPS]);
+    await act(() => tree!.unmount());
+    storage.set(name, JSON.stringify([placeholder, file.info]));
+    await ask();
+    expect(described()).toEqual([KEEPS, WARNS]);
+  },
+);
+
 it.each<[string, () => void]>([
   ["a reply in a thread", () => writeDraft('["engine:e1","moss","beds","m1"]', WORDS)],
   ["an answer on a card", () => keepWords(`${DRAFT}|q1|question`, WORDS)],

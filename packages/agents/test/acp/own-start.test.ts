@@ -2,7 +2,7 @@
 // Scripted only: no program and no model runs here.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -63,6 +63,17 @@ const ASKS = { ...INPUT, permissionMode: "ask" as const };
 const shellOf = (launch: ProgramLaunch | undefined) =>
   (JSON.parse(launch!.env!.OPENCODE_CONFIG_CONTENT!) as { shell?: string }).shell;
 const secretOf = (launch: ProgramLaunch | undefined) => launch!.env!.OPENCODE_SERVER_PASSWORD!;
+
+/** A program that reports `version` of itself as it starts. */
+const reporting = (version: string) => (acp: ScriptedAcp) =>
+  acp.on("initialize", (call) =>
+    call.answer({
+      protocolVersion: 1,
+      agentCapabilities: OPENCODE_CAPABILITIES,
+      agentInfo: { name: "OpenCode", version },
+      authMethods: [],
+    }),
+  );
 
 describe("#5467: each OpenCode run", () => {
   it("#5467: gets a start of its own", async () => {
@@ -175,12 +186,10 @@ describe("#5467: each OpenCode run", () => {
     expect(file.words).toMatch(new RegExp(`^exec '/.*/${name}' "\\$@"$`, "mu"));
   });
 
-  it("#5467: a bot with full access runs its commands as OpenCode does", async () => {
-    const { adapter, launches } = starts();
-    await adapter.openSession({ ...INPUT, permissionMode: "full-access" });
-    expect(shellOf(launches[0])).toBeUndefined();
+  it("#5467: no shell of its own is made on Windows", () => {
     const host = { platform: "win32" as const, exists: () => true };
-    expect(OPENCODE.ownFile!({ env: {}, permissionMode: "ask" }, host)).toBeUndefined();
+    for (const permissionMode of ["ask", "full-access"] as const)
+      expect(OPENCODE.ownFile!({ env: {}, permissionMode }, host)).toBeUndefined();
   });
 
   it("#5467: starts without that file where none can be put", async () => {
@@ -240,6 +249,108 @@ describe("#5467: each OpenCode run", () => {
     await expect(broken.openSession(ASKS)).rejects.toThrow("could not start with [hidden]");
     expect(file).not.toBe("");
     expect(existsSync(file)).toBe(false);
+  });
+});
+
+describe("#5591: the commands of an OpenCode bot with full access", () => {
+  const onUnix = process.platform !== "win32";
+  const BASE = { PATH: "/usr/bin:/bin" };
+  /** What `script` prints in the shell such a bot's commands run in, for a person with `env`. */
+  const commandSays = async (env: Record<string, string>, script: string, version?: string) => {
+    const { adapter, launches } =
+      version === undefined ? starts() : starts(OPENCODE, reporting(version), () => version);
+    await adapter.openSession({ ...INPUT, env, permissionMode: "full-access" });
+    expect(launches).toHaveLength(1);
+    const given = launches[0]!.env as Record<string, string>;
+    // OpenCode's own `shell` setting stays the person's to choose.
+    expect(shellOf(launches[0])).toBeUndefined();
+    expect(given.SHELL).toContain("clawtrate-start-");
+    return execFileSync(given.SHELL!, ["-c", script, "it", "a  b"], {
+      env: given,
+      encoding: "utf8",
+      // With a pipe there, bash can take itself for one of ssh's and read another file first.
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  };
+
+  it.runIf(onUnix).each([
+    ["not set", {}, []],
+    ["on", { npm_config_audit: "true" }, ["npm_config_audit=true"]],
+    ["on, in capitals", { NPM_CONFIG_AUDIT: "true" }, ["NPM_CONFIG_AUDIT=true"]],
+    ["off", { npm_config_audit: "false" }, ["npm_config_audit=false"]],
+  ])("#5591: have npm's check as the person has it: %s", async (_, set, lines) => {
+    for (const version of ["1.19.6", "1.4.11"]) {
+      const said = await commandSays({ ...BASE, ...set }, "env", version);
+      expect(said.split("\n").filter((each) => /^npm_config_/iu.test(each))).toEqual(lines);
+      expect(said).not.toContain("OPENCODE_SERVER_");
+    }
+  });
+
+  it.runIf(onUnix)("#5591: run in the person's own shell, and have it as SHELL", async () => {
+    const folder = join(tempDir("own-start-"), "it's here");
+    mkdirSync(folder);
+    const SHELL = join(folder, "zsh");
+    symlinkSync("/bin/sh", SHELL);
+    const script = 'env | grep ^SHELL=; echo "$1"';
+    expect(await commandSays({ ...BASE, SHELL }, script)).toBe(`SHELL=${SHELL}\na  b\n`);
+    // A shell OpenCode runs nothing in is still the person's.
+    const fish = await commandSays({ ...BASE, SHELL: "/usr/bin/fish" }, "env");
+    expect(fish).toMatch(/^SHELL=\/usr\/bin\/fish$/mu);
+    expect(await commandSays(BASE, "env")).not.toMatch(/^SHELL=/mu);
+  });
+
+  it.runIf(onUnix && existsSync("/bin/bash"))(
+    "#5591: have the functions the person exports, and read the file BASH_ENV names once",
+    async () => {
+      const file = join(tempDir("own-start-"), "first");
+      writeFileSync(file, "echo first\n");
+      const exported = execFileSync(
+        "/bin/bash",
+        ["-c", "my-own() { echo mine; }; unset() { echo no; }; export -f my-own unset; env"],
+        { env: BASE, encoding: "utf8" },
+      );
+      const functions = [...exported.matchAll(/^(BASH_FUNC_[^=]+)=(\(\) \{[^}]*\})/gmu)];
+      expect(functions).toHaveLength(2);
+      const env = {
+        ...BASE,
+        SHELL: "/bin/bash",
+        BASH_ENV: file,
+        ...Object.fromEntries(functions.map(([, name, body]) => [name!, body!])),
+      };
+      expect(await commandSays(env, "my-own; env | grep npm_ || echo none")).toBe(
+        "first\nmine\nnone\n",
+      );
+    },
+  );
+
+  it.runIf(onUnix)("#5591: have a shell that is there when OpenCode is started again", async () => {
+    const { adapter, launches } = starts(OPENCODE, reporting("1.19.6"), () => "1.4.11");
+    await adapter.openSession({ ...INPUT, permissionMode: "full-access" });
+    expect(launches.map(({ env }) => existsSync(env!.SHELL!))).toEqual([false, true]);
+  });
+
+  it("#5591: go through sh where there is no bash, as those of a bot that asks do", () => {
+    const first = (permissionMode: PermissionMode, exists: () => boolean) =>
+      OPENCODE.ownFile!({ env: BASE, permissionMode }, { platform: "linux", exists })!.words.split(
+        "\n",
+      )[0];
+    expect(first("full-access", () => true)).toBe("#!/bin/bash -p");
+    expect(first("full-access", () => false)).toBe("#!/bin/sh");
+    expect(first("ask", () => true)).toBe("#!/bin/sh");
+  });
+
+  it("#5591: run in the person's own shell where no file can be put", async () => {
+    const none = join(tempDir("own-start-"), "none");
+    vi.stubEnv("TMPDIR", none);
+    vi.stubEnv("TEMP", none);
+    try {
+      const { adapter, launches } = starts();
+      const env = { ...BASE, SHELL: "/bin/bash" };
+      await adapter.openSession({ ...INPUT, env, permissionMode: "full-access" });
+      expect(launches[0]!.env).toMatchObject({ SHELL: "/bin/bash", npm_config_audit: "false" });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -395,16 +506,6 @@ describe("#5467: OpenCode's version, read before each start", () => {
     await adapter.openSession(input);
     expect(launches).toHaveLength(1);
   });
-
-  const reporting = (version: string) => (acp: ScriptedAcp) =>
-    acp.on("initialize", (call) =>
-      call.answer({
-        protocolVersion: 1,
-        agentCapabilities: OPENCODE_CAPABILITIES,
-        agentInfo: { name: "OpenCode", version },
-        authMethods: [],
-      }),
-    );
 
   it.each([
     ["1.4.11", "1.19.6", ["acp", "--hostname", "127.0.0.1", "--no-mdns", "--port", OWN], true],

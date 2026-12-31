@@ -18,7 +18,7 @@ import { TEAM_CHAT_WORDS } from "../src/team-chat/words.ts";
 import { undoOnOffer } from "../src/undo-shortcut.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { OutcomeUnknownError } from "../../engine-client/src/errors.ts";
-import { bot, engine, peer, until, type Peer } from "../../engine-client/test/engine.ts";
+import { bot, engine, peer, stamp, until, type Peer } from "../../engine-client/test/engine.ts";
 import {
   SETTLED_WORDS,
   SETTLE_BUSY,
@@ -272,6 +272,52 @@ describe("F-769: Settle in the rail's task block", () => {
       "the reopened task to be open",
     );
     expect(me.client.state.bots.find((b) => b.id === ottoId)?.archivedTasks).toBeUndefined();
+
+    await act(async () => {
+      tree.unmount();
+    });
+  });
+  it("#8882: Undo puts a settled chat back unread when it was, and read when it was read", async () => {
+    storage.clear();
+    const { address } = await engine([
+      [{ type: "say", pieces: ["Read."] }],
+      [{ type: "say", pieces: ["Checked."] }],
+    ]);
+    const me = await peer(address);
+    const ottoId = await bot(me, "Otto");
+    const task = (key: string) => me.client.state.tasksByBot[ottoId]?.find((t) => t.key === key);
+    const keys: string[] = [];
+    for (const label of ["Read the report", "Check the logs"]) {
+      const { key } = await me.apply({ type: "createTask", botId: ottoId, text: label, label });
+      keys.push(key);
+      await until(me.client, () => task(key)?.status === "done");
+    }
+    const [report, logs] = keys as [string, string];
+    await me.apply({
+      ...{ type: "markTask", key: logs, unread: true, opened: false },
+      stamp: stamp(me.client),
+    });
+    await until(me.client, () => task(logs)?.unread === true);
+
+    const tree = await drawRail(me);
+    await pressBot(tree, ottoId);
+    const unread = (key: string) => rowOf(tree, key)[0]?.props["data-unread"];
+    expect([unread(report), unread(logs)]).toEqual([false, true]);
+    for (const [key, title] of [
+      [report, "Read the report"],
+      [logs, "Check the logs"],
+    ] as const) {
+      await press(circleOf(tree, title)[0]!, { currentTarget: ROW });
+      await waitUntil(() => rowOf(tree, key).length === 0, "the settled row to leave");
+      const undo = notice(tree)!
+        .findAllByProps({ type: "button" })
+        .find((button) => textOf(button) === "Undo")!;
+      await press(undo);
+      await waitUntil(() => rowOf(tree, key).length === 1, "Undo to put the task back");
+    }
+    await waitUntil(() => unread(logs) === true, "the chat to be unread again");
+    expect(unread(report)).toBe(false);
+    expect(notice(tree)).toBeUndefined();
 
     await act(async () => {
       tree.unmount();

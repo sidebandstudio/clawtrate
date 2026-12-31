@@ -27,6 +27,7 @@ import {
 import { focusNextFrame } from "../chat-focus.ts";
 import { Markdown } from "../Markdown.tsx";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
+import { isMac, shortcutKeys } from "../shortcut-keys.ts";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
 import { NextDraft, Note } from "../bots/parts.tsx";
 import { useMarkdownPreview } from "../bots/Personality.tsx";
@@ -491,7 +492,7 @@ function Sheet({
             type="button"
             className="button"
             data-variant="primary"
-            title="Save changes (⌘S or Ctrl+S)"
+            title={`Save changes (${shortcutKeys("⌘S")}${isMac() ? " or Ctrl+S" : ""})`}
             disabled={!unsaved || saving || outcome?.kind === "changed" || tooLongError !== null}
             onClick={save}
           >

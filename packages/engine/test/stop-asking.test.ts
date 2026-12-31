@@ -36,8 +36,7 @@ const CARD = {
   stopAsking: "asked",
   prompt:
     "Let Ada work without asking you first? From its next run, Ada changes things and runs " +
-    "commands without asking you. This run still asks. You can turn Ask before changes back on " +
-    "in Ada's settings.",
+    "commands without asking you. This run still asks. Ask before changes can be turned back on.",
   options: [
     { id: "stop_asking", label: "Allow" },
     { id: "decline", label: "Don't allow" },

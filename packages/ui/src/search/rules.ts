@@ -66,7 +66,7 @@ export const SEARCH_WORDS = {
   notConnectedOn: (on: string, sources = "Messages and files") =>
     `${sources} weren't searched. Clawtrate isn't connected to ${on}.`,
   /** With several computers, whose bots and chats are found by name everywhere (#7325). */
-  onlyOn: (on: string) => `Only messages and files on ${on} were searched.`,
+  onlyOn: (on: string, sources = "messages and files") => `Only ${sources} on ${on} were searched.`,
   placeholder: "Search bots, tasks, messages, files, links, routines and settings",
   /** On the engine, which can't search routines yet (`asksRoutines`). */
   placeholderOnEngine: "Search bots, tasks, messages, files, links and settings",
@@ -85,6 +85,8 @@ export const SEARCH_WORDS = {
   /** After the bot or sender of a result in a settled chat, and after its title as it is read. */
   settled: "Settled",
   settledTitle: (title: string) => `${title}, settled`,
+  moreSettled: "Show more settled chats",
+  settledFailed: "Couldn't load more settled chats.",
   /** The person's saved answers, listed by the button beside the field. */
   savedLoading: "Loading saved answers…",
   savedNone: "No saved answers yet. Choose Save answer from a reply’s More menu.",

@@ -1,6 +1,6 @@
 - region "Waiting for approval":
   - heading "Waiting for approval" [level=2]
-  - paragraph: Only Clawtrate on Studio, where desk@example.com was connected, can send this email.
+  - paragraph: Clawtrate on Studio, where desk@example.com was connected, can send this email.
   - article "The email":
     - term: From
     - definition: desk@example.com

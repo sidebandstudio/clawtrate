@@ -189,3 +189,80 @@ test("#6606: a task's Library opened while its computer is offline says it isn't
     await own.back();
   }
 });
+
+test("#8858: a file open from the bot's workspace is read again once the bot changes it, with an edit or with a command", async ({
+  page,
+}) => {
+  const botId = await seedBot(own.url, "Plover");
+  await seedTask(own.url, botId, "Shore plan");
+  own.write(botId, { [PLAN]: "Count the nests.\n" });
+  await page.goto(own.url);
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Plover(,|$)/ });
+  if ((await bot.getAttribute("aria-expanded")) !== "true") await bot.click();
+  await page
+    .getByRole("list", { name: "Plover's tasks" })
+    .getByTestId("task")
+    .filter({ hasText: "Shore plan" })
+    .click();
+  await expect(field(page)).toBeVisible();
+  if (!(await pane(page).isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await pane(page).getByRole("tab", { name: "Library" }).click();
+  await files(page)
+    .getByRole("button", { name: /^Plover's workspace, all files/ })
+    .click();
+  await files(page)
+    .getByRole("button", { name: /^notes,/ })
+    .click();
+  await plan(page).click();
+  const reader = pane(page).getByTestId("file-reader");
+  await expect(reader).toContainText("Count the nests.");
+
+  await send(page, "Revise the plan.");
+  own.write(botId, { [PLAN]: "Count the nests, then the chicks.\n" });
+  own.release();
+  await expect(reader).toContainText("then the chicks");
+  await expect(reader).toContainText("Updated just now");
+  own.release();
+  await expect(page.getByTestId("transcript").getByText(SAID.revised)).toBeVisible();
+
+  // A command names no file it wrote.
+  await send(page, "One busy run.");
+  own.write(botId, { [PLAN]: "Count the nests at low tide.\n" });
+  own.release();
+  await expect(page.getByTestId("transcript").getByText(SAID.done)).toBeVisible();
+  await expect(reader).toContainText("at low tide");
+});
+
+test("#8859: a page open from the bot's workspace is drawn again when only its styles change", async ({
+  page,
+}) => {
+  const botId = await seedBot(own.url, "Turnstone");
+  await seedTask(own.url, botId, "Shore site");
+  own.write(botId, {
+    "index.html": '<link rel="stylesheet" href="site.css"><h1>Shore walks</h1>\n',
+    "site.css": "h1 { color: rgb(10, 120, 60); }\n",
+  });
+  await page.goto(own.url);
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Turnstone(,|$)/ });
+  if ((await bot.getAttribute("aria-expanded")) !== "true") await bot.click();
+  await page
+    .getByRole("list", { name: "Turnstone's tasks" })
+    .getByTestId("task")
+    .filter({ hasText: "Shore site" })
+    .click();
+  await expect(field(page)).toBeVisible();
+  if (!(await pane(page).isVisible())) await page.keyboard.press("ControlOrMeta+\\");
+  await pane(page).getByRole("tab", { name: "Library" }).click();
+  await files(page)
+    .getByRole("button", { name: /^Turnstone's workspace, all files/ })
+    .click();
+  await files(page)
+    .getByRole("button", { name: /^index\.html,/ })
+    .click();
+  const title = files(page).frameLocator('[data-testid="page-frame"]').getByRole("heading");
+  await expect(title).toHaveCSS("color", "rgb(10, 120, 60)");
+  await send(page, "One busy run.");
+  own.write(botId, { "site.css": "h1 { color: rgb(120, 10, 60); }\n" });
+  own.release();
+  await expect(title).toHaveCSS("color", "rgb(120, 10, 60)");
+});

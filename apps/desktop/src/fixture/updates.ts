@@ -219,8 +219,20 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
             target: version,
             track: selectedTrack,
             running: observed,
+            // quit=not-read: its record of the quit is there and can't be read.
+            ...(params.get("quit") === "not-read" && { quit: "not-read" as const }),
           }
         : null,
+    // `failed=VERSION`: on Windows, the hand-over of that version failed before this offer.
+    // `noroom=VERSION`: and a restart into that one since then stopped for too little room.
+    ...(params.has("failed") && {
+      lastFailure: {
+        version: params.get("failed")!,
+        track: selectedTrack,
+        state: states["installer-failed"],
+        noRoom: params.get("noroom") ?? undefined,
+      },
+    }),
     install: installFor(initialState),
     idleInstall: true,
     // `leave=on`: the update also installs by itself.

@@ -3,17 +3,20 @@
 // made-up bridge; every name, link and command is made up.
 import {
   initialState,
+  readWorkInvitation,
   type BridgeCommand,
   type ClawtrateBridge,
   type ConnectionState,
   type HostInfo,
   type OtherComputer,
+  type WorkCode,
 } from "@clawtrate/core";
 import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
 import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as clipboard from "../src/clipboard.ts";
 
 type Instance = {
   type: unknown;
@@ -133,6 +136,33 @@ const press = (label: string) =>
 
 const LINK = "clawtrate://pair?host=mac.example.com&code=MADEUPCODEABCDEFGHIJ";
 const made = { kind: "made", link: LINK, expiresAtMs: Date.now() + 60_000 };
+const workCode = (): Extract<WorkCode, { kind: "made" }> => ({
+  kind: "made",
+  code: "MADEUPCODEABCDEFGHIJ",
+  expiresAt: Date.now() + 60_000,
+  host: "office.example.net",
+  engineId: "12345678-1234-4567-8901-123456789abc",
+  key: "A".repeat(43),
+});
+
+async function expectWorkCode(answer: ReturnType<typeof workCode>) {
+  expect(text()).not.toContain(answer.code);
+  const copy = vi.spyOn(clipboard, "copyText").mockResolvedValue("copied");
+  try {
+    await press("Copy code");
+    expect(copy).toHaveBeenCalledTimes(1);
+    expect(readWorkInvitation(copy.mock.calls[0]?.[0])).toEqual({
+      host: answer.host,
+      engineId: answer.engineId,
+      code: answer.code,
+      via: "key",
+      fingerprint: answer.key,
+    });
+  } finally {
+    copy.mockRestore();
+  }
+}
+
 const gone = { kind: "no-key", why: "gone" } as const;
 const sheet = (answer: typeof gone | { kind: "no-key"; why: "unreadable" } = gone) =>
   createElement(ThisMacPhoneSheet, {
@@ -224,6 +254,36 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     expect(text()).toContain("mac.example.com, the address you gave.");
   });
 
+  it.each(["failed", "rejected"])(
+    "#8532: a new code for an address that isn't made (%s) leaves the old code's sheet, with the address and why under its field",
+    async (how) => {
+      const answer = how === "failed" ? { kind: "failed" } : Promise.reject(new Error("Gone"));
+      if (answer instanceof Promise) answer.catch(() => {});
+      await mount(
+        createElement(ThisMacPhoneSheet, {
+          connection: mine,
+          initial: { kind: "offer" },
+          onClose() {},
+        }),
+        { phoneAddressCode: [{ ...made, expiresAtMs: Date.now() - 60_000 }, answer] },
+      );
+      const field = () => shown.root.findAll((node) => node.type === "input")[0]!;
+      await press("Have a secure address?");
+      await act(async () =>
+        field().props.onChange!({ target: { value: "https://mac.example.com" } }),
+      );
+      await press("Make a code");
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(text()).toContain("This code has expired.");
+      });
+      await press("Make a new code");
+      expect(text()).not.toContain("Making a code…");
+      expect(text()).toContain("Couldn't make a code. Press Try again.");
+      expect(field().props.value).toBe("https://mac.example.com");
+    },
+  );
+
   it("#4551: the Sharing card has Make a new key in place of Try again, and turns nothing on itself", async () => {
     await mount(createElement(ThisMacSharing, { connection: mine }), {
       engineKeyRenew: [{ kind: "made" }],
@@ -237,13 +297,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
   });
 
   it("#4551: Add a computer makes the key and then its code, but only on this Mac's own engine", async () => {
-    const code = {
-      kind: "made",
-      code: "MADEUPCODEABCDEFGHIJ",
-      expiresAt: Date.now() + 60_000,
-      host: null,
-      engineId: "engine-made-up",
-    };
+    const code = workCode();
     const page = createElement(AddPage, { home: "this Mac", homeAtStart: "This Mac", onSsh() {} });
     await mount(page, { workCode: [gone, code], engineKeyRenew: [{ kind: "made" }] });
     await press("Make a code");
@@ -251,7 +305,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     await press("Make a new key");
     await press("Make a new key");
     expect(asked).toEqual(["workCode", "engineKeyRenew", "workCode"]);
-    expect(text()).toContain(code.code);
+    await expectWorkCode(code);
     await act(() => shown.unmount());
 
     const there = createElement(AddPage, { home: "studio", homeAtStart: "studio", onSsh() {} });
@@ -261,7 +315,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     expect(buttons()).not.toContain("Make a new key");
     await press("Try again");
     expect(asked).toEqual(["workCode", "workCode"]);
-    expect(text()).toContain(code.code);
+    await expectWorkCode(code);
   });
 
   it.each([
@@ -346,7 +400,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
     const phone = (name: string) =>
       createElement(OtherPhone, { other: { name }, ask: 0, onAsked() {} });
     const add = (home: string) => createElement(AddPage, { home, homeAtStart: home, onSsh() {} });
-    const work = { kind: "made", code: "MADEUPCODE", host: null, expiresAt: Date.now() + 60_000 };
+    const work = workCode();
     for (const [why, words] of [
       ["gone", KEY_GONE],
       ["unreadable", KEY_UNREADABLE],
@@ -367,6 +421,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
         expect(asked).toEqual([asks]);
         await press("Make a new key");
         expect(asked).toEqual([asks, "backgroundEngineNewKey", asks]);
+        if (asks === "workCode") await expectWorkCode(work);
         expect(text()).not.toContain(words);
         expect(text()).not.toContain("Terminal");
         await act(() => shown.unmount());
@@ -550,13 +605,6 @@ describe("#5752: a key that can't be read is asked for once more before a new on
     let answer = (_answer: unknown) => {};
     const promise = new Promise((resolve) => (answer = resolve));
     return { promise, answer: (value: unknown) => act(async () => answer(value)) };
-  };
-  const code = {
-    kind: "made",
-    code: "MADEUPCODEABCDEFGHIJ",
-    expiresAt: Date.now() + 60_000,
-    host: null,
-    engineId: "engine-made-up",
   };
   const tunnel = { available: true, on: true, ours: true };
 
@@ -800,6 +848,7 @@ describe("#5752: a key that can't be read is asked for once more before a new on
     };
     const phone = createElement(OtherPhone, { other: { name: "this Mac" }, ask: 0, onAsked() {} });
     const add = createElement(AddPage, { home: "this Mac", homeAtStart: "This Mac", onSsh() {} });
+    const code = workCode();
     for (const [page, asks, answer, asking] of [
       // The device's button keeps its words while it asks (#5146).
       [phone, "otherComputerPhoneCode", made, "Try again"],
@@ -822,8 +871,10 @@ describe("#5752: a key that can't be read is asked for once more before a new on
       await press("Cancel");
       await press("Try again");
       expect(asked).toEqual([asks, asks, asks]);
-      expect(text()).toContain("MADEUPCODEABCDEFGHIJ");
-      if (page === phone) await act(() => shown.unmount());
+      if (page === phone) {
+        expect(text()).toContain("MADEUPCODEABCDEFGHIJ");
+        await act(() => shown.unmount());
+      } else await expectWorkCode(code);
     }
   });
 });

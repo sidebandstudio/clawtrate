@@ -467,12 +467,10 @@ test.describe("bot teams, one size", () => {
 
   test("#4322: the page says which bots the lead can't reach", async ({ page }) => {
     const settings = await open(page, "dark", "apart");
-    await expect(
-      settings.getByText(
-        "Otto doesn't take messages from Pip. Allow them in Otto's settings first.",
-      ),
-    ).toBeVisible();
+    await expect(settings.getByText("Otto doesn't take messages from Pip.")).toBeVisible();
     await picture(page, "settings-bot-teams-apart-dark-1440.png");
+    await settings.getByRole("button", { name: "Message permissions for Otto" }).click();
+    await expect(page.getByTestId("bot-messages").getByRole("button")).toBeFocused();
   });
 
   test("#4322: a lead that asks first is said on the page and where the lead is chosen", async ({

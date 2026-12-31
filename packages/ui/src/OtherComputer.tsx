@@ -4,6 +4,9 @@
 
 import {
   firstChoice,
+  readWorkInvitation,
+  isWorkInvitationText,
+  type WorkInvitation,
   GIVE_UP_MS,
   longRestartLine,
   loopbackHost,
@@ -77,6 +80,7 @@ import {
 } from "./setup/machine-words.ts";
 import { cannotMark, OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 import { problemLine, WIFI_WORDS } from "./ThisMacPhone.tsx";
+import { WorkConsent } from "./setup/WorkConsent.tsx";
 import { CodeFirst, WhereCode } from "./WhereCode.tsx";
 
 /** The device session that engine ended: revoked there, or unused for 30 days. */
@@ -105,8 +109,7 @@ export const OTHER_WORDS = {
   thatComputer: "that computer",
   where: "Where do I get one?",
   openThere: "Clawtrate is open on that computer",
-  openThereLine:
-    "On the other computer: Settings › Computers › This Mac or This PC › Connect a phone or computer, then Copy code.",
+  openThereLine: "In Connect a phone or computer, press Make a code, then Copy code.",
   phones: "Phones and other computers",
   phone: "Connect a phone or computer",
   phoneLine: (name: string) => `Makes a setup code for ${name}.`,
@@ -132,8 +135,8 @@ export const OTHER_WORDS = {
     `Check that it's awake with Clawtrate open, and on the same Wi-Fi as ${here}.`,
   /** The same, where macOS seems to hold the app back from that network; `button`: what to press then. */
   checkHeldBack: (button: string) =>
-    `Clawtrate may be switched off for your local network. Switch it on in System Settings › Privacy & Security › Local Network, then press ${button}.`,
-  openSettings: "Open System Settings",
+    `macOS may be blocking Clawtrate on your local network. Allow access, then press ${button}.`,
+  openSettings: "Open Local Network",
   /** Before a Mac's first connection to its local network, which macOS asks the person about. */
   asksForLan: (here: string) => `If ${here} asks to find devices on local networks, choose Allow.`,
   tryNow: "Try now",
@@ -187,9 +190,8 @@ export const OTHER_WORDS = {
   addedOffline: (name: string) => `${name} was added, but it's offline now.`,
   addedEnded: (name: string) =>
     `${name} was added, but it's no longer connected. To use it again, paste a new setup code.`,
-  /** The same of one added over SSH, which its page connects again. */
-  addedEndedSsh: (name: string) =>
-    `${name} was added, but it's no longer connected. Connect it again from its page in Computers.`,
+  /** A setup that finished before the computer ended its session. */
+  addedEndedSsh: (name: string) => `${name} was added, but it's no longer connected.`,
   retry: "Retry",
   failed: (name: string) => `Couldn't connect to ${name}.`,
   /** When Try now can't start a fresh connection (saved details gone, or refused for good). */
@@ -249,10 +251,11 @@ export type SheetProblem = {
 export function addedNote(
   home: BotHome | undefined,
   name: string,
-): { line: string; press?: "retry" | "paste" } | null {
+): { line: string; press?: "retry" | "paste" | "setup" } | null {
   if (home === undefined) return { line: MACHINES_WORDS.gone(name) };
   if (home.connected) return null;
-  if (home.ended && home.kind === "ssh") return { line: OTHER_WORDS.addedEndedSsh(name) };
+  if (home.ended && home.kind === "ssh")
+    return { line: OTHER_WORDS.addedEndedSsh(name), press: "setup" };
   if (home.ended) return { line: OTHER_WORDS.addedEnded(name), press: "paste" };
   if (home.connecting) return { line: OTHER_WORDS.added(name) };
   return { line: OTHER_WORDS.addedOffline(name), press: "retry" };
@@ -281,6 +284,7 @@ export function AddedNote({
   return (
     <div className="other-added" data-testid="added-note">
       <p role="status">{note?.line}</p>
+      {note?.press === "setup" && home && <SetupAgain key={home.id} home={home} />}
       {note?.press === "retry" && home && (
         <RetryHome homeId={home.id} name={homeInside({ ...home, name: name! })} />
       )}
@@ -290,6 +294,60 @@ export function AddedNote({
         </button>
       )}
     </div>
+  );
+}
+
+/** Repeat the Add this sheet can follow, including its trust and join questions. */
+function SetupAgain({ home }: { home: BotHome }) {
+  const bridge = useBridge();
+  const { connection } = useClawtrateState();
+  const { busyLine, why, turnAway, clear } = useTurnedAway();
+  const [failed, setFailed] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const machine = connection.machine;
+  const entry = machine?.list?.find((each) => each.id === home.id);
+  const run = machine?.run;
+  if (
+    !entry?.revoked ||
+    entry.unfinished ||
+    entry.removal ||
+    home.replaced ||
+    run?.status !== "done" ||
+    run.opened !== false ||
+    run.again ||
+    run.name !== entry.target
+  )
+    return null;
+  const start = async () => {
+    if (starting) return;
+    // The saved computer or the add on screen could have changed before the press.
+    const current = bridge.getState().connection.machine;
+    if (current !== machine) return setFailed(true);
+    if (busyLine) return turnAway();
+    clear();
+    setFailed(false);
+    setStarting(true);
+    const result = await bridge
+      .invoke({ type: "machineAdd", name: entry.target, by: THIS_WINDOW })
+      .catch(() => null);
+    setStarting(false);
+    if (result?.state === "busy") turnAway();
+    else if (result?.state !== "started") setFailed(true);
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="button"
+        data-size="sm"
+        aria-disabled={starting || undefined}
+        onClick={() => void start()}
+      >
+        Set up again
+      </button>
+      {why && <p role="alert">{why}</p>}
+      {failed && <p role="alert">{OTHER_WORDS.failed(homeInside(home))}</p>}
+    </>
   );
 }
 
@@ -494,7 +552,12 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
         button: MACHINE_WORDS.connect,
       };
     case "key-not-kept":
-      return { title: MACHINE_WORDS.keyNotKept(name), line: [MACHINE_WORDS.keyNotKeptLine(host)] };
+      return {
+        title: MACHINE_WORDS.keyNotKept(name),
+        line: [MACHINE_WORDS.keyNotKeptLine(host)],
+        info: [MACHINE_WORDS.keyNotKeptInfo(host)],
+        byCode: true,
+      };
     case "sign-in-failed":
       if (gaveUp.passphrase) {
         const words = passphraseWords(name, here);
@@ -1328,7 +1391,7 @@ export function SavePairing({ home, later }: { home: BotHome; later?: () => void
     >
       <div className="b-confirm">
         <h2 id="save-pair-title">Couldn’t save this connection</h2>
-        <p id="save-pair-line">{line} You can try again in Settings → Computers.</p>
+        <p id="save-pair-line">{line}</p>
         {problem}
         <div className="b-actions">
           <button type="button" className="button" onClick={later}>
@@ -1588,6 +1651,8 @@ export function ConnectOtherSheet({
     why.current = busyLine;
   }, [busyLine]);
   const [text, setText] = useState(adding?.text ?? initial);
+  // Only an edit or Paste opens a work invitation. Never a link delivered by the system.
+  const [work, setWork] = useState<{ text: string; invitation: WorkInvitation } | null>(null);
   // What the host read, for the text it read: a read of older text is never shown.
   const [held, setRead] = useState<{ text: string; read: OtherComputerRead } | null>(null);
   const read = held?.text === text && text.trim() !== "" ? held.read : null;
@@ -1604,6 +1669,10 @@ export function ConnectOtherSheet({
   // The link is read by the host as it is pasted or typed; nothing dials until Connect.
   useEffect(() => {
     if (text.trim() === "") return;
+    if (isWorkInvitationText(text)) {
+      setRead({ text, read: { kind: "invalid" } });
+      return;
+    }
     let current = true;
     bridge.invoke({ type: "otherComputerRead", text }).then(
       (answer) => current && setRead({ text, read: answer }),
@@ -1664,9 +1733,24 @@ export function ConnectOtherSheet({
       },
     );
   };
-  // Only a setup link comes back from the clipboard, through the host; anything else is refused.
   // A newer paste or an edit supersedes the clipboard read, including its error.
   const pasteTurn = useRef(0);
+  const changeCode = (value: string) => {
+    if (busy) return;
+    pasteTurn.current++;
+    setProblem(null);
+    const invitation = readWorkInvitation(value);
+    if (invitation) {
+      setText("");
+      const platform = bridge.info.setup?.platform;
+      if ((platform && platform !== "darwin") || !bridge.joinWork)
+        return setProblem({
+          line: "Paste this code in Clawtrate on the Mac where the bots will work.",
+        });
+      setWork({ text: value, invitation });
+    } else setText(value);
+  };
+  // Only a setup link or work invitation comes back through the host.
   const notALink = { line: OTHER_WORDS.problems.invalid };
   const paste = () => {
     if (!bridge.pasteSetupLink) return document.getElementById(fieldId)?.focus();
@@ -1675,14 +1759,14 @@ export function ConnectOtherSheet({
       (link) => {
         if (turn !== pasteTurn.current) return;
         if (link === null) return setProblem(notALink);
-        setProblem(null);
-        setText(link);
+        changeCode(link);
       },
       () => {
         if (turn === pasteTurn.current) setProblem(notALink);
       },
     );
   };
+  if (work) return <WorkConsent {...work} onClose={onClose} />;
   return (
     <Dialog kind="confirm" labelledBy="other-title" onClose={onClose} testId="other-computer">
       <ConnectOtherBody
@@ -1701,12 +1785,7 @@ export function ConnectOtherSheet({
           if (link) next.current = link;
           void bridge.invoke({ type: "otherComputerCancel" });
         }}
-        onText={(changed) => {
-          if (busy) return;
-          pasteTurn.current++;
-          setText(changed);
-          setProblem(null);
-        }}
+        onText={changeCode}
         onPaste={paste}
         onConnect={connect}
         onWhere={() => setWhere(true)}
