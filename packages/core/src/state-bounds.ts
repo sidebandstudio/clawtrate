@@ -1782,6 +1782,7 @@ const connection = object<ConnectionState>()({
   botTeams: FLAG,
   botTeamProposals: FLAG,
   botTeamOpen: FLAG,
+  botTeamPause: FLAG,
   routineRestore: FLAG,
   sendsAtReset: FLAG,
   sendsRunAgain: FLAG,
@@ -2253,6 +2254,7 @@ const task = flagged<Task>()({
     from: person,
     routine: FLAG,
   }),
+  teamHeld: FLAG,
   teamChat: object<TeamChat>()({
     teamId: ID,
     route: ENUM,
@@ -2892,6 +2894,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
   cantMakeBots: FLAG,
   runsHeld: FLAG,
   reviewsStarts: FLAG,
+  projectFolders: FLAG,
   connections: object<ConnectionsState>()({
     readsAsk: FLAG,
     reviewed: NUMBER,
@@ -3009,6 +3012,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
           role: text(BOT_TEAM_ROLE_MAX_CHARS * 6 + 2),
           removed: NAME,
           unreachable: ENUM,
+          paused: FLAG,
         }),
       ),
     }),
@@ -3042,6 +3046,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
   }),
   people: NUMBER,
+  hasTeam: FLAG,
   joining: object<Joining>()({
     letIn: FLAG,
     requests: list(

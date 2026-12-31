@@ -27,6 +27,8 @@ describe("what a real engine is started with", () => {
       "computer",
       "env",
       "importFrom",
+      // A Mac alone says whether its home was copied from another.
+      ...(process.platform === "darwin" ? ["serial"] : []),
       "trash",
     ]);
     expect([...options.agents.keys()].toSorted()).toEqual([...KNOWN_AGENTS].toSorted());

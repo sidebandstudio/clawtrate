@@ -4200,6 +4200,8 @@ export interface ShellTask extends Task {
    * before it.
    */
   activityAt?: number | null;
+  /** The first run waits for this helper to resume on its team. */
+  teamHeld?: true;
   /**
    * It is a chat of a bot team that is not removed, to a connection that follows with `botTeams`.
    * Its own bot leads in it, whoever leads the team now.
@@ -4586,6 +4588,8 @@ export interface BotTeam {
 }
 
 export interface BotTeamMember {
+  /** New work from this team waits until resumed. */
+  paused?: true;
   botId: string;
   /** What it does in the team, in the person's words: it allows the bot nothing. Empty for none. */
   role: string;
@@ -4948,6 +4952,8 @@ export interface Shell {
   cantMakeBots?: true;
   /** It holds a bot to what the person saw (`ReviewedStart`); absent from an engine before that. */
   reviewsStarts?: true;
+  /** This connection may preview a project on this engine for New bot. */
+  projectFolders?: true;
   /**
    * With a team, to a device that is nobody's until it is marked: it reads and stops runs, and is
    * refused every other change. Its app offers none.
@@ -5658,9 +5664,10 @@ export type ServerFrame =
        * asks (`follow`). An app lists its Bot teams page only after this. What else a team can do is
        * told inside: `proposals`, that a bot can propose one, and `botTeam.create` and
        * `botTeam.update` take the `proposal` they were reviewed from and write its receipt or refuse
-       * whole; `open`, that a team can talk in the open (`BotTeamRoute`).
+       * whole; `open`, that a team can talk in the open (`BotTeamRoute`), and `pause`, that a
+       * helper can wait without changing who is on the team.
        */
-      botTeams?: { proposals?: true; open?: true };
+      botTeams?: { proposals?: true; open?: true; pause?: true };
       /** It keeps apps: the `app.*` commands and reads, and a shell that carries them (`follow`). */
       apps?: true;
       /** Deleting a bot keeps its saved apps. */

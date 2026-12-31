@@ -481,7 +481,11 @@ export const TASK_COMMANDS = {
       await client.command("request.skip", { turnId: request.turnId, requestId: request.id });
       return;
     }
-    const payload = { turnId: request.turnId, requestId: request.id, answer };
+    const payload = {
+      ...{ turnId: request.turnId, requestId: request.id, answer },
+      // An engine from before it takes the answer as it did.
+      ...(command.liveOnly && { liveOnly: true }),
+    };
     // A private one goes once. After a drop its question says whether it is needed again.
     if (request.secret)
       await client.commandOnce("request.answer", payload, `private-answer:${randomId()}`);

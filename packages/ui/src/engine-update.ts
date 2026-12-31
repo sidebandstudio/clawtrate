@@ -290,7 +290,11 @@ export function workingBots(
   statuses: readonly string[] = ["running", "queued", "waiting"],
 ): { who: string; one: boolean } | null {
   const names = state.bots
-    .filter((bot) => state.tasksByBot[bot.id]?.some(({ status }) => statuses.includes(status)))
+    .filter((bot) =>
+      state.tasksByBot[bot.id]?.some(
+        ({ status, teamHeld }) => !teamHeld && statuses.includes(status),
+      ),
+    )
     .map((bot) => bot.name);
   if (names.length === 0) return null;
   const [first, second] = names;

@@ -31,7 +31,10 @@ function causeOf(error: RunError | null): HelpCause | null {
 }
 
 /** `check` with the reason the engine recorded for the run, or that it recorded none. */
-export function withReason(check: HelpCheck, state: Read): HelpCheck {
+export function withReason(
+  check: HelpCheck,
+  state: Read & Pick<ClawtrateState, "bots">,
+): HelpCheck {
   if (check.id !== "attempt" || check.outcome !== "problem") return check;
   const error = errorOf(state);
   const { canManage } = state.connection;
@@ -46,16 +49,20 @@ export function withReason(check: HelpCheck, state: Read): HelpCheck {
       };
     case "free-models": {
       const now = state.help?.checkedAt ?? 0;
-      const next = canManage
-        ? "Try again later or choose a model from another provider."
-        : "Try again later.";
+      const line = "This run reached the limit for free models.";
+      const until = error?.resetsAt;
+      const canChoose =
+        canManage &&
+        !state.connection.onlyReads &&
+        state.connection.status === "connected" &&
+        state.bots.some((bot) => bot.id === state.help?.subject?.botId);
       return {
         ...check,
-        line: "This run reached the limit for free models.",
-        instead:
-          error?.resetsAt !== undefined && error.resetsAt > now
-            ? `${HELP_ASK_WORDS.limitUntil(untilWords(error.resetsAt, now))} ${next}`
-            : next,
+        line:
+          until !== undefined && until > now
+            ? `${line} ${HELP_ASK_WORDS.limitUntil(untilWords(until, now))}`
+            : line,
+        ...(canChoose ? { fix: "model" as const } : {}),
       };
     }
   }

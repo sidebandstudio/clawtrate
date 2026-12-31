@@ -102,9 +102,7 @@ export interface OfferedFile {
 /** A file that didn't come from the computer it is on; its message is what the bot is told. */
 export class NotTakenError extends Error {
   constructor(why: NotCarried | "too-many" | "too-slow", name: string, from: string) {
-    super(
-      `${WHY[why](name, from)} ${why === "too-many" ? "Try again later." : "Nothing was sent."}`,
-    );
+    super(`${WHY[why](name, from)} Nothing was sent.`);
   }
 }
 const notWhole = (name: string, from: string) => `${name} didn't arrive whole from ${from}.`;
@@ -114,7 +112,7 @@ const WHY: Record<ConstructorParameters<typeof NotTakenError>[0], typeof notWhol
   changed: (name) => `${name} changed or was moved before all of it was sent.`,
   "no-room": (name) =>
     `There isn't enough free space for ${name} on the computer this chat is kept on.`,
-  "too-many": (_, from) => `${from} has sent as many files as it can in 24 hours.`,
+  "too-many": (_, from) => `${from} would exceed its 24-hour transfer limit.`,
   "too-slow": (name, from) => `${name} took too long to come from ${from}.`,
 };
 

@@ -2,7 +2,7 @@
 // takes from an event. A name, a text or an error of Slack's never leaves this file for a log.
 import type { ChatFace, ChatSendFailure } from "@clawtrate/core";
 import { CHAT_CARD_MAX, CHAT_PART_MAX, chatLength } from "@clawtrate/core";
-import { namesAnother } from "./links.ts";
+import { namesAnother, withoutPlaceLinks } from "./links.ts";
 import { within } from "./room.ts";
 
 export const SLACK_SCOPES = [
@@ -206,7 +206,7 @@ const BOLD = new RegExp(`\\*\\*(?!\\s)([^\\n]${RUN})(?<!\\s)\\*\\*`, "g");
 const STRUCK = new RegExp(`~~(?!\\s)([^\\n]${RUN})(?<!\\s)~~`, "g");
 // Every pattern here reads a character a bounded number of times, whatever a bot writes.
 function linked(text: string, kept: (link: string) => string): string {
-  return text
+  return withoutPlaceLinks(text)
     .replace(
       /!?\[([^[\]\n]{0,1000})\]\((https?:\/\/[^\s()|]+(?:\([^\s()|]*\)[^\s()|]*)*)\)/g,
       (_, name: string, url: string) =>

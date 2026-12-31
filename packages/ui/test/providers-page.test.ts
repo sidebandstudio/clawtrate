@@ -251,6 +251,31 @@ describe("Settings › Providers' subscriptions", () => {
     );
   });
 
+  it("#8636: Providers says when a signed-in subscription needs a paid plan on its row and its page", () => {
+    const state = folded();
+    for (const id of ["claude:claude", "claude:work"]) {
+      const accounts = state.accounts.accounts.map((account) => {
+        if (account.id !== id) return account;
+        const { plan: _plan, ...withoutPlan } = account;
+        return {
+          ...withoutPlan,
+          ...(id === "claude:work" && { ownSignIn: "needs-plan" as const }),
+          namesNoPaidPlan: true as const,
+        };
+      });
+      const next = { ...state, accounts: { ...state.accounts, accounts } };
+      const rows = rowsOf(providers(next), "providers");
+      const warned = rows.filter((row) => row.includes("Needs a paid plan"));
+      expect(warned).toHaveLength(1);
+      expect(warned[0]).toContain(`data-account="${id}"`);
+      expect(warned[0]).toContain('<span data-tone="warn">Needs a paid plan</span>');
+      expect(providers(next, BOTS, id)).toContain("<dd>Needs a paid plan</dd>");
+    }
+    // Codex supplied no plan name and made no such report.
+    expect(providers(state)).not.toContain("Needs a paid plan");
+    expect(providers(state, BOTS, "codex:codex")).not.toContain("Needs a paid plan");
+  });
+
   it("#4656: more bots than fit: three faces, then how many more", () => {
     const many = ["A", "B", "C", "D", "E"].map((name) => bot(name));
     const account = folded().accounts.accounts.find((each) => each.id === "claude:claude")!;

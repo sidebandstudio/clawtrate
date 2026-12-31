@@ -376,6 +376,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
       task.activityAt !== updatedAt && { activityAt: task.activityAt }),
     ...(task.teamPreviewBy && { teamPreviewBy: task.teamPreviewBy }),
     ...(task.askedFromChat && { askedFromChat: task.askedFromChat }),
+    ...(task.teamHeld && { teamHeld: task.teamHeld }),
     ...(task.teamChat && { teamChat: teamChatOf(task.teamChat) }),
     ...routineOf(task),
     ...routineRunOf(task),
@@ -697,12 +698,16 @@ export function foldShell(
   const makesNone = shell.cantMakeBots === true;
   const runsHeld = shell.runsHeld === true;
   const reviews = shell.reviewsStarts === true;
+  const projects = shell.projectFolders === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const checksTurnLimit = shell.checksTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
   const ownersAlone = shell.ownersAlone === true;
   // A device that is nobody's changes nothing that `manage` lets one change.
   const onlyReads = shell.onlyReads === true;
+  // A shared engine names the viewer, except on a device that belongs to nobody yet.
+  // The people list alone can't tell us this: a Member never gets it.
+  const hasTeam = shell.you !== undefined || ownersAlone || onlyReads;
   const didOnlyRead = state.connection.onlyReads === true;
   const canManage =
     !onlyReads &&
@@ -732,6 +737,7 @@ export function foldShell(
     serviceLinks === state.serviceLinks &&
     connections === state.connections &&
     people === state.people &&
+    hasTeam === state.hasTeam &&
     sameTeams &&
     sameApps &&
     shell.removedAppsWithoutBot === state.removedAppsWithoutBot &&
@@ -752,6 +758,7 @@ export function foldShell(
     makesNone === (state.cantMakeBots === true) &&
     runsHeld === (state.runsHeld === true) &&
     reviews === (state.reviewsStarts === true) &&
+    projects === (state.projectFolders === true) &&
     sameWork &&
     sameCopied &&
     sameJoining
@@ -773,6 +780,7 @@ export function foldShell(
     cantMakeBots: _none,
     reviewsStarts: _reviews,
     runsHeld: _held,
+    projectFolders: _projects,
     ...known
   } = others;
   const {
@@ -809,6 +817,7 @@ export function foldShell(
     ...(makesNone && { cantMakeBots: true as const }),
     ...(runsHeld && { runsHeld: true as const }),
     ...(reviews && { reviewsStarts: true as const }),
+    ...(projects && { projectFolders: true as const }),
     bots,
     tasksByBot: sameTasks ? state.tasksByBot : tasksByBot,
     ...(taskNews && { taskNews }),
@@ -822,6 +831,7 @@ export function foldShell(
     ...(work && { engineWork: sameWork ? state.engineWork! : work }),
     ...(copied && { engineCopied: sameCopied ? state.engineCopied! : copied }),
     ...(people !== undefined && { people }),
+    hasTeam,
     ...(joining && { joining: sameJoining ? state.joining! : joining }),
     ...(sameLan && sameTunnel && sameOwner
       ? {}

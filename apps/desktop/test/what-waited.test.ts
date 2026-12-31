@@ -4,6 +4,7 @@
 import type { NoticeState, Task } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
+  MAX_CHOICE_WAIT_MS,
   SAY_MISSED_MS,
   SAY_WAITING_BY_MS,
   SAY_WAITING_MS,
@@ -96,7 +97,10 @@ async function host({
     },
     clearTimer: (timer) => void ((timer as Timer).done = true),
     changed: () => app.changed(),
-    chosen: () => void app.opened.push(`task on ${app.home[0]}`),
+    // Late, it only takes what it waited for: the window came with the press.
+    chosen: (late) => void app.opened.push(`${late ? "later " : ""}task on ${app.home[0]}`),
+    comeForward: () => void app.opened.push("window"),
+    unreached: (id) => void app.opened.push(`no answer from ${id[0]}`),
     showWaiting: () => void app.opened.push(`list on ${app.home[0]}`),
   });
   /** The settings' own line, up to here: with no press, which looks at the clock itself. */
@@ -397,17 +401,186 @@ describe("what still waits when notifications come on again by the clock", () =>
       expect(run.shown).toHaveLength(1);
     });
 
-    it("#5276: with what waits it is one notification, which opens the list", async () => {
+    it("#5276: with what waits it is one notification, which stays for the routine", async () => {
       const run = await morning([asks(OTTO), asks(PIP), failed]);
       expect(run.said()).toEqual(["Clawtrate: 2 things need you, and 1 routine couldn't finish."]);
       // Answered on the phone: it stays for the routine, and goes with what a later one covers.
       run.has([failed]);
       expect(run.shown[0]!.up).toBe(true);
-      run.shown[0]!.press();
-      expect(run.app.opened).toEqual(["list on a"]);
       expect((await morning([asks(OTTO), failed])).said()).toEqual([
         "Clawtrate: 1 thing needs you, and 1 routine couldn't finish.",
       ]);
+    });
+
+    it("#7164: a press opens the list while a question waits, then the routine, the one that failed first", async () => {
+      const pressed = async (left: Task[]) => {
+        const run = await morning([asks(OTTO), asks(PIP), failed, finished]);
+        run.has(left);
+        run.shown[0]!.press();
+        return { opened: run.app.opened, key: run.notifications.take()?.taskKey };
+      };
+      expect(await pressed([asks(PIP), failed, finished])).toEqual({ opened: ["list on a"] });
+      expect(await pressed([failed, finished])).toEqual({ opened: ["task on a"], key: BACKUP });
+      // A read or removed failure leaves the other result. A new session is a different chat.
+      expect(await pressed([finished])).toEqual({ opened: ["task on a"], key: finished.key });
+      expect(await pressed([{ ...failed, unread: false }, finished])).toEqual({
+        opened: ["task on a"],
+        key: finished.key,
+      });
+      expect(await pressed([{ ...failed, sessionId: "new" }])).toEqual({ opened: ["window"] });
+      // Once all the chats are gone, macOS has already withdrawn the summary.
+      expect(await pressed([])).toEqual({ opened: [] });
+    });
+
+    it("#7277: one for routines alone opens a result that is still there, and with none the window", async () => {
+      const pressed = async (left: Task[]) => {
+        const run = await morning([failed, finished]);
+        run.has(left);
+        run.shown[0]!.press();
+        return { opened: run.app.opened, key: run.notifications.take()?.taskKey };
+      };
+      expect(await pressed([failed, finished])).toEqual({ opened: ["task on a"], key: BACKUP });
+      expect(await pressed([finished])).toEqual({ opened: ["task on a"], key: finished.key });
+      // A new chat in the place of the old one is not that result.
+      expect(await pressed([{ ...failed, sessionId: "new" }])).toEqual({ opened: ["window"] });
+    });
+
+    it("#7164: with the routine's computer reconnecting, a press opens it once that is back", async () => {
+      const run = await host({ now: at(21), computers: [HOME, OTHER] });
+      await run.notifications.setQuiet(NIGHT);
+      await run.until(at(23));
+      run.has([asks(OTTO)]);
+      run.has([failed], OTHER);
+      await run.until(at(12, 0, 24));
+      run.has([]);
+      run.away(OTHER);
+      run.shown[0]!.press();
+      expect(run.app.opened).toEqual(["window"]);
+      run.back([failed], OTHER);
+      expect(run.app.opened).toEqual(["window", "later task on b"]);
+      expect(run.notifications.take()).toMatchObject({ taskKey: BACKUP });
+    });
+
+    /** One that failed on another computer, and what is here, said together the morning after. */
+    const onTwo = async (here: Task[]) => {
+      const run = await host({ now: at(21), computers: [HOME, OTHER] });
+      await run.notifications.setQuiet(NIGHT);
+      await run.until(at(23));
+      run.has(here);
+      run.has([failed], OTHER);
+      await run.until(at(12, 0, 24));
+      expect(run.shown).toHaveLength(1);
+      return run;
+    };
+
+    it("#7164: a question seen answered stays answered when its computer is lost before the press", async () => {
+      const run = await onTwo([asks(OTTO)]);
+      run.has([]);
+      run.away();
+      run.has([failed], OTHER);
+      run.shown[0]!.press();
+      expect(run.app.opened).toEqual(["task on b"]);
+      expect(run.notifications.take()).toMatchObject({ taskKey: BACKUP });
+      // Not seen answered: it may still wait.
+      const unknown = await onTwo([asks(OTTO)]);
+      unknown.away();
+      unknown.has([failed], OTHER);
+      unknown.shown[0]!.press();
+      expect(unknown.app.opened).toEqual(["list on a"]);
+    });
+
+    it("#7277: the one that failed is waited for, and the next opens once that is gone or the wait is over", async () => {
+      const pressed = async () => {
+        const run = await onTwo([finished]);
+        run.away(OTHER);
+        run.shown[0]!.press();
+        expect(run.app.opened).toEqual(["window"]);
+        return run;
+      };
+      const back = await pressed();
+      back.back([failed], OTHER);
+      expect(back.app.opened).toEqual(["window", "later task on b"]);
+      const gone = await pressed();
+      gone.back([], OTHER);
+      expect(gone.app.opened).toEqual(["window", "later task on a"]);
+      expect(gone.notifications.take()).toMatchObject({ taskKey: finished.key });
+      const over = await pressed();
+      await over.until(over.app.now + MAX_CHOICE_WAIT_MS);
+      expect(over.app.opened).toEqual(["window", "later task on a", "no answer from b"]);
+      // The person went on to something else meanwhile.
+      const used = await pressed();
+      used.notifications.used();
+      used.back([], OTHER);
+      expect(used.app.opened).toEqual(["window"]);
+    });
+
+    it("#7277: with both computers lost, the next is waited for no longer than the first would be", async () => {
+      const run = await onTwo([finished]);
+      run.away(OTHER);
+      run.away();
+      run.shown[0]!.press();
+      const start = run.app.now;
+      await run.until(start + MAX_CHOICE_WAIT_MS - 1);
+      run.back([], OTHER);
+      expect(run.app.opened).toEqual(["window"]);
+      await run.until(start + MAX_CHOICE_WAIT_MS);
+      expect(run.app.opened).toEqual(["window", "no answer from a"]);
+    });
+
+    it("#7164 #7366: the window it brings opens nothing pressed before it", async () => {
+      const run = await morning([asks(OTTO), failed]);
+      run.has([asks(OTTO), failed, task(PIP)]);
+      run.has([asks(OTTO), failed, asks(PIP)]);
+      // The window is still opening when the older one is pressed, and nothing is left of that.
+      run.shown[1]!.press();
+      // Keep the summary up but replace the routine's session, so it no longer opens.
+      run.has([asks(PIP), { ...failed, sessionId: "new" }]);
+      expect(run.shown[0]!.up).toBe(true);
+      run.shown[0]!.press();
+      expect(run.app.opened).toEqual(["task on a", "window"]);
+      expect(run.notifications.take()).toBeNull();
+    });
+
+    it("#7164: a new pairing after a press cannot take the previous person's routine", async () => {
+      const run = await onTwo([asks(OTTO)]);
+      run.has([]);
+      run.away(OTHER);
+      run.shown[0]!.press();
+      expect(run.app.opened).toEqual(["window"]);
+      run.asAnother([{ ...failed, cantWrite: true }], OTHER);
+      expect(run.app.opened).toEqual(["window"]);
+      expect(run.notifications.take()).toBeNull();
+    });
+
+    it("#7277: a fallback keeps its pairing through the wait and the window handoff", async () => {
+      const run = await onTwo([finished]);
+      run.away(OTHER);
+      run.shown[0]!.press();
+      run.asAnother([{ ...finished, cantWrite: true }]);
+      await run.until(run.app.now + MAX_CHOICE_WAIT_MS);
+      expect(run.app.opened).toEqual(["window", "no answer from b"]);
+      expect(run.notifications.take()).toBeNull();
+
+      const opening = await onTwo([finished]);
+      opening.has([], OTHER);
+      opening.shown[0]!.press();
+      expect(opening.app.opened).toEqual(["task on a"]);
+      opening.asAnother([{ ...finished, cantWrite: true }]);
+      expect(opening.notifications.take()).toBeNull();
+    });
+
+    it("#7164 #7277: one goes away once its computer is connected as somebody else", async () => {
+      for (const here of [
+        [asks(OTTO), failed],
+        [failed, finished],
+      ]) {
+        const run = await morning(here);
+        run.away();
+        run.back(here);
+        expect(run.shown[0]!.up).toBe(true);
+        run.asAnother(here);
+        expect(run.shown[0]!.up).toBe(false);
+      }
     });
 
     it("#5276: one that finished is said too, a brief by its own notification", async () => {

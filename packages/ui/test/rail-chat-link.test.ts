@@ -222,6 +222,8 @@ function scriptedHost(first: ClawtrateState) {
 
 const waitingShown = vi.fn(() => true);
 const openedChat = vi.fn();
+/** The request the chat about to open is told to go to. */
+const cardShown = vi.fn();
 /** The sidebar is inert, as under the Work drawer or a whole-window file. Read as Rail draws. */
 let railInert = false;
 /** The window shows one pane at a time, as on a phone. */
@@ -253,6 +255,7 @@ function RailOnState() {
     onOpen: openedChat,
     onShowList: () => {},
     onShowWaiting: waitingShown,
+    onShowCard: cardShown,
     onOpenSettings: () => {},
     onNewBot: () => {},
     inert: railInert,
@@ -418,6 +421,7 @@ describe("A chat link taken while another computer connects", () => {
     page.clear();
     waitingShown.mockClear();
     openedChat.mockClear();
+    cardShown.mockClear();
     railInert = false;
     railOnePane = false;
     vi.spyOn(window, "addEventListener").mockImplementation((type: string, listener: unknown) => {
@@ -994,6 +998,34 @@ describe("A chat link taken while another computer connects", () => {
     expect(needs(app)).toHaveLength(1);
     await act(async () => (needs(app)[0]!.props.onClick as () => void)());
     expect(app.state().botHomeId).toBe("studio");
+  });
+
+  it("#6447: a row of Needs you opens its chat at the very request it names, also on another computer", async () => {
+    const here = await launch(asking(windowOn("here", "connected")));
+    await act(async () => (needs(here)[0]!.props.onClick as () => void)());
+    expect(here.commands).toEqual([]);
+    expect(cardShown.mock.calls).toEqual([["agent:otto:main", "q-1"]]);
+    expect(openedChat).toHaveBeenCalledTimes(1);
+    cardShown.mockClear();
+    openedChat.mockClear();
+
+    // The chat of the same key here is never told of Studio's request.
+    const app = await launch(onStudio(windowOn("here", "connected")));
+    let told = 0;
+    moved = (state) => {
+      told = cardShown.mock.calls.length;
+      return state;
+    };
+    try {
+      await act(async () => (needs(app)[0]!.props.onClick as () => void)());
+      await app.settle();
+    } finally {
+      moved = (state) => state;
+    }
+    expect(told).toBe(0);
+    expect(app.state().botHomeId).toBe("studio");
+    expect(cardShown.mock.calls).toEqual([["agent:otto:main", "q-1"]]);
+    expect(openedChat).toHaveBeenCalledTimes(1);
   });
 
   it("#6432: one request shows the list and a late computer adds its own row with the same id", async () => {

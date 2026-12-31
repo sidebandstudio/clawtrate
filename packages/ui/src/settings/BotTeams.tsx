@@ -30,6 +30,8 @@ import {
   useState,
   type RefObject,
 } from "react";
+import { createPortal } from "react-dom";
+import { Menu } from "../Menu.tsx";
 import { composing } from "../held-keys.ts";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
@@ -44,6 +46,7 @@ import {
   EditIcon,
   LockIcon,
   MessageIcon,
+  MoreIcon,
   PlusIcon,
   SparkIcon,
   TryIcon,
@@ -684,7 +687,35 @@ export function BotTeamsSection({
               {team.goal && <p className="sp-team-goal">{team.goal}</p>}
               <SettingsCard testId="team-roles">
                 {rows.map((row) => (
-                  <TeamBot key={row.botId} row={row} lead={lead} />
+                  <TeamBot
+                    key={`${team.id}:${row.botId}`}
+                    row={row}
+                    lead={lead}
+                    busy={busy}
+                    onPause={
+                      canManage &&
+                      connection.botTeamPause &&
+                      connection.status === "connected" &&
+                      !connection.saved &&
+                      !row.lead &&
+                      (row.bot || row.paused)
+                        ? () =>
+                            void once(
+                              row.paused ? "resume this bot" : "pause this bot",
+                              async () => {
+                                await bridge.invoke({
+                                  type: "pauseBotTeamHelper",
+                                  teamId: team.id,
+                                  revision: team.revision,
+                                  botId: row.botId,
+                                  paused: !row.paused,
+                                  stamp: await stamp(),
+                                });
+                              },
+                            )
+                        : null
+                    }
+                  />
                 ))}
               </SettingsCard>
               {lead?.bot && (
@@ -810,7 +841,90 @@ export function BotTeamsSection({
   );
 }
 
-function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
+/** Keep one button in the row so the keyboard stays there when Pause becomes Resume. */
+function HelperActions({
+  name,
+  paused,
+  busy,
+  onChange,
+}: {
+  name: string;
+  paused: boolean;
+  busy: boolean;
+  onChange: () => void;
+}) {
+  const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+  const more = `More for ${name}`;
+  const close = (refocus: boolean) => {
+    if (refocus) trigger?.focus();
+    setTrigger(null);
+  };
+  // Another device can pause the bot while this menu is open.
+  useLayoutEffect(() => {
+    if (paused && trigger) {
+      trigger.focus();
+      setTrigger(null);
+    }
+  }, [paused, trigger]);
+  const rect = trigger?.getBoundingClientRect();
+  return (
+    <>
+      <button
+        type="button"
+        className={paused ? "button" : "icon-button"}
+        data-size={paused ? "sm" : undefined}
+        aria-label={paused ? `Resume ${name} in this team` : more}
+        aria-disabled={busy || undefined}
+        aria-haspopup={paused ? undefined : "menu"}
+        aria-expanded={paused ? undefined : trigger !== null}
+        onClick={({ currentTarget }) => {
+          if (busy) return;
+          if (paused) onChange();
+          else setTrigger(trigger ? null : currentTarget);
+        }}
+      >
+        {paused ? "Resume" : <MoreIcon />}
+      </button>
+      {trigger &&
+        rect &&
+        !paused &&
+        createPortal(
+          <Menu
+            label={more}
+            className="b-menu"
+            trigger={trigger}
+            fitWindow
+            style={{ right: Math.max(8, innerWidth - rect.right), top: rect.bottom + 6 }}
+            entries={[
+              {
+                kind: "item",
+                label: "Pause",
+                disabled: busy,
+                onSelect: () => {
+                  close(true);
+                  onChange();
+                },
+              },
+            ]}
+            onClose={close}
+          />,
+          document.body,
+        )}
+    </>
+  );
+}
+
+function TeamBot({
+  row,
+  lead,
+  busy,
+  onPause,
+}: {
+  row: BotTeamRow;
+  lead: BotTeamRow | null;
+  busy: boolean;
+  onPause: (() => void) | null;
+}) {
   const close = useContext(CloseSettings);
   const bridge = useBridge();
   const connection = useClawtrateSelector((state) => state.connection);
@@ -836,12 +950,17 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
     close();
     requestBotSettings(row.botId, "messages");
   };
+  const control = onPause && (
+    <HelperActions name={row.name} paused={row.paused === true} busy={busy} onChange={onPause} />
+  );
   if (row.bot === null)
     return (
       <SettingsRow
         icon={<span className="sp-team-gone" />}
         title={<span className="sp-team-why">{TEAM_PAGE_WORDS.botRemoved(row.name)}</span>}
-      />
+      >
+        {control}
+      </SettingsRow>
     );
   const why =
     lead === null || row.unreachable === undefined
@@ -857,6 +976,12 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
           {row.name}
           {row.lead && " "}
           {row.lead && <small className="sp-team-tag">Lead</small>}
+          {row.paused && (
+            <small className="sp-team-tag" role="status">
+              {" "}
+              Paused
+            </small>
+          )}
         </>
       }
       beside={
@@ -882,7 +1007,9 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
           row.bot.theme
         )
       }
-    />
+    >
+      {control}
+    </SettingsRow>
   );
 }
 

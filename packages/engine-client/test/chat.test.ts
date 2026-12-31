@@ -75,6 +75,29 @@ describe("chat on the engine", () => {
     ]);
   });
 
+  it("#6447: an answer for the waiting run alone says so to the engine, and any other goes as before", async () => {
+    const command = vi.fn((_kind: string, _payload: object) => {});
+    const request = { id: "q", turnId: "run", kind: "question", status: "open", options: [] };
+    const turns = [{ id: "run", status: "stopped", stopRequested: false }];
+    const viewer = {
+      client: { command, record: () => ({ requests: [request], turns }) },
+      mine: (key: string) => key,
+    } as unknown as Viewer;
+    const given = {
+      type: "answerQuestion" as const,
+      key: "task",
+      questionId: "run:q",
+      answers: { answer: ["Blue"] },
+    };
+    await TASK_COMMANDS.answerQuestion({ ...given, liveOnly: true }, viewer);
+    await TASK_COMMANDS.answerQuestion(given, viewer);
+    const payload = { turnId: "run", requestId: "q", answer: { text: "Blue" } };
+    expect(command.mock.calls).toEqual([
+      ["request.answer", { ...payload, liveOnly: true }],
+      ["request.answer", payload],
+    ]);
+  });
+
   it("#6447: a private answer cut off by a dropped connection is never sent again by itself, as an ordinary one is", async () => {
     const requests = createRequests("c");
     const sent: string[] = [];

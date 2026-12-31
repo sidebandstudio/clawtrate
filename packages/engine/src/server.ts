@@ -1642,6 +1642,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         offered: [...AGENTS],
         runsOnItsOwn: options.runsOnItsOwn === true,
         reviewsStarts: true as const,
+        ...(managing &&
+          doesOwners(viewer.standing) &&
+          Object.hasOwn(readers, "bot.folder.preview") && { projectFolders: true as const }),
         sharing: devices.sharing(),
         ...(you !== undefined && { you }),
         ...((member || onlyReads) && { cantMakeBots: true as const }),
@@ -4953,7 +4956,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(seesMachines(connection) && { retryTargets: true as const }),
       waitsAsSent: true,
       ...(given.includes("operate") && { handTo: {}, branchTask: true }),
-      botTeams: { proposals: true, open: true },
+      botTeams: { proposals: true, open: true, pause: true },
       ...(APPS_OFF === undefined && {
         apps: true as const,
         appsStay: true as const,

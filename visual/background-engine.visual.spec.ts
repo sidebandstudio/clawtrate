@@ -1084,9 +1084,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       const { settings, card } = await phonesOut(page, "phones-out", "tailscale-not-running");
       await card.getByRole("button", { name: "Let devices in" }).click();
-      await expect(card.getByRole("alert")).toHaveText(
-        "Tailscale isn't running on this Mac. Open it, then press Try again.",
-      );
+      await expect(card.getByRole("alert")).toHaveText("Tailscale isn't running on this Mac.");
       // The engine found it closed, and says so of itself too.
       await waysNow(page, { tunnel: { on: false, available: false } });
       await expect(card.getByRole("alert")).toBeVisible();

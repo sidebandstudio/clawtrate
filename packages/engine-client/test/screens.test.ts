@@ -99,6 +99,7 @@ describe("the UI's screens on the engine's state", () => {
         onOpen: nothing,
         onShowList: nothing,
         onShowWaiting: () => false,
+        onShowCard: nothing,
         onOpenSettings: nothing,
         onNewBot: null,
         inert: false,

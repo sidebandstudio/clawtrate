@@ -633,7 +633,7 @@ export function useProvidersSection({
     const removable = named && admin;
     // The machine its folder is on: the one the bots run on.
     const where = connection.computer ?? "this computer";
-    const plan = planWord(account);
+    const plan = account.namesNoPaidPlan ? W.needsPaidPlan : planWord(account);
     // The list's own used-up line, judged on its clock: a run's View in Providers lands here.
     const usedUp = usedUpLine(account, now);
     const on = botsOn(account, accounts.bindings).map(

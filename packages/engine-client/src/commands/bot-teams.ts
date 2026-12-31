@@ -136,6 +136,11 @@ export const BOT_TEAM_COMMANDS = {
       ...answering(client, proposal),
     });
   },
+  async pauseBotTeamHelper({ teamId, botId, revision, paused, stamp }, { client }) {
+    keepsTeams(client, stamp);
+    if (client.state.connection.botTeamPause !== true) throw new NotAvailable();
+    await client.command("botTeam.pause", { teamId, botId, revision, paused });
+  },
   async removeBotTeam({ teamId, stamp }, { client }) {
     keepsTeams(client, stamp);
     await client.command("botTeam.remove", { teamId });
