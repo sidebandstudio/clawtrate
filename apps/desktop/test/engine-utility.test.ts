@@ -682,6 +682,34 @@ describe("the app's own engine after an app update that changes its record", () 
     await again.closed;
   });
 
+  it("#8820: sends that another program has the record, with no update under way, and opens the same record once it lets go", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    const { engineId } = await first.main.ready();
+    first.main.emit("close");
+    await first.closed;
+    const record = join(where, "record.sqlite");
+    const other = new DatabaseSync(record);
+    onTestFinished(() => void (other.isOpen && other.close()));
+    other.exec("BEGIN EXCLUSIVE");
+    for (let press = 1; press <= 2; press += 1) {
+      const held = serve({ home: where, secret: secret() });
+      // An end with nothing sent fails here at once.
+      expect(await Promise.race([held.main.answer(), held.closed])).toEqual({
+        ...{ type: "failed", code: "HELD", why: "blocked", failures: 0 },
+        ...{ reason: `Another program is using ${record}.`, record: true },
+      });
+      held.main.emit("message", { data: { type: "stop" } });
+      await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "blocked" });
+    }
+    other.exec("ROLLBACK");
+    other.close();
+    const again = serve({ home: where, secret: secret() });
+    expect((await again.main.ready()).engineId).toBe(engineId);
+    again.main.emit("close");
+    await again.closed;
+  });
+
   it("ends held by its code when its start keeps failing, never says it listens, and tries again at the next start", async () => {
     const { where, port, free } = await homeWithHeldPort();
     fromBefore(where);

@@ -86,6 +86,8 @@ export interface EngineHeld {
   free?: number;
   /** The record couldn't be put back, as its copy is gone (`failing`): it is as this version changed it. */
   copyGone?: true;
+  /** What blocks it is that another program has the record itself: no update need be under way. */
+  record?: true;
 }
 
 /**
@@ -245,13 +247,14 @@ export function fromThisComputer(
  * (`NoSpaceError`), as the main process is sent it: never its message. Undefined for any other failure.
  */
 function heldOf(error: unknown): EngineHeld | undefined {
-  const { code, why, failures, detail, room, copyGone } = (error ?? {}) as {
+  const { code, why, failures, detail, room, copyGone, record } = (error ?? {}) as {
     code?: unknown;
     why?: unknown;
     failures?: unknown;
     detail?: unknown;
     room?: { needed?: unknown; free?: unknown };
     copyGone?: unknown;
+    record?: unknown;
   };
   // A start held after failing for want of room says so too: more room is what it needs. Not once
   // its copy is gone: that has to be said as well.
@@ -272,6 +275,7 @@ function heldOf(error: unknown): EngineHeld | undefined {
       detail !== "" && { reason: full ? detail.split(". ")[0] : detail.slice(0, 500) }),
     ...(whole(room?.needed) && whole(room?.free) && { needed: room.needed, free: room.free }),
     ...(copyGone === true && { copyGone }),
+    ...(record === true && { record }),
   };
 }
 
