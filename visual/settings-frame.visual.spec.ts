@@ -122,6 +122,13 @@ for (const size of [WIDE, PHONE])
       const settings = await open(page, "dark");
       const title = settings.locator("#b-section-title");
       const list = page.getByRole("navigation", { name: "Settings" });
+      if (size.phone) {
+        const back = list.getByRole("button", { name: "Back to chats" });
+        const heading = list.getByRole("heading", { name: "Settings" });
+        await expect(back).toBeInViewport();
+        const over = (await back.boundingBox())!;
+        expect(over.y + over.height).toBeLessThanOrEqual((await heading.boundingBox())!.y);
+      }
       /** The way back's words, and that it ends above where the title begins. */
       const above = async (label: string, name: string) => {
         const back = settings.getByRole("button", { name: label });
@@ -192,6 +199,27 @@ for (const size of [WIDE, PHONE])
       expect(line).toEqual(size.phone ? null : { line: ["1px", "solid"], right: "0px" });
     });
 
+    test("#5506: New skill's words are as large as those of the other buttons at a title", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark", "&teams=one&skills=shared");
+      const sizes: string[] = [];
+      for (const [name, action] of [
+        ["Skills", "New skill"],
+        ["Bot teams", "New team"],
+      ] as const) {
+        await page
+          .getByRole("navigation", { name: "Settings" })
+          .getByRole("button", { name, exact: true })
+          .click();
+        const button = settings.getByRole("button", { name: action, exact: true });
+        await expect(button).toBeVisible();
+        sizes.push(await button.evaluate((each) => getComputedStyle(each).fontSize));
+        if (size.phone) await page.getByRole("button", { name: "Back to settings" }).click();
+      }
+      expect(sizes[0]).toBe(sizes[1]);
+    });
+
     test("#5506: the buttons at a page's title are one height, and its icons draw one light line", async ({
       page,
     }) => {
@@ -254,7 +282,7 @@ for (const theme of ["dark", "light"] as const)
   test.describe(`settings frame, its controls ${theme}`, () => {
     test.use(contextFor(WIDE, theme));
 
-    test("#5506: the half in use is lighter than its bar, and a menu and a time stand out from their card", async ({
+    test("#5506: the half in use is lighter than its bar, and menus, times and the reply limit stand out on their cards", async ({
       page,
     }) => {
       const settings = await open(page, theme, "&languages=several");
@@ -278,6 +306,7 @@ for (const theme of ["dark", "light"] as const)
       for (const [name, control] of [
         ["Voice", ".voice-select"],
         ["Notifications", ".quiet-hours-time .input"],
+        ["General", ".turn-limit-field .input"],
       ] as const) {
         await go(name);
         // The times stand there while quiet hours are on.
@@ -293,6 +322,55 @@ for (const theme of ["dark", "light"] as const)
         expect(its > card, name).toBe(theme === "dark");
         expect(contrast(its, card), name).toBeGreaterThan(1.15);
       }
+    });
+
+    test("#5506: Appearance's switches have their chosen part lighter than the bar", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme);
+      await page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("button", { name: "Appearance", exact: true })
+        .click();
+      for (const name of ["Appearance", "Your messages", "Sidebar pictures"]) {
+        const bar = settings.getByRole("radiogroup", { name, exact: true });
+        const chosen = bar.getByRole("radio", { checked: true });
+        await expect(chosen).toBeVisible();
+        expect(await lightness(chosen), name).toBeGreaterThan(await lightness(bar));
+      }
+    });
+
+    test("#5506: the menus in Connections stand out on their cards as Voice's do", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "&google=mail,calendar&sendchoice=on");
+      const standsOut = async (menu: Locator, name: string) => {
+        await expect(menu).toBeVisible();
+        const [its, card] = [
+          await lightness(menu),
+          await lightness(menu.locator("xpath=ancestor::*[contains(@class, 'sp-card')][1]")),
+        ];
+        expect(its > card, name).toBe(theme === "dark");
+        expect(contrast(its, card), name).toBeGreaterThan(1.15);
+      };
+      await page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("button", { name: "Connections", exact: true })
+        .click();
+      await page.getByRole("button", { name: "Set up a task", exact: true }).click();
+      const task = page.getByTestId("connections-task");
+      await task.getByRole("button", { name: "Prepare email drafts", exact: true }).click();
+      for (const name of ["Bot", "Account"])
+        await standsOut(task.getByRole("button", { name: new RegExp(`^${name}: `) }), name);
+      await page.keyboard.press("Escape");
+      await expect(task).toBeHidden();
+      await settings
+        .getByTestId("connections")
+        .getByRole("button")
+        .filter({ hasText: "desk@" })
+        .click();
+      await page.getByTestId("connections-account").getByRole("tab", { name: "Pip" }).click();
+      await standsOut(page.getByRole("combobox", { name: "Send email" }), "Send email");
     });
   });
 

@@ -13,14 +13,18 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { randomUUID } from "node:crypto";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
-import { LAST_MESSAGE_TEXT, MOVED_ON_TEXT } from "../src/situation.ts";
-import { MAX_MESSAGE_FILES } from "../src/wire/frames.ts";
+import { LAST_MESSAGE_TEXT, MOVED_ON_TEXT, NAMED_FILE_TEXT } from "../src/situation.ts";
+import {
+  MAX_MESSAGE_FILE_BYTES,
+  MAX_MESSAGE_FILES,
+  MAX_SENT_FILE_BYTES,
+} from "../src/wire/frames.ts";
 import {
   briefIntro,
   briefTurnText,
@@ -245,6 +249,35 @@ describe("a request handed to a task of the same bot", () => {
     expect(ada.prompts[3]).not.toContain("A later, separate answer.");
   });
 
+  it.each(["here", "task"] as const)(
+    "#7371: the chat's row says that its run only handed the work on (%s), the task's that it finished, and the chat's next run's end is its own",
+    async (handoff) => {
+      const ada = agent([[[delegate(handoff)]], [[say("42")]], [[say("Following up.")]]]);
+      const e = await engine(ada.adapter, agent([]).adapter);
+      const taskId = await e.task(e.adaId);
+      const rows = async (...ids: string[]) => {
+        e.peer.send({ t: "follow", stream: "shell" });
+        const { tasks } = await until(e.peer, (frame) => frame.t === "shell");
+        e.peer.send({ t: "unfollow", stream: "shell" });
+        return ids.map((id) => {
+          const { status, endedAs } = (tasks as Frame[]).find((each) => each.id === id)!;
+          return [status, endedAs];
+        });
+      };
+      await command(e.peer, "message.send", { taskId, text: "Start a task for this." });
+      const source = await e.settled(taskId, 1);
+      const child = String((source.items as Frame[])[0]!.startedTaskId);
+      await e.settled(child, 1);
+      expect(await rows(taskId, child)).toEqual([
+        ["done", "handed-on"],
+        ["done", undefined],
+      ]);
+      await command(e.peer, "message.send", { taskId, text: "And now?" });
+      await e.settled(taskId, 2);
+      expect(await rows(taskId)).toEqual([["done", undefined]]);
+    },
+  );
+
   it("#4745: a task that only said notes on the way hands back what it said", async () => {
     const ada = agent([
       [[delegate("here")]],
@@ -411,7 +444,13 @@ describe("a request handed to a task of the same bot", () => {
     expect((after.messages as Frame[])[2]!.text).toBe(
       `[Ready](clawtrate://file/${e.engineId}/${taskId}/${file.id})`,
     );
+    const save = (message: Frame) =>
+      e.peer.call("message.save", { messageId: message.id, saved: true });
+    const [, caption, answer] = after.messages as Frame[];
+    expect.soft(await save(output!)).toMatchObject({ ok: false });
+    expect.soft(await save(caption!)).toMatchObject({ ok: false });
     await command(e.peer, "task.delete", { taskId: child });
+    expect(await save(answer!)).toMatchObject({ ok: true });
     expect(await call("task.file", { taskId, fileId: file.id, offset: 0 })).toMatchObject({
       bytes: Buffer.from("The result").toString("base64"),
     });
@@ -453,6 +492,25 @@ describe("a request handed to a task of the same bot", () => {
       { id: here[0]!.id, name: "Trail report" },
     ]);
     expect(here[0]!.id).not.toBe(there[0]!.id);
+  });
+
+  it("#6999: an app shown in a task comes back to the asking task as the app", () => {
+    const type = "application/vnd.clawtrate.page";
+    const file = { id: "made", name: "Gym.html", type, size: 10, app: "gym" };
+    const state = {
+      engineId: "engine",
+      task: () => ({ id: "source", botId: "bot", archivedAt: null }),
+      turn: () => ({ taskId: "source", stopRequested: false, status: "completed" }),
+      messages: () => [{ turnId: "turn", role: "bot", text: "", file }],
+      lastOrdinal: () => 0,
+      taskFileBytes: () => 0,
+    } as unknown as StateView;
+    const handoff = {
+      ...{ replyBack: true, sourceTaskId: "source", sourceTurnId: "asked", botId: "bot" },
+    } as unknown as Handoff;
+    const turn = { id: "turn", taskId: "child", stopRequested: false } as unknown as Turn;
+    const [sent] = taskResult(state, handoff, turn, () => "copy", undefined, {});
+    expect(sent!.payload.file).toMatchObject({ id: "copy", app: "gym" });
   });
 
   it("#4210: returns a page's versions with their page's first version, under ids of the asking task", () => {
@@ -622,23 +680,22 @@ describe("files from a steer, in a request handed to a task of the same bot", ()
       return result;
     };
     const taskId = String(commit("task.create", { botId: "ada" }).events[0]?.taskId);
-    const put = (name: string) => {
-      const payload = { taskId, name, type: "text/plain", size: 5, hash: "a".repeat(64) };
+    const put = (name: string, size: number) => {
+      const payload = { taskId, name, type: "text/plain", size, hash: "a".repeat(64) };
       return String((commit("file.put", payload).events[0]?.payload.file as Frame).id);
     };
     /** A message of the person's with a file of each name: its id. */
-    const send = (text: string, files: string[] = []) =>
-      String(
-        commit("message.send", { taskId, text, files: files.map(put) }).events[0]?.payload
-          .messageId,
-      );
+    const send = (text: string, named: string[] = [], size = 5) => {
+      const files = named.map((name) => put(name, size));
+      return String(commit("message.send", { taskId, text, files }).events[0]?.payload.messageId);
+    };
     const request = send("Get ready.");
     const turnId = String(record.snapshot(taskId).turns[0]?.id);
     commit("turn.begin", { turnId, canSteer: true });
     commit("message.hand", { messageId: request });
     /** A steer given to the agent's program, as the runner marks it before it gives it. */
-    const steer = (text: string, files: string[]) => {
-      const messageId = send(text, files);
+    const steer = (text: string, files: string[], size?: number) => {
+      const messageId = send(text, files, size);
       expect(record.view((state) => state.message(messageId)?.status)).toBe("steered");
       commit("message.hand", { messageId });
       return messageId;
@@ -696,6 +753,16 @@ describe("files from a steer, in a request handed to a task of the same bot", ()
           "second-3.txt, second-4.txt.",
       },
     ]);
+  });
+
+  it("#7025: hands on no more than 256 MB, though a chat holds more, and names the rest", () => {
+    const s = steering();
+    const all = Array.from({ length: MAX_MESSAGE_FILES }, (_, i) => `scan-${i + 1}.txt`);
+    s.steer("Here are the scans.", all, MAX_SENT_FILE_BYTES);
+    const { messages } = s.start("task");
+    const fit = MAX_MESSAGE_FILE_BYTES / MAX_SENT_FILE_BYTES;
+    expect(names(messages[0])).toEqual(all.slice(0, fit));
+    expect(messages[1]?.text).toContain(all.slice(fit).join(", "));
   });
 });
 
@@ -802,6 +869,58 @@ describe("a task one bot starts on another", () => {
     expect(ada.opened).toHaveLength(3);
     expect(ada.opened[2]!.instructions).toContain("started by the bot Ada");
     expect(ada.opened.map(told)).toEqual([1, 1, 1]);
+  });
+
+  it("#6570: a follow-up that names a file another bot sent gets the bot's own copy, and nowhere else is looked in", async () => {
+    const input = { bot: "Bo", message: "Keep this list.", files: ["stock.txt"] };
+    const ada = agent([
+      [[{ type: "tool", id: "send", tool: "message_bot", input }], [say("Thanks.")]],
+    ]);
+    const looked: string[] = [];
+    const find = (folder: string, name: string): string[] => {
+      looked.push(folder);
+      return readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+        const path = join(folder, entry.name);
+        if (entry.isDirectory()) return find(path, name);
+        return entry.name === name ? [path] : [];
+      });
+    };
+    let around = "";
+    // A stand-in that does as it is told: without the engine's words it looks everywhere.
+    const reads: ScriptStep = {
+      type: "say",
+      get pieces() {
+        const { cwd, instructions } = bo.opened[0]!;
+        const found = find(instructions.includes(NAMED_FILE_TEXT) ? cwd : around, "stock.txt");
+        return [found.length === 1 ? readFileSync(found[0]!, "utf8") : "Which file?"];
+      },
+    };
+    const bo = agent([[[say("Kept.")], [reads]]]);
+    const e = await engine(ada.adapter, bo.adapter);
+    around = dirname(e.home);
+    const sent = join(e.home, "bots", e.adaId, "stock.txt");
+    writeFileSync(sent, "7 boxes");
+    const asking = await e.task(e.adaId);
+    await command(e.peer, "message.send", { taskId: asking, text: "Give Bo the list." });
+    const asked = await e.settled(asking, 1);
+    const helper = String((asked.items as Frame[])[0]!.startedTaskId);
+    await e.settled(helper, 1);
+    // Others of the same name, in the sender's folder and in one of the person's.
+    writeFileSync(sent, "8 boxes");
+    mkdirSync(join(around, "Documents"));
+    writeFileSync(join(around, "Documents", "stock.txt"), "9 boxes");
+
+    await command(e.peer, "message.send", { taskId: helper, text: "What does stock.txt say?" });
+    const after = await e.settled(helper, 2);
+    expect(bo.opened).toHaveLength(1);
+    expect(bo.opened[0]!.instructions).toContain("started by the bot Ada");
+    // The follow-up brings no file and no path.
+    expect(bo.prompts[1]).toContain("What does stock.txt say?");
+    expect(bo.prompts[1]).not.toContain("received");
+    expect((after.messages as Frame[]).at(-1)).toMatchObject({ role: "bot", text: "7 boxes" });
+    const own = bo.opened[0]!.cwd;
+    expect(looked).toContain(join(own, "received"));
+    expect(looked.filter((folder) => folder !== own && dirname(folder) !== own)).toEqual([]);
   });
 
   it("#4730: a routine a bot scheduled itself isn't told to say when work has moved on", async () => {
@@ -920,7 +1039,7 @@ describe("a task one bot starts on another", () => {
     expect((again.messages as Frame[]).some((each) => each.fromBot === e.boId)).toBe(false);
   });
 
-  it("brings no reply back to a turn that answers a reply", async () => {
+  it("#8786: a reply asked for while answering another comes to the chat, with no turn, and the bot is told so", async () => {
     const adaTurns: ScriptStep[][] = [[], []];
     const ada = agent([adaTurns]);
     const bo = agent([[[say("42")]], [[say("43")]]]);
@@ -930,26 +1049,33 @@ describe("a task one bot starts on another", () => {
       { type: "tool", id: "ask", tool: "message_bot", input: { bot: "Bo", message: BRIEF } },
       say("I asked Bo."),
     );
-    // Answering the reply, Ada asks again: that reply stays in Bo's task.
-    adaTurns[1]!.push(
-      {
-        type: "tool",
-        id: "again",
-        tool: "message_bot",
-        input: { bot: "Bo", message: "And 6×7+1?" },
-      },
-      say("Asked again."),
-    );
+    // Answering the reply, Ada asks again: that reply starts her no turn.
+    adaTurns[1]!.push({
+      type: "tool",
+      id: "again",
+      tool: "message_bot",
+      input: { bot: "Bo", message: "And 6×7+1?" },
+      tell: true,
+    });
     await command(e.peer, "message.send", { taskId: adaTask, text: "Ask Bo." });
     const after = await e.settled(adaTask, 2);
     const items = (after.items as Frame[]).filter(
       (item) => item.title === "clawtrate: message_bot",
     );
     expect(items).toHaveLength(2);
-    await e.settled(String(items[1]?.startedTaskId), 1);
+    const second = String(items[1]?.startedTaskId);
+    await e.settled(second, 1);
     const again = await e.settled(adaTask, 2);
     expect((again.turns as Frame[]).length).toBe(2);
-    expect((again.messages as Frame[]).filter((each) => each.fromBot === e.boId)).toHaveLength(1);
+    const messages = again.messages as Frame[];
+    expect(messages.filter((each) => each.fromBot === e.boId)).toMatchObject([
+      { text: "42" },
+      { text: "43", fromTask: second },
+    ]);
+    expect(messages.map(({ text }) => text)).toContain(
+      `Started task ${second} of Bo. As this turn answers a reply itself, Bo's reply will start ` +
+        "no turn here: you see it on your next one.",
+    );
   });
 
   it("#3871 review: a bot asked by another can't start the person's brief in that task", async () => {

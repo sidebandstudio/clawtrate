@@ -1,0 +1,22 @@
+- status: "Update available: Clawtrate 0.2.0"
+- region "Updates":
+  - button "Back to settings": Settings
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - group "Update status":
+    - text: Clawtrate Version 0.1.0 · Clawtrate 0.2.0 is available.
+    - button "Check for updates"
+  - text: Clawtrate is in Applications now. Quit and open it again to finish.
+  - button "Quit and open"
+  - text: Update track Use this track for the next check.
+  - radiogroup "Update track":
+    - radio "Stable" [checked]
+    - text: Stable
+    - radio "Beta"
+    - text: Beta
+  - group: Build details Mac · Stable
+  - status: Clawtrate 0.2.0 is available.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - button "This Mac": This Mac Engine 0.1.0
+- status

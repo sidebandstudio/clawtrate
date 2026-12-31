@@ -14,8 +14,16 @@ import {
   SettingsPage,
   SettingsRow,
 } from "../settings/parts.tsx";
-import { AbilityRows, AccessEnd, ModelLine, useLanding, type SendChoice } from "./AccountPage.tsx";
+import {
+  AbilityRows,
+  AccessEnd,
+  ModelLine,
+  PausedLine,
+  useLanding,
+  type SendChoice,
+} from "./AccountPage.tsx";
 import { BY_WORDS, heldAccounts } from "./bot-words.ts";
+import { nextStep } from "./connect-words.ts";
 import { GoogleMark } from "./parts.tsx";
 import { PlaceName, type ServicePlace } from "./ServiceLinks.tsx";
 import { ServiceMark } from "./service-marks.tsx";
@@ -24,6 +32,7 @@ import { ACCESS_WORDS, accountState, googleOff, googleOffWords, listed } from ".
 export function BotPage({
   bot,
   accounts,
+  none,
   busy,
   answerOn,
   notRemoved,
@@ -35,10 +44,13 @@ export function BotPage({
   onRemove,
   onRemoveAll,
   onPlace,
+  onSignInAgain,
 }: {
   bot: Bot;
   /** None while no engine has said which there are. */
   accounts: readonly GoogleAccount[] | undefined;
+  /** Why there is none, for a bot that answers nowhere either. */
+  none: string;
   busy: boolean;
   /** What a change for this bot on the account last answered, when it went wrong. */
   answerOn: (account: GoogleAccount) => string | null;
@@ -54,6 +66,8 @@ export function BotPage({
   onRemove: (account: GoogleAccount) => void;
   onRemoveAll: (accounts: readonly GoogleAccount[]) => void;
   onPlace: (place: ServicePlace) => void;
+  /** Opens the account's own page, where its sign-in is renewed. */
+  onSignInAgain: (account: GoogleAccount) => void;
 }) {
   const held = heldAccounts(accounts ?? [], bot.id);
   const left = notRemoved.filter((each) => held.some((account) => account.id === each.accountId));
@@ -65,6 +79,7 @@ export function BotPage({
             {whoElse}
           </p>
         )}
+        <PausedLine bot={bot} accounts={accounts ?? []} offer={offer} />
         {accounts?.some((account) => accountState(account, offer) === null) && (
           <ModelLine bot={bot} />
         )}
@@ -79,6 +94,7 @@ export function BotPage({
             offer={offer}
             onToggle={(ability, on) => onToggle(account, ability, on)}
             onRemove={() => onRemove(account)}
+            onSignInAgain={() => onSignInAgain(account)}
           />
         ))}
         {held.length > 0 && (
@@ -113,16 +129,14 @@ export function BotPage({
                   icon={<ServiceMark service={place.service} size={20} />}
                   tile
                   title={<PlaceName service={place.service} where={place.where} />}
-                  line={place.where}
+                  line={<span aria-hidden="true">{place.where}</span>}
                   onOpen={() => onPlace(place)}
                 />
               ))}
             </SettingsCard>
           </SettingsGroup>
         )}
-        {accounts?.length === 0 && places.length === 0 && (
-          <p className="cx-line">{BY_WORDS.noAccounts}</p>
-        )}
+        {!accounts?.length && places.length === 0 && <p className="cx-line">{none}</p>}
       </div>
     </SettingsPage>
   );
@@ -138,6 +152,7 @@ function BotOnAccount({
   offer,
   onToggle,
   onRemove,
+  onSignInAgain,
 }: {
   bot: Bot;
   account: GoogleAccount;
@@ -147,9 +162,12 @@ function BotOnAccount({
   offer: GoogleOffer | undefined;
   onToggle: (ability: GoogleAbility, on: boolean) => void;
   onRemove: () => void;
+  onSignInAgain: () => void;
 }) {
   const id = useId();
   const state = accountState(account, offer);
+  // Its page has the way to sign in again, where this engine offers one.
+  const opens = account.state === "needs-reconnect" && nextStep(account, offer)?.does === "sign-in";
   return (
     <div
       className="cx-panel cx-bot-account"
@@ -159,12 +177,32 @@ function BotOnAccount({
       data-bot-account={account.id}
     >
       <SettingsCard>
-        <SettingsRow
-          icon={<GoogleMark size={24} />}
-          tile
-          title={<span id={`${id}-google`}>{ACCESS_WORDS.google}</span>}
-          line={<span id={`${id}-address`}>{account.address}</span>}
-        />
+        {opens ? (
+          <SettingsOpenRow
+            icon={<GoogleMark size={24} />}
+            tile
+            title={
+              <>
+                <span aria-hidden="true">{ACCESS_WORDS.google}</span>
+                <span className="visually-hidden">
+                  <span id={`${id}-google`}>{ACCESS_WORDS.google}</span>
+                  {", "}
+                  <span id={`${id}-address`}>{account.address}</span>
+                </span>
+              </>
+            }
+            line={<span aria-hidden="true">{account.address}</span>}
+            off={busy}
+            onOpen={onSignInAgain}
+          />
+        ) : (
+          <SettingsRow
+            icon={<GoogleMark size={24} />}
+            tile
+            title={<span id={`${id}-google`}>{ACCESS_WORDS.google}</span>}
+            line={<span id={`${id}-address`}>{account.address}</span>}
+          />
+        )}
         {state === null ? (
           <div className="cx-permissions cx-bot-rows">
             <AbilityRows

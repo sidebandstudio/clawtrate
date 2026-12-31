@@ -14,12 +14,12 @@
   - list:
     - listitem:
       - paragraph: Claude Code
-      - paragraph: Not signed in
+      - paragraph: Needs a paid Claude plan. Not signed in.
       - button "Sign in"
     - listitem:
       - paragraph: Codex
       - paragraph: Works with any ChatGPT plan, even the free one. Not on homelab.
-      - button "Set up"
+      - button "Set up Codex": Set up
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

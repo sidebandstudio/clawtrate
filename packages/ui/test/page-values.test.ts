@@ -52,6 +52,53 @@ afterEach(() => {
 });
 
 describe("page values", () => {
+  it("#7834: an update that installs by itself waits for what an app keeps while it isn't open", async () => {
+    vi.setSystemTime(Date.UTC(2026, 5, 1, 9, 20));
+    const store = await load();
+    const { followUnsent } = await import("../src/unsent-here.ts");
+    const hour = (at: number) => Date.UTC(2026, 5, 1, 9 + at);
+    const told: (boolean | number)[] = [];
+    const stop = followUnsent((unsent) => told.push(unsent), undefined);
+    const app = store.pageResult("app", "app-1");
+    const type = (text: string) => store.keepPageValues(app, [["draft:new", text]]);
+    // What is set in an app, and what is set on a page in a chat, ends with a quit by design.
+    store.keepPageValues(app, [["sort", "newest"]]);
+    store.keepPageValues(store.pageResult("task-1", "file-1"), [["draft:new", "Rent"]]);
+    expect(told).toEqual([false]);
+
+    type("Re");
+    store.leavePageValues(app);
+    expect(told).toEqual([false, hour(0)]);
+    // The host waits 24 hours from the last edit, and never past 72 from the first.
+    vi.advanceTimersByTime(5 * 60 * 60_000);
+    store.keepPageValues(app, [
+      ["draft:new", "Re"],
+      ["sort", "oldest"],
+    ]);
+    expect(told).toHaveLength(2);
+    type("Rent");
+    vi.advanceTimersByTime(60 * 60 * 60_000);
+    type("Rent, June");
+    expect(told).toEqual([false, hour(0), hour(5), hour(48)]);
+
+    store.keepPageValues(app, []);
+    expect(told.at(-1)).toBe(false);
+    // Started over, stopped, or let go as the one used longest ago, nothing is left to wait for.
+    type("Rent");
+    store.forgetPageValues(app);
+    expect(told.at(-1)).toBe(false);
+    type("Rent");
+    store.pageStopped(app, true);
+    store.leavePageValues(app);
+    expect(told.at(-1)).toBe(false);
+    type("Rent");
+    expect(told.at(-1)).toBe(hour(65));
+    for (let at = 0; at < store.MAX_PAGE_RESULTS; at += 1)
+      store.keepPageValues(store.pageResult("task-2", `file-${at}`), [["on", "yes"]]);
+    expect(told.at(-1)).toBe(false);
+    stop();
+  });
+
   it("#3865 keeps each result's own values, and one result's never reach another", async () => {
     const store = await load();
     const budget = store.pageResult("task-1", "file-1");

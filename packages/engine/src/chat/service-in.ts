@@ -327,10 +327,9 @@ export function discordChecked(
   return target && { ...checked, what: { ...what, question: "", ...target } };
 }
 
-/** Slack's codes in a person's words as what they stand for, without the bot they are said to. */
+/** Slack's codes in a person's words as what they stand for. */
 export const slackWords = (text: string): string =>
   text
-    .replace(/^(?:\s*<@[A-Z0-9]+(?:\|[^<>]*)?>)+\s*/, "")
     .replace(/<((?:https?|mailto):[^<>|]+)(?:\|([^<>]*))?>/g, (_, url: string, name?: string) =>
       name === undefined || url.endsWith(name) ? (name ?? url) : `${name} (${url})`,
     )
@@ -338,6 +337,3 @@ export const slackWords = (text: string): string =>
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")
     .replaceAll("&amp;", "&");
-
-/** Whether the whole message is the person asking for a new chat. */
-export const wantsNewChat = (text: string): boolean => /^\s*new chat\s*\.?\s*$/i.test(text);

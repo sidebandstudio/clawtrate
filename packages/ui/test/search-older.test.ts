@@ -87,10 +87,18 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
   const reopened: { key: string; answer(error?: Error): void }[] = [];
   /** What was asked of the app beside those: a chat's history opened or closed. */
   const sent: unknown[] = [];
+  const archives: {
+    botId: string;
+    stamp: unknown;
+    after: unknown;
+    answer: (tasks: unknown[], more?: boolean) => void;
+    fail: () => void;
+  }[] = [];
   const asked: {
     query: string;
     readsOn?: true;
     after?: SearchedTo;
+    settledAfter?: SearchedTo;
     answer(reply: MessageSearch | Error): void;
   }[] = [];
   bridge = {
@@ -98,29 +106,43 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
     subscribe: () => () => {},
     send: async (command: unknown) => void sent.push(command),
     invoke: (command: {
+      botId: string;
+      stamp?: unknown;
       type: string;
       key: string;
       query: string;
       readsOn?: true;
       after?: SearchedTo;
+      settledAfter?: SearchedTo;
     }) =>
-      command.type === "restoreTask"
-        ? new Promise<void>((resolve, reject) =>
-            reopened.push({
-              key: command.key,
-              answer: (error) => (error ? reject(error) : resolve()),
+      command.type === "listArchived"
+        ? new Promise((resolve, reject) =>
+            archives.push({
+              botId: command.botId,
+              stamp: command.stamp,
+              after: command.after,
+              answer: (tasks, more = false) => resolve({ tasks, more }),
+              fail: () => reject(new Error("Read interrupted")),
             }),
           )
-        : command.type === "searchMessages"
-          ? new Promise((resolve, reject) =>
-              asked.push({
-                query: command.query,
-                ...(command.readsOn && { readsOn: true }),
-                ...(command.after && { after: command.after }),
-                answer: (reply) => (reply instanceof Error ? reject(reply) : resolve(reply)),
+        : command.type === "restoreTask"
+          ? new Promise<void>((resolve, reject) =>
+              reopened.push({
+                key: command.key,
+                answer: (error) => (error ? reject(error) : resolve()),
               }),
             )
-          : Promise.resolve({ status: "searched", botId: "ada", paths: [], truncated: false }),
+          : command.type === "searchMessages"
+            ? new Promise((resolve, reject) =>
+                asked.push({
+                  query: command.query,
+                  ...(command.readsOn && { readsOn: true }),
+                  ...(command.after && { after: command.after }),
+                  ...(command.settledAfter && { settledAfter: command.settledAfter }),
+                  answer: (reply) => (reply instanceof Error ? reject(reply) : resolve(reply)),
+                }),
+              )
+            : Promise.resolve({ status: "searched", botId: "ada", paths: [], truncated: false }),
   } as unknown as ClawtrateBridge;
   const state = {
     connection: {
@@ -147,6 +169,7 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
       .filter(({ props }) => typeof props.id === "string");
   return {
     asked,
+    archives,
     reopened,
     sent,
     /** The app has news: `change` over what the window was opened with. */
@@ -185,6 +208,212 @@ async function open(onOpen: (target: unknown) => void = () => {}) {
     shown: () => JSON.stringify(tree!.toJSON()),
   };
 }
+
+const news = (at: Awaited<ReturnType<typeof open>>, items: object[], text = "") =>
+  at.news({
+    transcripts: {
+      chat: {
+        ...emptyActivity,
+        sessionKey: "chat",
+        status: "ready",
+        items,
+        live: { runId: "r", text },
+      },
+    },
+  });
+const wait = (ms = 300) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+const person = { id: "one", messageId: "one", role: "user", blocks: [], timestamp: NOVEMBER };
+
+it("#8459: loading old history is quiet but a first page with a new message refreshes Search", async () => {
+  const at = await open();
+  await at.type("plum");
+  await at.answer(part([]));
+  await news(at, [{ ...person, timestamp: Date.now() - 1000 }]);
+  await wait();
+  expect(at.asked).toHaveLength(1);
+  await at.news({ transcripts: {} });
+  await wait();
+  await news(at, [{ ...person, id: "new", timestamp: Date.now() }]);
+  await wait();
+  expect(at.asked).toHaveLength(2);
+});
+
+it("#8459: continuous arrivals cannot put off a refresh indefinitely", async () => {
+  const at = await open();
+  await news(at, []);
+  await at.type("plum");
+  await at.answer(part([]));
+  for (let i = 0; i < 6; i++) {
+    await news(at, [{ ...person, id: String(i) }]);
+    await wait(200);
+  }
+  expect(at.asked).toHaveLength(2);
+});
+
+it("#8459: a refresh reads through a burst to the first overlap and replaces only the span it read", async () => {
+  const at = await open();
+  await news(at, []);
+  await at.type("plum");
+  const old = part(["gone", "edited", "kept"]);
+  old.hits.forEach((hit, i) => {
+    hit.timestamp = NOVEMBER - i;
+  });
+  await at.answer(old);
+  await news(at, [person]);
+  await wait();
+  await at.answer(
+    part(
+      Array.from({ length: 25 }, (_, n) => "new " + n),
+      NOVEMBER,
+    ),
+  );
+  expect(at.asked.at(-1)?.after?.at).toBe(NOVEMBER);
+  const next = part(["another"], NOVEMBER - 1);
+  next.hits.push({ ...old.hits[1]!, snippet: "corrected" });
+  await at.answer(next);
+  await at.press("Show all 28 messages");
+  expect(
+    at
+      .rows()
+      .map((row) => row.replace(/^> /, ""))
+      .slice(-3),
+  ).toEqual(["another", "corrected", "kept"]);
+  expect(at.shown()).not.toContain("gone-0");
+});
+
+/** Both out at once: the page that reads on after `kept`, and a refresh for a new message. */
+async function refreshWhileReading(kept: MessageSearch) {
+  const at = await open();
+  await news(at, []);
+  await at.type("plum");
+  await at.answer(kept);
+  await news(at, [person]);
+  await wait();
+  await at.answer(part([], NOVEMBER - 1));
+  const [first, second] = at.asked.slice(2);
+  const [page, refresh] = first!.after ? [first!, second!] : [second!, first!];
+  expect([page.after?.at, refresh.after]).toEqual([NOVEMBER - 1, undefined]);
+  return { at, page, refresh };
+}
+
+it("#8459: a refresh leaves a message past the list's end to the page on its way there", async () => {
+  const hits = part(["New", "Kept", "Next"]).hits.map((hit, i) => ({
+    ...hit,
+    timestamp: NOVEMBER + 1 - i,
+  }));
+  hits[2]!.timestamp -= 1;
+  const kept = { ...part([], NOVEMBER), hits: hits.slice(1, 2) };
+  const { at, page, refresh } = await refreshWhileReading(kept);
+  await act(async () => refresh.answer({ ...part([], NOVEMBER - 2), hits }));
+  expect(at.rows()).toEqual(["New", "> Kept"]);
+  await act(async () => page.answer({ ...part([]), hits: hits.slice(2) }));
+  expect(at.rows()).toEqual(["New", "> Kept", "Next"]);
+});
+
+it("#8459: a page asked for before the list started over stays out of it", async () => {
+  const { at, page, refresh } = await refreshWhileReading(part(["Old"], NOVEMBER));
+  await act(async () => refresh.answer(part(["New"])));
+  await act(async () => page.answer(part(["Older"])));
+  expect(at.rows()).toEqual(["New"]);
+});
+
+it("#8459: open Search adds complete messages in batches, keeping the chosen row and older pages through live pieces", async () => {
+  const at = await open();
+  await news(at, []);
+  const bot = { ...person, id: "two", messageId: "two", role: "assistant" };
+  await at.type("plum");
+  await at.answer(part([]));
+  expect(at.shown()).toContain("No results");
+  await news(at, [person]);
+  await wait();
+  expect(at.asked).toHaveLength(2);
+  const first = ["A plum", "Ripe plum", "Big plum", "Red plum"];
+  await at.answer(part([...first, "Other plum"], NOVEMBER));
+  await at.answer(part(["Older plum"]));
+  for (const _ of first) await at.key("ArrowDown");
+  expect(at.rows()).toEqual([...first, "> Other plum", "Older plum"]);
+  for (const text of ["A", "A new", "A new plum"]) {
+    await news(at, [{ ...person }], text);
+    await wait();
+  }
+  expect(at.asked).toHaveLength(3);
+  await news(at, [person, { ...person, id: "three", messageId: "three" }]);
+  await news(at, [person, bot]);
+  await wait();
+  expect(at.asked).toHaveLength(4);
+  expect(at.shown()).not.toMatch(/Searching…|No results/);
+  const fresh = part(["A new plum"]);
+  await at.answer({
+    ...fresh,
+    hits: [...fresh.hits, ...part([...first, "Other plum"]).hits, ...part(["Older plum"]).hits],
+  });
+  expect(at.rows()).toEqual(["A new plum", ...first, "> Other plum", "Older plum"]);
+});
+
+it("#8485: a reply that lands above a waiting message refreshes Search; older history and a deletion don't", async () => {
+  const at = await open();
+  const [old, first, reply, waiting] = ["old", "first", "reply", "waiting"].map((id) => ({
+    ...person,
+    id,
+  }));
+  await news(at, [first!, waiting!]);
+  await at.type("plum");
+  await at.answer(part([]));
+  await news(at, [old!, first!, waiting!]);
+  await wait();
+  await news(at, [old!, waiting!]);
+  await wait();
+  expect(at.asked).toHaveLength(1);
+  await news(at, [old!, reply!, waiting!]);
+  await wait();
+  expect(at.asked).toHaveLength(2);
+});
+
+it("#8485: a refresh from before Try again leaves what it found in place", async () => {
+  const at = await open();
+  await news(at, []);
+  await at.type("plum");
+  await at.answer(new Error("busy"));
+  await news(at, [person]);
+  await wait();
+  await at.press("Try again");
+  const [added, kept] = part(["New", "Kept"]).hits;
+  await act(async () => at.asked[1]!.answer({ ...part([], NOVEMBER), hits: [kept!] }));
+  const rest = at.asked.slice(2);
+  await act(async () =>
+    rest.find(({ after }) => !after)!.answer({ ...part([]), hits: [added!, kept!] }),
+  );
+  await act(async () => rest.find(({ after }) => after)?.answer(part([])));
+  expect(at.rows()).toEqual(["> New", "Kept"]);
+});
+
+it("#8485: once a refresh takes the chosen message away, Return opens nothing until another is chosen", async () => {
+  const at = await open();
+  const tasksByBot = { ada: [{ key: "chat", botId: "ada", title: "Garden", sessionId: "chat" }] };
+  const say = async (...ids: string[]) => {
+    const items = ids.map((id) => ({ ...person, id }));
+    const chat = { ...emptyActivity, sessionKey: "chat", status: "ready", items };
+    await at.news({ tasksByBot, transcripts: { chat } });
+    await wait();
+  };
+  await say();
+  await at.type("plum");
+  const { hits } = part(["First", "Second", "Third"]);
+  await at.answer({ ...part([]), hits });
+  await say("one");
+  await at.answer({ ...part([]), hits: hits.slice(1) });
+  // Nobody chose the first row, so the next takes its place.
+  expect(at.rows()).toEqual(["> Second", "Third"]);
+  await at.key("ArrowDown");
+  await say("one", "two");
+  await at.answer({ ...part([]), hits: hits.slice(1, 2) });
+  expect(at.rows()).toEqual(["Second"]);
+  const before = at.sent.length;
+  await at.key("Enter");
+  expect(at.sent).toHaveLength(before);
+  await at.key("ArrowDown");
+  expect(at.rows()).toEqual(["> Second"]);
+});
 
 describe("a search that reads on by itself", () => {
   it("#5362: goes on until every message is read, says so meanwhile, and only then that there is nothing", async () => {
@@ -326,6 +555,19 @@ it("#5362: a chat left out of several parts of a search counts once", () => {
   expect(whole.archivedExcluded).toBe(2);
 });
 
+it("#8909: a link is found by either kind of apostrophe in its address", async () => {
+  const at = await open();
+  await news(at, [
+    {
+      ...person,
+      blocks: [{ kind: "text", text: "See https://notes.example/ada's-day" }],
+    },
+  ]);
+  await at.type("ada’s");
+  await at.answer(part([]));
+  expect(at.shown()).toContain("https://notes.example/ada's-day");
+});
+
 it("#5364: a settled chat found by its name says so, and is reopened before it opens; a refusal shows on it", async () => {
   const opened: unknown[] = [];
   const at = await open((target) => opened.push(target));
@@ -391,6 +633,11 @@ it("#5364: a chat settled on another device while a result in it stands is reope
   await at.answer(part(["A plum"]));
   expect(at.shown()).not.toContain("Settled");
   await at.news({ tasksByBot: { ada: [] } });
+  expect(at.shown()).not.toContain("Settled");
+  expect(at.archives).toHaveLength(1);
+  await act(async () =>
+    at.archives[0]!.answer([{ ...listed, archivedAt: 1, updatedAt: null, preview: null }]),
+  );
   expect(at.shown()).toContain(" · Settled");
   const [name] = tree!.root
     .findAllByProps({ role: "option" })
@@ -403,4 +650,449 @@ it("#5364: a chat settled on another device while a result in it stands is reope
   await at.news({ transcripts: { chat: { ...chat, hasMore: false, items: [] } } });
   expect(at.shown()).toContain("Opening…");
   expect(at.sent).toEqual([]);
+});
+
+it("#6505: losing a different chat keeps the results and a deleted match never offers Reopen", async () => {
+  const at = await open();
+  const listed = { key: "chat", botId: "ada", sessionId: "chat", title: "Garden" };
+  const other = { ...listed, key: "other", sessionId: "other" };
+  await at.news({ tasksByBot: { ada: [listed, other] } });
+  await at.type("plum");
+  await at.answer(part(["A plum"]));
+  await at.news({ tasksByBot: { ada: [listed] } });
+  expect(at.asked).toHaveLength(1);
+  expect(at.shown()).toContain("A plum");
+  await at.news({ tasksByBot: { ada: [] } });
+  expect(at.archives).toHaveLength(1);
+  expect(at.shown()).not.toContain("Settled");
+  expect(at.shown()).not.toContain("Reopen");
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+  await act(async () => at.archives[0]!.answer([]));
+  expect(at.shown()).not.toContain("A plum");
+  await at.news({ tasksByBot: { ada: [] } });
+  expect(at.archives).toHaveLength(1);
+  expect(at.sent).toEqual([]);
+});
+
+it("#6505: a delayed search answer from before deletion cannot restore the old match", async () => {
+  const at = await open();
+  const listed = { key: "chat", botId: "ada", sessionId: "chat", title: "Garden" };
+  await at.news({ tasksByBot: { ada: [listed] } });
+  await at.type("plum");
+  await at.news({ tasksByBot: { ada: [] } });
+  await at.answer(part(["Old plum"]));
+  expect(at.archives).toHaveLength(1);
+  expect(at.shown()).not.toContain("Old plum");
+  await act(async () => at.archives[0]!.answer([]));
+  expect(at.shown()).not.toContain("Old plum");
+  expect(at.reopened).toEqual([]);
+});
+
+const garden = { key: "chat", botId: "ada", sessionId: "chat", title: "Garden" };
+const shed = { ...garden, key: "shed", sessionId: "shed", title: "Shed" };
+const both = { tasksByBot: { ada: [garden, shed] } };
+const remaining = { tasksByBot: { ada: [shed] } };
+const twoRows = (settled = false) => {
+  const r = part(["First"]);
+  return {
+    ...r,
+    titles: { ...r.titles, shed: "Shed" },
+    hits: [
+      ...r.hits,
+      {
+        ...r.hits[0]!,
+        sessionKey: "shed",
+        sessionId: "shed",
+        messageId: "second",
+        snippet: "Second",
+        ...(settled && { settled: true as const }),
+      },
+    ],
+  };
+};
+it("#6505: removing one result keeps a different result selected while checking Settled", async () => {
+  const at = await open();
+  await at.news(both);
+  await at.type("plum");
+  await at.answer(twoRows());
+  await at.key("ArrowDown");
+  expect(at.rows()).toContain("> Second");
+  await at.news(remaining);
+  expect(at.rows()).toEqual(["> Second"]);
+  await act(async () => at.archives[0]!.answer([]));
+  expect(at.rows()).toEqual(["> Second"]);
+  await at.key("Enter");
+  expect(at.sent).toContainEqual({ type: "openSession", key: "shed", preview: true });
+});
+it("#6505: closing another chat leaves the message preview in progress", async () => {
+  const opened: unknown[] = [];
+  const at = await open((target) => opened.push(target));
+  await at.news(both);
+  await at.type("plum");
+  await at.answer(twoRows());
+  await at.key("ArrowDown");
+  await at.key("Enter");
+  expect(at.shown()).toContain("Opening…");
+  await at.news(remaining);
+  expect(at.shown()).toContain("Opening…");
+  const item = {
+    id: "row",
+    messageId: "second",
+    role: "user",
+    timestamp: NOVEMBER,
+    blocks: [],
+    text: "Second",
+  };
+  await at.news({
+    ...remaining,
+    transcripts: {
+      shed: {
+        ...emptyActivity,
+        sessionKey: "shed",
+        sessionId: "shed",
+        status: "ready",
+        hasMore: false,
+        items: [item],
+      },
+    },
+  });
+  expect(opened).toMatchObject([{ kind: "message", key: "shed", messageId: "second" }]);
+});
+it("#6505: losing an active match keeps a different chat's Reopen in progress", async () => {
+  const at = await open();
+  await at.news({ tasksByBot: { ada: [garden] } });
+  await at.type("plum");
+  await at.answer(twoRows(true));
+  await at.key("ArrowDown");
+  await at.key("Enter");
+  expect(at.reopened.map((r) => r.key)).toEqual(["shed"]);
+  await at.news({ tasksByBot: { ada: [] } });
+  await act(async () => at.reopened[0]!.answer());
+  expect(at.sent).toContainEqual({ type: "openSession", key: "shed", preview: true });
+});
+it("#6505: a lost title alone can return as a confirmed settled task", async () => {
+  const at = await open();
+  await at.news(both);
+  await at.type("garden");
+  await at.answer(part([]));
+  expect(at.shown()).toContain("Task Garden");
+  await at.news(remaining);
+  expect(at.archives).toHaveLength(1);
+  expect(at.archives[0]).toMatchObject({ botId: "ada", stamp: { gatewayId: "e", hello: 1 } });
+  await act(async () =>
+    at.archives[0]!.answer([{ ...garden, archivedAt: 1, updatedAt: null, preview: null }]),
+  );
+  expect(at.shown()).toContain("Task Garden, settled");
+});
+it("#6505: other tasks can leave while reading older messages without losing pages", async () => {
+  const at = await open();
+  const third = { ...garden, key: "third", sessionId: "third" };
+  await at.news({ tasksByBot: { ada: [garden, shed, third] } });
+  await at.type("plum");
+  await at.answer(part(["First"], NOVEMBER));
+  await at.news(both);
+  expect(at.shown()).toContain("First");
+  expect(at.archives).toHaveLength(0);
+  for (let n = 1; n < SEARCH_PARTS; n += 1) await at.answer(part([], NOVEMBER - n));
+  await at.press("Search older messages");
+  const last = twoRows();
+  await at.answer({ ...last, hits: last.hits.slice(1) });
+  expect(at.rows()).toContain("Second");
+  await at.news(remaining);
+  expect(at.rows()).toContain("Second");
+  expect(at.asked).toHaveLength(SEARCH_PARTS + 1);
+});
+it("#6505: a decrease in Settled rechecks a previously settled result before another Reopen", async () => {
+  const at = await open();
+  await at.news({ bots: [{ id: "ada", name: "Ada", archivedTasks: 1 }] });
+  await at.type("plum");
+  const r = part(["First"]);
+  await at.answer({ ...r, hits: r.hits.map((hit) => ({ ...hit, settled: true as const })) });
+  expect(at.shown()).toContain("Settled");
+  await at.news({ bots: [{ id: "ada", name: "Ada" }] });
+  expect(at.shown()).not.toContain("Reopen");
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+});
+
+const archivedGarden = { ...garden, archivedAt: 1, updatedAt: null, preview: null };
+const oneSettled = { bots: [{ id: "ada", name: "Ada", archivedTasks: 1 }] };
+it("#6505: a chat found only by name disappears after it is settled and then deleted", async () => {
+  const at = await open();
+  await at.news(both);
+  await at.type("garden");
+  await at.answer(part([]));
+  await at.news({ ...remaining, ...oneSettled });
+  await act(async () => at.archives[0]!.answer([archivedGarden]));
+  expect(at.shown()).toContain("Task Garden, settled");
+  await at.news(remaining);
+  expect(at.shown()).not.toContain("Reopen");
+  await act(async () => at.archives[1]!.answer([]));
+  expect(at.shown()).not.toContain("Task Garden");
+});
+it("#6505: a deleted settled chat cannot slip in with a delayed first search reply", async () => {
+  const at = await open();
+  await at.news(oneSettled);
+  await at.type("garden");
+  await at.news(remaining);
+  await at.answer({ ...part([]), settled: [archivedGarden] });
+  expect(at.shown()).not.toContain("Reopen");
+  await act(async () => at.archives[0]!.answer([]));
+  expect(at.shown()).not.toContain("Task Garden");
+});
+it("#6505: an older Settled answer cannot relabel a result after a new search", async () => {
+  const at = await open();
+  await at.news(both);
+  await at.type("garden");
+  await at.answer(part([]));
+  await at.news(remaining);
+  await at.type("shed");
+  await at.answer(part([]));
+  await act(async () => at.archives[0]!.answer([archivedGarden]));
+  expect(at.shown()).not.toContain("Reopen");
+  expect(at.shown()).toContain("Task Shed");
+});
+
+const withArchivedShed = async () => {
+  const at = await open();
+  const live = { tasksByBot: { ada: [garden] } };
+  await at.news({ ...live, bots: [{ id: "ada", name: "Ada", archivedTasks: 2 }] });
+  await at.type("plum");
+  await at.answer(twoRows(true));
+  await at.key("ArrowDown");
+  expect(at.rows()).toContain("> Second");
+  await at.news({ ...live, ...oneSettled });
+  return at;
+};
+const archivedShed = { ...shed, archivedAt: 1, updatedAt: null, preview: null };
+it("#6505: Enter cannot switch to the first row while checking the selected settled message", async () => {
+  const at = await withArchivedShed();
+  await at.key("Enter");
+  expect(at.sent).toEqual([]);
+  expect(at.reopened).toEqual([]);
+  await act(async () => at.archives[0]!.answer([archivedShed]));
+  expect(at.rows()).toContain("> Second");
+  await at.key("Enter");
+  expect(at.reopened.map((row) => row.key)).toEqual(["shed"]);
+});
+it("#6505: a failed Settled check leaves the selected row available for a retry", async () => {
+  const at = await withArchivedShed();
+  await act(async () => at.archives[0]!.fail());
+  expect(at.shown()).toContain("Try again");
+  await at.key("Enter");
+  expect(at.sent).toEqual([]);
+  expect(at.reopened).toEqual([]);
+  await act(async () => at.archives[1]!.answer([archivedShed]));
+  expect(at.rows()).toContain("> Second");
+});
+it("#6505: checking a settled message can continue past the automatic page limit", async () => {
+  const at = await withArchivedShed();
+  for (let i = 0; i < SEARCH_PARTS; i++)
+    await act(async () =>
+      at.archives[i]!.answer([{ ...archivedGarden, key: "other" + i, archivedAt: 100 - i }], true),
+    );
+  expect(at.shown()).toContain("Keep checking");
+  await at.key("Enter");
+  expect(at.sent).toEqual([]);
+  expect(at.reopened).toEqual([]);
+  expect(at.archives[SEARCH_PARTS]!.after).toEqual({
+    key: "other" + (SEARCH_PARTS - 1),
+    archivedAt: 101 - SEARCH_PARTS,
+  });
+  await act(async () => at.archives[SEARCH_PARTS]!.answer([archivedShed]));
+  expect(at.rows()).toContain("> Second");
+});
+it("#6505: deleting one settled chat and settling another together leaves no stale Reopen", async () => {
+  const at = await open();
+  await at.news({ ...oneSettled, tasksByBot: { ada: [garden] } });
+  await at.type("plum");
+  await at.answer(twoRows(true));
+  await at.news({ ...oneSettled, tasksByBot: { ada: [] } });
+  expect(at.shown()).not.toContain("Reopen");
+  await act(async () => at.archives[0]!.answer([archivedGarden]));
+  expect(at.rows()).toEqual(["> First"]);
+});
+
+/** A settled chat's message first, then the selected one, whose chat was just settled elsewhere. */
+const withChosenShedSettled = async (onOpen?: (target: unknown) => void) => {
+  const at = await open(onOpen);
+  await at.news({ ...oneSettled, tasksByBot: { ada: [shed] } });
+  await at.type("plum");
+  const found = twoRows();
+  const [first, second] = found.hits;
+  await at.answer({ ...found, hits: [{ ...first!, settled: true }, second!] });
+  await at.key("ArrowDown");
+  expect(at.rows()).toEqual(["First", "> Second"]);
+  await at.news({ bots: [{ id: "ada", name: "Ada", archivedTasks: 2 }] });
+  expect(at.archives).toHaveLength(1);
+  return at;
+};
+it("#6599: Enter reopens no other chat while the selected message's chat is checked", async () => {
+  const opened: unknown[] = [];
+  const at = await withChosenShedSettled((target) => opened.push(target));
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+  expect(at.sent).toEqual([]);
+  expect(at.rows()).toEqual(["First"]);
+  await act(async () => at.archives[0]!.answer([archivedShed, archivedGarden]));
+  expect(at.rows()).toEqual(["First", "> Second"]);
+  await at.key("Enter");
+  expect(at.reopened.map(({ key }) => key)).toEqual(["shed"]);
+  expect(opened).toEqual([]);
+});
+it("#6599: another result chosen during the check stays selected and opens", async () => {
+  const at = await withChosenShedSettled();
+  await at.key("ArrowDown");
+  expect(at.rows()).toEqual(["> First"]);
+  await act(async () => at.archives[0]!.answer([archivedShed, archivedGarden]));
+  expect(at.rows()).toEqual(["> First", "Second"]);
+  await at.key("Enter");
+  expect(at.reopened.map(({ key }) => key)).toEqual(["chat"]);
+});
+it("#6599: Enter waits for a new choice when the selected message's chat turns out deleted", async () => {
+  const at = await withChosenShedSettled();
+  await act(async () => at.archives[0]!.answer([archivedGarden]));
+  expect(at.rows()).toEqual(["First"]);
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+  await at.key("ArrowDown");
+  await at.key("Enter");
+  expect(at.reopened.map(({ key }) => key)).toEqual(["chat"]);
+});
+it("#6599: Enter reopens no other chat after a failed check or while it is tried again", async () => {
+  const at = await withChosenShedSettled();
+  await act(async () => at.archives[0]!.fail());
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+  await at.press("Try again in Settled");
+  expect(at.archives).toHaveLength(2);
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+  await act(async () => at.archives[1]!.answer([archivedShed, archivedGarden]));
+  expect(at.rows()).toEqual(["First", "Second"]);
+});
+it("#6599: a selected task found by its name stays selected after its chat is checked", async () => {
+  const opened: unknown[] = [];
+  const at = await open((target) => opened.push(target));
+  const selected = () =>
+    tree!.root
+      .findAllByProps({ role: "option", "aria-selected": true })
+      .map(({ props }) => String(props["aria-label"]));
+  await at.news(both);
+  await at.type("e");
+  await at.answer(part([]));
+  await at.key("ArrowDown");
+  expect(selected()).toEqual([expect.stringMatching(/^Task Shed, Ada/)]);
+  await at.news({ ...oneSettled, tasksByBot: { ada: [garden] } });
+  expect(selected()).toEqual([]);
+  await at.key("Enter");
+  expect(opened).toEqual([]);
+  await act(async () => at.archives[0]!.answer([archivedShed]));
+  expect(selected()).toEqual([expect.stringMatching(/^Task Shed, settled/)]);
+});
+it("#6599: a first result nobody moved to gives Enter to no other exact match while it is checked", async () => {
+  const at = await open();
+  await at.news({ ...oneSettled, tasksByBot: { ada: [garden] } });
+  await at.type("plum");
+  const found = twoRows(true);
+  const [first, second] = found.hits;
+  await at.answer({
+    ...found,
+    hits: [
+      { ...first!, snippet: "First plum" },
+      { ...second!, snippet: "Second plum" },
+    ],
+  });
+  expect(at.rows()).toEqual(["> First plum", "Second plum"]);
+  await at.news({ bots: [{ id: "ada", name: "Ada", archivedTasks: 2 }] });
+  expect(at.rows()).toEqual(["Second plum"]);
+  await at.key("Enter");
+  expect(at.reopened).toEqual([]);
+});
+it("#6599: a task first by its name is selected again after its check, above no other exact match", async () => {
+  const opened: unknown[] = [];
+  const at = await open((target) => opened.push(target));
+  const selected = () =>
+    tree!.root
+      .findAllByProps({ role: "option", "aria-selected": true })
+      .map(({ props }) => String(props["aria-label"]));
+  const twin = { ...shed, key: "twin", sessionId: "twin" };
+  await at.news({ tasksByBot: { ada: [shed, twin] } });
+  await at.type("shed");
+  await at.answer(part([]));
+  expect(selected()).toEqual([expect.stringMatching(/^Task Shed, Ada/)]);
+  await at.news({ ...oneSettled, tasksByBot: { ada: [twin] } });
+  expect(selected()).toEqual([]);
+  await at.key("Enter");
+  expect(opened).toEqual([]);
+  await act(async () => at.archives[0]!.answer([archivedShed]));
+  expect(selected()).toEqual([expect.stringMatching(/^Task Shed, settled/)]);
+  await at.key("Enter");
+  expect(at.reopened.map(({ key }) => key)).toEqual(["shed"]);
+  expect(opened).toEqual([]);
+});
+
+it("#7162: Show more settled chats keeps earlier titles and reads past a filtered page", async () => {
+  const at = await open();
+  await at.type("Garden");
+  const first = { at: 3, id: "one" };
+  const second = { at: 2, id: "two" };
+  const more = "Show more settled chats";
+  await at.answer({ ...part([]), settled: [archivedGarden], settledNext: first });
+  expect(at.shown()).toContain(more);
+  await at.press(more);
+  expect(at.asked.at(-1)?.settledAfter).toEqual(first);
+  await at.answer({ ...part([]), settled: [], settledNext: second });
+  expect(at.asked.at(-1)?.settledAfter).toEqual(second);
+  await at.answer(new Error("Interrupted"));
+  expect(at.shown()).toContain("Garden, settled");
+  expect(at.shown()).toContain("Couldn't load more settled chats");
+  await at.press(more);
+  expect(at.asked.at(-1)?.settledAfter).toEqual(second);
+  await at.answer({ ...part([]), settled: [{ ...archivedShed, title: "Garden shed" }] });
+  expect(at.shown()).toContain("Garden, settled");
+  expect(at.shown()).toContain("Garden shed, settled");
+  expect(at.shown()).not.toContain(more);
+});
+
+it("#7162: Search reads past an inaccessible first page and drops the answer when the words change", async () => {
+  const at = await open();
+  await at.type("Garden");
+  const next = { at: 4, id: "first" };
+  await at.answer({
+    ...part([]),
+    settled: [{ ...archivedGarden, cantChange: true }],
+    settledNext: next,
+  });
+  expect(at.asked.at(-1)?.settledAfter).toEqual(next);
+  expect(at.shown()).not.toContain("No results");
+  await at.type("Pear");
+  await act(async () =>
+    at.asked[1]!.answer({
+      ...part([]),
+      settled: [archivedGarden],
+      settledNext: { at: 2, id: "last" },
+    }),
+  );
+  await at.answer(part([]));
+  expect(at.shown()).not.toContain("Garden, settled");
+  expect(at.shown()).not.toContain("Show more settled chats");
+});
+
+it("#7162: after three empty pages Search waits for a press before reading up to three more", async () => {
+  const at = await open();
+  await at.type("Garden");
+  for (let n = 1; n <= 6; n++) {
+    const next = { at: 10 - n, id: String(n) };
+    await at.answer({ ...part([]), settled: [], settledNext: next });
+    if (n % 3 === 0) {
+      expect(at.asked).toHaveLength(n);
+      expect(at.shown()).not.toContain("No results");
+      await at.press("Show more settled chats");
+    }
+    expect(at.asked.at(-1)?.settledAfter).toEqual(next);
+  }
+  await at.answer({ ...part([]), settled: [archivedGarden] });
+  expect(at.shown()).toContain("Garden, settled");
 });

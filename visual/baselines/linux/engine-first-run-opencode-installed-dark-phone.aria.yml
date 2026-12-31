@@ -6,22 +6,22 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Use your own plan or use OpenCode without an account.
   - heading "What your bots run on" [level=3]
-  - button "Set up both"
+  - button "Set up Claude Code and Codex"
   - list:
     - listitem:
       - paragraph: OpenCode
-      - paragraph: Installed
-      - button "Set up"
+      - paragraph: No account needed. OpenCode doesn't say what these models cost.
+      - button "Set up OpenCode": Set up
     - listitem:
       - paragraph: Claude Code
       - paragraph: Needs a paid Claude plan. Not on this Mac.
-      - button "Set up"
+      - button "Set up Claude Code": Set up
     - listitem:
       - paragraph: Codex
       - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
-      - button "Set up"
+      - button "Set up Codex": Set up
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

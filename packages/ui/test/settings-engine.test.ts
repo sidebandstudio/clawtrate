@@ -361,7 +361,15 @@ describe("Settings on the engine", () => {
     expect(html).not.toContain("gateway");
   });
 
-  it("#3706: opens on Usage, each plan with what is left, its reset and bar, and plain words where the engine has no limits", () => {
+  it("#6766: opened with no page asked for, it is on General, the first in its list, and a page asked for still opens", () => {
+    const title = (html: string) => /<h3 id="b-section-title"[^>]*>([^<]+)/.exec(html)?.[1];
+    const drawn = draw(null, true, [CODEX]);
+    expect(title(drawn)).toBe("General");
+    expect(/<button[^>]*class="b-nav-item"[^>]*>/.exec(drawn)![0]).toContain('aria-current="page"');
+    expect(title(draw("usage", true, [CODEX]))).toBe("Usage");
+  });
+
+  it("#3706: Usage: each plan with what is left, its reset and bar, and plain words where the engine has no limits", () => {
     const claude: GatewayAccount = {
       ...CODEX,
       id: "claude:claude",
@@ -370,7 +378,7 @@ describe("Settings on the engine", () => {
       detail: "Through Claude Code on this Mac.",
     };
     const at = Date.now();
-    const html = draw(null, true, [CODEX, claude], info, {
+    const html = draw("usage", true, [CODEX, claude], info, {
       ...LIMITS,
       providers: [
         {
@@ -636,6 +644,26 @@ describe("#4654: what has moved is found by its old words", () => {
       )
       .map(([section]) => [section, settingRow(engine, section, query) ?? null]);
 
+  it.each(["help", "docs", "documentation", "guide", "Clawtrate Help", "Read the guide"])(
+    "#6651: searching %s targets the guide link in Advanced",
+    (query) => {
+      expect(found(true, query)).toEqual([["advanced", "clawtrate-help"]]);
+    },
+  );
+
+  it("#6651: searching for Advanced or About Clawtrate still lands on the page heading", () => {
+    for (const query of ["Ad", "Advanced", "Clawtrate", "About Clawtrate"])
+      expect(found(true, query)).toContainEqual(["advanced", null]);
+  });
+
+  it("#6651: Clawtrate Help offers the guide as a separate link in About Clawtrate", () => {
+    const html = draw("advanced", true);
+    expect(html).toContain(">Clawtrate Help<");
+    expect(html).toMatch(
+      /<a [^>]*data-testid="clawtrate-help"[^>]*href="https:\/\/clawtrate\.dev\/docs\/"[^>]*>Read the guide<\/a>/,
+    );
+  });
+
   it.each([
     ["quiet hours", "notifications", "quiet-hours-switch"],
     ["dictate", "voice", "dictate-switch"],
@@ -710,6 +738,11 @@ describe("#4654: what has moved is found by its old words", () => {
   it("#4654: limit finds Plan limits under Usage, and sound finds Notifications", () => {
     expect(found(true, "limit")).toContainEqual(["usage", null]);
     expect(found(true, "sound")).toEqual([["notifications", null]]);
+  });
+
+  it("#7234: mute, snooze, do not disturb and off for a while find Notifications", () => {
+    for (const words of ["mute", "snooze", "do not disturb", "off for a while"])
+      expect(found(true, words)).toEqual([["notifications", null]]);
   });
 
   it("#4658: spoken replies, their speed and their sample are found at their rows, only where Voice has them", () => {
@@ -959,6 +992,7 @@ describe("#4654: every way into Settings still lands on its page", () => {
       "accounts",
       "appearance",
       "gateway",
+      "general",
       "teams",
       "updates",
       "voice",

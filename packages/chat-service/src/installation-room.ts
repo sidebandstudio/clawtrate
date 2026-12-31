@@ -13,9 +13,17 @@ import type {
   ChatServicePlace,
 } from "@clawtrate/core";
 import { begins, DAY, ENDED, KEEP_MS, MINUTE, minuteLimit, settles, sweep } from "./room.ts";
-import type { Delivered, FileSource, InstallationPort, Parts, RoomHost, Run } from "./room.ts";
+import type {
+  Delivered,
+  FileSource,
+  HeldRun,
+  InstallationPort,
+  Parts,
+  RoomHost,
+  Run,
+} from "./room.ts";
 import type { CallAnswer } from "./slack.ts";
-import { LINES } from "./words.ts";
+import { FAILED, LINES } from "./words.ts";
 
 export const EVENTS_A_MINUTE = 30;
 /**
@@ -62,6 +70,7 @@ export interface Hold {
 /** Where the sign of something that runs stands: in its thread, or at its own address alone. */
 export interface Sign {
   threadId: string;
+  eventId?: string;
   reply?: string;
 }
 interface Day {
@@ -113,6 +122,7 @@ export abstract class InstallationRoom implements InstallationPort {
    */
   protected unlinked(_link: Link, _signs: Sign[], _replaced = false): void {}
   protected abstract showAway(link: Link, sign: Sign): Promise<void>;
+  protected abstract showHeld(link: Link, sign: Sign, now: Delivered): Promise<void>;
   /** False when there is no sign-in to link with. */
   protected ready(): boolean {
     return true;
@@ -135,6 +145,7 @@ export abstract class InstallationRoom implements InstallationPort {
     return null;
   }
   async discordHeard(..._: Parameters<InstallationPort["discordHeard"]>): Promise<void> {}
+  async discordDeleted(..._: Parameters<InstallationPort["discordDeleted"]>): Promise<void> {}
   async heardFile(
     ..._: Parameters<InstallationPort["heardFile"]>
   ): ReturnType<InstallationPort["heardFile"]> {
@@ -303,6 +314,15 @@ export abstract class InstallationRoom implements InstallationPort {
           kind: "removed",
           why,
         })
+        .then((held) => {
+          // What waited for its computer has an end there too, though another bot is there now.
+          if (why !== "moved" || held.length === 0) return;
+          this.unlinked(
+            link,
+            held.flatMap((run) => this.#signOf(run) ?? []),
+            true,
+          );
+        })
         .catch(() => {}),
     );
   }
@@ -392,7 +412,15 @@ export abstract class InstallationRoom implements InstallationPort {
         .deliver(delivery)
         // It may have got there all the same. Of a press on a card nothing is said then, as it may
         // still count, and the card stands to be pressed again.
-        .catch(() => (settles(delivery) ? ("running" as const) : ("away" as const)))
+        .catch((): Delivered | Promise<Delivered> => {
+          if (settles(delivery)) return "running";
+          if (delivery.kind !== "message" && delivery.kind !== "ask") return "away";
+          // The engine takes a question by its id, once.
+          return this.parts
+            .engine(engineId)
+            .deliver(delivery)
+            .catch(() => "away" as const);
+        })
     );
   }
 
@@ -423,9 +451,17 @@ export abstract class InstallationRoom implements InstallationPort {
       if (link && sign) await this.showAway(link, sign);
     });
   }
+  async held(engineId: string, run: HeldRun, now: Delivered): Promise<void> {
+    await this.turn(`${run.linkId} ${run.threadId}`, async () => {
+      const link = this.find(engineId, run.linkId);
+      const sign = this.#signOf(run);
+      if (link && sign) await this.showHeld(link, sign, now);
+    });
+  }
   /** Null once its own address is over or forgotten: then it is nowhere. */
-  #signOf({ alone, eventId, linkId, threadId }: Run): Sign | null {
-    if (!alone) return { threadId };
+  #signOf({ alone, eventId, linkId, reply, threadId }: HeldRun): Sign | null {
+    if (!alone) return { threadId, eventId };
+    if (reply !== undefined) return { threadId, reply };
     const address = this.#addresses.get(`${linkId} ${eventId}`);
     const open = address !== undefined && address.until > this.parts.now();
     return open ? { threadId, reply: address.token } : null;
@@ -446,6 +482,10 @@ export abstract class InstallationRoom implements InstallationPort {
   /** Begins once everything before it in this lane is done. */
   protected turn<T>(lane: string, work: () => Promise<T>): Promise<T> {
     return this.join(lane, (this.#lanes.get(lane) ?? Promise.resolve()).then(work));
+  }
+  /** Once all that is under way in any lane is done. */
+  protected quiet(): Promise<unknown> {
+    return Promise.allSettled(this.#lanes.values());
   }
   /** Whether it ended, or its place moved to another one, while something of it waited. */
   protected over(link: Link): boolean {
@@ -499,6 +539,25 @@ export const outcome = (answer: CallAnswer): ChatSendOutcome =>
     : answer.ok === false
       ? { outcome: "failed", why: answer.why }
       : { outcome: "uncertain" };
+
+/** What a person reads of something that doesn't run, or that waits for them. */
+export const SAID = {
+  waiting: LINES.waiting,
+  refused: LINES.refused,
+  changed: FAILED.changed,
+  full: LINES.busy,
+  gone: LINES.gone,
+  "not-linked": LINES.gone,
+  away: LINES.unreachable,
+  silent: LINES.unreachable,
+  outdated: LINES.outdated,
+  duplicate: LINES.settled,
+  "let-go": LINES.letGo,
+  spent: LINES.today,
+} as const;
+/** What leaves no word where it stood: it is over, or its answer is there. */
+export const isOver = (result: Delivered): result is "duplicate" | "ended" | "taken-back" =>
+  result === "duplicate" || result === "ended" || result === "taken-back";
 
 /** What stands on a button of ours, or null for anything else. */
 export const pressOf = (value: unknown): ChatPress | null =>

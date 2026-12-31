@@ -326,7 +326,7 @@ describe("a copy of a bot and the files the person gave it", () => {
     const report = await create({ id: "e-after", kind: "bot.create", payload: after } as never);
     expect(report).toMatchObject({ payload: { ok: true } });
     expect(readdirSync(join(root, "after", "references")).sort()).toEqual(["hotel.md", "trip.txt"]);
-    checkBots({ record: first, botsRoot: root });
+    await checkBots({ record: first, botsRoot: root });
     const status = (record: EngineRecord, id: string) =>
       record.shell().bots.find((bot) => bot.id === id)?.status;
     expect([status(first, "before"), status(first, "after")]).toEqual(["creating", "creating"]);
@@ -547,8 +547,8 @@ describe("a copy of a bot and the files the person gave it", () => {
 
       writeFileSync(path, TRIP);
       await w.duplicate("Copy");
-      expect(w.status("copy")).toEqual(["ready", null]);
-      expect(readdirSync(join(w.root, "copy", "references")).sort()).toEqual([
+      expect(w.status("copy-2")).toEqual(["ready", null]);
+      expect(readdirSync(join(w.root, "copy-2", "references")).sort()).toEqual([
         "hotel.md",
         "trip.txt",
       ]);
@@ -572,6 +572,26 @@ describe("a copy of a bot and the files the person gave it", () => {
     expect(existsSync(join(w.root, "copy"))).toBe(false);
     expect(readdirSync(w.root).filter((name) => name.startsWith(".creating-"))).toEqual([]);
     expect(rowsOf(w.path, "copy")).toEqual([]);
+  });
+
+  it("#7248: a source replaced during staging leaves no published copy", async () => {
+    const w = await worked();
+    botsOf(w.record, w.root).give("notes", "hotel.md", HOTEL);
+    const read = duringRead(join(w.from, "references/hotel.md"), () =>
+      queueMicrotask(() => {
+        const db = new DatabaseSync(w.path);
+        try {
+          db.exec("UPDATE bots SET bot_sequence = bot_sequence + 1 WHERE id = 'notes'");
+        } finally {
+          db.close();
+        }
+      }),
+    );
+    await w.duplicate("Copy");
+    expect(read.done()).toBe(true);
+    expect(w.status("copy")).toBeUndefined();
+    expect(existsSync(join(w.root, "copy"))).toBe(false);
+    expect(readdirSync(w.root).filter((name) => name.startsWith(".creating-"))).toEqual([]);
   });
 
   it("#4243: a late report that a copy failed takes nothing from a copy that is ready", async () => {
@@ -609,9 +629,9 @@ describe("a copy of a bot and the files the person gave it", () => {
     expect(bots.listed("notes")).toEqual([hotel]);
 
     await w.duplicate("Copy");
-    expect(w.status("copy")).toEqual(["ready", null]);
-    expect(bots.listed("copy")).toEqual([hotel]);
-    expect(readdirSync(join(w.root, "copy", "references"))).toEqual(["hotel.md"]);
+    expect(w.status("copy-2")).toEqual(["ready", null]);
+    expect(bots.listed("copy-2")).toEqual([hotel]);
+    expect(readdirSync(join(w.root, "copy-2", "references"))).toEqual(["hotel.md"]);
   });
 
   it("#4243: a copy that fails leaves no bot, no task and no folder, and names a file of the bot's own that changed", async () => {

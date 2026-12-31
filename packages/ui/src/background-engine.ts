@@ -4,6 +4,7 @@
 
 import {
   connectionEnded,
+  longRestartLine,
   type BackgroundEngine,
   type BackgroundEngineAnswer,
   type BackgroundEngineDrawn,
@@ -62,9 +63,18 @@ export const BACKGROUND_WORDS = {
   openLoginItems: "Open Login Items",
   held: "Your bots on this Mac couldn't finish updating",
   heldWhy: {
-    failing: "The new version didn't start. Your data is as it was before the update.",
-    "no-copy": "Your data couldn't be backed up first, so nothing was changed.",
+    failing: "The new version didn't start. Your data was put back.",
+    "no-copy": "Your data couldn't be backed up first, so the update wasn't installed.",
+    /** Where the engine didn't say which file. */
+    blocked: "A file the update needs is in use by another program, or can't be changed.",
   },
+  heldSafe: "Your data is safe.",
+  /** Its service starts it again: `BLOCKED_MS` in the engine's `service.ts`. */
+  heldRetries:
+    "The update tries again by itself every five minutes. If this keeps happening, restart this Mac.",
+  /** With no service that does. */
+  heldByHand:
+    "Once that is fixed, start your bots again the way they were set up, then press Try again.",
   heldBack: (to: string) => `You can go back to version ${to}.`,
   /** Its next start tries the update again. */
   heldRestart: "Restart this Mac, then press Try again.",
@@ -82,6 +92,10 @@ export const BACKGROUND_WORDS = {
   update: "Update",
   updating: "Updating…",
   updatingLine: "This can take a few minutes.",
+  /** While its update restarts it: over a chat, and in its place. */
+  restarting: "Restarting your bots on this Mac…",
+  /** The same at the rail's foot. */
+  restartingNow: "Restarting…",
   /** While bots there work: the update's restart would stop them. */
   updateWaits: "Bots are still working, so the update waits until they finish.",
   tooNew: "Clawtrate needs an update",
@@ -290,6 +304,10 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
   ): BackgroundRow => ({ kind: "state", moving: false, title, line, main, without: on });
   const { back, update } = engine;
   if (updates(engine)) {
+    if (update!.restarting) {
+      const line = update!.long ? longRestartLine() : W.updatingLine;
+      return { ...row(W.restarting, line, null), moving: true };
+    }
     const line = update!.state === "waiting" ? W.updateWaits : W.updatingLine;
     const running = update!.back
       ? row(W.held, line, { send: "back", to: back ?? null, label: W.goingBack, busy: true })
@@ -305,6 +323,11 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
       return row(W.stopped, service ? W.stoppedService : W.stoppedByHand, LOOK_AGAIN);
     }
     case "held": {
+      if (engine.why === "blocked") {
+        const next = engine.retries ? W.heldRetries : W.heldByHand;
+        const line = [engine.reason ?? W.heldWhy.blocked, W.heldSafe, next].join(" ");
+        return row(W.held, line, LOOK_AGAIN);
+      }
       const why = engine.why === undefined ? null : W.heldWhy[engine.why];
       const said = (...next: string[]) => [why, ...next].filter((each) => each !== null).join(" ");
       const noCopy = engine.why === "no-copy";
@@ -540,6 +563,14 @@ export const awayWords = (connection: ConnectionState): string =>
   connection.scopes.includes("owner") && botsInApp(connection)
     ? "was asleep or Clawtrate was closed"
     : "was away";
+/**
+ * Why a message promised for a plan's reset didn't go then: the same for a computer asleep, a closed
+ * app and a stopped engine. Another computer than this one is named.
+ */
+export const notRunningWords = ({ computer }: Pick<ConnectionState, "computer">): string =>
+  computer === undefined || ["this Mac", "this PC", "this computer"].includes(computer)
+    ? "Clawtrate wasn't running"
+    : `Clawtrate wasn't running on ${computer}`;
 /** What the foot says while an update of it goes on, the app on it: null else. */
 export const backgroundUpdating = ({
   backgroundEngine: engine,
@@ -549,8 +580,15 @@ export const backgroundUpdating = ({
   engine?.app === "on" && updates(engine) && status !== "connected" && !otherComputer?.current
     ? engine.update?.back
       ? W.goingBack
-      : W.updating
+      : engine.update?.restarting
+        ? W.restartingNow
+        : W.updating
     : null;
+/** Its bots are shown while its update restarts it. */
+export const backgroundRestarting = (connection: ConnectionState) =>
+  onBackground(connection) &&
+  connection.status !== "connected" &&
+  connection.backgroundEngine?.update?.restarting === true;
 /** Its bots are shown and it stopped: a look helps at once, as often as one is asked for, or Start. */
 export const backgroundStopped = (connection: ConnectionState) =>
   onBackground(connection) &&

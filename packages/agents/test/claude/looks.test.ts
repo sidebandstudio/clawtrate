@@ -8,14 +8,21 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { isLookName, mayStartAnother } from "../../src/claude/looks-settings.ts";
 import { onlyLooks, programsOf } from "../../src/claude/looks.ts";
 
+// Each test removes its own folder. The file removes their common parent too, in case
+// a Git repository is still there when the test ends.
+let parent: string;
+beforeAll(() => {
+  parent = tempDir("claude-looks-");
+});
+
 /** A bot's folder with some files, a way out of it by a link, and a file beside it. */
 function folder(): string {
-  const root = tempDir("claude-looks-");
+  const root = tempDir("case-", parent);
   const bot = join(root, "bot");
   mkdirSync(join(bot, "sub"), { recursive: true });
   mkdirSync(join(bot, "links"));

@@ -1,4 +1,10 @@
-import { loopbackHost, type Bot, type BotHome, type ConnectionState } from "@clawtrate/core";
+import {
+  computerOn,
+  loopbackHost,
+  type Bot,
+  type BotHome,
+  type ConnectionState,
+} from "@clawtrate/core";
 import { BOTS_COMPUTER } from "./bots-computer.ts";
 
 const MINUTE = 60_000;
@@ -18,15 +24,27 @@ function dateFormat(options: Intl.DateTimeFormatOptions) {
 }
 
 const weekday = dateFormat({ weekday: "short" });
-const dayOfMonth = dateFormat({ month: "short", day: "numeric" });
+export const dayOfMonth = dateFormat({ month: "short", day: "numeric" });
 const stampDay = dateFormat({ weekday: "short", month: "short", day: "numeric" });
 const clock = dateFormat({ hour: "numeric", minute: "2-digit" });
+export const clockWithSeconds = dateFormat({
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
+});
 const longDayFormat = dateFormat({ weekday: "long", month: "short", day: "numeric" });
 const dateAndTime = dateFormat({
   month: "short",
   day: "numeric",
   hour: "numeric",
   minute: "2-digit",
+});
+const dateAndSecond = dateFormat({
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+  second: "2-digit",
 });
 
 function dayIndex(timestamp: number): number {
@@ -85,6 +103,11 @@ export function fullDate(timestamp: number | null): string {
   return timestamp === null ? "" : dateAndTime(timestamp);
 }
 
+/** `fullDate` to the second: "Dec 17, 5:36:09 PM". */
+export function exactDate(timestamp: number | null): string {
+  return timestamp === null ? "" : dateAndSecond(timestamp);
+}
+
 /**
  * On the engine, the machine its bots live on, as a sentence names it: "this Mac" or "this PC" for
  * the engine's own owner, the machine's name to a paired app, and "your computer" when it isn't
@@ -99,13 +122,13 @@ export function machineName(connection: { computer?: string | undefined }, start
 }
 
 /**
- * This computer as Settings › Computers names it: "this Mac", "this PC"; with no name, by the
- * host's platform.
+ * This computer as Settings › Computers names it: "this Mac", "this PC"; by the host's
+ * platform while its engine hasn't said, which the host passes on as "this computer".
  */
-export const hereOf = (connection: ConnectionState, platform?: string): string =>
-  connection.otherComputer?.here ??
-  connection.computer ??
-  (platform === "darwin" ? "this Mac" : "this computer");
+export const hereOf = (connection: ConnectionState, platform?: string): string => {
+  const said = connection.otherComputer?.here ?? connection.computer;
+  return said === undefined || said === "this computer" ? computerOn(platform) : said;
+};
 
 /** The computer as the sidebar names it, including the local fallback. */
 export const computerLabel = (computer: string | undefined): string =>
@@ -116,7 +139,7 @@ export const computerLabel = (computer: string | undefined): string =>
  * change, whole: any other may be one a person gave ("this old Mac").
  */
 export const atStart = (name: string): string =>
-  /^(this (Mac|PC|computer|iPhone)|your computer)$/.test(name)
+  /^(this (Mac|PC|computer|iPhone)|your computer|the computer it runs on)$/.test(name)
     ? name[0]!.toUpperCase() + name.slice(1)
     : name;
 
@@ -135,6 +158,12 @@ export function joinNames(names: readonly string[]): string {
   if (names.length < 2) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
+
+/** Names with a comma before the last word too: "A", "A or B", "A, B, or C". */
+export const listed = (names: readonly string[], last: "and" | "or"): string =>
+  names.length < 3
+    ? names.join(` ${last} `)
+    : `${names.slice(0, -1).join(", ")}, ${last} ${names.at(-1)}`;
 
 /** On the engine, the machine's name for words that take one; on a gateway, undefined. */
 export const engineMachine = (connection: {
@@ -162,6 +191,13 @@ export const allowedOn = (connection: {
 export const botsElsewhere = (
   connection: Pick<ConnectionState, "scopes" | "otherComputer">,
 ): boolean => connection.otherComputer?.current === true || !connection.scopes.includes("owner");
+
+/** The same Mac in Computer use and in a chat, even on a device without a screen viewer. */
+export const sessionMac = (connection: ConnectionState): string =>
+  botsElsewhere(connection) ? machineName(connection) : "this Mac";
+
+export const waitingForMac = (mac: string) =>
+  mac === "this Mac" ? "Waiting while you use the Mac" : `Waiting while someone uses ${mac}`;
 
 /** This Mac to its owner. A paired manager needs the engine to offer its own screen. */
 export function availableMac(connection: ConnectionState): string | undefined {

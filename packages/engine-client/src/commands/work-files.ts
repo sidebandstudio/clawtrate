@@ -13,13 +13,17 @@ import {
   type FileFacts,
   type FileKind,
   type FileRead,
+  type GatewayStamp,
   type MenuRow,
   type TaskFile,
+  type WorkFilePlace,
   type WorkspaceEntry,
 } from "@clawtrate/core";
 import {
+  FILE_CHANGED_DURING_READ as CHANGED_WHILE_READ,
   FILE_GONE,
   FILE_NOT_ALLOWED,
+  FILE_UNREADABLE,
   type FolderEntry,
   type FolderFilePiece,
   type TaskChangedFile,
@@ -29,6 +33,7 @@ import type { EngineClock } from "../clock.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
+import { fileTooLarge } from "./files.ts";
 
 /**
  * Holds a read to the connection it began on: after each wait, it goes on only if that is still it.
@@ -298,6 +303,7 @@ async function taskFilesPage(
 ) {
   const page = (await client.read("task.files", { taskId, after })) as {
     files: TaskChangedFile[];
+    unchecked?: number;
     next: number | null;
     complete: boolean;
   };
@@ -333,6 +339,17 @@ function kindOf(type: string, bytes: Uint8Array): { kind: FileKind; mimeType: st
   return { kind: "text", mimeType: "text/plain" };
 }
 
+/** An older engine gives only the size and modification time for each piece. */
+function sameWrite(first: FolderFilePiece, piece: FolderFilePiece): boolean {
+  return (
+    first.size === piece.size &&
+    first.changedAt === piece.changedAt &&
+    first.version === piece.version
+  );
+}
+
+const NOT_READ = "The file's content could not be read.";
+
 /** A whole file by its exact path, a piece at a time, as the reader takes it. */
 async function readFile(
   viewer: Viewer,
@@ -343,6 +360,7 @@ async function readFile(
   const hold = holdHere(client);
   const parts: Uint8Array[] = [];
   let facts: FileFacts | undefined;
+  let first: FolderFilePiece | undefined;
   for (let at = 0; ;) {
     let piece: FolderFilePiece;
     try {
@@ -350,16 +368,23 @@ async function readFile(
     } catch (error) {
       if (
         error instanceof EngineRefusal &&
-        (error.reason === FILE_NOT_ALLOWED || error.reason === FILE_GONE)
+        (error.reason === FILE_NOT_ALLOWED ||
+          error.reason === FILE_GONE ||
+          error.reason === CHANGED_WHILE_READ ||
+          error.reason === FILE_UNREADABLE)
       ) {
-        return { status: "failed", message: error.reason, retryable: false };
+        return {
+          status: "failed",
+          message: error.reason,
+          retryable: error.reason === FILE_UNREADABLE || error.reason === CHANGED_WHILE_READ,
+        };
       }
       throw error;
     }
     hold();
     // Pieces of a file that changed between reads would join into a file that never was.
-    if (facts && (piece.size !== facts.size || piece.changedAt !== facts.updatedAt))
-      return { status: "failed", message: "The file changed while it was read. Try again." };
+    first ??= piece;
+    if (!sameWrite(first, piece)) return { status: "failed", message: CHANGED_WHILE_READ };
     facts = {
       name: shown(piece.name),
       path: asked.path!,
@@ -372,15 +397,18 @@ async function readFile(
         code: "text-too-large",
         size: piece.size,
         limit: MAX_TRANSFER_BYTES,
+        ...(piece.bytes !== null && { savable: true as const }),
       } as const;
       return { status: "cannot-show", facts, limit };
     }
     const bytes = fromBase64(piece.bytes);
-    if (bytes === null)
-      return { status: "failed", message: "The file's content could not be read." };
+    if (bytes === null || piece.offset !== at) return { status: "failed", message: NOT_READ };
     parts.push(bytes);
     at += bytes.length;
-    if (piece.done || bytes.length === 0) break;
+    if (piece.done || bytes.length === 0) {
+      if (at !== piece.size) return { status: "failed", message: NOT_READ };
+      break;
+    }
   }
   const data = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let at = 0;
@@ -408,6 +436,49 @@ async function readFile(
   };
 }
 
+/**
+ * A file of a bot's folder for a save, as it is there now: its name, its size and its bytes a piece
+ * at a time, past what the reader shows and up to what the engine reads. Every read is held to the
+ * engine `stamp` names. A file that changes before its last piece ends the save, so what is saved
+ * is one version of it.
+ */
+export async function workFileForSave(
+  client: EngineClient,
+  stamp: GatewayStamp,
+  file: WorkFilePlace,
+): Promise<{ name: string; size: number; pieces(): AsyncGenerator<Uint8Array> }> {
+  const read = async (offset: number, length?: number) => {
+    heldTo(client, stamp);
+    const at = { path: file.path, offset, ...(length !== undefined && { length }) };
+    const piece = (await (file.kind === "task"
+      ? client.read("task.files.file", { taskId: file.key, ...at })
+      : client.read("bot.workspace.file", { botId: file.botId, ...at }))) as FolderFilePiece;
+    heldTo(client, stamp);
+    return piece;
+  };
+  const facts = await read(0, 1);
+  const name = shown(facts.name);
+  if (facts.bytes === null) throw new Error(fileTooLarge(name));
+  return {
+    name,
+    size: facts.size,
+    async *pieces() {
+      for (let at = 0; ;) {
+        const piece = await read(at);
+        if (!sameWrite(facts, piece)) throw new Error(CHANGED_WHILE_READ);
+        const bytes = piece.bytes === null ? null : fromBase64(piece.bytes);
+        if (bytes === null || piece.offset !== at) throw new Error(NOT_READ);
+        if (bytes.length > 0) yield bytes;
+        at += bytes.length;
+        if (piece.done || bytes.length === 0) {
+          if (at !== facts.size) throw new Error(NOT_READ);
+          return;
+        }
+      }
+    },
+  };
+}
+
 export const WORK_FILE_COMMANDS = {
   /** Every file the task's list holds, a page at a time to its end. */
   async listTaskFiles(command, { client, mine, policy }) {
@@ -415,10 +486,12 @@ export const WORK_FILE_COMMANDS = {
     const hold = holdHere(client);
     const files: TaskFile[] = [];
     let complete = true;
+    let unchecked = 0;
     for (let after: number | null = null; ;) {
       const page = await taskFilesPage(client, hold, key, after);
       files.push(...page.files.map(taskFileOf));
       complete &&= page.complete;
+      unchecked += page.unchecked ?? 0;
       if (page.next === null) break;
       after = page.next;
     }
@@ -432,6 +505,7 @@ export const WORK_FILE_COMMANDS = {
       files: kept,
       omitted,
       ...(complete ? {} : { incomplete: true as const }),
+      ...(unchecked > 0 && { unchecked }),
       checkedAt: Date.now(),
     };
   },
@@ -477,7 +551,7 @@ export const WORK_FILE_COMMANDS = {
   },
 } satisfies Handlers;
 
-/** The most pages one "@" answer reads of each list: the task's changed files, and the bot's folder. */
+/** The most pages one "@" answer reads of the task's changed files, and of the bot's folder without a search. */
 export const MENTION_READS = 10;
 
 /**
@@ -494,9 +568,11 @@ const insertable = (path: string) =>
 /**
  * The files "@" offers in a task, at most `room`: first the task's changed files inside the bot's
  * folder that are there now, newest change first, in at most `MENTION_READS` reads, then the files
- * of the bot's folder, a folder at a time from the top, in at most `MENTION_READS` reads more
- * (folders whose name starts with "." are not opened). Each whose name holds `query`. A row shows the file's name, with the folder it
- * is in as its detail, and inserts its path in the bot's folder.
+ * of the bot's folder: with something typed, as the engine's search finds them, however many
+ * folders there are; with nothing typed, or no answer from the search, a folder at a time from the
+ * top, in at most `MENTION_READS` reads more. None in a folder whose name starts with ".". Each
+ * whose name holds `query`. A row shows the file's name, with the folder it is in as its detail, and
+ * inserts its path in the bot's folder. `partial` when some of the folder wasn't read.
  */
 export async function fileMentionRows(
   client: EngineClient,
@@ -504,41 +580,63 @@ export async function fileMentionRows(
   botId: string,
   query: string,
   room: number,
-): Promise<MenuRow[]> {
+): Promise<{ rows: MenuRow[]; partial: boolean }> {
   const hold = holdHere(client);
-  const needle = query.toLowerCase();
+  const folded = (text: string) => text.normalize("NFC").toLowerCase();
+  const needle = folded(query);
   const rows: MenuRow[] = [];
   const offered = new Set<string>();
   const offer = (path: string) => {
     if (rows.length >= room || offered.has(path) || !insertable(path)) return;
     const at = path.lastIndexOf("/");
     const name = path.slice(at + 1);
-    if (!name.toLowerCase().includes(needle)) return;
+    if (!folded(name).includes(needle)) return;
     offered.add(path);
     rows.push({ kind: "file", name, description: at < 0 ? null : path.slice(0, at), insert: path });
   };
-  for (let after: number | null = null, read = 0; read < MENTION_READS && rows.length < room;) {
-    read += 1;
-    const page = await taskFilesPage(client, hold, taskId, after);
-    for (const file of page.files) if (!file.outside && file.present) offer(file.path);
-    if (page.next === null) break;
-    after = page.next;
-  }
-  const folders = [""];
-  let reads = 0;
-  while (folders.length > 0 && reads < MENTION_READS && rows.length < room) {
-    const path = folders.shift()!;
-    for (let after: string | null = null; reads < MENTION_READS && rows.length < room;) {
-      reads += 1;
-      const page = await folderPage(client, hold, botId, path, after);
-      for (const entry of page.entries) {
-        if (entry.engine) continue;
-        if (entry.kind === "file") offer(entry.path);
-        else if (entry.kind === "folder" && !entry.name.startsWith(".")) folders.push(entry.path);
-      }
+  const search = async () =>
+    (await folderRead(client, hold, "bot.workspace.search", { botId, query, mention: true })) as {
+      hits: { path: string }[];
+      complete: boolean;
+    };
+  let partial = false;
+  // A read that failed, however it failed, leaves the rows found. Only a connection that changed
+  // under the reads (`hold`) refuses the whole answer.
+  try {
+    for (let after: number | null = null, read = 0; read < MENTION_READS && rows.length < room;) {
+      read += 1;
+      const page = await taskFilesPage(client, hold, taskId, after);
+      for (const file of page.files) if (!file.outside && file.present) offer(file.path);
       if (page.next === null) break;
       after = page.next;
     }
+    const found = query === "" ? null : await search().catch(hold);
+    if (found) {
+      // An engine from before `mention` gives files in such folders too.
+      for (const { path } of found.hits) if (!/(?:^|\/)\.[^/]*\//.test(path)) offer(path);
+      partial = !found.complete;
+    } else {
+      const unread: { path: string; after: string | null }[] = [{ path: "", after: null }];
+      for (
+        let read = 0;
+        unread.length > 0 && read < MENTION_READS && rows.length < room;
+        read += 1
+      ) {
+        const { path, after } = unread.shift()!;
+        const page = await folderPage(client, hold, botId, path, after);
+        if (page.next !== null) unread.unshift({ path, after: page.next });
+        for (const entry of page.entries) {
+          if (entry.engine) continue;
+          if (entry.kind === "file") offer(entry.path);
+          else if (entry.kind === "folder" && !entry.name.startsWith("."))
+            unread.push({ path: entry.path, after: null });
+        }
+      }
+      partial = unread.length > 0;
+    }
+  } catch {
+    hold();
+    partial = true;
   }
-  return rows;
+  return { rows, partial: partial || rows.length >= room };
 }

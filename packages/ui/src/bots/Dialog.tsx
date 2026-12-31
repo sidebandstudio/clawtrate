@@ -10,10 +10,11 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type MouseEvent,
   type RefObject,
   type ReactNode,
 } from "react";
-import { focusChat } from "../chat-focus.ts";
+import { focusChat, keepTabInside } from "../chat-focus.ts";
 import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
 
 /**
@@ -21,7 +22,7 @@ import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
  * where it was once they no longer wait. The shell sets it on the first run while Settings is
  * shown, so Settings comes first and the first run is never dismissed by it.
  */
-export const DialogsWait = createContext(false);
+export const DialogsWait = createContext<boolean | null>(null);
 
 /** Whether the dialogs inside open from Settings: a sheet there has its title at the left. */
 export const FromSettings = createContext(false);
@@ -95,7 +96,7 @@ export function Dialog({
     const dialog = ref.current;
     const fallback = fallbackFocus?.current;
     if (!dialog) return;
-    if (!waitsNow.current) show(dialog);
+    if (!waitsNow.current && kind !== "page") show(dialog);
     const giveBack = () => {
       // Its control going dropped focus to the page. Anywhere else, something put it there since
       // (#531): it stays.
@@ -114,13 +115,18 @@ export function Dialog({
       giveBack();
       requestAnimationFrame(giveBack);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- As above.
   }, [opener, fallbackFocus]);
-  // As it goes from the page, not after it: nothing is drawn between it and the one under it.
+  // As it goes from the page, not after it: nothing is drawn between it and the one under it. A
+  // page has the whole window: what is under it isn't drawn for a moment first (#6639).
   useLayoutEffect(() => {
     const dialog = ref.current;
+    if (dialog && kind === "page" && !waitsNow.current) show(dialog);
     return () => {
       if (dialog) leave(dialog);
     };
+    // Its kind stays what it was opened as.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   // Out of sight while it waits, and back where it was after; on its first render the effect above
   // has done what is needed.
@@ -138,6 +144,7 @@ export function Dialog({
       ref={ref}
       className="b-dialog"
       data-kind={kind}
+      data-waits-for-settings={(waits !== null && !fromSettings) || undefined}
       data-from={fromSettings ? "settings" : undefined}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
@@ -158,27 +165,7 @@ export function Dialog({
       }}
       onKeyDown={(event) => {
         if (event.key === "Escape" && event.defaultPrevented) event.stopPropagation();
-        if (event.key !== "Tab" || !ref.current) return;
-        // Tab stays inside: from the last control to the first, and back.
-        const items = [
-          ...ref.current.querySelectorAll<HTMLElement>(
-            "button, a[href], input, select, textarea, summary, [tabindex]",
-          ),
-        ].filter(
-          (element) =>
-            element.tabIndex >= 0 &&
-            !(element as HTMLButtonElement).disabled &&
-            element.getClientRects().length > 0,
-        );
-        const first = items[0];
-        const last = items.at(-1);
-        if (event.shiftKey && document.activeElement === first) {
-          event.preventDefault();
-          last?.focus();
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault();
-          first?.focus();
-        }
+        keepTabInside(event);
       }}
     >
       <OnTopSince.Provider value={since}>{children}</OnTopSince.Provider>
@@ -217,17 +204,23 @@ export function Confirm({
   busy,
   fallbackFocus,
   plain,
+  cancel = "Cancel",
+  focusSelf,
 }: {
   title: string;
   text: ReactNode;
   details?: string;
   action: string;
-  onAction: () => void;
+  /** Its press, for an answer that must not be the second one of a double press. */
+  onAction: (event: MouseEvent<HTMLButtonElement>) => void;
   onCancel: () => void;
   busy?: boolean;
   fallbackFocus?: RefObject<HTMLElement | null>;
   /** The action takes nothing away: its button isn't red. */
-  plain?: true;
+  plain?: true | undefined;
+  cancel?: string;
+  /** As the dialog's: it opens by itself. */
+  focusSelf?: true;
 }) {
   return (
     <Dialog
@@ -238,6 +231,7 @@ export function Confirm({
       onClose={onCancel}
       role="alertdialog"
       testId="confirm"
+      {...(focusSelf && { focusSelf })}
     >
       <div className="b-confirm" data-details={details ? true : undefined}>
         <h2 id="b-confirm-title">{title}</h2>
@@ -255,7 +249,7 @@ export function Confirm({
             onClick={onCancel}
             data-b-focus=""
           >
-            Cancel
+            {cancel}
           </button>
           <button
             type="button"

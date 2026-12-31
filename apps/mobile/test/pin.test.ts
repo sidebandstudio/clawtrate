@@ -44,7 +44,7 @@ function stamps(env: NodeJS.ProcessEnv): [string, string] {
     'import { registerHooks } from "node:module";',
     "registerHooks({",
     '  resolve: (specifier, context, next) => specifier === "@clawtrate/core"',
-    '    ? { url: "data:text/javascript,export const loopbackHost = null;", shortCircuit: true }',
+    '    ? { url: "data:text/javascript,export const computerOn = null, loopbackHost = null;", shortCircuit: true }',
     "    : next(specifier, context),",
     "});",
     `const { stampTime, rowTime } = await import(${JSON.stringify(FORMAT)});`,

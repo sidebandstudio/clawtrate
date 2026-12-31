@@ -1,4 +1,3 @@
 - dialog "Clawtrate update":
   - group "Clawtrate update":
-    - status: Couldn't update Clawtrate on Devbox. Clawtrate on Devbox is too old to update from the app.
-    - group: Other ways
+    - status: "Couldn't update Clawtrate on Devbox. Clawtrate on Devbox is too old to update from here. Open it there: it offers the update."

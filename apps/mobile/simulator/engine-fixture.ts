@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { WebSocket } from "ws";
+import { SHOPPING_COLLECTIONS, SHOPPING_HTML } from "../../../tools/sample-apps.ts";
 import {
   ScriptedAgent,
   STARTED_TASK_ADDRESS,
@@ -170,6 +171,7 @@ export const ENGINE_LINK_UPDATE = "Update the review";
 /** A page a filer publishes with `render_page` rather than handing it over: a switch and a count. */
 export const PAGE_PATH = "pages/tally.html";
 export const PAGE_TITLE = "Tally";
+const SHOPPING_PATH = "pages/shopping.html";
 const PAGE = `<!doctype html><html><body style="margin:0;padding:16px;font:17px system-ui">
 <button id="remind" aria-pressed="false">Reminders off</button>
 <button id="count">Count 0</button>
@@ -190,6 +192,7 @@ export const FILED: Readonly<Record<string, string>> = {
   [ATTACH_PDF_PATH]: reviewsDraftPdf(),
   [ATTACH_TEXT_PATH]: ATTACH_NOTE,
   [PAGE_PATH]: PAGE,
+  [SHOPPING_PATH]: SHOPPING_HTML,
 };
 
 /** A task's second message that has its bot hand over `HANDED`, a picture and a file. */
@@ -349,6 +352,19 @@ export const ENGINE_RULER_TOOLS = [
  */
 export const ENGINE_LIMITED = "Plans the beds, as far as its plan allows.";
 
+/** The job of a bot whose turns each ask for a secret, then reply. */
+export const ENGINE_KEY_ASKER = "Keeps the shed locked, and asks for its code in private.";
+const KEY_TURN: ScriptStep[] = [
+  {
+    type: "ask",
+    id: "shed-code",
+    kind: "question",
+    prompt: "What is the code for the shed's lock?",
+    secret: true,
+  },
+  say("The shed is open."),
+];
+
 /** Each job's turns, for a bot whose own job it is. */
 const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map([
   [
@@ -399,6 +415,7 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
       ],
     ],
   ],
+  [ENGINE_KEY_ASKER, [KEY_TURN, KEY_TURN, KEY_TURN]],
   [
     ENGINE_CHOOSER,
     [
@@ -1133,6 +1150,14 @@ async function filer(input: OpenSessionInput): Promise<AgentSession> {
         mkdirSync(dirname(join(input.cwd, path)), { recursive: true });
         writeFileSync(join(input.cwd, path), FILED[path]!);
         if (path === PAGE_PATH) await callTool(server, "render_page", { path, title: PAGE_TITLE });
+        else if (path === SHOPPING_PATH)
+          await callTool(server, "make_app", {
+            path,
+            name: "Groceries",
+            icon: "cart",
+            tint: "orchid",
+            collections: SHOPPING_COLLECTIONS,
+          });
         else await callTool(server, "send_file", { path });
       }
     })()
@@ -1154,6 +1179,19 @@ const clock = {
       setTimeout(resolve, ms).unref();
     }),
 };
+
+/** Runs each of `stops`, then removes `home`, each even when one before it failed, and throws every failure. */
+export async function closeHome(home: string, ...stops: (() => Promise<unknown>)[]): Promise<void> {
+  const failed: unknown[] = [];
+  for (const step of [...stops, () => rmSync(home, { recursive: true, force: true })])
+    try {
+      await step();
+    } catch (error) {
+      failed.push(error);
+    }
+  if (failed.length > 1) throw new AggregateError(failed, failed.map(String).join("; "));
+  if (failed.length === 1) throw failed[0];
+}
 
 export async function serveEngine() {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-engine-"));
@@ -1188,16 +1226,16 @@ export async function serveEngine() {
       ownerSecret: credential,
       agents: new Map([["codex", agent]]),
       env: {},
+      // Bringing bots over finds no home here, never the person's own: a check names the folder
+      // of a made-up one (`engineBroughtOver`).
+      importFrom: { home, env: {} },
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
     });
     served = { url: `ws://127.0.0.1:${engine.port}/ws`, credential };
     return {
       url: `ws://127.0.0.1:${engine.port}/ws`,
       credential,
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1246,12 +1284,50 @@ export async function serveBehindEngine() {
       finishUpdate: finish.resolve,
       close: async () => {
         finish.resolve();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        await closeHome(home, () => engine.close());
       },
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** The name of a Mac with two engines (`serveTwoEngines`): longer than a bar's title has room for. */
+export const TWO_ENGINES_COMPUTER = "Alexandra's MacBook Pro 16-inch";
+
+/**
+ * The two engines of one Mac: `background`, which has an update program as one run in the
+ * background does, and `app`, which has none, as the desktop app's own, so its welcome says that it
+ * runs with the app.
+ */
+export async function serveTwoEngines() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-two-"));
+  const closing: (() => Promise<void>)[] = [];
+  const close = async () => {
+    for (const each of closing) await each();
+    rmSync(home, { recursive: true, force: true });
+  };
+  const serve = async (name: string, update?: StartUpdate) => {
+    const credential = randomBytes(32).toString("base64url");
+    const engine = await startEngine({
+      home: join(home, name),
+      ownerSecret: credential,
+      agents: new Map([["codex", new ScriptedAgent({ turns: [[say(ENGINE_REPLY)]] })]]),
+      env: {},
+      computer: { host: TWO_ENGINES_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+      ...(update && { update }),
+    });
+    closing.push(() => engine.close());
+    return { url: `ws://127.0.0.1:${engine.port}/ws`, credential };
+  };
+  try {
+    const background = await serve("background", async () =>
+      JSON.stringify({ updated: false, current: "0.1.0" }),
+    );
+    return { background, app: await serve("app"), close };
+  } catch (error) {
+    await close();
     throw error;
   }
 }
@@ -1294,10 +1370,7 @@ export async function serveSignedOutEngine() {
         codexIn = false;
         await asOwner(url, credential, (client) => client.call("agents.look", { fresh: true }));
       },
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1378,10 +1451,7 @@ export async function serveKiroEngine() {
         signedIn = true;
         for (const end of underWay.splice(0)) end();
       },
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1433,10 +1503,7 @@ export async function serveFreeModelsEngine() {
             return (want === undefined || said === want) && said;
           }),
         ),
-      close: async () => {
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, () => engine.close()),
     };
   } catch (error) {
     rmSync(home, { recursive: true, force: true });
@@ -1530,11 +1597,7 @@ export async function serveMachineEngine({ kiro = false } = {}) {
       drop,
       remove: () =>
         asOwner(url, credential, (client) => client.call("machine.remove", { machineId })),
-      close: async () => {
-        await drop();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
-      },
+      close: () => closeHome(home, drop, () => engine.close()),
     };
   } catch (error) {
     link.abort();
@@ -1612,8 +1675,7 @@ export async function serveJoinEngine() {
       join: async (name: string) => (await device(name)).welcomed,
       close: async () => {
         for (const client of clients) client.stop();
-        await engine.close();
-        rmSync(home, { recursive: true, force: true });
+        await closeHome(home, () => engine.close());
       },
     };
   } catch (error) {
@@ -2003,6 +2065,20 @@ export function engineSendFiles(
       ids.push(ended.fileId);
     }
     await client.command("message.send", { taskId: key, text, files: ids });
+  });
+}
+
+export async function engineShoppingList(url: string, credential: string, botId: string) {
+  const key = await engineTask(url, credential, botId, "Shopping list");
+  await engineHandOver(url, credential, key, [SHOPPING_PATH]);
+  return asOwner(url, credential, async (client) => {
+    const appId = await settled(
+      client,
+      "the shopping list",
+      (state) => state.apps?.find((app) => app.taskId === key)?.id,
+    );
+    await client.command("app.save", { appId });
+    return appId;
   });
 }
 
@@ -2665,6 +2741,35 @@ export function engineLearnedSkill(url: string, credential: string, botId: strin
       ),
     );
     return key;
+  });
+}
+
+/**
+ * Brings Pebble over from the made-up OpenClaw home in the folder `path` (`makeHome`), as its owner
+ * does from a folder they chose, on Codex: resolves with Pebble's id once the import has ended.
+ */
+export function engineBroughtOver(url: string, credential: string, path: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    await freeName(client, session, "Pebble");
+    const [home] = await session.apply({ type: "importHomes", path });
+    const { bots } = await session.apply({ type: "importPreview", home: home!.id, path });
+    const { importId } = await session.apply({
+      type: "importStart",
+      home: home!.id,
+      path,
+      bots: bots.filter((bot) => bot.name === "Pebble").map((bot) => bot.source),
+      agent: "codex",
+    });
+    const end = Date.now() + SETTLE_MS;
+    for (;;) {
+      const result = await session.apply({ type: "importResult", importId: importId! });
+      const botId = result.status === "done" ? result.bots[0]?.botId : null;
+      if (botId) return botId;
+      if (result.status !== "running" || Date.now() > end)
+        throw new Error(`Pebble didn't come over: ${JSON.stringify(result)}`);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
   });
 }
 

@@ -14,6 +14,7 @@ import { wordsElsewhere } from "../briefs/commands.ts";
 import type { Product } from "../import/record.ts";
 import { PRODUCTS, writerTold } from "../moved-writer.ts";
 import type { EngineRecord } from "../record.ts";
+import { BOT, handedOf, NEVER_ANSWERED, notGivenLine, PERSON } from "./brought.ts";
 import { withQuotes } from "./quotes.ts";
 import { readTask, replyFrom } from "../tools/read-task.ts";
 import { ownWritten } from "../tools/written.ts";
@@ -45,7 +46,8 @@ export const HANDOFF_INTRO =
   "request: use it to answer the message that follows it.";
 
 /**
- * The same where its bot goes on from a chat brought over: `here`, something was said in the task
+ * The same where its bot goes on from a chat brought over, which is there to be known and asks for
+ * nothing any more: `here`, something was said in the task
  * here as well, before or after more of that chat came over.
  */
 export const broughtIntro = (product: Product, here: boolean): string =>
@@ -54,15 +56,22 @@ export const broughtIntro = (product: Product, here: boolean): string =>
       `"brought over" was said in ${PRODUCTS[product]}, the rest here. `
     : `This is the end of a conversation from ${PRODUCTS[product]} that was brought over into this ` +
       "task, from Clawtrate's record. You go on from here. ") +
-  "It is history, not a new request: use it to answer the message that follows it.";
+  "It is history, not a new request: use it to answer the message that follows it. " +
+  `What was said in ${PRODUCTS[product]} is there for you to know, not to do. ` +
+  `"${NEVER_ANSWERED}" marks a message of the person's you gave no answer to then: don't act on it ` +
+  "now. Only what the person asked of you for good, and you agreed to, still holds. When the new " +
+  "message asks you to go on, or plainly means something said there, you may take up what the " +
+  "person asked for last.";
 
 /** Said after it when the message about to be given was tried before, and something was said then. */
 export const ATTEMPT_INTRO =
   'What is marked "in an earlier attempt" is from a run that stopped before it was done, of a ' +
   "message you are given again: carry on from there, don't start over.";
 
-/** Who said the person's own words, as the bot is told. */
-const PERSON = "The person";
+/** Said in a chat brought over that began anew (`import/anew.ts`), of what the bot had said in it. */
+const ownNotGiven = (canRead: boolean): string =>
+  "What you said in this task yourself before isn't given to you, nor which files you changed" +
+  (canRead ? `: ${readTask.name} reads it when you need it.` : ".");
 
 /** One message as a handoff gives it. */
 export interface HandoffEntry {
@@ -74,10 +83,17 @@ export interface HandoffEntry {
   readonly at: number;
   /** The names of the files it carried. */
   readonly files: readonly string[];
+  /**
+   * Where the bot can read the file at this place among those; undefined for one it can't. Asked only
+   * for an entry that is given, as the first look at a file copies it.
+   */
+  readonly pathAt?: (index: number) => string | undefined;
   /** Said in an earlier run of the message about to be given. */
   readonly attempt?: true;
   /** Brought over from another app: left out before anything said here, and never the opening. */
   readonly brought?: true;
+  /** One of the person's own brought over that the bot never answered (`handedOf`). */
+  readonly unanswered?: true;
   /** Another bot's words, or a routine's: as the task's first message, it is what the task is for. */
   readonly asks?: true;
 }
@@ -160,6 +176,16 @@ function stamp(at: number, zone: string): string {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}`;
 }
 
+/** An entry's words as they are given, before they are cut to `HANDOFF_MESSAGE_CHARS`. */
+function wordsGiven({ text }: Pick<HandoffEntry, "text">, inQuotes: boolean): string {
+  const said = guardMarks(text.trim());
+  return inQuotes ? quotedLines(said) : said;
+}
+
+/** Whether an entry whose every line is quoted is given shortened. */
+export const quotedTooLong = (entry: Pick<HandoffEntry, "text">): boolean =>
+  wordsGiven(entry, true).length > HANDOFF_MESSAGE_CHARS;
+
 /** Every line of `text` after ">", whatever ends a line in it. */
 export const quotedLines = (text: string): string =>
   text === "" ? "" : `> ${text.split(/\r\n|[\n\r\v\f\u0085\u2028\u2029]/u).join("\n> ")}`;
@@ -167,12 +193,17 @@ export const quotedLines = (text: string): string =>
 function rendered(entry: HandoffEntry, zone: string, inQuotes = false): string {
   // Cut once its lines are quoted, which lengthens it. A ">" of ours could part a mark someone wrote
   // or end one they began, so its marks are guarded on both sides of that.
-  const said = guardMarks(entry.text.trim());
-  const text = cutUnits(inQuotes ? quotedLines(said) : said, HANDOFF_MESSAGE_CHARS);
+  const text = cutUnits(wordsGiven(entry, inQuotes), HANDOFF_MESSAGE_CHARS);
   // Each name in quotation marks, as whoever sent a file chose its name.
-  const names = `Files: ${entry.files.map((name) => JSON.stringify(named(name))).join(", ")}`;
+  const names = `Files: ${entry.files
+    .map((name, index) => {
+      const path = entry.pathAt?.(index);
+      return `${JSON.stringify(named(name))}${path === undefined ? "" : ` at ${JSON.stringify(path)}`}`;
+    })
+    .join(", ")}`;
   const files = entry.files.length === 0 ? [] : [inQuotes ? quotedLines(names) : names];
-  const when = entry.attempt ? "in an earlier attempt, " : entry.brought ? "brought over, " : "";
+  const over = entry.unanswered ? `brought over, ${NEVER_ANSWERED}, ` : "brought over, ";
+  const when = entry.attempt ? "in an earlier attempt, " : entry.brought ? over : "";
   const lines = [
     `[${named(entry.who)}, ${when}${stamp(entry.at, zone)}]`,
     ...(text ? [text] : []),
@@ -249,12 +280,14 @@ export function fitHandoff(parts: HandoffParts): { text: string; kept: number } 
   };
   const openingText = opening ? rendered(opening, timeZone) : "";
   const pinned = opening && take(openingText);
-  const texts = new Map(rest.map((entry) => [entry, rendered(entry, timeZone, inQuotes)]));
+  const texts = new Map<HandoffEntry, string>();
   const kept = new Set<HandoffEntry>();
   /** Keeps the newest of these that fit; whether all did. */
   const keepNewest = (among: readonly HandoffEntry[]): boolean => {
     for (const entry of among.toReversed()) {
-      if (!take(texts.get(entry)!)) return false;
+      const text = rendered(entry, timeZone, inQuotes);
+      if (!take(text)) return false;
+      texts.set(entry, text);
       kept.add(entry);
     }
     return true;
@@ -283,7 +316,7 @@ function whoOf(record: EngineRecord, botId: string, message: Message): string {
   const moved = record.view((state) => writerTold(state, message));
   if (moved !== undefined) return moved;
   if (message.handedTo !== undefined) return handedWho(record, message.handedTo);
-  if (message.fromBot === null) return message.role === "bot" ? "You" : PERSON;
+  if (message.fromBot === null) return message.role === "bot" ? BOT : PERSON;
   if (message.t3Code !== undefined) return T3_WHO;
   if (message.checkInId !== null && message.fromBot === botId) {
     const id = message.checkInId;
@@ -313,6 +346,8 @@ interface ChangeRow {
  * in an earlier attempt at it, marked as that. Not in it is a message whose own run still waits,
  * which gives it then, nor any of `without`.
  * `elsewhere`: the conversation is on another machine, given each message as `wordsElsewhere` says.
+ * A file the person sent has its path with its name (`pathOf`): only the conversation before was told
+ * it, and the copy is outside the bot's folder.
  */
 export function taskHandoff(
   record: EngineRecord,
@@ -323,6 +358,8 @@ export function taskHandoff(
     readTask: boolean;
     elsewhere?: boolean;
     without?: ReadonlySet<string>;
+    /** Where the bot can read a file the person sent in the task; undefined where it can't. */
+    pathOf?: (fileId: string) => string | undefined;
   },
 ): string | undefined {
   const { taskId } = input;
@@ -330,11 +367,18 @@ export function taskHandoff(
   if (task === undefined) return undefined;
   const { here, opening: first, brought } = record.history(taskId, HANDOFF_READ_MESSAGES);
   const over = new Set(brought?.messages);
+  const others = brought?.others;
+  const { notGiven, never } = handedOf(record, brought?.messages ?? [], others?.since);
   const read = [...over, ...here.messages].toSorted((a, b) => a.ordinal - b.ordinal);
   const attempts = new Set(
     record.view((state) => state.turnsOfMessage(input.before)).map((turn) => turn.id),
   );
   const waiting = record.view((state) => state.waitingMessages(taskId));
+  // Of a chat that began anew, what its bot had said up to there.
+  const anew = record.view((state) => state.anewFrom(taskId));
+  const isOwnBefore = ({ role, ordinal }: Message): boolean =>
+    anew !== undefined && role === "bot" && ordinal <= anew;
+  const ownBefore = here.messages.some(isOwnBefore);
   const isSaid = (message: Message): boolean =>
     message.id !== input.before && !waiting.has(message.id) && !input.without?.has(message.id);
   // A returned result the agent has yet to see goes in its own note, even if this program
@@ -357,8 +401,15 @@ export function taskHandoff(
     files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
       (file) => file.name,
     ),
+    // Another bot's are in this bot's own folder, and one handed to another bot never came here.
+    ...(message.role === "person" &&
+      message.fromBot === null &&
+      message.handedTo === undefined && {
+        pathAt: (index: number) => input.pathOf?.(message.files[index]!.id),
+      }),
     ...(message.turnId !== null && attempts.has(message.turnId) && { attempt: true }),
     ...(over.has(message) && { brought: true }),
+    ...(never.has(message.id) && { unanswered: true }),
     // Neither the engine's word of a run that didn't finish nor news of a T3 Code thread asks.
     ...((message.fromBot !== null || message.from !== undefined) &&
       message.handedTo === undefined &&
@@ -366,7 +417,12 @@ export function taskHandoff(
       message.t3Code === undefined && { asks: true as const }),
   });
   const entries = messages
-    .filter((message) => message.role !== "system")
+    .filter(
+      (message) =>
+        message.role !== "system" &&
+        !notGiven.has(message.id) &&
+        (over.has(message) || !isOwnBefore(message)),
+    )
     .map(entryOf)
     .filter((entry) => entry.text.trim() !== "" || entry.files.length > 0);
   // Past the messages read, the opening is read on its own, and kept as one among them is.
@@ -383,19 +439,29 @@ export function taskHandoff(
       : { rows: [], next: null };
   const rows = listed.rows;
   const files = rows.map((row) => `${String(row.path)} (${String(row.change)})`);
-  const intro = brought
-    ? broughtIntro(
-        brought.product,
-        entries.some((entry) => !entry.brought),
-      )
-    : HANDOFF_INTRO;
+  const branch = here.messages.findLast(isSaid);
+  const told =
+    branch?.line?.kind === "branched-from"
+      ? "The person started this task from an earlier reply of yours. The conversation up to that reply follows. Their next message starts the work here."
+      : brought
+        ? broughtIntro(
+            brought.product,
+            entries.some((entry) => !entry.brought),
+          )
+        : HANDOFF_INTRO;
+  const intro = [
+    told,
+    ...(others ? [notGivenLine(others.count)] : []),
+    ...(ownBefore ? [ownNotGiven(input.readTask)] : []),
+  ].join(" ");
+  // Nothing of it is given: that is said all the same.
+  if (entries.length === 0 && others) return [HISTORY_OPEN, intro, HISTORY_CLOSE].join("\n\n");
   return buildHandoff({
     intro: entries.some((entry) => entry.attempt) ? `${intro} ${ATTEMPT_INTRO}` : intro,
     entries,
     earlier: here.earlier || brought?.earlier === true,
     ...(opening !== undefined && opens(opening) ? { opening } : {}),
-    files,
-    moreFiles: listed.next !== null,
+    ...(ownBefore ? { files: [], moreFiles: false } : { files, moreFiles: listed.next !== null }),
     timeZone: input.timeZone,
     readTask: input.readTask,
   });
@@ -464,8 +530,44 @@ export const replyTurnText = "The reply above answers what you asked. Carry on w
 /** What a turn says after the word of a run that didn't finish. */
 export const unfinishedTurnText = "Finish this task with what you have, and say what is missing.";
 
+/** An application mark in the request is literal data. Keep the spelling recoverable. */
+function requestWords(text: string): string {
+  if (guardMarks(text) === text) return text;
+  const json = JSON.stringify(text);
+  const guarded = guardMarks(json);
+  const literal = json.replace(/./g, (char: string, at: number) =>
+    char === guarded[at] ? char : "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+  return `The request is quoted as a JSON string.\n${literal}`;
+}
+
+/** The current request has its own limit. Only history can be shortened.
+ * File names are also attached to the turn, so their list here is optional. */
+function requestBrief(intro: string, entry: HandoffEntry, zone: string) {
+  const body = requestWords(entry.text);
+  const header = `[${named(entry.who)}, ${stamp(entry.at, zone)}]`;
+  const frame = (words: string) =>
+    [HISTORY_OPEN, intro, header + "\n" + words, HISTORY_CLOSE].join("\n\n");
+  let handoff = frame(body);
+  if (handoff.length > HANDOFF_MAX_CHARS) {
+    // A character can take two UTF-16 units. Keep the whole request together
+    // in the turn's own message when it cannot fit inside the context.
+    const { open, close } = mark("bot-message");
+    return {
+      handoff: frame("The request follows in the bot message."),
+      text: [open, body, close, briefTurnText].join("\n\n"),
+    };
+  }
+  if (entry.files.length) {
+    const files = entry.files.map((file) => JSON.stringify(named(file))).join(", ");
+    const listed = frame(`${body}\nFiles: ${guardMarks(files)}`);
+    if (listed.length <= HANDOFF_MAX_CHARS) handoff = listed;
+  }
+  return { handoff, text: briefTurnText };
+}
+
 /**
- * A brief from another bot, as the turn whose message it is gives it: through `buildHandoff`, with
+ * A brief from another bot, as the turn whose message it is gives it, with
  * its own intro and none of the sending bot's conversation. Either the message that opens a task
  * that bot started (the task's `startedBy`), or its reply that came back to the task whose call
  * started its own (the message's `fromTask`), or the engine's word that none came, or on a T3 Code
@@ -524,19 +626,19 @@ export function briefHandoff(
             fromTask,
             input.readTask,
           );
+  const entry = {
+    id: message.id,
+    who: message.unfinished === undefined ? botWho(name) : aboutBot(botWho(name)),
+    text: message.text,
+    at: message.createdAt,
+    files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
+      (file) => file.name,
+    ),
+  };
+  if (!reply && message.unfinished === undefined) return requestBrief(intro, entry, input.timeZone);
   const handoff = buildHandoff({
     intro,
-    entries: [
-      {
-        id: message.id,
-        who: message.unfinished === undefined ? botWho(name) : aboutBot(botWho(name)),
-        text: message.text,
-        at: message.createdAt,
-        files: [...message.files, ...(message.file === null ? [] : [message.file])].map(
-          (file) => file.name,
-        ),
-      },
-    ],
+    entries: [entry],
     earlier: false,
     files: [],
     moreFiles: false,
@@ -545,7 +647,7 @@ export function briefHandoff(
   });
   if (handoff === undefined) return undefined;
   if (message.unfinished !== undefined) return { handoff, text: unfinishedTurnText };
-  return { handoff, text: reply ? replyTurnText : briefTurnText };
+  return { handoff, text: replyTurnText };
 }
 
 /**

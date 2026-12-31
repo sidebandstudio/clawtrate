@@ -69,12 +69,17 @@ export interface Answer {
   readonly timedOut: boolean;
   /** An output went past `ANSWER_LIMIT_BYTES`. Never said by a code. */
   readonly cut: boolean;
+  /**
+   * On Windows only: the program is in none of the places the transport looks in. Never set for one
+   * that is there and couldn't be started.
+   */
+  readonly missing?: true;
 }
 
 // The options the transport gives `ssh`, in four lists, so there is one place they are written.
 // On `run`: `SSH_SAFE_OPTIONS`, `SSH_QUIET_OPTIONS`, `SSH_RUN_OPTIONS`, then `--`, the name and the
 // command. On `forward`: `SSH_SAFE_OPTIONS`, `SSH_QUIET_OPTIONS`, `SSH_FORWARD_OPTIONS`, then `-L`
-// and its argument, `--` and the name.
+// and its argument, `--` and the name; on Windows `SSH_STREAM_OPTIONS`, then `-W` and its argument.
 //
 // What stays the person's own: their host aliases and what each resolves to (host name, user,
 // port), a jump host or proxy command, their keys, identity files and agent. A jump host's hop is
@@ -174,6 +179,13 @@ export const SSH_QUIET_OPTIONS = [
 export const SSH_CHECK_OPTIONS = ["-o", "LogLevel=INFO"] as const;
 
 /**
+ * Not shown; first of all, on `triedKeys` only. `LogLevel=DEBUG3`: `ssh` says what became of each
+ * key. Below it, a key whose file is gone from its usual place looks like one that needs its
+ * passphrase: `ssh` passes over both in silence.
+ */
+export const SSH_KEYS_OPTIONS = ["-o", "LogLevel=DEBUG3"] as const;
+
+/**
  * Not shown; on `run` only. `ClearAllForwardings=yes`: no forward the settings name is opened. It
  * cannot go on `forward`, whose forward it would clear.
  */
@@ -186,6 +198,13 @@ export const SSH_RUN_OPTIONS = ["-o", "ClearAllForwardings=yes"] as const;
  */
 export const SSH_FORWARD_OPTIONS = ["-N", "-o", "ExitOnForwardFailure=yes"] as const;
 
+/**
+ * Not shown; on Windows' `forward` only, before its `-W`. `-W` implies both, but the person's
+ * settings could turn them off. Nothing newer than OpenSSH 8.1, which Windows 10 may have: `ssh`
+ * refuses to start with an option it doesn't know.
+ */
+export const SSH_STREAM_OPTIONS = [...SSH_RUN_OPTIONS, "-o", "ExitOnForwardFailure=yes"] as const;
+
 /** The longest socket path the package takes, in bytes: short enough for a socket on every system. */
 export const SOCKET_PATH_LIMIT = 100;
 
@@ -193,9 +212,24 @@ export const SOCKET_PATH_LIMIT = 100;
 export const FORWARD_HOST = "127.0.0.1";
 
 /**
- * A forward that is held: a Unix socket of the app's own on this computer leads to the engine's
- * port on the box's loopback. Never a local TCP port, which another local process, another user's
- * included, could take between its choice and its bind, or connect to afterwards.
+ * How a forward is dialled: never through a local TCP port, which another local process, another
+ * user's included, could take between its choice and its bind, or connect to afterwards.
+ * - `socketPath`: a Unix socket of the app's own on this computer (see `Forward`).
+ * - `dial`, on Windows: a stream of its own for each call, the private standard input and output
+ *   of a fresh `ssh -W` (`SSH_STREAM_OPTIONS`), checked and signed in like every other. Nothing
+ *   listens, so there is no path to keep closed. The stream is the host's own kind (a Node
+ *   `Duplex`), which this package only hands on. It never throws: one that can't be opened closes.
+ */
+export type ForwardRoute =
+  | { readonly socketPath: string; readonly dial?: never }
+  | { readonly socketPath: null; readonly dial: () => object };
+
+/**
+ * A forward that is held: it leads to the engine's port on the box's loopback.
+ *
+ * On Windows nothing is held between two dials, so there is nothing that drops: `ended` resolves
+ * once `close` was called, and a stream that ends is the caller's to see. What follows is of a
+ * socket.
  *
  * The socket's path is in `ssh`'s arguments, so every local user can read it in the process list.
  * The path is no secret: the socket's folder is what keeps the forward the app's own. The
@@ -213,17 +247,18 @@ export const FORWARD_HOST = "127.0.0.1";
  * Another program of the app's own user can reach the forward, as it can the folder; it cannot
  * reach the pairing code, which only `connect`'s caller is given.
  */
-export interface Forward {
-  readonly state: "forwarded";
+export type Forward = HeldForward & ForwardRoute;
+
+export interface HeldForward {
   /**
-   * The socket's path. "forwarded" means `ssh`'s own socket is there. The folder's privacy, its
-   * owner and what already is at the path are the transport's alone to guarantee: the package
-   * cannot see them. The package checks the path's text only, and refuses (closing the forward)
-   * one that is not absolute, holds a character that is not printable ASCII, is longer than
-   * `SOCKET_PATH_LIMIT` bytes, has a `.`, `..` or empty part (`//`), ends with `/`, or holds a `:`
-   * (which separates the parts of `ssh`'s `-L` argument).
+   * "forwarded" means `ssh`'s own socket is there; on Windows, that the engine answered through a
+   * first `ssh -W`. The folder's privacy, its owner and what already is at the path are the
+   * transport's alone to guarantee: the package cannot see them. The package checks the path's text
+   * only, and refuses (closing the forward) one that is not absolute, holds a character that is not
+   * printable ASCII, is longer than `SOCKET_PATH_LIMIT` bytes, has a `.`, `..` or empty part (`//`),
+   * ends with `/`, or holds a `:` (which separates the parts of `ssh`'s `-L` argument).
    */
-  readonly socketPath: string;
+  readonly state: "forwarded";
   /**
    * Resolves once with the `ssh` process's end, whether `close` ended it or it dropped. The
    * package takes a rejection for an end as well.
@@ -237,7 +272,8 @@ export interface Forward {
   readonly ended: Promise<Answer>;
   /**
    * Ends the `ssh` process if it still runs, then removes the socket and its folder; resolves when
-   * both are done. Closing twice is harmless.
+   * both are done. On Windows, ends the `ssh` of every dial, and no dial after it opens. Closing
+   * twice is harmless.
    */
   close(): Promise<void>;
 }
@@ -278,6 +314,12 @@ export interface Transport {
    * and known hosts. It answers no prompt, uses no password and adds no key.
    */
   run(name: string, command: string, options: RunOptions): Promise<Answer>;
+  /**
+   * On a Mac and on Windows: `run` with `SSH_KEYS_OPTIONS` before the rest, once a sign-in was
+   * refused. Its `stderr` names the person's key files and account: the package reads one yes or no
+   * from it.
+   */
+  triedKeys?(name: string, command: string, options: RunOptions): Promise<Answer>;
   /**
    * `ssh -G -- <name>`: what the person's SSH settings resolve `name` to, one `key value` a line
    * (`hostname`, `user`, `port`, `hostkeyalias`, `userknownhostsfile`, `globalknownhostsfile` and
@@ -330,6 +372,11 @@ export interface Transport {
    * itself before it settles; once `forwarded` is answered, only `close()` removes it. Once it is
    * held, `ssh`'s `stderr` decides nothing: an end the app's own `close()` made is reported as that
    * close (`code: null`), never as a drop, though `ssh` exits 0 for both (see `Forward.ended`).
+   *
+   * On Windows: `ssh <SSH_SAFE_OPTIONS> <SSH_QUIET_OPTIONS> <SSH_STREAM_OPTIONS>
+   * -W <FORWARD_HOST>:<remotePort> -- <name>`, for a first request that changes nothing there, and
+   * again for each dial. `forwarded` once the engine answered that request. Each dial has the call's
+   * own limits until the engine answers in it: its `timeoutMs`, and `onCheck` with its wait.
    */
   forward(name: string, remotePort: number, options: CallOptions): Promise<Forward | ForwardFailed>;
   /**
@@ -349,6 +396,11 @@ export interface Transport {
    * it, a name with no `User` is listed apart from one whose `User` is this account.
    */
   readonly localUser?: string;
+  /**
+   * This account's home, as the system says it: `ssh` names its own known hosts by it. Without it,
+   * only `~/.ssh/known_hosts` is known as those.
+   */
+  readonly localHome?: string;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -405,14 +457,16 @@ export interface Reached {
  *   `/dev/null` or `none`, or the host is `localhost` or a loopback address, reached directly (no
  *   `ProxyJump` or `ProxyCommand`), with no host key alias, and the person's settings say
  *   `NoHostAuthenticationForLocalhost yes`. No command.
- * - `sign-in-failed`: the box refused the sign-in.
+ * - `sign-in-failed`: the box refused the sign-in. `passphrase`, on a Mac and on Windows: it takes a
+ *   key of the person's that `ssh` couldn't open, as the key has a passphrase and no agent holds it.
+ *   Without it, that isn't ruled out.
  * - `unreachable`: the box could not be reached (its name included: one that does not resolve), or
  *   did not answer in time.
  * - `ssh-failed`: any other failure, including an answer that could not be read. `hostKey`: `ssh`
  *   refused the key of a host it knows, as when that key changed, so only the person can go on.
  *   `revoked`: that key was taken back. `forget`: the line that removes the known key, for a person
  *   who knows why it changed. `jump`: the
- *   key is that of a computer on the way.
+ *   key is that of a computer on the way. `no-ssh`, on Windows only: this computer has no `ssh`.
  */
 /** `Transport.newKey`'s: the line `ssh` wrote of a key, and `ssh-keygen`'s own of the same file. */
 export interface ShownText {
@@ -436,14 +490,14 @@ export type ReachFailure =
       readonly via?: string;
     }
   | { readonly state: "key-not-kept" }
-  | { readonly state: "sign-in-failed" }
+  | { readonly state: "sign-in-failed"; readonly why?: "passphrase" }
   | { readonly state: "unreachable" }
   | {
       readonly state: "ssh-failed";
       readonly hostKey?: true;
       readonly forget?: string;
       readonly revoked?: true;
-      readonly why?: "jump";
+      readonly why?: "jump" | "no-ssh";
       readonly via?: string;
     };
 
@@ -624,44 +678,68 @@ export type KeepRunningResult =
 
 /** Where a connect stopped: the engine's status, the forward, or the pairing code. */
 export type ConnectStep = "status" | "forward" | "pair";
+export type ConnectFailed = { readonly state: "connect-failed"; readonly at: ConnectStep };
+
+/** A pairing code made on the box. */
+export interface PairCode {
+  /** Empty, as `expiresAt` is, when none was asked for. */
+  readonly code: string;
+  /** When the code ends, as an ISO 8601 time. */
+  readonly expiresAt: string;
+  /** The pin of the engine's key, as `pair` said it with the code; none from an engine that has none. */
+  readonly key?: string;
+}
+
+/**
+ * How `connected` is dialled, and its code. Over a socket the code comes with it. Over streams each
+ * dial signs in for itself and may wait for a check, longer than a code lasts, so none is made until
+ * the app needs one and calls `pair`: it makes a new one at each call, on the same terms, with the
+ * signal and `onCheck` that `connect` was given.
+ */
+export type ConnectRoute =
+  | ({ readonly socketPath: string; readonly dial?: never; readonly pair?: never } & PairCode)
+  | {
+      readonly socketPath: null;
+      readonly dial: () => object;
+      readonly code?: never;
+      readonly key?: never;
+      pair(): Promise<(PairCode & { readonly state: "made" }) | ConnectFailed>;
+    };
 
 /**
  * `connect`, for a machine set up now or before:
- * - `connected`: a forward is held from the Unix socket at `socketPath` on this computer to the
- *   engine on the box, and `code` is a pairing code good once until `expiresAt`. The app's client
- *   dials the socket path and redeems the code at once through it, sending the `Host` header of
- *   the engine's own loopback name and `enginePort` (the engine answers only to that), and keeps the device's credential as for any
- *   engine. **The code is in this field and nowhere else**: the package keeps nothing, and puts it
- *   in no other field or error.
+ * - `connected`: a forward is held to the engine on the box, from the Unix socket at `socketPath` on
+ *   this computer, and `code` is a pairing code good once until `expiresAt`; on Windows it is dialled
+ *   by `dial`, with a code from `pair` (`ConnectRoute`). The app's client dials it and redeems the
+ *   code at once through it, sending the `Host` header of the engine's own loopback name and
+ *   `enginePort` (the engine answers only to that), and keeps the device's credential as for any
+ *   engine. **The code is in this field, or in what `pair` answers, and nowhere else**: the package
+ *   keeps nothing, and puts it in no other field or error.
  * - `not-installed`: the box has no engine's program at all (`sh` found none: exit 127).
- * - `not-running`: the engine is installed and does not answer on the box.
+ * - `not-running`: the engine is installed and does not answer. On removal, includes its checked id.
+ * - `installation-unverified`: the installation could not be matched to the saved one for removal.
+ * - `other-installation`: the expected engine id differs. No forward or code was requested.
  * - `connect-failed`: with `at`.
  * - `bad-name`: the name is not one; nothing ran.
  */
 export type ConnectResult =
-  | {
+  | ({
       readonly state: "connected";
-      /** The forward's socket, which the client dials. */
-      readonly socketPath: string;
       readonly enginePort: number;
       /** Resolves once with the forward's end. */
       readonly ended: Promise<Answer>;
       /** Ends the forward. */
       close(): Promise<void>;
-      /** Empty, as `expiresAt` is, when none was asked for. */
-      readonly code: string;
-      /** When the code ends, as an ISO 8601 time. */
-      readonly expiresAt: string;
       /** The engine's id, checked as a UUID. */
       readonly engineId: string;
-      /** The pin of the engine's key, as `pair` said it with the code; none from an engine that has none. */
-      readonly key?: string;
       /** The engine's version, or null when it is not a release's. */
       readonly version: string | null;
-    }
+    } & ConnectRoute)
+  | { readonly state: "other-installation" }
   | { readonly state: "not-installed" }
-  | { readonly state: "not-running" }
-  | { readonly state: "connect-failed"; readonly at: ConnectStep }
+  | { readonly state: "installation-unverified"; readonly at?: "unsettled" }
+  | { readonly state: "not-running"; readonly engineId?: string }
+  | ConnectFailed
   | { readonly state: "bad-name" };
 
 /**
@@ -736,7 +814,8 @@ export type RemoveStep =
  * `remove`: `removed` once the service is uninstalled and `~/.clawtrate-engine/program` and the
  * `~/.local/bin` link into it are gone. `remove-failed` at `running` when an engine still answers
  * after the service is uninstalled (one a person started by hand): then nothing is removed. Everything else under `~/.clawtrate-engine`, the bots
- * included, is left. `remove-failed` with `at`; `bad-name` when the name is not one.
+ * included, is left. `installation-unverified` when a command cannot confirm the saved id.
+ * `remove-failed` with `at`; `bad-name` when the name is not one.
  *
  * `removed` says whether lingering is still on for the user, as `loginctl show-user` says after the
  * removal: `lingering` is `"on"`, `"off"` or `"unknown"` on Linux, null on a Mac. With `"on"`,
@@ -757,4 +836,5 @@ export type RemoveResult =
       readonly tailscaleOffCommands?: readonly string[];
     }
   | { readonly state: "remove-failed"; readonly at: RemoveStep }
+  | { readonly state: "installation-unverified" }
   | { readonly state: "bad-name" };

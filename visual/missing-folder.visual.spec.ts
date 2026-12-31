@@ -84,6 +84,41 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("delete-bot")).toBeVisible();
     });
 
+    test("#2112: Check again reports a returned folder whose skill links couldn't be checked", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&access=admin&${OTTO_DISK}`);
+      await onEngine(page);
+      await setMissing(page, true);
+      const card = page.getByTestId("missing-folder");
+      await expect(card).toContainText(missingFolder.title);
+      await expect(card).toContainText(missingFolder.reason);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string; botId?: string }): Promise<unknown> };
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type === "readBotInstructions" && command.botId === "otto") {
+            throw new Error("The folder is back. Clawtrate couldn't check its skill links yet.");
+          }
+          return invoke(command);
+        };
+      });
+      const check = card.getByRole("button", { name: "Check again" });
+      await check.click();
+      await expect(card.locator("p")).toHaveText([
+        "The folder is back.",
+        "Clawtrate couldn't check its skill links yet.",
+      ]);
+      await expect(card).not.toContainText(missingFolder.title);
+      await expect(card).not.toContainText(missingFolder.reason);
+      await expect(check).toBeEnabled();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(card).toHaveScreenshot(`folder-back-dark-${size.name}.png`);
+    });
+
     test("F-762: Instructions gives the same path and remedy", async ({ page }) => {
       await openFixture(page, `scene=main&access=admin&${OTTO_DISK}&panel=open&tab=details`);
       await onEngine(page);

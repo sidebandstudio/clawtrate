@@ -37,6 +37,34 @@ it("#4124: an engine that shows another key is told nothing, and its connection 
   expect(await showsKey(keyedSocket(engine.dial(), other.key))).toBe(false);
 });
 
+it("#2195: over a way in that takes its time, an engine's time to show its key starts once that opened", async () => {
+  const engine = await engineWithKey();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  for (const [slow, opens] of [
+    [true, true],
+    [false, false],
+  ] as const) {
+    const carrier = engine.dial();
+    const socket = keyedSocket(carrier, engine.key, undefined, slow);
+    // It isn't open yet, as one that waits for a sign-in.
+    vi.advanceTimersByTime(60_000);
+    expect(await opened(socket)).toBe(opens);
+  }
+  // It has that time and no more from there.
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  onTestFinished(() => void server.close());
+  const { port } = server.address() as AddressInfo;
+  const silent = new WebSocket(`ws://127.0.0.1:${port}/key`);
+  const socket = opened(
+    keyedSocket(silent as unknown as EngineSocket, engine.key, undefined, true),
+  );
+  await once(silent, "open");
+  vi.advanceTimersByTime(60_000);
+  expect(await socket).toBe(false);
+});
+
 it("#4551: it says once what was there in place of the key, and that nothing was as it opens", async () => {
   const engine = await engineWithKey();
   const other = await engineWithKey();

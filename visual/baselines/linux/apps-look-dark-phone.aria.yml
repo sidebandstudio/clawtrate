@@ -1,0 +1,58 @@
+- status
+- main "Workouts":
+  - button "Back to apps"
+  - heading "Workouts" [level=1]
+  - button "Edit with bot"
+  - button "More for Workouts"
+  - iframe
+  - status
+  - dialog "Rename":
+    - heading "Rename" [level=2]
+    - button "Close"
+    - textbox "Name": Workouts
+    - paragraph: Colour
+    - radiogroup "Colour":
+      - radio "Green" [checked]
+      - radio "Blue"
+      - radio "Orchid"
+      - radio "Violet"
+      - radio "Yellow"
+      - radio "Pink"
+      - radio "Sky"
+      - radio "Lime"
+    - paragraph: Icon
+    - radiogroup "Icon":
+      - radio "dumbbell" [checked]
+      - radio "book"
+      - radio "wallet"
+      - radio "cart"
+      - radio "calendar"
+      - radio "checklist"
+      - radio "chart"
+      - radio "heart"
+      - radio "drop"
+      - radio "flame"
+      - radio "leaf"
+      - radio "plane"
+      - radio "house"
+      - radio "car"
+      - radio "paw"
+      - radio "music"
+      - radio "film"
+      - radio "camera"
+      - radio "fork"
+      - radio "cup"
+      - radio "pill"
+      - radio "moon"
+      - radio "sun"
+      - radio "star"
+      - radio "bolt"
+      - radio "clock"
+      - radio "people"
+      - radio "gift"
+      - radio "brush"
+      - radio "code"
+      - radio "globe"
+      - radio "box"
+    - button "Save"
+- status

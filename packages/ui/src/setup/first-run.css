@@ -69,6 +69,12 @@
   line-height: 1.45;
 }
 
+.fr-hero .fr-answer {
+  max-width: 56ch;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
 /* A lead that ends in an "i" wraps balanced, the "i" kept with its last word. */
 .fr-hero p.fr-tipped {
   text-wrap: balance;
@@ -92,9 +98,9 @@
   margin: 22px 6px 8px;
 }
 
-/* The machine's state beside "What your bots run on": a long name moves it under the title, and
-   wraps there, since the page doesn't scroll sideways. */
-.fr-part:has(> .fr-state) {
+/* Keep a long machine name or the two agents named on the setup button below the title
+   when they don't fit beside it. */
+.fr-part:has(> .fr-state, > .button) {
   flex-wrap: wrap;
 }
 
@@ -322,9 +328,34 @@
   flex: 1;
 }
 
+/* Sign-ins that wait, or that the person cancelled, over Get started on home. */
+.fr-home {
+  display: grid;
+  flex-basis: 100%;
+  justify-items: center;
+}
+
+.fr-home:empty {
+  display: none;
+}
+
+.fr-home .fr-acts {
+  justify-content: center;
+  margin: 0 0 var(--space-2);
+}
+
+.fr-home .fr-state {
+  white-space: normal;
+}
+
 /* Other ways, under a step's button: its words level with the step's. */
 .b-disclosure.fr-other {
   margin: 8px 0 0 -6px;
+}
+
+/* Straight under a card, whatever comes first stands as far from it as Update's button. */
+.fr-update.fr-under-card > :first-child {
+  margin-top: 10px;
 }
 
 /* A command straight under an agent's row: the row's own space below it. */

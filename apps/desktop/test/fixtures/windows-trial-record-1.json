@@ -1,0 +1,183 @@
+{
+  "format": 1,
+  "workflow": ".github/workflows/windows-beta-trial.yml",
+  "repository": "sidebandstudio/clawtrate",
+  "run": {
+    "id": 202,
+    "attempt": 1,
+    "url": "https://github.com/sidebandstudio/clawtrate/actions/runs/202"
+  },
+  "candidate": {
+    "tag": "v0.3.1",
+    "version": "0.3.1",
+    "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "installer": {
+      "name": "Clawtrate-0.3.1-win-x64.exe",
+      "size": 113811505,
+      "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "sha512": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff=="
+    },
+    "artifact": {
+      "name": "windows-installer-0.3.1-1",
+      "id": 77,
+      "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    "build": {
+      "run": 101,
+      "attempt": 1
+    }
+  },
+  "predecessor": {
+    "tag": "v0.3.0",
+    "version": "0.3.0",
+    "source": "release v0.3.0",
+    "installer": {
+      "name": "Clawtrate-0.3.0-win-x64.exe",
+      "size": 113811400,
+      "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    }
+  },
+  "feeds": {
+    "candidate": "2222222222222222222222222222222222222222222222222222222222222222",
+    "changed-installer": "3333333333333333333333333333333333333333333333333333333333333333",
+    "older-version": "4444444444444444444444444444444444444444444444444444444444444444"
+  },
+  "inputs": {
+    "name": "Check the trial's builds and feeds",
+    "id": 1,
+    "attempt": 1,
+    "url": "https://github.com/sidebandstudio/clawtrate/actions/runs/202/job/1",
+    "conclusion": "success"
+  },
+  "cases": [
+    {
+      "case": "idle-upgrade",
+      "outcome": "passed",
+      "job": {
+        "name": "Run the idle-upgrade case",
+        "id": 10,
+        "attempt": 1,
+        "url": "https://github.com/sidebandstudio/clawtrate/actions/runs/202/job/10",
+        "conclusion": "success"
+      },
+      "artifact": {
+        "name": "windows-trial-idle-upgrade-1",
+        "id": 100,
+        "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "feedRead": {
+        "version": "0.3.0",
+        "provesOneFile": true
+      }
+    },
+    {
+      "case": "busy-upgrade",
+      "outcome": "passed",
+      "job": {
+        "name": "Run the busy-upgrade case",
+        "id": 11,
+        "attempt": 1,
+        "url": "https://github.com/sidebandstudio/clawtrate/actions/runs/202/job/11",
+        "conclusion": "success"
+      },
+      "artifact": {
+        "name": "windows-trial-busy-upgrade-1",
+        "id": 101,
+        "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "feedRead": {
+        "version": "0.3.0",
+        "provesOneFile": false
+      }
+    },
+    {
+      "case": "changed-installer-refused",
+      "outcome": "passed",
+      "job": {
+        "name": "Run the changed-installer-refused case",
+        "id": 12,
+        "attempt": 1,
+        "url": "https://github.com/sidebandstudio/clawtrate/actions/runs/202/job/12",
+        "conclusion": "success"
+      },
+      "artifact": {
+        "name": "windows-trial-changed-installer-refused-1",
+        "id": 102,
+        "digest": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "feedRead": {
+        "version": "0.3.0",
+        "provesOneFile": true
+      }
+    },
+    {
+      "case": "bad-signature-refused",
+      "outcome": "passed",
+      "job": {
+        "name": "Run the bad-signature-refused case",
+        "id": 13,
+        "attempt": 1,
+        "url": "https://github.com/sidebandstudio/clawtrate/actions/runs/202/job/13",
+        "conclusion": "success"
+      },
+      "artifact": {
+        "name": "windows-trial-bad-signature-refused-1",
+        "id": 103,
+        "digest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      },
+      "feedRead": {
+        "version": "0.3.0",
+        "provesOneFile": true
+      }
+    },
+    {
+      "case": "older-version-refused",
+      "outcome": "passed",
+      "job": {
+        "name": "Run the older-version-refused case",
+        "id": 14,
+        "attempt": 1,
+        "url": "https://github.com/sidebandstudio/clawtrate/actions/runs/202/job/14",
+        "conclusion": "success"
+      },
+      "artifact": {
+        "name": "windows-trial-older-version-refused-1",
+        "id": 104,
+        "digest": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      },
+      "feedRead": {
+        "version": "0.3.1",
+        "provesOneFile": true
+      }
+    }
+  ],
+  "outcomes": {
+    "idle-upgrade": "passed",
+    "busy-upgrade": "passed",
+    "changed-installer-refused": "passed",
+    "bad-signature-refused": "passed",
+    "older-version-refused": "passed"
+  },
+  "verdict": "passed",
+  "oneFeedFile": {
+    "proven": true,
+    "cases": {
+      "idle-upgrade": {
+        "version": "0.3.0",
+        "proven": true
+      },
+      "changed-installer-refused": {
+        "version": "0.3.0",
+        "proven": true
+      },
+      "bad-signature-refused": {
+        "version": "0.3.0",
+        "proven": true
+      },
+      "older-version-refused": {
+        "version": "0.3.1",
+        "proven": true
+      }
+    }
+  }
+}

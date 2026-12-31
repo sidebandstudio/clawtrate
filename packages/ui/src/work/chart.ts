@@ -9,6 +9,7 @@ import {
   MAX_CHART_ROWS,
   MAX_CHART_SERIES,
 } from "@clawtrate/core";
+import { amountOf } from "./table-order.ts";
 
 /** What a column holds: numbers, dates (written as the ISO form), text, or nothing at all. */
 export type ColumnKind = "number" | "date" | "text" | "empty";
@@ -42,8 +43,11 @@ const GAP_WORDS = new Set([
   "+infinity",
 ]);
 
-/** A number as a table writes one: signs, thousands commas, decimals, an exponent, a trailing %. */
-const NUMBER = /^[+-]?(?:\d{1,3}(?:,\d{3})+|\d+)?(?:\.\d+)?(?:[eE][+-]?\d+)?%?$/;
+/** A cell's amount, when it is plain, money or a percentage: "12 km" is words to a chart. */
+const charted = (cell: string) => {
+  const amount = amountOf(cell);
+  return amount && /^(?:\p{Sc}|%)?$/u.test(amount.unit) ? amount : null;
+};
 /** A date as the ISO form, with a time or not: what a sheet's dates are written as. */
 const ISO_DATE =
   /^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/;
@@ -56,17 +60,22 @@ const ISO_DATE =
 export const isGap = (cell: string): boolean => {
   const text = cell.trim();
   if (GAP_WORDS.has(text.toLowerCase())) return true;
-  return /\d/.test(text) && NUMBER.test(text) && numberOf(text) === null;
+  return charted(text) !== null && numberOf(text) === null;
 };
 
 /** A cell's number, or null when it isn't one or the device can't hold it (a gap). */
 export function numberOf(cell: string): number | null {
-  const text = cell.trim();
-  if (!/\d/.test(text) || !NUMBER.test(text)) return null;
-  const value = Number(text.replace(/,/g, "").replace(/%$/, ""));
+  const text = charted(cell)?.digits;
+  if (text === undefined) return null;
+  const value = Number(text);
   // Too small to hold, it would read as zero, which is another number.
   if (value === 0 && /^[^eE]*[1-9]/.test(text)) return null;
   return Number.isFinite(value) ? value : null;
+}
+
+/** Midnight UTC without Date.UTC's adjustment of years 0 to 99 into the 1900s. */
+function utcDay(year: number, month = 0, day = 1): number {
+  return new Date(0).setUTCFullYear(year, month, day);
 }
 
 /** A cell's date as milliseconds since 1970 (UTC), or null: a day that isn't in the calendar is none. */
@@ -74,14 +83,15 @@ export function dateOf(cell: string): number | null {
   const text = cell.trim();
   if (!ISO_DATE.test(text)) return null;
   const [year, month, day] = text.slice(0, 10).split("-").map(Number) as [number, number, number];
-  const real = new Date(Date.UTC(year, month - 1, day));
+  const real = new Date(utcDay(year, month - 1, day));
   if (real.getUTCMonth() !== month - 1 || real.getUTCDate() !== day) return null;
   const clock = /[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(text);
   if (clock && (Number(clock[1]) > 23 || Number(clock[2]) > 59 || Number(clock[3] ?? 0) > 59))
     return null;
   // A date alone is midnight UTC; with a time and no zone, the time as written, in UTC.
   const zoned = /[zZ]|[+-]\d{2}:?\d{2}$/.test(text.slice(10));
-  const value = Date.parse(text.length === 10 || zoned ? text : `${text.replace(" ", "T")}Z`);
+  const iso = text.replace(" ", "T");
+  const value = Date.parse(iso.length === 10 || zoned ? iso : `${iso}Z`);
   return Number.isFinite(value) ? value : null;
 }
 
@@ -92,7 +102,7 @@ export function dateOf(cell: string): number | null {
 export function columnKinds(rows: readonly (readonly string[])[], columns: number): ColumnKind[] {
   return Array.from({ length: columns }, (_, column) => {
     let numbers = 0;
-    let percents = 0;
+    const units = new Set<string>();
     let dates = 0;
     let other = 0;
     for (const row of rows) {
@@ -101,12 +111,11 @@ export function columnKinds(rows: readonly (readonly string[])[], columns: numbe
       if (dateOf(cell) !== null) dates += 1;
       else if (numberOf(cell) !== null) {
         numbers += 1;
-        if (cell.trim().endsWith("%")) percents += 1;
+        units.add(charted(cell)!.unit);
       } else other += 1;
     }
-    // Percentages and plain numbers in one column are on two scales (10% and 0.3): not charted.
-    const mixed = percents > 0 && percents < numbers;
-    if (other > 0 || mixed || (numbers > 0 && dates > 0)) return "text";
+    // Percentages and plain numbers, or two currencies, are on two scales (10% and 0.3): not charted.
+    if (other > 0 || units.size > 1 || (numbers > 0 && dates > 0)) return "text";
     if (dates > 0) return "date";
     if (numbers > 0) return "number";
     return "empty";
@@ -379,7 +388,7 @@ export function dateTicks(
     for (;;) {
       year += Math.floor(month / 12);
       month %= 12;
-      const at = Date.UTC(year, month, 1);
+      const at = utcDay(year, month);
       if (at > max) break;
       ticks.push({ at, words: `${MONTHS[month]} ${year}` });
       month += every;
@@ -388,7 +397,7 @@ export function dateTicks(
     const years = span / (365 * DAY);
     const every = [1, 2, 5, 10, 20, 50, 100].find((each) => years / each <= count) ?? 100;
     let year = Math.ceil(new Date(min).getUTCFullYear() / every) * every;
-    for (let at = Date.UTC(year, 0, 1); at <= max; at = Date.UTC((year += every), 0, 1))
+    for (let at = utcDay(year); at <= max; at = utcDay((year += every)))
       if (at >= min) ticks.push({ at, words: String(year) });
   }
   return { min, max, ticks };
@@ -420,8 +429,13 @@ export const CHART_WORDS = {
   nothing: "This table has no column of numbers to chart.",
   cannotDraw: "These values are too far apart to draw on one scale.",
   noValues: "The rows shown have no numbers in the columns chosen.",
-  cut: (shown: number, left: number) =>
-    `The chart draws the first ${shown.toLocaleString("en-US")} rows shown; ${left.toLocaleString("en-US")} more are in the table.`,
+  cut: ({ kind, rows, left }: ChartData) => {
+    const shown = rows.length.toLocaleString("en-US");
+    const more = left.toLocaleString("en-US");
+    return kind === "line"
+      ? `The chart draws the first ${shown} rows along the horizontal axis, leaving ${more} more in the table.`
+      : `The chart draws the first ${shown} rows shown; ${more} more are in the table.`;
+  },
 } as const;
 
 /** Characters that turn the direction text is drawn in, shown as what they are. */

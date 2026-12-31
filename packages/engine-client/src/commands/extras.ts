@@ -8,6 +8,7 @@ import {
   type FileSearch,
   type MacView,
   type StepRead,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import {
   BOT_LABEL_CHANGED,
@@ -16,8 +17,9 @@ import {
   type T3CodeHere,
   type WorkItem,
 } from "@clawtrate/engine/wire";
-import { shownItem } from "../fold/record.ts";
+import { hiddenIn, shownItem } from "../fold/record.ts";
 import { commandArgs } from "../fold/runs.ts";
+import { madeRoutine } from "../fold/transcript.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo, heldToHello } from "./bots.ts";
 import { NotAvailable, ReadCutOff } from "../errors.ts";
@@ -41,6 +43,11 @@ const waitingSearches = (viewer: Viewer): Set<Waiting> => {
 };
 
 export const EXTRA_COMMANDS = {
+  async removeWidget({ widgetId, stamp }, { client }) {
+    heldTo(client, stamp);
+    if (!client.state.connection.widgets) throw new NotAvailable();
+    await client.command("widget.remove", { widgetId });
+  },
   async stopMac(command, { client }) {
     heldTo(client, command.stamp);
     // The task need not be open here: the engine stops only the bot that still has the Mac.
@@ -52,6 +59,7 @@ export const EXTRA_COMMANDS = {
       taskId: mine(command.key),
       full: command.full,
       ...(command.view && { view: command.view }),
+      ...(command.runId && { turnId: command.runId }),
     });
     heldToHello(client, command.stamp);
     return result as MacView;
@@ -63,7 +71,9 @@ export const EXTRA_COMMANDS = {
       heldToHello(client, command.stamp);
       const result = await client.call("computer.control", {
         take,
+        ...(command.chat && { taskId: mine(command.chat.key), turnId: command.chat.runId }),
         ...(remote && { taskId: remote.key, view: remote.view }),
+        ...(remote?.runId && { turnId: remote.runId }),
       });
       heldToHello(client, command.stamp);
       return result === true;
@@ -104,6 +114,7 @@ export const EXTRA_COMMANDS = {
       .call("computer.input", {
         taskId: mine(command.remote.key),
         view: command.remote.view,
+        ...(command.remote.runId && { turnId: command.remote.runId }),
         frameId: command.frameId,
         input: command.input,
       })
@@ -117,7 +128,19 @@ export const EXTRA_COMMANDS = {
   },
   /** The engine keeps the limit and stops a turn at it itself: nothing here times a turn. */
   async setTurnLimit(command, { client }) {
-    await client.command("settings.set", { turnLimitMinutes: command.minutes });
+    if (command.stamp !== undefined) heldToHello(client, command.stamp);
+    await client.commandOnce(
+      "settings.set",
+      {
+        turnLimitMinutes: command.minutes,
+        ...(command.seen !== undefined && { seenTurnLimitMinutes: command.seen }),
+      },
+      `turn-limit:${randomId()}`,
+    );
+  },
+  async answerCopied({ here, stamp }, { client }) {
+    heldToHello(client, stamp);
+    await client.call("copied.answer", { here });
   },
   async lookT3Code({ stamp }, { client }) {
     heldToHello(client, stamp);
@@ -159,7 +182,7 @@ export const EXTRA_COMMANDS = {
     await client.command("message.react", { messageId, emoji, ...(remove ? { remove } : {}) });
   },
   /**
-   * File paths in the bot's folder whose names hold the query. The engine reads one folder at a
+   * Files in the bot's folder whose names or paths hold the query. The engine reads one folder at a
    * time a connection, so the search waits its turn behind the Files tab's reads and other searches,
    * and goes only to the connection it was asked on, when its socket takes it, and once. One this
    * viewer no longer wants before it went (its palette asked for another query, ended its searches,
@@ -261,5 +284,25 @@ export const EXTRA_COMMANDS = {
       receivedChars: 0,
       reason: `The engine keeps a call's input up to ${kb} KB. This call's input was longer, so it isn't here.`,
     };
+  },
+  /**
+   * A chat's line of a routine its bot scheduled, with its whole instructions (`RoutineMade.textCut`),
+   * from the message this client holds; null once it is gone. No other item is cut here.
+   */
+  async readHistoryItem(command, { client, mine }): Promise<TranscriptItem | null> {
+    const key = mine(command.key);
+    const item = client.state.transcripts[key]?.items.find(({ id }) => id === command.itemId);
+    if (item === undefined) return null;
+    if (item.routineMade === undefined) throw new NotAvailable();
+    const message = client.record(key)?.messages.find(({ id }) => id === item.messageId);
+    const whole =
+      message &&
+      madeRoutine({
+        role: message.role,
+        ...(message.routineMade && {
+          routineMade: hiddenIn(message.routineMade, client.hideOwn),
+        }),
+      });
+    return whole ? { ...item, routineMade: whole } : null;
   },
 } satisfies Handlers;

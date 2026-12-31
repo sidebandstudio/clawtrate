@@ -16,7 +16,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { LIMIT_ASK_MS } from "../../agents/src/acp/session.ts";
 import { spawnCodex } from "../../agents/src/codex/transport.ts";
-import { startEngine } from "../src/index.ts";
+import { carriedOnLine, startEngine } from "../src/index.ts";
 import type { ShellSubscription, Turn } from "../src/wire/frames.ts";
 import { owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
@@ -217,6 +217,48 @@ describe("a bot on OpenCode's free models, once they are used up", () => {
     await vi.waitFor(async () => expect((await subscriptionOf(engine.port)).out).toBeNull());
   });
 
+  const marked = async (port: number) =>
+    vi.waitFor(async () => expect((await subscriptionOf(port)).out).not.toBeNull());
+  const unmarked = async (port: number) =>
+    vi.waitFor(async () => expect((await subscriptionOf(port)).out).toBeNull());
+
+  it("#5634: once OpenCode has another provider it is no longer used up, also after the engine started again", async () => {
+    const home = join(tempDir("engine-free-"), "home");
+    const first = await engineOn(home);
+    const { taskId } = await otto(first.peer);
+    await send(first.peer, "command", "message.send", { taskId, text: "used up until later" });
+    await ended(first.peer);
+    await marked(first.engine.port);
+    await first.engine.close();
+    const { engine } = await engineOn(home, {
+      look: { found: true, signedIn: true, models: FREE },
+    });
+    await unmarked(engine.port);
+  });
+
+  it.each([
+    ["a sign-in", { found: true, signedIn: true, models: FREE }],
+    [
+      "another provider's model",
+      { found: true, models: [...FREE, { ...FREE[0]!, id: "bravo/small", free: false }] },
+    ],
+  ] as [string, AgentLook][])(
+    "#5634: a check that couldn't tell leaves the used-up mark, and one that then finds %s takes it",
+    async (_, found) => {
+      const { engine, peer, looks } = await engineOn(join(tempDir("engine-free-"), "home"));
+      const { taskId } = await otto(peer);
+      await send(peer, "command", "message.send", { taskId, text: "used up until later" });
+      await ended(peer);
+      await marked(engine.port);
+      looks.now = { found: true, models: FREE };
+      await send(peer, "call", "agents.look", { fresh: true });
+      expect((await subscriptionOf(engine.port)).out).not.toBeNull();
+      looks.now = found;
+      await send(peer, "call", "agents.look", { fresh: true });
+      await unmarked(engine.port);
+    },
+  );
+
   it("#5467: a routine's run ends the same way, and isn't left waiting", async () => {
     const { peer, pids } = await engineOn(join(tempDir("engine-free-"), "home"));
     const { botId } = await otto(peer);
@@ -323,7 +365,7 @@ it("#5810: while OpenCode loads the person's tools the run is running, and Stop 
   expect(running(pids[0]!)).toBe(true);
 });
 
-it("#5080: a bot's chat says once what it works without on OpenCode while it asks first, and again once that was off", async () => {
+it("#6641: a bot's chat says once what it does by itself on OpenCode while it asks first, and again once that was off", async () => {
   const { peer } = await engineOn(join(tempDir("engine-free-"), "home"));
   const { botId, taskId } = await otto(peer);
   /** What the chat says of it, as it is opened anew. */
@@ -335,12 +377,14 @@ it("#5080: a bot's chat says once what it works without on OpenCode while it ask
         ? (frame as unknown as { messages: { role: string; text: string; line: unknown }[] })
         : undefined,
     );
-    return messages.filter(({ text }) => text.includes("asks before changes"));
+    return messages.filter(({ text }) => text.includes("by itself"));
   };
   // In words of its own, with no kind of line an older app wouldn't show.
   const line = {
     ...{ role: "system", line: null },
-    text: "While Otto asks before changes, it works without helpers on OpenCode.",
+    text:
+      "With Ask before changes on, Otto can answer by itself and read most files on the computer " +
+      "it runs on, and asks before it changes files or runs a command.",
   };
   for (const [permissions, lines] of [
     ["full", []],
@@ -354,4 +398,157 @@ it("#5080: a bot's chat says once what it works without on OpenCode while it ask
     expect(await ended(peer)).toMatchObject({ status: "finished" });
     expect(await said()).toMatchObject(lines);
   }
+});
+
+describe("a chat whose conversation OpenCode doesn't have", () => {
+  /** What the chat says of its conversation, a new one's beginning included, and the bot's last words. */
+  const chatOf = async (peer: Peer, taskId: string) => {
+    peer.send({ t: "unfollow", stream: "task", taskId });
+    peer.send({ t: "follow", stream: "task", taskId });
+    const { messages } = await until(peer, (frame) =>
+      frame.t === "task.snapshot"
+        ? (frame as unknown as { messages: { role: string; text: string }[] })
+        : undefined,
+    );
+    const by = (role: string) =>
+      messages.filter((each) => each.role === role).map((each) => each.text);
+    const lines = by("system").filter((line) => line.includes("conversation"));
+    return { lines, said: by("bot").at(-1)! };
+  };
+  const sends = async (peer: Peer, taskId: string, text: string) => {
+    await send(peer, "command", "message.send", { taskId, text });
+    return ended(peer);
+  };
+  const FINISHED = { status: "finished" };
+  /** Each start of OpenCode has a conversation of its own, and no other. */
+  const itsOwn = (nth: number) => ({ FAKE_SESSION: `ses_${nth}` });
+
+  it("#5829: goes on in a new one with what was said, and stays there", async () => {
+    const home = join(tempDir("engine-gone-"), "home");
+    const first = await engineOn(home);
+    const { taskId } = await otto(first.peer);
+    expect(await sends(first.peer, taskId, "The launch is on Friday")).toMatchObject(FINISHED);
+    await first.engine.close();
+    /** The chat after `text`, on an engine whose OpenCode has only `ses_next`. */
+    const after = async (text: string) => {
+      const startEnv = () => ({ FAKE_SESSION: "ses_next" });
+      const { engine, peer, pids } = await engineOn(home, { startEnv });
+      await chatOf(peer, taskId);
+      expect(await sends(peer, taskId, text)).toMatchObject(FINISHED);
+      expect(pids).toHaveLength(1);
+      const chat = await chatOf(peer, taskId);
+      await engine.close();
+      return chat;
+    };
+    const went = await after("Please say what you were given");
+    expect(went.lines).toEqual([carriedOnLine("opencode")]);
+    expect(went.said).toContain("The launch is on Friday");
+    // It is taken up from here on, and given nothing a second time.
+    const next = await after("And say what you were given");
+    expect(next.lines).toEqual([carriedOnLine("opencode")]);
+    expect(next.said).toContain("And say what you were given");
+    expect(next.said).not.toContain("The launch is on Friday");
+  });
+
+  it.each([
+    ["with full access", "full", {}],
+    ["that asks first", "ask", {}],
+    ["on an OpenCode that says nothing of it", "full", { FAKE_SILENT: "1" }],
+  ])(
+    "#5829: deleted while its OpenCode runs, the next message goes on in a new one: a bot %s",
+    async (_, permissions, env) => {
+      const { peer, pids } = await engineOn(join(tempDir("engine-gone-"), "home"), {
+        startEnv: (nth) => ({ ...itsOwn(nth), ...env }),
+      });
+      const { botId, taskId } = await otto(peer);
+      await send(peer, "command", "bot.update", { botId, permissions });
+      await sends(peer, taskId, "The launch is on Friday");
+      await sends(peer, taskId, "This chat is deleted after this");
+      expect(pids).toHaveLength(1);
+      expect(await sends(peer, taskId, "Please say what you were given")).toMatchObject(FINISHED);
+      expect(pids).toHaveLength(2);
+      const { lines, said } = await chatOf(peer, taskId);
+      expect(lines).toEqual([carriedOnLine("opencode")]);
+      expect(said).toContain("The launch is on Friday");
+      await vi.waitFor(() => expect(running(pids[0]!)).toBe(false), 5_000);
+      // And the one after goes on there.
+      expect(await sends(peer, taskId, "Hello")).toMatchObject(FINISHED);
+      expect(pids).toHaveLength(2);
+      expect((await chatOf(peer, taskId)).lines).toHaveLength(1);
+    },
+  );
+
+  it("#5829: deleted at work, that run ends and isn't done twice, and the next message goes on in a new one", async () => {
+    const { peer, pids } = await engineOn(join(tempDir("engine-gone-"), "home"), {
+      startEnv: itsOwn,
+    });
+    const { taskId } = await otto(peer);
+    await sends(peer, taskId, "The launch is on Friday");
+    expect(await sends(peer, taskId, "This chat is deleted at work")).toMatchObject({
+      status: "failed",
+    });
+    expect(pids).toHaveLength(1);
+    expect((await chatOf(peer, taskId)).lines).toEqual([]);
+    expect(await sends(peer, taskId, "Please say what you were given")).toMatchObject(FINISHED);
+    const { lines, said } = await chatOf(peer, taskId);
+    expect(lines).toEqual([carriedOnLine("opencode")]);
+    expect(said).toContain("The launch is on Friday");
+  });
+
+  it.each(["a step", "thinking", "words", "a question"])(
+    "#6070: a message isn't done twice when its run fails, only then says %s, and its conversation is gone",
+    async (late) => {
+      const { peer, pids } = await engineOn(join(tempDir("engine-gone-"), "home"), {
+        startEnv: itsOwn,
+      });
+      const { taskId } = await otto(peer);
+      await sends(peer, taskId, "The launch is on Friday");
+      const end = await sends(peer, taskId, `This chat is deleted and then says ${late}`);
+      expect(end).toMatchObject({ status: "failed" });
+      // No new conversation was begun for it.
+      expect(pids).toHaveLength(1);
+      expect((await chatOf(peer, taskId)).lines).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["the new one is gone too", 2, ["The launch is on Friday", "This chat is deleted after this"]],
+    ["it is the chat's first message", 1, []],
+  ] as const)(
+    "#5658: a message that fails as its conversation is gone says to send it again, and goes on so: %s",
+    async (_, goneIn, earlier) => {
+      const { peer, pids } = await engineOn(join(tempDir("engine-gone-"), "home"), {
+        startEnv: (nth) => ({
+          ...itsOwn(nth),
+          FAKE_SILENT: "1",
+          ...(nth === goneIn && { FAKE_DELETED: "1" }),
+        }),
+      });
+      const { botId, taskId } = await otto(peer);
+      await send(peer, "command", "bot.update", { botId, permissions: "full" });
+      for (const text of earlier) await sends(peer, taskId, text);
+      const text = "Please say what you were given";
+      expect(await sends(peer, taskId, text)).toMatchObject({
+        status: "failed",
+        failureMessage:
+          "OpenCode doesn't have this conversation any more. Send your message again to go on with what's in this chat.",
+      });
+      expect(await sends(peer, taskId, text)).toMatchObject(FINISHED);
+      expect(pids).toHaveLength(goneIn + 1);
+      const { said } = await chatOf(peer, taskId);
+      for (const each of [...earlier, `]\n${text}`]) expect(said).toContain(each);
+    },
+  );
+
+  it("#5829: OpenCode doesn't say that it's gone: the message fails, and no new one begins", async () => {
+    const { peer, pids } = await engineOn(join(tempDir("engine-gone-"), "home"), {
+      startEnv: (nth) => ({ ...itsOwn(nth), FAKE_LOCKED: "1" }),
+    });
+    const { botId, taskId } = await otto(peer);
+    await send(peer, "command", "bot.update", { botId, permissions: "full" });
+    expect(await sends(peer, taskId, "This chat is deleted after this")).toMatchObject(FINISHED);
+    expect(await sends(peer, taskId, "Hello")).toMatchObject({ status: "failed" });
+    expect(pids).toHaveLength(1);
+    expect((await chatOf(peer, taskId)).lines).toEqual([]);
+  });
 });

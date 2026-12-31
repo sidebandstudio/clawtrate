@@ -105,7 +105,11 @@ const AGENTS: EngineAgent[] = [
 ];
 
 /** The fixture's state, changed in the page. */
-async function setState(page: Page, change: Partial<ClawtrateState["connection"]>) {
+async function setState(
+  page: Page,
+  change: Partial<ClawtrateState["connection"]>,
+  agents = AGENTS,
+) {
   await page.evaluate(
     ({ change, agents }) => {
       const { clawtrateFixture } = window as unknown as {
@@ -117,7 +121,7 @@ async function setState(page: Page, change: Partial<ClawtrateState["connection"]
         engineAgents: agents,
       }));
     },
-    { change, agents: AGENTS },
+    { change, agents },
   );
 }
 
@@ -383,6 +387,71 @@ async function onMachine(page: Page, lingerCommand: string | null, name = "homel
   return shown;
 }
 
+for (const size of SIZES) {
+  test.describe(`Choosing an agent at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6640: More agents lists the free option first and explains each account before setup", async ({
+      page,
+    }) => {
+      await openFixture(page, "scene=first-bot&access=admin&accounts=none", "dark");
+      await expect(page.getByTestId("new-bot")).toHaveCount(0);
+      const names = ["claude", "codex", "kiro", "copilot", "opencode"] as const;
+      await page.evaluate(() => {
+        const host = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+          machineCalls: unknown[];
+        };
+        host.machineCalls = [];
+        const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
+        host.clawtrateFixture.invoke = (command) => {
+          if (["installAgent", "signInAgent", "useFreeModels"].includes(command.type))
+            host.machineCalls.push(command);
+          return invoke(command);
+        };
+      });
+      await setState(
+        page,
+        { engine: true, computer: "this Mac", scopes: ["read", "operate", "manage", "owner"] },
+        names.map((agent) => ({ ...AGENTS[1]!, agent, canSignIn: agent !== "opencode" })),
+      );
+      const shown = page.getByTestId("first-run");
+      const agentRow = (agent: string) => shown.locator(`[data-agent="${agent}"]`);
+      const more = shown.getByRole("button", { name: "More agents" });
+      await more.click();
+      await expect(shown.locator(".fr-agent[data-agent] .fr-name")).toHaveText([
+        "Claude Code",
+        "Codex",
+        "OpenCode",
+        "Kiro",
+        "GitHub Copilot",
+      ]);
+      await expect(agentRow("opencode")).toContainText(
+        "Use OpenCode without an account or with your own provider. Not on this Mac.",
+      );
+      await expect(agentRow("kiro")).toContainText("Needs a Kiro account, free or paid.");
+      await expect(agentRow("copilot")).toContainText(
+        "Needs a GitHub account with Copilot, free or paid.",
+      );
+      await expect(shown.getByRole("button", { name: "Set up your first bot" })).toBeDisabled();
+      expect(await calls(page)).toEqual([]);
+      await picture(page, `engine-first-run-setup-choices-dark-${size.name}.png`);
+    });
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1100" || name === "800")) {
+  test.describe(`Welcome at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#6640: Welcome mentions free models before choosing a computer", async ({ page }) => {
+      const shown = await open(page, [], "dark");
+      await expect(shown.getByText(/your own plan or free models/)).toBeVisible();
+      await picture(page, `where-bots-live-none-dark-${size.name}.png`);
+    });
+  });
+}
+
 for (const theme of ["dark", "light"] as const) {
   for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
     const name = (scene: string) => `where-bots-live-${scene}-${theme}-${size.name}.png`;
@@ -417,8 +486,8 @@ for (const theme of ["dark", "light"] as const) {
         // Several to choose from: none is picked for the person.
         await expect(mainButtons(page)).toHaveCount(0);
         await expect(shown.getByRole("button", { name: /^Another computer/ })).toBeVisible();
-        // Each machine's own button goes on, so the page has no Start that could never turn on.
-        await expect(shown.getByRole("button", { name: "Start", exact: true })).toHaveCount(0);
+        // Each machine's own button goes on, so the page has no main button that could never turn on.
+        await expect(shown.getByRole("button", { name: "Set up your first bot" })).toHaveCount(0);
         // Rule 8: Skip for now, alone, is the page's lesser choice, centred under the card.
         const middle = async (box: Locator) => {
           const { x, width } = (await box.boundingBox())!;
@@ -594,7 +663,9 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("other-key-ways"));
       });
 
-      test("5: a sign-in the machine refused", async ({ page }) => {
+      test("#7174: after a refused sign-in, check the name or use a code without retrying", async ({
+        page,
+      }) => {
         await open(page, FOUND, theme);
         const shown = await added(page);
         await machineRun(
@@ -602,9 +673,32 @@ for (const theme of ["dark", "light"] as const) {
           run("homelab", "connected", "stopped", { reach: { state: "sign-in-failed" } }),
         );
         await expect(
-          shown.getByRole("heading", { name: "Couldn't sign in to homelab over SSH." }),
+          shown.getByRole("heading", { name: "homelab refused the sign-in." }),
         ).toBeVisible();
+        await expect(
+          shown.getByText("Clawtrate has to be running on that computer already."),
+        ).toBeVisible();
+        const command = shown.locator(".command code");
+        await expect(command).toBeHidden();
         await picture(page, name("sign-in-failed"));
+        await shown.getByText("Other ways").click();
+        await expect(command).toHaveText("ssh homelab");
+        await expect(command).toBeVisible();
+        const before = await calls(page);
+        await shown.getByRole("button", { name: "Connect with a code" }).click();
+        await expect(page.getByTestId("other-computer").getByRole("textbox")).toBeVisible();
+        await page.keyboard.press("Escape");
+        await shown.getByRole("button", { name: "Check name and user" }).click();
+        const field = page.getByTestId("add-machine").getByRole("textbox");
+        await expect(field).toHaveValue("homelab");
+        await field.fill("sam@homelab");
+        expect(await calls(page)).toEqual(before);
+        await page.getByTestId("add-machine").getByRole("button", { name: "Add" }).click();
+        await expect.poll(() => calls(page)).toHaveLength(before.length + 1);
+        expect((await calls(page)).at(-1)).toMatchObject({
+          type: "machineAdd",
+          name: "sam@homelab",
+        });
       });
 
       test("6: ready on a Linux machine whose bots would stop at sign-out", async ({ page }) => {
@@ -624,6 +718,73 @@ for (const theme of ["dark", "light"] as const) {
       });
     });
   }
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Where your bots live, on a PC, dark, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    /** An add that stopped as `reach` says, on a Windows PC. */
+    const stoppedOnPc = async (page: Page, reach: Record<string, unknown>) => {
+      await open(page);
+      await setState(page, { computer: "this PC" });
+      const shown = await added(page);
+      await machineRun(page, run("homelab", "connected", "stopped", { reach }));
+      return shown;
+    };
+
+    test("#5657: 5: a PC without OpenSSH says so, and how to add it in Windows' settings", async ({
+      page,
+    }) => {
+      const shown = await stoppedOnPc(page, { state: "ssh-failed", why: "no-ssh" });
+      await expect(
+        shown.getByRole("heading", { name: "Clawtrate couldn't find OpenSSH on this PC." }),
+      ).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Connect with a code" })).toBeVisible();
+      await picture(page, `where-bots-live-no-ssh-windows-dark-${size.name}.png`);
+      await shown.getByRole("button", { name: "Connect with a code" }).click();
+      await expect(page.getByTestId("other-computer").getByRole("textbox")).toBeVisible();
+    });
+
+    test("#7501: 5: a locked key on a PC offers a code first, with the commands only behind Other ways", async ({
+      page,
+    }) => {
+      const shown = await stoppedOnPc(page, { state: "sign-in-failed", why: "passphrase" });
+      await expect(
+        shown.getByRole("heading", { name: "Your SSH key for homelab is locked" }),
+      ).toBeVisible();
+      await expect(
+        shown.getByText("Clawtrate has to be running on that computer already."),
+      ).toBeVisible();
+      await expect(shown.locator(".fr-acts").getByRole("button")).toHaveText([
+        "Connect with a code",
+        "Check again",
+      ]);
+      await expect(shown.getByText("Get-Service ssh-agent")).toBeHidden();
+      await picture(page, `where-bots-live-passphrase-windows-dark-${size.name}.png`);
+      await shown.getByText("Other ways").click();
+      await expect(shown.getByText("Get-Service ssh-agent")).toBeVisible();
+    });
+
+    test("#7863: 5: a locked key on a Mac offers a code first and no command", async ({ page }) => {
+      await open(page);
+      const shown = await added(page);
+      const reach = { state: "sign-in-failed", why: "passphrase" };
+      await machineRun(page, run("homelab", "connected", "stopped", { reach }));
+      await expect(
+        shown.getByRole("heading", { name: "Your SSH key for homelab is locked" }),
+      ).toBeVisible();
+      await expect(
+        shown.getByText("Clawtrate has to be running on that computer already."),
+      ).toBeVisible();
+      await expect(shown.locator("code")).toHaveCount(0);
+      await expect(shown.getByText("Other ways")).toHaveCount(0);
+      await picture(page, `where-bots-live-passphrase-dark-${size.name}.png`);
+      await shown.getByRole("button", { name: "Connect with a code" }).click();
+      await expect(page.getByTestId("other-computer").getByRole("textbox")).toBeVisible();
+    });
+  });
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -663,6 +824,10 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
       await machineRun(page, run("homelab", "connect", "stopped", results));
       await expect(shown.getByText(words)).toBeVisible();
       await picture(page, `where-bots-live-${scene}-dark-1440.png`);
+      if (scene === "key-not-kept" || scene === "look-failed") {
+        await shown.getByRole("button", { name: "Connect with a code" }).click();
+        await expect(page.getByTestId("other-computer").getByRole("textbox")).toBeVisible();
+      }
     });
 
   test("5: a Tailscale name says to check Tailscale", async ({ page }) => {
@@ -895,7 +1060,7 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
           shown.getByText("Bring your bots over with their chats. Your OpenClaw stays as it is."),
         ).toBeVisible();
         await expect(firstRow(page)).toHaveAttribute("data-machine", "here");
-        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here. Ready now.");
+        await expect(firstRow(page)).toContainText("Your OpenClaw gateway is here.");
         await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
         await picture(page, `where-bots-live-gateway-here-dark-${size.name}.png`);
       });

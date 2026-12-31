@@ -20,6 +20,8 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
+import { updateElsewhere } from "../engine-update.ts";
+import { machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   BlocksIcon,
@@ -43,6 +45,8 @@ import {
   SettingsRow,
   SettingsSwitchRow,
 } from "../settings/parts.tsx";
+import { EngineUpdate, focusTitleOnRemoval } from "../Updates.tsx";
+import type { useDesktopUpdateSnapshot } from "../update-reading.ts";
 import { ConnectionRow, connectionPage } from "./ConnectionsList.tsx";
 import {
   ChooseChannel,
@@ -198,6 +202,8 @@ export function useServiceLinks({
   shown,
   asked: opened,
   onServiceShown,
+  engine,
+  openUpdates,
 }: {
   bots: readonly Bot[];
   /** The bot the person came from, chosen as linking asks which. */
@@ -208,6 +214,10 @@ export function useServiceLinks({
   asked: AskedService | null;
   /** Told the service whose page is on screen, and null for none. */
   onServiceShown?: ((service: ChatServiceName | null) => void) | undefined;
+  /** The engine when it is older than this app, as Updates has it (`EngineUpdate`). */
+  engine?: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
+  /** To Settings › Updates. */
+  openUpdates?: (() => void) | undefined;
 }): {
   /** On the list, a row for each of `places`. */
   rows: ReactNode;
@@ -556,16 +566,17 @@ export function useServiceLinks({
             id={key}
             mark={<ServiceMark service={group.service} size={20} />}
             name={<PlaceName service={group.service} where={where} />}
+            // As on a Google account's row, the name has said where.
             line={
               <>
-                {where}
+                <span aria-hidden="true">
+                  {where}
+                  {needs && " · "}
+                </span>
                 {needs && (
-                  <>
-                    {" · "}
-                    <span className="cx-needs" data-tone="warn">
-                      {needsWords(needs)}
-                    </span>
-                  </>
+                  <span className="cx-needs" data-tone="warn">
+                    {needsWords(needs)}
+                  </span>
                 )}
                 {stands && <span className="cx-second">{stands}</span>}
               </>
@@ -1036,22 +1047,41 @@ export function useServiceLinks({
                   <SettingsRow
                     icon={<WarnIcon />}
                     title={SERVICE_WORDS.unreachable(service)}
-                    line={SERVICE_WORDS.unreachableLine}
+                    line={
+                      links.outdated
+                        ? SERVICE_WORDS.outdatedLine(service, machineName(state.connection))
+                        : SERVICE_WORDS.unreachableLine
+                    }
                     testId="service-unreachable"
                   >
-                    <button
-                      type="button"
-                      className="button"
-                      data-size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        void run(() => bridge.invoke({ type: "retryServiceLinks", stamp }), null)
-                      }
-                    >
-                      {SERVICE_WORDS.tryAgain}
-                    </button>
+                    {links.outdated ? (
+                      updateElsewhere(engine, state) && (
+                        <button
+                          ref={focusTitleOnRemoval}
+                          type="button"
+                          className="button"
+                          data-size="sm"
+                          onClick={openUpdates}
+                        >
+                          {SERVICE_WORDS.openUpdates}
+                        </button>
+                      )
+                    ) : (
+                      <button
+                        type="button"
+                        className="button"
+                        data-size="sm"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(() => bridge.invoke({ type: "retryServiceLinks", stamp }), null)
+                        }
+                      >
+                        {SERVICE_WORDS.tryAgain}
+                      </button>
+                    )}
                   </SettingsRow>
                 )}
+                {unreachable && links.outdated && <EngineUpdate engine={engine} offered />}
                 {stands && (
                   <SettingsRow
                     icon={<LinkIcon />}
@@ -1245,7 +1275,7 @@ const outOfReach = ({ reachable }: ServiceLinksState, links: readonly ServiceLin
 
 /** What a workspace's links need, for its row on the list: the first of its own that doesn't answer. */
 export function groupNeeds(state: ServiceLinksState, links: readonly ServiceLink[]) {
-  if (outOfReach(state, links)) return "unreachable";
+  if (outOfReach(state, links)) return state.outdated ? "outdated" : "unreachable";
   for (const link of links) {
     const trouble = stoppedBy(link, links);
     if (link.by === null && trouble !== null && trouble !== "cleanup") return trouble;

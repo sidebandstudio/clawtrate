@@ -26,13 +26,21 @@ import { runStepKey } from "../cards/raw-reads.ts";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
-import { ARTIFACT_WORDS, contentDigest, isPreviewedPicture, typeWords } from "./artifact.ts";
+import { screenStamp, shownStamp } from "../stamp.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
+import {
+  ARTIFACT_WORDS,
+  contentDigest,
+  isPreviewedPicture,
+  kindOf,
+  typeWords,
+} from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
 import { useExactCopy } from "./exact-copy.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
 import { useAskAboutThis } from "./ask-about-this.tsx";
-import { downloadBytes } from "./download.ts";
+import { downloadBytes, saveWorkFile } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import {
   elsewhereSentence,
@@ -42,12 +50,17 @@ import {
   limitSentence,
   outsideSentence,
   shownFolder,
+  wholeFileSentence,
 } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
+import { useFilesBeside } from "./page-files.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { editable, ReadingBar, selectAllKey, selectPageText } from "./ReadingBar.tsx";
+import { changeRequest } from "./change-request.ts";
 import type { StepRef } from "./links.tsx";
+import { useWorkspaceCompare, type SentToCompare } from "./workspace-compare.tsx";
 import { useReadingView, WideButton, type ReadingFile } from "./reading-view.tsx";
+import { REFETCH_AFTER_MS } from "./useFiles.ts";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import {
   drawnKind,
@@ -55,6 +68,7 @@ import {
   hasPreview,
   kindScope,
   sourceWhy,
+  useOffice,
   WorkspaceKind,
 } from "./WorkspaceKind.tsx";
 import {
@@ -101,6 +115,16 @@ export type View = "preview" | "source" | "changes";
 const nameOf = (path: string) => path.split("/").pop() ?? path;
 const isMarkdown = (name: string) => /\.(md|markdown|mdx)$/i.test(name);
 
+/** A new byte array reopens the PDF and focuses its Find field. Keep the bytes when only the
+ * file's facts changed. Whole files sent for Save have no content hash. */
+function refreshedFile(previous: FileRead | null, next: Unshown): Unshown {
+  const old: Unshown | null = previous?.status === "cannot-show" ? previous : null;
+  const data = old?.data;
+  if (!data || !next.data || data.length !== next.data.length) return next;
+  for (let i = 0; i < data.length; i++) if (data[i] !== next.data[i]) return next;
+  return { ...next, data };
+}
+
 /** How long "Updated just now" and a write that didn't finish stay. */
 const NOTE_MS = 4000;
 
@@ -121,27 +145,35 @@ export function checkoutCompared(
 export function Reader({
   bridge,
   source,
+  visible = true,
   bot,
   transcript,
   list,
+  mayHaveChanged = 0,
   now,
   initialView,
   focusStep,
   backLabel,
   onBack,
   onShowInChat,
+  onShowRequest,
   announce,
   headingRef,
   heading,
+  dated,
   wide = false,
   onWide = () => {},
   creature = null,
+  sentToCompare,
 }: {
   bridge: ClawtrateBridge;
   source: ReaderSource;
+  visible?: boolean;
   bot: string;
   transcript: Transcript | undefined;
   list: TaskFileList | null;
+  /** Moves each time the file may have changed with nothing here naming it: it is read again. */
+  mayHaveChanged?: number;
   now: number;
   initialView: View | null;
   focusStep: StepRef | null;
@@ -149,16 +181,22 @@ export function Reader({
   onBack: () => void;
   /** Null while the chat draws no steps, with Show commands off (#3888). */
   onShowInChat: ((step: StepRef) => void) | null;
+  /** Goes to the request before the change, by its item's id. */
+  onShowRequest?: ((itemId: string) => void) | undefined;
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   /** What the head calls it where that isn't the file's name. */
   heading?: string;
+  /** What its head says of when it was last written, where that is more than the time. */
+  dated?: (at: number) => string;
   /** The pane has the whole window, which a PDF's reading view asks for. */
   wide?: boolean;
   /** `asked` when a question about the file was just sent from the reading view. */
   onWide?: (wide: boolean, asked?: boolean) => void;
   /** The bot's creature, for the reading view's title pill. */
   creature?: ReactNode;
+  /** The chat's copies it can be compared with, on the engine; absent where it can't be compared. */
+  sentToCompare?: SentToCompare | undefined;
 }) {
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
@@ -188,6 +226,8 @@ export function Reader({
     shownRef.current = shown;
   }, [shown]);
   const generation = useRef(0);
+  // The engine the file was last read from, which a save of the whole file is held to.
+  const readOn = useRef(shownStamp(bridge.getState().connection));
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   // A preview that goes while it has focus (a PDF that fails after it was drawn): focus to Back.
@@ -200,6 +240,7 @@ export function Reader({
     (then?: (changed: boolean | null) => void) => {
       generation.current += 1;
       const mine = generation.current;
+      readOn.current = shownStamp(bridge.getState().connection);
       setLoading(true);
       const source = sourceRef.current;
       const command =
@@ -242,8 +283,10 @@ export function Reader({
             then?.(changed);
           } else {
             // Content loaded before stays under a failure or a missing file.
-            setOutcome(result);
-            if (result.status === "cannot-show") setShown(null);
+            if (result.status === "cannot-show") {
+              setOutcome((previous) => refreshedFile(previous, result));
+              setShown(null);
+            } else setOutcome(result);
             then?.(null);
           }
         });
@@ -251,17 +294,20 @@ export function Reader({
     [bridge],
   );
 
-  // The reader is keyed by its file, so it starts empty; it reads once mounted.
+  // The engine lists the time the task touched a file. Another task can replace it without
+  // moving that time, so check the open file itself when Library returns.
+  const shouldRead = !outside && (!engine || visible);
+  const listedMissing = engine && !outside && listed?.missing === true;
   useEffect(() => {
     let live = true;
     queueMicrotask(() => {
-      if (live && !outside) load();
+      if (live && shouldRead) load();
     });
     return () => {
       live = false;
       generation.current += 1;
     };
-  }, [load, outside]);
+  }, [load, shouldRead, listedMissing]);
 
   // While a file tool writes this path: say so; when its result lands, read it again.
   const path = source.path;
@@ -272,7 +318,7 @@ export function Reader({
   const writing = marks.get(path) === "writing";
   const wasWriting = useRef(writing);
   useEffect(() => {
-    if (wasWriting.current && !writing) {
+    if (shouldRead && wasWriting.current && !writing) {
       const last = transcript ? fileSteps(transcript, path).at(-1) : undefined;
       const failed = last?.status === "failed";
       load((changed) => {
@@ -285,7 +331,7 @@ export function Reader({
       });
     }
     wasWriting.current = writing;
-  }, [writing, transcript, path, load, announce, name, bot]);
+  }, [writing, transcript, path, load, announce, name, bot, shouldRead]);
   useEffect(() => {
     if (!note) return;
     const timer = setTimeout(() => setNote(null), NOTE_MS);
@@ -303,24 +349,33 @@ export function Reader({
           ? null
           : folderOf(listed.workspacePath)
         : "";
+  const readAgain = () =>
+    load((changed) => {
+      if (changed) {
+        setNote({ text: "Updated just now", tone: "quiet" });
+        announce(`${name} updated`);
+      }
+    });
   // A newer modified time in the list (a command changed it): read it again.
   const listedAt = listed?.updatedAt ?? null;
   // A file nothing here draws still has its bytes, when the reader sent them: read again too.
   const held = (outcome as Unshown | null)?.data ? (outcome as Unshown) : null;
   const loadedFor = shown?.facts.updatedAt ?? held?.facts.updatedAt ?? null;
   useEffect(() => {
-    if (listedAt !== null && loadedFor !== null && listedAt > loadedFor && !writing) {
-      queueMicrotask(() =>
-        load((changed) => {
-          if (changed) {
-            setNote({ text: "Updated just now", tone: "quiet" });
-            announce(`${name} updated`);
-          }
-        }),
-      );
+    if (shouldRead && listedAt !== null && loadedFor !== null && listedAt > loadedFor && !writing) {
+      queueMicrotask(readAgain);
     }
     // Only a newer time in the list asks again.
   }, [listedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const seenChange = useRef(mayHaveChanged);
+  useEffect(() => {
+    if (!shouldRead || seenChange.current === mayHaveChanged) return;
+    const timer = setTimeout(() => {
+      seenChange.current = mayHaveChanged;
+      readAgain();
+    }, REFETCH_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [mayHaveChanged, shouldRead]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const changes = useMemo(
     () => (transcript && source.kind === "task" ? fileChanges(transcript, path) : []),
@@ -335,6 +390,12 @@ export function Reader({
   const [undrawn, setUndrawn] = useState<typeof kindPhase>(null);
   const failed = undrawn !== null && undrawn === kindPhase;
   const drawn = failed ? null : kindPhase;
+  const page = useFilesBeside(
+    bridge,
+    source,
+    engine && drawn?.body === "html" ? drawn.text : null,
+    loadedAt,
+  );
   const why = useMemo(
     () => (failed ? ARTIFACT_WORDS.pictureNotDrawn : drawn ? null : sourceWhy(name, shown)),
     [failed, drawn, name, shown],
@@ -344,6 +405,9 @@ export function Reader({
   const pdf = useMemo(() => drawnPdf(name, held), [name, held]);
   const [undrawnPdf, setUndrawnPdf] = useState<typeof pdf>(null);
   const pdfShown = pdf !== null && undrawnPdf !== pdf ? pdf : null;
+  // An Office file it sent whole is drawn the same way, with Save there while it is read.
+  const office = useOffice(name, held);
+  const wholeShown = pdfShown ?? office.shown;
   // Its zoom: Fit width until the person chooses another, and the scale it draws at; its page
   // field and zoom in the head when the viewer is wide enough, else in the bar under its pages.
   const [zoom, setZoom] = useState<Zoom>("fit");
@@ -358,15 +422,19 @@ export function Reader({
     views.push("source");
     if (changes.length > 0 || checkout) views.push("changes");
   }
-  // Where it was read last in this session, and in which view (F-634). A PDF's content is its
-  // digest, as a handed-over PDF's is: its page and zoom are kept for that content only.
+  // Where it was read last in this session, and in which view (F-634). The content of a file drawn
+  // whole is its digest, as a handed-over one's is: its page and zoom are kept for that content only.
   const where = useFileWhere(bridge, source);
-  const pdfVersion = useMemo(() => (pdfShown ? contentDigest(pdfShown.data) : null), [pdfShown]);
+  const wholeVersion = useMemo(
+    () => (wholeShown ? contentDigest(wholeShown.data) : null),
+    [wholeShown],
+  );
+  const pdfVersion = pdfShown ? wholeVersion : null;
   const [view, setView] = useReadPlace(
     where,
     null,
     initialView,
-    shown?.hash ?? pdfVersion,
+    shown?.hash ?? wholeVersion,
     bodyRef,
   );
   // A PDF reopens at the zoom it was read at, for the same content, as a handed-over one does:
@@ -383,26 +451,55 @@ export function Reader({
     keepZoom(where, pdfVersion, { kind: "pdf", zoom });
   }, [where, pdfVersion, zoomOf, zoom]);
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
-  const tools = useReaderTools({
-    scope: kindScope(drawn, shown, current, name),
-    pdf: pdfShown !== null,
-    view: current ?? "",
-    drawn: pdfShown ?? shown,
+  // End the old search before drawing new content. Otherwise Find scrolls back to its match
+  // after the reader has returned to the start.
+  const version = engine && source.kind === "workspace" ? (shown?.hash ?? wholeVersion) : null;
+  const [searchVersion, setSearchVersion] = useState(version);
+  const resetFind = searchVersion !== version;
+  if (resetFind) setSearchVersion(version);
+  const compare = useWorkspaceCompare({
+    bridge,
+    botId: source.botId,
+    taskKey: source.key,
+    path,
+    name,
+    shown,
+    sent: sentToCompare,
     bodyRef,
+  });
+  const comparing = compare.view !== null;
+  const tools = useReaderTools({
+    // Find can search a line comparison, but not a page of changed rows.
+    scope:
+      resetFind || compare.table
+        ? null
+        : kindScope(drawn ?? office.shown, shown, office.shown ? "preview" : current, name),
+    pdf: !resetFind && pdfShown !== null,
+    view: current ?? "",
+    drawn: wholeShown ?? shown,
+    bodyRef: comparing ? compare.rootRef : bodyRef,
     headingRef,
   });
-  // A PDF has the whole window as a handed-over one does, and a selection in it is quoted in the
-  // message field of the chat the Library is open beside.
+  // A PDF or an Office file has the whole window as a handed-over one does, also while a new
+  // version of it is read. A selection in a PDF is quoted in the message field of the chat the
+  // Library is open beside.
   const hasPdf = pdfShown !== null;
-  const whole = wide && hasPdf;
+  const hasWhole = wholeShown !== null || office.reading;
+  const whole = wide && hasWhole;
   const gatewayId = where?.gateway.gatewayId ?? null;
   const taskKey = source.key;
   const asks = useMemo(() => ({ gatewayId, taskKey: taskKey ?? "" }), [gatewayId, taskKey]);
   const fileKey = `library:${where?.fileKey ?? path}`;
+  const heldType = held?.facts.mimeType ?? null;
   const asked = useMemo(
     (): ReadingFile | null =>
-      pdfShown && { key: fileKey, name, type: "application/pdf", data: pdfShown.data },
-    [pdfShown, fileKey, name],
+      wholeShown && {
+        key: fileKey,
+        name,
+        type: hasPdf ? "application/pdf" : (heldType ?? "application/octet-stream"),
+        data: wholeShown.data,
+      },
+    [wholeShown, hasPdf, heldType, fileKey, name],
   );
   const readingView = useReadingView({
     bridge,
@@ -412,7 +509,7 @@ export function Reader({
     bodyRef,
     place: taskKey === null ? null : asks,
     file: asked,
-    paged: true,
+    paged: hasPdf,
   });
   const { action: ask } = useAskAboutThis({
     bridge,
@@ -421,14 +518,14 @@ export function Reader({
     place: asks,
     announce,
   });
-  // The whole window ends when the PDF is closed, or is no longer drawn.
+  // The whole window ends when the file is closed, or is no longer drawn.
   const onWideRef = useRef(onWide);
   useEffect(() => {
     onWideRef.current = onWide;
   });
   useEffect(() => {
-    if (hasPdf) return () => onWideRef.current(false);
-  }, [hasPdf]);
+    if (hasWhole) return () => onWideRef.current(false);
+  }, [hasWhole]);
   const { headRef, headWidth } = useHeadWidth();
   const pdfOpen = tools.pdf?.open ?? null;
   const pdfField = tools.pdf?.fieldRef ?? null;
@@ -447,7 +544,7 @@ export function Reader({
       reading: readingView.pages,
       onPage: readingView.onPage,
       // The page it was read at, for the same content.
-      place: where && pdfVersion !== null ? { where, version: pdfVersion } : null,
+      place: where && wholeVersion !== null ? { where, version: wholeVersion } : null,
     }),
     [
       zoom,
@@ -456,38 +553,56 @@ export function Reader({
       pdfField,
       pdfClose,
       where,
-      pdfVersion,
+      wholeVersion,
       readingView.pages,
       readingView.onPage,
     ],
   );
 
-  const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
+  const opened = compare.opened ?? shown;
+  const facts = opened?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
+  const text = opened?.text ?? null;
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
-  const copyForm = useCopyForm(isMarkdown(name) ? (shown?.text ?? null) : null);
+  const copyForm = useCopyForm(isMarkdown(name) ? text : null);
 
   const { copied, copy: copyNow } = useCopied();
   const copy = async () => {
-    if (!shown?.text) return;
+    if (text === null) return;
     // A Markdown file in Preview: its clean form beside its text, so a paste keeps its form, when
     // it is ready; the press never waits for it.
-    const html = isMarkdown(name) && current === "preview" ? copyForm(shown.text) : null;
-    const result = await copyNow(shown.text, html);
+    const html = isMarkdown(name) && current === "preview" ? copyForm(text) : null;
+    const result = await copyNow(text, html);
     if (result === "copied") {
       setActionNote(null);
       announce(`Copied ${name}`);
     } else {
-      const body = bodyRef.current?.querySelector(".code-view, .reader-preview");
+      const body = comparing ? null : bodyRef.current?.querySelector(".code-view, .reader-preview");
       if (body) selectContents(body);
       const said = body ? "Couldn't copy. The text is selected." : "Couldn't copy.";
       setActionNote(said);
       announce(said);
     }
   };
-  const bytes = shown?.data ?? held?.data ?? null;
+  const bytes = opened?.data ?? held?.data ?? null;
+  // A file too large to show is saved by the host from where it is, as it is now, where it can.
+  const tooLarge =
+    engine && outcome?.status === "cannot-show" && outcome.limit.code === "text-too-large"
+      ? outcome.limit
+      : null;
+  const savesWhole = tooLarge?.savable === true && bridge.saveWorkFile !== undefined;
   const save = async () => {
-    if (!bytes) return;
-    const result = await downloadBytes(bridge, name, bytes);
+    if (!bytes && !savesWhole) return;
+    const { path } = source;
+    const result = bytes
+      ? await downloadBytes(bridge, name, bytes)
+      : await saveWorkFile(bridge, {
+          file:
+            source.kind === "task"
+              ? { kind: "task", key: source.key, path }
+              : { kind: "workspace", botId: source.botId, path },
+          name,
+          stamp: await screenStamp(bridge, readOn.current),
+        });
     if (!result) return;
     setActionNote(
       result.ok
@@ -511,9 +626,9 @@ export function Reader({
   return (
     <div
       ref={rootRef}
-      className={pdfShown ? "reader artifact-reader" : "reader"}
+      className={pdfShown || whole ? "reader artifact-reader" : "reader"}
       tabIndex={whole ? -1 : undefined}
-      data-body={pdfShown ? "pdf" : undefined}
+      data-body={pdfShown || whole ? wholeShown?.body : undefined}
       data-testid="file-reader"
       onKeyDown={(event) => {
         // A PDF's zoom keys, from anywhere in the reader, as for a PDF handed over: ⌘ or Ctrl with
@@ -525,8 +640,9 @@ export function Reader({
           return;
         }
         if (tools.onKeyDown(event)) return;
-        // Select-all takes a PDF's own text, as in one handed over.
-        if (pdfShown && selectAllKey(event) && !editable(event.target)) {
+        // Select-all takes the file's own text, as in one handed over: in a PDF, and in the whole
+        // window.
+        if ((pdfShown || whole) && selectAllKey(event) && !editable(event.target)) {
           event.preventDefault();
           selectPageText(bodyRef.current);
           return;
@@ -540,9 +656,9 @@ export function Reader({
           bot={bot}
           title={name}
           pill={null}
-          slot={setSlot}
+          slot={pdfShown || (office.shown?.pptx?.slides.length ?? 0) > 1 ? setSlot : null}
           find={tools.find}
-          zoom={<ZoomGroup zoom={pdfZoom} scale={scale} />}
+          zoom={pdfShown ? <ZoomGroup zoom={pdfZoom} scale={scale} /> : null}
           download={<SaveButton name={name} onSave={() => void save()} />}
           onClose={() => onWide(false)}
         />
@@ -555,7 +671,7 @@ export function Reader({
               className="icon-button"
               data-variant="quiet"
               aria-label={backLabel}
-              title={`${backLabel} (⌘[)`}
+              title={`${backLabel} (${shortcutKeys("⌘[")})`}
               onClick={onBack}
             >
               <BackIcon />
@@ -571,10 +687,12 @@ export function Reader({
             ) : (
               <>
                 {tools.button}
-                {bytes && <SaveButton name={name} onSave={() => void save()} />}
+                {compare.button}
+                {(bytes || savesWhole) && <SaveButton name={name} onSave={() => void save()} />}
+                {office.shown && <WideButton wide={whole} onWide={onWide} />}
               </>
             )}
-            {shown?.text !== null && shown?.text !== undefined && (
+            {text ? (
               <button
                 type="button"
                 className="icon-button"
@@ -587,13 +705,15 @@ export function Reader({
                   <CopyIcon />
                 </CopyFace>
               </button>
-            )}
+            ) : null}
           </div>
           <p className="reader-meta">
             {[
               folder || null,
               formatSize(facts?.size ?? null) || null,
-              facts?.updatedAt ? stampTime(facts.updatedAt, now) : null,
+              facts?.updatedAt
+                ? (dated?.(facts.updatedAt) ?? stampTime(facts.updatedAt, now))
+                : null,
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -619,7 +739,7 @@ export function Reader({
           {note.text}
         </p>
       )}
-      {views.length > 1 && current && (
+      {views.length > 1 && current && !comparing && (
         <div className="seg reader-views" role="tablist" aria-label="View">
           {views.map((each) => (
             <button
@@ -655,7 +775,14 @@ export function Reader({
       )}
       {tools.bar}
       <Outcome
-        outcome={pdfShown ? null : outcome}
+        outcome={
+          wholeShown || office.reading
+            ? null
+            : listedMissing && outcome?.status === "failed" && shown
+              ? { status: "missing", facts: shown.facts }
+              : outcome
+        }
+        why={office.why}
         name={name}
         bot={bot}
         loadedAt={loadedAt}
@@ -666,7 +793,12 @@ export function Reader({
         facts={facts}
         folder={folder}
         engine={engine}
-        onSave={bytes ? () => void save() : null}
+        onSave={bytes || savesWhole ? () => void save() : null}
+        whole={
+          tooLarge && !savesWhole
+            ? wholeFileSentence(bot, machineName(bridge.getState().connection))
+            : null
+        }
       />
       {outside && (
         <OutsideFile
@@ -679,13 +811,13 @@ export function Reader({
           botId={source.botId}
         />
       )}
-      {loading && !shown && !outcome && (
+      {((loading && !shown && !outcome) || office.reading) && (
         <div className="files-loading" aria-busy="true" aria-label={`Opening ${name}`}>
           <div className="skeleton-row" />
           <div className="skeleton-row" />
         </div>
       )}
-      {pdfShown && (
+      {wholeShown && (
         <div
           className="reader-body"
           ref={bodyRef}
@@ -697,8 +829,8 @@ export function Reader({
           {/* Keyed by its content: a new version of the file, read while it is open, is a new viewer
               that keeps its place for that version, as a file opened afresh does. */}
           <ArtifactBodyView
-            key={pdfVersion}
-            phase={pdfShown}
+            key={wholeVersion}
+            phase={wholeShown}
             name={name}
             view="preview"
             wrap={false}
@@ -714,13 +846,16 @@ export function Reader({
         <div
           className="reader-body"
           ref={bodyRef}
+          hidden={comparing}
           tabIndex={0}
           role="region"
           aria-labelledby={nameId}
         >
+          {current === "source" && shown.encoding && (
+            <p className="reader-why artifact-cut">{ARTIFACT_WORDS.encoding(shown.encoding)}</p>
+          )}
           {current === "changes" && source.kind === "task" ? (
             <ChangesView
-              key={changeIds(changes)}
               bridge={bridge}
               engine={engine}
               taskKey={source.key}
@@ -730,11 +865,14 @@ export function Reader({
               checkout={checkout}
               focusStep={focusStep}
               onShowInChat={onShowInChat}
+              transcript={transcript}
+              onShowRequest={onShowRequest}
               now={now}
             />
           ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
             <WorkspaceKind
-              phase={drawn}
+              key={shown.hash}
+              phase={current === "preview" && page !== null ? { ...drawn, text: page } : drawn}
               name={name}
               view={current}
               wrap={tools.wrap}
@@ -767,6 +905,7 @@ export function Reader({
             </>
           ) : (
             <MediaView
+              key={shown.hash}
               shown={shown}
               name={name}
               from={engine ? machineName(bridge.getState().connection) : "the gateway"}
@@ -774,6 +913,7 @@ export function Reader({
           )}
         </div>
       )}
+      {compare.view}
     </div>
   );
 }
@@ -857,6 +997,7 @@ function SourceLine({
 
 function Outcome({
   outcome,
+  why,
   name,
   bot,
   loadedAt,
@@ -868,8 +1009,11 @@ function Outcome({
   folder,
   engine,
   onSave,
+  whole,
 }: {
   outcome: FileRead | null;
+  /** Why a file it sent whole can't be shown (`useOffice`); null when it is only its kind. */
+  why: string | null;
   name: string;
   bot: string;
   loadedAt: number | null;
@@ -888,8 +1032,10 @@ function Outcome({
   folder: string | null;
   /** The limits' sentences name a gateway's readers: the engine has its own. */
   engine: boolean;
-  /** Saves the bytes the reader sent, when it sent them. */
+  /** Saves the bytes the reader sent, when it sent them, or the whole file by where it is. */
   onSave: (() => void) | null;
+  /** Where the whole of a file too large to show is, when it can't be saved from here. */
+  whole: string | null;
 }) {
   if (!outcome) return null;
   if (outcome.status === "failed") {
@@ -917,16 +1063,21 @@ function Outcome({
     );
   }
   if (outcome.status !== "cannot-show") return null;
+  const { mimeType } = facts ?? outcome.facts;
+  const tooLarge = outcome.limit.code === "text-too-large";
   return (
     <div className="reader-cannot" data-testid="reader-cannot">
       <FactsBlock facts={facts ?? outcome.facts} folder={folder} />
       <p className="reader-why">
-        {onSave
-          ? isPreviewedPicture(name, (facts ?? outcome.facts).mimeType)
-            ? ARTIFACT_WORDS.pictureNotDrawn
-            : ARTIFACT_WORDS.noPreview
+        {onSave && !tooLarge
+          ? (why ??
+            (isPreviewedPicture(name, mimeType)
+              ? ARTIFACT_WORDS.pictureNotDrawn
+              : kindOf(name, mimeType) === "pdf"
+                ? ARTIFACT_WORDS.pdfNotShown
+                : ARTIFACT_WORDS.noPreview))
           : engine
-            ? engineLimitSentence(name, outcome.limit)
+            ? [engineLimitSentence(name, outcome.limit), whole].filter(Boolean).join(" ")
             : limitSentence(name, outcome.limit, bot)}
       </p>
       {onSave && (
@@ -1144,18 +1295,9 @@ const actionTitle = (source: FileSource, name: string) =>
       ? `Edited ${name}`
       : `Patched ${name}`;
 
-export function ChangesView({
-  bridge,
-  engine,
-  taskKey,
-  path,
-  name,
-  changes,
-  checkout,
-  focusStep,
-  onShowInChat,
-  now,
-}: {
+const TIME_ONLY = "Only the time of this change was recorded.";
+
+type ChangesProps = {
   bridge: ClawtrateBridge;
   engine: boolean;
   taskKey: string;
@@ -1165,8 +1307,32 @@ export function ChangesView({
   checkout: boolean;
   focusStep: StepRef | null;
   onShowInChat: ((step: StepRef) => void) | null;
+  /** The task's messages and calls, in the order the engine recorded. */
+  transcript?: Transcript | undefined;
+  onShowRequest?: ((itemId: string) => void) | undefined;
   now: number;
-}) {
+};
+
+/** A different task or file can reuse every run and call ID. Leave its reads behind too. */
+export function ChangesView(props: ChangesProps) {
+  const key = JSON.stringify([props.taskKey, props.path, changeIds(props.changes)]);
+  return <ChangesList key={key} {...props} />;
+}
+
+function ChangesList({
+  bridge,
+  engine,
+  taskKey,
+  path,
+  name,
+  changes,
+  checkout,
+  focusStep,
+  onShowInChat,
+  transcript,
+  onShowRequest,
+  now,
+}: ChangesProps) {
   const [steps, setSteps] = useState<StepChange[]>(() =>
     changes.map((source) => ({ source, hunks: null, state: "loading" })),
   );
@@ -1237,7 +1403,17 @@ export function ChangesView({
     }
   }, [focusStep, steps]);
 
+  const requestPrefix = useId();
+  const requests = useMemo(
+    () => (engine ? changes.map((source) => changeRequest(transcript, taskKey, source)) : []),
+    [engine, changes, transcript, taskKey],
+  );
   const both = steps.length > 0 && checkout;
+  // The engine keeps when a file changed, not what it held before. A difference is never worked out
+  // from the file as it is now. Said once every change is read: for all of them, or on its own row.
+  const timeOnly = (change: StepChange) => engine && change.state === "ready" && !change.hunks;
+  const allTimeOnly = steps.every(timeOnly);
+  const allRead = steps.every((change) => change.state !== "loading");
   return (
     <div className="changes" ref={listRef} data-testid="changes">
       {steps.length > 0 && (
@@ -1246,15 +1422,24 @@ export function ChangesView({
           <p className="change-summary">
             {steps.length} {steps.length === 1 ? "change" : "changes"} in this task
           </p>
-          {steps.map((change) => {
+          {allTimeOnly && (
+            <p className="change-note">
+              {steps.length === 1 ? TIME_ONLY : "Only the times of these changes were recorded."}
+            </p>
+          )}
+          {steps.map((change, index) => {
             const counts = change.hunks ? patchCounts(change.hunks) : null;
             const head = actionTitle(change.source, name);
+            const request = requests[index];
+            const asked = request?.itemId ?? null;
+            const description = request ? `${requestPrefix}-request-${index}` : undefined;
             return (
               <section
                 className="change"
                 key={changeId(change.source)}
                 data-step={changeId(change.source)}
                 aria-label={head}
+                aria-describedby={description}
               >
                 <p className="change-head">
                   <strong>{head}</strong>
@@ -1269,18 +1454,38 @@ export function ChangesView({
                       type="button"
                       className="button"
                       data-size="sm"
+                      aria-describedby={description}
                       onClick={() => onShowInChat(change.source)}
                     >
                       Show in chat
                     </button>
                   )}
+                  {onShowRequest && asked !== null && (
+                    <button
+                      type="button"
+                      className="button"
+                      data-size="sm"
+                      aria-describedby={description}
+                      onClick={() => onShowRequest(asked)}
+                    >
+                      Show request
+                    </button>
+                  )}
                 </p>
+                {request && (
+                  <p className="change-note" id={description}>
+                    {request.words}
+                  </p>
+                )}
                 {change.source.created && <p className="change-note">Created in this task</p>}
                 {change.state === "loading" && <div className="skeleton-row" aria-busy="true" />}
                 {change.state === "too-large" && (
                   <p className="change-note">This change is too large for the gateway to send.</p>
                 )}
                 {change.state === "unavailable" && <p className="change-note">{change.reason}</p>}
+                {allRead && timeOnly(change) && !allTimeOnly && (
+                  <p className="change-note">{TIME_ONLY}</p>
+                )}
                 {change.hunks && <PatchView hunks={change.hunks} />}
               </section>
             );

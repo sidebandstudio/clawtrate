@@ -10,22 +10,24 @@ typedef NS_ENUM(NSInteger, SpeechNext) {
     SpeechNextPiece,
     /** "stop" came: send `heard` as the settled words, then exit. */
     SpeechNextFinish,
-    /** Listening stopped on its own: send `why`, then exit. The words heard stand. */
+    /** Send `why`, then exit. The words heard stand, even after Done. */
     SpeechNextFail,
 };
 
 @interface SpeechWords : NSObject
 /** All the words heard so far. */
 @property(nonatomic, readonly, copy) NSString *heard;
-/** Why listening stopped on its own, in a sentence, after SpeechNextFail. */
+/** Why listening failed or could not confirm the last words. */
 @property(nonatomic, readonly, copy) NSString *why;
-/** "stop" came: the next settled words or error ends the listening with the words heard. */
+/** "stop" came. Wait for settled words or report that they could not be confirmed. */
 @property(nonatomic) BOOL stopping;
 /**
  * The words of the current piece so far, `final` once the recognizer settles them. A revision
- * replaces the words; an empty result revises nothing. `say` gets each line to send.
+ * replaces the words; an empty result revises nothing. `ended`: the recognizer took a pause as the
+ * end of these, and what it hears next in the same piece stands after them. `say` gets each line to
+ * send.
  */
-- (SpeechNext)piece:(NSString *)text final:(BOOL)final say:(void (^)(NSDictionary *line))say;
+- (SpeechNext)piece:(NSString *)text final:(BOOL)final ended:(BOOL)ended say:(void (^)(NSDictionary *line))say;
 /** The recognizer stopped the current piece with an error; `silence` when it heard no speech. */
 - (SpeechNext)error:(BOOL)silence;
 @end

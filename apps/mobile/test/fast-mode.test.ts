@@ -10,7 +10,7 @@ import {
 } from "@clawtrate/core";
 import { createElement, useState, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { task as listedTask } from "./fixtures/run-model.ts";
 import { deferred } from "./fixtures/waits.ts";
 import { ProfileFastMode } from "../src/components/ProfileFastMode.tsx";
@@ -161,6 +161,22 @@ it("F-045: sends each task choice once, shows it while saving, and speaks and re
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it("#1383: fast mode the engine took is said as on, though the chat's row never shows it", async () => {
+  const { send, runtime } = await taskView(off);
+  const { store } = runtime.client;
+  await act(async () =>
+    store.update((state) => ({ ...state, connection: { ...state.connection, engine: true } })),
+  );
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const patch = { fastMode: true };
+  send.mockResolvedValueOnce({ at: 24, previousEffort: null, patch });
+  await act(async () => host("task-fast-mode").props.onIsOnChange(true));
+  await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
+  expect(modelChanges(runtime).get().at(-1)?.text).toBe("Fast mode on · from the next turn");
+  expect(host("task-fast-mode-line").children).toEqual([FAST_MODE_COST]);
+});
+
 it.each([
   [task, true],
   [off, false],
@@ -191,7 +207,7 @@ it("F-045: shows the source read from the gateway and restores the value after a
   expect(send).toHaveBeenCalledTimes(1);
 });
 
-async function botView(admin: boolean, supportsFast = true) {
+async function botView(admin: boolean, supportsFast = true, onModel?: () => void) {
   const store = stateFor(off, admin);
   const send = vi.fn<(_command: BridgeCommand) => Promise<void>>();
   const readProfileSettings = vi.fn();
@@ -211,6 +227,7 @@ async function botView(admin: boolean, supportsFast = true) {
       setting: { fast: null, gatewayFast: true },
       refused,
       onRefused: () => setRefused(true),
+      onModel,
     });
   }
   await render(createElement(Profile));
@@ -277,4 +294,16 @@ it("#2264: a press that raced a change to a model with no fast mode says so in t
   expect(modifierOf(host("bot-fast-mode-refused").props, "accessibilityLabel")).toBe(
     "Garden Large: no fast mode. In Clawtrate on your computer, choose a model that offers fast mode.",
   );
+});
+
+it("#8489: with a model menu on the phone, the refusal leads there", async () => {
+  const onModel = vi.fn();
+  const { send } = await botView(true, true, onModel);
+  send.mockRejectedValueOnce(new Error(NO_FAST_MODE));
+  await act(async () => host("bot-fast-mode").props.onIsOnChange(true));
+  expect(modifierOf(host("bot-fast-mode-refused").props, "accessibilityLabel")).toBe(
+    "Garden Large: no fast mode. To use fast mode, choose a model that offers it.",
+  );
+  await act(async () => host("bot-fast-mode-model").props.onPress({ nativeEvent: {} }));
+  expect(onModel).toHaveBeenCalledOnce();
 });

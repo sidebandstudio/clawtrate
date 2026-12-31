@@ -49,11 +49,12 @@ import {
   ACCESS_WORDS,
   accountState,
   allowedFor,
+  canSend,
   googleOff,
   googleOffWords,
   holds,
+  isPaused,
   renewFor,
-  mayAsk,
   renewLine,
   sendOf,
 } from "./words.ts";
@@ -68,8 +69,9 @@ export const ICONS: Record<GoogleAbility, ReactNode> = {
 };
 
 /**
- * The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab, or on
- * a bot's page to the account's card. With no account, or neither there, to the page's title.
+ * The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab, with
+ * none chosen to the first, or on a bot's page to the account's card. With no account, or neither
+ * there, to the page's title.
  */
 function landOnTab(accountId: string | null) {
   const now = document.activeElement;
@@ -78,7 +80,7 @@ function landOnTab(accountId: string | null) {
     accountId === null
       ? null
       : document.querySelector<HTMLElement>(
-          `.cx-tabs [role="tab"][aria-selected="true"], [data-bot-account="${CSS.escape(accountId)}"]`,
+          `.cx-tabs [role="tab"][tabindex="0"], [data-bot-account="${CSS.escape(accountId)}"]`,
         );
   (place ?? document.querySelector<HTMLElement>("#b-section-title"))?.focus();
 }
@@ -96,6 +98,7 @@ export function useLanding(): (accountId: string | null) => void {
 
 export function AccountPage({
   account,
+  none,
   accounts,
   bots,
   bot,
@@ -115,8 +118,11 @@ export function AccountPage({
 }: {
   /** None while no account is listed, as on a reconnect. */
   account: GoogleAccount | undefined;
+  /** Why there is none, said in the page's place. */
+  none: string;
   accounts: readonly GoogleAccount[];
   bots: readonly Bot[];
+  /** None while there is no bot, or once the one chosen is gone. */
   bot: Bot | undefined;
   busy: boolean;
   answer: string | null;
@@ -135,7 +141,14 @@ export function AccountPage({
   onDisconnect: () => void;
 }) {
   const id = useId();
-  if (!account) return <div className="sp-page" data-testid="connections-account" />;
+  if (!account)
+    return (
+      <SettingsPage>
+        <p className="cx-none" data-testid="connections-account">
+          {none}
+        </p>
+      </SettingsPage>
+    );
 
   const state = accountState(account, offer);
   const step = nextStep(account, offer);
@@ -163,27 +176,39 @@ export function AccountPage({
         )}
       </div>
     );
-  else if (!bot)
+  else if (bots.length === 0)
     permissions = (
       <div className="sp-group">
         <p className="cx-line">{ACCESS_WORDS.noBots}</p>
       </div>
     );
-  else {
+  else if (!bot)
     permissions = (
       <SettingsGroup heading={ACCESS_WORDS.permissions}>
-        <BotTabs bots={bots} bot={bot} base={id} onBot={onBot} />
+        <BotTabs bots={bots} bot={undefined} base={id} accountId={account.id} onBot={onBot} />
         <div
           className="cx-panel"
           role="tabpanel"
           id={`${id}-panel`}
-          aria-labelledby={`${id}-tab-${bot.id}`}
+          aria-label={ACCESS_WORDS.permissions}
         >
+          <p className="cx-line" data-testid="access-bot-gone">
+            {ACCESS_WORDS.botGone}
+          </p>
+        </div>
+      </SettingsGroup>
+    );
+  else {
+    permissions = (
+      <SettingsGroup heading={ACCESS_WORDS.permissions}>
+        <BotTabs bots={bots} bot={bot} base={id} accountId={account.id} onBot={onBot} />
+        <BotPanel base={id} bot={bot} accountId={account.id}>
           {whoElse && (
             <p className="cx-line cx-changers" data-testid="access-changers">
               {whoElse}
             </p>
           )}
+          <PausedLine bot={bot} accounts={[account]} offer={offer} />
           <ModelLine bot={bot} />
           <div className="cx-permissions">
             <SettingsCard testId="access-abilities">
@@ -206,7 +231,7 @@ export function AccountPage({
             offer={offer}
             onRemove={onRemove}
           />
-        </div>
+        </BotPanel>
       </SettingsGroup>
     );
   }
@@ -253,6 +278,22 @@ export function AccountPage({
   );
 }
 
+/** A control's words, and in its name also whose it is and where: each account has one like it. */
+export const NamedFor = ({
+  words,
+  bot,
+  account,
+}: {
+  words: string;
+  bot: Pick<Bot, "name">;
+  account: Pick<GoogleAccount, "address">;
+}) => (
+  <>
+    <span aria-hidden="true">{words}</span>
+    <span className="visually-hidden">{`${words}, ${bot.name}, ${account.address}`}</span>
+  </>
+);
+
 const MODEL_LINE = "cx-model-line";
 
 /** Why none of a bot's access can be turned on: once on a page, over its switches, which name it. */
@@ -262,6 +303,29 @@ export const ModelLine = ({ bot }: { bot: Bot }) =>
       {bot.google.access}
     </p>
   );
+
+const PAUSED_LINE = "cx-paused-line";
+
+/** Why nothing the bot has on these accounts works now: once on a page, over the switches that name it. */
+export const PausedLine = ({
+  bot,
+  accounts,
+  offer,
+}: {
+  bot: Bot;
+  accounts: readonly GoogleAccount[];
+  offer: GoogleOffer | undefined;
+}) =>
+  accounts.some(
+    (account) =>
+      accountState(account, offer) === null &&
+      !googleOff(account, offer) &&
+      isPaused(account, bot.id),
+  ) ? (
+    <p className="cx-line cx-changers cx-paused" id={PAUSED_LINE} data-testid="access-paused">
+      {ACCESS_WORDS.pausedLine(bot.name)}
+    </p>
+  ) : null;
 
 /** A bot's abilities on an account, one row each: the same on the account's page and the bot's. */
 export function AbilityRows({
@@ -290,8 +354,13 @@ export function AbilityRows({
   // The same on a model that may not use an account, which the page says once (`ModelLine`).
   const onModel = bot.google?.access === undefined;
   const off = googleOff(account, offer) || !onModel;
+  const paused = !googleOff(account, offer) && isPaused(account, bot.id);
+  const pageLines = [onModel ? null : MODEL_LINE, paused ? PAUSED_LINE : null]
+    .filter(Boolean)
+    .join(" ");
   const shown = shownGroups(account, offer);
   const asks = sendOf(account, bot.id) === "ask";
+  const sends = canSend(account, bot, send?.canAsk === true);
   return (
     <>
       {ABILITY_ORDER.map((ability) => {
@@ -318,7 +387,7 @@ export function AbilityRows({
             ) : (
               <SettingsSwitchRow
                 icon={ICONS[ability]}
-                title={words.name}
+                title={<NamedFor words={words.name} bot={bot} account={account} />}
                 info={info}
                 line={
                   !offered ? (
@@ -332,12 +401,16 @@ export function AbilityRows({
                 testId={`access-${ability}`}
                 on={on}
                 disabled={!on && (!offered || off)}
-                describedBy={onModel ? undefined : MODEL_LINE}
+                describedBy={pageLines || undefined}
                 busy={busy}
                 onToggle={() => onToggle(ability, on)}
               />
             )}
-            {why && <InfoCard id={why}>{ACCESS_WORDS.whyNote}</InfoCard>}
+            {why && (
+              <InfoCard id={why}>
+                {sends ? `${ACCESS_WORDS.whyNote} ${ACCESS_WORDS.whySends}` : ACCESS_WORDS.whyNote}
+              </InfoCard>
+            )}
           </div>
         );
       })}
@@ -381,7 +454,7 @@ export function AccessEnd({
         <div className="cx-end">
           <RemoveButton
             name={ACCESS_WORDS.remove(bot.name)}
-            accountId={account.id}
+            account={account}
             busy={busy}
             onPress={onRemove}
           />
@@ -392,8 +465,7 @@ export function AccessEnd({
           <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
         )
       )}
-      {((send && bot.google?.access === undefined && mayAsk(account, send.canAsk)) ||
-        sendOf(account, bot.id) === "ask") && (
+      {canSend(account, bot, send?.canAsk === true) && (
         <p className="cx-line cx-lock">
           <LockIcon />
           {ACCESS_WORDS.approveLine}
@@ -406,21 +478,27 @@ export function AccessEnd({
 /**
  * A tab for each bot, its face and name. Many scroll sideways inside the row, the chosen one kept
  * in view; the arrow keys, Home and End choose another in the same press, and take the keyboard
- * with them.
+ * with them. With none chosen the keyboard comes in on the first.
  */
 function BotTabs({
   bots,
   bot,
   base: id,
+  accountId,
   onBot,
 }: {
   bots: readonly Bot[];
-  bot: Bot;
+  bot: Bot | undefined;
   /** The page's id: each tab's is `<base>-tab-<bot>`, and the panel's `<base>-panel`. */
   base: string;
+  accountId: string;
   onBot: (botId: string) => void;
 }) {
   const row = useRef<HTMLDivElement>(null);
+  const at = Math.max(
+    0,
+    bots.findIndex((each) => each.id === bot?.id),
+  );
   useLayoutEffect(() => {
     const list = row.current;
     const tab = list?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -429,14 +507,16 @@ function BotTabs({
     const end = start + tab.offsetWidth;
     if (start < list.scrollLeft) list.scrollLeft = start;
     else if (end > list.scrollLeft + list.clientWidth) list.scrollLeft = end - list.clientWidth;
-  }, [bot.id]);
+  }, [bot?.id]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const at = bots.findIndex((each) => each.id === bot.id);
+    // From the tab with the keyboard: with none chosen, it can be any of them.
+    const { id: held } = event.target as HTMLElement;
+    const from = bots.findIndex((each) => `${id}-tab-${each.id}` === held);
     const next =
       event.key === "ArrowRight"
-        ? (at + 1) % bots.length
+        ? (from + 1) % bots.length
         : event.key === "ArrowLeft"
-          ? (at - 1 + bots.length) % bots.length
+          ? (from - 1 + bots.length) % bots.length
           : event.key === "Home"
             ? 0
             : event.key === "End"
@@ -456,32 +536,85 @@ function BotTabs({
       ref={row}
       onKeyDown={onKeyDown}
     >
-      {bots.map((each) => (
-        <button
+      {bots.map((each, index) => (
+        <BotTab
           key={each.id}
-          type="button"
-          role="tab"
-          id={`${id}-tab-${each.id}`}
-          aria-selected={each.id === bot.id}
-          aria-controls={`${id}-panel`}
-          tabIndex={each.id === bot.id ? 0 : -1}
+          bot={each}
+          base={id}
+          accountId={accountId}
+          selected={each.id === bot?.id}
+          tabIndex={index === at ? 0 : -1}
           onClick={() => onBot(each.id)}
-        >
-          <Avatar bot={each} className="cx-avatar" />
-          <span>{each.name}</span>
-        </button>
+        />
       ))}
     </div>
   );
 }
 
-/** A control that goes with what it acts on: the keyboard on it goes to the bot's tab. */
+function BotTab({
+  bot,
+  base,
+  accountId,
+  selected,
+  ...rest
+}: {
+  bot: Bot;
+  base: string;
+  accountId: string;
+  selected: boolean;
+} & Pick<ComponentProps<"button">, "tabIndex" | "onClick">) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useLandOnTab(ref, accountId);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      role="tab"
+      id={`${base}-tab-${bot.id}`}
+      aria-selected={selected}
+      aria-controls={`${base}-panel`}
+      {...rest}
+    >
+      <Avatar bot={bot} className="cx-avatar" />
+      <span title={bot.name}>{bot.name}</span>
+    </button>
+  );
+}
+
+/** What the chosen bot may do there, which goes with it. */
+function BotPanel({
+  base,
+  bot,
+  accountId,
+  children,
+}: {
+  base: string;
+  bot: Bot;
+  accountId: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLandOnTab(ref, accountId);
+  return (
+    <div
+      ref={ref}
+      className="cx-panel"
+      role="tabpanel"
+      id={`${base}-panel`}
+      aria-labelledby={`${base}-tab-${bot.id}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** What goes with what it acts on, a control or a group: the keyboard there goes to the bot's tab. */
 export function useLandOnTab(ref: RefObject<HTMLElement | null>, accountId: string | null) {
   const land = useLanding();
   useLayoutEffect(() => {
-    const button = ref.current;
+    const held = ref.current;
     return () => {
-      if (button && document.activeElement === button) queueMicrotask(() => land(accountId));
+      if (held?.contains(document.activeElement)) queueMicrotask(() => land(accountId));
     };
   }, [ref, accountId, land]);
 }
@@ -514,22 +647,23 @@ export function MoreButton({
 /** Remove {bot}'s access. */
 function RemoveButton({
   name,
-  accountId,
+  account,
   busy,
   onPress,
 }: {
   name: string;
-  accountId: string;
+  account: GoogleAccount;
   busy: boolean;
   onPress: () => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
-  useLandOnTab(ref, accountId);
+  useLandOnTab(ref, account.id);
   return (
     <button
       ref={ref}
       type="button"
       className="link-button cx-remove"
+      aria-label={`${name}, ${account.address}`}
       aria-haspopup="dialog"
       aria-disabled={busy || undefined}
       onClick={() => {

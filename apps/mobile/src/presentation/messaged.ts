@@ -12,6 +12,7 @@
 // is shown: "Last seen working" while the connection is lost. Pure, so the unit tests cover it.
 
 import {
+  actionWords,
   BOT_MESSAGE_TOOL,
   GATEWAY_CUT_NOTE,
   OVERSIZED_PLACEHOLDER,
@@ -55,12 +56,15 @@ import {
 } from "../../../../packages/ui/src/cards/model.ts";
 import { cutWords, type CutRef } from "../../../../packages/ui/src/message-words.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
-import { viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
+import { actionKey, viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
 import { scrubText, type ShownRaw } from "./action-details.ts";
 import { createLast } from "./kept.ts";
 
 /** Any credential this device holds, scrubbed out of a text (`Secrets.redact`). */
 type Redact = (text: string) => string;
+
+export const updateExchange = (machine: string | undefined) =>
+  `Update Clawtrate on ${machine ?? "the computer"} to read this exchange.`;
 
 export const MESSAGED_WORDS = {
   messaged: "Messaged",
@@ -82,13 +86,15 @@ export function isMessagedStep(step: Step | undefined): boolean {
 }
 
 /**
- * What a card's open state is kept under (`view-state.ts`): a Messaged card's under its call's id,
- * as the action card it was drawn as before is; a receiving card's under its message's item.
+ * What a card's open state is kept under (`view-state.ts`): a Messaged card's under its call's id
+ * and run, as the action card it was drawn as before is; a receiving card's under its message's item.
  */
 export function messagedKey(
-  row: { kind: "messaged"; callId: string } | { kind: "received"; itemId: string },
+  row: { kind: "messaged"; callId: string; runId: string } | { kind: "received"; itemId: string },
 ): string {
-  return row.kind === "messaged" ? viewKeys.call(row.callId) : `received:${row.itemId}`;
+  return row.kind === "messaged"
+    ? viewKeys.call(actionKey({ id: row.callId, runId: row.runId }))
+    : `received:${row.itemId}`;
 }
 
 /**
@@ -139,6 +145,7 @@ type Tone = "accent" | "warn" | "danger" | null;
 
 /** What came back on an open card: the recipient's live status, its reply, or a sentence. */
 export type CameBack =
+  | { kind: "requests"; ask: { botId: string; taskKey: string; runId: string } }
   | { kind: "live"; who: Bot; phrase: string }
   | { kind: "reply"; who: Bot; at: string; text: string }
   | { kind: "note"; who: Bot | null; name: string; text: string; error: string | null };
@@ -148,6 +155,7 @@ export type RawSource =
   | {
       kind: "call";
       stepId: string;
+      runId: string;
       toolName: string;
       startedAt: number | null;
       endedAt: number | null;
@@ -183,6 +191,7 @@ export type MessagedView = {
     /** The files that went with it, or would have. */
     files?: MessageFile[] | undefined;
   };
+  startedKey?: string | undefined;
   back: CameBack | null;
   open: OpenIn | null;
   /** What "Copy message" copies. */
@@ -207,7 +216,8 @@ export type MessagedEnv = {
   /** The connection is lost: live work reads as last seen. */
   lost: boolean;
   /** Whether this phone's task list holds a task. */
-  listed: (botId: string, key: string) => boolean;
+  /** Null while the list can't say yet. */
+  listed: (botId: string, key: string) => boolean | null;
   mainKey?: (botId: string) => string | null;
   approvals: ApprovalCard[];
   questions: QuestionCard[];
@@ -236,7 +246,8 @@ function openIn(
 ): OpenIn | null {
   if (!target) return null;
   const main = env.mainKey?.(target.botId) === target.key;
-  if (!main && !env.listed(target.botId, target.key)) return { line: NOT_LISTED_LINE };
+  const listed = main || env.listed(target.botId, target.key);
+  if (!listed) return listed === null ? null : { line: NOT_LISTED_LINE };
   return {
     label: `Open in ${name}`,
     spoken: `Open this message in ${name}'s ${main ? "conversation" : "task"}`,
@@ -251,6 +262,7 @@ export function messagedView(
   step: Step | undefined,
   run: Run | undefined,
   env: MessagedEnv,
+  waiting = false,
 ): MessagedView {
   const key = botMessageKey(card);
   const recipientId = card.recipient.agentId;
@@ -263,18 +275,27 @@ export function messagedView(
   const recipient = recipientName(card, env.bots);
   const recipientBot = named(botFor(env.bots, recipient.id, recipient.name), env);
   const sender = named(env.bot ?? botFor(env.bots, null, "The bot"), env);
-  const [mark, word, tone] = MESSAGED_STATES[key];
+  const [mark, word, tone] = MESSAGED_STATES[waiting ? "recipient-waiting" : key];
   // The call's payload is kept whole or not at all (`isMessagedStep`), so its texts aren't cut; an
   // error may be the step's own, which core may have cut, so it is scrubbed as a run's ending is.
   const text = card.text === null ? null : scrub(card.text, env);
   const error = card.error === null ? null : scrub(card.error, env, true);
   const first = firstOf(text, env);
-  const shown = env.lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
+  const shown = waiting
+    ? actionWords.STATE_WORDS.waitingForYou
+    : env.lost && LIVE_STATES.has(key)
+      ? `Last seen ${word.toLowerCase()}`
+      : word;
   // The engine's call (`Step.messaged`) gave neither the message nor a reply, as the desktop's card.
   const engine = step?.messaged !== undefined;
-  const onlyTask = engine && text === null && card.reply === null;
+  const onlyTask = engine && !waiting && text === null && card.reply === null;
   let back: CameBack;
-  if (key === "working") {
+  if (waiting && target && card.recipientRunId) {
+    back = {
+      kind: "requests",
+      ask: { botId: target.botId, taskKey: target.key, runId: card.recipientRunId },
+    };
+  } else if (key === "working") {
     const at = recipientPhrase(env.transcripts, card.recipient.sessionKey, card.recipientRunId);
     const phrase = at === null ? null : scrub(at, env, true);
     back = {
@@ -314,6 +335,10 @@ export function messagedView(
       text,
       files: scrubbedFiles(card.files, env),
     },
+    startedKey:
+      engine && recipient.id !== null && card.recipient.source === "result"
+        ? (card.recipient.sessionKey ?? undefined)
+        : undefined,
     back,
     open: openIn(target, recipientBot.name, mainKey ? null : card.recipientRunId, env),
     message: text,
@@ -321,6 +346,7 @@ export function messagedView(
     raw: {
       kind: "call",
       stepId: card.stepId,
+      runId: card.runId,
       toolName: step?.toolName ?? BOT_MESSAGE_TOOL,
       startedAt: card.requestedAt,
       endedAt: card.endedAt,

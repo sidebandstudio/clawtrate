@@ -17,11 +17,24 @@ import {
 } from "@clawtrate/core";
 import { otherInside } from "../computer-title.ts";
 import { accountName, type CopyOffer } from "./copy-words.ts";
-import { EFFORT_LABEL } from "./words.ts";
+import { EFFORT_LABEL, ENGINE_AGENT_NAMES } from "./words.ts";
+import { agentWord } from "./works-on-words.ts";
 
 export const EXPORT_INTRO =
   "A Clawtrate file: this app's own JSON format, for another Clawtrate to read. The gateway doesn't know it.";
 export const HOLDS_HEADING = "The file will hold exactly this";
+/** The Job row when the file holds none: the bot has none, or its Personality is longer than one. */
+export function jobLeftOut(read: Pick<BotExportRead, "defaultModel" | "files">, chosen: boolean) {
+  const personality = read.files["SOUL.md"];
+  // On a gateway the job is in another file.
+  const none =
+    read.defaultModel === undefined ||
+    personality.state === "missing" ||
+    (personality.state === "present" && personality.text.trim() === "");
+  if (none) return "None";
+  if (personality.state !== "present") return "Not included.";
+  return chosen ? "Included with Personality." : "Not included. Tick Personality to include it.";
+}
 export const CHOOSE_HEADING = "Instructions, if you choose them";
 export const EXPORT_WARNING =
   "The file leaves out accounts and sign-ins. Check the text for private details, passwords, keys or file paths before saving.";
@@ -81,8 +94,9 @@ export function exportFacts(
     [
       "Model",
       read.model === null
-        ? // The engine names the agent's default; a gateway says its own.
-          (read.defaultModel ?? "None: the gateway's default")
+        ? read.defaultModel === undefined
+          ? "None: the gateway's default"
+          : "The other computer chooses a ready agent and its default model."
         : read.account
           ? `${read.model} · its account, ${accountName(read.account, accounts)}, left out`
           : read.model,
@@ -264,6 +278,20 @@ export function fileRows(
   });
 }
 
+/** Above the settings, so the agent is visible before Add Bot even when the file names none. */
+export function importAgentLine(check: ImportModelCheck, model: string | null): string {
+  if (!check.runsOn) {
+    const provider = model?.split("/")[0];
+    const name =
+      provider && Object.hasOwn(ENGINE_AGENT_NAMES, provider) && ENGINE_AGENT_NAMES[provider];
+    return name ? `${name} isn't ready for this bot.` : "This bot needs an agent.";
+  }
+  const agent = agentWord(check.runsOn.agent);
+  return check.runsOn.model === null
+    ? `This bot will run on ${agent} with its default model.`
+    : `This bot will run on ${agent}.`;
+}
+
 export type SettingLine = { what: string; word: string };
 
 /** The settings row: what will be written, and what is left out and why. */
@@ -289,10 +317,9 @@ export function settingsRow(
             ? "Can't be checked now, left out"
             : "Not available here, left out",
       });
-      after =
-        engine && check.defaultModel !== null
-          ? // The engine's default goes by "Codex picks", which reads on into the bot's model.
-            `With its model left out, ${check.defaultModel} ${bot}'s model${check.today ? ` (${check.today} today)` : ""} until you choose one, and how hard it thinks is left out with it.`
+      if (!engine || check.defaultModel !== null)
+        after = engine
+          ? `With its model left out, ${check.defaultModel} ${bot}'s model${check.today ? ` (${check.today} today)` : ""} until you choose one, and how hard it thinks is left out with it.`
           : `With its model left out, ${bot} uses the gateway's default model, ${check.defaultModel ?? "none"}, until you choose one, and how hard it thinks is left out with it.`;
     }
   }

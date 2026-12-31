@@ -10,12 +10,22 @@
 // does with a message sent into a running turn is in packages/engine-client and
 // e2e-engine/send-modes.spec.ts.
 
-import { AttachmentStore, toBase64, type BridgeCommand } from "@clawtrate/core";
-import { act, createElement, useSyncExternalStore, type ReactElement } from "react";
+import {
+  AttachmentStore,
+  gatewayStamp,
+  toBase64,
+  UNSURE_MS,
+  type AppSummary,
+  type BridgeCommand,
+  type OutgoingMessage,
+} from "@clawtrate/core";
+import { act, createElement, useState, useSyncExternalStore, type ReactElement } from "react";
 import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { stubAnimationFrames } from "./fixtures/render.ts";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { RETRY_MAX_MS } from "@clawtrate/engine-client";
 import { fromSnapshot } from "../../../packages/engine-client/src/fold/record.ts";
+import { peer } from "../../../packages/engine-client/test/engine.ts";
 import { addQuote, quotesAt } from "../../../packages/ui/src/quotes.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
 import {
@@ -34,7 +44,7 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { SHELF_WORDS } from "../src/components/Shelf.ts";
 import { linkedOn } from "../src/engine.ts";
-import { createDrafts, draftKey, type Drafts } from "../src/drafts.ts";
+import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import type { Picked } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { COMPOSER_WORDS, waitWords } from "../src/presentation/composer.ts";
@@ -48,6 +58,7 @@ import {
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
+import { NOT_KEPT, takeOut } from "../src/take-out.ts";
 import { S, ThemeContext, themeFor, TOUCH } from "../src/theme/index.ts";
 
 type Sheet = {
@@ -215,6 +226,14 @@ function fakePickers() {
     },
     remove: (uri: string) => void pickers.removed.push(uri),
     sweep: () => {},
+    // Kept where they are, for the app's own folder.
+    keep: (uri: string) => uri,
+    swept: [] as Array<[string, readonly string[]]>,
+    kept: (folder: string, names: readonly string[]) => {
+      pickers.swept.push([folder, names]);
+      return names.map((name) => `file:///cache/DocumentPicker/${name}`);
+    },
+    keptFolders: () => {},
   };
   return pickers;
 }
@@ -235,8 +254,16 @@ type Drawn = {
   runtime: Runtime;
 };
 
-/** The task's chat over the engine, as the app draws it, with `storage` for the drafts. */
-async function draw(opened: Opened, storage = memoryStorage(), dark = false): Promise<Drawn> {
+/**
+ * The task's chat over the engine, as the app draws it, with `storage` for the drafts, and `extra`
+ * in its runtime.
+ */
+async function draw(
+  opened: Opened,
+  storage = memoryStorage(),
+  dark = false,
+  extra: Partial<Runtime> = {},
+): Promise<Drawn> {
   const { chat, answers } = opened;
   const pickers = fakePickers();
   const drafts = createDrafts(storage, chat.me.client.store);
@@ -253,7 +280,13 @@ async function draw(opened: Opened, storage = memoryStorage(), dark = false): Pr
     drafts,
     questions: createQuestionDrafts(chat.me.client.store),
     pickers,
-    attached: createAttached(chat.files, pickers),
+    attached: createAttached(chat.files, pickers, {
+      drafts,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    }),
+    ...extra,
   });
   const renderer = await drawOver(chat, chatScreen(chat), { runtime, createNodeMock, dark });
   return { renderer, commands: chat.commands, drafts, pickers, runtime };
@@ -333,6 +366,8 @@ async function working(drawn: Drawn, opened: Opened) {
   await settle(() => running(opened) !== undefined);
 }
 
+const lifts = { id: "lifts", name: "Lifts", icon: "dumbbell", tint: "green" } as AppSummary;
+
 /**
  * A task on an engine whose turn runs with your message "Later" queued behind it, as the engine
  * serves it and its client folds it (`fromSnapshot`, `transcriptOf`), drawn with no engine behind
@@ -345,6 +380,8 @@ async function waitingOnEngine({
   stopRequested = false,
   asking = false,
   reply = false,
+  editing = false,
+  tagged = false,
 } = {}) {
   const key = "task-saturday";
   const message = (id: string, text: string, ordinal: number) => ({
@@ -435,7 +472,7 @@ async function waitingOnEngine({
   } as unknown as Parameters<typeof fromSnapshot>[0]);
   const client = plainClient(
     connected(
-      { transcripts: { [key]: transcriptOf(key, record, 1) } },
+      { apps: [lifts], transcripts: { [key]: transcriptOf(key, record, 1) } },
       { engine: true, computer: "Garden Mac", gatewayId: "engine-test" },
     ),
   );
@@ -445,7 +482,12 @@ async function waitingOnEngine({
     client,
     engine: true,
     work: { record: () => record },
-    send: async (command: BridgeCommand) => void commands.push(command),
+    send: async (command: BridgeCommand) => {
+      commands.push(command);
+      if (command.type === "takeBackMessage")
+        return { text: "Later", attachments: [], ...(tagged && { app: lifts.id }) };
+      if (command.type === "sendMessage") return { messageId: "again" };
+    },
     redact: (text: string) => text,
     readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
     drafts: createDrafts(memoryStorage(), client.store),
@@ -474,7 +516,17 @@ async function waitingOnEngine({
   };
   function Live() {
     const state = useSyncExternalStore(client.store.subscribe, client.store.get);
-    return createElement(Chat, { state, bot, task, now: 0, onBack: () => {}, onRead: () => {} });
+    const [tag, setTag] = useState(editing);
+    const edit = tag ? { id: lifts.id, remove: () => setTag(false) } : undefined;
+    return createElement(Chat, {
+      state,
+      bot,
+      task,
+      edit,
+      now: 0,
+      onBack: () => {},
+      onRead: () => {},
+    });
   }
   let renderer!: ReactTestRenderer;
   await act(async () => {
@@ -1007,6 +1059,23 @@ describe("#4719: a message pressed while the last one is still sending", () => {
     taskKey: task.chat.key,
   });
 
+  it("#6634: Edit takes the app back from a message still waiting on the phone", async () => {
+    const task = await opened(undefined, true);
+    const drawn = await draw(task);
+    await stillSending(task, drawn);
+    const { me, session } = task.chat;
+    task.answers.sendMessage = async (command) =>
+      command.type === "sendMessage" && session.apply({ ...command, app: lifts.id });
+    await type(drawn, "Taller labels");
+    await press(one(drawn, "send"));
+    await settle(() => all(drawn, "outgoing-takeBackMessage").length === 1);
+    await act(async () => me.client.store.update((state) => ({ ...state, apps: [lifts] })));
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => field(drawn).props.value === "Taller labels");
+    expect(texts(drawn, "composer-app")).toEqual(["Lifts"]);
+    await act(() => task.chat.held.release());
+  });
+
   it("#4719: shows at once as waiting, Sends when it's done, with Edit, Tell it now and Cancel; Edit brings its words back, Cancel takes it away, and neither reaches the engine", async () => {
     const task = await opened(undefined, true);
     const drawn = await draw(task);
@@ -1281,6 +1350,39 @@ describe("F-282: Start as new task", () => {
   });
 });
 
+describe("#1282: the line about files that weren't kept, once its message is sent", () => {
+  const unanswered = async () => {
+    throw Object.assign(new Error("No answer"), { unanswered: true });
+  };
+  const refused = async () => {
+    throw new Error("No room");
+  };
+  it.each([
+    ["Send, with no answer,", "Send", { sendMessage: unanswered }, false],
+    ["Send, refused,", "Send", { sendMessage: refused }, true],
+    ["Start as new task", "Start as new task", {}, false],
+    ["Start as new task, with no answer,", "Start as new task", { createTask: unanswered }, false],
+    ["Start as new task, refused,", "Start as new task", { createTask: refused }, true],
+  ] as const)(
+    "#1282: %s leaves the line only with words that came back",
+    async (_, way, answers, back) => {
+      const task = await opened();
+      Object.assign(task.answers, answers);
+      const key = draftKey(task.chat.me.client.state.connection, task.chat.key);
+      const kept = { drafts: { [key]: "Plan Sunday" }, held: [], returned: [], lost: [key] };
+      const drawn = await draw(task, memoryStorage({ [DRAFTS_KEY]: JSON.stringify(kept) }));
+      await settle(() => all(drawn, "composer-files-lost").length === 1);
+      await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
+      await choose(way);
+      const sent = way === "Send" ? "sendMessage" : "createTask";
+      await settle(() => of(drawn, sent).length === 1);
+      await act(() => sleep(50));
+      expect(field(drawn).props.value).toBe(back ? "Plan Sunday" : "");
+      expect(all(drawn, "composer-files-lost")).toHaveLength(back ? 1 : 0);
+    },
+  );
+});
+
 describe("#4175: Send while the engine is away", () => {
   it("#4175: a writable engine connection that dropped turns Send off with why; a press sends nothing and the words stay", async () => {
     const { client, commands, renderer } = await waitingOnEngine();
@@ -1370,9 +1472,160 @@ describe("F-280 F-281 F-421: waiting messages' buttons", () => {
       waitWords("elsewhere", { engine: true, computer: "Garden Mac" }),
     ]);
   });
+
+  it("#6527: on a connection dead but open, a message on its way says Still sending… with Take back after 5 seconds; pressed, Taking it back… with no second Take back; after a reconnect, Sending again…", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { client, commands, renderer } = await waitingOnEngine();
+      const drawn = { renderer, commands } as unknown as Drawn;
+      const key = "task-saturday";
+      const going: OutgoingMessage = {
+        ...{ id: "sending:1", text: "Bring the tent", mode: "new", status: "sending" },
+        ...{ runId: null, messageSeq: null, leftAt: null, createdAt: 3, error: null },
+        ...{ attachments: [], onItsWay: true },
+      };
+      /** Its row as the engine client changes it. */
+      const put = (extra: Partial<OutgoingMessage> = {}) =>
+        act(async () =>
+          client.set((now) => {
+            const transcript = now.transcripts[key]!;
+            const outbox = transcript.outbox.filter((each) => each.id !== going.id);
+            return {
+              ...now,
+              transcripts: {
+                ...now.transcripts,
+                [key]: { ...transcript, outbox: [...outbox, { ...going, ...extra }] },
+              },
+            };
+          }),
+        );
+      const inRow = (id: string) =>
+        all(drawn, "outgoing")
+          .find((each) => textOf(each).includes(going.text))!
+          .findAll((each) => typeof each.type === "string" && each.props.testID === id);
+      /** Its line, and whether it offers Take back. */
+      const shown = () => [
+        inRow("outgoing-caption").map(textOf).join(),
+        inRow("outgoing-cancelQueued").length > 0,
+      ];
+      const wait = (ms: number) => act(async () => void vi.advanceTimersByTime(ms));
+
+      await put();
+      expect(shown()).toEqual(["Sending", false]);
+      await wait(4_999);
+      expect(shown()).toEqual(["Sending", false]);
+      await wait(1);
+      expect(shown()).toEqual(["Still sending…", true]);
+
+      await press(inRow("outgoing-cancelQueued")[0]!);
+      expect(of(drawn, "cancelQueued")).toEqual([
+        { type: "cancelQueued", key, messageId: going.id },
+      ]);
+      await put({ takingBack: true });
+      expect(shown()).toEqual(["Taking it back…", false]);
+
+      await put({ carried: "waiting" });
+      expect(shown()).toEqual(["Sends when reconnected", true]);
+      await put({ carried: "again" });
+      expect(shown()).toEqual(["Sending again…", false]);
+      await wait(5_000);
+      expect(shown()).toEqual(["Sending again…", false]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
+/** The take-backs this client sent the engine, each with the id it went under. */
+const takes = (task: Opened) =>
+  task.chat.me.sockets
+    .flatMap((socket) => socket.sent)
+    .filter((frame) => frame.kind === "queued.take-back");
+/** The engine's answer to the take-back `at` came and is held from the client. */
+const answerHeld = (task: Opened, at: number) =>
+  task.chat.held
+    .waiting()
+    .some((frame) => frame.t === "result" && frame.id === takes(task)[at]?.id);
+/** The connection ends, with what the engine still had to answer. */
+async function cut(task: Opened) {
+  task.chat.held.drop();
+  task.chat.me.sockets.at(-1)!.socket.terminate();
+  await settle(() => task.chat.me.client.state.connection.status === "reconnecting");
+}
+async function reconnect(task: Opened) {
+  await act(async () => task.chat.me.clock.advance(RETRY_MAX_MS));
+  await settle(() => task.chat.me.client.state.connection.status === "connected");
+}
+/** iOS ends the app; the next launch opens the task's chat over what the store kept. */
+async function relaunch(task: Opened, storage: ReturnType<typeof memoryStorage>, drawn: Drawn) {
+  const kept = memoryStorage(Object.fromEntries(storage.data));
+  await act(async () => drawn.renderer.unmount());
+  task.chat.me.client.stop();
+  const { address, botId, key } = task.chat;
+  const me = await peer(address);
+  const readOn = historyStamps({
+    getState: me.client.store.get,
+    subscribe: me.client.store.subscribe,
+  });
+  onTestFinished(() => readOn.stop());
+  await me.apply({ type: "openSession", key });
+  await settle(() => me.client.state.transcripts[key]?.status === "ready");
+  await settle(() => !!me.client.state.tasksByBot[botId]?.some((each) => each.key === key));
+  const bot = () => me.client.state.bots.find((each) => each.id === botId)!;
+  const chat = { ...task.chat, me, session: me.session, commands: [], bot };
+  return draw({ ...task, chat }, kept, false, { work: me.client, readOn: readOn.of });
+}
+
 describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
+  it.each(["send", "remove", "delete", "plain"])(
+    "#6634: Edit restores only the waiting message's app (%s)",
+    async (action) => {
+      const result = await waitingOnEngine({
+        editing: action === "plain",
+        tagged: action !== "plain",
+      });
+      const drawn = result as unknown as Drawn;
+      await press(one(drawn, "outgoing-takeBackMessage"));
+      await settle(() => field(drawn).props.value === "Later");
+      if (action !== "plain")
+        expect(one(drawn, "composer-app").props.accessibilityLabel).toBe(
+          "Remove Lifts from message",
+        );
+      if (action === "remove") await press(one(drawn, "composer-app"));
+      if (action === "delete")
+        await act(async () => result.client.store.update((state) => ({ ...state, apps: [] })));
+      if (action !== "send") expect(all(drawn, "composer-app")).toHaveLength(0);
+      await type(drawn, "Edited");
+      await press(one(drawn, "send"));
+      const sent = of(drawn, "sendMessage").at(-1);
+      expect(sent).toMatchObject({ text: "Edited" });
+      if (action === "send") expect(sent).toMatchObject({ app: lifts.id });
+      else expect(sent).not.toHaveProperty("app");
+    },
+  );
+
+  it("#6634: an app stays with its words across launches, but two apps never share a tag", async () => {
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage);
+    await drafts.ready;
+    const key = "garden|task";
+    drafts.set(key, "First", null, [], undefined, "lifts");
+    const read = async () => {
+      const next = createDrafts(storage);
+      await next.ready;
+      return next;
+    };
+    const again = await read();
+    expect(again.app(key)).toBe("lifts");
+    const first = again.hold(key, "First");
+    expect((await read()).app(key)).toBe("lifts");
+    again.set(key, "Second", null, [], undefined, "notes");
+    expect((await read()).app(key)).toBeNull();
+    first.back();
+    expect(again.get(key)).toBe("First\nSecond");
+    expect(again.app(key)).toBeNull();
+  });
+
   it("takes it back by the engine client: its words into the empty field, with the tasks it links, and it leaves the queue; a message with files offers no Edit", async () => {
     const task = await opened();
     const drawn = await draw(task);
@@ -1400,7 +1653,12 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     // The words come back with the engine's answer, after the queue's own change or before it.
     await settle(() => queued(task).length === 1 && drawn.drafts.get(draft) !== "");
     expect(queued(task)).toEqual(["With the map"]);
-    expect(of(drawn, "takeBackMessage")).toHaveLength(1);
+    // Read first, then taken out under an id of its own (#5884), and nothing is asked after.
+    expect(of(drawn, "takeBackMessage")).toMatchObject([
+      { look: true },
+      { editId: expect.any(String) },
+    ]);
+    expect(of(drawn, "findSent")).toEqual([]);
     expect(field(drawn).props.value).toBe("Then the backups");
     expect(drawn.drafts.taskKeys(draft)).toEqual([other.key]);
     expect(all(drawn, "outgoing-note")).toHaveLength(0);
@@ -1426,7 +1684,8 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     const asked: Promise<unknown>[] = [];
     task.answers.takeBackMessage = (command) => {
       const answer = task.chat.session.apply(command);
-      asked.push(answer);
+      // Only the one that takes it out, not the read before it.
+      if (!(command as { look?: true }).look) asked.push(answer);
       return answer;
     };
     const drawn = await draw(task);
@@ -1445,6 +1704,262 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     });
     expect(field(drawn).props.value).toBe("");
     expect(all(drawn, "outgoing")).toHaveLength(0);
+  });
+
+  it("#6526: with its answer lost on this connection and the next, its words reach the box once the chat is back, once, and it never runs", async () => {
+    const task = await opened();
+    const drawn = await draw(task);
+    await working(drawn, task);
+    // Sent from another device: nothing of it is held here.
+    await task.start("Then the backups");
+    await settle(() => queued(task).length === 1);
+    task.chat.held.hold((frame) => frame.t === "result");
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => answerHeld(task, 0));
+    await cut(task);
+    // A take-back that only went again would lose its answer here too.
+    await reconnect(task);
+    await settle(() => answerHeld(task, 1));
+    await cut(task);
+    expect(field(drawn).props.value).toBe("");
+    expect(all(drawn, "outgoing-note")).toHaveLength(0);
+    await act(() => task.chat.held.release());
+    await reconnect(task);
+    await settle(() => texts(drawn, "composer-notice").length === 1);
+    expect(texts(drawn, "composer-notice")).toEqual([COMPOSER_WORDS.takenBack]);
+    expect(field(drawn).props.value).toBe("Then the backups");
+    // Each time under the one id, so the engine took it out once.
+    expect(new Set(takes(task).map((frame) => frame.id)).size).toBe(1);
+    expect(queued(task)).toEqual([]);
+    await act(() => task.pace.next());
+    await settle(() => running(task) === undefined);
+    expect(task.transcript().runs).toHaveLength(2);
+    expect(field(drawn).props.value).toBe("Then the backups");
+  });
+
+  it("#6319: with two answers lost, the newer message is asked for alone first, so both are back in the order they were written", async () => {
+    const task = await opened();
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await task.start("First of all");
+    await task.start("And this");
+    await settle(() => queued(task).length === 2);
+    const draft = draftKey(task.chat.me.client.state.connection, task.chat.key);
+    task.chat.held.hold((frame) => frame.t === "result");
+    await act(async () => {
+      for (const [at, { id, text }] of task.transcript().outbox.entries()) {
+        const none = { chip: null, taskKeys: [], files: [], quotes: [] };
+        await drawn.drafts.keepEdit(draft, {
+          ...none,
+          id: `e-${id}`,
+          message: id,
+          text,
+          at,
+        });
+      }
+    });
+    const [older, newer] = task.transcript().outbox.map(({ id }) => id);
+    await act(async () => [newer, older].forEach((id) => drawn.drafts.editLost(`e-${id}`)));
+    await settle(() => task.chat.held.waiting().length > 0);
+    expect(of(drawn, "findSent")).toMatchObject([{ edit: newer }]);
+    await act(() => task.chat.held.release());
+    await settle(() => drawn.drafts.lostEdits(draft).length === 0);
+    expect(field(drawn).props.value).toBe("First of all\nAnd this");
+    expect(queued(task)).toEqual([]);
+  });
+
+  it("#6526: unanswered for two minutes with a connection, its words come back once as one that may have arrived, and are asked for no more; a late answer puts nothing back again", async () => {
+    const task = await opened();
+    const asked: Promise<unknown>[] = [];
+    task.answers.findSent = (command) => {
+      const answer = task.chat.session.apply(command);
+      asked.push(answer);
+      return answer;
+    };
+    const drawn = await draw(task);
+    await working(drawn, task);
+    await task.start("Then the backups");
+    await settle(() => queued(task).length === 1);
+    task.chat.held.hold((frame) => frame.t === "result");
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => answerHeld(task, 0));
+    await cut(task);
+    await reconnect(task);
+    await settle(() => answerHeld(task, 1));
+    await cut(task);
+    // Only its answers wait from now on.
+    const id = takes(task)[0]!.id;
+    task.chat.held.hold((frame) => frame.t === "result" && frame.id === id);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"], shouldClearNativeTimers: true });
+    onTestFinished(() => void vi.useRealTimers());
+    await reconnect(task);
+    await settle(() => answerHeld(task, 2));
+    await act(async () => vi.advanceTimersByTime(UNSURE_MS - 1_000));
+    expect(field(drawn).props.value).toBe("");
+    await act(async () => vi.advanceTimersByTime(1_000));
+    expect(texts(drawn, "composer-notice")).toEqual([
+      `${COMPOSER_WORDS.unsure}${COMPOSER_WORDS.mayHaveArrived}`,
+    ]);
+    expect(field(drawn).props.value).toBe("Then the backups");
+    vi.useRealTimers();
+    const asks = { app: asked.length, engine: takes(task).length };
+    // The engine took it out, and says so late.
+    await act(() => task.chat.held.let((frame) => frame.id === id));
+    await act(async () => void (await Promise.allSettled(asked)));
+    expect(texts(drawn, "composer-notice")).toEqual([
+      `${COMPOSER_WORDS.unsure}${COMPOSER_WORDS.mayHaveArrived}`,
+    ]);
+    expect(field(drawn).props.value).toBe("Then the backups");
+    await cut(task);
+    await reconnect(task);
+    await act(() => sleep(50));
+    expect({ app: asked.length, engine: takes(task).length }).toEqual(asks);
+    expect(field(drawn).props.value).toBe("Then the backups");
+  });
+
+  it("#6526: with iOS ending the app before its answer, its words are back in the box once the chat opens again, once, and it never runs", async () => {
+    const storage = memoryStorage();
+    const task = await opened();
+    const drawn = await draw(task, storage);
+    await working(drawn, task);
+    await type(drawn, "Later");
+    await press(one(drawn, "send"));
+    await settle(() => queued(task).length === 1);
+    task.chat.held.hold((frame) => frame.t === "result");
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => answerHeld(task, 0));
+    const back = await relaunch(task, storage, drawn);
+    await settle(() => texts(back, "composer-notice").length === 1);
+    expect(texts(back, "composer-notice")).toEqual([COMPOSER_WORDS.takenBack]);
+    expect(field(back).props.value).toBe("Later");
+    expect(all(back, "composer-returned")).toHaveLength(0);
+    const now = () => back.runtime.client.state.transcripts[task.chat.key]!;
+    expect(now().outbox).toEqual([]);
+    await act(() => task.pace.next());
+    await settle(() => now().runs.every((run) => run.state === "completed"));
+    expect(now().runs).toHaveLength(2);
+  });
+
+  it("#6319: one Stop and settle took out, with iOS ending the app before its answer, is back in the box once the chat opens, with its file and its quote, once", async () => {
+    const storage = memoryStorage();
+    const task = await opened();
+    const drawn = await draw(task, storage);
+    const { me, session, key, files } = task.chat;
+    const answer = task.transcript().items.find((item) => item.role === "assistant")!.messageId!;
+    await working(drawn, task);
+    const file = files.add({ fileName: "notes.txt", mimeType: "text/plain" }, 5, () =>
+      Buffer.from("notes").toString("base64"),
+    ).id;
+    const { messageId } = await act(() =>
+      session.apply({
+        ...{ type: "sendMessage", key, text: "Is it", mode: "queue", attachmentIds: [file] },
+        quotes: [{ messageId: answer, text: "looks dry", at: 9, comment: "Sure?" }],
+      } as const),
+    );
+    await settle(() => queued(task).length === 1);
+    const connection = me.client.state.connection;
+    const draft = draftKey(connection, key);
+    const settling = gatewayStamp(connection);
+    task.chat.held.hold((frame) => frame.t === "result");
+    const taking = takeOut(drawn.runtime, draft, {
+      ...{ type: "takeBackMessage", key, messageId, replyQuotes: true, settling },
+    }).catch(() => {});
+    await settle(() => answerHeld(task, 0));
+    const back = await relaunch(task, storage, drawn);
+    await taking;
+    await settle(() => texts(back, "composer-notice").length === 1);
+    expect(texts(back, "composer-notice")).toEqual([COMPOSER_WORDS.takenBack]);
+    expect(field(back).props.value).toBe("Is it");
+    expect(back.runtime.attached.get(draft).map((chip) => chip.name)).toEqual(["notes.txt"]);
+    expect(
+      quotesAt({ gatewayId: connection.gatewayId, taskKey: key }).map((each) => [
+        each.text,
+        each.reply?.comment,
+      ]),
+    ).toEqual([["looks dry", "Sure?"]]);
+    expect(back.runtime.client.state.transcripts[key]!.outbox).toEqual([]);
+    expect(back.drafts.lostEdits(draft)).toEqual([]);
+  });
+
+  it("#6526: with no room to keep its copy, Edit takes nothing out and says so under the message, and no copy is left to take it out later", async () => {
+    const storage = memoryStorage();
+    const { set } = storage;
+    storage.set = (key, value) =>
+      value.includes('"edits"') ? Promise.reject(new Error("full")) : set(key, value);
+    const task = await opened();
+    const drawn = await draw(task, storage);
+    await working(drawn, task);
+    await task.start("Then the backups");
+    await settle(() => queued(task).length === 1);
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => all(drawn, "outgoing-note").length === 1);
+    expect(texts(drawn, "outgoing-note")).toEqual([NOT_KEPT]);
+    expect(takes(task)).toEqual([]);
+    expect(queued(task)).toEqual(["Then the backups"]);
+    expect(field(drawn).props.value).toBe("");
+    // The store takes the next draft, so nothing of the Edit is still being written.
+    await type(drawn, "Draft");
+    await settle(() => [...storage.data.values()].some((each) => each.includes("Draft")));
+  });
+
+  it("#6526: its words land and its copy goes in one write, so the app ending at any moment brings them back once", async () => {
+    const storage = memoryStorage();
+    const { set } = storage;
+    const written: string[] = [];
+    storage.set = (key, value) => {
+      written.push(value);
+      return set(key, value);
+    };
+    const task = await opened();
+    const drawn = await draw(task, storage);
+    await working(drawn, task);
+    await type(drawn, "Later");
+    await press(one(drawn, "send"));
+    await settle(() => queued(task).length === 1);
+    // The engine's answer comes before the chat says the message left it.
+    task.chat.held.hold((frame) => frame.t === "task.events");
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => field(drawn).props.value === "Later");
+    await act(() => task.chat.held.release());
+    await settle(() => queued(task).length === 0);
+    await act(() => sleep(20));
+    expect(written.some((each) => each.includes('"edits"'))).toBe(true);
+    expect(written.at(-1)).not.toContain('"edits"');
+    expect(written.filter((each) => each.split("Later").length > 2)).toEqual([]);
+  });
+
+  it("#6526: one with passages is refused before a copy is kept, so a relaunch can't take it out without them", async () => {
+    const storage = memoryStorage();
+    const { set } = storage;
+    const written: string[] = [];
+    storage.set = (key, value) => {
+      written.push(value);
+      return set(key, value);
+    };
+    const task = await opened();
+    const drawn = await draw(task, storage);
+    const answer = task.transcript().items.find((item) => item.role === "assistant")!.messageId!;
+    await working(drawn, task);
+    // Sent from another device.
+    await act(async () => {
+      await task.chat.session.apply({
+        type: "sendMessage",
+        key: task.chat.key,
+        text: "Is it",
+        mode: "auto",
+        attachmentIds: [],
+        quotes: [{ messageId: answer, text: "looks dry", at: 9, comment: "" }],
+      });
+    });
+    await settle(() => queued(task).length === 1);
+    await press(one(drawn, "outgoing-takeBackMessage"));
+    await settle(() => all(drawn, "outgoing-note").length === 1);
+    expect(texts(drawn, "outgoing-note")).toEqual([
+      "Edit this message on a device that supports reply quotes.",
+    ]);
+    expect(written.filter((each) => each.includes('"edits"'))).toEqual([]);
+    expect(takes(task)).toEqual([]);
+    expect(queued(task)).toEqual(["Is it"]);
   });
 
   it("F-067: a queued reply offers no Edit, which would lose the message it answers, and goes with its parent; Edit still takes back a queued message that replies to none", async () => {
@@ -1481,7 +1996,10 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
     await settle(() => queued(task).length === 1 && drawn.drafts.get(draft) !== "");
     expect(queued(task)).toEqual(["Which part?"]);
     expect(field(drawn).props.value).toBe("And the logs");
-    expect(of(drawn, "takeBackMessage")).toHaveLength(1);
+    expect(of(drawn, "takeBackMessage")).toMatchObject([
+      { look: true },
+      { editId: expect.any(String) },
+    ]);
     // The turn ends: the reply runs, still answering its parent.
     await act(() => task.pace.next());
     await settle(() => queued(task).length === 0 && running(task) !== undefined);
@@ -1509,7 +2027,7 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
 });
 
 describe("after a relaunch", () => {
-  it("a queued message's words come back with their chip, and its files, kept in memory only, are said to be gone", async () => {
+  it("#6052: a queued message's words come back with their chip, and its files, which the engine has, are no longer kept here and said to be gone", async () => {
     const storage = memoryStorage();
     const task = await opened();
     const drawn = await draw(task, storage);
@@ -1522,9 +2040,18 @@ describe("after a relaunch", () => {
     await settle(() => queued(task).length === 1);
     await act(() => sleep(20));
     const again = createDrafts(storage);
+    const pickers = fakePickers();
+    const files = createAttached(task.chat.files, pickers, {
+      drafts: again,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    });
     await again.ready;
     expect(again.get(key)).toBe("Then the forecast");
     expect(again.chip(key)).toMatchObject({ insert: "/weather" });
+    expect(files.get(key)).toEqual([]);
+    expect(pickers.swept).toEqual([["f", []]]);
     expect(again.lostFiles(key)).toBe(true);
     expect(again.returned(key)).toBe(true);
   });
@@ -1538,7 +2065,7 @@ describe('one row (conversation.md, section 15, "Phone")', () => {
       const drawn = await draw(task);
       await working(drawn, task);
       await type(drawn, "Also the logs");
-      const bar = one(drawn, "composer");
+      const bar = one(drawn, "composer-row");
       expect(bar.props.style.flexDirection).toBe("row");
       expect(bar.props.style.flexWrap).toBeUndefined();
       const word = one(drawn, "mode-word");

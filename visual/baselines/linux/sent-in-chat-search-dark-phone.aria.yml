@@ -1,0 +1,16 @@
+- tabpanel "Library":
+  - searchbox "Search file names and folders": loop-map
+  - button "Clear search"
+  - button "Filter and sort"
+  - status: 1 of 13 files
+  - heading "Sent in chat" [level=3]
+  - list "Sent in chat":
+    - listitem:
+      - button "loop-map.svg, sent 5:22 PM, Picture · 910 B": loop-map.svg 5:22 PM Picture · 910 B
+      - button "Pin loop-map.svg"
+  - heading "Couldn't load this task's files" [level=3]
+  - paragraph: The gateway did not answer in time.
+  - button "Try again"
+  - list:
+    - listitem:
+      - button "Otto's workspace, all files, by folder": Workspace

@@ -13,10 +13,11 @@ import {
   type ChatFile,
 } from "@clawtrate/core";
 import { deflateRawSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bodyOf, typeWords } from "../src/work/artifact.ts";
 import { contentPhase } from "../src/work/ArtifactReader.tsx";
 import { readDocxPhase } from "../src/work/docx/DocxBody.tsx";
+import { wordCover } from "../src/work/docx/DocxCover.tsx";
 import {
   formatNumber,
   readDocx,
@@ -29,6 +30,8 @@ import {
 import { DOCX_WORDS } from "../src/work/docx/words.ts";
 import { parseXml, XmlRefused } from "../src/work/docx/xml.ts";
 import { openZip, ZipRefused } from "../src/work/docx/zip.ts";
+import { PPTX_WORDS } from "../src/work/pptx/words.ts";
+import { XLSX_WORDS } from "../src/work/xlsx/words.ts";
 import {
   annotatedDocx,
   docxFiles,
@@ -36,8 +39,10 @@ import {
   longDocx,
   para,
   picture,
+  pngHeader,
   reportDocx,
   run,
+  trailContactsDocx,
   zip,
 } from "./docx-fixtures.ts";
 
@@ -93,6 +98,41 @@ function shapeOf(doc: DocxDocument) {
 }
 
 describe("a Word document read into plain kinds", () => {
+  it("#1517: a Word preview uses the internal main document or the usual part when only an external reference exists", async () => {
+    const type =
+      "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+    const document = (text: string) =>
+      `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${para(run(text))}</w:body></w:document>`;
+    const read = async (internal: string) =>
+      readDocx(
+        zip([
+          {
+            name: "_rels/.rels",
+            data: `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="r1" Type="${type}" Target="draft.xml" TargetMode="External"/>
+              ${internal}
+            </Relationships>`,
+          },
+          { name: "draft.xml", data: document("Draft") },
+          { name: "word/report.xml", data: document("Report") },
+          { name: "word/document.xml", data: document("Notes") },
+        ]),
+      );
+
+    const named = await read(`<Relationship Id="r2" Type="${type}" Target="word/report.xml"/>`);
+    expect(textOf(named.blocks)).toBe("Report");
+    expect(textOf((await read("")).blocks)).toBe("Notes");
+  });
+
+  it("#1517: an unfinished field in one Word footnote leaves the next note readable", async () => {
+    const body = para('<w:r><w:footnoteReference w:id="1"/><w:footnoteReference w:id="2"/></w:r>');
+    const footnotes = `
+      <w:footnote w:id="1">${para(run("North") + '<w:r><w:fldChar w:fldCharType="begin"/></w:r>')}</w:footnote>
+      <w:footnote w:id="2">${para(run("South"))}</w:footnote>`;
+    const doc = await readDocx(zip(docxFiles({ body, footnotes })));
+    expect(doc.notes.map((note) => textOf(note.blocks))).toEqual(["North", "South"]);
+  });
+
   it("F-650: a report gives each kind: headings, marks, lists with their numbers and levels, a table, a picture, a link, a page break, a note", async () => {
     const doc = await readDocx(reportDocx(PNG, deflate));
     const [title, intro, found, bullets] = doc.blocks;
@@ -279,7 +319,7 @@ describe("a Word document read into plain kinds", () => {
     );
   });
 
-  it("F-650: a link opens only an http, https or mailto address", () => {
+  it("F-650: a link accepts only an http, https or mailto address", () => {
     expect(safeHref("https://trails.example/a b")).toBeNull();
     expect(safeHref("https://trails.example/map")).toBe("https://trails.example/map");
     expect(safeHref("mailto:?subject=Ridge%20loop")).toBe("mailto:?subject=Ridge%20loop");
@@ -290,6 +330,131 @@ describe("a Word document read into plain kinds", () => {
       "media/a.png",
     ])
       expect(safeHref(target)).toBeNull();
+  });
+
+  it("#1517: Word shows the email address beside its label as plain text", async () => {
+    const doc = await readDocx(trailContactsDocx());
+    expect(doc.blocks.map((block) => textOf([block]))).toEqual([
+      "Trail contacts",
+      "Trail crew (crew@trails.example)",
+      "Map updates go to the crew.",
+    ]);
+    expect(inlinesOf(doc.blocks).find((each) => each.kind === "link")?.href).toBeNull();
+  });
+
+  it("#8916: symbols, emoji, form ticks and choices and words with a reading guide stay in the text", async () => {
+    const symbol = (font: string, char: string) =>
+      `<w:r><w:sym w:font="${font}" w:char="${char}"/></w:r>`;
+    const form = (data: string) =>
+      `<w:r><w:fldChar w:fldCharType="begin"><w:ffData>${data}</w:ffData></w:fldChar></w:r>` +
+      '<w:r><w:instrText> FORM </w:instrText></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r>';
+    const stored = (data: string, result: string) =>
+      form(data).replace(
+        '<w:r><w:fldChar w:fldCharType="end"/>',
+        `<w:r><w:fldChar w:fldCharType="separate"/></w:r>${result}$&`,
+      );
+    const south =
+      '<w:ddList><w:result w:val="1"/><w:listEntry w:val="North"/><w:listEntry w:val="South"/></w:ddList>';
+    const box = (state: string) => form(`<w:checkBox><w:sizeAuto/>${state}</w:checkBox>`);
+    const list = (picked: string) =>
+      form(
+        `<w:ddList>${picked}<w:listEntry w:val="North"/><w:listEntry w:val="South"/></w:ddList>`,
+      );
+    const emoji =
+      '<w:r xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:w16se="http://schemas.microsoft.com/office/word/2015/wordml/symex"><mc:AlternateContent>' +
+      '<mc:Choice Requires="w16se"><w16se:symEx w16se:font="Segoe UI Emoji" w16se:char="1F600"/></mc:Choice>' +
+      "<mc:Fallback><w:t>\u{1F600}</w:t></mc:Fallback></mc:AlternateContent></w:r>";
+    const reading =
+      "<w:r><w:ruby><w:rubyPr/><w:rt><w:r><w:t>とうきょう</w:t></w:r></w:rt>" +
+      "<w:rubyBase><w:r><w:t>東京</w:t></w:r></w:rubyBase></w:ruby></w:r>";
+    const read = (body: string) => readDocx(zip(docxFiles({ body })));
+    const doc = await read(
+      [
+        run("10 ") + symbol("Symbol", "F06D") + run("g, ") + symbol("Symbol", "B3") + run(" 18"),
+        run("Q1 ") + symbol("Wingdings", "F0E0") + run(" Q2") + symbol("Calibri", "00BD"),
+        box('<w:default w:val="0"/><w:checked/>') + run(" Yes ") + box("") + run(" No"),
+        box('<w:default w:val="1"/>') + run(" Later"),
+        list('<w:result w:val="1"/>') + run(", ") + list(""),
+        list('<w:result w:val="2"/><w:default w:val="1"/>'),
+        stored(south, run("So") + run("uth")) + run(", ") + stored(south, "") + run("."),
+        run("Done ") + emoji + reading,
+      ]
+        .map((runs) => para(runs))
+        .join(""),
+    );
+    expect(doc.blocks.map((block) => textOf([block]))).toEqual([
+      "10 μg, ≥ 18",
+      "Q1 → Q2½",
+      "☒ Yes ☐ No",
+      "☒ Later",
+      "South, North",
+      "South",
+      "South, South.",
+      "Done \u{1F600}東京",
+    ]);
+    expect(doc.left).toEqual([]);
+
+    const unknown = await read(para(run("Use ") + symbol("Webdings", "F021")));
+    expect(textOf(unknown.blocks)).toBe("Use \uFFFD");
+    expect(DOCX_WORDS.left(unknown.left)).toBe(
+      "This preview leaves out its symbols it can't draw.",
+    );
+  });
+
+  it("#1517: Word omits email links with only hidden, deleted or field code runs", async () => {
+    const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    const mail = (label: string) => `<w:hyperlink r:id="mail">${label}</w:hyperlink>`;
+    const hidden = run("Hidden", ["vanish"]);
+    const deleted = "<w:del><w:r><w:delText>Deleted</w:delText></w:r></w:del>";
+    const code =
+      '<w:r><w:fldChar w:fldCharType="begin"/><w:instrText>DATE</w:instrText>' +
+      '<w:fldChar w:fldCharType="end"/></w:r>';
+    const doc = await readDocx(
+      zip(
+        docxFiles({
+          body:
+            para(run("Before") + mail(hidden) + mail(deleted) + mail(code) + run(" after")) +
+            para(mail(hidden + run("Trail crew") + deleted)) +
+            para(mail(picture("rPic1", "Crew badge", 20, 20))),
+          rels: [["mail", type, "mailto:crew@trails.example", true]],
+          media: { "badge.png": PNG },
+        }),
+      ),
+    );
+    expect(doc.blocks.map((block) => textOf([block]))).toEqual([
+      "Before after",
+      "Trail crew (crew@trails.example)",
+      " (crew@trails.example)",
+    ]);
+    const inlines = inlinesOf(doc.blocks);
+    expect(inlines.filter((each) => each.kind === "link")).toHaveLength(2);
+    expect(inlines.find((each) => each.kind === "picture")).toMatchObject({ alt: "Crew badge" });
+  });
+
+  it("#1517: an email label split across styled runs or pages shows the address once", async () => {
+    const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    const mail = (label: string) => para(`<w:hyperlink r:id="mail">${label}</w:hyperlink>`);
+    const doc = await readDocx(
+      zip(
+        docxFiles({
+          body:
+            mail(run("crew", ["b"]) + run("@trails.example")) +
+            mail(run("MAILTO:crew@trails.example")) +
+            mail(run("Trail") + '<w:r><w:br w:type="page"/></w:r>' + run(" crew")),
+          rels: [["mail", type, "MAILTO:crew@trails.example", true]],
+        }),
+      ),
+    );
+    const links = inlinesOf(doc.blocks).filter((each) => each.kind === "link");
+    expect(links.every((link) => link.href === null)).toBe(true);
+    expect(links[0]?.content[0]).toMatchObject({ text: "crew", marks: { bold: true } });
+    expect(doc.blocks.map((block) => textOf([block]))).toEqual([
+      "crew@trails.example",
+      "MAILTO:crew@trails.example",
+      "Trail",
+      "",
+      " crew (crew@trails.example)",
+    ]);
   });
 
   it("F-650: a link that carries a user name or password opens nothing", () => {
@@ -307,6 +472,53 @@ describe("a Word document read into plain kinds", () => {
     ])
       expect(safeHref(target), target).toBeNull();
     expect(safeHref("https://trails.example/map")).toBe("https://trails.example/map");
+  });
+
+  it("#1558: Word masks a refused address across runs and pages and keeps a descriptive label", async () => {
+    const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    const link = (label: string) => para(`<w:hyperlink r:id="map">${label}</w:hyperlink>`);
+    for (const [name, password] of [
+      ["ranger", "ridge"],
+      ["ranger", ""],
+      ["", "ridge"],
+    ] as const) {
+      const url = new URL("https://trails.example/map");
+      url.username = name;
+      url.password = password;
+      const split = url.href.indexOf("@") - 2;
+      const doc = await readDocx(
+        zip(
+          docxFiles({
+            body:
+              link(run(url.href)) +
+              link(run(url.href.replace("https:", "HTTPS:"))) +
+              link(run(`Map: ${url.href} (${url.href})`)) +
+              link(
+                run(url.href.slice(0, split), ["b"]) +
+                  '<w:r><w:br w:type="page"/></w:r>' +
+                  run(url.href.slice(split)),
+              ) +
+              link(run("Trail map: trailranger@trails.example")),
+            rels: [["map", type, url.href, true]],
+          }),
+        ),
+      );
+      const masked = "https://…@trails.example/map";
+      expect(doc.blocks.map((block) => textOf([block]))).toEqual([
+        masked,
+        masked.replace("https:", "HTTPS:"),
+        `Map: ${masked} (${masked})`,
+        "https://…",
+        "",
+        "@trails.example/map",
+        "Trail map: trailranger@trails.example",
+      ]);
+      expect(
+        inlinesOf(doc.blocks)
+          .filter((each) => each.kind === "link")
+          .every((each) => each.href === null),
+      ).toBe(true);
+    }
   });
 
   it("F-650: a table's rows and cells inside content controls show; a row deleted by a tracked change doesn't", async () => {
@@ -334,6 +546,24 @@ describe("a Word document read into plain kinds", () => {
       ["Old mill", "South"],
     ]);
     expect(doc.left).toContain("changes");
+  });
+
+  it("#1517: a Word table drops a column deleted with Track Changes and keeps cells deleted only in earlier properties", async () => {
+    const cell = (text: string, properties = "") =>
+      `<w:tc><w:tcPr>${properties}</w:tcPr>${para(run(text))}</w:tc>`;
+    const deleted = (id: number) => `<w:cellDel w:id="${id}" w:author="Editor"/>`;
+    const previous = `<w:tcPrChange w:id="3" w:author="Editor"><w:tcPr>${deleted(4)}</w:tcPr></w:tcPrChange>`;
+    const body = `<w:tbl>
+      <w:tr>${cell("Trail")}${cell("Crew", deleted(1))}${cell("Day")}</w:tr>
+      <w:tr>${cell("Ridge loop")}${cell("North", deleted(2))}${cell("Monday", previous)}</w:tr>
+    </w:tbl>`;
+    const doc = await readDocx(zip(docxFiles({ body, deflate })));
+    const table = doc.blocks.find((block) => block.kind === "table");
+    expect(table?.rows.map((row) => row.cells.map((each) => textOf(each.blocks)))).toEqual([
+      ["Trail", "Day"],
+      ["Ridge loop", "Monday"],
+    ]);
+    expect(DOCX_WORDS.left(doc.left)).toBe("Tracked changes are shown as accepted.");
   });
 
   it("F-650: a paragraph set to start a page starts one, except the document's first", async () => {
@@ -383,6 +613,17 @@ describe("a Word document read into plain kinds", () => {
       "page",
       "paragraph",
     ]);
+  });
+
+  it("#1558: an inline page break uses one block and leaves room for the last paragraph", async () => {
+    const body =
+      para(run("x")).repeat(MAX_DOCX_BLOCKS - 2) +
+      para('<w:r><w:br w:type="page"/></w:r>' + run("Last"));
+    const doc = await readDocx(zip(docxFiles({ body, deflate })));
+    expect(doc.blocks).toHaveLength(MAX_DOCX_BLOCKS);
+    expect(doc.blocks.at(-2)?.kind).toBe("page");
+    expect(textOf(doc.blocks.slice(-1))).toBe("Last");
+    expect(doc.cut).toBe(false);
   });
 
   it("F-650: a page break is charged once: one at the bound still leaves room for its paragraph", async () => {
@@ -480,6 +721,46 @@ describe("a Word document's zip, bounded", () => {
     await expect(openZip(stored).read("a")).rejects.toThrow(ZipRefused);
   });
 
+  it("#1517: Word accepts 100 megapixels and omits larger or unreadable pictures", async () => {
+    const limit = pngHeader(10_000, 10_000);
+    const doc = await readDocx(
+      zip(
+        docxFiles({
+          body: para(
+            [1, 2, 3, 4, 5].map((n) => picture(`rPic${n}`, "Map", 20, 20)).join("") + run("End"),
+          ),
+          media: {
+            "limit.png": limit,
+            "over.png": pngHeader(10_001, 10_000),
+            "empty.png": pngHeader(0, 1),
+            "short.png": limit.slice(0, 23),
+            "small.png": PNG,
+          },
+        }),
+      ),
+    );
+    expect(doc.pictures.map((each) => each && each.bytes)).toEqual([limit, null, null, null, PNG]);
+    expect(doc.left).toEqual(["other-pictures"]);
+    expect(textOf(doc.blocks)).toBe("End");
+    expect(doc.cut).toBe(false);
+  });
+
+  it("#1517: the Library cover never decodes an oversized Word picture", async () => {
+    const decode = vi.fn().mockRejectedValue(new Error("No canvas"));
+    vi.stubGlobal("createImageBitmap", decode);
+    try {
+      const cover = (bytes: Uint8Array) =>
+        wordCover(bytes, new AbortController().signal, (data) => readDocx(data));
+      const face = await cover(trailContactsDocx());
+      expect(face?.doc.pictures).toEqual([null]);
+      expect(decode).not.toHaveBeenCalled();
+      await cover(reportDocx(PNG));
+      expect(decode).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("F-650: a picture over its own bound is not drawn, and the document still is", async () => {
     // A PNG's start, then more than `MAX_PICTURE_BYTES` in all.
     const overSized = new Uint8Array(5_242_881);
@@ -504,6 +785,41 @@ describe("a Word document's tree, bounded", () => {
       "This preview shows the first part of the document, the most it draws; Save gives the whole file.",
     );
     expect((await readDocx(longDocx(MAX_DOCX_BLOCKS, deflate))).cut).toBe(false);
+  });
+
+  it("#1558: a Word preview cut partway through a repeated login hides the whole login", async () => {
+    const url = new URL("https://trails.example/map");
+    url.username = "ranger";
+    url.password = "ridge";
+    const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    const read = async (label: string, room: number) =>
+      readDocx(
+        zip(
+          docxFiles({
+            body:
+              para(run("x".repeat(MAX_DOCX_CHARS - room))) +
+              para(`<w:hyperlink r:id="map">${run("Map: ", ["b"])}${run(label)}</w:hyperlink>`),
+            rels: [["map", type, url.href, true]],
+            deflate,
+          }),
+        ),
+      );
+    for (const end of [
+      url.href.indexOf("ranger") + 2,
+      url.href.indexOf("ridge") + 2,
+      url.href.indexOf("@"),
+    ]) {
+      const doc = await read(url.href, "Map: ".length + end);
+      expect(doc.cut).toBe(true);
+      expect(textOf(doc.blocks.slice(-1))).toBe("Map: https://…");
+    }
+    const upper = await read(url.href.replace("https:", "HTTPS:"), "Map: HTTPS://ra".length);
+    expect(textOf(upper.blocks.slice(-1))).toBe("Map: HTTPS://…");
+    const other = await read("https://river.example", "Map: https://riv".length);
+    expect(textOf(other.blocks.slice(-1))).toBe("Map: https://riv");
+    const whole = await read("https://ra", "Map: https://ra".length);
+    expect(whole.cut).toBe(false);
+    expect(textOf(whole.blocks.slice(-1))).toBe("Map: https://ra");
   });
 
   it("F-650: past its table cells, its pictures, its text or its nesting, it is cut", async () => {
@@ -814,6 +1130,25 @@ describe("a Word document in the reader", () => {
     // Any other file with no preview keeps the general sentence.
     const other = contentPhase(file("track.bin"), "application/x-msdownload", notZip);
     expect(other.status === "content" && other.why).toBeFalsy();
+  });
+
+  it("#1558: an unreadable Office file uses its served type before its name", () => {
+    const notZip = new TextEncoder().encode("not a zip");
+    const sheet = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const deck = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+    expect(contentPhase(file("budget.docx"), sheet, notZip)).toMatchObject({
+      body: "none",
+      why: XLSX_WORDS.unreadable,
+    });
+    expect(contentPhase(file("minutes.xlsx"), word, notZip)).toMatchObject({
+      body: "none",
+      why: DOCX_WORDS.unreadable,
+    });
+    expect(contentPhase(file("slides.docx"), deck, notZip)).toMatchObject({
+      body: "none",
+      why: PPTX_WORDS.unreadable,
+    });
   });
 
   it("F-650: a read answered after the reader moved on is dropped; one that can't be read says so", async () => {

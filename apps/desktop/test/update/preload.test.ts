@@ -48,14 +48,16 @@ it("sends only the declared update arguments over IPC", async () => {
     check(...args);
     expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:check");
   }
-  for (const [name, channel, valid] of [
+  (updates.moveToApplications as (...args: unknown[]) => unknown)("/somewhere/else");
+  expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:move");
+  for (const [name, channel, ...declared] of [
     ["chooseTrack", "track", "nightly"],
     ["download", "download", "opaque-id"],
-    ["restart", "restart", "verified-id"],
+    ["restart", "restart", "verified-id", 7],
   ] as const) {
     const call = updates[name] as (...args: unknown[]) => unknown;
-    call(valid, "https://unused.example");
-    expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:" + channel, valid);
+    call(...declared, "https://unused.example");
+    expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:" + channel, ...declared);
     for (const input of [
       [],
       [{}],
@@ -64,5 +66,29 @@ it("sends only the declared update arguments over IPC", async () => {
       call(...input);
       expect(invoke).toHaveBeenLastCalledWith("clawtrate:update:" + channel);
     }
+  }
+});
+
+it("#8164: the list change event carries no computer data and stops on unsubscribe", async () => {
+  vi.resetModules();
+  const events = new EventEmitter();
+  const expose = vi.fn();
+  vi.doMock("electron", () => ({
+    ipcRenderer: events,
+    contextBridge: { exposeInMainWorld: expose },
+  }));
+  vi.doMock("../../src/main/chat-updates.ts", () => ({ CHAT_UPDATES: true }));
+  try {
+    await import("../../src/preload/index.ts");
+    const api: DesktopHostApi = expose.mock.calls[0]![1];
+    const changed = vi.fn();
+    const stop = api.desktopUpdates.onComputersChanged!(changed);
+    events.emit("clawtrate:update:computers-changed", {}, ["unexpected"]);
+    stop();
+    events.emit("clawtrate:update:computers-changed", {});
+    expect(changed.mock.calls).toEqual([[]]);
+  } finally {
+    vi.doUnmock("../../src/main/chat-updates.ts");
+    vi.resetModules();
   }
 });

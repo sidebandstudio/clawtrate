@@ -4,7 +4,7 @@
 // when history shows that call, so the question shows once; otherwise after the message that
 // started its run (`placeCards`), or, while its run isn't placed, at the end, before what the run
 // writes and the line that says what it does. On the engine a card goes where it arrived among its
-// run's rows, one waiting for the person at the end, and only an open question is a card. The
+// run's rows, one waiting for the person at the end, and private answers stay on their cards. The
 // words and the rules for an answer are the desktop's (packages/ui/src/cards/model.ts,
 // question-draft.ts). A connection the gateway sends no
 // questions (it lacks `operator.questions`, as a read-only one does) sees only the run's ask-user
@@ -21,6 +21,8 @@ import {
   lineOf,
   readingContextOf,
   selectLateQuestions,
+  serviceWaitId,
+  type ActionCall,
   type ApprovalCard,
   type ConnectionState,
   type GatewayStamp,
@@ -42,7 +44,9 @@ import {
   oldestPending,
   placeCards,
 } from "../../../../packages/ui/src/cards/placement.ts";
-import { itemTitle } from "../../../../packages/ui/src/cards/question-draft.ts";
+import type { ShownWait } from "../../../../packages/ui/src/cards/service-waits.ts";
+import { itemTitle, privateAnswerWords } from "../../../../packages/ui/src/cards/question-draft.ts";
+import { clockTime } from "../../../../packages/ui/src/format.ts";
 import { shelfMessages, withOpenQuestions } from "../../../../packages/ui/src/live.ts";
 import { elsewhere } from "./composer.ts";
 import type { ShownRow } from "./outbox.ts";
@@ -63,7 +67,8 @@ export type AskedRow = {
 };
 
 type ApprovalRow = { kind: "approval-card"; id: string; card: ApprovalCard };
-type RequestRow = ApprovalRow | QuestionRow | LateQuestionRow | AskedRow;
+type ServiceRow = { kind: "service"; id: string; wait: ShownWait };
+type RequestRow = ApprovalRow | QuestionRow | LateQuestionRow | AskedRow | ServiceRow;
 export type ChatShownRow = ShownRow | RequestRow;
 
 export const ASKED_WORDS = {
@@ -88,16 +93,34 @@ function questionIdOf(identity: string, callId: string): string {
   return id;
 }
 
-/** The card an action line's call asked, matched by the gateway's id for it, never by order. */
+/**
+ * Whether two runs named are one, through a queued turn's rename (`queueAliases`): another run can
+ * use the same call id. Where either names none, the call id alone decides.
+ */
+function sameRun(
+  transcript: Pick<Transcript, "queueAliases">,
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  const canonical = (id: string) => transcript.queueAliases[id] ?? id;
+  return !a || !b || canonical(a) === canonical(b);
+}
+
+/**
+ * The card an action line's call asked, matched by the gateway's id for it, never by order, and by
+ * its run where both name one.
+ */
 function askedBy(
   cards: readonly QuestionCard[],
-  callId: string,
-  sessionKey: string,
+  call: Pick<ActionCall, "id" | "runId">,
+  transcript: Pick<Transcript, "sessionKey" | "queueAliases">,
 ): QuestionCard | undefined {
-  return cards.find((card) =>
-    [card.runId, sessionKey].some(
-      (identity) => identity && card.id === questionIdOf(identity, callId),
-    ),
+  return cards.find(
+    (card) =>
+      sameRun(transcript, card.runId, call.runId) &&
+      [card.runId, transcript.sessionKey].some(
+        (identity) => identity && card.id === questionIdOf(identity, call.id),
+      ),
   );
 }
 
@@ -116,8 +139,7 @@ export function askedRows(
     if (step.status !== "running" && step.status !== "waiting") return [];
     const call = callFromStep(step, run);
     const line = lineOf(call, ctx);
-    if (line.kind !== "question" || askedBy(transcript.questions, call.id, transcript.sessionKey))
-      return [];
+    if (line.kind !== "question" || askedBy(transcript.questions, call, transcript)) return [];
     return [
       { kind: "asked", id: call.id, title: `${line.verb} ${line.object}`, question: line.detail },
     ];
@@ -129,10 +151,9 @@ export function withQuestions(
   rows: readonly ShownRow[],
   given: Transcript,
   connection: Pick<ConnectionState, "canAnswer" | "engine">,
+  services: readonly ShownWait[] = [],
 ): ChatShownRow[] {
-  // On the engine a question is a card only while it is open: answered, the answer is the
-  // person's own row under the question; skipped or closed, it leaves nothing.
-  const transcript = withOpenQuestions(given, connection.engine === true);
+  const transcript = withOpenQuestions(given, connection.engine === true, true);
   const approvals = connection.engine ? transcript.approvals : [];
   const lateQuestions = selectLateQuestions(transcript);
   const pending = transcript.questions.filter((card) => card.status === "pending");
@@ -142,10 +163,21 @@ export function withQuestions(
   const cards = transcript.questions.filter(
     (card) => card.status === "pending" || !lateCards.some((late) => coversQuestion(late, card)),
   );
+  const live = activeRun(transcript)?.id;
+  // An asked line is a call of the run going on (`askedRows`).
   const asks = askedRows(transcript, connection).filter(
-    (ask) => !lateCards.some((late) => late.toolCallId === ask.id),
+    (ask) =>
+      !lateCards.some(
+        (late) => late.toolCallId === ask.id && sameRun(transcript, late.runId, live),
+      ),
   );
-  if (approvals.length === 0 && cards.length === 0 && asks.length === 0 && lateCards.length === 0)
+  if (
+    services.length === 0 &&
+    approvals.length === 0 &&
+    cards.length === 0 &&
+    asks.length === 0 &&
+    lateCards.length === 0
+  )
     return [...rows];
   const row = (card: QuestionCard): QuestionRow => ({ kind: "question", id: card.id, card });
   const lateRow = (card: LateQuestion): LateQuestionRow => ({
@@ -159,10 +191,16 @@ export function withQuestions(
   const placed = new Set<string>();
   rows.forEach((each, index) => {
     if (each.kind !== "action") return;
+    const call = each.calls[0]!;
     const left = cards.filter((card) => !placed.has(card.id));
-    const card = askedBy(left, each.id, transcript.sessionKey);
-    const late = lateCards.find((late) => late.toolCallId === each.id && !placed.has(late.id));
-    const ask = asks.find((asked) => asked.id === each.id);
+    const card = askedBy(left, call, transcript);
+    const late = lateCards.find(
+      (late) =>
+        late.toolCallId === call.id &&
+        sameRun(transcript, late.runId, call.runId) &&
+        !placed.has(late.id),
+    );
+    const ask = asks.find((asked) => asked.id === call.id && sameRun(transcript, live, call.runId));
     const request = card ? row(card) : late ? lateRow(late) : ask;
     if (request) {
       placed.add(request.id);
@@ -182,9 +220,13 @@ export function withQuestions(
     NO_CALLS,
     [],
     lateRest,
-    { inTime: connection.engine === true },
+    { inTime: connection.engine === true, services },
   );
   const byId = new Map<string, RequestRow>([
+    ...services.map((wait) => {
+      const id = serviceWaitId(wait.seq);
+      return [id, { kind: "service", id, wait }] as const;
+    }),
     ...approvals.map((card) => [card.id, { kind: "approval-card", id: card.id, card }] as const),
     ...rest.map((card) => [card.id, row(card)] as const),
     ...lateRest.map((card) => [card.id, lateRow(card)] as const),
@@ -220,24 +262,43 @@ export function withQuestions(
   // and the messages that wait. With no run going on, what an ended run wrote is drawn live until
   // history holds it (`chatRows`): before that.
   const shelf = new Set(shelfMessages(transcript).map((message) => message.id));
-  const live = activeRun(transcript)?.id;
+  const waitsAt = (each: ShownRow) =>
+    each.kind === "running" || (each.kind === "outgoing" && shelf.has(each.id));
   let end = rows.findIndex(
     (each) =>
       (each.kind === "bot" &&
         (live === undefined ? each.id.startsWith("live:") : each.id === `live:${live}`)) ||
       each.kind === "ending" ||
-      each.kind === "running" ||
-      (each.kind === "outgoing" && shelf.has(each.id)),
+      waitsAt(each),
   );
   if (end < 0) end = rows.length;
+  let wait = rows.findIndex(waitsAt);
+  if (wait < 0) wait = rows.length;
+  // On the engine an open card waits after what its run wrote, before the running line and the
+  // messages that wait, or before its own run's ending: never above an earlier run's (#6442).
+  const before = new Map<number, RequestRow[]>();
+  for (const request of trailing) {
+    let at = request.kind === "service" ? wait : end;
+    if (
+      connection.engine &&
+      (request.kind === "question" || request.kind === "approval-card") &&
+      request.card.status === "pending"
+    ) {
+      const own = rows.findIndex(
+        (each) => each.kind === "ending" && each.id === `ending:${request.card.runId}`,
+      );
+      at = own >= 0 && own < wait ? own : wait;
+    }
+    before.set(at, [...(before.get(at) ?? []), request]);
+  }
 
   const out: ChatShownRow[] = [];
   rows.forEach((each, index) => {
-    if (index === end) out.push(...trailing);
+    out.push(...(before.get(index) ?? []));
     out.push(inLine.get(index) ?? each);
     out.push(...(after.get(index) ?? []));
   });
-  if (end === rows.length) out.push(...trailing);
+  out.push(...(before.get(rows.length) ?? []));
   return out;
 }
 
@@ -264,9 +325,9 @@ export function answersHere(
  * It shows in full whether or not this connection can answer it; where it can't, its access line
  * is the way. A record this app can't answer is no place to send anyone.
  */
-export function cardToShow(transcript: Pick<Transcript, "questions">): string | null {
+export function cardToShow(transcript: Pick<Transcript, "questions" | "runs">): string | null {
   const ref = oldestPending(
-    { approvals: [], questions: transcript.questions },
+    { approvals: [], questions: transcript.questions, runs: transcript.runs },
     { canApprove: false, canAnswer: true },
   );
   return ref?.id ?? null;
@@ -278,7 +339,7 @@ export type SettledLine = {
   title: string;
   /** One row per answer: the option's letter and words, or a typed answer as typed. */
   answers: AnsweredRow[];
-  /** How it ended, when it wasn't answered: "Dismissed", "Closed: the run ended". */
+  /** What the card says in place of an answer. */
   note: string | null;
 };
 
@@ -312,17 +373,23 @@ export function settledLines(
   run: Pick<Run, "state" | "outcomeKnown"> | undefined,
   redact: (text: string) => string = (text) => text,
 ): SettledLine[] {
+  let note = card.status === "answered" ? null : settledNote(card, run);
+  if (card.status === "answered" && card.delivery !== undefined) {
+    note = redact(privateAnswerWords(card));
+    if (card.delivery === "given" && card.answeredAt !== undefined)
+      note += ` ${clockTime(card.answeredAt)}`;
+  }
   return card.questions.map((item) => ({
     id: item.id,
     title: redact(itemTitle(item)),
     answers:
-      card.status === "answered"
+      note === null
         ? answeredRows(item, card.answers?.[item.id]).map((row) => ({
             ...row,
             text: redact(row.text),
           }))
         : [],
-    note: card.status === "answered" ? null : settledNote(card, run),
+    note,
   }));
 }
 

@@ -1,13 +1,16 @@
+import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   forget,
-  isLeftOut,
+  leftOutWith,
+  keepRemembered,
   MEMORY_ITEM_MAX_CHARS,
   placeChange,
   remember,
   replace,
   type MemoryPlace,
 } from "../memory/index.ts";
+import { checkFolder, type CheckedFolder } from "../bots/own-folder.ts";
 import { NOT_IN_PROFILE } from "../connections/google-models.ts";
 import { readIn, wordsCount, wordsMayManage, wordsMayUseProfile } from "../turns/speaker.ts";
 import type { MemoryScope, MemorySource } from "../wire/frames.ts";
@@ -66,21 +69,25 @@ const mayUseProfile = ({ record, turnId }: ToolContext): boolean =>
 
 /** Where the bot's memory is; the profile only for a bot that uses it, in a turn whose words may. */
 function placeFor(context: ToolContext, scope: MemoryScope, adds = true): MemoryPlace {
-  const { record, botsRoot, profile, saving } = context;
+  const { record, botsRoot, botId, profile, saving } = context;
   const why = whyNot(context, scope, adds);
   if (why !== undefined) refuse(why);
+  const { refused, own }: CheckedFolder =
+    scope === "personal" ? {} : checkFolder(record, botsRoot, botId);
+  if (refused !== undefined) refuse(refused);
   const theirs = !context.elsewhere && mayUseProfile(context);
-  return { record, botsRoot, ...(theirs && { profile }), ...(saving && { saving }) };
+  return { record, botsRoot, own, ...(theirs && { profile }), ...(saving && { saving }) };
 }
 
 /**
- * What a bot is told besides, when its next turn here isn't given the item `text` it saved or found
- * there: its memory is too long. It shortens its own where it may change that, but not the person's
- * profile, where the person writes too.
+ * What a bot is told besides, when its next turn here isn't given all of the memory that holds the
+ * item `text`, which it saved or found there: that memory is too long. It shortens its own where it
+ * may change that, but not the person's profile, where the person writes too.
  */
 function leftOut(context: ToolContext, scope: MemoryScope, text: string): string {
   const { record, botsRoot, botId, taskId, profile } = context;
-  if (!isLeftOut({ record, botsRoot, profile }, botId, taskId, scope, text)) return "";
+  const out = leftOutWith({ record, botsRoot, profile }, botId, taskId, scope, text);
+  if (out === undefined) return "";
   const what = scope === "personal" ? WHERE.personal : WHERE.bot;
   const then =
     scope === "personal"
@@ -91,8 +98,8 @@ function leftOut(context: ToolContext, scope: MemoryScope, text: string): string
           "and forget what is no longer true. Forgotten notes go to the archive, and the person " +
           "can put them back. Ask the person before you drop something they told you to keep.";
   return (
-    ` But ${what} is too long. At the start of a turn you get only its first part, so you won't ` +
-    `see this note next time. ${then}`
+    ` But ${what} is too long. At the start of a turn you get only part of it, ` +
+    `${out === "it" ? "so you won't see this note next time" : "this note but not every other one"}. ${then}`
   );
 }
 
@@ -124,9 +131,11 @@ export const rememberTool = defineTool({
       .describe(`What to remember: one plain line, at most ${MEMORY_ITEM_MAX_CHARS} characters.`),
   },
   run({ scope, text }, context) {
-    const { botId, taskId } = context;
+    const { botId, taskId, turnId } = context;
     const place = placeFor(context, scope);
-    const saved = remember(place, botId, taskId, scope, text, sourceOf(context), Date.now());
+    const entryId = randomUUID();
+    const source = sourceOf(context);
+    const saved = remember(place, botId, taskId, scope, text, source, Date.now(), entryId);
     if (saved.existed) {
       return {
         text: answered(
@@ -140,7 +149,15 @@ export const rememberTool = defineTool({
       };
     }
     const said = `Remembered in ${WHERE[scope]}: ${saved.text}`;
-    return { text: answered(context, scope, said, saved.text), title: saved.text };
+    return {
+      text: answered(context, scope, said, saved.text),
+      title: saved.text,
+      // The chat's row finds the item by the call's work item, never by its words.
+      ...(turnId !== undefined && {
+        placed: (itemId: string) =>
+          keepRemembered(place, { botId, taskId, turnId, itemId }, scope, entryId, saved.text),
+      }),
+    };
   },
 });
 
@@ -158,11 +175,17 @@ export const forgetTool = defineTool({
       .describe("The item's text, or its id."),
   },
   run({ scope, item }, context) {
-    const { botId, taskId } = context;
+    const { botId, taskId, itemId } = context;
     const place = placeFor(context, scope, false);
-    const gone = forget(place, botId, taskId, scope, item, sourceOf(context), Date.now());
+    const gone = forget(place, botId, taskId, scope, item, sourceOf(context), Date.now(), itemId);
     if (gone === undefined) return refuse(`Nothing like that is in ${WHERE[scope]}.`);
-    return { text: `Forgot from ${WHERE[scope]}: ${gone}`, title: gone };
+    return {
+      text: `Forgot from ${WHERE[scope]}: ${gone.text}`,
+      title: gone.text,
+      ...(itemId === undefined && {
+        placed: (row: string) => placeChange(place, botId, gone.id, row, scope),
+      }),
+    };
   },
 });
 

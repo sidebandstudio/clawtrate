@@ -4,7 +4,7 @@
 // `codesign` are stand-ins; only `tar` is the system's own.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
-import {
+import fs, {
   chmodSync,
   cpSync,
   existsSync,
@@ -21,17 +21,21 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { serveProgramRoot } from "../src/bin.ts";
+import { mayRunWork } from "../src/activation.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
 import { openDatabase, SCHEMA_VERSION } from "../src/schema.ts";
 import {
   ATTEMPT_FILE,
+  BACK_FILE,
   backFromNewer,
   clearAttempt,
   HOME_LOCK,
@@ -45,6 +49,7 @@ import {
   retireAtCommit,
   retireSwitch,
   takeHomeLock,
+  writeBack,
   writeSwitch,
   type HomeLock,
   type Opened,
@@ -52,9 +57,11 @@ import {
 import {
   runBounded,
   runService,
+  SERVICE_COMMAND_MS,
   SYSTEMD_UNIT,
   type ServiceOptions,
   type ServiceRun,
+  type ServiceStarter,
 } from "../src/service.ts";
 import {
   MAX_PACKAGE_BYTES,
@@ -83,6 +90,7 @@ import {
   KEPT_MS,
   keptUntil,
   roomFor,
+  restoreSeam,
   SWITCH_FILE,
   WRITTEN_FILE,
 } from "../src/record-copy.ts";
@@ -335,7 +343,7 @@ interface Stand {
   revive: () => void;
   printed: () => string;
   /** The service's programs: recorded, and a restart starts the engine on `current`. */
-  starter: (command: readonly string[]) => Promise<ServiceRun>;
+  starter: ServiceStarter;
   options: (argv?: readonly string[], change?: Partial<UpdateOptions>) => UpdateOptions;
   /** `update` with `argv`; its refusal's reason, or undefined. */
   update: (
@@ -419,7 +427,13 @@ function stand(
           if (s.dead) return new Promise<ControlAnswer>(() => {});
           if (home === s.home && s.engine === undefined && s.heldOn !== undefined) {
             const { version, schema } = s.heldOn;
-            return Promise.resolve({ ok: false, reason: "held", version, schema } as ControlAnswer);
+            return Promise.resolve({
+              ok: false,
+              reason: "held",
+              service: true,
+              version,
+              schema,
+            } as ControlAnswer);
           }
           if (home === s.home && s.engine === undefined && s.settling !== undefined) {
             const version = s.settling;
@@ -707,6 +721,171 @@ function withInstalls(s: Stand, version: string) {
 
 const restarts = (s: Stand) => s.service.filter((command) => command.includes("restart")).length;
 
+/** Has the system fail `method` at `path`, from its `nth` call there on, until what it gives is called. */
+function failAt(method: "statSync" | "readFileSync" | "readlinkSync", path: string, nth = 1) {
+  const real = fs[method] as (...args: unknown[]) => unknown;
+  let met = 0;
+  const free = () => {
+    Object.assign(fs, { [method]: real });
+    syncBuiltinESMExports();
+    return met >= nth;
+  };
+  onTestFinished(() => void free());
+  Object.assign(fs, {
+    [method]: (...args: unknown[]) => {
+      if (args[0] === path && (met += 1) >= nth)
+        throw Object.assign(new Error("EBUSY: open"), { code: "EBUSY", syscall: "open", path });
+      return real(...args);
+    },
+  });
+  syncBuiltinESMExports();
+  return free;
+}
+
+describe("a look that fails during an update", () => {
+  it("#8670: keeps the version before when what `previous` names can't be told as it tidies", async () => {
+    const s = stand();
+    await installService(s);
+    serve(s, systemPackage("2.0.0"));
+    const free = failAt("statSync", join(s.root, "previous"));
+    expect(await s.update(["--json"])).toBeUndefined();
+    expect(free()).toBe(true);
+    expect(names(s.root)).toEqual(["1.0.0", "2.0.0", "current", "previous"]);
+    expect(await s.update(["--back", "--json"], { version: "2.0.0" })).toBeUndefined();
+    expect(s.engine).toBe("1.0.0");
+  });
+
+  it("#8670: changes nothing while the version `previous` names can't be read", async () => {
+    const s = stand(["1.0.0", "0.9.0"]);
+    symlinkSync("0.9.0", join(s.root, "previous"));
+    await installService(s);
+    serve(s, systemPackage("2.0.0"));
+    s.up = (version) => version !== "2.0.0";
+    const free = failAt("readlinkSync", join(s.root, "previous"));
+    expect(await s.update(["--json"])).toBe("failed");
+    expect(free()).toBe(true);
+    expect(readlinkSync(join(s.root, "previous"))).toBe("0.9.0");
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(names(s.root)).toContain("0.9.0");
+    expect(restarts(s)).toBe(0);
+  });
+
+  for (const file of [SWITCH_FILE, BACK_FILE]) {
+    it(`#8670: an unfinished update whose ${file} can't be read is never taken for none`, async () => {
+      const s = stand(["1.0.0", "0.9.0", "0.8.0"]);
+      await installService(s);
+      mkdirSync(s.home, { recursive: true });
+      const pending = { from: "0.8.0", to: "0.9.0", kept: undefined, home: s.home, schema: BEFORE };
+      if (file === SWITCH_FILE) writeSwitch(pending);
+      else writeBack(pending);
+      serve(s, systemPackage("2.0.0"));
+      const free = failAt("readFileSync", join(s.home, file));
+      expect(await s.update(["--json"])).toBe("failed");
+      expect(free()).toBe(true);
+      expect(names(s.root)).toEqual(["0.8.0", "0.9.0", "1.0.0", "current"]);
+      expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+      expect(restarts(s)).toBe(0);
+    });
+  }
+
+  it("#8670: finishes no update while the version it came from can't be looked at", async () => {
+    // Killed between the two links that send it back, 1.0.0 committed: `previous` names it too.
+    const s = stand(["1.0.0", "0.9.0"]);
+    symlinkSync("1.0.0", join(s.root, "previous"));
+    await installService(s);
+    mkdirSync(s.home, { recursive: true });
+    const pending = { from: "0.9.0", to: "1.0.0", kept: undefined, home: s.home, schema: BEFORE };
+    writeBack(pending);
+    serve(s, systemPackage("2.0.0"));
+    const free = failAt("statSync", join(s.root, "0.9.0"));
+    expect(await s.update(["--json"])).toBe("failed");
+    expect(free()).toBe(true);
+    expect(readBack(s.home)).toMatchObject({ from: "0.9.0", to: "1.0.0" });
+    expect(names(s.root)).toEqual(["0.9.0", "1.0.0", "current", "previous"]);
+    expect(restarts(s)).toBe(0);
+  });
+
+  it("#8670: going back refuses while a running engine gives no answer about a record the version before may not read", async () => {
+    const s = stand(["1.0.0", "0.9.0"]);
+    symlinkSync("0.9.0", join(s.root, "previous"));
+    writeFileSync(join(s.root, "0.9.0", "lib", "node"), standInNode("0.9.0", BEFORE));
+    await installService(s);
+    const ask = () => Promise.reject(new Error("No answer came."));
+    await expect(runUpdate(s.options(["--back"], { ask }))).rejects.toThrow(
+      new Refusal(
+        "The engine's record couldn't be checked, so nothing is changed. Try again in a minute.",
+        "failed",
+      ),
+    );
+    expect(restarts(s)).toBe(0);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+  });
+
+  for (const state of ["gives no answer", "isn't running, its record damaged", "is starting"]) {
+    it(`#8670: going back to a version that reads the same record never waits for an engine that ${state}`, async () => {
+      const s = stand(["1.0.0", "0.9.0"]);
+      symlinkSync("0.9.0", join(s.root, "previous"));
+      await installService(s);
+      const path = seedRecord(s.home);
+      if (state !== "gives no answer") s.engine = undefined;
+      if (state === "isn't running, its record damaged")
+        writeFileSync(path, "No record. ".repeat(1000));
+      if (state === "is starting") {
+        const lock = takeHomeLock(s.home);
+        onTestFinished(() => lock.release());
+      }
+      const { ask } = s.options();
+      let first = state === "gives no answer";
+      const once = (home: string) => {
+        if (!first) return ask(home);
+        first = false;
+        return Promise.reject(new Error("No answer came."));
+      };
+      expect(await s.update(["--back", "--json"], { ask: once })).toBeUndefined();
+      expect(readlinkSync(join(s.root, "current"))).toBe("0.9.0");
+      expect(restarts(s)).toBe(1);
+      expect(s.engine).toBe("0.9.0");
+    });
+  }
+
+  for (const [state, said] of [
+    ["one the version before reads", undefined],
+    ["one changed for this version", "record-newer"],
+    ["one that can't be read", "failed"],
+    ["one whose schema is no number", "failed"],
+    ["one whose schema is below none", "failed"],
+    ["one another program holds", "failed"],
+    ["not there", undefined],
+  ] as const) {
+    it(`#8670: going back with no engine running decides by the record: ${state}`, async () => {
+      const s = stand(["1.0.0", "0.9.0"]);
+      symlinkSync("0.9.0", join(s.root, "previous"));
+      writeFileSync(join(s.root, "0.9.0", "lib", "node"), standInNode("0.9.0", BEFORE));
+      await installService(s);
+      s.engine = undefined;
+      const path = seedRecord(s.home);
+      if (said === "record-newer") openDatabase(path).close();
+      if (state === "one that can't be read") writeFileSync(path, "No record. ".repeat(1000));
+      if (state.startsWith("one whose schema")) {
+        const db = new DatabaseSync(path);
+        const schema = state.endsWith("number") ? "not-a-schema" : "-1";
+        db.prepare("UPDATE meta SET value = ? WHERE key = 'schema_version'").run(schema);
+        db.close();
+      }
+      if (state === "not there") rmSync(path);
+      if (state === "one another program holds") {
+        const other = new DatabaseSync(path);
+        onTestFinished(() => void (other.isOpen && other.close()));
+        other.exec("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE");
+      }
+      expect(await s.update(["--back", "--json"])).toBe(said);
+      expect(readlinkSync(join(s.root, "current"))).toBe(said === undefined ? "0.9.0" : "1.0.0");
+      expect(restarts(s)).toBe(said === undefined ? 1 : 0);
+      expect(readSwitch(s.home)).toBeUndefined();
+    });
+  }
+});
+
 describe("update", () => {
   it("brings a packaged engine to the newest release, keeps the one before, and removes older ones", async () => {
     const s = stand(["1.0.0", "0.9.0"]);
@@ -734,6 +913,47 @@ describe("update", () => {
     expect(s.ran.map((each) => each.command[0])).not.toContain("codesign");
     expect(s.ran.find((each) => each.command[0] === "tar")!.env).toEqual({ PATH: "/usr/bin:/bin" });
   });
+
+  for (const [duration, unloaded, result] of [
+    [90_001, false, undefined],
+    [99_999, true, undefined],
+    [100_001, false, "rolled-back"],
+    ["failed", false, "rolled-back"],
+  ] as const) {
+    it(`#5915: a Linux update waits for systemd and goes back on timeout or failure (${duration})`, async () => {
+      const s = stand();
+      const start = s.starter;
+      const installed: number[] = [];
+      s.starter = (command, deadline = SERVICE_COMMAND_MS) => {
+        if (command[2] === "restart") installed.push(deadline);
+        return start(command);
+      };
+      await installService(s);
+      expect(installed).toEqual([SERVICE_COMMAND_MS]);
+      serve(s, systemPackage("2.0.0"));
+      const attempts: string[] = [];
+      s.starter = async (command, deadline = SERVICE_COMMAND_MS) => {
+        if (command[2] !== "restart") {
+          expect(deadline).toBe(SERVICE_COMMAND_MS);
+          if (unloaded && command[2] === "reset-failed" && s.service.length === 0) {
+            return { code: 1, stdout: "", stderr: "Unit not loaded" };
+          }
+          return start(command);
+        }
+        const version = readlinkSync(join(s.root, "current"));
+        attempts.push(version);
+        const elapsed = version === "1.0.0" ? 90_001 : duration;
+        if (elapsed === "failed") return { code: 1, stdout: "", stderr: "Job failed" };
+        s.now += Math.min(elapsed, deadline);
+        if (elapsed >= deadline) return { code: null, stdout: "", stderr: "Timed out" };
+        return start(command);
+      };
+      expect(await s.update(["--json"])).toBe(result);
+      expect(attempts).toEqual(result === undefined ? ["2.0.0"] : ["2.0.0", "1.0.0"]);
+      expect(s.engine).toBe(result === undefined ? "2.0.0" : "1.0.0");
+      expect(readlinkSync(join(s.root, "current"))).toBe(s.engine);
+    });
+  }
 
   it("with --home, restarts the service only when it runs that home", async () => {
     const s = stand();
@@ -1431,7 +1651,7 @@ describe("update", () => {
       const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
       await new Promise((resolve) => child.once("close", resolve));
       const hour = Date.now() / 1000 - 2 * 3600;
-      const started = processStartedAt(process.pid)!;
+      const started = processStartedAt(process.pid, "UTC")!;
       expect(Number.isFinite(started)).toBe(true);
       const locks: [string, number | undefined, string | undefined][] = [
         ["a pid that is gone", undefined, `${child.pid}\n`],
@@ -1439,7 +1659,11 @@ describe("update", () => {
         ["older than any run, its pid there", hour, `${process.pid}\n`],
         ["its pid there", undefined, `${process.pid}\n`],
         // A pid given since to another process, which started at another time: a killed run's.
-        ["its pid another process's now", undefined, `${process.pid} ${started - 3_600_000}\n`],
+        [
+          "its pid another process's now",
+          started / 1000 - 10,
+          `${process.pid} ${started - 3_600_000}\n`,
+        ],
         ["its pid and its start there", undefined, `${process.pid} ${started}\n`],
       ];
       for (const [what, mtime, said] of locks) {
@@ -2175,6 +2399,36 @@ describe("#5167: what an update leaves about how it ended", () => {
     expect(said(s)).toMatchObject({ result: "updated", ...MOVED });
   });
 
+  it("#5711: a running update keeps its lock and its details across time zones", async ({
+    skip,
+  }) => {
+    onTestFinished(() => void vi.unstubAllEnvs());
+    vi.stubEnv("TZ", "America/New_York");
+    const offset = new Date().getTimezoneOffset();
+    const s = await offered();
+    await killedAt(s, inDownload(s));
+    for (const zone of ["UTC", "Asia/Kathmandu"]) {
+      vi.stubEnv("TZ", zone);
+      if (new Date().getTimezoneOffset() === offset) skip("The worker ignores changes to TZ");
+      expect(await s.update(["--home", s.home, "--json"])).toBe("busy");
+      expect(said(s)).toEqual({ result: "running", ...MOVED, begunAt: at });
+    }
+  });
+
+  it("#5711: an older updater with a shifted start time still holds work until it decides", async () => {
+    const s = await offered();
+    await killedAt(s, inRestart(s));
+    const started = processStartedAt(process.pid, "UTC")!;
+    const lock = join(s.root, UPDATE_LOCK);
+    for (const offset of [5 * 60, -345]) {
+      writeFileSync(lock, `${process.pid} ${started + offset * 60_000}\n`);
+      expect(mayRunWork(s.home, MOVED.to, s.root)).toBe(false);
+      expect(existsSync(lock)).toBe(true);
+      expect(readSwitch(s.home)?.to).toBe(MOVED.to);
+      expect(said(s)).toEqual({ result: "running", ...MOVED, begunAt: at });
+    }
+  });
+
   it("#5167: one stopped in its switch is unfinished, also with nothing left of its start, until a run finishes or undoes it", async () => {
     for (const comesUp of [true, false]) {
       const s = await offered();
@@ -2296,7 +2550,7 @@ describe("an update that migrates the record", () => {
     expect(restarts(s)).toBe(2);
   });
 
-  it("says to a person that the record is as it was before the update, and where the one 2.0.0 changed is", async () => {
+  it("says to a person that the record was put back, and where the one 2.0.0 changed is", async () => {
     const { s } = await migrating();
     s.up = (version) => version === "1.0.0";
     const said = await runUpdate(s.options()).then(
@@ -2305,7 +2559,7 @@ describe("an update that migrates the record", () => {
     );
     const [aside] = homeFiles(s).filter((name) => name.startsWith("record.after-"));
     expect(said).toBe(
-      `2.0.0 could not start, so the engine is back on 1.0.0, the version it ran before. Its record is as it was before the update. The record 2.0.0 changed is kept in ${s.home} as ${aside} until ${readableDate(keptUntil(aside!)!)}.`,
+      `2.0.0 could not start, so the engine is back on 1.0.0, the version it ran before. Its record was put back. The record 2.0.0 changed is kept in ${s.home} as ${aside} until ${readableDate(keptUntil(aside!)!)}.`,
     );
   });
 
@@ -2512,6 +2766,19 @@ describe("after an update that migrated the record", () => {
     expect(schemaAt(path)).toBe(SCHEMA_VERSION);
   });
 
+  it("#5673: goes back when only the copy's visible name was removed", async () => {
+    const { s, before } = await migrating();
+    s.up = (version) => version === "1.0.0";
+    s.onOpen = (_db, version) => {
+      if (version === "2.0.0") rmSync(join(s.home, readAttempt(s.home)!.copy));
+    };
+    expect(await s.update(["--json"])).toBe("rolled-back");
+    expect(s.engine).toBe("1.0.0");
+    expect(heldRows(s)).toEqual(before);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(readSwitch(s.home)).toBeUndefined();
+  });
+
   it("when 2.0.0 commits just as the update gives up on it, never puts it back: current goes to 2.0.0", async () => {
     const { s, path } = await migrating();
     // Still closed when the update has waited all it waits; it commits just before the restart
@@ -2541,10 +2808,238 @@ describe("after an update that migrated the record", () => {
   });
 });
 
-/** Removes the copies in `home`, as something other than the update might. */
+describe("#5907: an update waits as long as the new version's one start goes on", () => {
+  const MINUTE = 60_000;
+  const UPTO = UPDATE_WAITS.up / MINUTE;
+
+  /**
+   * 1.0.0 with its record, and 2.0.0 offered, which answers nothing after its restart but what
+   * `says` gives, until it commits `commitsAt` minutes later. `pid`: the process the service
+   * manager names then, by its minutes; `null` while none runs, undefined where it says none.
+   */
+  async function long(
+    platform: "linux" | "darwin",
+    {
+      commitsAt = Infinity,
+      pid = () => 200,
+      says = () => undefined,
+      look = () => {},
+    }: {
+      commitsAt?: number;
+      pid?: (minutes: number) => number | null | undefined;
+      says?: (minutes: number) => ControlAnswer | undefined;
+      look?: (minutes: number, s: Stand) => void;
+    } = {},
+  ) {
+    const { s, before } = await migrating(SCHEMA_VERSION, platform);
+    s.slow = (version) => version === "2.0.0";
+    /** When each restart was, by the stand's clock. */
+    const at: number[] = [];
+    const minutes = () => (s.now - at[0]!) / MINUTE;
+    /** How the service's own program says it. */
+    const named = (id: number | null | undefined) =>
+      platform === "linux"
+        ? `LoadState=loaded\nActiveState=${id === null ? "activating" : "active"}\nUnitFileState=enabled\n${id === undefined ? "" : `MainPID=${id ?? 0}\n`}`
+        : `gui/501/dev.clawtrate.engine = {\n\tactive count = 1\n\tstate = ${id === null ? "spawn scheduled" : "running"}\n${id ? `\tpid = ${id}\n` : ""}\tlast exit code = 0\n}\n`;
+    const engine = s.starter;
+    s.starter = (command) => {
+      if (command[2] === "show" || command[1] === "print") {
+        const id = at.length === 0 ? 100 : at.length === 1 ? pid(minutes()) : 300;
+        return Promise.resolve({ code: 0, stdout: named(id), stderr: "" });
+      }
+      if (command.includes("restart") || command[1] === "kickstart") at.push(s.now);
+      return engine(command);
+    };
+    const { ask } = s.options();
+    const update = () =>
+      s.update(["--json"], {
+        // The update's own waits, on the stand's clock.
+        waits: {},
+        ask: (home, waiting) => {
+          if (at.length === 1 && s.settling !== undefined) {
+            look(minutes(), s);
+            if (minutes() < commitsAt) {
+              const said = says(minutes());
+              return said === undefined
+                ? Promise.reject(new NoEngineError("no socket"))
+                : Promise.resolve(said);
+            }
+            commit(s, s.held!, s.settling);
+            s.engine = s.settling;
+            s.settling = undefined;
+          }
+          return ask(home, waiting);
+        },
+      });
+    /** How many minutes after its restart 2.0.0 was given up on. */
+    const gaveUpAfter = () => (at[1]! - at[0]!) / MINUTE;
+    return { s, before, update, minutes, gaveUpAfter };
+  }
+  /** The engine runs on 1.0.0 again, its record as it was. */
+  const back = ({ s, before }: { s: Stand; before: unknown }) => {
+    expect(s.engine).toBe("1.0.0");
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(heldRows(s)).toEqual(before);
+  };
+  const settling = {
+    ok: false,
+    reason: "settling",
+    version: "2.0.0",
+    start: "start-2",
+  } as ControlAnswer;
+
+  for (const platform of ["linux", "darwin"] as const) {
+    it(`#5907: a start that goes on is waited for past the minute, and the update goes through, on ${platform}`, async () => {
+      for (const commitsAt of [0.5, UPTO + 1, 12, 19]) {
+        const t = await long(platform, { commitsAt });
+        expect(await t.update()).toBeUndefined();
+        expect(t.s.engine).toBe("2.0.0");
+        expect(t.minutes()).toBeGreaterThanOrEqual(commitsAt);
+        expect(t.minutes()).toBeLessThan(commitsAt + 0.1);
+        expect(openedFor(t.s.held!)).toBe(SCHEMA_VERSION);
+      }
+    });
+
+    it(`#5907: once that start has ended, the engine goes back, also when the system began it again, on ${platform}`, async () => {
+      for (const after of [null, 201]) {
+        // Within the minute the wait is what it was: another start may still come up in it.
+        for (const [endsAt, upTo] of [
+          [0.2, UPTO],
+          [5, 5],
+        ] as const) {
+          const t = await long(platform, { pid: (now) => (now < endsAt ? 200 : after) });
+          expect(await t.update()).toBe("rolled-back");
+          expect(t.gaveUpAfter()).toBeGreaterThanOrEqual(upTo);
+          expect(t.gaveUpAfter()).toBeLessThan(upTo + 0.1);
+          back(t);
+        }
+      }
+    });
+
+    it(`#5907: where the system doesn't name the process, a minute is what a start has, and the service's log says so, on ${platform}`, async () => {
+      const t = await long(platform, { pid: () => undefined });
+      const log = join(t.s.home, "service.log");
+      writeFileSync(log, "before\n");
+      expect(await t.update()).toBe("rolled-back");
+      expect(t.gaveUpAfter()).toBe(UPTO);
+      expect(readFileSync(log, "utf8")).toBe(
+        "before\nThe update could not read the engine's process from the service manager, so each start has 60 seconds to come up.\n",
+      );
+      back(t);
+    });
+  }
+
+  it("#5907: a start that comes up after another one ended counts within the minute", async () => {
+    const t = await long("linux", { commitsAt: 0.8, pid: (now) => (now < 0.3 ? 200 : 201) });
+    expect(await t.update()).toBeUndefined();
+    expect(t.s.engine).toBe("2.0.0");
+  });
+
+  it("#5907: a start that never answers has 20 minutes, and one that answered a minute from then", async () => {
+    const silent = await long("linux");
+    expect(await silent.update()).toBe("rolled-back");
+    expect(silent.gaveUpAfter()).toBeGreaterThanOrEqual(20);
+    expect(silent.gaveUpAfter()).toBeLessThan(20.1);
+    back(silent);
+
+    for (const answers of [settling, { ok: true, version: "2.0.0", running: false } as const]) {
+      const t = await long("linux", { says: (now) => (now >= 7 ? answers : undefined) });
+      expect(await t.update()).toBe("rolled-back");
+      expect(t.gaveUpAfter()).toBeGreaterThanOrEqual(7 + UPTO);
+      expect(t.gaveUpAfter()).toBeLessThan(7 + UPTO + 0.1);
+      back(t);
+    }
+  });
+
+  it("#5907: one that holds its record closed after a long start is sent back at once", async () => {
+    const held = { ok: false, reason: "held", version: "2.0.0" } as ControlAnswer;
+    const t = await long("linux", { says: (now) => (now >= 6 ? held : undefined) });
+    expect(await t.update()).toBe("rolled-back");
+    expect(t.gaveUpAfter()).toBeGreaterThanOrEqual(6);
+    expect(t.gaveUpAfter()).toBeLessThan(6.1);
+    back(t);
+  });
+
+  it("#5907: past the minute, two looks without a word of the process don't end the wait, and three in a row do", async () => {
+    // Every two seconds one look, from five minutes on.
+    const without = (looks: number) => (now: number) =>
+      now >= 5 && now < 5 + (looks * 2 - 1) / 60 ? undefined : 200;
+    const goesOn = await long("linux", { commitsAt: 8, pid: without(2) });
+    expect(await goesOn.update()).toBeUndefined();
+    const ends = await long("linux", { commitsAt: 8, pid: without(3) });
+    expect(await ends.update()).toBe("rolled-back");
+    expect(ends.gaveUpAfter()).toBeLessThan(5.2);
+  });
+
+  it("#5907: a computer asleep during the wait has not waited, and both of the update's locks stay new", async () => {
+    let asleep = false;
+    const ages: number[] = [];
+    const t = await long("linux", {
+      commitsAt: 3 * 60,
+      look: (now, s) => {
+        const locks = [UPDATE_LOCK, ".install-lock"].map((name) => join(s.root, name));
+        if (now >= 3 && !asleep) {
+          asleep = true;
+          // Nearly three hours: the clock has moved on, and the locks are as old.
+          s.now += 170 * MINUTE;
+          const then = new Date(Date.now() - 170 * MINUTE);
+          for (const lock of locks) utimesSync(lock, then, then);
+        } else if (now >= 175)
+          ages.push(...locks.map((lock) => Date.now() - statSync(lock).mtimeMs));
+      },
+    });
+    expect(await t.update()).toBeUndefined();
+    expect(t.s.engine).toBe("2.0.0");
+    expect(ages.length).toBeGreaterThan(0);
+    expect(Math.max(...ages)).toBeLessThan(MINUTE);
+  });
+
+  it("#5907: an update killed in its long wait is no longer said to run, though it left its lock and no end", async () => {
+    const results: unknown[] = [];
+    const t = await long("linux", {
+      commitsAt: 9,
+      look: (now, s) => {
+        if (now < 8 || results.length > 0) return;
+        const lock = join(s.root, UPDATE_LOCK);
+        const own = readFileSync(lock, "utf8");
+        results.push(lastUpdateOf(s.root, s.home)?.result);
+        // As a killed run leaves it: the lock names a program that is gone.
+        writeFileSync(lock, "1\n");
+        results.push(lastUpdateOf(s.root, s.home)?.result);
+        writeFileSync(lock, own);
+      },
+    });
+    expect(await t.update()).toBeUndefined();
+    expect(results).toEqual(["running", "unfinished"]);
+  });
+
+  it("#5907: going back waits as long for the version before, which copies the record again", async () => {
+    const t = await long("linux", { pid: () => null });
+    const { ask } = t.s.options();
+    let backAt: number | undefined;
+    const answer = await t.s.update(["--json"], {
+      waits: {},
+      ask: (home, waiting) => {
+        if (t.s.engine === "1.0.0" && restarts(t.s) === 2) {
+          backAt ??= t.s.now;
+          if (t.s.now < backAt + 9 * MINUTE) return Promise.reject(new NoEngineError("no socket"));
+        }
+        // 2.0.0 never answers, as it has ended.
+        return t.s.settling === undefined
+          ? ask(home, waiting)
+          : Promise.reject(new NoEngineError(""));
+      },
+    });
+    expect(answer).toBe("rolled-back");
+    expect(t.s.now - backAt!).toBeGreaterThanOrEqual(9 * MINUTE);
+    back(t);
+  });
+});
+
+/** Removes the copies in `home` by both their names, as something other than the update might. */
 function removeCopiesForTest(home: string): void {
   for (const name of readdirSync(home)) {
-    if (name.startsWith("record.before-schema-")) rmSync(join(home, name));
+    if (/^(?:record\.before-schema|\.record-copy-id)-/.test(name)) rmSync(join(home, name));
   }
 }
 
@@ -2590,7 +3085,8 @@ describe("an update that migrates, killed part-way", () => {
     expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
   });
 
-  it("after 2.0.0 migrated and ended before it committed: the next run sends it back, and 1.0.0 puts the copy back", async () => {
+  /** A crash after migration, and the update that requested that start killed as well. */
+  async function interrupted() {
     const { s, before } = await migrating();
     s.up = (version) => version === "1.0.0";
     s.killedAfter = (command) => command.includes("restart");
@@ -2599,11 +3095,162 @@ describe("an update that migrates, killed part-way", () => {
     s.revive();
     expect(s.engine).toBeUndefined();
     const version = nextRun(s);
-    expect(await s.update(["--json"], { version })).toBe("rolled-back");
+    const path = join(s.home, "record.sqlite");
+    expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    return { s, path, before, resume: () => s.update(["--json"], { version }) };
+  }
+
+  for (const platform of ["darwin", "linux"] as const) {
+    it(`#7462: Go back after an interrupted update could not copy the chats on ${platform}`, async () => {
+      const { s, before } = await migrating(SCHEMA_VERSION, platform);
+      if (platform === "darwin") launchd(s);
+      const blocked = join(s.home, copyName(BEFORE, KEPT_MS));
+      mkdirSync(blocked);
+      s.killedAfter = (command) => command.includes("restart") || command[1] === "kickstart";
+      void s.update(["--json"]);
+      await s.killed;
+      s.revive();
+      expect(s.heldOn).toEqual({ version: "2.0.0", schema: BEFORE });
+      expect(() => takeHomeLock(s.home)).toThrow();
+      expect(heldRows(s)).toEqual(before);
+      // A service that dies after answering could be launched again before current moves.
+      // No second migration may start, even after the held process lets go.
+      switchSeam.betweenLinks = () => {
+        expect(s.heldOn?.schema).toBe(BEFORE);
+        if (platform === "darwin") return;
+        stopEngine(s);
+        s.heldOn = undefined;
+        rmdirSync(blocked);
+        expect(() =>
+          openForStart(s.home, { version: "2.0.0", root: s.root, now: s.now }),
+        ).toThrow();
+      };
+      onTestFinished(() => (switchSeam.betweenLinks = undefined));
+      // The app asks for JSON. A person in Terminal asks for the sentence.
+      const app = platform === "darwin";
+      const args = app ? ["--back", "--json"] : ["--back"];
+      expect(await s.update(args, { version: "2.0.0" })).toBeUndefined();
+      if (app) expect(JSON.parse(s.printed())).toEqual({ back: true, from: "2.0.0", to: "1.0.0" });
+      else expect(s.printed()).toContain("Now running 1.0.0");
+      expect(s.engine).toBe("1.0.0");
+      expect(heldRows(s)).toEqual(before);
+      expect(readSwitch(s.home)).toBeUndefined();
+      expect(readBack(s.home)).toBeUndefined();
+    });
+  }
+
+  it("#7462: the next update puts the chats back before the old engine can start", async () => {
+    const { s, path, before, resume } = await interrupted();
+    const seen: unknown[] = [];
+    const start = s.starter;
+    const entry = realpathSync(join(s.root, "current", "lib", "engine.mjs"));
+    const node = realpathSync(join(s.root, "current", "lib", "node"));
+    let delayed: unknown;
+    s.starter = (command) => {
+      if (command.includes("restart")) {
+        // Node resolved the entry before rollback. The service checks its folder afterwards.
+        const version = "2.0.0";
+        const root = serveProgramRoot(node, entry, version);
+        try {
+          const opened = openForStart(s.home, { version, now: s.now, ...(root && { root }) });
+          opened.db.close();
+          opened.lock.release();
+        } catch (error) {
+          delayed = error;
+        }
+      }
+      return start(command);
+    };
+    switchSeam.betweenLinks = () => {
+      seen.push(rowsAt(path), readAttempt(s.home));
+      expect(() => takeHomeLock(s.home)).toThrow();
+    };
+    onTestFinished(() => (switchSeam.betweenLinks = undefined));
+    expect(await resume()).toBe("rolled-back");
+    expect(delayed).toEqual(new Error("The engine has returned to its previous version."));
+    expect(seen).toEqual([before, undefined]);
     expect(s.engine).toBe("1.0.0");
     expect(heldRows(s)).toEqual(before);
-    expect(existsSync(join(s.home, SWITCH_FILE))).toBe(false);
+    expect(readSwitch(s.home)).toBeUndefined();
   });
+
+  it.each(["beforeReplace", "afterReplace"] as const)(
+    "#7462: interrupted at %s, the next update still finds one whole record",
+    async (at) => {
+      const { s, path, before, resume } = await interrupted();
+      const migrated = rowsAt(path);
+      const starts = s.starts;
+      const pending = readSwitch(s.home);
+      restoreSeam[at] = () => {
+        throw new Error("interrupted");
+      };
+      onTestFinished(() => (restoreSeam[at] = undefined));
+      expect(await resume()).toBe("not-running");
+      expect(s.starts).toBe(starts);
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+      expect(readSwitch(s.home)).toEqual(pending);
+      expect(readBack(s.home)).toBeUndefined();
+      expect(rowsAt(path)).toEqual(at === "beforeReplace" ? migrated : before);
+      restoreSeam[at] = undefined;
+      expect(await resume()).toBe("rolled-back");
+      expect(heldRows(s)).toEqual(before);
+    },
+  );
+
+  it("#7462: a busy checkpoint keeps the newest changes in place until the update can finish", async () => {
+    const { s, path, resume, before } = await interrupted();
+    const starts = s.starts;
+    const migrated = rowsAt(path);
+    const attempt = readAttempt(s.home);
+    const { prepare } = DatabaseSync.prototype;
+    const busy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      if (!sql.includes("wal_checkpoint")) return prepare.call(this, sql);
+      return { get: () => ({ busy: 1, log: 4, checkpointed: 0 }) } as never;
+    });
+    try {
+      expect(await resume()).toBe("not-running");
+    } finally {
+      busy.mockRestore();
+    }
+    expect(s.starts).toBe(starts);
+    expect(readAttempt(s.home)).toEqual(attempt);
+    expect(rowsAt(path)).toEqual(migrated);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(await resume()).toBe("rolled-back");
+    expect(heldRows(s)).toEqual(before);
+  });
+
+  it.each(["busy", "missing copy", "opened"] as const)(
+    "#7462: with the record %s the interrupted update leaves both versions and never starts the older one",
+    async (why) => {
+      const { s, path, resume } = await interrupted();
+      if (why === "missing copy") removeCopiesForTest(s.home);
+      if (why === "opened") {
+        const db = new DatabaseSync(path);
+        markOpened(db, SCHEMA_VERSION);
+        db.close();
+      }
+      const saved = rowsAt(path);
+      const starts = s.starts;
+      const pending = readSwitch(s.home);
+      const lock = why === "busy" ? takeHomeLock(s.home) : undefined;
+      try {
+        expect(await resume()).toBe("not-running");
+      } finally {
+        lock?.release();
+      }
+      expect(s.starts).toBe(starts);
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(readlinkSync(join(s.root, "previous"))).toBe("1.0.0");
+      expect(readSwitch(s.home)).toEqual(pending);
+      expect(readBack(s.home)).toBeUndefined();
+      expect(rowsAt(path)).toEqual(saved);
+    },
+  );
 
   it("after pointing current back, before the restart, and its restore failing once: still a way back", async () => {
     const { s, before } = await migrating();

@@ -1,7 +1,7 @@
 // Each bot's account binding on the engine: the account of its subscription and its model, as Settings
 // reads them, against a real engine in this process.
 import { realpathSync } from "node:fs";
-import { ScriptedAgent, type AgentLook, type AgentModel } from "@clawtrate/agents";
+import { ScriptedAgent, type AgentLook, type AgentModel, type ScriptStep } from "@clawtrate/agents";
 import { CHANGED_WHILE_CHOOSING, type BotBinding, type ClawtrateState } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -88,7 +88,63 @@ describe("bots' account bindings on the engine", () => {
     expect(moved).toMatchObject({ provider: "codex", model: DEFAULT_MODEL, mode: "account" });
   });
 
-  it("#5230: a bot moved to an agent that needs a model chosen starts on the subscription's own, or needs one while none is known", async () => {
+  it("#5819: Runs on on the iPhone, with one computer: the bot's next task runs on the subscription chosen, and a run under way finishes on the one it began on", async () => {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const homes: (string | undefined)[] = [];
+    const say: ScriptStep = { type: "say", pieces: ["Done."] };
+    // Only the first session pauses, so the move comes while its run is under way.
+    const codex = Object.assign(new ScriptedAgent({ turns: [] }), {
+      look: async (): Promise<AgentLook> => ({ found: true, signedIn: true }),
+      openSession: (input?: Parameters<ScriptedAgent["openSession"]>[0]) => {
+        homes.push(input?.home);
+        const turns = homes.length === 1 ? [[{ type: "pause", ms: 1 } as const, say]] : [[say]];
+        return new ScriptedAgent({ turns, clock: { sleep: () => held } }).openSession(input);
+      },
+    });
+    const { address } = await engine([], { agents: new Map([["codex", codex]]) });
+    const me = await peer(address);
+    const work = await workAccount(me);
+    const botId = await bot(me);
+    const binding = await bindingWhen(me, botId, () => true);
+    // Nothing has looked at Work's sign-in: the change doesn't wait for a look.
+    const workId = await until(me.client, (state) => {
+      const found = state.accounts.accounts.find((each) => each.id === work);
+      return found?.ownSignIn === "unchecked" && found.subscription;
+    });
+    const run = async (label: string) => {
+      const { key } = await me.apply({ type: "createTask", botId, text: label, label });
+      await me.apply({ type: "openSession", key });
+      return key;
+    };
+    const turn = (key: string) => me.client.record(key)?.turns[0];
+
+    const first = await run("Plan");
+    await until(me.client, () => turn(first)?.status === "running");
+    // What the iPhone's Runs on sends for the same agent, as the Mac's does.
+    await me.apply({
+      type: "changeBotAccount",
+      botId,
+      account: work,
+      provider: "codex",
+      model: binding.model ?? "",
+      effort: binding.effort,
+      stamp: stamp(me.client),
+    });
+    await bindingWhen(me, botId, (binding) => binding.account === work);
+    expect(turn(first)).toMatchObject({ status: "running", subscriptionId: "codex" });
+    release();
+    await until(me.client, () => turn(first)?.status === "finished");
+    expect(turn(first)).toMatchObject({ subscriptionId: "codex" });
+
+    const next = await run("Water");
+    await until(me.client, () => turn(next)?.status === "finished");
+    expect(turn(next)).toMatchObject({ subscriptionId: workId });
+    // The agent's program was started for the default, then in the chosen subscription's folder.
+    expect(homes).toEqual([undefined, expect.any(String)]);
+  });
+
+  it("#5230: a bot moved to an agent that needs a model chosen starts on the subscription's own, and stays where it is while none is known (#5968)", async () => {
     const own = {
       id: "bravo/large",
       name: "Bravo Large",
@@ -114,7 +170,7 @@ describe("bots' account bindings on the engine", () => {
         state.engineAgents?.some((each) => each.agent === "opencode" && each.state === "ready") &&
         (models === undefined || state.accounts.models.some((each) => each.id === own.id));
       await until(me.client, ready);
-      await me.apply({
+      const move = me.apply({
         type: "changeBotAccount",
         botId,
         account: "opencode:opencode",
@@ -123,10 +179,16 @@ describe("bots' account bindings on the engine", () => {
         effort: null,
         stamp: stamp(me.client),
       });
-      return bindingWhen(me, botId, (binding) => binding.provider === "opencode");
+      if (models === undefined)
+        await expect(move).rejects.toThrow(
+          "OpenCode needs a model before Ada can switch. Try again once its models have loaded.",
+        );
+      else await move;
+      const on = models === undefined ? "codex" : "opencode";
+      return bindingWhen(me, botId, (binding) => binding.provider === on);
     };
     expect(await moved([own])).toMatchObject({ model: own.id, modelChoice: "made" });
-    expect(await moved(undefined)).toMatchObject({ model: DEFAULT_MODEL, modelChoice: "needed" });
+    expect(await moved(undefined)).toMatchObject({ account: "codex:codex", model: DEFAULT_MODEL });
   });
 
   it("gives the binding the model set for the bot", async () => {
@@ -293,10 +355,14 @@ describe("where new bots start, and a removal that moves its bots", () => {
   });
 
   it("#2990: sends the person's yes with a move to Kiro, and passes on the refusal of one without it", async () => {
-    const kiro = new ScriptedAgent({
-      turns: [],
-      capabilities: { ownPermissions: true, permissionModes: [] },
-    });
+    const models = [{ id: "auto", name: "Auto", isDefault: true, efforts: [], fast: false }];
+    const kiro = Object.assign(
+      new ScriptedAgent({
+        turns: [],
+        capabilities: { ownPermissions: true, permissionModes: [] },
+      }),
+      { look: async (): Promise<AgentLook> => ({ found: true, signedIn: true, models }) },
+    );
     const { address } = await engine([], {
       agents: new Map([
         ["codex", new ScriptedAgent({ turns: [] })],
@@ -305,6 +371,7 @@ describe("where new bots start, and a removal that moves its bots", () => {
     });
     const me = await peer(address);
     const botId = await bot(me);
+    await until(me.client, (state) => state.accounts.models.some((each) => each.id === "auto"));
     const move = (more: { withoutAsking?: string } = {}) =>
       me.apply({
         type: "changeBotAccount",

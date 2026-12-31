@@ -177,6 +177,22 @@ test.describe("copy keeps its form", () => {
     expect(html(part)).toBe("<p>volume is <strong>82%</strong></p>");
   });
 
+  test("#8741: three clicks on a paragraph copy its form alone, with nothing of the next block, also on a file's last one", async ({
+    page,
+  }) => {
+    await openFile(page, "artifact-pane", "disk-report.md", "markdown");
+    const press = async (words: string) => {
+      await reader(page).getByText(words).click({ clickCount: 3 });
+      await page.keyboard.press("ControlOrMeta+C");
+      return html(await clipboard(page));
+    };
+    expect(await press("The volume is")).toBe(
+      "<p>The volume is <strong>82% full</strong>. The largest folders:</p>",
+    );
+    expect(await press("41 GB")).toBe("<ul><li><code>cache/</code> 41 GB</li></ul>");
+    expect(await press("Clearing the cache")).toBe("<p>Clearing the cache frees most of it.</p>");
+  });
+
   test("F-641: a selection in a bot's message gives its clean form, a diagram as its source and a code block without its line numbers", async ({
     page,
   }) => {
@@ -193,6 +209,79 @@ test.describe("copy keeps its form", () => {
     expect(form).toMatch(/^<p>Like this:<\/p><pre><code>sequenceDiagram\n {4}actor P as Person\n/);
     expect(form).toContain("<p>And the report:</p>");
     expect(form).not.toMatch(/Source|Open larger|Sequence diagram between/);
+  });
+
+  test("#1633: a selection ending on a diagram keeps its label in both forms", async ({ page }) => {
+    await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, "dark");
+    const message = page.locator(".msg-unit .md").filter({ hasText: "Like this:" });
+    const picture = message.locator(".md-diagram img");
+    await expect(picture).toBeVisible();
+    const { partial, button, whole } = await picture.evaluate((image) => {
+      const md = image.closest("[data-markdown]")!;
+      const copyThrough = (end: Element, start = md) => {
+        const range = document.createRange();
+        range.setStart(start, 0);
+        range.setEndAfter(end);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const data = new DataTransfer();
+        md.dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+        return { plain: data.getData("text/plain"), form: data.getData("text/html") };
+      };
+      return {
+        partial: copyThrough(image),
+        button: copyThrough(image, image.closest("figure")!),
+        whole: copyThrough(md.lastElementChild!),
+      };
+    });
+    const label = "Sequence diagram between Person, App and Gateway";
+    expect(partial.plain.trim()).toBe(`Like this:\n\n${label}`);
+    expect(partial.form).toBe(`<p>Like this:</p><p>${label}</p>`);
+    expect(button.plain.trim()).toBe(label);
+    expect(button.form).toBe(`<p>${label}</p>`);
+    expect(whole.plain).toBe(`Like this:\n\n${label}\nAnd the report:`);
+    expect(whole.form).toContain("<pre><code>sequenceDiagram");
+    expect(whole.form).not.toContain(label);
+  });
+
+  test("#1633: dragging across just a diagram copies its label and keeps the drag direction", async ({
+    page,
+  }) => {
+    await openFile(page, "artifact-diagram", "deploy-report.md", "markdown");
+    const label = "Pie chart: Disk use";
+    const picture = reader(page).getByRole("img", { name: label, exact: true });
+    await expect(picture).toBeVisible();
+    await picture.evaluate((img) => img.scrollIntoView({ block: "center" }));
+    await settle(page);
+    const { x, y, width, height } = (await picture.boundingBox())!;
+    // Drag backwards from the space on the right into the left half of the picture.
+    await page.mouse.move(x + width + 12, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 4, y + height / 4, { steps: 4 });
+    await page.mouse.up();
+    const copied = await picture.evaluate((img) => {
+      const selection = window.getSelection()!;
+      const backwards = () =>
+        selection.anchorNode === img.parentNode &&
+        selection.anchorOffset === 1 &&
+        selection.focusNode === img.parentNode &&
+        selection.focusOffset === 0;
+      const before = backwards();
+      const data = new DataTransfer();
+      img.dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+      return {
+        before,
+        after: backwards(),
+        plain: data.getData("text/plain"),
+        form: data.getData("text/html"),
+      };
+    });
+    expect(copied).toEqual({ before: true, after: true, plain: label, form: label });
   });
 
   test("F-641: what isn't a plain kind never reaches the clean form: a script, a style, a handler, pictures, a frame, a bad address, a nested table, a direction control", async ({
@@ -482,6 +571,39 @@ test.describe("copying a bot's messages keeps their form (#3089)", () => {
     clean(html(copied));
   });
 
+  test("#8741: a selection across messages keeps the words of a draft on its card", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=drafts&${OTTO_DISK}&panel=closed`, "dark");
+    await selectAll(page.getByTestId("transcript"));
+    await page.keyboard.press("ControlOrMeta+C");
+    const copied = await clipboard(page);
+    expect(copied["text/plain"]).toContain(
+      "moving Thursday's review to 3 PM.\n\nHi Dana,\n\nCould we move Thursday's review to 3 PM?",
+    );
+    expect(copied["text/plain"]).not.toMatch(/Not sent|Discard|Subject/);
+    expect(html(copied)).toContain("<p>Hi Dana,<br><br>Could we move Thursday's review to 3 PM?");
+    clean(html(copied));
+  });
+
+  test("#8741: the name of a linked chat or setting stays in the words copied around it", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=message-actions&${OTTO_DISK}&panel=closed`, "dark");
+    const message = words(page, "now at 61%");
+    // Drawn as `ThreadLinkChip` and `SettingLinkButton` draw them on an engine.
+    await message.evaluate((md) => {
+      md.innerHTML =
+        '<p>See <button class="thread-link"><b>Trail plan</b></button> and <button class="link-button">Open Rules</button> first.</p>';
+      md.setAttribute("data-named", "");
+    });
+    await selectAll(page.locator("[data-named]"));
+    await page.keyboard.press("ControlOrMeta+C");
+    const copied = await clipboard(page);
+    expect(copied["text/plain"]).toBe("See Trail plan and Open Rules first.");
+    expect(html(copied)).toBe("<p>See <strong>Trail plan</strong> and Open Rules first.</p>");
+  });
+
   test("#3089: a selection from inside one message into the next copies only what it holds of each, and stays as it was", async ({
     page,
   }) => {
@@ -605,6 +727,20 @@ test.describe("the clean copy does nothing anywhere else", () => {
     const kept = await asTheBrowser(page, () => page.keyboard.press("ControlOrMeta+C"));
     // The browser's own form of the page, with its styles: a clean form never has one.
     expect(kept["text/html"]).toMatch(/^<p style="/);
+  });
+
+  test("#8742: words selected in a brief are copied as text alone, never in the app's colours", async ({
+    page,
+  }) => {
+    await openFixture(
+      page,
+      "briefs=on&access=admin&routines=on&bot=marlow&task=agent:marlow:main",
+      "dark",
+    );
+    const row = page.locator(".rbrief-row-text").first();
+    await selectAll(row);
+    await page.keyboard.press("ControlOrMeta+C");
+    expect(await clipboard(page)).toEqual({ "text/plain": await row.innerText() });
   });
 
   test("F-641: a selection in Source view is the source alone, and a code block's own Copy is as it was", async ({

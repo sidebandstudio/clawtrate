@@ -261,12 +261,15 @@ export function powershell(script: string): string {
   return ran.stdout.trim();
 }
 
-/** As `powershell`, without blocking this process: for a script that needs this process to answer. */
-export async function powershellAsync(script: string): Promise<string> {
+/**
+ * As `powershell`, without blocking this process: for a script that needs this process to answer.
+ * It is stopped after `ms`.
+ */
+export async function powershellAsync(script: string, ms = 120_000): Promise<string> {
   try {
     const { stdout } = await run("powershell.exe", powershellArgs(script), {
       encoding: "utf8",
-      timeout: 120_000,
+      timeout: ms,
       env: powershellEnv(),
     });
     return stdout.trim();
@@ -406,8 +409,13 @@ export async function launch(
       signal: AbortSignal.timeout(10_000),
     }).catch(() => null);
     if (!listed?.ok) return null;
-    const targets = (await listed.json()) as { type: string; webSocketDebuggerUrl: string }[];
-    return targets.find((each) => each.type === "page") ?? null;
+    const targets = (await listed.json()) as {
+      type: string;
+      url: string;
+      webSocketDebuggerUrl: string;
+    }[];
+    // Never the small window of a start that takes long, whose page is its own address.
+    return targets.find((each) => each.type === "page" && !each.url.startsWith("data:")) ?? null;
   });
   const page = await Page.open(target.webSocketDebuggerUrl);
   await until("the app's bridge", 120_000, () =>
@@ -469,3 +477,9 @@ export async function facts(page: Page): Promise<{
     engineVersion,
   };
 }
+
+/** Whether the app's engine says it has apps, once `facts` has its welcome. */
+export const hasApps = (page: Page): Promise<boolean> =>
+  page.evaluate<boolean>(
+    "window.clawtrateHost.hello().then((hello) => hello.state.connection.apps === true)",
+  );

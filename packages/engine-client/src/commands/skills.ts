@@ -1,11 +1,11 @@
 // The skills bots share (`library.*`), for Settings' Skills page. The engine keeps each skill's
 // `SKILL.md` whole; a screen reads and saves its description and its instructions apart.
-import type { DeletedSkill, OwnSkill, SharedSkill, SkillFiles } from "@clawtrate/core";
+import type { SkillFiles } from "@clawtrate/core";
 import { joinSkill, splitSkill } from "@clawtrate/engine/skill-file";
 import type { EngineClient } from "../client.ts";
 import type { Handlers } from "../session.ts";
-import { heldTo } from "./bots.ts";
-import { sharedSkills } from "./shared-skills.ts";
+import { heldTo, skillRemovalRefused } from "./bots.ts";
+import { deletedSkills, ownSkills, sharedSkills } from "./shared-skills.ts";
 
 /** A shared skill's `SKILL.md`: its current version's, or the one named; null once not kept. */
 const mainOf = async (client: EngineClient, skillId: string, versionId?: string) =>
@@ -23,18 +23,19 @@ const restOf = (text: string) =>
 
 export const SKILL_COMMANDS = {
   async listSharedSkills(_command, { client }) {
-    const [shared, { skills: own }, { skills: gone }] = (await Promise.all([
+    const [shared, own, gone] = await Promise.all([
       sharedSkills(client),
-      client.read("library.own", {}),
-      client.read("library.skills", { deleted: true }),
-    ])) as [
-      SharedSkill[],
-      { skills: OwnSkill[] },
-      { skills: (DeletedSkill & { files: unknown[] })[] },
-    ];
-    // Listed for good, but without its files once they are no longer kept: it can't come back.
-    const deleted = gone.filter(({ files }) => files.length > 0);
-    return { shared, own, deleted };
+      ownSkills(client),
+      deletedSkills(client),
+    ]);
+    // A bot can still have a copy after the files to restore are gone.
+    const deleted = gone.flatMap((skill) => {
+      if (skill.files.length > 0) return [skill];
+      return skill.bots?.some((bot) => !bot.on && bot.left)
+        ? [{ ...skill, canRestore: false }]
+        : [];
+    });
+    return { shared, ...own, deleted };
   },
   async readSharedSkill({ skillId }, { client }) {
     const { versionId, text } = await mainOf(client, skillId);
@@ -91,9 +92,13 @@ export const SKILL_COMMANDS = {
       versionId: string;
     };
   },
-  async deleteSharedSkill({ skillId, stamp }, { client }) {
+  async deleteSharedSkill({ skillId, versionId, stamp }, { client }) {
     heldTo(client, stamp);
-    await client.call("library.delete", { skillId });
+    if (versionId === undefined) await client.call("library.delete", { skillId });
+    else
+      await client
+        .call("library.delete-checked", { skillId, versionId })
+        .catch(skillRemovalRefused);
   },
   async restoreSharedSkill({ skillId, stamp }, { client }) {
     heldTo(client, stamp);

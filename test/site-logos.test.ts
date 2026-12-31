@@ -1,0 +1,108 @@
+// The logos on clawtrate.dev (site/icons.txt): each service's is its owner's own file, in a color the owner allows,
+// and each agent program's is the one the app draws.
+import { readdirSync, readFileSync } from "node:fs";
+import { expect, it } from "vitest";
+import { AGENT_LOGOS } from "../packages/ui/src/agent-logos.ts";
+
+const SITE = new URL("../site/", import.meta.url);
+const UI = new URL("../packages/ui/src/", import.meta.url);
+const read = (path: string, from = SITE) => readFileSync(new URL(path, from), "utf8");
+const logo = (file: string) => read(`assets/logos/${file}.svg`);
+const pages = readdirSync(SITE, { recursive: true, encoding: "utf8" })
+  .filter((path) => path.endsWith(".html"))
+  .map((path) => read(path))
+  .join("\n");
+const rules = [...read("public.css").matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(
+  ([, selector, says]) => ({
+    selector: selector!.replace(/\/\*.*?\*\//gs, "").trim(),
+    says: says!,
+  }),
+);
+const all = (text: string, what: RegExp) => [...text.matchAll(what)].map(([, found]) => found!);
+/** A file's outlines. The same path can be written with or without its spaces. */
+const tight = (paths: string[]) => paths.map((d) => d.replace(/[\s,]/g, ""));
+const outlines = (svg: string) => tight(all(svg, /\bd="([^"]+)"/g));
+
+it("#5871: Slack, Discord and GitHub stand on the website as their owners' own files, for the background behind them", () => {
+  for (const mark of ["slack", "discord", "github"]) {
+    // An empty element, so nothing but the file is seen.
+    const tags = all(pages, new RegExp(`(<[^>]*[" ]i-${mark}[" ][^>]*>(?:</\\w+\\s*>)?)`, "g"));
+    expect(tags.length, mark).toBeGreaterThan(0);
+    for (const tag of tags)
+      expect(tag).toMatch(/^<span class="[^"]+" aria-hidden="true"><\/span\s*>$/);
+  }
+  const shown = (mark: string) =>
+    rules.filter(({ selector }) => selector === `.i-${mark}`).map(({ says }) => says.trim());
+  expect(shown("slack")).toEqual([`background-image: url("assets/logos/slack.svg");`]);
+  expect(shown("discord")).toEqual(["background-image: var(--discord);"]);
+  expect(shown("github")).toEqual(["background-image: var(--github);"]);
+  const darkInBoth = [":root", ".channel-ui", ".channels", ".out-link"].join();
+  expect(
+    rules
+      .filter(({ says }) => /--(discord|github):/.test(says))
+      .map(({ selector, says }) => [
+        selector.replace(/\s/g, ""),
+        ...all(says, /--(?:discord|github): url\("assets\/logos\/([\w-]+)\.svg"\);/g),
+      ]),
+  ).toEqual([
+    [darkInBoth, "discord-white", "github-white"],
+    [`[data-theme="light"]`, "discord-blurple", "github-black"],
+    // Paper, and a light high-contrast mode; then a dark one.
+    [darkInBoth, "discord-blurple", "github-black"],
+    [":root", "discord-white", "github-white"],
+  ]);
+});
+
+it("#5871: the services' logos keep their owners' colors, and are the files the app shows", () => {
+  for (const [ours, theirs] of [
+    ["slack", "slack"],
+    ["discord-blurple", "discord"],
+    ["gmail", "gmail"],
+    ["calendar", "calendar"],
+  ])
+    expect(logo(ours!), ours).toBe(read(`connections/logos/${theirs}.svg`, UI));
+  const colors = (file: string) =>
+    all(logo(file).replace(/<clipPath.*?<\/clipPath>/gs, ""), /fill(?:="|:)([#\w]+)/g).filter(
+      (color) => color !== "none",
+    );
+  expect(colors("discord-blurple")).toEqual(["#5865f2"]);
+  expect(colors("discord-white")).toEqual(["#fff"]);
+  expect(colors("github-black")).toEqual(["black"]);
+  expect(colors("github-white")).toEqual(["white"]);
+  for (const [one, other] of [
+    ["discord-blurple", "discord-white"],
+    ["github-black", "github-white"],
+  ])
+    expect(outlines(logo(one!)), one).toEqual(outlines(logo(other!)));
+  const painted = rules.filter(
+    ({ selector, says }) =>
+      /\.(ico|mark-img|i-(slack|discord|github)|(gmail|googlecalendar)-mark)(?![\w-])/.test(
+        selector,
+      ) && /(?<![\w-])(filter|opacity|mask[\w-]*|mix-blend-mode):/.test(says),
+  );
+  expect(painted).toEqual([]);
+});
+
+it("#5871: each logo shown as a picture is its own file, and the agent programs' have the outlines the app draws", () => {
+  const FILES: Record<string, string> = {
+    gmail: "gmail.svg",
+    googlecalendar: "calendar.svg",
+    claudecode: "claude-code.svg",
+    codex: "codex.svg",
+    gemini: "gemini.png",
+    opencode: "opencode.svg",
+    kiro: "kiro.svg",
+    copilot: "github-copilot.svg",
+  };
+  for (const [mark, file] of Object.entries(FILES)) {
+    const shown = all(pages, new RegExp(`mark-img ${mark}-mark"\\s+src="[^"]*logos/([^"]+)"`, "g"));
+    expect([...new Set(shown)], mark).toEqual([file]);
+  }
+  const drawn = (key: keyof typeof AGENT_LOGOS) =>
+    tight(AGENT_LOGOS[key].shapes.flatMap((shape) => (shape.type === "path" ? [shape.d] : [])));
+  expect(outlines(logo("claude-code"))).toEqual(drawn("claude-code"));
+  expect(outlines(logo("codex"))).toEqual(outlines(read("assets/codex-color.svg", UI)));
+  expect(outlines(logo("opencode"))).toEqual(drawn("opencode"));
+  expect(outlines(logo("kiro"))).toEqual(drawn("kiro"));
+  expect(outlines(logo("github-copilot"))).toEqual(drawn("copilot"));
+});

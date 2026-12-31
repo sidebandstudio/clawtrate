@@ -9,6 +9,8 @@ import type {
   GoogleSendActivity,
 } from "@clawtrate/core";
 import { MAIL_NOT_CONFIRMED } from "../cards/mail-words.ts";
+import { refusalClass, refusalWords } from "../refusal-words.ts";
+import type { Job } from "./task-words.ts";
 
 export const ACCESS_WORDS = {
   section: "Connections",
@@ -25,7 +27,12 @@ export const ACCESS_WORDS = {
   notHereYet: (computer: string) =>
     `Emails and Google accounts aren't available yet for bots on ${computer}.`,
   listNote: "Access to an account is separate for every bot. A new bot starts with none.",
+  /** To a Member, who is shown no account: who connects one, for `bot` or for each. */
+  askOwner: (bot = "each bot") =>
+    `Ask the owner to connect an account, such as Gmail, and choose what ${bot} can do with it.`,
   bot: "Bot",
+  taskBlocked: (bot: string, job: Job) =>
+    `${bot} can't ${job === "calendar" ? "read Calendar" : "use Gmail"} on this model. Choose another bot.`,
   allBots: "All bots",
   today: "Today",
   send: "Send email",
@@ -48,9 +55,18 @@ export const ACCESS_WORDS = {
     `Turned off when ${bot}'s setup changed. Once it's on, ${bot} asks each time, because several people use this engine.`,
   readAsks: "Asks each time, because several people use this engine.",
   whyNote:
-    "Google words its draft permission as managing drafts and sending mail. Save drafts never sends. An email goes only when Send email is on Ask and you approve that email.",
+    "Google has one permission for drafts and sending, so it mentions sending. Save drafts alone never sends: a draft stays in Gmail until you send it.",
+  /** After it, only where the bot asks to send or can be set to. */
+  whySends: "An email goes only when Send email is on Ask and you approve that email.",
   approveLine:
     "Only the person who connected this account can approve an email. Every send needs a separate review.",
+  paused: "Access paused",
+  /** After the account's address on the list, for the bots it holds for. */
+  pausedFor: (names: readonly string[]) =>
+    `Access paused for ${names.length === 1 ? names[0] : `${names.length} bots`}`,
+  /** Once on a page, over the bot's switches, which stay as they were set. */
+  pausedLine: (bot: string) =>
+    `${bot}'s access is paused because Clawtrate couldn't open its settings file. Close any program using the file. Clawtrate looks again the next time ${bot} runs.`,
   startsOff: (bot: string) => `Everything here starts off. Choose only what ${bot} needs.`,
   remove: (bot: string) => `Remove ${bot}'s access`,
   removeTitle: (bot: string) => `Remove ${bot}'s access?`,
@@ -58,7 +74,6 @@ export const ACCESS_WORDS = {
     `${bot} will lose access to ${address}. Other bots keep their access.`,
   removeAction: "Remove access",
   removeLine: "Keep this account connected for other bots.",
-  removed: (bot: string) => `${bot}'s access removed`,
   cancel: "Cancel",
   close: "Close",
   disconnected: "Account disconnected",
@@ -75,11 +90,20 @@ export const ACCESS_WORDS = {
   googleOffLine: "Bots can't use this account.",
   chooseNeedsUpdate: "Update the engine to choose which bots can use this account.",
   noBots: "No bots yet. A new bot starts with all access off.",
+  /** In the permissions' place once the bot chosen is gone. */
+  botGone: "That bot is gone. Choose another.",
+  chooseBot: "Choose a bot",
   notConnected: "An account that isn't connected",
   notConnectedIn: "an account that isn't connected",
+  /** In the page's place while it has no account to show. */
+  loadingAccounts: "Loading…",
+  shownOn: (computer: string) => `Google accounts are only shown on ${computer}.`,
+  notShown: "Google accounts aren't shown here.",
   noActivity: "No activity today",
   noActivityLine: "Allowed and refused actions will appear here.",
   loading: "Reading today's activity…",
+  /** Beside Today: when all of it was last read. */
+  updatedAt: (time: string) => `Updated at ${time}`,
   readFailed: (addresses: readonly string[]) =>
     `Today's activity on ${listed(addresses)} couldn't be read.`,
   tryAgain: "Try again",
@@ -103,8 +127,8 @@ export const T3_WORDS = {
   /** After the engine's reason, on a device that can be marked as the owner's. `here`: this one. */
   markFirst: (why: string, here: string) => `${why} If that's you, mark ${here} as yours first.`,
   turned: (on: boolean) => `T3 Code turned ${on ? "on" : "off"} for your bots`,
-  install: (computer: string) =>
-    `Install T3 Code on ${computer} and turn on its t3 command in its Settings, under About.`,
+  get: "Get T3 Code",
+  install: (computer: string) => `Clawtrate couldn’t find T3 Code on ${computer}.`,
 } as const;
 
 /**
@@ -120,6 +144,18 @@ export const sendOf = (account: GoogleAccount, botId: string): "ask" | "stale" |
 /** Whether the owner can set Ask there: the engine takes it, and the sign-in may send. */
 export const mayAsk = (account: GoogleAccount, canAsk: boolean): boolean =>
   canAsk && account.offered.includes("draft");
+
+/**
+ * An email of the bot's can wait for approval there: it is on Ask, or the owner can set that (`canAsk`,
+ * which is false where this app doesn't offer it).
+ */
+export const canSend = (
+  account: GoogleAccount,
+  bot: Pick<Bot, "id" | "google">,
+  canAsk: boolean,
+): boolean =>
+  sendOf(account, bot.id) === "ask" ||
+  (bot.google?.access === undefined && mayAsk(account, canAsk));
 
 /**
  * Send email's line: what is recorded, or else why it can't be set, or how. Not `onModel`: the bot's
@@ -251,26 +287,37 @@ export const renewFor = (account: GoogleAccount, botId: string): GoogleAbility[]
 export const hasAccess = (account: GoogleAccount, botId: string): boolean =>
   allowedFor(account, botId).length > 0 || sendOf(account, botId) === "ask";
 
+/** What the bot has there is in effect but for its settings file, which the engine couldn't open. */
+export const isPaused = (account: GoogleAccount, botId: string): boolean =>
+  hasAccess(account, botId) && accessOf(account, botId)?.paused === true;
+
 /** The bot holds something on the account, whatever its value: Remove has something to take. */
 export const holds = (account: GoogleAccount, botId: string): boolean =>
   accessOf(account, botId)?.stored === true;
 
-/** What the desktop app puts before an error's words: Electron's own, then the error's name and code. */
-const OVER_IPC = /^Error invoking remote method '[^']*': (?:(\w+)(?: \[\w+\])?: )?/;
-
 /**
  * What a change that failed says: the refusal's own words, or that no answer came. The desktop app
  * passes only an error's words, after Electron's own, so the words decide too. A fault of the
- * program's own says nothing a person can use, and the engine calls one of its own only `failed`:
- * both are told as no answer.
+ * program's own says nothing a person can use: it is told as no answer, as one is where the engine
+ * can't tell whether it was done.
  */
 export function changeFailed(error: unknown): string {
   const text = error instanceof Error ? error.message : String(error);
-  const name = OVER_IPC.exec(text)?.[1] ?? (error instanceof Error ? error.name : "");
-  const words = text.replace(OVER_IPC, "");
-  const lost =
-    words === "failed" || /^(?:OutcomeUnknown|Type|Range|Reference|Syntax)Error$/.test(name);
-  return lost || /didn't confirm|Lost the preview host/.test(text) ? ACCESS_WORDS.unknown : words;
+  const name = refusalClass(text) ?? (error instanceof Error ? error.name : "");
+  const words = refusalWords(text);
+  const fault = words === "failed" || /^(?:Type|Range|Reference|Syntax)Error$/.test(name);
+  return fault || answerLost(error) ? ACCESS_WORDS.unknown : words;
+}
+
+/** Whether the change was made isn't known: its answer never came, or the engine can't tell. */
+export function answerLost(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error);
+  const name = refusalClass(text) ?? (error instanceof Error ? error.name : "");
+  return (
+    name === "OutcomeUnknownError" ||
+    refusalWords(text).startsWith("It isn't known whether this was done.") ||
+    /didn't confirm|Lost the preview host/.test(text)
+  );
 }
 
 /** What an attempt was, as its row names it. */

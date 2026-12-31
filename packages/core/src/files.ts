@@ -97,8 +97,8 @@ export type TaskFolder = {
 export type FileLimit =
   /** No reader sends files of this kind. */
   | { code: "not-text-or-media"; mimeType: string | null }
-  /** Text over what the get readers send. */
-  | { code: "text-too-large"; size: number | null; limit: number }
+  /** Text over what the get readers send. `savable`: the engine still gives all of it for a save. */
+  | { code: "text-too-large"; size: number | null; limit: number; savable?: true }
   /** A stylesheet or script over what `sessions.files.assets` sends. */
   | { code: "script-too-large"; size: number | null; limit: number }
   /** A recording or video over what `sessions.files.assets` sends. */
@@ -160,6 +160,8 @@ export type TaskFileList = {
   omitted: number;
   /** On the engine: the task changed more files than its list holds, so their count is unknown. */
   incomplete?: true;
+  /** Files the engine could not check. Their names stay off the list. Older engines omit this. */
+  unchecked?: number;
   /** When the gateway answered. */
   checkedAt: number;
 };
@@ -666,6 +668,17 @@ export function fileMarks(transcript: Pick<Transcript, "runs">): Map<string, Fil
   return marks;
 }
 
+/** The gateway's mark on a command, as the cards read it; history keeps no mark, so the name too. */
+const isCommand = (step: Step) =>
+  step.kind === "tool" && (step.commandBearing === true || isCommandTool(step.toolName));
+
+/**
+ * How many runs that ran a command have ended: a command names no file it changed, so once its run
+ * is over any file may be another.
+ */
+export const endedCommandRuns = (transcript: Pick<Transcript, "runs">): number =>
+  transcript.runs.filter((run) => !isActive(run) && run.steps.some(isCommand)).length;
+
 /**
  * Whether the task ran a command after `checkedAt` (section 9, F-448): one still running, or one
  * that ended after it. Null when a command carries no time and none is known to be later: a step
@@ -678,9 +691,7 @@ export function commandsSince(
   let unknown = false;
   for (const run of transcript.runs) {
     for (const step of run.steps) {
-      // The gateway's mark on a command, as the cards read it; history keeps no mark, so the name too.
-      if (step.kind !== "tool" || !(step.commandBearing === true || isCommandTool(step.toolName)))
-        continue;
+      if (!isCommand(step)) continue;
       if (step.status === "running") return true;
       const at = step.endedAt ?? step.startedAt;
       if (at === null) unknown = true;

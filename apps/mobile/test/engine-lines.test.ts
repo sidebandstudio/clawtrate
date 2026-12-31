@@ -1,7 +1,7 @@
 // The engine's lines in a chat on iPhone: what a step on the bot's skills left as it was, a
-// subscription a bot checked, and the end of the owner's connected accounts in a chat, in the
-// desktop's words, a path in the code face; a line the phone doesn't draw yet, or a kind this build
-// doesn't know, draws nothing. Every name and path is invented.
+// subscription a bot checked, the end of the owner's connected accounts in a chat, and where a chat
+// brought over ends, in the desktop's words, a path in the code face; a line the phone doesn't draw
+// yet, or a kind this build doesn't know, draws nothing. Every name and path is invented.
 
 import {
   emptyActivity,
@@ -13,13 +13,18 @@ import { createElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { describe, expect, it, vi } from "vitest";
 import { botMovedLine } from "../../../packages/engine/src/bots/ask-words.ts";
+import { dayOf } from "../../../packages/ui/src/engine-lines.ts";
 import { EngineLine } from "../src/components/EngineLine.tsx";
-import { shownEngineLine } from "../src/presentation/engine-lines.ts";
-import { FONTS } from "../src/theme/index.ts";
+import { shownEngineLine, type ShownEngineLine } from "../src/presentation/engine-lines.ts";
+import { FONTS, themeFor } from "../src/theme/index.ts";
 import type * as ThemeModule from "../src/theme/index.ts";
 import { chatRows } from "../src/transcript.ts";
 
-vi.mock("react-native", () => ({ Text: "Text", View: "View" }));
+vi.mock("react-native", () => ({
+  Text: "Text",
+  View: "View",
+  StyleSheet: { hairlineWidth: 0.5 },
+}));
 vi.mock("../src/theme/index.ts", async (load) => {
   const theme = await load<typeof ThemeModule>();
   return { ...theme, useTheme: () => theme.themeFor("dark") };
@@ -344,5 +349,58 @@ describe("the engine's lines on iPhone", () => {
     const [more, ...none] = await draw(MORE);
     expect(none).toEqual([]);
     expect(textOf(more!)).toBe("3 more couldn't be set up.");
+  });
+
+  it("#5796: a chat brought over from OpenClaw shows where it ends: the day it came over in a heavier line, and what the bot does from here under it", async () => {
+    const at = Date.UTC(2026, 11, 24, 12);
+    const title = `Brought over from OpenClaw on ${dayOf(at)}`;
+    const goesOn = "Ada goes on from here, with its memory and the last messages above.";
+    const [row, later, ...rest] = rowsFor([
+      { kind: "fresh-start", product: "openclaw", at, goesOn: true },
+      { kind: "fresh-start", product: "openclaw", at },
+    ]);
+    expect(rest).toEqual([]);
+    expect(row).toEqual({
+      kind: "engine-line",
+      id: "0",
+      title,
+      before: goesOn,
+      path: null,
+      after: "",
+    });
+    expect(later).toMatchObject({ title, before: "Ada can read these messages when you ask." });
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(createElement(EngineLine, { words: row as ShownEngineLine }));
+    });
+    const [line, heading, ...none] = renderer.root.findAll((node) => String(node.type) === "Text");
+    expect(none).toEqual([]);
+    expect(line!.props.testID).toBe("engine-line");
+    expect(line!.children.filter((child) => typeof child === "string").join("")).toBe(goesOn);
+    expect(heading!.children).toEqual([`${title}\n`]);
+    expect(heading!.props.style).toContainEqual(
+      expect.objectContaining({ fontFamily: FONTS.strong }),
+    );
+  });
+
+  it("#5796: a rule in the border colour, with 16 points above and below it, shows where a chat brought over ends, and no other line has one", async () => {
+    const styleOf = async (words: ShownEngineLine) => {
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(createElement(EngineLine, { words }));
+      });
+      return renderer.root.findAll((node) => String(node.type) === "Text")[0]!.props.style;
+    };
+    const ended = shownEngineLine({ kind: "fresh-start", product: "openclaw", at: 0 }, "Ada")!;
+    expect(await styleOf(ended)).toContainEqual(
+      expect.objectContaining({
+        marginTop: 16,
+        paddingTop: 16,
+        borderTopWidth: 0.5,
+        borderTopColor: themeFor("dark").c.border,
+      }),
+    );
+    const plain = JSON.stringify(await styleOf(shownEngineLine(IN_THE_WAY, "Ada")!));
+    expect(plain).not.toMatch(/border|marginTop/);
   });
 });

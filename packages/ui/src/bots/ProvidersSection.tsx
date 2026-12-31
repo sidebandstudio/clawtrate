@@ -15,8 +15,10 @@ import type {
   FolderRemoval,
   GatewayAccount,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { sameStamp } from "@clawtrate/core";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { composing } from "../held-keys.ts";
 import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
@@ -26,12 +28,14 @@ import { CheckIcon, ChevronIcon, PlusIcon, TrendIcon } from "../icons.tsx";
 import { requestAgentsPage } from "../setup/agents-page.ts";
 import { SubscriptionSignIn } from "../setup/FirstRun.tsx";
 import { FIRST_RUN_WORDS, toSetUp } from "../setup/first-run-words.ts";
-import { screenStamp, shownStamp } from "../stamp.ts";
+import { keepSheet, keptSheet, sheetKey } from "../kept-sheets.ts";
+import { screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
 import type { SectionView } from "./AccountsSection.tsx";
 import { Confirm } from "./Dialog.tsx";
 import { PROVIDERS_NAME, USAGE_NAME } from "../settings-meta.ts";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
-import { PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
+import { useUsedUpClock } from "./used-up-clock.ts";
+import { FreeModelChoice, PROVIDERS_WORDS, ProvidersList } from "../settings/ProvidersPage.tsx";
 import {
   BackTo,
   PAGE_TITLE,
@@ -44,7 +48,9 @@ import {
   addRefusedWords,
   botNames,
   botsOn,
+  endsTriesLine,
   isAgentsOwn,
+  jobsThere,
   movesTo,
   nameProblem,
   planWord,
@@ -90,7 +96,7 @@ export function useProvidersSection({
   const bridge = useBridge();
   const now = useUsedUpClock(accounts.accounts);
   // Each time Providers is shown on the engine, each added subscription is looked at on its own
-  // folder, so its row says its own sign-in. No other screen asks for those looks. Once for each
+  // folder, so its row says its own sign-in. Only New bot asks for those looks too. Once for each
   // opening: asked when the connection is there, and only then counted, so an opening that began
   // while it was away asks once it is back; whatever the connection does after, nothing more.
   const looked = useRef(false);
@@ -104,7 +110,7 @@ export function useProvidersSection({
     void bridge.send({ type: "refreshAccounts", named: true }).catch(() => {});
   }, [open, connection.engine, connection.status, bridge]);
   // The engine's agent rows: first run's page opens only at an agent the record has a row for.
-  const { engineAgents, usage, botHomes } = useClawtrateState();
+  const { engineAgents, usage, botHomes, tasksByBot } = useClawtrateState();
   const [shown, setShown] = useState<string | null>(initialShown);
   // The ask this page was last opened for, once; its way back holds until the page is left.
   const [answered, setAnswered] = useState<typeof asked>(null);
@@ -114,14 +120,38 @@ export function useProvidersSection({
     setReturns(asked !== null);
     if (asked !== null) setShown(asked.account);
   }
-  // The page adding a named subscription, open, with the agent chosen on it.
-  const [adding, setAdding] = useState<{ agent: AddAgent } | null>(null);
-  const [editing, setEditing] = useState(false);
-  const [name, setName] = useState("");
-  // The name the edit box opened on: a rename is refused once it isn't the name any more.
-  const [was, setWas] = useState("");
+  // A name belongs to the computer it was typed for, even if the list changes under it.
+  const readOn = accounts.readOn ?? shownStamp(connection);
+  const here = sameStamp(readOn, connection);
+  const [form, setForm] = useState<NameForm | null>(null);
+  const adding = form && "agent" in form ? form : null;
+  const editing = form && "account" in form ? form : null;
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<NameForm | null>(null);
+  const [saving, setBusy] = useState(false);
+  const busy = saving || pending !== null;
+  if (form && (!samePlace(form.on, connection) || (editing && editing.account !== shown))) {
+    setForm(null);
+    setError(null);
+  }
+  function change(next: NameForm) {
+    const original = "agent" in next ? "" : next.was;
+    keepSheet(next.key, next.name === original ? null : next);
+    setForm(next);
+  }
+  function openName(blank: NameDraft) {
+    if (!here || readOn.gatewayId === null) return;
+    const key = sheetKey(
+      readOn.gatewayId,
+      null,
+      "subscription-name",
+      "agent" in blank ? "" : blank.account,
+    );
+    change({ ...(keptSheet<NameDraft>(key) ?? blank), key, on: readOn });
+  }
+  function discard(draft: NameForm) {
+    if (keptSheet(draft.key) === draft) keepSheet(draft.key, null);
+  }
   const [asking, setAsking] = useState(false);
   // What became of a removed subscription's folder, said on the list whatever it was, with the
   // engine it was removed from and that machine's name then: shown only while that engine is.
@@ -142,15 +172,19 @@ export function useProvidersSection({
     );
   // The page shown now, for an answer that comes after the person moved on.
   const shownNow = useRef(shown);
-  const addingNow = useRef(adding);
+  const formNow = useRef(form);
   // Whether Providers is the section on screen now, and Settings still open: false once it isn't.
   const openNow = useRef(open);
-  useEffect(() => {
+  const stillEditing = (draft: NameForm) =>
+    openNow.current &&
+    formNow.current === draft &&
+    sameStamp(draft.on, bridge.getState().connection);
+  useLayoutEffect(() => {
     shownNow.current = shown;
-    addingNow.current = adding;
+    formNow.current = form;
     openNow.current = open;
   });
-  useEffect(
+  useLayoutEffect(
     () => () => {
       openNow.current = false;
     },
@@ -163,6 +197,7 @@ export function useProvidersSection({
     if (samePlace(placeSeen.current, connection)) return;
     placeSeen.current = connection;
     removals.current += 1;
+    setPending(null);
     setBusy(false);
     setRemoval(null);
   }, [connection]);
@@ -174,8 +209,7 @@ export function useProvidersSection({
   // Another section shown: back to the list, with nothing being edited or asked.
   if (!open && (shown !== null || adding !== null || editing || asking || removal !== null)) {
     setShown(null);
-    setAdding(null);
-    setEditing(false);
+    setForm(null);
     setAsking(false);
     setError(null);
     setRemoval(null);
@@ -185,8 +219,7 @@ export function useProvidersSection({
   // left nowhere, goes to the page's heading.
   const [closed, setClosed] = useState(0);
   if (!runs && (adding !== null || editing || asking)) {
-    setAdding(null);
-    setEditing(false);
+    setForm(null);
     setAsking(false);
     setClosed(closed + 1);
   }
@@ -205,8 +238,8 @@ export function useProvidersSection({
     flushSync(() => {
       setShown(next);
       setReturns(false);
-      setAdding(null);
-      setEditing(false);
+      if (form) discard(form);
+      setForm(null);
       setAsking(false);
       setError(null);
     });
@@ -222,7 +255,7 @@ export function useProvidersSection({
   const leaveRemoved = () => {
     setShown(null);
     setReturns(false);
-    setEditing(false);
+    setForm(null);
     setAsking(false);
     setError(null);
     requestAnimationFrame(focusLost);
@@ -311,12 +344,28 @@ export function useProvidersSection({
       each.state !== "not-found",
   );
   const canAdd = admin && connection.engine === true && addable.length > 0;
-  if (adding !== null && canAdd)
-    return addPage(addable.find((each) => each.agent === adding.agent)?.agent ?? addable[0]!.agent);
+  if (adding !== null && admin && connection.engine === true) return addPage(adding);
 
   const computer = connection.computer ?? "this computer";
   const missing = (agent: AddAgent) =>
     engineAgents?.find((each) => each.agent === agent)?.state === "not-found";
+  // An agent with its Set up, which opens first run's page at that agent.
+  const setUpRow = (agent: AddAgent, line: string) => (
+    <SettingsRow key={agent} agent={agent} title={ENGINE_AGENT_NAMES[agent]} line={line}>
+      <button
+        type="button"
+        className="button"
+        data-page="agents"
+        data-agent={agent}
+        aria-label={`${FIRST_RUN_WORDS.setUp} ${ENGINE_AGENT_NAMES[agent]}`}
+        onClick={() => {
+          if (requestAgentsPage(agent, "providers")) onClose();
+        }}
+      >
+        {FIRST_RUN_WORDS.setUp}
+      </button>
+    </SettingsRow>
+  );
 
   const account = shown === null ? undefined : accounts.accounts.find((each) => each.id === shown);
   if (account) return subscriptionPage(account);
@@ -358,35 +407,28 @@ export function useProvidersSection({
             each.homeChanged ? confirmButton(each) : signInButton(each, each.id === firstSignIn)
           }
           onUsage={onUsage && (() => onUsage())}
+          missing={
+            // The agent's own row, which the list leaves out where its program isn't there.
+            admin &&
+            SET_UP_AGENTS.filter((agent) =>
+              accounts.accounts.some(
+                (each) =>
+                  each.provider === agent && isAgentsOwn(each) && each.status === "not-found",
+              ),
+            ).map((agent) => setUpRow(agent, toSetUp(agent, computer)))
+          }
         />
-      ) : // None at all: each agent with its Set up, which opens first run's page at that agent.
+      ) : // None at all: each agent with its Set up.
       admin ? (
         <SettingsPage>
           <SettingsGroup heading={PROVIDERS_WORDS.subscriptions}>
             <SettingsCard testId="no-subscriptions">
-              {SET_UP_AGENTS.map((agent) => (
-                <SettingsRow
-                  key={agent}
-                  agent={agent}
-                  title={ENGINE_AGENT_NAMES[agent]}
-                  line={toSetUp(agent, missing(agent) ? computer : undefined)}
-                >
-                  <button
-                    type="button"
-                    className="button"
-                    data-page="agents"
-                    data-agent={agent}
-                    aria-label={`${FIRST_RUN_WORDS.setUp} ${ENGINE_AGENT_NAMES[agent]}`}
-                    onClick={() => {
-                      if (requestAgentsPage(agent, "providers")) onClose();
-                    }}
-                  >
-                    {FIRST_RUN_WORDS.setUp}
-                  </button>
-                </SettingsRow>
-              ))}
+              {SET_UP_AGENTS.map((agent) =>
+                setUpRow(agent, toSetUp(agent, missing(agent) ? computer : undefined)),
+              )}
             </SettingsCard>
           </SettingsGroup>
+          <FreeModelChoice key={connection.target} announce={announce} />
         </SettingsPage>
       ) : (
         <p className="b-hint" data-testid="no-subscriptions">
@@ -401,6 +443,8 @@ export function useProvidersSection({
       type="button"
       className="button providers-add"
       data-page="add-subscription"
+      data-testid="add-subscription-button"
+      disabled={!here}
       onClick={openAdd}
     >
       <PlusIcon />
@@ -411,30 +455,37 @@ export function useProvidersSection({
 
   function openAdd() {
     setShown(null);
-    setEditing(false);
     setAsking(false);
     setError(null);
-    setName("");
     // The page's Name box takes focus as it opens (autoFocus), as a page with a box to type in
     // does; its group carries the page's title, so a screen reader still says where it is.
-    setAdding({ agent: addable[0]!.agent });
+    openName({ agent: addable[0]!.agent, name: "" });
   }
 
   /**
-   * The page that adds a named subscription: its agent, when both can be added, and its name. One
+   * The page that adds a named subscription: the chosen program and its name. One
    * press, one write; the engine makes its folder. Added, its own page opens, where it is signed in.
    */
-  function addPage(agent: AddAgent): SectionView {
+  function addPage(draft: NameForm & { agent: AddAgent }): SectionView {
+    const { agent, name } = draft;
     // As its rename checks it: a name typed and then cleared says why Add is off.
     const max = accounts.accounts.find((each) => each.nameMax !== undefined)?.nameMax;
     const problem = name === "" ? null : nameProblem(name, max);
-    const off = busy || name.trim() === "" || problem !== null;
+    // Losing a program while typing must never give the name to a different one.
+    const available = addable.some((each) => each.agent === agent);
+    const choices = available ? addable : [...addable, { agent }];
+    const off =
+      !available ||
+      !sameStamp(draft.on, connection) ||
+      busy ||
+      name.trim() === "" ||
+      problem !== null;
     const add = async () => {
       if (off) return;
-      setBusy(true);
+      setPending(draft);
       setError(null);
       try {
-        const stamp = await screenStamp(bridge, accounts.readOn ?? shownStamp(connection));
+        const stamp = await screenStamp(bridge, draft.on);
         const { profileId } = await bridge.invoke({
           type: "addSubscription",
           agent,
@@ -442,16 +493,17 @@ export function useProvidersSection({
           stamp,
         });
         // Its page, while the person is still on this one; wherever they went since, they stay.
-        if (openNow.current && addingNow.current !== null) go(profileId);
+        discard(draft);
+        if (stillEditing(draft)) go(profileId);
       } catch (failure) {
-        if (!openNow.current || addingNow.current === null) return;
+        if (!stillEditing(draft)) return;
         const said = failure instanceof Error ? failure.message : String(failure);
         const listed = accounts.accounts.flatMap((each) =>
           each.provider === agent && each.label ? [each.label] : [],
         );
         failed(addRefusedWords(said, ENGINE_AGENT_NAMES[agent]!, name, listed));
       } finally {
-        setBusy(false);
+        setPending((current) => (current === draft ? null : current));
       }
     };
     const body = (
@@ -461,38 +513,36 @@ export function useProvidersSection({
         role="group"
         aria-labelledby="b-section-title"
       >
-        {addable.length > 1 && (
-          <ul className="b-choices settings-card" role="radiogroup" aria-label="Agent">
-            {addable.map((each) => {
-              const logo = engineAgentLogo(each.agent);
-              return (
-                <li key={each.agent}>
-                  <button
-                    type="button"
-                    className="b-choice"
-                    role="radio"
-                    aria-checked={each.agent === agent}
-                    data-agent={each.agent}
-                    disabled={busy}
-                    onClick={() => {
-                      setAdding({ agent: each.agent });
-                      setError(null);
-                    }}
-                  >
-                    {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
-                    <span className="b-choice-text">
-                      <span className="b-choice-title">
-                        <span className="b-choice-name">{ENGINE_AGENT_NAMES[each.agent]}</span>
-                      </span>
-                      <span className="b-choice-sub">{servicePlan(each.agent)}</span>
+        <ul className="b-choices settings-card" role="radiogroup" aria-label="Agent">
+          {choices.map((each) => {
+            const logo = engineAgentLogo(each.agent);
+            return (
+              <li key={each.agent}>
+                <button
+                  type="button"
+                  className="b-choice"
+                  role="radio"
+                  aria-checked={each.agent === agent}
+                  data-agent={each.agent}
+                  disabled={busy || (!available && each.agent === agent)}
+                  onClick={() => {
+                    change({ ...draft, agent: each.agent });
+                    setError(null);
+                  }}
+                >
+                  {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
+                  <span className="b-choice-text">
+                    <span className="b-choice-title">
+                      <span className="b-choice-name">{ENGINE_AGENT_NAMES[each.agent]}</span>
                     </span>
-                    <CheckIcon className="b-tick" />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+                    <span className="b-choice-sub">{servicePlan(each.agent)}</span>
+                  </span>
+                  <CheckIcon className="b-tick" />
+                </button>
+              </li>
+            );
+          })}
+        </ul>
         <dl className="facts settings-card">
           <div className="b-row b-edit-row">
             <dt>{W.name}</dt>
@@ -500,6 +550,7 @@ export function useProvidersSection({
               <input
                 className="input"
                 value={name}
+                readOnly={pending === draft}
                 maxLength={max}
                 placeholder={W.namePlaceholder}
                 aria-label={W.name}
@@ -508,10 +559,11 @@ export function useProvidersSection({
                 aria-describedby={problem ? "b-add-name-line b-add-line" : "b-add-line"}
                 autoFocus
                 onChange={(event) => {
-                  setName(event.target.value);
+                  change({ ...draft, name: event.target.value });
                   setError(null);
                 }}
                 onKeyDown={(event) => {
+                  if (composing(event)) return;
                   if (event.key === "Enter") void add();
                 }}
               />
@@ -523,7 +575,11 @@ export function useProvidersSection({
             )}
           </div>
         </dl>
-        {error ? (
+        {!available ? (
+          <p className="b-hint" data-tone="warn" id="b-add-line" role="status">
+            {ENGINE_AGENT_NAMES[agent]} isn’t available right now.
+          </p>
+        ) : error ? (
           // Refused, in the grey line's place, until the name or the agent changes.
           <p className="b-hint" data-tone="danger" id="b-add-line" role="alert">
             {error}
@@ -570,27 +626,60 @@ export function useProvidersSection({
     const windows = usage?.limits.providers.find((each) => each.account === account.id)?.windows;
     const read = (windows ?? []).flatMap((each) => each.readAt ?? []);
     // Why the name typed can't be kept, in our own words; Done is off while it shows.
-    const problem = editing ? nameProblem(name, account.nameMax) : null;
+    const problem = editing ? nameProblem(editing.name, account.nameMax) : null;
     const rename = async () => {
-      if (problem !== null) return;
-      setBusy(true);
+      if (!editing || busy || problem !== null || !sameStamp(editing.on, connection)) return;
+      setPending(editing);
       setError(null);
       try {
-        const stamp = await screenStamp(bridge, accounts.readOn ?? shownStamp(connection));
-        const label = name.trim();
-        await bridge.invoke({ type: "setAccountLabel", profileId: account.id, label, stamp, was });
-        setEditing(false);
+        const stamp = await screenStamp(bridge, editing.on);
+        const label = editing.name.trim();
+        await bridge.invoke({
+          type: "setAccountLabel",
+          profileId: account.id,
+          label,
+          stamp,
+          was: editing.was,
+        });
+        discard(editing);
+        if (stillEditing(editing)) setForm(null);
       } catch (failure) {
+        if (!stillEditing(editing)) return;
         // The field stays open with what was typed; Done again renames over the name it has now.
         const now = bridge.getState().accounts.accounts.find((each) => each.id === account.id);
-        setWas(now?.label ?? was);
+        if (now) change({ ...editing, was: now.label ?? editing.was });
         failed(failure);
       } finally {
-        setBusy(false);
+        setPending((current) => (current === editing ? null : current));
       }
     };
     // Its bots move where new bots start, named before the press, in the same write as the removal.
     const to = on.length === 0 ? undefined : movesTo(account, accounts.accounts);
+    // The jobs that began on it finish there, also of a bot that has moved off it since.
+    const running = bots.flatMap((bot) => {
+      const there = bot.jobsOn?.find((each) => each.id === account.subscription);
+      const tasks = jobsThere(tasksByBot[bot.id] ?? [], there);
+      return tasks.length === 0
+        ? []
+        : W.keepsRunning(bot.name, tasks, providerName(account, accounts.accounts));
+    });
+    const moves =
+      to && (running.length > 0 ? W.newWorkTo : W.movesTo)(on, providerName(to, accounts.accounts));
+    const isOut =
+      to !== undefined &&
+      (signedOut(to) ||
+        (to.ownSignIn === "not-signed-in" && to.ownSignedOutBecause !== "unreachable"));
+    const waits =
+      isOut &&
+      W.waitsForSignIn(providerName(to, accounts.accounts), running.length > 0 || on.length === 1);
+    // With nowhere to move they stay as they are, their messages waiting.
+    const ends = to && endsTriesLine(tasksByBot, botsOn(account, accounts.bindings));
+    const becomes = [
+      ...running,
+      ...(moves ? [moves] : []),
+      ...(waits ? [waits] : []),
+      ...(ends ? [ends] : []),
+    ];
     const remove = async () => {
       const shownOn = accounts.readOn ?? shownStamp(connection);
       const mine = (removals.current += 1);
@@ -638,6 +727,7 @@ export function useProvidersSection({
         setBusy(false);
       }
     };
+    // Another write can still be waiting for its reply. Only the name being saved is read-only.
     const nameRow =
       named &&
       (editing ? (
@@ -646,18 +736,21 @@ export function useProvidersSection({
           <dd className="b-edit">
             <input
               className="input"
-              value={name}
+              value={editing.name}
+              readOnly={pending === editing}
               maxLength={account.nameMax}
               aria-label={W.name}
               aria-invalid={problem ? true : undefined}
               aria-describedby={problem ? "b-subscription-name-line" : undefined}
               autoFocus
-              onChange={(event) => setName(event.target.value)}
+              onChange={(event) => change({ ...editing, name: event.target.value })}
               onKeyDown={(event) => {
+                if (composing(event)) return;
                 if (event.key === "Enter") void rename();
                 if (event.key === "Escape") {
                   event.preventDefault();
-                  setEditing(false);
+                  discard(editing);
+                  setForm(null);
                 }
               }}
             />
@@ -666,7 +759,7 @@ export function useProvidersSection({
               className="button"
               data-variant="primary"
               data-size="sm"
-              disabled={busy || problem !== null}
+              disabled={busy || problem !== null || !sameStamp(editing.on, connection)}
               onClick={() => void rename()}
             >
               {W.done}
@@ -689,12 +782,14 @@ export function useProvidersSection({
             type="button"
             className="b-open"
             data-bs="rename"
-            disabled={!admin}
+            disabled={!admin || !here}
             onClick={() => {
-              setName(account.label ?? "");
-              setWas(account.label ?? "");
               setError(null);
-              setEditing(true);
+              openName({
+                account: account.id,
+                name: account.label ?? "",
+                was: account.label ?? "",
+              });
             }}
           >
             <span>{W.name}</span>
@@ -777,7 +872,10 @@ export function useProvidersSection({
               (each) => each.provider === account.provider && each.id !== account.id,
             ) && (
               <div className="b-row">
-                <dt id="b-starts-here-label">{W.startsHere}</dt>
+                <dt className="b-row-main">
+                  <span id="b-starts-here-label">{W.startsHere}</span>
+                  {account.startsHere && <small id="b-starts-here-line">{W.startsElsewhere}</small>}
+                </dt>
                 <dd>
                   <button
                     type="button"
@@ -785,6 +883,7 @@ export function useProvidersSection({
                     role="switch"
                     aria-checked={account.startsHere === true}
                     aria-labelledby="b-starts-here-label"
+                    aria-describedby={account.startsHere ? "b-starts-here-line" : undefined}
                     data-bs="starts-here"
                     disabled={!admin || busy || account.startsHere === true}
                     onClick={() => void startHere()}
@@ -819,7 +918,7 @@ export function useProvidersSection({
             <div className="settings-card-row">
               <span className="settings-card-text">
                 <small id="b-subscription-moves" className="b-subscription-moves">
-                  {W.movesTo(on, providerName(to, accounts.accounts))}
+                  {becomes.join(" ")}
                 </small>
               </span>
               {removeButton("b-subscription-moves")}
@@ -829,11 +928,11 @@ export function useProvidersSection({
         {asking && (
           <Confirm
             title={W.removeTitle(providerName(account, accounts.accounts))}
-            text={
-              to === undefined
-                ? W.keepsFolders(where)
-                : `${W.movesTo(on, providerName(to, accounts.accounts))} ${W.keepsFolders(where)}`
-            }
+            text={[
+              ...becomes,
+              ...(connection.waitsAsSent === true ? [W.waitingAsks] : []),
+              W.keepsFolders(where),
+            ].join(" ")}
             action={W.remove}
             busy={busy}
             fallbackFocus={PAGE_TITLE}
@@ -878,7 +977,9 @@ export function useProvidersSection({
 
 /** The agents a named subscription can be added for: those whose program takes a folder of its own. */
 type AddAgent = "claude" | "codex";
-/** The agents Providers offers to set up while there is no subscription at all. */
+type NameDraft = { name: string } & ({ agent: AddAgent } | { account: string; was: string });
+type NameForm = NameDraft & { key: string; on: ShownStamp };
+/** The agents Providers offers to set up: both with no subscription at all, else the missing one. */
 const SET_UP_AGENTS: readonly AddAgent[] = ["claude", "codex"];
 
 /** The page's heading takes the keyboard when it was left nowhere. */
@@ -900,25 +1001,3 @@ const samePlace = (a: Place, b: Place) =>
 
 /** A removal's answer: its folder, the machine's name when it was pressed, and its engine. */
 type Removal = { folder: FolderRemoval; machine: string; place: Place };
-
-/**
- * The time the rows' used-up marks are judged at: now, and again the moment the nearest of their
- * resets comes, so each mark ends on its own clock. Nothing is written when one does.
- */
-function useUsedUpClock(accounts: readonly GatewayAccount[]): number {
-  const [now, setNow] = useState(() => Date.now());
-  const next = Math.min(
-    ...accounts.flatMap((each) =>
-      each.out?.until !== undefined && each.out.until !== null && each.out.until > now
-        ? [each.out.until]
-        : [],
-    ),
-  );
-  useEffect(() => {
-    if (next === Infinity) return;
-    // No longer than a timer can hold: a far reset is waited for in steps.
-    const timer = setTimeout(() => setNow(Date.now()), Math.min(next - Date.now(), 2 ** 31 - 1));
-    return () => clearTimeout(timer);
-  }, [next, now]);
-  return now;
-}

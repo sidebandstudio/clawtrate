@@ -119,10 +119,12 @@
 }
 /* On a card too narrow for the update's lines beside its button, the button goes under them. */
 @container (max-width: 400px) {
-  .update-result {
+  .update-result,
+  .update-move {
     flex-wrap: wrap;
   }
-  .update-result > .sp-words {
+  .update-result > .sp-words,
+  .update-move > .sp-words {
     flex-basis: calc(100% - 50px);
   }
 }
@@ -157,6 +159,33 @@
   /* No wider than the card, whatever a button in it says. */
   min-width: 0;
   margin-top: var(--space-2);
+}
+
+/* Keep the first choice's space clear after deferring. The warning can disappear or
+   wrap as bots start and finish, so a second press must miss both Update now and Cancel. */
+.engine-update .settings-actions:has([data-send="now"]) {
+  --defer-width: min(55%, 12rem);
+  flex-wrap: nowrap;
+}
+
+.engine-update .settings-actions:has([data-send="now"]:first-child) {
+  flex-wrap: wrap;
+  padding-inline-start: calc(var(--defer-width) + var(--space-2));
+}
+
+.engine-update .settings-actions:has([data-send="now"]) .button[data-send="update"] {
+  flex: none;
+  width: var(--defer-width);
+}
+
+.engine-update .settings-actions:has([data-send="now"]) .button {
+  width: 7rem;
+  height: auto;
+  min-height: 40px;
+  padding: 6px 12px;
+  white-space: normal;
+  text-align: center;
+  text-wrap: balance;
 }
 
 /* A button names the computer: a long name is cut at its end. The title over it says it whole. */

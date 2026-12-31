@@ -216,7 +216,8 @@ textarea {
   color: var(--text);
 }
 
-.unfold:disabled {
+.unfold:disabled,
+.unfold[aria-disabled="true"] {
   cursor: default;
 }
 
@@ -277,6 +278,18 @@ textarea {
   box-shadow: none;
   color: var(--button-disabled-label, var(--text-muted));
   cursor: default;
+}
+
+/* Keep a decision distinct from the card while its place is guarded (#7286). */
+.button[data-arriving][aria-disabled="true"],
+.button[data-arriving][aria-disabled="true"]:hover {
+  background: var(--button-fill);
+  box-shadow: inset 0 0 0 1px var(--button-line);
+}
+
+.card :is(.button, .icon-button, .option)[data-arriving][aria-disabled="true"] {
+  color: var(--button-disabled-label, var(--text-muted));
+  cursor: wait;
 }
 
 /* A field of a form has rounded corners, and a button is a pill: what is typed in never looks like
@@ -1308,6 +1321,11 @@ textarea {
   height: 13px;
 }
 
+/* One that says what to do next: read as a message is, not passed over. */
+.event-line[data-tone="text"] {
+  color: var(--text);
+}
+
 /* A system message: the same quiet line, centred. */
 .event-line[data-side="center"] {
   margin-right: auto;
@@ -1398,6 +1416,11 @@ textarea {
 .md blockquote,
 .md pre {
   margin: 0 0 0.6em;
+}
+
+/* A plain message written in lines (`drawLines`). Its text keeps its line breaks. */
+.md > .md-lines {
+  white-space: pre-line;
 }
 
 .md h1,
@@ -1754,6 +1777,12 @@ button.thread-link:hover {
   text-align: center;
 }
 
+/* A recovered draft in a dialog leaves its controls reachable on a short screen. */
+.b-dialog > .empty {
+  height: auto;
+  overflow-y: auto;
+}
+
 .empty > div {
   display: grid;
   justify-items: center;
@@ -1777,6 +1806,10 @@ button.thread-link:hover {
   margin: 0;
   font-size: var(--text-md);
   color: var(--text-muted);
+}
+
+.empty p + .empty-does {
+  margin-top: var(--space-2);
 }
 
 /* A bot's whole job before its ask is pressed: read-only, never cut, scrolling in its box. */
@@ -1820,6 +1853,11 @@ button.thread-link:hover {
   margin-top: var(--space-3);
 }
 
+/* Not offered for now: its place stays, so what stands over it doesn't move. */
+.empty-actions > [data-away] {
+  visibility: hidden;
+}
+
 /* Loading is a few grey bubbles, the shape of what is coming. */
 .skeleton {
   width: 55%;
@@ -1848,6 +1886,9 @@ button.thread-link:hover {
   background: var(--danger-soft);
   font-size: var(--text-sm);
   color: var(--text);
+}
+.load-note[data-tone="quiet"] {
+  background: var(--bg-bubble);
 }
 
 .list-note {
@@ -2089,7 +2130,16 @@ button.thread-link:hover {
 }
 
 .msg[data-role="user"] .md code {
-  background: color-mix(in srgb, var(--bubble-user-text) 16%, transparent);
+  background: color-mix(in srgb, var(--bubble-user-text) 12%, transparent);
+}
+
+/* A block of code there is the pane's own colour, as in a reply, and so are its words. */
+:is(.msg, .thread-msg)[data-role="user"] .md .reply-code {
+  color: var(--text);
+}
+
+:is(.msg, .thread-msg)[data-role="user"] .md .reply-code code {
+  background: none;
 }
 
 .msg[data-role="user"] .md li::marker {
@@ -2431,6 +2481,27 @@ button.thread-link:hover {
 /* With no levels to choose, the effort is a card of its own under the model. */
 .work-details .task-model-pair + .facts {
   margin-top: 10px;
+}
+
+/* A model of this chat's alone, and the press that gives it to its bot. */
+.task-model-only {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.task-model-only .b-hint {
+  margin: 0;
+}
+
+.task-model-only .button {
+  height: auto;
+  min-height: 28px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 /* new: label and value rows in one soft block. */
@@ -3227,6 +3298,10 @@ button.thread-link:hover {
   font-variant-numeric: tabular-nums;
 }
 
+.rail:not([data-width="pictures"]) .hidden-toggle .unread-dot {
+  margin-left: auto;
+}
+
 .hidden-list {
   margin: 6px 0 0;
   padding: 0;
@@ -3548,6 +3623,27 @@ button.thread-link:hover {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   color: var(--text-faint);
+}
+
+.find-history {
+  position: absolute;
+  top: calc(100% - 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100% - 16px);
+  padding: 4px 8px;
+  border-radius: var(--radius-md);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-raised);
+  font-size: var(--text-sm);
+}
+
+.find-history .button {
+  flex: none;
 }
 
 .find-bar .icon-button {
@@ -4453,6 +4549,11 @@ button.settings-card-open:hover {
   color: var(--text-muted);
 }
 
+/* The app's words, never part of a selection of the code around them. */
+.reply-code > .unfold {
+  user-select: none;
+}
+
 .reply-code-copy {
   width: 28px;
   height: 28px;
@@ -4833,7 +4934,7 @@ button.settings-card-open:hover {
 
 .rail-all-back,
 .rail-all-bots,
-.rail-routines > button {
+:is(.rail-routines, .rail-apps) > button {
   display: flex;
   align-items: center;
   border: 0;
@@ -5355,24 +5456,26 @@ button.settings-card-open:hover {
   }
 }
 
-/* While Routines covers the conversation, the open bot's task is no longer on screen. */
-.rail:has(.rail-routines [aria-current="page"]) .task-list .task[aria-current="true"]:not(:hover) {
+/* While Routines or Apps covers the conversation, the open bot's task is no longer on screen. */
+.rail:has(:is(.rail-routines, .rail-apps) [aria-current])
+  .task-list
+  .task[aria-current="true"]:not(:hover) {
   background: none;
   color: var(--text-muted);
 }
 
-.rail:has(.rail-routines [aria-current="page"])
+.rail:has(:is(.rail-routines, .rail-apps) [aria-current])
   .task-list
   .task[aria-current="true"]:not(:hover)::before {
   background: none;
 }
 
-.rail-routines {
+:is(.rail-routines, .rail-apps) {
   flex: none;
   padding: 6px 12px;
 }
 
-.rail-routines > button {
+:is(.rail-routines, .rail-apps) > button {
   gap: 11px;
   width: 100%;
   min-height: 38px;
@@ -5383,13 +5486,13 @@ button.settings-card-open:hover {
   color: var(--text);
 }
 
-.rail-routines .icon {
+:is(.rail-routines, .rail-apps) .icon {
   width: 18px;
   height: 18px;
   color: var(--text-muted);
 }
 
-.rail-routines > button[aria-current="page"] {
+:is(.rail-routines, .rail-apps) > button[aria-current] {
   background: var(--bg-selected);
 }
 
@@ -5407,7 +5510,7 @@ button.settings-card-open:hover {
 @media (hover: hover) {
   .rail-all-back:hover,
   .rail-all-bots:hover,
-  .rail-routines > button:hover {
+  :is(.rail-routines, .rail-apps) > button:hover {
     background-color: var(--bg-hover);
     color: var(--text);
   }
@@ -5483,7 +5586,8 @@ button.settings-card-open:hover {
     .rail-all-back,
     .rail-find,
     .rail-filter,
-    .rail-routines > button
+    .rail-routines > button,
+    .rail-apps > button
   ) {
   min-height: var(--tap-min);
 }
@@ -5545,7 +5649,7 @@ button.settings-card-open:hover {
     padding: 0 16px;
   }
 
-  .rail-routines {
+  :is(.rail-routines, .rail-apps) {
     padding: 2px 16px 4px;
   }
 
@@ -5564,7 +5668,7 @@ button.settings-card-open:hover {
 }
 
 /* The rail of pictures: the same parts, each a picture in one column. */
-.rail[data-width="pictures"] :is(.rail-find, .rail-routines > button) {
+.rail[data-width="pictures"] :is(.rail-find, .rail-routines > button, .rail-apps > button) {
   display: grid;
   place-items: center;
   width: 42px;
@@ -5574,6 +5678,10 @@ button.settings-card-open:hover {
   border-radius: var(--radius-md);
   background: none;
   box-shadow: none;
+}
+
+.rail[data-width="pictures"] .rail-apps > button[aria-current] {
+  background: var(--bg-selected);
 }
 
 .rail[data-width="pictures"] .rail-head {
@@ -5586,7 +5694,7 @@ button.settings-card-open:hover {
   margin: 0;
 }
 
-.rail[data-width="pictures"] .rail-routines {
+.rail[data-width="pictures"] :is(.rail-routines, .rail-apps) {
   display: grid;
   place-items: center;
   padding: 6px 8px;
@@ -5644,6 +5752,21 @@ button.settings-card-open:hover {
 .rail[data-width="pictures"] .row-more,
 .rail[data-width="pictures"] .gateway-pill-text {
   display: none;
+}
+
+/* A touch on the picture still opens the bot, and a hold starts a drag. Keep More below it
+   and leave its space in the row when the drag hides it. */
+[data-input="touch"] .rail[data-width="pictures"] .bot-head {
+  flex-direction: column;
+}
+
+[data-input="touch"] .rail[data-width="pictures"] .bot-head > .row-more {
+  position: static;
+  display: grid;
+}
+
+[data-input="touch"] .rail[data-width="pictures"] .bot-list[data-sorting] .row-more {
+  visibility: hidden;
 }
 
 .rail[data-width="pictures"] .rail-unread {
@@ -5857,6 +5980,51 @@ button.settings-card-open:hover {
   grid-column: 1 / -1;
   color: var(--text-muted);
   overflow-wrap: anywhere;
+}
+
+.help-report-text {
+  display: block;
+  height: clamp(9em, 37dvh, 19em);
+  padding: var(--space-3);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+/* Keep each destination with its own explanation, including when the buttons stack. */
+.help-report-actions {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+
+.help-report-actions > .button {
+  grid-column: 1 / -1;
+}
+
+.help-report-destination {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.help-report-destination .button {
+  height: auto;
+  min-height: 40px;
+  white-space: normal;
+  text-align: center;
+}
+
+.help-report-notice {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-wrap: pretty;
+}
+
+@media (max-width: 687px) {
+  .help-report-actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* The AI prompt (GetHelp.tsx, F-677): the exact text Copy prompt copies, scrolling in place. */

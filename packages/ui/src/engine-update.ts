@@ -1,26 +1,36 @@
 // The engine's own update from the app (`engineUpdate`, packages/engine-client/src/engine-update.ts)
 // in the words the title bar's panel and Settings › Updates show: one card for each phase.
 
-import type {
-  ClawtrateState,
-  EngineUpdateDetail,
-  EngineUpdateFailure,
-  EngineUpdateSsh,
-  EngineUpdateState,
+import {
+  longRestartLine,
+  notBackLine,
+  type BotHome,
+  type ClawtrateState,
+  type EngineUpdateDetail,
+  type EngineUpdateFailure,
+  type EngineUpdateSsh,
+  type EngineUpdateState,
 } from "@clawtrate/core";
 import {
   ENGINE_REASONS,
   MAKE_ROOM,
   UPDATE_REASONS,
+  UPDATE_THE_APP,
   updateBackSaid,
   updateBusy,
+  updatedByApp,
   updateDiskFull,
   updateFileKept,
+  updateInApp,
   updateNoRoom,
+  updateTooOld,
   updateUnexpected,
   updateUnfinished,
+  updateUnsupported,
+  updateWaits,
 } from "@clawtrate/engine/update-words";
 import { runsComputer } from "./access.ts";
+import { BACKGROUND_WORDS, onBackground } from "./background-engine.ts";
 import { botsElsewhere, hereOf, machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
@@ -37,9 +47,14 @@ export const updatedElsewhere = (connection: ClawtrateState["connection"]): stri
 
 /** The restart in the window's own lines: over a chat, and at the foot of the bots' list. */
 export const restartingSaid = (connection: ClawtrateState["connection"]): string => {
+  if (onBackground(connection)) return BACKGROUND_WORDS.restarting;
   const there = updatedElsewhere(connection);
   return there === null ? ENGINE_RESTARTING : restartingOn(there);
 };
+
+/** Of a computer that isn't connected: it restarts on its update, so nothing is to be pressed. */
+export const restarts = ({ engineUpdate }: Pick<BotHome, "engineUpdate">): boolean =>
+  engineUpdate?.phase === "restarting";
 
 /** An update that went through, with the name of the computer it was on (`updatedElsewhere`). */
 export type EngineResult = { to: string; there: string | null };
@@ -63,8 +78,6 @@ export type EngineCard = {
   line?: string;
   /** What holds all the same, under it. */
   still?: string;
-  /** The computer to run the engine's update on by its command, under Other ways. */
-  otherWays?: string;
   /**
    * `update` waits for the bots at work, `now` stops them, `ssh` goes over SSH and with `stops`,
    * where the card names the bots at work, stops them, `check` only looks for a newer engine, and
@@ -81,7 +94,7 @@ export type EngineCard = {
 
 /**
  * Each reason's grey sentence, on another computer in the iPhone's words (`there`) where this one's
- * names the engine, whether Try again can help, and whether the command there can.
+ * names the engine, and whether Try again can help.
  */
 const FAILURES: Record<
   EngineUpdateFailure,
@@ -89,7 +102,6 @@ const FAILURES: Record<
     why: (on: string, On: string) => string;
     there?: (on: string, On: string) => string;
     retry: boolean;
-    otherWays?: true;
   }
 > = {
   "no-feed": { why: () => UPDATE_REASONS["no-feed"], retry: true },
@@ -116,15 +128,13 @@ const FAILURES: Record<
   },
   "not-supported": {
     why: (_, On) => `${On} can't update its engine from the app.`,
-    there: (_, On) => `${On} can't update Clawtrate from the app.`,
+    there: (on) => updateUnsupported(`on ${on}`),
     retry: false,
-    otherWays: true,
   },
   "not-available": {
     why: () => "This engine is too old to update from here.",
-    there: (on) => `Clawtrate on ${on} is too old to update from the app.`,
+    there: (on) => updateTooOld(`on ${on}`),
     retry: false,
-    otherWays: true,
   },
   "not-allowed": {
     why: () => "This device isn't allowed to update the engine.",
@@ -137,11 +147,10 @@ const FAILURES: Record<
     retry: true,
   },
   "not-running": {
-    why: () => "The engine hasn't come back after 5 minutes.",
-    there: (on) => `Clawtrate on ${on} hasn't come back after 5 minutes.`,
+    why: () => notBackLine("The engine"),
+    there: (on) => notBackLine(`Clawtrate on ${on}`),
     retry: true,
   },
-  // The command refuses an engine not installed from a release too.
   "not-packaged": {
     why: () =>
       "This engine wasn't installed from a release, so update it the way it was installed.",
@@ -156,6 +165,8 @@ const FAILURES: Record<
   },
 };
 
+export const canRetryEngineCheck = (reason: EngineUpdateFailure): boolean => FAILURES[reason].retry;
+
 const whyOf = (reason: EngineUpdateFailure, connection: ClawtrateState["connection"]): string => {
   const { why, there } = FAILURES[reason];
   const say = updatedElsewhere(connection) === null ? why : (there ?? why);
@@ -168,13 +179,47 @@ const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefin
   "disk-full": (on) => `${updateDiskFull(`on ${on}`)} ${MAKE_ROOM}`,
   unfinished: (on) => updateUnfinished(`on ${on}`),
   unexpected: (on) => updateUnexpected(on),
+  "in-app": (on) => updateInApp(`on ${on}`),
 };
+
+/**
+ * Whether the card has something to press, to wait for, or to say of an update that was asked. A place
+ * that says itself why the engine has to be updated shows no other one.
+ */
+export const updateOffered = (card: EngineCard, update: EngineUpdateState | undefined): boolean =>
+  card.actions.length > 0 ||
+  card.busy === true ||
+  update?.phase === "updated" ||
+  (update?.phase === "failed" && (update.asked === true || update.ssh !== undefined));
+
+/**
+ * Whether such a place leads to Settings › Updates instead: the app itself has to be updated first,
+ * or that page has another way. Not while the engine is still asked, and never for a person who may
+ * not update it.
+ */
+export function updateElsewhere(
+  behind: Behind | null | undefined,
+  state: Parameters<typeof engineCard>[1],
+): boolean {
+  if (!runsComputer(state.connection) || engineCheckDue(behind, state)) return false;
+  const card = engineCard(behind, state);
+  return (
+    state.engineUpdate?.phase !== "checking" && !(card && updateOffered(card, state.engineUpdate))
+  );
+}
 
 /** Trying again goes the way the update went. `stops`: the card names the bots that stops. */
 const tryAgain = (update: { ssh?: EngineUpdateSsh }, stops: boolean): EngineCard["actions"][0] => ({
   ...{ label: "Try again", send: update.ssh ? "ssh" : "update", filled: true },
   ...(update.ssh && stops && { stops }),
 });
+
+/**
+ * After a check of the engine that the Clawtrate app there runs: it has no update of its own to
+ * check for, so what updates it is said, and not that the check failed.
+ */
+export const appUpdatesIt = (connection: ClawtrateState["connection"]): string =>
+  updatedByApp(` on ${machineName(connection)}`);
 
 /**
  * A check that failed: nobody asked for an update, and nothing was changed. What ended it is said
@@ -184,7 +229,8 @@ const checkFailed = (
   { reason, detail }: Extract<EngineUpdateState, { phase: "failed" }>,
   connection: ClawtrateState["connection"],
 ): EngineCard => {
-  const { retry, otherWays } = FAILURES[reason];
+  if (detail === "in-app")
+    return { title: appUpdatesIt(connection), line: UPDATE_THE_APP, actions: [] };
   const on = machineName(connection);
   const there = updatedElsewhere(connection);
   const line =
@@ -192,12 +238,15 @@ const checkFailed = (
       ? DETAILS[detail](on, undefined)
       : reason === "failed"
         ? undefined
-        : whyOf(reason, connection);
+        : reason === "not-available" && there
+          ? `Clawtrate on ${there} can't check for updates from here.`
+          : whyOf(reason, connection);
   return {
     title: there ? `Couldn't check for updates on ${there}.` : "Couldn't check for updates.",
     ...(line !== undefined && { line }),
-    ...(otherWays && { otherWays: on }),
-    actions: retry ? [{ label: "Try again", send: "check", filled: true }] : [],
+    actions: canRetryEngineCheck(reason)
+      ? [{ label: "Try again", send: "check", filled: true }]
+      : [],
   };
 };
 
@@ -213,7 +262,7 @@ export const sshHome = ({ machine }: ClawtrateState["connection"]): string | und
 
 /**
  * A check the engine gave no answer: it has no such call (switched off, or from before it), this
- * device may not use it, or the connection went. Then nothing is offered but the command.
+ * device may not use it, or the connection went. Do not retry an unsupported call.
  */
 const NO_ANSWER: readonly EngineUpdateFailure[] = ["not-available", "not-allowed", "not-connected"];
 
@@ -233,17 +282,15 @@ export const engineCheckDue = (
 
 /**
  * The bots a restart now would stop, by the engine client's own rule: a task of theirs running,
- * queued or waiting on the person. "Pip", "Pip and Otto", "Pip, Otto and 2 more".
+ * queued or waiting on the person. "Pip", "Pip and Otto", "Pip, Otto and 2 more". With
+ * `statuses`, only those with a task in one of them.
  */
 export function workingBots(
   state: Pick<ClawtrateState, "bots" | "tasksByBot">,
+  statuses: readonly string[] = ["running", "queued", "waiting"],
 ): { who: string; one: boolean } | null {
   const names = state.bots
-    .filter((bot) =>
-      state.tasksByBot[bot.id]?.some(
-        ({ status }) => status === "running" || status === "queued" || status === "waiting",
-      ),
-    )
+    .filter((bot) => state.tasksByBot[bot.id]?.some(({ status }) => statuses.includes(status)))
     .map((bot) => bot.name);
   if (names.length === 0) return null;
   const [first, second] = names;
@@ -259,8 +306,8 @@ export function workingBots(
 }
 
 /**
- * The card for where the update stands; null while the engine isn't behind and none is under way,
- * and for a person who may not update it.
+ * An engine behind the app, the result of a check, or an update under way.
+ * A person who may not update it sees no card.
  */
 export function engineCard(
   behind: Behind | null | undefined,
@@ -303,7 +350,7 @@ export function engineCard(
         return {
           title: `Updating ${it ?? `the engine on ${on}`}…`,
           line: update.waitsForBots
-            ? "Waiting for the bots to finish before restarting. Updating now stops them."
+            ? updateWaits(state.connection.status === "connected")
             : "Downloading and checking the new version.",
           ...(update.stopsBots && {
             still: it
@@ -318,7 +365,12 @@ export function engineCard(
           busy: true,
         };
       case "restarting":
-        return { title: it ? restartingOn(on) : "Restarting the engine…", actions: [], busy: true };
+        return {
+          title: it ? restartingOn(on) : "Restarting the engine…",
+          ...(update.long && { line: longRestartLine() }),
+          actions: [],
+          busy: true,
+        };
       case "rolled-back":
         return {
           title: it
@@ -328,7 +380,7 @@ export function engineCard(
           actions: [tryAgain(update, names !== null)],
         };
       case "failed": {
-        const { retry, otherWays } = FAILURES[update.reason];
+        const { retry } = FAILURES[update.reason];
         const { detail, missing, ssh } = update;
         if (update.asked !== true && !ssh) return checkFailed(update, state.connection);
         if (ssh === "other")
@@ -342,7 +394,6 @@ export function engineCard(
             line: "Its bots and chats are still there. Clawtrate keeps looking for it.",
             // An old engine has no word for a full disk: it only doesn't start.
             still: "If its disk is full, make some room first.",
-            otherWays: on,
             actions: [tryAgain(update, false)],
           };
         // It may still be updating there: nothing is offered over it.
@@ -374,20 +425,48 @@ export function engineCard(
               still: `${On} still runs the version it had.`,
             }),
           ...(ssh && retry && stops && { still: stops }),
-          ...((otherWays || (ssh && SSH_FAILURES[ssh])) && { otherWays: on }),
           actions: retry ? [tryAgain(update, names !== null)] : [],
         };
       }
     }
-  if (!behind) return null;
-  const title = it
-    ? `Clawtrate ${behind.version} on ${on} is older than this app (${behind.app})`
-    : `Engine ${behind.version} is behind Clawtrate ${behind.app}`;
+  let title: string;
+  if (behind) {
+    title = it
+      ? `Clawtrate ${behind.version} on ${on} is older than this app (${behind.app})`
+      : `Engine ${behind.version} is behind Clawtrate ${behind.app}`;
+  } else {
+    // A check on the computer's page can find a release newer than the app too.
+    const { connection } = state;
+    if (
+      !connection.engine ||
+      connection.bundledEngine ||
+      connection.status !== "connected" ||
+      connection.saved ||
+      !connection.canManage ||
+      !connection.serverVersion
+    )
+      return null;
+    if (
+      update?.phase === "failed" &&
+      !update.asked &&
+      !update.ssh &&
+      !canRetryEngineCheck(update.reason)
+    )
+      return checkFailed(update, connection);
+    if (
+      update?.phase !== "available" ||
+      update.current !== connection.serverVersion ||
+      !update.newest ||
+      update.newest === update.current
+    )
+      return null;
+    title = `Engine ${update.newest} is available`;
+  }
   // The check is out: nothing is offered until the engine answers it.
   if (update === undefined || unasked(update) || update.phase === "checking")
     return { title, actions: [] };
   if (unanswered && !overSsh)
-    return { title, line: whyOf(update.reason, state.connection), otherWays: on, actions: [] };
+    return { title, line: whyOf(update.reason, state.connection), actions: [] };
   if (update.phase === "current")
     return {
       title: `${it ?? "The engine"} is on ${update.current}, the newest release.`,
@@ -399,7 +478,9 @@ export function engineCard(
       title: `${update.to} is installed. ${it ?? "The engine"} starts on it the next time it restarts.`,
       actions: [],
     };
-  const line = stops ?? `Updating restarts ${it ?? `the engine on ${on}`} for about a minute.`;
+  const line =
+    stops ??
+    `Updating restarts ${it ?? `the engine on ${on}`}. This usually takes about a minute. With a long chat history it can take longer.`;
   const press = it ? `Update ${it}` : "Update engine";
   if (overSsh)
     return {

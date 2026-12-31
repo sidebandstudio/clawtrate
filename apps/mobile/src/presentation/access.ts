@@ -4,9 +4,15 @@
 // can't answer while it writes shows the same line for answering (`need: "answer"`), in the
 // desktop card's words.
 
-import { ADMIN_NEEDS_PROTECTED, protectedGatewayUrl, type ConnectionState } from "@clawtrate/core";
+import {
+  ADMIN_NEEDS_PROTECTED,
+  protectedGatewayUrl,
+  type ClawtrateState,
+  type ConnectionState,
+} from "@clawtrate/core";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { QUESTION_WORDS } from "../../../../packages/ui/src/cards/question-draft.ts";
+import { liveRead } from "../../../../packages/ui/src/task-model.ts";
 
 /**
  * Where this phone's access stands: it holds what is needed (`operate`, so sending, stopping and
@@ -34,6 +40,22 @@ export function phoneAccess(connection: ConnectionState, need: Need = "write"): 
  */
 export const gatewayOwnsUnread = (connection: ConnectionState) =>
   connection.status === "connected" && connection.canOperate;
+
+/**
+ * Whether the tasks listed are as the engine has them now. Also while older ones are still to come:
+ * a task that isn't listed says nothing then.
+ */
+export const tasksCurrent = ({
+  connection,
+  discovery,
+}: Pick<ClawtrateState, "connection" | "discovery">): boolean =>
+  connection.status === "connected" &&
+  (discovery.status === "ready" ||
+    (discovery.partial && liveRead(discovery.botsRead ?? null, connection) !== null));
+
+/** Older tasks are on their way: one that isn't listed may be among them. */
+export const tasksToCome = ({ discovery }: Pick<ClawtrateState, "discovery">): boolean =>
+  discovery.partial && discovery.status === "loading";
 
 export const ACCESS_WORDS = { adminNeeded: "Admin access needed" } as const;
 

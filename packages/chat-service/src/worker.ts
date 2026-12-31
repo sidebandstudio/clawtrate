@@ -10,6 +10,7 @@ import type {
 } from "./cloudflare.ts";
 import { createSeal } from "./crypto.ts";
 import {
+  Awake,
   createHandler,
   createInstallationRoom,
   createSocketLimit,
@@ -33,6 +34,7 @@ import {
 } from "./handler.ts";
 import { LISTENER_PATH, PING, PONG } from "./listener/protocol.ts";
 import type { CallAnswer } from "./slack.ts";
+import { SlackRoom } from "./slack-room.ts";
 
 /** The host's settings, by name. Only the host holds a value. */
 export interface Env {
@@ -73,11 +75,13 @@ const ENGINE_CALLS = [
   "readOver",
   "returned",
   "revoked",
+  "takeBack",
   "unrevoked",
 ] as const satisfies (keyof EnginePort)[];
 const LISTENER_CALLS = ["call"] as const satisfies (keyof ListenerPort)[];
 const INSTALLATION_CALLS = [
   "away",
+  "discordDeleted",
   "discordFile",
   "discordHeard",
   "discordInteraction",
@@ -88,6 +92,7 @@ const INSTALLATION_CALLS = [
   "fileTarget",
   "heardFile",
   "heardFileSent",
+  "held",
   "install",
   "hold",
   "link",
@@ -222,11 +227,17 @@ const keptIn = (storage: ObjectStorage, id: string): Kept => ({
 abstract class RoomObject<Room extends { wake(): Promise<void> }> {
   protected readonly state: ObjectState;
   readonly #env: Env;
+  protected readonly awake: Awake;
   #room: Room | undefined;
 
   constructor(state: ObjectState, env: Env) {
     this.state = state;
     this.#env = env;
+    // Told here too: after a timer nothing else may come for a long time.
+    this.awake = new Awake(Date.now, (seconds) => {
+      meterOf(env).count("awake", seconds);
+      this.tally(0);
+    });
   }
 
   protected abstract make(id: string, parts: Parts, host: RoomHost): Room;
@@ -239,9 +250,13 @@ abstract class RoomObject<Room extends { wake(): Promise<void> }> {
     const kept = meterOf(this.#env).counted(keptIn(storage, id));
     const background = (work: Promise<unknown>) =>
       this.state.waitUntil(
-        work.catch(() => console.log("Work failed.")).finally(() => this.tally(0)),
+        this.awake
+          .during(() => work)
+          .catch(() => console.log("Work failed."))
+          .finally(() => this.tally(0)),
       );
-    this.#room = this.make(id, partsOf(this.#env), { kept, background });
+    const after: RoomHost["after"] = (ms, then) => this.awake.after(ms, then);
+    this.#room = this.make(id, partsOf(this.#env), { kept, background, after });
     return this.#room;
   }
 
@@ -257,7 +272,7 @@ abstract class RoomObject<Room extends { wake(): Promise<void> }> {
   }
 
   async alarm(): Promise<void> {
-    await this.room()?.wake();
+    await this.awake.during(() => this.room()?.wake());
     this.tally(1);
     const { storage } = this.state;
     for (const [key] of storage.kv.list({ prefix: "" })) if (key !== "room") return;
@@ -306,7 +321,7 @@ abstract class SocketObject<Room extends SocketRoom> extends RoomObject<Room> {
     const id = request.headers.get(ROOM)!;
     const room = this.room(id)!;
     if (new URL(request.url).pathname !== "/socket") {
-      const answer = await answerCall(room, this.calls, request);
+      const answer = await this.awake.during(() => answerCall(room, this.calls, request));
       this.tally(0);
       return answer;
     }
@@ -319,7 +334,8 @@ abstract class SocketObject<Room extends SocketRoom> extends RoomObject<Room> {
     return new Response(null, { status: 101, webSocket: pair[0] } as ResponseInit);
   }
   async webSocketMessage(socket: WorkerSocket, data: unknown): Promise<void> {
-    await this.room(attached(socket)?.room)?.message(this.#wrap(socket), data);
+    const room = this.room(attached(socket)?.room);
+    await this.awake.during(() => room?.message(this.#wrap(socket), data));
     // Twenty of them count as one request.
     this.tally(1 / 20);
   }
@@ -350,7 +366,9 @@ export class ListenerObject extends SocketObject<ListenerRoom> {
     const given = request.headers.get(FILE);
     if (given === null || !request.body) return super.fetch(request);
     const file = JSON.parse(decodeURIComponent(given)) as Parameters<ListenerPort["file"]>[0];
-    const answer = await this.room(request.headers.get(ROOM))!.file(file, request.body);
+    const { body } = request;
+    const room = this.room(request.headers.get(ROOM))!;
+    const answer = await this.awake.during(() => room.file(file, body));
     this.tally(0);
     return Response.json(answer);
   }
@@ -362,7 +380,8 @@ export class InstallationObject extends RoomObject<ReturnType<typeof createInsta
   }
   async fetch(request: Request): Promise<Response> {
     const room = this.room(request.headers.get(ROOM))!;
-    const answer = await answerCall(room, INSTALLATION_CALLS, request);
+    if (room instanceof SlackRoom) room.expire();
+    const answer = await this.awake.during(() => answerCall(room, INSTALLATION_CALLS, request));
     this.tally(0);
     return answer;
   }
@@ -400,12 +419,17 @@ export default {
 };
 
 async function answered(request: Request, env: Env): Promise<Response> {
+  sockets.expire();
   const { origin, pathname } = new URL(request.url);
   // The page in front has addresses of its own as well, one for each time it was put up.
-  if (origin !== new URL(env.CHAT_ORIGIN).origin) return new Response(null, { status: 404 });
+  if (origin !== new URL(env.CHAT_ORIGIN).origin) {
+    handler?.expire();
+    return new Response(null, { status: 404 });
+  }
   const listens = pathname === LISTENER_PATH && Boolean(env.DISCORD_LISTENER_KEY);
   const id = listens ? LISTENER : engineIdOf(pathname);
   if (id !== null) {
+    handler?.expire();
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
       return new Response(null, { status: 426 });
     const network = networkOf(request.headers.get("cf-connecting-ip") ?? "");

@@ -32,10 +32,12 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { CHAT_LINK_SCHEME } from "../packages/core/src/chat-link.ts";
-import { debuggingPort } from "./desktop-driver.ts";
+import { debuggingPort, ownWindow } from "./desktop-driver.ts";
 import { CHECKOUT, launchArgs, launchPlace, packagedExecutable } from "./global-setup.ts";
+import { exitOf } from "./overlay-diagnostics.ts";
 import { quitWithin, withCleanup } from "./quit.ts";
-import { askToClose, forceEnd, mainWindowTitle } from "./windows.ts";
+import { runsEnded } from "./runs-ended.ts";
+import { askToClose, forceEnd, mainWindowTitle, openQuestion } from "./windows.ts";
 
 test.skip(
   process.platform !== "win32",
@@ -263,12 +265,9 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
   await withCleanup(
     async () => {
       view = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(data, copy)}`);
-      await expect
-        .poll(() => view!.contexts().flatMap((context) => context.pages()).length)
-        .toBeGreaterThan(0);
-      const page = view.contexts().flatMap((context) => context.pages())[0]!;
+      const page = await ownWindow(view, () => exitOf(copy));
       await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
-      const { botId, gatewayId, words } = await makeBot(page);
+      const { botId, gatewayId, words, state } = await makeBot(page);
       const link = `${CHAT_LINK_SCHEME}://chat?bot=${botId}&gateway=${gatewayId}&text=${encodeURIComponent(words)}`;
       await recordKeydowns(page);
       const keydowns = () =>
@@ -399,6 +398,11 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
         timeout: 15_000,
       });
       expect((await keydowns()).at(-1)?.repeat, "the new press came as one").toBe(false);
+      // The chat shows the words before the engine has them. The reply says that their run began.
+      await expect(
+        transcript.getByText("Hello from the scripted bot.", { exact: true }),
+      ).toHaveCount(1, { timeout: 30_000 });
+      await runsEnded(state);
     },
     async () => {
       // The helper lets Enter go as it ends.
@@ -428,14 +432,18 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
           async () => {},
           15_000,
         ));
+      const why = quit || refused !== null ? "" : `: ${openQuestion(copy.pid!)}`;
       if (!quit) forceEnd(copy.pid!);
       expect(refused, "asking the copy to close").toBeNull();
-      expect(quit, "the copy quit within 15 seconds").toBe(true);
+      expect(quit, `the copy quit within 15 seconds${why}`).toBe(true);
     },
   );
 });
 
-/** A bot of the test's own, made over the window's bridge, and the words its link carries. */
+/**
+ * A bot of the test's own, made over the window's bridge, the words its link carries, and a read of
+ * the state the window has from the main process.
+ */
 async function makeBot(page: Page) {
   const call = <T>(name: "hello" | "send", command?: object) =>
     page.evaluate(
@@ -474,7 +482,7 @@ async function makeBot(page: Page) {
   await expect(
     page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) }),
   ).toBeVisible({ timeout: 20_000 });
-  return { botId, gatewayId: gatewayId!, words: `Held key check ${nonce}` };
+  return { botId, gatewayId: gatewayId!, words: `Held key check ${nonce}`, state };
 }
 
 /**

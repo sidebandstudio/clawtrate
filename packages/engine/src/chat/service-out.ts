@@ -267,10 +267,11 @@ export class ChatOut {
         if ("files" in piece && what === undefined) {
           const handed: string[] = [];
           for (const file of piece.files) {
+            if (!holds()) break;
             const given = await files.give(linkId, taskId, file);
             if (typeof given === "object" && "id" in given) handed.push(given.id);
           }
-          if (handed.length < piece.files.length) {
+          if (holds() && handed.length < piece.files.length) {
             sent = { outcome: "failed", why: "refused" };
             break;
           }
@@ -284,6 +285,7 @@ export class ChatOut {
           eventId,
           linkId,
           ...(reply && { reply: reply.token }),
+          ...(piece === pieces.at(-1) && { last: true as const }),
           what: what!,
         };
         const result = await socket.ask({ kind: "send", ...call });

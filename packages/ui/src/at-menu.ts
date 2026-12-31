@@ -5,6 +5,7 @@
 // was typed, then the rest, before the menu is cut to the rows it shows; within each, and for a
 // bare "@", the order is as the menu put them (`atMenuRows`).
 import { MAX_SHOWN, type ClawtrateBridge, type LinkedThread, type MenuRow } from "@clawtrate/core";
+import { folded } from "./menu-rows.ts";
 
 /** The most keys one `linkTasks` takes (the bridge's own bound). */
 export const LINK_BATCH = 200;
@@ -34,6 +35,7 @@ export const NO_LONGER_ASKED = "This menu was read again.";
 /** What the menu says when more rows match than it shows (`shown`: how many it shows). */
 export const AT_MENU_WORDS = {
   more: (shown: number) => `Showing ${shown} matches. Type more to narrow the list.`,
+  partial: "Some of the bot's files weren't searched, so one may be missing.",
   unavailable: "Couldn't load the list.",
 } as const;
 
@@ -82,7 +84,7 @@ function closeness(row: MenuRow, typed: string): number {
   // The same words `matches` reads: a thread and a file by their name, anything else by its
   // insert too.
   const words = [row.name, ...(row.kind === "thread" || row.kind === "file" ? [] : [row.insert])];
-  const lower = words.map((word) => word.toLowerCase());
+  const lower = words.map(folded);
   if (lower.includes(typed)) return 0;
   if (lower.some((word) => word.startsWith(typed))) return 1;
   return 2;
@@ -93,7 +95,7 @@ function closeness(row: MenuRow, typed: string): number {
  * across bots, routines, files and tasks, each in the order given. Nothing typed: as given.
  */
 export function closestFirst(rows: readonly MenuRow[], query: string): MenuRow[] {
-  const typed = query.toLowerCase();
+  const typed = folded(query);
   if (!typed) return [...rows];
   return rows
     .map((row, at) => ({ row, at, rank: closeness(row, typed) }))

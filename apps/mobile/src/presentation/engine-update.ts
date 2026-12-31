@@ -1,30 +1,42 @@
 // The engine's own update from iPhone Settings (F-791): what each phase of `engineUpdate` says
 // and what it offers to press. Pure, so the unit tests cover it.
 
-import type {
-  ClawtrateState,
-  EngineUpdateDetail,
-  EngineUpdateFailure,
-  EngineUpdateState,
+import {
+  longRestartLine,
+  notBackLine,
+  type ClawtrateState,
+  type EngineUpdateDetail,
+  type EngineUpdateFailure,
+  type EngineUpdateState,
 } from "@clawtrate/core";
 import {
   MAKE_ROOM,
   UPDATE_REASONS,
   updateDiskFull,
+  updateInApp,
   updateNoRoom,
   updateUnexpected,
   updateUnfinished,
+  updateWaits,
 } from "../../../../packages/engine/src/update-words.ts";
+import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
+import { ENGINE_PROGRAM } from "../../../../packages/ui/src/setup/machine-words.ts";
 
 export const updateOn = (computer: string) => `Update Clawtrate on ${computer}`;
 /** Where the phone says a dropped connection, while the update restarts the engine. */
 export const restartingOn = (computer: string) => `${atStart(computer)} is restarting Clawtrate…`;
-export const UPDATE_COMMAND = "clawtrate-engine update";
+export const UPDATE_COMMAND = `${ENGINE_PROGRAM} update`;
 
 /** The engine's update has restarted it: the drop is expected, with nothing to retry. */
 export const engineRestarting = (state: ClawtrateState) =>
   state.connection.status !== "connected" && state.engineUpdate?.phase === "restarting";
+
+/** Updates are an Owner's: the rest are offered none. */
+export const mayUpdateEngine = (
+  { engine, sample }: { engine?: true; sample?: unknown },
+  connection: ClawtrateState["connection"],
+) => engine === true && !sample && connection.canManage && runsComputer(connection);
 
 export type UpdatePress =
   | { type: "checkEngineUpdate" }
@@ -35,8 +47,10 @@ export type UpdateButton = { id: string; label: string; press: UpdatePress };
 export type UpdateView = {
   /** The state, first. */
   title: string;
-  /** Its one grey sentence, which may name `UPDATE_COMMAND`. */
+  /** Its one grey sentence. */
   line?: string;
+  /** Only `UPDATE_COMMAND` there helps, under Other ways. */
+  otherWays?: true;
   /** The one filled button. */
   primary?: UpdateButton;
   secondary: UpdateButton[];
@@ -70,10 +84,13 @@ const start = (label: string): UpdateButton => ({
   press: { type: "updateEngine" },
 });
 
-/** Each failure's grey sentence, given the computer's name, and whether Try again can help. */
+/**
+ * Each failure's grey sentence, given the computer's name, whether Try again can help, and whether
+ * the command there can.
+ */
 const FAILURES: Record<
   EngineUpdateFailure,
-  { line: (computer: string) => string; then: "again" | null }
+  { line: (computer: string) => string; then: "again" | null; otherWays?: true }
 > = {
   "no-feed": { line: () => UPDATE_REASONS["no-feed"], then: "again" },
   "bad-signature": { line: () => UPDATE_REASONS["bad-signature"], then: "again" },
@@ -91,14 +108,14 @@ const FAILURES: Record<
     then: null,
   },
   "not-supported": {
-    line: (on) =>
-      `${atStart(on)} can't update Clawtrate from the app, so run ${UPDATE_COMMAND} there.`,
+    line: (on) => `${atStart(on)} can't update Clawtrate from the app.`,
     then: null,
+    otherWays: true,
   },
   "not-available": {
-    line: (on) =>
-      `Clawtrate on ${on} is too old to update from the app, so run ${UPDATE_COMMAND} there once.`,
+    line: (on) => `Clawtrate on ${on} is too old to update from the app.`,
     then: null,
+    otherWays: true,
   },
   "not-allowed": {
     line: (on) => `This device isn't allowed to update Clawtrate on ${on}.`,
@@ -106,7 +123,7 @@ const FAILURES: Record<
   },
   "not-connected": { line: (on) => `${atStart(on)} isn't connected.`, then: "again" },
   "not-running": {
-    line: (on) => `Clawtrate on ${on} hasn't come back after 5 minutes.`,
+    line: (on) => notBackLine(`Clawtrate on ${on}`),
     then: "again",
   },
   // The command refuses there too.
@@ -124,6 +141,7 @@ const DETAILS: Record<EngineUpdateDetail, (on: string, missing: number | undefin
   "disk-full": (on) => `${updateDiskFull(`on ${on}`)} ${MAKE_ROOM}`,
   unfinished: (on) => updateUnfinished(`on ${on}`),
   unexpected: (on) => updateUnexpected(on),
+  "in-app": (on) => updateInApp(`on ${on}`),
 };
 
 /**
@@ -189,7 +207,7 @@ export function updateView(
       if (working.length === 0)
         return {
           title,
-          line: `Updating restarts Clawtrate on ${computer} for about a minute.`,
+          line: "This usually takes about a minute. With a long chat history it can take longer.",
           primary: start(updateOn(computer)),
           secondary: [],
         };
@@ -212,14 +230,19 @@ export function updateView(
       return {
         title: `Updating Clawtrate on ${computer}…`,
         line: update.waitsForBots
-          ? "Waiting for the bots to finish before restarting. Updating now stops them."
+          ? updateWaits(connected)
           : "Downloading and checking the new version.",
         // Not while the connection is lost: Update now couldn't reach the engine.
         secondary: update.waitsForBots && connected ? [NOW] : [],
         busy: true,
       };
     case "restarting":
-      return { title: restartingOn(computer), secondary: [], busy: true };
+      return {
+        title: restartingOn(computer),
+        ...(update.long && { line: longRestartLine() }),
+        secondary: [],
+        busy: true,
+      };
     case "updated":
       return {
         title: update.atNextStart
@@ -234,11 +257,14 @@ export function updateView(
         secondary: [],
       };
     case "failed": {
-      const { line, then } = FAILURES[update.reason];
+      const { line, then, otherWays } = FAILURES[update.reason];
       if (!update.asked)
         return {
           title: `Couldn't check for updates on ${computer}.`,
-          ...(update.reason !== "failed" && { line: line(computer) }),
+          ...(update.detail === "in-app"
+            ? { line: DETAILS["in-app"](computer, undefined) }
+            : update.reason !== "failed" && { line: line(computer) }),
+          ...(otherWays && { otherWays }),
           ...(then === "again" && { primary: CHECK }),
           secondary: [],
         };
@@ -249,6 +275,7 @@ export function updateView(
           : update.detail
             ? DETAILS[update.detail](computer, update.missing)
             : line(computer),
+        ...(otherWays && { otherWays }),
         ...(then === "again" && { primary: AGAIN }),
         secondary: [],
       };

@@ -1,14 +1,17 @@
 // What touching and holding a message offers on iPhone (F-067's reply, F-243, F-260, F-283), and
 // what each choice shows: Reply and React where the connection writes and the gateway has them,
-// Reply never on an engine, which keeps no reply's reference, Copy and Select Text always. A reply names one message of the task it is written in; a
-// reaction you chose shows at once and goes back if the gateway refuses it; a line of your
-// message that starts with ">" reads as a block quote, and Add to Chat writes the words it is
-// given that way. The words, the reactions offered and the text a Copy takes are the desktop's
-// (`packages/ui/src/message-words.ts`). Pure, so the unit tests cover it.
+// Reply never on an engine, which keeps no reply's reference, Copy and Select Text always, and
+// Make routine on your own plain message where you may make routines (#5961). A reply names one
+// message of the task it is written in; a reaction you chose shows at once and goes back if the
+// gateway refuses it; a line of your message that starts with ">" reads as a block quote, and Add
+// to Chat writes the words it is given that way. The words, the reactions offered and the text a
+// Copy takes are the desktop's (`packages/ui/src/message-words.ts`). Pure, so the unit tests cover
+// it.
 
 import type { MessageReaction, ReplyReference, Transcript } from "@clawtrate/core";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import {
+  BRANCH_TASK,
   messageOf,
   REACTIONS,
   replyQuoteWords,
@@ -17,10 +20,12 @@ import { quotedAs, quotedInside, type Sent } from "../../../../packages/ui/src/w
 import type { ChatMenuRow } from "./chat-menu.ts";
 
 export const MESSAGE_ACTION_WORDS = {
+  branch: BRANCH_TASK,
   reply: "Reply",
   react: "React",
   copy: "Copy",
   select: "Select Text",
+  routine: "Make Routine",
   reading: "Reading…",
   tryAgain: "Try again",
   copyShown: "Copy shown text",
@@ -37,12 +42,12 @@ export const MESSAGE_ACTION_WORDS = {
 } as const;
 
 /** One choice in a message's menu. */
-export type MessageAction = "reply" | "react" | "copy" | "select";
+export type MessageAction = "branch" | "reply" | "react" | "copy" | "select" | "routine";
 
 /**
  * A message's menu, in its order: Reply and React only where the connection writes, Reply only
  * where a reply keeps what it answers, React only where the gateway has reactions; Copy and
- * Select Text always, on a connection that only reads too.
+ * Select Text always, on a connection that only reads too; then Make routine where it may.
  */
 export function messageActions(can: {
   writes: boolean;
@@ -51,19 +56,26 @@ export function messageActions(can: {
   replies?: boolean;
   /** It has words to take: a message of files alone has none to copy or select. */
   words?: boolean;
+  /** Your plain message, where you may make a routine from it (`routineWords`). */
+  routine?: boolean;
+  branch?: boolean;
 }): MessageAction[] {
   const actions: MessageAction[] = [];
   if (can.writes && can.replies !== false) actions.push("reply");
   if (can.writes && can.reacts) actions.push("react");
   if (can.words !== false) actions.push("copy", "select");
+  if (can.writes && can.words !== false && can.branch) actions.push("branch");
+  if (can.routine) actions.push("routine");
   return actions;
 }
 
 const MESSAGE_SYMBOLS: Record<MessageAction, string> = {
+  branch: "arrow.triangle.branch",
   reply: "arrowshape.turn.up.left",
   react: "face.smiling",
   copy: "doc.on.doc",
   select: "selection.pin.in.out",
+  routine: "clock",
 };
 
 /**
@@ -249,10 +261,14 @@ export function withQuote(draft: string, words: string): string {
   return `${before === "" ? "" : `${before}\n\n`}${asQuote(words)}\n\n`;
 }
 
-/** The part of a message's text that is selected; all of it when nothing is. */
-export function selectedText(text: string, selection: { start: number; end: number } | null) {
-  if (!selection) return text;
+/** The part of a message's text that is selected, as `take` gives it; all of it when nothing is. */
+export function selectedText(
+  text: string,
+  selection: { start: number; end: number } | null,
+  take = (whole: string, start: number, end: number) => whole.slice(start, end),
+) {
+  if (!selection) return take(text, 0, text.length);
   const start = Math.max(0, Math.min(selection.start, selection.end));
   const end = Math.min(text.length, Math.max(selection.start, selection.end));
-  return end > start ? text.slice(start, end) : text;
+  return end > start ? take(text, start, end) : take(text, 0, text.length);
 }

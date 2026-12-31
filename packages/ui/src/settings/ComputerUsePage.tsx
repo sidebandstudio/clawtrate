@@ -31,9 +31,19 @@ import { Avatar } from "../Avatar.tsx";
 import { runsComputer } from "../access.ts";
 import { Dialog } from "../bots/Dialog.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "../bots/MacLevel.tsx";
+import { isElsewhere, MAC_CHANGE_WORDS, useMacChange } from "../bots/mac-change.ts";
+import { answerLost } from "../connections/words.ts";
 import { useAnnouncer } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { allowedOn, availableMac, availableScreen, machineName } from "../format.ts";
+import {
+  allowedOn,
+  availableMac,
+  availableScreen,
+  exactDate,
+  fullDate,
+  sentence,
+  sessionMac,
+} from "../format.ts";
 import { ALLOWED_LABEL } from "../bots/rule-words.ts";
 import { DOCS_URL } from "../help-prompt.ts";
 import {
@@ -50,9 +60,13 @@ import {
 import { addLinkWords } from "../link-words.ts";
 import { railTaskTitle } from "../rail-task-title.ts";
 import { CoveredBot } from "../settings-close.ts";
-import { botListStamp, screenStamp, shownStamp } from "../stamp.ts";
+import { botListStamp, sameShown, screenStamp, shownStamp, type ShownStamp } from "../stamp.ts";
+import { liveRead } from "../task-model.ts";
 import mark from "../assets/logo-mark.png";
+import type { OpenTask } from "./BotTeams.tsx";
 import { InfoSheet } from "./InfoSheet.tsx";
+import { macSession, macSessionWords, sessionTitle } from "./mac-session.ts";
+import { useMacWaited } from "./mac-waited.ts";
 import {
   RowState,
   SettingsCard,
@@ -102,16 +116,10 @@ export const computerUseGone = (
   (state.bots.length > 0 || botListStamp(state.connection, state.discovery) !== null) &&
   !offersMac(state, host);
 
-/** The Mac as the page names it: this Mac, or the computer whose engine is in use. */
-const macOf = (connection: ClawtrateState["connection"]): string =>
-  connection.otherComputer?.current || !connection.scopes.includes("owner")
-    ? machineName(connection)
-    : "this Mac";
-
 export const computerUseWords = {
   head: (mac: string) => `Let bots use ${mac}`,
   lead: (mac: string, mayChange: boolean) =>
-    `A bot asks before it uses ${mac}, unless ${mayChange ? "you turn it on here" : "it’s on below"}. You stay in control of each session.`,
+    `A bot asks before it uses ${mac}, unless ${mayChange ? "you allowed the task or turned the bot on here" : "the task was allowed or the bot is on below"}. You stay in control of each session.`,
   guide: "How it works",
   permissionsGuide: "How Mac permissions work",
   section: "Computer use",
@@ -123,11 +131,11 @@ export const computerUseWords = {
     ],
     [
       "2. Set up the Mac",
-      "Screen Recording lets a bot see the screen. Accessibility lets it click and type.",
+      "Screen Recording lets a bot see the screen. Accessibility lets it click and type. Clawtrate needs both, even for a bot on View only.",
     ],
     [
-      "3. Approve a task",
-      "A bot asks before each session, unless you let it go ahead. You can watch, take control or stop.",
+      "3. Approve access",
+      "Choose how long to allow access from the options shown. You can watch, take control or stop.",
     ],
   ],
   readGuide: "Read the guide",
@@ -137,7 +145,28 @@ export const computerUseWords = {
   noneHere: "None of your bots is on this Mac.",
   // What each bot's switch means, under its name.
   asks: "Ask every time",
+  asksBut: (tasks: number) => `Asks, except in ${tasks === 1 ? "1 task" : `${tasks} tasks`}`,
+  // Where the engine doesn't say which tasks were allowed.
+  asksUntold: "Asks, unless its task was allowed",
   allowed: ALLOWED_LABEL,
+  // On this Mac's own page, once a bot goes ahead everywhere; `tasks` are those of the others.
+  goAheadHere: (bots: number, tasks: number) =>
+    `${bots === 1 ? "1 bot" : `${bots} bots`}${tasks > 0 ? ` and ${tasks === 1 ? "1 task" : `${tasks} tasks`}` : ""} can start a session without asking.`,
+  // The tasks whose own yes stands (“Allow for this task”), each with the way to end it.
+  tasks: "Tasks allowed without asking",
+  taskLine: (bot: string, mac: string, looks: boolean, apart = "", settled = false) =>
+    sentence(
+      `${bot} may ${looks ? "see" : "use"} ${mac} in this ${settled ? "settled " : ""}task${apart && `, ${apart}`}`,
+    ),
+  // What tells it from another of its bot with the same title.
+  started: (when: string) => `started ${when}`,
+  nth: (n: number, of: number) => `${n} of ${of}`,
+  remove: "Remove",
+  removeFrom: (task: string) => `Remove access from ${task}`,
+  // To see first which chat it is.
+  openThe: (task: string) => `Open task ${task}`,
+  removed: "The bot asks again in that task.",
+  tasksOlder: (mac: string) => `To remove one here, update the engine on ${mac}.`,
   // Said where this device may not change the switches: who can, and where.
   ownerOnly: (on: string) => `Only the owner can change this, on ${on}.`,
   on: "On",
@@ -145,15 +174,14 @@ export const computerUseWords = {
   permissions: (mac: string) =>
     `The first time a bot needs Screen Recording or Accessibility, its task offers to open System Settings on ${mac}. Only you can approve a macOS permission.`,
   macPermissions: "Mac permissions",
-  recording: "Screen Recording",
-  recordingLine: "See what’s on the screen.",
-  accessibility: "Accessibility",
+  ...macSessionWords,
+  recordingLine: "See the main display while it’s awake and the Mac is unlocked.",
   accessibilityLine: "Move the pointer, click and type.",
+  // After it while a bot is on View only: what Clawtrate needs isn't what that bot may do.
+  accessibilityViewOnly:
+    "Clawtrate needs it for View only bots too. They still can’t click or type.",
   approve: "Only you can approve a macOS permission. Choose one to open it in System Settings.",
   session: "During a session",
-  // The session that is running, above the rest: whose it is, in which chat, and what to do.
-  using: (bot: string, looks: boolean) => `${bot} is ${looks ? "viewing" : "using"} this Mac`,
-  waits: "Waiting while you use the Mac",
   watchIt: "Watch",
   stopIt: "Stop",
   stopped: "Computer use stopped.",
@@ -164,7 +192,7 @@ export const computerUseWords = {
   // Where nobody can watch from here, only that computer's own menu bar stops a session.
   stop: "Stop a session",
   stopLine: (mac: string) => `Choose Stop computer use from the Clawtrate menu bar icon on ${mac}.`,
-  failed: "Couldn’t change Mac access.",
+  failed: MAC_CHANGE_WORDS.failed,
   // The first card while macOS says a permission isn't given, and the card its button opens.
   setUp: "Set up this Mac",
   finish: "Finish setup",
@@ -175,15 +203,21 @@ export const computerUseWords = {
   close: "Close",
   done: "Done",
   givePermissions: "Give two macOS permissions",
+  macApp: "The Mac app runs on Apple silicon and Intel Macs with macOS 13 or later.",
   openSettings: "Open System Settings",
   openSettingsFor: (permission: string) => `Open System Settings for ${permission}`,
   turnOn:
     "Turn on Clawtrate in the list that opens. If macOS offers to quit and reopen Clawtrate, choose Later.",
   unknown: (permission: string) => `Clawtrate can’t tell right now whether ${permission} is on.`,
   tryIt: "Try it",
+  // In its place where a task waited for this Mac while the page was open.
+  back: "Go back to the task",
+  backLine: (bot: string, task: string) =>
+    `${bot} asked to use this Mac in “${task}”. Going back sends nothing.`,
+  openTask: "Open task",
   // `already` is what the bot may do in that chat without asking, by the chat's own yes.
   tryLine: (bot: string, asks: boolean, already?: "use" | "see") =>
-    `Opens a chat with ${bot}. ${already ? `${bot} may already ${already} this Mac in that chat. ` : asks ? `${bot} asks before it uses this Mac. ` : ""}Nothing is sent until you press Send.`,
+    `Opens ${bot}’s main chat with an example. ${already ? `${bot} may already ${already} this Mac in that chat. ` : asks ? `${bot} asks before it uses this Mac. ` : ""}Nothing is sent until you press Send.`,
   makeBotFirst: "Make a bot first, then try it here.",
   makeBotHere: "Make a bot on this Mac first, then try it here.",
   tryWords: "Take a screenshot and tell me what you see.",
@@ -191,8 +225,22 @@ export const computerUseWords = {
   goAhead: "Let a bot go ahead without asking",
   goAheadLine:
     "Bots ask before they use this Mac, unless you turn one on here. You can change this any time.",
+  // Some tasks have a yes of their own. One for a run ends with it, so the next run asks.
+  goAheadBut: (tasks: number, ends: boolean) =>
+    `Bots with their switch off ask in each run, except in ${tasks === 1 ? "1 task" : `${tasks} tasks`} you allowed. Turn a bot on for all its tasks, or close this to review${ends ? " or remove" : ""} the exceptions under “Tasks allowed without asking”.`,
+  // Where the engine doesn't say which tasks were allowed.
+  goAheadUntold:
+    "Bots ask before they use this Mac, unless you allowed the task or turn one on here. You can change this any time.",
 };
 const W = computerUseWords;
+
+/**
+ * How bots with their switch off ask for the Mac, where `tasks` of theirs have a yes of their own: said
+ * of a bot here and in its own settings, and of all of them on this Mac's page. Null where the engine
+ * doesn't tell (`told`), for what each of those says then.
+ */
+export const asksForMac = (tasks: number, told: boolean): string | null =>
+  tasks > 0 ? W.asksBut(tasks) : told ? W.asks : null;
 
 /** The card's picture: a Mac at work, with Clawtrate's own mark and a pointer. The same in every theme. */
 function MacPicture() {
@@ -249,6 +297,12 @@ const PERMISSIONS: [MacPermission, string, string, typeof ScreenIcon][] = [
   ["accessibility", W.accessibility, W.accessibilityLine, PointerIcon],
 ];
 
+/** What a permission is for, and why Accessibility is asked for where a bot may only look. */
+const permissionLine = (key: MacPermission, line: string, bots: readonly Bot[]): string =>
+  key === "accessibility" && bots.some((bot) => bot.macLevel === "view")
+    ? `${line} ${W.accessibilityViewOnly}`
+    : line;
+
 const STEP_ICONS = [BotIcon, GearIcon, PointerIcon];
 
 /**
@@ -256,7 +310,15 @@ const STEP_ICONS = [BotIcon, GearIcon, PointerIcon];
  * On or Off once macOS answers, so nothing under them moves. One the app can't tell is said to be so
  * to a screen reader.
  */
-function MacPermissionRows({ read, onHelp }: { read: MacPermissions | null; onHelp: () => void }) {
+function MacPermissionRows({
+  bots,
+  read,
+  onHelp,
+}: {
+  bots: readonly Bot[];
+  read: MacPermissions | null;
+  onHelp: () => void;
+}) {
   const permissions = useBridge().macPermissions!;
   return (
     <SettingsGroup
@@ -288,7 +350,7 @@ function MacPermissionRows({ read, onHelp }: { read: MacPermissions | null; onHe
               key={key}
               icon={<Mark />}
               title={title}
-              line={line}
+              line={permissionLine(key, line, bots)}
               value={
                 given === undefined ? (
                   read && <span className="visually-hidden">{W.unknown(title)}</span>
@@ -313,9 +375,12 @@ function BotRow({
   announce,
   at = "computer-use",
   choice = true,
+  tasks = 0,
   onOn,
 }: {
   bot: Bot;
+  /** How many of its tasks have a yes of their own. */
+  tasks?: number;
   /** The Mac as the bot's own switch names it; undefined where this device may not change it. */
   mac: string | undefined;
   announce: (text: string) => void;
@@ -326,32 +391,20 @@ function BotRow({
   /** Told once this bot's access has been turned on here. */
   onOn?: (botId: string) => void;
 }) {
-  const bridge = useBridge();
   const { connection } = useClawtrateState();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, change, clear, line } = useMacChange([bot], mac ?? "", announce);
   const on = bot.canUseMac === true;
-  const how = on ? W.allowed : W.asks;
+  const told = mac !== undefined && connection.macTaskAccess === true;
+  const how = on ? W.allowed : (asksForMac(tasks, told) ?? W.asksUntold);
   const level = useMacLevel(bot, mac ?? "", announce);
   const save = (next: boolean) => {
     // Never `disabled` while it saves: that would drop the keyboard from the row.
     if (busy) return;
-    setError(null);
     level.clear();
-    setBusy(true);
-    screenStamp(bridge, shownStamp(connection))
-      .then((stamp) => bridge.invoke({ type: "setBotComputer", botId: bot.id, on: next, stamp }))
-      .then(
-        () => {
-          announce(next ? "Mac access on" : "Mac access off");
-          if (next) onOn?.(bot.id);
-        },
-        () => {
-          setError(W.failed);
-          announce(W.failed);
-        },
-      )
-      .finally(() => setBusy(false));
+    change(bot, { canUseMac: next }, { type: "setBotComputer", on: next }, () => {
+      announce(next ? "Mac access on" : "Mac access off");
+      if (next) onOn?.(bot.id);
+    });
   };
   if (mac === undefined)
     return (
@@ -369,7 +422,7 @@ function BotRow({
     <SettingsSwitchRow
       icon={<Avatar bot={bot} />}
       title={bot.name}
-      line={error ?? level.line ?? how}
+      line={line(bot.id) ?? level.line ?? how}
       beside={
         choice &&
         hasMacLevel(bot) && (
@@ -377,7 +430,7 @@ function BotRow({
             bot={bot}
             mac={mac}
             onChoose={(next) => {
-              setError(null);
+              clear();
               level.choose(next);
             }}
           />
@@ -482,7 +535,9 @@ function SetUpMac({
   first,
   mac,
   read,
+  waited,
   openBot,
+  openTask,
   onClose,
   fallbackFocus,
 }: {
@@ -491,12 +546,17 @@ function SetUpMac({
   first: string | undefined;
   mac: string | undefined;
   read: MacPermissions;
+  /** The task that waited for this Mac: the second step leads back to it, with no example. */
+  waited: { bot: Bot; task: Task } | null;
   openBot: ((botId: string) => void) | null;
+  openTask: OpenTask | null;
   onClose: () => void;
   fallbackFocus: RefObject<HTMLElement | null>;
 }) {
   const state = useClawtrateState();
   const permissions = useBridge().macPermissions!;
+  const allowedTasks = macTasks(bots, state.tasksByBot);
+  const told = state.connection.macTaskAccess === true;
   // Its own: what is said behind an open card isn't heard.
   const [announcer, announce] = useAnnouncer();
   const id = useId();
@@ -555,6 +615,7 @@ function SetUpMac({
               n={1}
               done={given}
               title={W.givePermissions}
+              line={W.macApp}
               testId="computer-use-setup-permissions"
             >
               <SettingsCard>
@@ -563,7 +624,7 @@ function SetUpMac({
                     key={key}
                     icon={<Mark />}
                     title={title}
-                    line={line}
+                    line={permissionLine(key, line, bots)}
                     testId={`computer-use-setup-${key}`}
                   >
                     {read[key] === true ? (
@@ -591,28 +652,53 @@ function SetUpMac({
               ))}
               {!given && <p>{W.turnOn}</p>}
             </Step>
-            <Step
-              n={2}
-              title={W.tryIt}
-              line={chosen ? W.tryLine(chosen.name, asks, already) : first}
-              testId="computer-use-setup-try"
-            >
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                data-testid="computer-use-try"
-                disabled={!given || !chosen || !openBot}
-                onClick={() => chosen && openBot && tryMac(state, chosen.id, openBot)}
+            {waited && openTask ? (
+              <Step
+                n={2}
+                title={W.back}
+                line={W.backLine(waited.bot.name, railTaskTitle(waited.task))}
+                testId="computer-use-setup-try"
               >
-                {W.tryIt}
-              </button>
-            </Step>
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  data-testid="computer-use-back"
+                  onClick={() => openTask(waited.bot.id, waited.task.key)}
+                >
+                  {W.openTask}
+                </button>
+              </Step>
+            ) : (
+              <Step
+                n={2}
+                title={W.tryIt}
+                line={chosen ? W.tryLine(chosen.name, asks, already) : first}
+                testId="computer-use-setup-try"
+              >
+                <button
+                  type="button"
+                  className="button"
+                  data-variant="primary"
+                  data-testid="computer-use-try"
+                  disabled={!given || !chosen || !openBot}
+                  onClick={() => chosen && openBot && tryMac(state, chosen.id, openBot)}
+                >
+                  {W.tryIt}
+                </button>
+              </Step>
+            )}
             {bots.length > 0 && (
               <Step
                 n="optional"
                 title={W.goAhead}
-                line={W.goAheadLine}
+                line={
+                  allowedTasks.length > 0
+                    ? W.goAheadBut(allowedTasks.length, told)
+                    : told
+                      ? W.goAheadLine
+                      : W.goAheadUntold
+                }
                 testId="computer-use-setup-bots"
               >
                 <SettingsCard>
@@ -622,6 +708,7 @@ function SetUpMac({
                       bot={bot}
                       mac={mac}
                       announce={announce}
+                      tasks={allowedTasks.filter((each) => each.bot.id === bot.id).length}
                       at="computer-use-setup"
                       choice={false}
                       onOn={setTurnedOn}
@@ -638,18 +725,198 @@ function SetUpMac({
   );
 }
 
-/** The chat whose bot has this Mac now, as the engine says it to who may watch; none otherwise. */
-export function macSession(
-  state: Pick<ClawtrateState, "connection" | "bots" | "tasksByBot">,
-): { bot: Bot; task: Task } | null {
-  const { connection, bots, tasksByBot } = state;
-  // What is running is known only while the engine answers. An added Mac's is never shown here.
-  if (connection.status !== "connected" || connection.otherComputer?.current) return null;
-  for (const bot of bots) {
-    const task = tasksByBot[bot.id]?.find((each) => each.usesMac);
-    if (task) return { bot, task };
+type AllowedTask = {
+  bot: Bot;
+  task: Pick<Task, "key" | "title" | "isMain" | "createdAt">;
+  settled?: boolean | undefined;
+};
+
+/**
+ * Each task with a yes of its own to this Mac, whose bot asks everywhere else. A settled one keeps
+ * its yes for when it is reopened, so it is here too, after the bot's open ones.
+ */
+export const macTasks = (
+  bots: readonly Bot[],
+  tasksByBot: ClawtrateState["tasksByBot"],
+): AllowedTask[] =>
+  macBots(bots)
+    .filter((bot) => bot.canUseMac !== true)
+    .flatMap((bot) => [
+      ...(tasksByBot[bot.id] ?? [])
+        .filter((task) => task.mayUseMac === true)
+        .map((task) => ({ bot, task })),
+      ...(bot.settledMac ?? []).map((task) => ({ bot, task, settled: true })),
+    ]);
+
+/**
+ * What tells each of those tasks from another with its title and its bot's name, by key: when it was
+ * started, to the second where the minute is the same, and where even that is, its number, the oldest
+ * first. The order of the rows changes none of it. A task that only one row could mean has none.
+ */
+function macTasksApart(tasks: AllowedTask[]): Map<string, string> {
+  const apart = new Map<string, string>();
+  const madeAt = (row: AllowedTask) => row.task.createdAt ?? null;
+  const named = Map.groupBy(tasks, ({ bot, task }) =>
+    JSON.stringify([bot.name, railTaskTitle(task)]),
+  );
+  for (const alike of named.values()) {
+    if (alike.length === 1) continue;
+    const minutes = Map.groupBy(alike, (row) => fullDate(madeAt(row)));
+    const times = Map.groupBy(alike, (row) => {
+      const minute = fullDate(madeAt(row));
+      return minutes.get(minute)!.length > 1 ? exactDate(madeAt(row)) : minute;
+    });
+    for (const [time, rows] of times) {
+      const keys = rows
+        .toSorted((a, b) => madeAt(a)! - madeAt(b)! || (a.task.key < b.task.key ? -1 : 1))
+        .map(({ task }) => task.key);
+      for (const [index, key] of keys.entries()) {
+        const number = keys.length > 1 && W.nth(index + 1, keys.length);
+        apart.set(key, [time && W.started(time), number].filter(Boolean).join(", "));
+      }
+    }
   }
-  return null;
+  return apart;
+}
+
+/** Why a task still stands there after Remove: refused, or with no answer, so nobody knows yet. */
+type NotRemoved = "failed" | "unsure";
+
+/**
+ * Remove of a task's own yes, and what became of each that got no plain answer, by its key. Kept by
+ * the page: the row goes with the yes, and could then no longer say that it is gone. The task's own
+ * field tells, never its row, which a bot turned on for all its tasks loses too.
+ */
+function useTaskRemovals(mac: string, announce: (text: string) => void) {
+  const bridge = useBridge();
+  const { connection, discovery, bots, tasksByBot } = useClawtrateState();
+  const [left, setLeft] = useState<
+    Readonly<Record<string, { at: ShownStamp; why: NotRemoved } | undefined>>
+  >({});
+  useEffect(() => {
+    const may = (key: string) =>
+      Object.values(tasksByBot).some((tasks) =>
+        tasks.some((task) => task.key === key && task.mayUseMac === true),
+      ) || bots.some((bot) => bot.settledMac?.some((task) => task.key === key));
+    const read = liveRead(discovery.tasksRead, connection) ? discovery.tasksRead : null;
+    const next = { ...left };
+    const said: string[] = [];
+    for (const [key, one] of Object.entries(left)) {
+      if (one === undefined) continue;
+      if (isElsewhere(connection, one.at)) delete next[key];
+      // Only an engine that tells this device of each task's yes can say what became of one.
+      else if (read === null || connection.macTaskAccess !== true) continue;
+      else if (!may(key)) {
+        delete next[key];
+        if (one.why === "unsure") said.push(W.removed);
+      } else if (one.why === "unsure" && !sameShown(read, one.at)) {
+        next[key] = { ...one, why: "failed" };
+        said.push(W.failed);
+      } else continue;
+    }
+    if (Object.keys(left).every((key) => next[key] === left[key])) return;
+    setLeft(next);
+    for (const words of said) announce(words);
+  }, [left, connection, discovery.tasksRead, bots, tasksByBot, announce]);
+  return {
+    why: (key: string): NotRemoved | null => {
+      const one = left[key];
+      return one === undefined || isElsewhere(connection, one.at) ? null : one.why;
+    },
+    async remove(key: string): Promise<void> {
+      const at = shownStamp(connection);
+      setLeft(({ [key]: _before, ...rest }) => rest);
+      try {
+        const stamp = await screenStamp(bridge, at);
+        await bridge.invoke({ type: "endTaskMac", key, stamp });
+      } catch (error) {
+        const lost = answerLost(error);
+        setLeft((all) => ({ ...all, [key]: { at, why: lost ? "unsure" : "failed" } }));
+        return announce(lost ? MAC_CHANGE_WORDS.unsure(mac) : W.failed);
+      }
+      announce(W.removed);
+    },
+  };
+}
+
+/** One of those tasks, and Remove, which leaves the bot's switch and its other tasks as they are. */
+function TaskAccessRow({
+  bot,
+  task,
+  settled = false,
+  apart = "",
+  mac,
+  why,
+  onRemove,
+  onOpen,
+  heading,
+}: AllowedTask & {
+  /** What tells it from another of its title (`macTasksApart`): it then has a way to its chat too. */
+  apart?: string | undefined;
+  mac: string;
+  /** Null where this window has no chat to show. */
+  onOpen: OpenTask | null;
+  /** Why it is still there after Remove; null where nothing was tried. */
+  why: NotRemoved | null;
+  onRemove: () => Promise<void>;
+  /** The bots' heading, which takes the keyboard when the row goes with it. */
+  heading: RefObject<HTMLHeadingElement | null>;
+}) {
+  const { connection } = useClawtrateState();
+  const [busy, setBusy] = useState(false);
+  const row = useRef<HTMLSpanElement>(null);
+  useLayoutEffect(
+    () => () => {
+      if (row.current?.contains(document.activeElement)) heading.current?.focus();
+    },
+    [heading],
+  );
+  const remove = () => {
+    // Never `disabled` while it saves: that would drop the keyboard from the row.
+    if (busy) return;
+    setBusy(true);
+    void onRemove().finally(() => setBusy(false));
+  };
+  const title = railTaskTitle(task);
+  const which = [title, bot.name, apart].filter(Boolean).join(", ");
+  const words = why === "unsure" ? MAC_CHANGE_WORDS.unsure(mac) : W.failed;
+  const failure = apart ? `${words} ${sentence(apart[0]!.toUpperCase() + apart.slice(1))}` : words;
+  return (
+    <SettingsRow
+      icon={<Avatar bot={bot} />}
+      title={title}
+      line={
+        why !== null ? failure : W.taskLine(bot.name, mac, bot.macLevel === "view", apart, settled)
+      }
+      testId={`computer-use-task-${task.key}`}
+    >
+      {connection.macTaskAccess === true && (
+        <span className="cu-running" data-apart={apart ? "" : undefined} ref={row}>
+          {apart && onOpen && (
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              aria-label={W.openThe(which)}
+              onClick={() => onOpen(bot.id, task.key)}
+            >
+              {W.openTask}
+            </button>
+          )}
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            aria-label={W.removeFrom(which)}
+            aria-busy={busy || undefined}
+            onClick={remove}
+          >
+            {W.remove}
+          </button>
+        </span>
+      )}
+    </SettingsRow>
+  );
 }
 
 /** The session that is running: whose, in which chat, and Watch and Stop. */
@@ -670,6 +937,7 @@ function RunningRow({
 }) {
   const bridge = useBridge();
   const { connection } = useClawtrateState();
+  const mac = sessionMac(connection);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
   const id = useId();
@@ -701,8 +969,8 @@ function RunningRow({
   return (
     <SettingsRow
       icon={<Avatar bot={bot} />}
-      title={<span id={id}>{W.using(bot.name, bot.macLevel === "view")}</span>}
-      line={failed ? W.stopFailed : task.personAtMac ? W.waits : railTaskTitle(task)}
+      title={<span id={id}>{sessionTitle(bot, task, mac)}</span>}
+      line={failed ? W.stopFailed : task.personAtMac ? W.waits(mac) : railTaskTitle(task)}
       testId="computer-use-running"
     >
       <span className="cu-running" ref={row}>
@@ -737,6 +1005,7 @@ function RunningRow({
 export function ComputerUsePage({
   announce,
   openBot = null,
+  openTask = null,
   onWatch = null,
 }: {
   announce: (text: string) => void;
@@ -744,14 +1013,21 @@ export function ComputerUsePage({
   onWatch?: ((botId: string, key: string) => void) | null;
   /** Closes Settings and opens a bot's main chat; null where there is no chat to show. */
   openBot?: ((botId: string) => void) | null;
+  /** The same for one of its tasks. */
+  openTask?: OpenTask | null;
 }) {
   const bridge = useBridge();
   const state = useClawtrateState();
   const { connection, bots } = state;
   const running = macSession(state);
+  const waited = useMacWaited(state);
   const session = useRef<HTMLHeadingElement>(null);
+  const botsHead = useRef<HTMLHeadingElement>(null);
+  const allowedTasks = macTasks(bots, state.tasksByBot);
+  const apart = macTasksApart(allowedTasks);
   const mac = availableMac(connection);
-  const shown = macOf(connection);
+  const shown = sessionMac(connection);
+  const removals = useTaskRemovals(shown, announce);
   const listed = macBots(bots);
   const own = onOwnMac(state, bridge);
   // Said only once this Mac's engine has given its bots: there are none, or all work elsewhere.
@@ -830,7 +1106,7 @@ export function ComputerUsePage({
           </section>
         </div>
         {rows ? (
-          <MacPermissionRows read={read} onHelp={() => setExplaining(true)} />
+          <MacPermissionRows bots={listed} read={read} onHelp={() => setExplaining(true)} />
         ) : (
           <div className="sp-group">
             <p className="sp-group-foot cu-lock">
@@ -840,10 +1116,40 @@ export function ComputerUsePage({
           </div>
         )}
         {listed.length > 0 && (
-          <SettingsGroup heading={W.bots(shown)} foot={foot.join(" ")}>
+          <SettingsGroup heading={W.bots(shown)} headingRef={botsHead} foot={foot.join(" ")}>
             <SettingsCard>
               {listed.map((bot) => (
-                <BotRow key={bot.id} bot={bot} mac={mac} announce={announce} />
+                <BotRow
+                  key={bot.id}
+                  bot={bot}
+                  mac={mac}
+                  tasks={allowedTasks.filter((each) => each.bot.id === bot.id).length}
+                  announce={announce}
+                />
+              ))}
+            </SettingsCard>
+          </SettingsGroup>
+        )}
+        {allowedTasks.length > 0 && (
+          <SettingsGroup
+            heading={W.tasks}
+            foot={connection.macTaskAccess === true ? undefined : W.tasksOlder(shown)}
+          >
+            <SettingsCard testId="computer-use-tasks">
+              {allowedTasks.map(({ bot, task, settled }) => (
+                <TaskAccessRow
+                  key={task.key}
+                  bot={bot}
+                  task={task}
+                  settled={settled}
+                  apart={apart.get(task.key)}
+                  mac={shown}
+                  why={removals.why(task.key)}
+                  onRemove={() => removals.remove(task.key)}
+                  // A settled task opens only by reopening it, which a look at its access never does.
+                  onOpen={settled ? null : openTask}
+                  heading={botsHead}
+                />
               ))}
             </SettingsCard>
           </SettingsGroup>
@@ -898,7 +1204,9 @@ export function ComputerUsePage({
           first={none?.first}
           mac={mac}
           read={read ?? {}}
+          waited={waited}
           openBot={openBot}
+          openTask={openTask}
           onClose={() => setSettingUp(null)}
           fallbackFocus={guide}
         />

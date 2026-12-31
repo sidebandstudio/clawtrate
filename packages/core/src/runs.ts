@@ -4,6 +4,7 @@
 // docs/research/grok-bot-flows.md §5.6. Every function here is pure apart from
 // the raw table, which keeps the exact gateway payloads off the state snapshots.
 
+import { widgetCall } from "./widgets.ts";
 import type {
   ApprovalAccess,
   ApprovalCard,
@@ -25,7 +26,8 @@ import { filePathsOf } from "./file-paths.ts";
 import type { ReferenceRead } from "./memory.ts";
 import { neverRan, notRunCause, startSeen } from "./not-run.ts";
 import { steersInto } from "./no-reply.ts";
-import type { MessageFile, Transcript, TranscriptItem } from "./types.ts";
+import { personRowFrom, rowAt } from "./row-places.ts";
+import type { MessageFile, Transcript, TranscriptItem, WeekLimitRefused } from "./types.ts";
 import { capId, digestOf, extendDigest, jsonLength, sameDigest, type Digest } from "./bounds.ts";
 import {
   MAX_CLOSED_CARDS_PER_RUN,
@@ -85,6 +87,24 @@ export const TERMINAL_RUN_STATES: readonly RunState[] = [
 
 export function isTerminal(state: RunState): boolean {
   return TERMINAL_RUN_STATES.includes(state);
+}
+
+export function widgetsByRun(runs: Run[]): Map<string, string[]> {
+  const placed = new Set<string>();
+  const byRun = new Map<string, string[]>();
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const run = runs[i]!;
+    if (!isTerminal(run.state)) continue;
+    for (const { engineTool, engineTitle, status } of run.steps) {
+      if (engineTool !== "make_widget" && engineTool !== "update_widget") continue;
+      if (status !== "done" || !engineTitle) continue;
+      const { id } = widgetCall(engineTitle);
+      if (!id || placed.has(id)) continue;
+      placed.add(id);
+      byRun.set(run.id, [...(byRun.get(run.id) ?? []), id]);
+    }
+  }
+  return byRun;
 }
 
 /** A run that is doing or about to do work: running, waiting or stopping. */
@@ -558,6 +578,8 @@ export type Run = {
   /** True once the gateway has named this run. */
   bound: boolean;
   state: RunState;
+  /** The engine says this finished run received a routine brief and posted none. */
+  noBrief?: true;
   /** Who started it: this client, another client or the gateway, or only known from history. */
   origin: "local" | "gateway" | "history";
   /** The outgoing message that started it, while it is in the outbox. */
@@ -566,10 +588,18 @@ export type Run = {
   retryFiles?: "held" | "gone";
   /**
    * On the engine, on a run its plan's limit stopped, once the person asked for its message to go
-   * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running then
-   * (`missed`) or its bot couldn't run (`not-sent`). None once anything else ended the wait.
+   * again at the reset, `at`: it waits, went (`sent`), or didn't, as the engine wasn't running in
+   * time (`missed`), its bot couldn't run (`not-sent`) or had moved (`moved`). None once a person
+   * ended the wait. `triedAt`: on `sent`, when it went, only where that was late.
+   * `week`: on `not-sent`, the weekly limit that held its bot then, and when new work can start;
+   * not there for any other reason, or from an engine that doesn't say.
    */
-  atReset?: { at: number; state: "waiting" | "sent" | "missed" | "not-sent" };
+  atReset?: {
+    at: number;
+    state: "waiting" | "sent" | "missed" | "not-sent" | "moved";
+    triedAt?: number;
+    week?: Pick<WeekLimitRefused, "tokens" | "resetsAt">;
+  };
   /** The direct address now answers as another gateway. This run's message stays here. */
   retryGatewayChanged?: true;
   /** A Computer Use change from this card belongs to the previous gateway. */
@@ -589,6 +619,15 @@ export type Run = {
   /** Latest preparation phase from `chat` status or `agent` run_status events. */
   phase: string | null;
   model: string | null;
+  /** An engine run's own effort. Null when the program gave none, absent on legacy runs. */
+  reportedEffort?: string | null;
+  /**
+   * On the engine, the model this run asked its agent for as it began, never the bot's or task's
+   * now. Not there when it asked for the agent's own pick, nor when `model`, the one reported, is
+   * the same. `unrecorded`: it ended with no model on the record as the one used, which is not
+   * proof that the agent said none.
+   */
+  asked?: { model: string; unrecorded?: true };
   /** Reply text streaming right now. The durable transcript owns it after the run. */
   text: string;
   /** Which projection the text comes from. The map says a run's text arrives as one or the other. */
@@ -657,6 +696,12 @@ export type Run = {
   stopErrorAt?: number;
   /** With `stopError`: no answer came to that Stop, so the run may be stopped all the same. */
   stopUnconfirmed?: true;
+  /** On the engine: the run's message went again, from any device, and that one is in its task. */
+  sentAgain?: true;
+  /** On the engine: how many of the person's messages Try again sends, when more than one. */
+  sendsAgain?: number;
+  /** The other computer the failed run ran on, even when its error doesn't name one. */
+  failedOn?: string;
   /** Highest per-run `agent` event seq seen, for gap detection. */
   lastSeq: number | null;
   /** The terminal lifecycle or chat event's structured fields, when it carried any. */
@@ -733,6 +778,12 @@ export type Run = {
    * otherwise.
    */
   gaveBack?: true;
+  /**
+   * On the engine, the run finished on a no to what its agent asked to do: it did nothing and said
+   * nothing after it. `you`: this person's no, as the engine says; `other`: someone else's, or one
+   * nobody is named for.
+   */
+  endedOnNo?: "you" | "other";
   /** On the engine, the engine stopped the run because it restarted while the run was working. */
   restarted?: true;
   /**
@@ -776,6 +827,8 @@ export type Run = {
    * Absent on a gateway's run and on a turn that is not running.
    */
   steerable?: boolean;
+  /** On another computer, files can go only at the start of a run, even when words can join. */
+  filesWait?: true;
   /**
    * A history read asked after the run ended held every row of it (`historyCoversRun`): what
    * history shows after its messages is all the gateway wrote of it. Only then is the run said to
@@ -827,8 +880,9 @@ export type Run = {
    */
   turnLimit?: number;
   /**
-   * The gateway is retrying the model request by itself (`run_status` `retrying`): which attempt
-   * of how many, and why (`rate_limit`, …). Absent once the model answers again (F-082).
+   * The bot's program is retrying the model request by itself (`task.trying-again`, or a gateway's
+   * `run_status` `retrying`): which attempt of how many, and why (`rate_limit`, …). Absent once the
+   * model answers again (F-082).
    */
   retry?: { attempt: number; of: number; reason: string | null };
   /** Paths of fields cut to their bound; a cut `text` is not extended by later deltas. */
@@ -910,6 +964,17 @@ export type OutgoingStatus =
   | "failed"
   | "cancelled";
 
+/**
+ * What a waiting message was sent for: its agent's subscription, with the name the person had given
+ * it (null for the agent's own), and the machine, not there for the engine's own computer.
+ */
+export interface MeantFor {
+  agent: string;
+  subscriptionId: string;
+  name: string | null;
+  worksOn?: string;
+}
+
 export type OutgoingMessage = {
   /** Also the `idempotencyKey`, so a retry can never deliver it twice. */
   id: string;
@@ -955,6 +1020,7 @@ export type OutgoingMessage = {
    */
   idempotencyKey?: string;
   quotes?: TranscriptItem["quotes"];
+  app?: string;
   /**
    * On the engine, the call a spoken message is said in (`TranscriptItem.callId`), while it goes or
    * waits for the turn before it. Absent on every other message.
@@ -967,6 +1033,13 @@ export type OutgoingMessage = {
    * runs there or nowhere, and waits while that machine isn't connected.
    */
   waitsFor?: string;
+  /**
+   * On the engine, what a queued message was sent for and can't run on any more, while its bot runs
+   * on something else: it stays until the person sends it with that (`sendQueuedWith`).
+   */
+  meantFor?: MeantFor;
+  /** On the engine, a queued message the running turn can't be told: it was sent for another setup. */
+  apart?: true;
   /** On the engine, with a team, a waiting message's: who sent it (`TranscriptItem.from`). */
   from?: TranscriptItem["from"];
   /** On the engine, the service a waiting message came through (`TranscriptItem.via`). */
@@ -1008,6 +1081,17 @@ export type OutgoingMessage = {
    */
   onItsWay?: true;
   /**
+   * With `onItsWay`: its connection ended before its answer came. It is `waiting` for the next one,
+   * then goes `again` by itself under its own id once its task was read, or comes back to the
+   * composer. Cancel gives it back to the composer it came from.
+   */
+  carried?: "waiting" | "again";
+  /**
+   * With `onItsWay`: the person took it back, and the engine is asked whether it can still come.
+   * Nothing can be done to it until that is said, or no answer came in time.
+   */
+  takingBack?: true;
+  /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
    */
@@ -1019,7 +1103,13 @@ export type OutgoingMessage = {
   gatewayId?: string;
 };
 
-export type OutgoingAttachmentInfo = { fileName: string; mimeType: string; sizeBytes: number };
+export type OutgoingAttachmentInfo = {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  /** As `SentAttachment.fileId`, once the engine has the message. */
+  fileId?: string;
+};
 
 /**
  * One option of a question. `index` is its place in the gateway's list and
@@ -1090,6 +1180,13 @@ export type QuestionCard = {
   sent: SentRequest | null;
   /** The records the gateway sent that settled it, by source: `question.resolved`, the reply. */
   settledBy: SettlingRecord[];
+  /**
+   * On the engine, what became of the answer to a secret question, whose words nothing keeps: the
+   * bot has it (`given`), nobody can tell (`unsure`), or it never got it (`not-given`).
+   */
+  delivery?: "sending" | "given" | "unsure" | "not-given";
+  /** When it was answered, where the engine recorded that. */
+  answeredAt?: number;
   /** On the engine with a team, who can answer it, as an approval says it (`ApprovalCard`). */
   you?: ApprovalCard["you"];
   canAnswer?: ApprovalCard["canAnswer"];
@@ -4118,6 +4215,16 @@ function rowIdempotencyKey(message: RawRecord): string | null {
 }
 
 /**
+ * The time an item stands at among the rows: its own, but for a person's message the bot was given
+ * later, which stands below what came while it waited (#6307). Null for an item with no time.
+ */
+export const standsAt = ({
+  timestamp,
+  wentAt,
+}: Pick<TranscriptItem, "timestamp" | "wentAt">): number | null =>
+  timestamp === null ? null : (wentAt ?? timestamp);
+
+/**
  * Whether a row key names a message this client kept pictures of, to find that copy
  * (`readSentPicture`): its own id, bare or with `:user` after it, or, for a message that isn't a
  * steer, `:user` after the run id its send's answer named. This is a lookup of the client's own
@@ -4180,19 +4287,14 @@ export function saidErrorRow(run: Run): string | undefined {
 /**
  * The person's message that comes after a run's anchor, under which the run's ending is drawn: by
  * where the anchor stands in the transcript, since the anchor may be another session's message,
- * an assistant row (#645). An anchor the transcript doesn't show keeps the earlier rule (the user
- * message after it among the person's own). Null: the ending goes last.
+ * an assistant row (#645). For an anchor the transcript doesn't show, the first of the person's
+ * messages it does. Null: the ending goes last.
  */
 export function userMessageAfter(
   items: ReadonlyArray<{ id: string; role: string }>,
   anchor: string,
 ): string | null {
-  const at = items.findIndex((item) => item.id === anchor);
-  if (at < 0) {
-    const users = items.filter((item) => item.role === "user").map((item) => item.id);
-    return users[users.indexOf(anchor) + 1] ?? null;
-  }
-  return items.slice(at + 1).find((item) => item.role === "user")?.id ?? null;
+  return items[personRowFrom(items, rowAt(items, anchor) + 1)]?.id ?? null;
 }
 
 /**
@@ -4240,8 +4342,8 @@ export function cutRow(
 ): { kind: "echo" | "incomplete"; itemId: string } | null {
   if (run.state !== "stopped" && run.state !== "failed") return null;
   const group = items.slice(
-    items.findIndex((item) => item.id === run.anchorItemId) + 1,
-    at === null ? undefined : items.findIndex((item) => item.id === at),
+    rowAt(items, run.anchorItemId) + 1,
+    at === null ? undefined : rowAt(items, at),
   );
   const last = [...group]
     .reverse()

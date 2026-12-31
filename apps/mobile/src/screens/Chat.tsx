@@ -38,19 +38,37 @@ import {
   callFromStep,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
+  isActive,
   LIVE_UPDATES_NOT_STARTED,
   makeBotMainChat,
+  takesAnswer,
+  sameStamp,
+  widgetsByRun,
   type ActionCall,
   type Bot,
   type ClawtrateState,
   type GatewayStamp,
+  type OutgoingMessage,
   type ReadingContext,
   type ReplyQuote as SentQuote,
   type Step,
   type Task,
+  type WidgetSummary,
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
+import { teamTitle } from "../presentation/bot-teams.ts";
+import { tasksToCome } from "../presentation/access.ts";
+import { useTeamHistory, useTeamRead } from "../../../../packages/ui/src/team-chat/reads.ts";
+import { OPEN_CHAT_WORDS, TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
+import { whoMaySee } from "../../../../packages/ui/src/team-chat/at-team.ts";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
+import {
+  liveRead,
+  recordedRunEffort,
+  recordRunEffort,
+  runEffortKey,
+  useRunEffortsVersion,
+} from "../../../../packages/ui/src/task-model.ts";
 import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import {
   CONVERSATION_WORDS as W,
@@ -60,6 +78,7 @@ import {
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -100,9 +119,19 @@ import {
   View,
   type LayoutChangeEvent,
 } from "react-native";
-import { ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
+import { ClockRow, ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
+import { SettledChat } from "../components/SettledChat.tsx";
+import type { GoneChat } from "../../../../packages/ui/src/gone-chat.ts";
+import { RoutineEditor } from "../components/RoutineEditor.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
-import { readView, viewKeys, writeView } from "../../../../packages/ui/src/actions/view-state.ts";
+import { newDraft, type Draft } from "../../../../packages/ui/src/routines/draft.ts";
+import { routineBotOf } from "../../../../packages/ui/src/routines/runnable.ts";
+import {
+  actionKey,
+  readView,
+  viewKeys,
+  writeView,
+} from "../../../../packages/ui/src/actions/view-state.ts";
 import { itemOf } from "../../../../packages/ui/src/search/rules.ts";
 import {
   askWords,
@@ -110,11 +139,14 @@ import {
   notAskedWords,
   type SetupAsk,
 } from "../../../../packages/ui/src/bots/setup-ask.ts";
-import { BotFiles } from "../components/BotFiles.tsx";
+import { BotFile, BotFiles } from "../components/BotFiles.tsx";
+import { ChatFileLinks } from "../components/ChatFileLinks.tsx";
+import { ServiceCard, useServiceCards } from "../components/ServiceCard.tsx";
 import { ApprovalCard } from "../components/ApprovalCard.tsx";
-import { Composer, type ComposerNotice } from "../components/Composer.tsx";
+import { AppTag } from "../components/AppTile.tsx";
+import { Composer, type AppEdit, type ComposerNotice } from "../components/Composer.tsx";
 import { useKeyboardHeight, useOutside } from "../components/ComposerMenu.tsx";
-import { useReduceMotion } from "../components/motion.ts";
+import { useInFront, useReduceMotion } from "../components/motion.ts";
 import { ChatHeader, TitlePill } from "../components/ChatHeader.tsx";
 import { NavBar, useNavBar } from "../components/NavBar.tsx";
 import { ChatBackdrop } from "../components/ChatBackdrop.tsx";
@@ -129,14 +161,27 @@ import { useShelf, type Shelf } from "../components/Shelf.ts";
 import { EngineLine } from "../components/EngineLine.tsx";
 import { BotProposal, type SetUpBot } from "../components/BotProposal.tsx";
 import { BriefProposal } from "../components/BriefProposal.tsx";
-import { BotLine } from "../components/BotLine.tsx";
+import { BotLine, SettingChangeLine } from "../components/BotLine.tsx";
 import { SystemLine } from "../components/SystemLine.tsx";
 import { DraftCard } from "../components/DraftCard.tsx";
-import { MessagedCard, type FoundCard, type OpenTarget } from "../components/MessagedCard.tsx";
+import {
+  MessagedCard,
+  OpenExchange,
+  type FoundCard,
+  type OpenTarget,
+} from "../components/MessagedCard.tsx";
 import { Markdown } from "../components/Markdown.tsx";
 import { sentThreadLinks } from "../markdown.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
-import { createFileLinks, FileLinksContext, ShowPageContext } from "../file-links.ts";
+import {
+  AppFieldContext,
+  type AppField,
+  type AppFieldReport,
+  createFileLinks,
+  ChatInFrontContext,
+  FileLinksContext,
+  ShowPageContext,
+} from "../file-links.ts";
 import {
   HeldMessage,
   OutboxQuote,
@@ -175,8 +220,15 @@ import {
 } from "../presentation/chat-menu.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
+import { WidgetCard } from "../components/WidgetCard.tsx";
 import { MemoryReceipt } from "../components/MemoryReceipt.tsx";
-import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
+import {
+  RunRecord,
+  SkippedRoutine,
+  StopNote,
+  TurnError,
+  type EndingEnv,
+} from "../components/RunEnd.tsx";
 import { RunActivity } from "../components/RunActivity.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
 import { Button, EmptyPane, Txt } from "../components/ui.tsx";
@@ -195,10 +247,14 @@ import {
 } from "../presentation/messaged.ts";
 import {
   chatHere,
+  COMPOSER_WORDS,
+  chatStop,
   composerView,
   elsewhere,
+  fieldMaxHeight,
   refusalWords,
   sendWait,
+  waitWords,
 } from "../presentation/composer.ts";
 import { draftParts } from "../presentation/draft-card.ts";
 import { createKept, createKeyedDrawn, createLast } from "../presentation/kept.ts";
@@ -210,7 +266,9 @@ import {
 } from "../components/SwipeBack.tsx";
 import { changesHere, modelChanges } from "../presentation/task-model.ts";
 import type { Attachment } from "../task-files.ts";
+import { Exchange } from "./Exchange.tsx";
 import { TaskInfo } from "./TaskInfo.tsx";
+import { watchMachine } from "../engine.ts";
 import { useRuntime } from "../runtime.ts";
 import { accessibilitySize, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { canLoadHere } from "../presentation/bot-files.ts";
@@ -222,9 +280,9 @@ import {
   type SyncPhase,
 } from "../presentation/strip.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { liveFlags } from "../../../../packages/ui/src/live-flags.ts";
+import { liveFlags, taskInSync } from "../../../../packages/ui/src/live-flags.ts";
 import { useQuickSteps } from "../../../../packages/ui/src/actions/quick-steps.ts";
-import { currentRun } from "../../../../packages/ui/src/live.ts";
+import { currentRun, goesUnsaid, STILL_SENDING_MS } from "../../../../packages/ui/src/live.ts";
 import { useNothingNew } from "../../../../packages/ui/src/nothing-new.ts";
 import { allowedOn, engineMachine } from "../../../../packages/ui/src/format.ts";
 import { replyCount } from "../presentation/reply-thread.ts";
@@ -244,8 +302,16 @@ import {
   type OutgoingRow,
   type ShownRow,
 } from "../presentation/outbox.ts";
-import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
-import { answerTarget, questionKey } from "../question-drafts.ts";
+import {
+  answeredThere,
+  listedTask,
+  needsApproval,
+  recipientTask,
+  thereLine,
+  waitsHere,
+} from "../../../../packages/ui/src/cards/model.ts";
+import { oldestPending, openCards } from "../../../../packages/ui/src/cards/placement.ts";
+import { answerTarget, CLOSED_SECRET, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
 import { QuoteJumpContext, SentReplyQuotes, useQuoteMark } from "../components/ReplyQuotes.tsx";
 import { QUOTE_WORDS, quoteJump } from "../reply-quotes.ts";
@@ -286,7 +352,7 @@ function redactRow(
     return { ...row, text: excerpt(row.text.slice(0, row.text.length - marker.length)) + marker };
   }
   // Only ids: its words are scrubbed as its view is made (presentation/messaged.ts).
-  if (row.kind === "messaged" || row.kind === "received") return row;
+  if (row.kind === "team-request" || row.kind === "messaged" || row.kind === "received") return row;
   if (row.kind === "user")
     return {
       ...row,
@@ -301,6 +367,7 @@ function redactRow(
   if (row.kind === "engine-line")
     return {
       ...row,
+      ...(row.branch && { branch: { ...row.branch, title: redact(row.branch.title) } }),
       before: redact(row.before),
       path: row.path && redact(row.path),
       after: redact(row.after),
@@ -331,7 +398,6 @@ function redactRow(
       problems: redact(row.problems),
       text: redact(row.text),
       model: row.model && redact(row.model),
-      ...(row.effort ? { effort: redact(row.effort) } : {}),
     };
   return { ...row, text: redact(row.text) };
 }
@@ -353,7 +419,17 @@ const PIN_MS = 1000;
 
 /** The transcript's start: the first of the rows whose places are kept, and where the checks scroll up to. */
 const TRANSCRIPT_START = "transcript-start";
-const rowId = (row: ConversationRow) => `${row.kind}:${row.id}`;
+/** A row's key: an action's, a thought's and a Messaged card's by its run too (`actionKey`). */
+const rowId = (row: ConversationRow) =>
+  `${row.kind}:${
+    row.kind === "action"
+      ? actionKey(row.calls[0]!)
+      : row.kind === "messaged"
+        ? actionKey({ id: row.callId, runId: row.runId })
+        : row.kind === "thought"
+          ? actionKey(row.thought.segments[0]!)
+          : row.id
+  }`;
 
 // A gateway history index changes on prepend. Keep the block within a reply or the place
 // of its files so we can find the same row after the move.
@@ -402,6 +478,38 @@ type OpenedEvent = {
   following: boolean;
   newBelow: boolean;
 };
+
+/**
+ * The messages on their way that have gone `STILL_SENDING_MS` with nothing said of them, each
+ * timed from when it began to (`goesUnsaid`), as the Mac's bubble times its own.
+ */
+function useStillSending(
+  outbox: readonly OutgoingMessage[] | undefined,
+  connected: boolean,
+): ReadonlySet<string> {
+  const going = (outbox ?? [])
+    .flatMap((message) => (goesUnsaid(message, connected) ? [message.id] : []))
+    .join("\n");
+  const since = useRef(new Map<string, number>());
+  const [still, setStill] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    const at = Date.now();
+    const ids = going === "" ? [] : going.split("\n");
+    since.current = new Map(ids.map((id) => [id, since.current.get(id) ?? at]));
+    // One that stopped going unanswered starts from nothing if it goes so again.
+    setStill((was) =>
+      [...was].every((id) => ids.includes(id)) ? was : new Set(ids.filter((id) => was.has(id))),
+    );
+    const timers = [...since.current].map(([id, from]) =>
+      setTimeout(
+        () => setStill((was) => (was.has(id) ? was : new Set(was).add(id))),
+        from + STILL_SENDING_MS - at,
+      ),
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [going]);
+  return still;
+}
 
 /** Your message in the outbox, with its files and core's commands under it (`useShelf`). */
 function MessageOut({
@@ -585,11 +693,12 @@ function RowView({
   onEventDisclosureChange?: DisclosureChange;
   /** The message opened from Search: its bubble's ring, and how long it stays (`Ring`). */
   ring?: { reduce: boolean; done: () => void } | undefined;
-  /** What a run's ending acts in, and the effort its task asks for (`RunEnd.tsx`). */
-  ending?: { env: EndingEnv; effort: string | null };
+  /** What a run's ending acts in, and the effort each run asked for (`RunEnd.tsx`). */
+  ending?: { env: EndingEnv; effort: (runId: string) => string | null };
   /** A message between bots: its card's view, and what "Open in <bot>" does. */
   messaged?: {
     view: MessagedView | null;
+    requests?: ReactNode;
     onOpen: ((target: OpenTarget) => void) | null;
     found?: FoundCard | undefined;
   };
@@ -660,6 +769,7 @@ function RowView({
           ) : (
             row.replyTo && <ReplyQuote reference={row.replyTo} env={actions} />
           )}
+          {row.app && <AppTag id={row.app} />}
           {row.quotes && <SentReplyQuotes messageKey={row.id} quotes={row.quotes} />}
           {row.named !== undefined && <SentBy name={row.named} />}
         </>
@@ -676,6 +786,21 @@ function RowView({
           taskKey={taskKey}
           messageKey={row.messageKey}
           files={row.files}
+          sentAt={row.sentAt}
+          renderDocument={
+            files &&
+            ((file, place) => (
+              <BotFile
+                key={file.artifactId}
+                taskKey={taskKey}
+                file={file}
+                place={place}
+                {...files}
+                onScreen={onScreen}
+                fill={false}
+              />
+            ))
+          }
           onScreen={onScreen}
         >
           {bubble}
@@ -718,7 +843,7 @@ function RowView({
     case "turn-error":
       return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
     case "run-line":
-      return <RunRecord row={row} effort={row.effort ?? ending?.effort ?? null} />;
+      return <RunRecord row={row} effort={ending?.effort(row.runId) ?? null} />;
     case "memory-receipt":
       return <MemoryReceipt row={row} taskKey={taskKey} />;
     case "bot": {
@@ -748,6 +873,7 @@ function RowView({
                     text={part.text}
                     streaming={row.streaming === true}
                     onScreen={onScreen}
+                    selectable={row.streaming !== true}
                   />
                 </View>
               ) : null,
@@ -774,6 +900,12 @@ function RowView({
             streaming={row.streaming === true}
             onScreen={onScreen}
             mark={mark}
+            selectable={row.streaming !== true}
+            onSelectQuote={
+              row.streaming !== true && !row.cut && messageId && actions?.canQuote
+                ? (passage) => actions.quotePassage(messageId, row.id, shown, passage)
+                : null
+            }
           />
           {row.cut && <Txt testID="reply-ellipsis">…</Txt>}
           {row.cut && messageId && actions?.canReadWhole && (
@@ -821,6 +953,7 @@ function RowView({
         <View>
           <MessagedCard
             view={messaged.view}
+            requests={messaged.requests}
             found={messaged.found}
             viewKey={messagedKey(row)}
             taskKey={taskKey}
@@ -867,8 +1000,25 @@ function RowView({
           {row.text}
         </Txt>
       );
-    case "engine-line":
-      return <EngineLine words={row} />;
+    case "engine-line": {
+      const { branch, botId } = row;
+      return (
+        <EngineLine
+          words={row}
+          open={
+            branch && botId && messaged?.onOpen
+              ? () =>
+                  messaged.onOpen?.({
+                    botId,
+                    key: branch.taskId,
+                    messageId: branch.messageId,
+                    runId: null,
+                  })
+              : undefined
+          }
+        />
+      );
+    }
     case "brief-proposal":
       return <BriefProposal key={row.line.proposalId} row={row} taskKey={taskKey} />;
     case "bot-proposal":
@@ -876,10 +1026,150 @@ function RowView({
     case "bot-line":
       return <BotLine line={row.line} maker={row.maker} makerId={row.makerId} />;
     case "event":
-      return <SystemLine line={row.text} />;
+      return row.missedRun && ending ? (
+        <SkippedRoutine line={row.missedRun} fallback={row.text} env={ending.env} />
+      ) : (
+        <SystemLine line={row.text} />
+      );
     case "running":
       return line ? <StatusLine line={row} bot={line.bot} onScreen={line.onScreen} /> : null;
   }
+}
+
+function BotRequests({
+  part,
+  opened,
+  enabled,
+  onFieldFocus,
+  onOpenTask,
+}: {
+  part:
+    | Extract<ShownRow, { kind: "team-request" }>["part"]
+    | Extract<MessagedView["back"], { kind: "requests" }>;
+  opened: GatewayStamp;
+  enabled: boolean;
+  onFieldFocus: (row: FieldRow | null) => void;
+  onOpenTask?: ((target: OpenTarget) => void) | undefined;
+}) {
+  const { send, redact, client } = useRuntime();
+  const { taskKey: key, botId } = part.ask;
+  const state = useSyncExternalStore(watchMachine(client.store), client.store.get);
+  const { connection } = state;
+  const bot = state.bots.find((bot) => bot.id === botId);
+  const task = listedTask(state, botId, key);
+  const [held, setHeld] = useState<boolean | null>(null);
+  const wait = sendWait(opened, state);
+  const pending = part.kind !== "request" && !!task && wait !== "elsewhere";
+  // Answer on the helper's live session. The team history only holds a copy of the card.
+  useEffect(() => {
+    if (!pending) return;
+    let live = true;
+    setHeld(null);
+    let ours = false;
+    // One that failed holds nothing: closing it would let go of another card's.
+    const release = () => void send({ type: "closeSession", key, preview: true }).catch(() => {});
+    void send({ type: "openSession", key, preview: true }).then(
+      () => {
+        if (!live) return release();
+        ours = true;
+        setHeld(true);
+      },
+      () => live && setHeld(false),
+    );
+    return () => {
+      live = false;
+      // At once: a chat opened in the same moment must not take over this preview.
+      if (ours) release();
+    };
+  }, [send, key, pending]);
+  const transcript = state.transcripts[key];
+  const ready =
+    held === true && taskInSync(state, key) && transcript?.error !== LIVE_UPDATES_NOT_STARTED;
+  const stood = part.kind === "requests" ? undefined : part.ask.stand?.run;
+  const runId = part.kind === "requests" ? part.ask.runId : stood?.id;
+  const run = transcript?.runs.find((run) => run.id === runId) ?? stood;
+  const name = redact(bot?.name ?? "A removed bot");
+  const entries =
+    part.kind === "request"
+      ? [part.entry]
+      : pending && held && transcript && transcript.status !== "error"
+        ? openCards(transcript)
+            .map(({ kind, id }) =>
+              kind === "question"
+                ? { kind, card: transcript.questions.find((card) => card.id === id)! }
+                : {
+                    kind: "approval" as const,
+                    card: transcript.approvals.find((card) => card.id === id)!,
+                  },
+            )
+            .filter(({ card }) => card.runId === runId)
+        : [];
+  const note =
+    wait === "elsewhere"
+      ? waitWords(wait, connection)
+      : pending && (held === false || transcript?.status === "error")
+        ? needsApproval(name)
+        : pending && !entries.length && !ready
+          ? "Loading…"
+          : null;
+  return (
+    <View
+      testID={part.kind === "requests" ? "bot-requests" : "team-request"}
+      style={{ gap: S["space-2"] }}
+    >
+      <Txt size={S["text-sm"]} accessibilityRole="header">
+        {name}
+      </Txt>
+      {note && (
+        <Txt size={S["text-sm"]} color="text-muted">
+          {note}
+        </Txt>
+      )}
+      {bot &&
+        entries.map((entry) => {
+          if (entry.kind === "question")
+            return (
+              <QuestionCard
+                key={entry.card.id}
+                card={entry.card}
+                botName={bot.name}
+                taskKey={key}
+                connection={connection}
+                opened={opened}
+                wait={ready ? wait : (wait ?? "waiting")}
+                run={run ?? undefined}
+                onFieldFocus={onFieldFocus}
+                othersChat={
+                  !task || !chatHere(task, connection, false).writes || !takesAnswer(entry.card)
+                }
+              />
+            );
+          const { card } = entry;
+          return part.kind === "requests" && answeredThere(card) ? (
+            <Txt key={card.id} size={S["text-sm"]} color="text-muted">
+              {redact(thereLine(card, bot, connection))}
+            </Txt>
+          ) : (
+            <ApprovalCard
+              key={card.id}
+              card={card}
+              bot={bot}
+              taskKey={key}
+              opened={opened}
+              enabled={ready && enabled && connection.canApprove && wait === null}
+              connection={connection}
+            />
+          );
+        })}
+      {pending && bot && onOpenTask && (
+        <Button
+          variant="quiet"
+          label={redact(OPEN_CHAT_WORDS.open(bot.name))}
+          onPress={() => onOpenTask({ botId, key, runId: null })}
+        />
+      )}
+    </View>
+  );
 }
 
 /** The chat pane beside the list when no task is open (iPhone Duo unfolded). */
@@ -996,11 +1286,13 @@ export function Chat({
   onBack,
   onRead,
   autoFocus = false,
+  edit,
   at = null,
   backLabel,
   backMenu,
   places,
   resume,
+  service,
   question,
   onOpenTask,
   onTasks,
@@ -1017,16 +1309,20 @@ export function Chat({
   backSwipe,
   sidebar,
   duo = false,
+  gone = null,
 }: {
   state: ClawtrateState;
   bot: Bot;
   task: Task;
+  /** It left the engine's list while it was open here: what became of it. */
+  gone?: GoneChat | null;
   now: number;
   onBack: () => void;
   /** The task has been read as of what it now shows. */
   onRead: (task: Task) => void;
   /** The composer has focus as the chat opens: a task just created. */
   autoFocus?: boolean;
+  edit?: AppEdit | undefined;
   /** A message opened from Search, and what VoiceOver hears once it is in view. */
   at?: MessageGoal | null;
   /** Where Back goes, in words, when not to the bot's tasks: Search, for a task it opened. */
@@ -1035,6 +1331,7 @@ export function Chat({
   places?: Map<string, ReadingPlace> | undefined;
   resume?: boolean;
   question?: string | null | undefined;
+  service?: string | undefined;
   /** "Open in <bot>" on a card: the task it names. */
   onOpenTask?: (target: OpenTarget) => void;
   onTasks?: (() => void) | undefined;
@@ -1115,7 +1412,9 @@ export function Chat({
     resumeAt.current = undefined;
     setRestoring(false);
   };
-  const [startAtEnd] = useState(() => !savedPlace && !question && opensAtLatest(at, arrive));
+  const [startAtEnd] = useState(
+    () => !savedPlace && !question && !service && opensAtLatest(at, arrive),
+  );
   // The list owns following, even during a jump: a scroll event can include a new
   // reply before its size change (#1286). Only a reader's drag interrupts the jump.
   const following = useRef(startAtEnd);
@@ -1143,6 +1442,14 @@ export function Chat({
   const footGap = useScreenInsets().bottom;
   // What the keyboard and the composer riding on it cover of the chat above the composer.
   const keyboardInset = Math.max(0, keyboardHeight - footGap);
+  const [footHeight, setFootHeight] = useState(0);
+  const [fixedParts, setFixedParts] = useState<Readonly<Record<string, number>>>({});
+  const fixPart = useCallback(
+    (part: string, height: number) =>
+      setFixedParts((all) => (all[part] === height ? all : { ...all, [part]: height })),
+    [],
+  );
+  const underfoot = hasComposer ? footHeight + footGap : 0;
   // Leave a reading area beside the keyboard, even with a multi-line draft at AX5.
   const tightChat =
     duo && stacked(fontScale) && keyboardHeight > 0 && windowHeight - keyboardHeight < 480;
@@ -1159,10 +1466,12 @@ export function Chat({
   const [loadingEarlier, setLoadingEarlier] = useState(false);
   const askingEarlier = useRef(false);
   const askedEarlierFor = useRef<string | null>(null);
+  const measuredFirst = useRef<string | null>(null);
   // An item's id ends in its place in the history, which rows added above change.
   const firstItem = transcript?.items[0]?.id.replace(/:\d+$/, "") ?? "";
   /** With no scroll, once the view, the content and where the chat opens are known, in any order. */
   const earlierByItself = () => {
+    measuredFirst.current = firstItem;
     const { view, content } = extent.current;
     if (showingInfo || !view || !content || resumeAt.current) return;
     // A prepend still reports the old offset until the list moves the reader with the page.
@@ -1206,12 +1515,34 @@ export function Chat({
       setupAsk.ask();
   }, [covered, setupAsk, taskOpen, transcript?.status]);
 
+  const team = task.teamChat && state.botTeams?.find((each) => each.id === task.teamChat!.teamId);
+  const title = teamTitle(state.botTeams, task);
+  const bridge = useMemo(
+    () => ({
+      getState: runtime.client.store.get,
+      subscribe: runtime.client.store.subscribe,
+      invoke: send,
+    }),
+    [runtime.client, send],
+  );
+  const teamRead = useTeamRead(
+    bridge,
+    task.key,
+    !!task.teamChat && taskOpen,
+    transcript?.items.find((item) => item.timestamp !== null)?.timestamp ?? null,
+  );
+  const teamHistory = useTeamHistory(
+    transcript,
+    task.botId,
+    task.teamChat && state.connection.botTeamOpen ? teamRead : null,
+  );
   // What is on screen has been read: on the gateway too, once the connection writes (F-022).
   const ready = transcript?.status === "ready";
   // The gateway this chat was opened on: Send, Resend and a question card's press go only to it
   // (`sendWait`).
   const opened = useOpenedOn(state.connection);
-  const wait = sendWait(opened, state);
+  const wait =
+    sendWait(opened, state) ?? (gone && (gone.how === "settled" ? "settled" : "unlisted"));
   const modelStore = modelChanges(runtime);
   const receipts = useSyncExternalStore(modelStore.subscribe, modelStore.get);
   const [lastVisibleChanges] = useState(() => createLast<ReturnType<typeof changesHere>>());
@@ -1227,11 +1558,28 @@ export function Chat({
     () =>
       elsewhere(opened, gatewayStamp(state.connection)) ? [] : changesHere(receipts, task, opened),
   );
-  // "task" or "bot": opened at that Model page.
-  const [info, setInfo] = useState<boolean | "task" | "bot">(false);
+  // Each turn's effort, recorded once when this app first sees it under way, from a row read on the
+  // live connection, as on the Mac: a turn it never saw running, as after a restart, has none.
+  const effortsRead = liveRead(state.discovery.tasksRead, state.connection);
+  const where = { key: task.key, botId: task.botId, sessionId: task.sessionId ?? null };
+  useEffect(() => {
+    if (!effortsRead) return;
+    for (const run of transcript?.runs ?? [])
+      if (isActive(run.state))
+        recordRunEffort(runEffortKey(where, effortsRead, run.id), task.effort ?? null);
+  });
+  const effortsRecorded = useRunEffortsVersion();
+  // A bot opens its exchange here. "task" or "bot" opens the corresponding Model page.
+  const [info, setInfo] = useState<boolean | "task" | "bot" | Bot>(false);
   const menuGateway = gatewayStamp(state.connection);
   const canShowInfo = !covered && !elsewhere(opened, menuGateway);
   const showingInfo = info !== false && canShowInfo;
+  // A short prepend can finish laying out while its read is still pending. Never go by
+  // the previous page's height if the new rows haven't measured yet.
+  const checkHeight = useEffectEvent(earlierByItself);
+  useEffect(() => {
+    if (!loadingEarlier && measuredFirst.current === firstItem) checkHeight();
+  }, [loadingEarlier, firstItem]);
   if (info && !canShowInfo) setInfo(false);
   const [focusMore, setFocusMore] = useState(false);
   const closeInfo = () => {
@@ -1240,6 +1588,20 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
+  // Under Task info, another screen or Control Center, the engine must leave replies unread.
+  // Follow the other way first so the engine never sees the task unfollowed.
+  const foreground = useInFront(true);
+  const unseen = obscured || !foreground;
+  const { work } = runtime;
+  useEffect(() => {
+    if (!work || !taskOpen || !unseen) return;
+    work.follow(task.key, true);
+    work.unfollow(task.key);
+    return () => {
+      work.follow(task.key);
+      work.unfollow(task.key, true);
+    };
+  }, [work, taskOpen, unseen, task.key]);
   const visible = useRef(!obscured);
   useLayoutEffect(() => {
     const fits = extent.current.content <= extent.current.view - keyboardInset;
@@ -1252,10 +1614,13 @@ export function Chat({
       setAtEnd(true);
     }
   }, [obscured, unseenAt, transcriptFits, keyboardInset]);
-  useEffect(() => {
-    if (ready && !obscured) onRead(task);
-  }, [ready, task, onRead, obscured]);
-  useGatewayRead(state.connection, task, ready && !obscured, send);
+  useGatewayRead(
+    state.connection,
+    task,
+    taskOpen && !obscured && taskInSync(state, task.key),
+    send,
+    onRead,
+  );
   const current = liveFlags(state, phase, task.key).current;
   // A step that ends at once keeps its running words for a moment, in its card and the live line.
   const quick = useQuickSteps(transcript?.runs ?? [], current);
@@ -1278,6 +1643,28 @@ export function Chat({
   // card's view, kept while it says the same, so only a card that changed is drawn again.
   const [messaged] = useState(() => ({ select: createMessagedCards(), view: createKeyedView() }));
   const selected = transcript && messaged.select(transcript);
+  const { tasksByBot } = state;
+  const waitingMessages = useMemo(
+    () =>
+      selected?.botMessages.flatMap((card) => {
+        const target = recipientTask(card);
+        if (!target || !card.toolCallId) return [];
+        const theirs = listedTask({ tasksByBot }, target.botId, target.key);
+        if (!waitsHere(card, theirs, transcript)) return [];
+        // An open team chat already has a row for this run's requests.
+        if (
+          teamHistory?.items.some(
+            ({ team }) =>
+              team?.kind === "needs" &&
+              team.ask.taskKey === target.key &&
+              team.ask.stand?.run?.id === card.recipientRunId,
+          )
+        )
+          return [];
+        return [actionKey({ id: card.toolCallId, runId: card.runId })];
+      }) ?? [],
+    [selected, tasksByBot, transcript, teamHistory],
+  );
   const messagedEnv: MessagedEnv = {
     bots: state.bots,
     bot,
@@ -1287,7 +1674,9 @@ export function Chat({
       state.bots.some((each) => each.id === botId)
         ? botMainConversationKey(botId, state.tasksByBot[botId])
         : null,
-    listed: (botId, key) => (state.tasksByBot[botId] ?? []).some((each) => each.key === key),
+    listed: (botId, key) =>
+      (state.tasksByBot[botId] ?? []).some((each) => each.key === key) ||
+      (tasksToCome(state) ? null : false),
     approvals: transcript?.approvals ?? [],
     questions: transcript?.questions ?? [],
     redact,
@@ -1296,10 +1685,20 @@ export function Chat({
   const viewOf = (row: ConversationRow): MessagedView | null => {
     if (!transcript) return null;
     if (row.kind === "messaged") {
-      const card = selected?.botMessages.find((each) => each.toolCallId === row.callId);
+      const card = selected?.botMessages.find(
+        (each) => each.toolCallId === row.callId && each.runId === row.runId,
+      );
       const run = card && transcript.runs.find((each) => each.id === card.runId);
       const step = card && run?.steps.find((each) => each.id === card.stepId);
-      return card ? messagedView(card, step, run, messagedEnv) : null;
+      return card
+        ? messagedView(
+            card,
+            step,
+            run,
+            messagedEnv,
+            waitingMessages.includes(actionKey({ id: row.callId, runId: row.runId })),
+          )
+        : null;
     }
     if (row.kind === "received") {
       const message = transcript.interSession.find((each) => each.itemId === row.itemId);
@@ -1319,6 +1718,7 @@ export function Chat({
   const [onOpen] = useState(() => (target: OpenTarget) => openTask.current?.(target));
   // A waiting message's buttons; Edit puts it back in the field, with its reply, and the focus.
   const [focusAt, setFocusAt] = useState(0);
+  const [asideAt, setAsideAt] = useState(0);
   const { drafts, attached, questions } = runtime;
   const draftKey = drafts.place(state.connection, task.key).key;
   const waitingId = transcript?.runs.find((run) => run.state === "waiting")?.id;
@@ -1354,9 +1754,28 @@ export function Chat({
       : null;
   const answering = answerMode?.active && !extras && !filesAttached ? answerMode.card : null;
   const previewId = answering?.id ?? draft;
+  // Words written before the question go as a message until the box is empty once (#5923).
+  const asMessage =
+    draft === null && answerMode && !extras && !filesAttached && separateFor === null
+      ? answerMode.card
+      : null;
+  const secret = useSyncExternalStore(drafts.subscribe, () => drafts.secret(draftKey));
+  // An empty box can return to the waiting question without a press, also on reopening.
+  // Wait for the chat before deciding which questions have ended.
+  const parked = useSyncExternalStore(
+    drafts.subscribe,
+    () => !drafts.get(draftKey) && (!!drafts.aside(draftKey) || drafts.hasOtherAnswers(draftKey)),
+  );
+  useLayoutEffect(() => {
+    if (parked && ready && transcript)
+      drafts.switchAnswer(draftKey, transcript.questions, answering?.id ?? null);
+  }, [parked, ready, transcript, drafts, draftKey, answering?.id]);
   const tightAnswer = previewId && keyboardHeight > 0 && accessibilitySize(fontScale);
   // The answer bar or Answer takes the reply bar's place: a reply would go unseen, or as the answer.
   const replies = !previewId && !(answerMode && !extras && !filesAttached);
+  const routineBot = routineBotOf(state, task);
+  // Make routine's editor, over the chat: what is in the message box stays as it is.
+  const [routine, setRoutine] = useState<Draft | null>(null);
   const actions = useMessageActions({
     taskKey: task.key,
     transcript,
@@ -1367,24 +1786,42 @@ export function Chat({
     covered,
     replies: replies && may.writes,
     composer: may.writes,
+    branched:
+      state.connection.branchTask && may.writes && !task.teamChat && onOpenTask
+        ? (key) => onOpen({ botId: bot.id, key, runId: null, compose: true })
+        : undefined,
+    makeRoutine: routineBot
+      ? (text) => {
+          const { routines } = state;
+          const blank = newDraft(routineBot, routines.routines, Date.now(), routines.omitted === 0);
+          setRoutine({ ...blank, text });
+        }
+      : undefined,
   });
   const targetId = previewId ?? answerMode?.card.id;
   const sendingAnswer = useSyncExternalStore(
     targetId ? questions.subscribe : drafts.subscribe,
     () => !!targetId && questions.get(questionKey(draftKey, targetId)).sending,
   );
+  // The card Answer or Own answer was pressed on: it comes into view once the keyboard leaves it
+  // room (`revealAnswered`), unless the reader drags first or the box no longer answers it.
+  const answerAsked = useRef<string | null>(null);
   const switchAnswer = (id: string, active: boolean) => {
     if (sendingAnswer || questions.get(questionKey(draftKey, id)).sending) return;
+    // Words typed for a secret go as nothing else until the box is empty (#5923).
+    const from = drafts.questionId(draftKey);
+    if (drafts.secret(draftKey) && !(active && from === id)) return;
     // Focusing the field while a turn waits must not keep an empty answer open after Stop.
     setOwn(active ? { draftKey, id, waitingId } : null);
-    drafts.set(
+    drafts.switchAnswer(
       draftKey,
-      drafts.get(draftKey),
-      undefined,
-      undefined,
-      active ? id : { separateFor: id },
+      transcript?.questions ?? [],
+      active ? id : null,
+      active ? undefined : id,
     );
-    if (active) setFocusAt((count) => count + 1);
+    answerAsked.current = active ? id : null;
+    if (!active) return;
+    setFocusAt((count) => count + 1);
   };
   const shelf = useShelf({
     taskKey: task.key,
@@ -1395,9 +1832,11 @@ export function Chat({
     replying: actions.replying,
     replies,
     onEdited: (quote) => {
+      edit?.remove();
       if (quote) actions.env?.reply(quote);
       setFocusAt((count) => count + 1);
     },
+    onAside: () => setAsideAt((count) => count + 1),
   });
 
   // The one Try again, shared with the strip; `failed` is the task as its failure is said.
@@ -1409,6 +1848,7 @@ export function Chat({
     createLast<{
       connected: boolean;
       closed: boolean;
+      engine: boolean;
       canApprove: boolean;
       current: boolean;
       quick: ReadonlySet<string>;
@@ -1428,6 +1868,7 @@ export function Chat({
     () => ({
       connected: online,
       closed: state.connection.status === "disconnected",
+      engine: state.connection.engine === true,
       canApprove: state.connection.engine === true && state.connection.canApprove,
       current,
       quick,
@@ -1450,16 +1891,27 @@ export function Chat({
   const decides = canOperate(state.connection) && wait === null;
   const sends = decides && may.writes;
   // Where the message box is away, its Stop stays: for whoever may stop what runs there.
-  const stoppable =
-    may.bar && decides && online ? composerView(transcript, bot.name, true).stoppable : null;
+  const stop =
+    may.bar && decides && online
+      ? chatStop(
+          task.key,
+          bot.name,
+          composerView(transcript, bot.name, true).stoppable?.id ?? null,
+          task.teamChat?.atWork ? (team?.name ?? title) : undefined,
+        )
+      : null;
   const thinkingHere =
     files?.drawnOn != null &&
     !elsewhere(files.drawnOn, opened) &&
     !elsewhere(opened, gatewayStamp(state.connection));
   const steers = runningTurn(runtime.work?.record(task.key))?.steers !== false;
+  const still = useStillSending(transcript?.outbox, online);
+  const services = useServiceCards(state, covered ? null : task, opened);
   const [lastShownRows] = useState(() => createLast<ReturnType<typeof withQuestions>>());
   const shownRows = lastShownRows(
     [
+      teamHistory,
+      services.waits,
       transcript,
       task,
       bot,
@@ -1479,6 +1931,7 @@ export function Chat({
       state.connection,
       visibleChanges,
       cards?.ctx,
+      still,
     ],
     () =>
       transcript
@@ -1486,6 +1939,7 @@ export function Chat({
             withTeam(
               withOutgoing(
                 chatRows(task, transcript, bot.name, now, fresh, redact, {
+                  team: teamHistory ?? undefined,
                   showThinking: thinkingHere,
                   writes: sends,
                   bots: state.bots,
@@ -1493,6 +1947,7 @@ export function Chat({
                   machines: state.workMachines,
                   mac: allowedOn(state.connection),
                   modelChanges: visibleChanges,
+                  serviceCards: services.waits.length > 0,
                 }),
                 transcript,
                 online,
@@ -1503,6 +1958,7 @@ export function Chat({
                 machine,
                 steers,
                 state.workMachines,
+                still,
               ),
               bot,
             ).map((row) =>
@@ -1512,6 +1968,7 @@ export function Chat({
             ),
             transcript,
             state.connection,
+            services.waits,
           )
         : [],
   );
@@ -1533,6 +1990,7 @@ export function Chat({
       redactExcerpt,
       expanded,
       activityVersion,
+      ...waitingMessages,
     ],
     () =>
       transcript
@@ -1553,18 +2011,21 @@ export function Chat({
               ),
             redactExcerpt,
             expanded,
+            waitingMessages,
           )
         : shownRows,
   );
   // Home names a particular question, or passes null for an approval.
-  const pendingCard = question
-    ? { kind: "question", id: question }
-    : transcript
-      ? oldestPending(transcript, {
-          canApprove: state.connection.engine === true,
-          canAnswer: question !== null,
-        })
-      : null;
+  const pendingCard = service
+    ? { kind: "service", id: service }
+    : question
+      ? { kind: "question", id: question }
+      : transcript
+        ? oldestPending(transcript, {
+            canApprove: state.connection.engine === true,
+            canAnswer: question !== null,
+          })
+        : null;
   const bringCard = useRef(
     question !== undefined ||
       (task.status === "waiting" &&
@@ -1572,12 +2033,14 @@ export function Chat({
           (state.connection.engine && task.waitingFor === "approval"))) ||
       pendingCard !== null,
   );
+  // The card last brought into view, and the offset that left the chat at.
+  const brought = useRef<{ key: string; offset: number } | null>(null);
   const lateCard = shownRows.find(
     (row) => row.kind === "late-question" && row.card.state === "open",
   );
   const shownCard =
     pendingCard !== null
-      ? `${pendingCard.kind === "approval" ? "approval-card" : "question"}:${pendingCard.id}`
+      ? `${pendingCard.kind === "approval" ? "approval-card" : pendingCard.kind}:${pendingCard.id}`
       : lateCard
         ? rowKey(lateCard)
         : null;
@@ -1585,6 +2048,20 @@ export function Chat({
   // text size it is taller than the chat, so a reader inside it is always beside one of them.
   const lastRow = rows.findLast((row) => row.kind !== "run-line");
   const choicesCard = shownCard ?? (lastRow?.kind === "turn-error" ? rowKey(lastRow) : null);
+  const [appField, setAppField] = useState<AppField | null>(null);
+  const reportAppField = useCallback((report: AppFieldReport) => {
+    setAppField((field) => {
+      // A redraw can move the field, but only another tap can resume following after a drag.
+      if ("tapped" in report && report.tapped) return report;
+      if (report.page !== field?.page) return field;
+      if ("blur" in report) return null;
+      return "layout" in report ? { ...field } : report;
+    });
+  }, []);
+  const followedAtShow = useRef<number | null>(null);
+  const beforeApp = useRef<{ y: number; place: ReadingPlace | null; following: boolean } | null>(
+    null,
+  );
   // The reader's drags: one after the move to the card was queued cancels it.
   const drags = useRef(0);
   // While the reader's finger or its momentum moves the list.
@@ -1592,8 +2069,13 @@ export function Chat({
   useLayoutEffect(
     () => () => {
       if (!places || !drags.current) return;
-      if (following.current) places.delete(task.key);
-      else places.set(task.key, place.current ?? { key: TRANSCRIPT_START, into: 0, height: 0 });
+      const saved = beforeApp.current;
+      if (saved?.following ?? following.current) places.delete(task.key);
+      else
+        places.set(
+          task.key,
+          (saved ? saved.place : place.current) ?? { key: TRANSCRIPT_START, into: 0, height: 0 },
+        );
     },
     [places, task.key],
   );
@@ -1604,7 +2086,19 @@ export function Chat({
   // Each jump queued for the next frame has its ticket: a new target or the chat closing takes it.
   const jump = useRef(0);
   const reached = useRef<string | null>(null);
+  const [pendingQuote, setPendingQuote] = useState<{
+    quote: SentQuote;
+    anchor: string;
+    first: string;
+  } | null>(null);
+  const leaveAppField = () => {
+    followedAtShow.current = null;
+    beforeApp.current = null;
+    setAppField(null);
+  };
   const cancelJump = () => {
+    setPendingQuote(null);
+    leaveAppField();
     rewrap.current.place = null;
     target.current = null;
     reached.current = null;
@@ -1624,7 +2118,15 @@ export function Chat({
   const hasConversation =
     items > 0 ||
     rows.some((row) =>
-      ["bot", "outgoing", "question", "approval-card", "late-question", "asked"].includes(row.kind),
+      [
+        "bot",
+        "outgoing",
+        "question",
+        "approval-card",
+        "service",
+        "late-question",
+        "asked",
+      ].includes(row.kind),
     );
   const hasMessages =
     items > 0 || shownRows.some((row) => row.kind === "bot" || row.kind === "outgoing");
@@ -1709,8 +2211,10 @@ export function Chat({
           )
         : undefined;
     // The loading line can go a render before its page comes: the place pinned then waits for
-    // the page, as a new pin so a settle queued for the line alone passes it by.
-    if (paged && pin.current) pin.current = { ...pin.current };
+    // the page, as a new pin so a settle queued for the line alone passes it by. Or a render
+    // after: the list has moved the rows by the page but not yet the reader, and a place read
+    // now is the page's height below the one the page pinned.
+    if ((paged || loadingGone) && pin.current) pin.current = { ...pin.current };
     else pin.current = row ? { key: row.key, screen: row.y - scrollY.current } : null;
   }
   // After each layout of the page, whatever the list left of the move. Relative, so a fling goes on.
@@ -1810,8 +2314,11 @@ export function Chat({
     );
     if (!row && "messageId" in goal) {
       const item = itemOf(transcript, goal.messageId);
-      row = rows.find(
-        (each) => each.kind === "received" && !each.routine && each.itemId === item?.id,
+      const memory = goal === at && goal.query === undefined;
+      row = rows.find((each) =>
+        each.kind === "bot" && each.speaker
+          ? each.id === item?.id
+          : each.kind === "received" && (!each.routine || memory) && each.itemId === item?.id,
       );
     }
     const key = row ? rowKey(row) : null;
@@ -1890,12 +2397,25 @@ export function Chat({
   }, [marked]);
   const openQuote = useRef((_quote: SentQuote, _anchor: string) => {});
   openQuote.current = (quote, anchor) => {
+    setPendingQuote(null);
     const found = transcript ? quoteJump(transcript, quote) : { status: QUOTE_WORDS.notShown };
     if ("status" in found) {
+      if (
+        found.status === QUOTE_WORDS.notShown &&
+        state.connection.engine &&
+        transcript &&
+        wantsEarlier(transcript)
+      ) {
+        setQuoteStatus(null);
+        setPendingQuote({ quote, anchor, first: firstItem });
+        askEarlier(false);
+        return;
+      }
       setQuoteStatus({ anchor, words: found.status });
       return;
     }
     setQuoteStatus(null);
+    leaveAppField();
     rewrap.current.place = null;
     const top = scrollY.current + readingTop;
     const row = laidOut().find((box) => box.y + box.height > top) ?? {
@@ -1907,10 +2427,21 @@ export function Chat({
     target.current = { messageId: found.messageId, said: "Quoted passage" };
     bringTarget();
   };
+  useEffect(() => {
+    if (!pendingQuote || loadingEarlier) return;
+    const { quote, anchor, first } = pendingQuote;
+    if (obscured || first === firstItem) {
+      setPendingQuote(null);
+      if (!obscured) setQuoteStatus({ anchor, words: QUOTE_WORDS.notShown });
+      return;
+    }
+    openQuote.current(quote, anchor);
+  }, [pendingQuote, loadingEarlier, firstItem, obscured]);
   // Show page, under a revision drawn in its page's place, goes to that page as Search goes to a
   // message.
   const showPage = useRef((_page: string, _title: string) => {});
   showPage.current = (page, title) => {
+    leaveAppField();
     rewrap.current.place = null;
     target.current = { page, said: title };
     bringTarget();
@@ -1918,15 +2449,20 @@ export function Chat({
   const [pageShower] = useState(
     () => (page: string, title: string) => showPage.current(page, title),
   );
+  const activeMark = actions.quotingMark ?? marked;
   const quoteJumps = useMemo(
     () => ({
       status: quoteStatus,
-      marked,
+      marked: activeMark,
       open: (quote: SentQuote, anchor: string) => openQuote.current(quote, anchor),
     }),
-    [quoteStatus, marked],
+    [quoteStatus, activeMark],
   );
-  /** Once laid out, the card goes under the header band, as far as the content allows; then never again. */
+  /**
+   * Once laid out, the card goes under the header band, as far as the content allows. Rows above it
+   * can still be at the list's estimate then (#6298): it goes there again whenever their real
+   * heights move it out of view, until anything else moves the chat.
+   */
   const bringIntoView = () => {
     const saved = resumeAt.current;
     if (saved && !boxes.current.has(saved.key) && saved.key !== TRANSCRIPT_START) reach(saved.key);
@@ -1935,20 +2471,81 @@ export function Chat({
       if (scrollY.current < EARLIER_AT) askEarlier(false);
     }
     const key = shownCard;
-    if (!bringCard.current || key === null || extent.current.view === 0) return;
+    const again = brought.current?.key === key;
+    if ((!bringCard.current && !again) || key === null || extent.current.view === 0) return;
     if (!boxes.current.has(key)) return reach(key);
     bringCard.current = false;
     const dragged = drags.current;
     requestAnimationFrame(() => {
       const box = boxOf(key);
       if (!box || drags.current !== dragged) return;
-      const { content } = extent.current;
+      const last = brought.current;
       const view = visibleHeight();
+      if (again && (last?.key !== key || Math.abs(scrollY.current - last.offset) >= 1)) {
+        brought.current = null;
+        return;
+      }
+      const top = scrollY.current + readingTop;
+      if (again && rowsOnScreen([{ key, ...box }], top, view - readingTop).length > 0) return;
+      const { content } = extent.current;
       const y = Math.max(0, Math.min(content - view, box.y - readingTop - S["space-2"]));
+      brought.current = { key, offset: y };
+      // The rows can move before the content grows enough to reach them.
+      if (again && Math.abs(y - scrollY.current) < 1) return;
       void scroller.current?.scrollToOffset({ offset: y, animated: false });
       scrollY.current = y;
     });
   };
+  // WebKit knows the field's place in its page, but only the list knows what the keyboard covers.
+  const jumpShown = hasMessages && !atEnd && !cardOnScreen && !transcriptFits && quoteBack === null;
+  const pillHeight = jumpShown || quoteBack ? jumpHeight + JUMP_BOTTOM : 0;
+  useLayoutEffect(() => {
+    const page = appField?.page.current;
+    const list = scroller.current?.getNativeScrollRef() as ComponentRef<typeof View> | undefined;
+    if (!appField || !page || !list || !keyboardInset || obscured) return;
+    let current = true;
+    const reveal = () =>
+      list.measureInWindow((_x, listY, _w, height) => {
+        page.measureInWindow((_px, pageY, _pw, pageHeight) => {
+          if (!current || moving.current || appField.bottom > pageHeight || height <= keyboardInset)
+            return;
+          const scroll = scrollY.current;
+          const view = height - keyboardInset - pillHeight;
+          const fieldHeight = appField.bottom - appField.top;
+          const y = revealOffset(
+            { y: scroll + pageY - listY + appField.top, height: fieldHeight },
+            {
+              scrollY: scroll,
+              view,
+              content: extent.current.content - pillHeight,
+              band: readingTop,
+              gap: Math.max(0, Math.min(S["space-2"], (view - readingTop - fieldHeight) / 2)),
+            },
+          );
+          beforeApp.current ??= {
+            y: scroll,
+            place: place.current,
+            following: followedAtShow.current === drags.current || following.current,
+          };
+          if (Math.abs(y - scroll) < 1) return;
+          void scroller.current?.scrollToOffset({ offset: y, animated: false });
+        });
+      });
+    if (Keyboard.isVisible()) reveal();
+    const shown = Keyboard.addListener("keyboardDidShow", reveal);
+    return () => {
+      current = false;
+      shown.remove();
+    };
+  }, [appField, keyboardInset, viewHeight, readingTop, pillHeight, obscured]);
+  const restoreApp = useEffectEvent(() => {
+    const saved = beforeApp.current;
+    leaveAppField();
+    if (!saved) return;
+    if (saved.following) void scroller.current?.scrollToEnd({ animated: false });
+    else if (!saved.place || !restore(saved.place))
+      void scroller.current?.scrollToOffset({ offset: saved.y, animated: false });
+  });
   // A card's own-answer field with the focus: once the keyboard takes room, it stays above it.
   const field = useRef<FieldRow | null>(null);
   const revealField = () => {
@@ -1976,41 +2573,61 @@ export function Chat({
     revealField();
   };
   // Risen at the chat's end while the composer answers a card, the keyboard leaves only the card's
-  // foot in view on a short screen: its question and choices come into view instead (#3824).
+  // foot in view on a short screen: its question and choices come into view instead (#3824), as
+  // they do on Answer or Own answer.
   const revealAnswered = () => {
-    const box = answering ? boxOf(`question:${answering.id}`) : undefined;
-    if (!box) return;
-    const y = revealOffset(box, {
-      scrollY: scrollY.current,
-      view: visibleHeight(),
-      content: extent.current.content,
-      band: readingTop,
-      gap: S["space-2"],
+    const key = answering ? `question:${answering.id}` : null;
+    const list = scroller.current?.getNativeScrollRef() as ComponentRef<typeof View> | undefined;
+    if (!key || !list) return;
+    // The list as drawn now: the answer bar that comes with the field's focus takes its room before
+    // the list's layout says so (#6442).
+    list.measureInWindow((_x, _y, _width, height) => {
+      const box = boxOf(key);
+      if (!box || height <= 0) return;
+      const y = revealOffset(box, {
+        scrollY: scrollY.current,
+        view: Math.max(0, height - keyboardInset),
+        content: extent.current.content,
+        band: readingTop,
+        gap: S["space-2"],
+      });
+      if (y === scrollY.current) return;
+      rewrap.current.place = null;
+      void scroller.current?.scrollToOffset({ offset: y, animated: true });
+      scrollY.current = y;
     });
-    if (y === scrollY.current) return;
-    rewrap.current.place = null;
-    void scroller.current?.scrollToOffset({ offset: y, animated: true });
-    scrollY.current = y;
+  };
+  const takeAsked = () => {
+    const asked = answerAsked.current === answering?.id;
+    answerAsked.current = null;
+    return asked;
   };
   // Once the keyboard has risen, and the list's foot with it.
   const revealNow = useRef<(atEnd: boolean) => void>(revealField);
   useLayoutEffect(() => {
     revealNow.current = (atEnd) => {
       revealField();
-      if (atEnd) revealAnswered();
+      if (takeAsked() || atEnd) revealAnswered();
     };
   });
+  // With the keyboard already up no keyboardDidShow comes: the card comes into view as pressed.
+  useEffect(() => {
+    if (keyboardHeight > 0 && takeAsked()) revealAnswered();
+  }, [focusAt]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // The new inset can put the old end off screen before the keyboard finishes rising.
     let followed: number | null = null;
     const rising = Keyboard.addListener("keyboardWillShow", () => {
       followed = following.current && !moving.current ? drags.current : null;
+      followedAtShow.current = followed;
     });
     const shown = Keyboard.addListener("keyboardDidShow", () => {
       revealNow.current(followed === drags.current);
       followed = null;
     });
+    const hidden = Keyboard.addListener("keyboardDidHide", restoreApp);
     return () => {
+      hidden.remove();
       rising.remove();
       shown.remove();
     };
@@ -2089,7 +2706,15 @@ export function Chat({
     openedEvent,
     following,
     closedEvent,
-    hold: setHolding,
+    // The list also follows its end by itself, and turning `maintainScrollAtEnd` off doesn't stop
+    // that: still following, it would go to the end as the hold ends, when a card closes.
+    hold: (held) => {
+      if (held) {
+        scroller.current?.cancelScroll();
+        brought.current = null;
+      }
+      setHolding(held);
+    },
     keep: (key, held) => keepRow.current(key, held),
   });
 
@@ -2144,9 +2769,15 @@ export function Chat({
   });
   const [onModel] = useState(() => () => changeModel.current());
   // What a run's ending acts in: one object while the task, its bot and the gateway stay.
-  const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
+  const [endingEnv] = useState(() =>
+    createLast<{ env: EndingEnv; effort: (runId: string) => string | null }>(),
+  );
+  const shownOn = gatewayStamp(state.connection);
   const ending = endingEnv(
-    [task.key, bot.id, bot.name, opened, task.effort ?? null, !onOpenTask],
+    [
+      ...[task.key, task.sessionId, bot.id, bot.name, opened, !onOpenTask],
+      ...[effortsRecorded, shownOn.gatewayId, shownOn.target],
+    ],
     () => ({
       env: {
         taskKey: task.key,
@@ -2156,7 +2787,10 @@ export function Chat({
         onModel,
         onOpenTask: onOpenTask && ((target) => onOpen({ ...target, runId: null })),
       },
-      effort: task.effort ? redactExcerpt(task.effort) : null,
+      effort: (runId) => {
+        const effort = recordedRunEffort(runEffortKey(where, shownOn, runId));
+        return effort ? redactExcerpt(effort) : null;
+      },
     }),
   );
 
@@ -2168,7 +2802,7 @@ export function Chat({
     const last = runningWords(task, transcript, bot.name, fresh, redact);
     body = (
       <View>
-        <Empty title={W.waitingTitle} body={W.waitingBody} />
+        <Empty title={machine ? `Waiting for ${machine}` : W.waitingTitle} body={W.waitingBody} />
         {last && (
           <RowView
             row={redactRow({ kind: "running", id: "running", ...last }, redact)}
@@ -2229,7 +2863,22 @@ export function Chat({
     );
   } else if (rows.length === 0) {
     body =
-      setupAsk?.state === "unasked" ? null : (
+      team && task.teamChat ? (
+        <Empty
+          title={redact(team.name)}
+          body={redact(
+            TEAM_CHAT_WORDS.sees(
+              bot.name,
+              !!team.goal,
+              task.teamChat.route,
+              whoMaySee(
+                task.teamChat.botIds,
+                team.members.map((each) => each.botId),
+              ),
+            ),
+          )}
+        />
+      ) : setupAsk?.state === "unasked" ? null : (
         <Empty title={W.emptyTitle} body={redact(emptyBody(bot.name, task.isMain))} />
       );
   } else {
@@ -2276,6 +2925,16 @@ export function Chat({
     drawn.keep(activeKeys);
     messaged.view.keep(activeKeys);
   }
+  const byId = useMemo(() => {
+    if (!state.widgets?.length) return;
+    const entries = new Map<string, WidgetSummary>();
+    for (const entry of state.widgets) {
+      if (entry.botId === task.botId) entries.set(entry.id, entry);
+    }
+    return entries;
+  }, [state.widgets, task.botId]);
+  const widgetRuns = byId?.size ? transcript?.runs : undefined;
+  const widgets = useMemo(() => widgetRuns && widgetsByRun(widgetRuns), [widgetRuns]);
   const renderRowRef = useRef<(row: ConversationRow, index: number) => ReactNode>(() => null);
   renderRowRef.current = (row: ConversationRow, index: number): ReactNode => {
     const key = rowKey(row);
@@ -2307,6 +2966,7 @@ export function Chat({
     const made = viewOf(row);
     const found = foundCard?.key === key ? foundCard : undefined;
     const view = made && messaged.view.same(key, made);
+    const requests = view?.back?.kind === "requests" && !obscured ? view.back : null;
     const mainChat =
       row.kind === "action" && row.calls.length === 1
         ? makeBotMainChat(cards?.stepOf(row.calls[0]!)?.step, task.key, state)
@@ -2315,11 +2975,13 @@ export function Chat({
     const changes =
       (previous !== undefined && previous.kind !== "stamp" && mine(previous) !== mine(row)) ||
       row.kind === "approval-card" ||
+      row.kind === "service" ||
       row.kind === "question" ||
       row.kind === "late-question" ||
       row.kind === "asked" ||
       row.kind === "turn-error" ||
       previous?.kind === "approval-card" ||
+      previous?.kind === "service" ||
       previous?.kind === "question" ||
       previous?.kind === "late-question" ||
       previous?.kind === "asked" ||
@@ -2331,6 +2993,16 @@ export function Chat({
         style={{ marginTop: gap + (changes ? 12 : 0) }}
         onLayout={(event) => measure(key, event)}
       >
+        {task.teamChat &&
+          (row.kind === "bot" ||
+            row.kind === "files" ||
+            row.kind === "approval-card" ||
+            row.kind === "question" ||
+            row.kind === "late-question") && (
+            <Txt size={S["text-sm"]} style={{ paddingHorizontal: 14 }}>
+              {redact(("speaker" in row && row.speaker) || bot.name)}
+            </Txt>
+          )}
         {botReplyTo && (
           <Button
             label="View thread"
@@ -2339,7 +3011,15 @@ export function Chat({
             onPress={() => actions.env?.openThread(botReplyTo)}
           />
         )}
-        {row.kind === "question" ? (
+        {row.kind === "team-request" ? (
+          <BotRequests
+            part={row.part}
+            opened={opened}
+            enabled={decides && fresh.current}
+            onFieldFocus={fieldFocused}
+            onOpenTask={onOpenTask}
+          />
+        ) : row.kind === "question" ? (
           <QuestionCard
             card={row.card}
             botName={bot.name}
@@ -2367,6 +3047,12 @@ export function Chat({
           />
         ) : row.kind === "asked" ? (
           <AskedLine row={row} connection={state.connection} />
+        ) : row.kind === "service" ? (
+          <ServiceCard
+            wait={row.wait}
+            services={services}
+            enabled={!obscured && fresh.current && wait === null && services.current}
+          />
         ) : row.kind === "approval-card" ? (
           <ApprovalCard
             card={row.card}
@@ -2376,6 +3062,14 @@ export function Chat({
             enabled={decides && link.canApprove && fresh.current}
             connection={state.connection}
             onRules={onRules}
+          />
+        ) : row.kind === "event" && row.settingChange && sameStamp(files?.drawnOn, opened) ? (
+          <SettingChangeLine
+            change={row.settingChange}
+            text={row.text}
+            taskKey={task.key}
+            connection={state.connection}
+            opened={opened}
           />
         ) : row.kind === "approval" ? (
           drawn.draw(key, row, [], () => (
@@ -2390,7 +3084,7 @@ export function Chat({
             [
               bot,
               expanded(row.id),
-              runUnfolds(row, ending?.effort ?? null),
+              runUnfolds(row, row.finished && ending.effort(row.finished.runId)),
               !obscured && (row.running ? lineOnScreen : onScreen.has(key)),
               // Only a finished run's line is held, so a running one isn't drawn again for it.
               row.finished && actions.env?.drawn,
@@ -2402,7 +3096,7 @@ export function Chat({
                 line={row.running}
                 finished={row.finished}
                 text={row.text}
-                hasDetails={runUnfolds(row, ending?.effort ?? null)}
+                hasDetails={runUnfolds(row, row.finished && ending.effort(row.finished.runId))}
                 bot={bot}
                 open={expanded(row.id)}
                 onScreen={!obscured && (row.running ? lineOnScreen : onScreen.has(key))}
@@ -2441,10 +3135,17 @@ export function Chat({
               ringed === key,
               found,
               reduce,
-              row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
+              row.kind === "turn-error" ||
+              row.kind === "run-line" ||
+              (row.kind === "event" && row.missedRun)
+                ? ending
+                : null,
               row.kind === "outgoing" ? shelf.notes : null,
               row.kind === "bot-proposal" && may.writes,
               view,
+              requests,
+              requests && decides && fresh.current,
+              requests && opened,
               mainChat?.bot.name,
               mainChat?.key,
               index === 0,
@@ -2466,7 +3167,20 @@ export function Chat({
                 shelf={shelf}
                 ring={ringed === key ? { reduce, done: unring } : undefined}
                 ending={ending}
-                messaged={{ view, onOpen, found }}
+                messaged={{
+                  view,
+                  onOpen,
+                  found,
+                  requests: requests && (
+                    <BotRequests
+                      key={requests.ask.taskKey}
+                      part={requests}
+                      opened={opened}
+                      enabled={decides && fresh.current}
+                      onFieldFocus={fieldFocused}
+                    />
+                  ),
+                }}
                 mainChat={
                   mainChat && {
                     name: mainChat.bot.name,
@@ -2479,6 +3193,17 @@ export function Chat({
             ),
           )
         )}
+        {row.kind === "activity" &&
+          widgets
+            ?.get(row.id)
+            ?.map((id) => (
+              <WidgetCard
+                key={id}
+                entry={byId?.get(id)}
+                connection={state.connection}
+                readOnly={!may.writes}
+              />
+            ))}
         {parentId && count > 0 && (
           <Button
             label={replyCount(count)}
@@ -2512,6 +3237,7 @@ export function Chat({
   const listExtraData = lastExtraData(
     [
       listRows,
+      services,
       note !== null,
       loadingEarlier,
       bot,
@@ -2545,7 +3271,10 @@ export function Chat({
       selected,
       state.bots,
       state.tasksByBot,
+      tasksToCome(state),
       transcript?.runs,
+      widgets,
+      byId,
       transcript?.sessionId,
     ],
     () => ({}),
@@ -2602,7 +3331,12 @@ export function Chat({
     });
   const menu = {
     offer: offer.number,
-    rows: chatMenuRows(taskCount, !showingInfo && !elsewhere(opened, menuGateway), redact),
+    rows: chatMenuRows(
+      taskCount,
+      !showingInfo && !elsewhere(opened, menuGateway),
+      redact,
+      tasksToCome(state),
+    ),
   };
   const chooseMore = (choice: ChatMenuChoice) => {
     const now = runtime.client.store.get();
@@ -2632,6 +3366,26 @@ export function Chat({
   );
   const reply = chatReplyIdentity(rows, transcript);
   const faceEnding = chatFaceEnding(transcript?.runs);
+  // Never taller than what the header and the keyboard leave, less a line of the chat to read and
+  // to drag: what stands over the message box scrolls instead. Where even that is too little, the
+  // chat's line goes before the box, Send or a button (`fixedParts`).
+  const footRoom = Math.max(0, viewHeight + footHeight - keyboardInset - readingTop);
+  const footFixed = Object.values(fixedParts).reduce((sum, height) => sum + height, 0);
+  const chatLine = Math.max(TOUCH.taskRow, fieldMaxHeight(fontScale, windowHeight, 1));
+  const footMost = actions.inlineQuote
+    ? footRoom
+    : Math.max(footRoom - chatLine, Math.min(footRoom, footFixed));
+  const settledLine = (asked: boolean) =>
+    gone && (
+      <SettledChat
+        gone={gone}
+        connection={state.connection}
+        opened={opened}
+        canReopen={writes && may.writes && !task.cantChange}
+        heard={!obscured}
+        asked={asked}
+      />
+    );
   const statusStrip = (compact = false) => (
     <View style={{ paddingHorizontal: S["space-3"] }}>
       <StatusStrip state={state} taskKey={task.key} phase={phase} retry={retry} compact={compact} />
@@ -2723,245 +3477,288 @@ export function Chat({
                 onChoose: ({ nativeEvent }) => chooseMore(nativeEvent),
               }}
               sidebar={sidebar}
-              task={task.isMain ? undefined : task.title}
+              task={task.isMain ? undefined : title}
             />
           </View>
         )}
-        <KeyboardAwareLegendList
-          ref={scroller}
-          testID="transcript"
-          accessibilityLabel="Conversation"
-          data={listRows}
-          keyExtractor={rowKey}
-          renderItem={renderItem}
-          extraData={listExtraData}
-          // A mounted row never takes another row's state. Offscreen rows can still unmount.
-          recycleItems={false}
-          initialScrollAtEnd={startAtEnd}
-          maintainScrollAtEnd={!showingInfo && !holding && unseenAt === null && !restoring}
-          // Not following, the list takes up the end again only where the chat does: at it.
-          maintainScrollAtEndThreshold={atEnd && viewHeight > 0 ? NEAR_END / viewHeight : 0}
-          // A page can push the old viewport offscreen and replace its first stamp. The list
-          // anchors by surviving keys, also when Raw or streaming output grows a row above
-          // the reader. Row order matters here: layout callbacks can arrive out of order.
-          maintainVisibleContentPosition
-          keyboardOffset={footGap}
-          // The native near-end preset uses 20 points. Lift exactly when the chat follows.
-          keyboardLiftBehavior={atEnd && !holding && !showingInfo ? "always" : "never"}
-          // A drag down takes the keyboard with it; a tap on a message's button acts at once.
-          keyboardDismissMode="interactive"
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            // The compact header's own padding parts it from the transcript.
-            paddingTop: contentTop,
-            paddingHorizontal: S["space-4"],
-            paddingBottom: S["space-6"],
+        {/* The rows go on under the message box's glass: this clips them at the screen's foot, and
+            the list keeps its own height, so what counts as its end is unchanged. */}
+        <View
+          style={{
+            flex: 1,
+            marginBottom: -underfoot,
+            paddingBottom: underfoot,
+            overflow: "hidden",
           }}
-          ListHeaderComponent={
-            <View
-              onLayout={({ nativeEvent }) => {
-                // On iOS the list anchors rows but skips its header. A refresh note or loading
-                // line can change in the same frame as a prepend: add both movements without
-                // an absolute scroll, which would stop a drag handing off to momentum.
-                const previous = headerSize.current;
-                const height = nativeEvent.layout.height;
-                headerSize.current = height;
-                headerReady.current = listRows.length > 0;
-                // Then the saved place is checked again, once the list's own move for the new
-                // header has come as a scroll a frame later.
-                if (resumeAt.current)
-                  requestAnimationFrame(() => requestAnimationFrame(bringIntoView));
-                // The loading line going moves the reader at once, not at the next size change.
-                if (pin.current && height !== previous) settlePinSoon();
-                if (
-                  !pin.current &&
-                  previous &&
-                  height !== previous &&
-                  !following.current &&
-                  scrollY.current >= contentTop + previous
-                )
-                  scroller.current?.setVisibleContentAnchorOffset(
-                    (offset) => offset + height - previous,
-                  );
-              }}
-            >
+        >
+          <KeyboardAwareLegendList
+            style={{ flex: 1, overflow: "visible" }}
+            ref={scroller}
+            testID="transcript"
+            accessibilityLabel="Conversation"
+            data={listRows}
+            keyExtractor={rowKey}
+            renderItem={renderItem}
+            extraData={listExtraData}
+            // A mounted row never takes another row's state. Offscreen rows can still unmount.
+            recycleItems={false}
+            initialScrollAtEnd={startAtEnd}
+            maintainScrollAtEnd={
+              !showingInfo && !holding && unseenAt === null && !restoring && !actions.inlineQuote
+            }
+            // Not following, the list takes up the end again only where the chat does: at it.
+            maintainScrollAtEndThreshold={atEnd && viewHeight > 0 ? NEAR_END / viewHeight : 0}
+            // A page can push the old viewport offscreen and replace its first stamp. The list
+            // anchors by surviving keys, also when Raw or streaming output grows a row above
+            // the reader. Row order matters here: layout callbacks can arrive out of order.
+            maintainVisibleContentPosition
+            keyboardOffset={footGap}
+            // The native near-end preset uses 20 points. Lift exactly when the chat follows.
+            keyboardLiftBehavior={
+              atEnd && !holding && !showingInfo && !actions.inlineQuote ? "always" : "never"
+            }
+            // A drag down takes the keyboard with it; a tap on a message's button acts at once.
+            keyboardDismissMode="interactive"
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              // The compact header's own padding parts it from the transcript.
+              paddingTop: contentTop,
+              paddingHorizontal: S["space-4"],
+              paddingBottom: S["space-6"],
+            }}
+            ListHeaderComponent={
               <View
-                testID={TRANSCRIPT_START}
-                collapsable={false}
-                onLayout={(event) => measure(TRANSCRIPT_START, event)}
-                style={{ paddingBottom: S["space-2"] }}
-              />
-              {body}
-            </View>
-          }
-          ListFooterComponent={
-            setupAsk?.state === "unasked" ? (
-              <Empty
-                title={setupAsk.firstMessage ? "Message not sent" : notAskedWords(redact(bot.name))}
-                body={setupAsk.firstMessage ? redact(setupAsk.firstMessage) : null}
+                onLayout={({ nativeEvent }) => {
+                  // On iOS the list anchors rows but skips its header. A refresh note or loading
+                  // line can change in the same frame as a prepend: add both movements without
+                  // an absolute scroll, which would stop a drag handing off to momentum.
+                  const previous = headerSize.current;
+                  const height = nativeEvent.layout.height;
+                  headerSize.current = height;
+                  headerReady.current = listRows.length > 0;
+                  // Then the saved place is checked again, once the list's own move for the new
+                  // header has come as a scroll a frame later.
+                  if (resumeAt.current)
+                    requestAnimationFrame(() => requestAnimationFrame(bringIntoView));
+                  // The loading line going moves the reader at once, not at the next size change.
+                  if (pin.current && height !== previous) settlePinSoon();
+                  if (
+                    !pin.current &&
+                    previous &&
+                    height !== previous &&
+                    !following.current &&
+                    scrollY.current >= contentTop + previous
+                  )
+                    scroller.current?.setVisibleContentAnchorOffset(
+                      (offset) => offset + height - previous,
+                    );
+                }}
               >
-                {setupAsk.refused !== undefined && (
-                  <Txt
-                    testID="setup-ask-refused"
-                    accessibilityRole="alert"
-                    size={S["text-sm"]}
-                    color="text-muted"
-                    style={{ textAlign: "center" }}
-                  >
-                    {refusalWords(setupAsk.refused, redact)}
-                  </Txt>
-                )}
-                {setupAsk.job !== undefined && (
-                  <View testID="setup-ask-job" style={{ alignSelf: "stretch", gap: S["space-1"] }}>
-                    <Txt accessibilityRole="header" weight="medium">
-                      {JOB_ROW}
-                    </Txt>
-                    <Txt selectable color="text-muted">
-                      {redact(setupAsk.job)}
-                    </Txt>
-                  </View>
-                )}
-                <Button
-                  testID="ask-to-set-up"
-                  label={setupAsk.firstMessage ? "Retry" : askWords(redact(bot.name))}
-                  disabled={!online || !writes || !taskOpen}
-                  onPress={setupAsk.ask}
+                <View
+                  testID={TRANSCRIPT_START}
+                  collapsable={false}
+                  onLayout={(event) => measure(TRANSCRIPT_START, event)}
+                  style={{ paddingBottom: S["space-2"] }}
                 />
-              </Empty>
-            ) : null
-          }
-          onScroll={({ nativeEvent }) => {
-            if (showingInfo || (rewrap.current.place && !rewrap.current.fallback)) return;
-            actions.scrolled();
-            const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
-            // Before the view has its height, nothing says where the reader is.
-            if (layoutMeasurement.height === 0) return;
-            const inset = nativeEvent.contentInset?.bottom ?? keyboardInset;
-            const left = contentSize.height + inset - (contentOffset.y + layoutMeasurement.height);
-            if (resumeAt.current) {
+                {body}
+              </View>
+            }
+            ListFooterComponent={
+              setupAsk?.state === "unasked" ? (
+                <Empty
+                  title={
+                    setupAsk.firstMessage ? "Message not sent" : notAskedWords(redact(bot.name))
+                  }
+                  body={setupAsk.firstMessage ? redact(setupAsk.firstMessage) : null}
+                >
+                  {setupAsk.refused !== undefined && (
+                    <Txt
+                      testID="setup-ask-refused"
+                      accessibilityRole="alert"
+                      size={S["text-sm"]}
+                      color="text-muted"
+                      style={{ textAlign: "center" }}
+                    >
+                      {refusalWords(setupAsk.refused, redact)}
+                    </Txt>
+                  )}
+                  {setupAsk.job !== undefined && (
+                    <View
+                      testID="setup-ask-job"
+                      style={{ alignSelf: "stretch", gap: S["space-1"] }}
+                    >
+                      <Txt accessibilityRole="header" weight="medium">
+                        {JOB_ROW}
+                      </Txt>
+                      <Txt selectable color="text-muted">
+                        {redact(setupAsk.job)}
+                      </Txt>
+                    </View>
+                  )}
+                  <Button
+                    testID="ask-to-set-up"
+                    label={setupAsk.firstMessage ? "Retry" : askWords(redact(bot.name))}
+                    disabled={!online || !writes || !taskOpen}
+                    onPress={setupAsk.ask}
+                  />
+                </Empty>
+              ) : null
+            }
+            onScroll={({ nativeEvent }) => {
+              if (showingInfo || (rewrap.current.place && !rewrap.current.fallback)) return;
+              actions.scrolled();
+              const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+              // Before the view has its height, nothing says where the reader is.
+              if (layoutMeasurement.height === 0) return;
+              const inset = nativeEvent.contentInset?.bottom ?? keyboardInset;
+              const left =
+                contentSize.height + inset - (contentOffset.y + layoutMeasurement.height);
+              if (resumeAt.current) {
+                scrollY.current = contentOffset.y;
+                if (!resumed(contentOffset.y, left + contentOffset.y)) return;
+                endRestore();
+              }
+              const held = openedEvent.current;
+              // Content that came in under a held event isn't followed, so the near-end
+              // margin doesn't count there: the hold lasts until the reader is within a
+              // point of the end. Otherwise leaving the margin ends the hold, though a
+              // scroll event from before expansion can still report the old end. The margin
+              // only keeps an end already followed, and never through the reader's own move.
+              const end =
+                (unseenAt === null || drags.current > unseenAt) &&
+                (left < 1 ||
+                  (unseenAt === null &&
+                    !held?.newBelow &&
+                    atEnd &&
+                    !moving.current &&
+                    left <= NEAR_END));
+              if (end && unseenAt !== null) setUnseenAt(null);
+              // The list's own move to keep a row below in place doesn't end the hold of a row it pinned.
+              if (!pin.current?.held && (held?.newBelow ? end : !end && held?.positioned)) {
+                openedEvent.current = null;
+                setHolding(false);
+              }
+              following.current = end && openedEvent.current === null;
+              setAtEnd(end);
               scrollY.current = contentOffset.y;
-              if (!resumed(contentOffset.y, left + contentOffset.y)) return;
-              endRestore();
-            }
-            const held = openedEvent.current;
-            // Content that came in under a held event isn't followed, so the near-end
-            // margin doesn't count there: the hold lasts until the reader is within a
-            // point of the end. Otherwise leaving the margin ends the hold, though a
-            // scroll event from before expansion can still report the old end. The margin
-            // only keeps an end already followed, and never through the reader's own move.
-            const end =
-              (unseenAt === null || drags.current > unseenAt) &&
-              (left < 1 ||
-                (unseenAt === null &&
-                  !held?.newBelow &&
-                  atEnd &&
-                  !moving.current &&
-                  left <= NEAR_END));
-            if (end && unseenAt !== null) setUnseenAt(null);
-            // The list's own move to keep a row below in place doesn't end the hold of a row it pinned.
-            if (!pin.current?.held && (held?.newBelow ? end : !end && held?.positioned)) {
-              openedEvent.current = null;
-              setHolding(false);
-            }
-            following.current = end && openedEvent.current === null;
-            setAtEnd(end);
-            scrollY.current = contentOffset.y;
-            if (contentOffset.y < EARLIER_AT) askEarlier(false);
-            place.current = readingPlace(
-              laidOut(),
-              scrollY.current > 0 ? scrollY.current + readingTop : scrollY.current,
-            );
-            look();
-          }}
-          onScrollBeginDrag={() => {
-            // A drag takes over even if a jump to the end is still in flight.
-            openedEvent.current = null;
-            pin.current = null;
-            setHolding(false);
-            bringCard.current = false;
-            if (resumeAt.current) endRestore();
-            // A message opened from Search that hasn't been brought in yet stays where it is.
-            cancelJump();
-            drags.current += 1;
-            moving.current = true;
-            // With Reduce Motion the ring stays until the reader scrolls.
-            if (reduce) setRinged(null);
-          }}
-          onScrollEndDrag={() => {
-            moving.current = false;
-          }}
-          onMomentumScrollBegin={() => {
-            moving.current = true;
-          }}
-          onMomentumScrollEnd={() => {
-            moving.current = false;
-          }}
-          onLayout={({ nativeEvent }) => {
-            const { height } = nativeEvent.layout;
-            setViewHeight(height);
-            extent.current.view = height;
-            setTranscriptFits(extent.current.content <= height - keyboardInset);
-            resize("view", nativeEvent.layout.width);
-            look();
-            bringIntoView();
-            bringTarget();
-            revealField();
-            earlierByItself();
-          }}
-          onContentSizeChange={(width, height) => {
-            const grew = height > extent.current.content;
-            extent.current.content = height;
-            setTranscriptFits(height <= extent.current.view - keyboardInset);
-            resize("content", width);
-            // A held event isn't followed, so content that comes in below it shows
-            // Jump to latest, however near the end the hold left the reader.
-            const held = openedEvent.current;
-            if (grew && held?.positioned) {
-              held.newBelow = true;
-              setAtEnd(false);
-            }
-            // Closing can leave the reader at the end without a scroll event to say so.
-            if (
-              closedEvent.current &&
-              openedEvent.current === null &&
-              unseenAt === null &&
-              height - (scrollY.current + visibleHeight()) <= NEAR_END
-            ) {
-              following.current = true;
-              setAtEnd(true);
-            }
-            closedEvent.current = false;
-            if (showingInfo && grew && height > visibleHeight()) {
-              setUnseenAt(drags.current);
-              following.current = false;
-              setAtEnd(false);
-            }
-            // A reply can grow without scrolling. Once its rows report, remember the new
-            // share already read for the next fold or return from Recent.
-            const opened = openedEvent.current;
-            const pinned = pin.current;
-            if (pinned) {
-              settlePinSoon();
-              if (!pinned.held)
-                setTimeout(() => {
-                  if (pin.current === pinned) pin.current = null;
-                }, PIN_MS);
-            }
-            requestAnimationFrame(() => {
-              if (opened !== null) showOpenedEvent(opened);
-              if (rewrap.current.place && !rewrap.current.fallback) return;
+              // The list places a row that measures anew at once, but its move to keep the reader
+              // there comes as this scroll, which can land after the pin settled against the old one.
+              if (pin.current && !moving.current) settlePinSoon();
+              if (contentOffset.y < EARLIER_AT) askEarlier(false);
               place.current = readingPlace(
                 laidOut(),
                 scrollY.current > 0 ? scrollY.current + readingTop : scrollY.current,
               );
-            });
-            bringIntoView();
-            bringTarget();
-            earlierByItself();
-          }}
-        />
+              look();
+            }}
+            onScrollBeginDrag={() => {
+              // A drag takes over even if a jump to the end is still in flight.
+              openedEvent.current = null;
+              pin.current = null;
+              setHolding(false);
+              bringCard.current = false;
+              brought.current = null;
+              answerAsked.current = null;
+              field.current = null;
+              if (resumeAt.current) endRestore();
+              // A message opened from Search that hasn't been brought in yet stays where it is.
+              cancelJump();
+              drags.current += 1;
+              moving.current = true;
+              // With Reduce Motion the ring stays until the reader scrolls.
+              if (reduce) setRinged(null);
+            }}
+            onScrollEndDrag={() => {
+              moving.current = false;
+            }}
+            onMomentumScrollBegin={() => {
+              moving.current = true;
+            }}
+            onMomentumScrollEnd={() => {
+              moving.current = false;
+            }}
+            onLayout={({ nativeEvent }) => {
+              const { height } = nativeEvent.layout;
+              setViewHeight(height);
+              extent.current.view = height;
+              setTranscriptFits(extent.current.content <= height - keyboardInset);
+              resize("view", nativeEvent.layout.width);
+              look();
+              bringIntoView();
+              bringTarget();
+              revealField();
+              earlierByItself();
+            }}
+            onContentSizeChange={(width, height) => {
+              const grew = height > extent.current.content;
+              extent.current.content = height;
+              setTranscriptFits(height <= extent.current.view - keyboardInset);
+              resize("content", width);
+              if (appField) reportAppField({ page: appField.page, layout: true });
+              // A held event isn't followed, so content that comes in below it shows
+              // Jump to latest, however near the end the hold left the reader.
+              const held = openedEvent.current;
+              if (grew && held?.positioned) {
+                held.newBelow = true;
+                setAtEnd(false);
+              }
+              // Closing can leave the reader at the end without a scroll event to say so. As on a
+              // scroll, the margin only keeps an end already followed, so a card closing near the
+              // end leaves the chat where it is.
+              const left = height - (scrollY.current + visibleHeight());
+              if (
+                closedEvent.current &&
+                openedEvent.current === null &&
+                unseenAt === null &&
+                (left < 1 || (atEnd && left <= NEAR_END))
+              ) {
+                following.current = true;
+                setAtEnd(true);
+              }
+              closedEvent.current = false;
+              if (showingInfo && grew && height > visibleHeight()) {
+                setUnseenAt(drags.current);
+                following.current = false;
+                setAtEnd(false);
+              }
+              // After a drag the list takes up the end again only by itself. Until then, content that
+              // comes in far below leaves the reader above the end, where Jump to latest shows (#6298).
+              if (
+                grew &&
+                drags.current > 0 &&
+                left > NEAR_END &&
+                !scroller.current?.getState().isFollowingEnd
+              ) {
+                following.current = false;
+                setAtEnd(false);
+              }
+              // A reply can grow without scrolling. Once its rows report, remember the new
+              // share already read for the next fold or return from Recent.
+              const opened = openedEvent.current;
+              const pinned = pin.current;
+              if (pinned) {
+                settlePinSoon();
+                if (!pinned.held)
+                  setTimeout(() => {
+                    if (pin.current === pinned) pin.current = null;
+                  }, PIN_MS);
+              }
+              requestAnimationFrame(() => {
+                if (opened !== null) showOpenedEvent(opened);
+                if (rewrap.current.place && !rewrap.current.fallback) return;
+                place.current = readingPlace(
+                  laidOut(),
+                  scrollY.current > 0 ? scrollY.current + readingTop : scrollY.current,
+                );
+              });
+              bringIntoView();
+              bringTarget();
+              earlierByItself();
+            }}
+          />
+        </View>
         {/* Beside the card the run waits on, the pill only says so again, over its choices (#3222). */}
-        {hasMessages && !atEnd && !cardOnScreen && !transcriptFits && quoteBack === null && (
+        {jumpShown && (
           <JumpToLatest
             phrase={running?.kind === "running" ? running.text : null}
             onPress={toEnd}
@@ -3001,94 +3798,157 @@ export function Chat({
           </KeyboardStickyView>
         )}
       </View>
-      <KeyboardStickyView offset={{ opened: footGap }} style={{ backgroundColor: c.bg }}>
-        {/* Risen with the keyboard, the composer covers the transcript's foot down to the keyboard. */}
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: "100%",
-            left: 0,
-            right: 0,
-            height: keyboardHeight,
-            backgroundColor: c.bg,
-          }}
-        />
+      <KeyboardStickyView
+        offset={{ opened: footGap }}
+        onLayout={({ nativeEvent }) => setFootHeight(nativeEvent.layout.height)}
+        style={{ flexShrink: 1, ...(viewHeight > 0 && footHeight > 0 && { maxHeight: footMost }) }}
+      >
+        {/* The chat fades under the message box, down to the keyboard or the screen's foot. */}
+        {hasComposer && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: -Math.max(keyboardHeight, footGap),
+              // The quote bar has no glass of its own to be read on.
+              ...(actions.inlineQuote
+                ? { backgroundColor: c.bg }
+                : {
+                    backgroundImage: `linear-gradient(to bottom, ${c.bg}00, ${c.bg}cc ${footHeight}px, ${c.bg}cc)`,
+                  }),
+            }}
+          />
+        )}
         {actions.copying && (
           <Txt
             testID="copy-reading"
             size={S["text-sm"]}
             color="text-muted"
-            style={{ paddingHorizontal: S["space-4"] }}
+            style={{ paddingHorizontal: S["space-4"], backgroundColor: c.bg }}
           >
             {MESSAGE_ACTION_WORDS.reading}
           </Txt>
         )}
-        {hasComposer && <NeedsSubscriptionLine bot={bot} state={state} />}
+        {hasComposer && actions.inlineQuote && <ClockRow>{actions.inlineQuote}</ClockRow>}
+        {(!hasComposer || actions.inlineQuote) && settledLine(false)}
         {hasComposer && (
-          <Composer
-            bot={bot}
-            taskKey={task.key}
-            transcript={transcript}
-            connected={online}
-            connection={state.connection}
-            opened={opened}
-            wait={wait}
-            draft={task.key}
-            answersHere={here}
-            answer={answering}
-            onSeparate={previewId ? () => switchAnswer(previewId, false) : undefined}
-            autoFocus={autoFocus}
-            replyToId={actions.replying?.messageId ?? null}
-            quote={actions.replying}
-            focusAt={focusAt}
-            outside={outside}
-            replyPreview={
-              previewId ? (
-                <ReplyBar
-                  answer={
-                    // The card shows the question: the bar only says what Send answers.
-                    answering
-                      ? { title: redact(`Answering ${bot.name}`) }
-                      : { title: "Unsent answer", text: "This question is unavailable." }
-                  }
-                  disabled={sendingAnswer}
-                  onClear={() => switchAnswer(previewId, false)}
-                />
-              ) : answerMode && !extras && !filesAttached ? (
-                <Button
-                  testID="answer-resume"
-                  style={{ minHeight: TOUCH.taskRow }}
-                  small
-                  label="Answer"
-                  disabled={sendingAnswer}
-                  onPress={() => switchAnswer(answerMode.card.id, true)}
-                />
-              ) : (
-                actions.replying && (
-                  <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+          <View style={actions.inlineQuote ? { display: "none" } : { flexShrink: 1 }}>
+            <Composer
+              over={(asked) => (
+                <>
+                  {!actions.inlineQuote && settledLine(asked)}
+                  <NeedsSubscriptionLine bot={bot} state={state} />
+                </>
+              )}
+              onFixed={fixPart}
+              team={
+                team && task.teamChat
+                  ? { chat: task.teamChat, info: team, bots: state.bots }
+                  : undefined
+              }
+              edit={edit}
+              bot={bot}
+              taskKey={task.key}
+              transcript={transcript}
+              connected={online}
+              connection={state.connection}
+              opened={opened}
+              wait={wait}
+              draft={task.key}
+              answersHere={here}
+              answer={answering}
+              asMessage={asMessage}
+              onSeparate={previewId ? () => switchAnswer(previewId, false) : undefined}
+              autoFocus={autoFocus}
+              replyToId={actions.replying?.messageId ?? null}
+              quote={actions.replying}
+              focusAt={focusAt}
+              asideAt={asideAt}
+              outside={outside}
+              replyPreview={
+                // Until the chat is read, as when it opens again, its question may still be open.
+                previewId && secret && !answering ? (
+                  ready && (
+                    <View
+                      testID="secret-closed"
+                      style={{
+                        flexDirection: stacked(fontScale) ? "column" : "row",
+                        alignItems: stacked(fontScale) ? "flex-start" : "center",
+                        gap: S["space-3"],
+                      }}
+                    >
+                      <View
+                        accessible
+                        accessibilityLabel={`${CLOSED_SECRET.title} ${CLOSED_SECRET.text}`}
+                        style={!stacked(fontScale) && { flex: 1 }}
+                      >
+                        <Txt size={S["text-sm"]} weight="medium">
+                          {CLOSED_SECRET.title}
+                        </Txt>
+                        <Txt size={S["text-sm"]} color="text-muted">
+                          {CLOSED_SECRET.text}
+                        </Txt>
+                      </View>
+                      <Button
+                        testID="secret-clear"
+                        small
+                        label="Clear"
+                        onPress={() => drafts.set(draftKey, "")}
+                      />
+                    </View>
+                  )
+                ) : previewId ? (
+                  <ReplyBar
+                    answer={
+                      // The card shows the question: the bar only says what Send answers.
+                      answering
+                        ? { title: redact(`Answering ${bot.name}`) }
+                        : {
+                            title: COMPOSER_WORDS.unsentAnswer,
+                            text: COMPOSER_WORDS.questionGone,
+                          }
+                    }
+                    disabled={sendingAnswer || secret}
+                    onClear={() => switchAnswer(previewId, false)}
+                  />
+                ) : asMessage ? null : answerMode && !extras && !filesAttached ? (
+                  <Button
+                    testID="answer-resume"
+                    style={{ minHeight: TOUCH.taskRow }}
+                    small
+                    label="Answer"
+                    disabled={sendingAnswer}
+                    onPress={() => switchAnswer(answerMode.card.id, true)}
+                  />
+                ) : (
+                  actions.replying && (
+                    <ReplyBar target={actions.replying} onClear={() => actions.clearReply()} />
+                  )
                 )
-              )
-            }
-            fieldLines={tightChat || tightAnswer ? 1 : undefined}
-            fieldShortfall={
-              hasMessages && jumpHeight > 0 && viewHeight > 0
-                ? jumpShortfall(viewHeight - keyboardInset, readingTop, jumpHeight)
-                : undefined
-            }
-            notice={composerNotice}
-            onNotice={keepComposerNotice}
-            onStarted={(replied) => replied && actions.clearReply(replied)}
-            // Its reply went as it left the field (`onReply`): one chosen since stays.
-            onSent={(_replied, messageId, chosen) => {
-              toEnd();
-              if (chosen) actions.sent(messageId, chosen);
-            }}
-            // Back with its words, the reply is the one chosen again, unless the bar holds another.
-            onReply={(replied, back) =>
-              back ? !actions.replying && actions.env?.reply(back) : actions.clearReply(replied)
-            }
-          />
+              }
+              fieldLines={tightChat || tightAnswer ? 1 : undefined}
+              fieldShortfall={
+                hasMessages && jumpHeight > 0 && viewHeight > 0
+                  ? jumpShortfall(viewHeight - keyboardInset, readingTop, jumpHeight)
+                  : undefined
+              }
+              notice={composerNotice}
+              onNotice={keepComposerNotice}
+              onStarted={(replied) => replied && actions.clearReply(replied)}
+              // Its reply went as it left the field (`onReply`): one chosen since stays.
+              onSent={(_replied, messageId, chosen) => {
+                toEnd();
+                if (chosen) actions.sent(messageId, chosen);
+              }}
+              // Back with its words, the reply is the one chosen again, unless the bar holds another.
+              onReply={(replied, back) =>
+                back ? !actions.replying && actions.env?.reply(back) : actions.clearReply(replied)
+              }
+            />
+          </View>
         )}
       </KeyboardStickyView>
       {!hasComposer &&
@@ -3096,12 +3956,16 @@ export function Chat({
           <OthersChat
             bar={may.bar}
             stop={
-              stoppable && {
-                name: `Stop ${bot.name}`,
+              stop && {
+                name: redact(stop.name),
                 press: () =>
-                  void send({ type: "stopRun", key: task.key, runId: stoppable.id }).catch(
-                    () => {},
-                  ),
+                  void send(stop.command).catch((error) => {
+                    if (stop.command.type === "stopBotTeam")
+                      Alert.alert(
+                        redact(TEAM_CHAT_WORDS.notStopped(team?.name ?? title, error)),
+                        refusalWords(error, redact),
+                      );
+                  }),
               }
             }
             onNewChat={onNewChat}
@@ -3123,13 +3987,35 @@ export function Chat({
         ))}
       {actions.sheet}
       {actions.renderThread(shownRows)}
+      {routine && (
+        <RoutineEditor
+          state={state}
+          target={{ mode: "new", botId: routine.botId, from: routine }}
+          onClose={() => setRoutine(null)}
+          onSaved={() => {
+            setRoutine(null);
+            AccessibilityInfo.announceForAccessibilityWithOptions("Routine created", {
+              queue: true,
+            });
+          }}
+        />
+      )}
     </ScreenFrame>
   );
   const conversation = (
     <FileLinksContext.Provider value={fileLinks}>
-      <ShowPageContext.Provider value={pageShower}>
-        <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
-      </ShowPageContext.Provider>
+      <ChatInFrontContext.Provider value={!obscured}>
+        {transcript && files && (
+          <ChatFileLinks taskKey={task.key} items={transcript.items} opening={files} />
+        )}
+        <ShowPageContext.Provider value={pageShower}>
+          <OpenExchange.Provider value={canShowInfo ? setInfo : null}>
+            <AppFieldContext.Provider value={reportAppField}>
+              <QuoteJumpContext.Provider value={quoteJumps}>{frame}</QuoteJumpContext.Provider>
+            </AppFieldContext.Provider>
+          </OpenExchange.Provider>
+        </ShowPageContext.Provider>
+      </ChatInFrontContext.Provider>
     </FileLinksContext.Provider>
   );
 
@@ -3137,7 +4023,7 @@ export function Chat({
     <View style={{ flex: 1 }}>
       {navBar && !showingInfo && (
         <NavBar
-          title={redact(task.isMain ? bot.name : task.title)}
+          title={redact(task.isMain ? bot.name : title)}
           titleView={
             <TitlePill
               bot={bot}
@@ -3185,7 +4071,20 @@ export function Chat({
       ) : (
         conversation
       )}
-      {showingInfo && (
+      {showingInfo && typeof info === "object" && (
+        <Exchange
+          key={task.key}
+          state={state}
+          taskKey={task.key}
+          me={bot}
+          other={info}
+          files={files}
+          onBack={() => setInfo(false)}
+          left={backSwipe?.left ?? 0}
+          onPreviewChat={backSwipe ? setInfoReveal : undefined}
+        />
+      )}
+      {showingInfo && typeof info !== "object" && (
         <TaskInfo
           state={state}
           opened={opened}

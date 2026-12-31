@@ -40,6 +40,7 @@ const KIND: PageDrafts.DraftKind<Words> = {
 let modules: typeof PageDrafts;
 let tree: { unmount(): void } | null = null;
 let draft: Words;
+let unkept: boolean;
 let change: (next: (was: Words) => Words) => void;
 
 const reload = async () => {
@@ -51,11 +52,11 @@ const close = async () => {
   if (tree) await act(async () => tree!.unmount());
   tree = null;
 };
-async function open(engineId = "engine-a", botId = "pip") {
+async function open(engineId = "engine-a", botId = "pip", kind = KIND) {
   await close();
   const connection = { engine: true, gatewayId: engineId, gatewayUrl: null } as never;
   function Page() {
-    [draft, change] = modules.usePageDraft(KIND, connection, botId);
+    [draft, change, unkept] = modules.usePageDraft(kind, connection, botId);
     return null;
   }
   await act(async () => void (tree = create(createElement(Page))));
@@ -153,10 +154,216 @@ it("#4228: another window with nothing typed never lets go of the text this one 
   // Another choice pressed there, still with nothing typed.
   await type({ file: null });
   expect(new Map(storage)).toEqual(kept);
-  // What it typed itself, it lets go of.
+  // Only what it typed itself goes.
   await type({ text: "Ferry at 9." });
   await type({ text: "" });
+  expect(new Map(storage)).toEqual(kept);
+});
+
+it("#7952: saving or cancelling in Memory, About you, Knowledge, new bot or shared skills and skill edits leaves another window's draft after reload", async () => {
+  const connection = { engine: true, gatewayId: "engine-a", gatewayUrl: null } as never;
+  for (const page of [
+    "memory",
+    "about-you",
+    "knowledge",
+    "skill",
+    "shared-skill",
+    "skill-edit",
+  ] as const) {
+    const kind = { ...KIND, page };
+    const botId = page === "skill-edit" ? "pip/tide" : "pip";
+    for (const action of ["save", "cancel"]) {
+      // Separate module caches over the same storage. Both fields open before either is typed in.
+      await reload();
+      const first = modules;
+      vi.resetModules();
+      const second = await import("../src/bots/page-drafts.ts");
+      let other: Words;
+      let edit: typeof change;
+      function Both() {
+        [draft, change] = first.usePageDraft(kind, connection, botId);
+        [other, edit] = second.usePageDraft(kind, connection, botId);
+        return null;
+      }
+      await act(async () => void (tree = create(createElement(Both))));
+      expect([draft.text, other!.text]).toEqual(["", ""]);
+      await type({ text: "Friday timetable" });
+      const saving = draft;
+      await act(async () => edit(() => ({ ...kind.blank, text: "Saturday address" })));
+      await act(async () =>
+        change((was) => (action === "cancel" || was === saving ? kind.blank : was)),
+      );
+      expect([draft.text, other!.text]).toEqual(["", "Saturday address"]);
+      await reload();
+      await open("engine-a", botId, kind);
+      expect(draft.text, `${page} ${action}`).toBe("Saturday address");
+      await type({ text: "" });
+      expect(storage.size).toBe(0);
+    }
+  }
+});
+
+const skill = { ...KIND, page: "skill-edit" as const };
+const engine = { engine: true, gatewayId: "engine-a", gatewayUrl: null } as never;
+const own = "clawtrate.draft.engine:engine-a|skill-edit:pip/tide";
+const shared = "clawtrate.draft.engine:engine-a|skill-edit:/shared";
+
+async function twoEdits() {
+  await open("engine-a", "pip/tide", skill);
+  await type({ text: "High water" });
+  storage.set(own, JSON.stringify({ text: "Low water" }));
+  await type({ text: "High water first" });
+  await close();
+}
+
+it.each([0, 1, 2])(
+  "#8353: both edits follow a shared skill across restart and Cancel (refused write %i)",
+  async (fail) => {
+    await twoEdits();
+    let writes = 0;
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation((key, value) => {
+      if (++writes === fail) throw new Error("Full");
+      storage.set(key, value);
+    });
+    try {
+      modules.movePageDraft(skill, engine, "pip/tide", "/shared");
+    } finally {
+      full.mockRestore();
+    }
+    await reload();
+    expect(modules.hasPageDraft(skill, engine, "pip/tide")).toBe(false);
+    await open("engine-a", "/shared", skill);
+    expect(draft.text).toBe("High water first");
+    await type({ text: "" });
+    await reload();
+    expect(modules.hasPageDraft(skill, engine, "/shared")).toBe(true);
+    await open("engine-a", "/shared", skill);
+    expect(draft.text).toBe("Low water");
+    await type({ text: "" });
+    expect(storage.size).toBe(0);
+  },
+);
+
+it("#8353: sharing leaves every source intact while storage refuses the destination", async () => {
+  await twoEdits();
+  const before = new Map(storage);
+  const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+    throw new Error("Full");
+  });
+  try {
+    modules.movePageDraft(skill, engine, "pip/tide", "/shared");
+  } finally {
+    full.mockRestore();
+  }
+  await reload();
+  expect(storage).toEqual(before);
+});
+
+it.each(["open", "type"])(
+  "#8353: a refused move shows the skill edit and keeps the source until the next write (%s)",
+  async (retry) => {
+    await open("engine-a", "pip/tide", skill);
+    await type({ text: "High water" });
+    await close();
+    const full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("Full");
+    });
+    try {
+      modules.movePageDraft(skill, engine, "pip/tide", "/shared");
+      await open("engine-a", "/shared", skill);
+      expect(draft.text).toBe("High water");
+      expect(unkept).toBe(true);
+      expect(storage.has(own)).toBe(true);
+    } finally {
+      full.mockRestore();
+    }
+    if (retry === "open") await open("engine-a", "/shared", skill);
+    else await type({ text: "High water first" });
+    expect(unkept).toBe(false);
+    expect(storage.has(own)).toBe(false);
+    await reload();
+    await open("engine-a", "/shared", skill);
+    expect(draft.text).toBe(retry === "open" ? "High water" : "High water first");
+  },
+);
+
+it("#8353: sharing a skill moves the edit left after Cancel", async () => {
+  await twoEdits();
+  await open("engine-a", "pip/tide", skill);
+  await type({ text: "" });
+  modules.movePageDraft(skill, engine, "pip/tide", "/shared");
+  await reload();
+  await open("engine-a", "/shared", skill);
+  expect(draft.text).toBe("Low water");
+});
+
+it("#8353: sharing keeps both edits alongside an existing shared draft", async () => {
+  await twoEdits();
+  storage.set(shared, JSON.stringify({ text: "Other tides" }));
+  modules.movePageDraft(skill, engine, "pip/tide", "/shared");
+  const texts = [];
+  for (let i = 0; i < 3; i++) {
+    await reload();
+    await open("engine-a", "/shared", skill);
+    texts.push(draft.text);
+    await type({ text: "" });
+  }
+  expect(texts.sort()).toEqual(["High water first", "Low water", "Other tides"]);
+});
+
+it("#8353: a large skill edit counts once while the skill becomes shared", async () => {
+  const { EDIT_DRAFT } = await import("../src/bots/skill-edit.ts");
+  const words = JSON.stringify({
+    text: "x".repeat(270 * 1024),
+    description: "Tide",
+    base: { text: "Old", description: "Tide", revision: "1" },
+  });
+  storage.set(own, words);
+  modules.movePageDraft(EDIT_DRAFT, engine, "pip/tide", "/shared");
+  await reload();
+  expect(modules.hasPageDraft(EDIT_DRAFT, engine, "/shared")).toBe(true);
+  expect(storage.has(own)).toBe(false);
+});
+
+it("#7952: clearing a reopened draft compares the original copy even when parsing reordered its fields", async () => {
+  const key = "clawtrate.draft.engine:engine-a|knowledge:pip";
+  storage.set(key, JSON.stringify({ file: null, text: "Friday timetable" }));
+  await open();
+  expect(draft.text).toBe("Friday timetable");
+  await type({ text: "" });
+  expect(storage.has(key)).toBe(false);
+});
+
+it("#7952: after a refused edit, Cancel removes the last copy this window managed to keep", async () => {
+  await open();
+  await type({ text: "Friday timetable" });
+  const refused = vi.spyOn(storage, "set").mockImplementationOnce(() => {
+    throw new Error("Storage full");
+  });
+  try {
+    await type({ text: "Friday timetable and fares" });
+  } finally {
+    refused.mockRestore();
+  }
+  expect(draft.text).toBe("Friday timetable and fares");
+  expect(storage.size).toBe(1);
+  await type({ text: "" });
   expect(storage.size).toBe(0);
+});
+
+it("#7952: a Knowledge draft too long to keep and its cancellation both leave another window's copy", async () => {
+  await open();
+  await type({ text: "Friday timetable" });
+  const key = "clawtrate.draft.engine:engine-a|knowledge:pip";
+  const newer = JSON.stringify({ ...KIND.blank, text: "Saturday address" });
+  storage.set(key, newer);
+  await type({ text: "x".repeat(600_000) });
+  expect(storage.get(key)).toBe(newer);
+  await type({ text: "" });
+  expect(storage.get(key)).toBe(newer);
+  await reload();
+  await open();
+  expect(draft.text).toBe("Saturday address");
 });
 
 it("#4228: a page opened again waits for its give still out, and learns once it is answered", async () => {

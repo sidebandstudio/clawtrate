@@ -1,0 +1,11 @@
+- button "Back to settings"
+- heading "disk-report" [level=3]
+- paragraph: Not used while Otto asks first.
+- text: Description
+- textbox "Description":
+  - /placeholder: What it does and when to use it
+  - text: Says what fills the disk
+- text: Instructions
+- textbox "Instructions": List the ten largest folders.
+- button "Save" [disabled]
+- button "Remove"

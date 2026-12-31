@@ -138,5 +138,5 @@
   - textbox "Folder path on homelab":
     - /placeholder: /path/to/.openclaw
   - button "Look in folder" [disabled]
-  - paragraph: Sign-ins and keys never come over.
+  - paragraph: The sign-ins and keys that OpenClaw or Hermes keeps stay behind. A key saved in a chat, note, routine or skill can come along.
 - status

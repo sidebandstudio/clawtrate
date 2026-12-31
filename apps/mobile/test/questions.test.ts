@@ -13,13 +13,16 @@ import {
   type OutgoingMessage,
   type QuestionCard,
   type Run,
+  type Step,
   type Task,
   type Transcript,
   type TranscriptBlock,
 } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
-import { answerTarget } from "../src/question-drafts.ts";
-import { homeModel, taskRows } from "../src/lists.ts";
+import { describe, expect, it, vi } from "vitest";
+import { approvalCard } from "../../../packages/engine-client/src/fold/cards.ts";
+import { createDrafts, draftKey } from "../src/drafts.ts";
+import { answerTarget, createQuestionDrafts, questionKey } from "../src/question-drafts.ts";
+import { homeModel, homeWork, taskRows } from "../src/lists.ts";
 import { accessWords, phoneAccess } from "../src/presentation/access.ts";
 import { composerView } from "../src/presentation/composer.ts";
 import { outgoingRow, spokenState, withOutgoing } from "../src/presentation/outbox.ts";
@@ -36,6 +39,8 @@ import {
 } from "../src/presentation/questions.ts";
 import { chatRows, runningWords } from "../src/transcript.ts";
 import { said as message, stepText, toolStep } from "./fixtures/run-model.ts";
+import { connected, plainClient } from "./fixtures/plain-chat.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 
 const KEY = "agent:otto:saturday";
 const RUN = "run-q";
@@ -217,7 +222,7 @@ describe("where a question card goes among the chat's rows", () => {
 });
 
 describe("an engine's question once it is settled (F-113, F-302)", () => {
-  const ENGINE = { ...ANSWERS, engine: true };
+  const ENGINE = { ...ANSWERS, engine: true } as const;
   const QUESTION = "Which route should I plan for Saturday?";
   /** The engine's card of a question, as the fold makes it. */
   const engineCard = (extra: Partial<QuestionCard>) =>
@@ -249,6 +254,111 @@ describe("an engine's question once it is settled (F-113, F-302)", () => {
     expect(shape(rowsOf(t))).toEqual(["user", "question:turn-1:route", "user", "bot"]);
   });
 
+  const secret = { ...card().questions[0]!, secret: true } as const;
+
+  const place = draftKey(ENGINE, KEY);
+  const asked = engineCard({});
+  const key = questionKey(place, asked.id);
+  const privateCard = engineCard({ questions: [secret] });
+  const typed = { keepOwn: true, choices: { route: { picked: [], own: "After" } } };
+
+  it("#8182: typing from a stale card never writes a known secret to the Keychain", async () => {
+    const client = plainClient(connected({}, ENGINE));
+    client.put(transcript({ questions: [asked] }));
+    const storage = memoryStorage();
+    // Another listener can write before the drafts hear that the question became secret.
+    client.store.subscribe(() => drafts.set(place, "A message"));
+    const drafts = createDrafts(storage, client.store);
+    await drafts.ready;
+    drafts.questions.update(key, (entry) => ({ ...entry, ...typed }));
+    await drafts.saveBeforePairing();
+    const writes = vi.spyOn(storage, "set");
+    client.put(transcript({ questions: [privateCard] }));
+    drafts.questions.update(key, (entry) => ({ ...entry, ...typed }));
+    await drafts.saveBeforePairing();
+    expect(writes.mock.calls.flat().join("")).not.toContain("After");
+  });
+
+  it("#8182: even a transcript behind the engine discards known secrets on restore and on a later update", () => {
+    const client = plainClient(connected({}, ENGINE));
+    const questions = createQuestionDrafts(client.store);
+    const behind = transcript({ questions: [privateCard], behind: true });
+    client.put(behind);
+    questions.restore([[place, asked.id, { route: "Before" }]]);
+    expect(questions.get(key).choices).toEqual({});
+    client.put(transcript({ questions: [asked] }));
+    questions.update(key, (entry) => ({ ...entry, ...typed }));
+    client.put(behind);
+    expect(questions.get(key).choices).toEqual({});
+    expect(questions.kept()).toEqual([]);
+  });
+
+  it("#8182: naming the engine joins a question's words and drops secret or settled drafts", () => {
+    for (const card of [asked, privateCard, engineCard({ status: "dismissed" })]) {
+      const client = plainClient(connected({}, { ...ENGINE, gatewayId: null }));
+      const questions = createQuestionDrafts(client.store);
+      questions.restore([[place, asked.id, { route: "Before" }]]);
+      const unnamed = questionKey(draftKey(client.state.connection, KEY), asked.id);
+      questions.update(unnamed, (entry) => ({ ...entry, ...typed }));
+      client.set(() =>
+        connected({ transcripts: { [KEY]: transcript({ questions: [card] }) } }, ENGINE),
+      );
+      expect(questions.get(unnamed).choices).toEqual({});
+      if (card === asked) expect(questions.get(key).choices.route?.own).toBe("Before\nAfter");
+      else expect(questions.get(key).choices).toEqual({});
+    }
+  });
+
+  it("#6952: an older engine's private answer is neither a message nor a claim about delivery", () => {
+    const older = engineCard({
+      questions: [secret],
+      status: "answered",
+      answers: { route: ["private"] },
+    });
+    const items = [
+      message("user", "answer:turn-1:route", "private", {
+        answers: { id: older.id, question: QUESTION },
+      }),
+    ];
+    expect(rowsOf(transcript({ questions: [older], items }), ENGINE)).toEqual([]);
+  });
+
+  it("#6952: the private question names the person and reports only confirmed delivery, including in VoiceOver", () => {
+    for (const [delivery, words] of [
+      ["sending", "Sam is answering…"],
+      ["unsure", "Sam’s answer may not have arrived."],
+      ["given", "Sam answered."],
+    ] as const) {
+      const asked = engineCard({
+        questions: [secret],
+        status: "answered",
+        delivery,
+        answers: { route: ["private"] },
+        raw: { kind: "question", answeredBy: { name: "Sam" } },
+      });
+      expect(shape(rowsOf(transcript({ questions: [asked] }), ENGINE))).toEqual([
+        "question:turn-1:route",
+      ]);
+      const lines = settledLines(asked, undefined);
+      expect(lines[0]!.answers).toEqual([]);
+      expect(settledSpoken(lines)).toBe(`${QUESTION} ${words}`);
+    }
+  });
+
+  it("#6952: among several questions only a live one can take a private answer", () => {
+    const old = engineCard({ questions: [secret] });
+    const next = engineCard({ id: "next", runId: "new", questions: [secret], createdAt: 20 });
+    const waiting = run("waiting", {
+      id: "new",
+      pendingCards: [{ kind: "question", id: next.id, since: 20 }],
+    });
+    const t = transcript({ questions: [old, next], runs: [run("stopped"), waiting] });
+    expect(cardToShow(t)).toBe(next.id);
+    expect(answerTarget(t, undefined, old.id, null)).toEqual({ card: next, active: true });
+    expect(answerTarget(t, old.id, null, null)).toEqual({ card: next, active: false });
+    expect(answersHere({ ...t, questions: [old] }, ENGINE, OPENED)).toBe(false);
+  });
+
   it("skipped or closed, it leaves nothing; still open, it waits at the end", () => {
     const items = [user("u1", "Plan Saturday", 0), said("a1", "I'll plan without it.", 1)];
     const runs = [run("completed", { anchorItemId: items[0]!.id })];
@@ -259,6 +369,207 @@ describe("an engine's question once it is settled (F-113, F-302)", () => {
     expect(shape(rowsOf(transcript({ items, runs, questions: [engineCard({})] }), ENGINE))).toEqual(
       ["user", "bot", "question:turn-1:route"],
     );
+  });
+});
+
+describe("#6442: on the engine an open card waits with the run going on", () => {
+  const ENGINE = { ...ANSWERS, engine: true as const };
+  const ASKED = "turn-q:route";
+  const open = (id = ASKED, createdAt = 10) => card({ id, createdAt, raw: { kind: "question" } });
+  const LONG = "Here is the whole plan for Sunday, stop by stop. ".repeat(40);
+  /** `stopped` runs that each stopped after a message of yours, then your message that started the run going on. */
+  function chat(stopped: number, going: Partial<Run> = {}, extra: Partial<Transcript> = {}) {
+    const items = [];
+    const runs: Run[] = [];
+    for (let n = 1; n <= stopped; n++) {
+      const prompt = user(`s${n}`, `Plan stop ${n}`, items.length);
+      items.push(prompt);
+      runs.push(run("stopped", { id: `run-${n}`, anchorItemId: prompt.id, messageId: `s${n}` }));
+    }
+    const prompt = user("u", "And Sunday?", items.length);
+    items.push(prompt);
+    runs.push(run("waiting", { anchorItemId: prompt.id, messageId: "u", ...going }));
+    return transcript({ items, runs, questions: [open()], ...extra });
+  }
+  /** `chat` with the run's reply in history. */
+  const replied = (stopped: number, going: Partial<Run> = {}, extra: Partial<Transcript> = {}) => {
+    const t = chat(stopped, going, extra);
+    return { ...t, items: [...t.items, said("a", "Sunday starts at the lake.", t.items.length)] };
+  };
+  const placed = (t: Transcript, link: typeof LINK = LINK) =>
+    withQuestions(
+      withOutgoing(chatRows(TASK, t, "Otto", 0, link), t, link.connected, "Otto"),
+      t,
+      ENGINE,
+    ).map((row) =>
+      row.kind === "question"
+        ? `question:${row.id}`
+        : row.kind === "approval-card"
+          ? `approval:${row.card.status}`
+          : row.id.startsWith("live:")
+            ? "live"
+            : row.kind,
+    );
+
+  it("an earlier stopped run's ending never takes the run's question above the message that asked", () => {
+    expect(placed(replied(1))).toEqual([
+      "user",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "running",
+    ]);
+  });
+
+  it("after several stopped runs, still after the run's own reply", () => {
+    expect(placed(replied(3))).toEqual([
+      "user",
+      "ending",
+      "user",
+      "ending",
+      "user",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "running",
+    ]);
+  });
+
+  it("a run stopped with its question still open keeps it before its own ending, below an earlier stop", () => {
+    expect(placed(replied(1, { state: "stopped" }))).toEqual([
+      "user",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "ending",
+    ]);
+  });
+
+  it("an earlier stopped run's open question stays before that run's ending; the run going on asks at the end", () => {
+    const earlier = card({
+      id: "turn-1:route",
+      runId: "run-1",
+      createdAt: 5,
+      raw: { kind: "question" },
+    });
+    const t = { ...replied(1), questions: [earlier, open()] };
+    expect(placed(t)).toEqual([
+      "user",
+      "question:turn-1:route",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "running",
+    ]);
+  });
+
+  it("a second question waits after the first, both with the run going on", () => {
+    const t = { ...replied(1), questions: [open(), open("turn-q:time", 20)] };
+    expect(placed(t).slice(-4)).toEqual([
+      "bot",
+      `question:${ASKED}`,
+      "question:turn-q:time",
+      "running",
+    ]);
+  });
+
+  it("in an ordinary chat, after what the run writes live", () => {
+    const items = [
+      user("c", "Plan Saturday", 0),
+      message("assistant", "c-reply:1", "Saturday is the lake.", { runId: "run-c" }),
+      user("u", "And Sunday?", 2),
+    ];
+    const t = transcript({
+      items,
+      runs: [
+        run("completed", { id: "run-c", anchorItemId: items[0]!.id, messageId: "c" }),
+        run("waiting", { anchorItemId: items[2]!.id, messageId: "u", text: "Sunday starts" }),
+      ],
+      questions: [open()],
+    });
+    expect(placed(t)).toEqual(["user", "bot", "user", "live", `question:${ASKED}`, "running"]);
+  });
+
+  it("a long reply written live comes before the question, not after it", () => {
+    const t = chat(0, { text: LONG });
+    expect(placed(t)).toEqual(["user", "live", `question:${ASKED}`, "running"]);
+    expect(placed(chat(2, { text: LONG })).slice(-3)).toEqual([
+      "live",
+      `question:${ASKED}`,
+      "running",
+    ]);
+  });
+
+  it("ahead of a message that waits on the shelf, below an earlier stop", () => {
+    const t = replied(1, {}, { outbox: [waiter("held")] });
+    expect(placed(t)).toEqual([
+      "user",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "running",
+      "outgoing",
+    ]);
+  });
+
+  it("while the link is down and once the chat is read again after the reconnect", () => {
+    const down = { connected: false, closed: false };
+    expect(placed(chat(1, { text: "Sunday starts at the lake." }), down)).toEqual([
+      "user",
+      "ending",
+      "user",
+      "live",
+      `question:${ASKED}`,
+      "running",
+    ]);
+    expect(placed(replied(1))).toEqual([
+      "user",
+      "ending",
+      "user",
+      "bot",
+      `question:${ASKED}`,
+      "running",
+    ]);
+  });
+
+  it("an open approval waits with the question; a settled one keeps its place in its own stopped run", () => {
+    const approval = (id: string, turnId: string, status: "open" | "skipped") =>
+      approvalCard(
+        {
+          id,
+          createdAt: 5,
+          kind: "approval",
+          turnId,
+          taskId: KEY,
+          prompt: "Delete the old drafts",
+          options: [],
+          status,
+          answer: null,
+        },
+        "otto",
+      );
+    const t = replied(
+      1,
+      {},
+      {
+        approvals: [approval("ap-old", "run-1", "skipped"), approval("ap-now", RUN, "open")],
+      },
+    );
+    expect(placed(t)).toEqual([
+      "user",
+      "approval:denied",
+      "ending",
+      "user",
+      "bot",
+      "approval:pending",
+      `question:${ASKED}`,
+      "running",
+    ]);
   });
 });
 
@@ -317,6 +628,74 @@ describe("a question the gateway doesn't send this connection (conversation.md 7
     ]);
     expect(shape(rowsOf(asking("result"), NOT_SENT))).not.toContain("asked");
   });
+});
+
+it("#5781 #5802: two runs that both ask on call_1 each show their own question in their own place", () => {
+  // Run A asked first and waited past the gateway's wait; run B, going on now, asks on the same id.
+  const asked = {
+    questions: [
+      { id: "route", question: "Which route should I plan?", options: ["Lake loop", "Ridge"] },
+    ],
+    timeoutSeconds: 30,
+  };
+  const ask = (id: string, fields: Partial<Step>) =>
+    toolStep("call_1", "ask_user", {
+      id,
+      args: asked,
+      argsText: stepText(JSON.stringify(asked)),
+      ...fields,
+    });
+  const items = [
+    user("u1", "Plan Saturday", 0),
+    message("assistant", "a1:1", [callBlock("call_1", "ask_user", asked)], { runId: "run-a" }),
+    user("u2", "And Sunday?", 2),
+    message("assistant", "b1:3", [callBlock("call_1", "ask_user", asked)], { runId: "run-b" }),
+  ];
+  const runs = [
+    run("completed", {
+      id: "run-a",
+      anchorItemId: items[0]!.id,
+      steps: [
+        ask("tool:a", {
+          status: "done",
+          startedAt: 1_000,
+          endedAt: 31_000,
+          result: stepText("No answer"),
+          details: { status: "no_answer" },
+        }),
+      ],
+    }),
+    run("waiting", {
+      id: "run-b",
+      origin: "gateway",
+      anchorItemId: items[2]!.id,
+      steps: [ask("tool:b", { startedAt: 40_000 })],
+    }),
+  ];
+  const sunday = card({ id: askUserQuestionId("run-b", "call_1"), runId: "run-b" });
+  const late = "late:run-a:call_1";
+  const placed = (rows: ChatShownRow[]) =>
+    rows.map((row) =>
+      row.kind === "late-question" ? row.id : row.kind === "question" ? row.card.runId : row.kind,
+    );
+  // A connection that is sent questions: run B's card at its call, run A's late card at its own.
+  expect(placed(rowsOf(transcript({ items, runs, questions: [sunday] })))).toEqual([
+    "user",
+    late,
+    "run-line",
+    "user",
+    "run-b",
+    "running",
+  ]);
+  // One that isn't: run B's call takes the place of its card, beside run A's late card.
+  expect(placed(rowsOf(transcript({ items, runs }), NOT_SENT))).toEqual([
+    "user",
+    late,
+    "run-line",
+    "user",
+    "asked",
+    "running",
+  ]);
 });
 
 describe("the card opening a task brings into view", () => {
@@ -541,6 +920,17 @@ describe("rows while a task waits for an answer (F-292)", () => {
     tasksByBot: { otto: tasks },
   });
   const asking: Task = { ...TASK, status: "waiting", waitingFor: "question", waitingSince: 50 };
+
+  it("#6952: Home directs you only to the open question when a previous run left a private one", () => {
+    const old = card({ questions: [{ ...card().questions[0]!, secret: true }] });
+    const next = card({ id: "next", runId: "new" });
+    const chat = transcript({
+      questions: [old, next],
+      runs: [run("stopped"), run("waiting", { id: "new" })],
+    });
+    const work = homeWork({ ...state([asking]), transcripts: { [KEY]: chat } }, {}, new Map());
+    expect(work.needs.map((row) => row.question)).toEqual([next.id]);
+  });
 
   it("the bot's row and the task's row say it waits for you, as the desktop's do", () => {
     const row = homeModel(state([asking]), {}, 100).rows[0]!;

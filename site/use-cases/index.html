@@ -85,7 +85,7 @@
           /><span>Clawtrate</span></a
         >
         <nav id="links" aria-label="Main">
-          <a href="../integrations/">Integrations</a
+          <a href="../integrations/">Integrations</a><a href="../marketplace/">Marketplace</a
           ><a href="../use-cases/" aria-current="page">Use cases</a><a href="../pricing/">Pricing</a
           ><a href="../docs/">Docs</a
           ><a class="mobile-get" href="../download/mac/">Download for Mac</a>
@@ -95,10 +95,7 @@
         </nav>
         <div class="nav-actions">
           <a class="gitlink" href="https://github.com/sidebandstudio/clawtrate"
-            ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
-              <path
-                d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
-              /></svg
+            ><span class="ico i-github" aria-hidden="true"></span
             ><span class="git-label">GitHub</span
             ><span class="star-figure"
               ><svg class="ico i-star" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
@@ -494,8 +491,8 @@
                   dragging them onto the chat.
                 </li>
                 <li>
-                  Choose <b>Show work panel</b>, then <b>Files</b>, to read what was sent in chat or
-                  changed by the task.
+                  Send your message and ask the bot to send the PDF back. Then choose
+                  <b>Show work panel</b> → <b>Library</b> and open the quote.
                 </li>
                 <li>
                   Select text in the reader and choose <b>Ask about this</b> to quote it in your
@@ -607,12 +604,11 @@
               <ol>
                 <li>Choose <b>Routines</b> at the top of the sidebar, then <b>New routine</b>.</li>
                 <li>
-                  Pick a <b>Bot</b>, enter a <b>Name</b>, and write what it should do in
-                  <b>Instruction</b>.
+                  Enter a <b>Routine name</b>, pick a <b>Bot</b> and fill in <b>Instructions</b>.
                 </li>
                 <li>
-                  Under <b>When</b>, choose a schedule such as <b>Weekdays</b> and a time, then
-                  choose <b>Save</b>.
+                  Set <b>Repeats</b> to <b>Weekdays</b>, pick a time and choose
+                  <b>Create routine</b>.
                 </li>
                 <li>
                   Keep the computer running the bot awake at that time. Open the routine’s history
@@ -842,8 +838,8 @@
               </summary>
               <ol>
                 <li>Add the machine over SSH and finish setting up your agent.</li>
-                <li>Give your bot the folder with the backup reports.</li>
-                <li>Ask the writer to add a note and open your log to read it.</li>
+                <li>Give a bot there the folder with the reports.</li>
+                <li>Ask a writer there to add a note, then check your log.</li>
               </ol>
             </details>
           </div>
@@ -1034,10 +1030,7 @@
                   </g>
                 </svg>
               </summary>
-              <p>
-                Edit its instructions or memory. Choose an agent, model and effort for the work you
-                give it.
-              </p>
+              <p>In <b>Bot settings</b>, edit <b>What it's for</b> and choose <b>Save</b>.</p>
             </details>
           </div>
         </div>
@@ -1067,11 +1060,7 @@
                 <path d="M12 18h.01" /></svg
               >iPhone on TestFlight</a
             ><a href="https://github.com/sidebandstudio/clawtrate" class="out-link"
-              ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
-                <path
-                  d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
-                /></svg
-              >View on GitHub</a
+              ><span class="ico i-github" aria-hidden="true"></span>View on GitHub</a
             >
           </div>
           <img
@@ -1106,8 +1095,8 @@
             <strong>Clawtrate</strong><a href="../download/mac/">Download for Mac</a
             ><a href="https://testflight.apple.com/join/eHGeScRV">iPhone on TestFlight</a
             ><a href="../download/mac/#terminal">Install in Terminal</a
-            ><a href="../integrations/">Integrations</a><a href="../use-cases/">Use cases</a
-            ><a href="../pricing/">Pricing</a>
+            ><a href="../integrations/">Integrations</a><a href="../marketplace/">Marketplace</a
+            ><a href="../use-cases/">Use cases</a><a href="../pricing/">Pricing</a>
           </nav>
           <nav aria-label="Learn">
             <strong>Resources</strong><a href="../docs/">Documentation</a

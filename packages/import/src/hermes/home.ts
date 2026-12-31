@@ -4,19 +4,23 @@
 // everything else in a profile is reported in `skipped`, and the sign-ins and keys that list
 // leaves out are never opened. Which profile is active follows OpenClaw's Hermes importer
 // (extensions/migrate-hermes/source.ts).
-import { createHash } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
   WHY,
+  andFolder,
   entries,
+  entriesOrNone,
   fileFacts,
   findInside,
   isDir,
   isFile,
   readText,
+  rootFolder,
   skipUnlessMissing,
+  type SeenFolder,
 } from "../files.ts";
+import { homeId as homeIdOf } from "../home-ids.ts";
 import type {
   OpenClawBot,
   OpenClawFile,
@@ -27,6 +31,7 @@ import type {
   UnreadableHome,
 } from "../types.ts";
 import type { GaveUp } from "../database.ts";
+import { take } from "../workspace.ts";
 import { readHermesChats } from "./chats.ts";
 import { readHermesSchedules } from "./schedules.ts";
 import { readProfileMeta, readProfileSettings } from "./settings.ts";
@@ -118,20 +123,28 @@ export function whyCantReadHermesHome(dir: string): UnreadableHome | undefined {
  * skills and past chats, and its schedules, with everything it left behind in `skipped`.
  */
 export function readHermesHome(dir: string, options: HermesReadOptions = {}): OpenClawHome {
-  const homeId = createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 16);
+  const homeId = homeIdOf(dir);
   const context: Context = { homeId, skipped: [], schedules: [], gaveUp: new Set() };
-  const profiles: [string, string][] = [[DEFAULT, dir]];
+  // Each with its folder as it was found: what is read there later has to be in that one.
+  const own = rootFolder(dir);
+  const profiles: { id: string; dir: string; folders: readonly SeenFolder[] }[] = [
+    { id: DEFAULT, dir, folders: own },
+  ];
   const folder = findInside(dir, "profiles");
   if (isDir(folder)) {
+    const above = andFolder(own, folder.path);
     for (const entry of entries(folder.path)) {
       const path = join(folder.path, entry.name);
+      const folders = above && andFolder(above, path);
       if (entry.isSymbolicLink())
         context.skipped.push({ what: "profile", where: path, why: WHY.link });
       else if (!entry.isDirectory())
         context.skipped.push({ what: "file", where: path, why: WHY.notTaken });
       else if (!PROFILE_NAME.test(entry.name) || entry.name === DEFAULT)
         context.skipped.push({ what: "profile", where: path, why: HERMES_WHY.notProfile });
-      else profiles.push([entry.name, path]);
+      else if (folders === undefined)
+        context.skipped.push({ what: "profile", where: path, why: WHY.changed });
+      else profiles.push({ id: entry.name, dir: path, folders });
     }
   } else skipUnlessMissing(context.skipped, "profiles", join(dir, "profiles"), folder);
   const named =
@@ -139,20 +152,29 @@ export function readHermesHome(dir: string, options: HermesReadOptions = {}): Op
     readText(dir, "active_profile", 1024)
       ?.replace(/^\uFEFF/, "")
       .trim();
-  const active = profiles.some(([name]) => name === named) ? named : DEFAULT;
-  const bots = profiles.map(([name, path]) => readProfile(context, name, path, name === active));
+  const active = profiles.some(({ id }) => id === named) ? named : DEFAULT;
+  const bots = profiles.map((profile) => readProfile(context, profile, profile.id === active));
   return { dir, id: homeId, bots, schedules: context.schedules, skipped: context.skipped };
 }
 
-function readProfile(context: Context, id: string, dir: string, active: boolean): OpenClawBot {
+function readProfile(
+  context: Context,
+  { id, dir, folders }: { id: string; dir: string; folders: readonly SeenFolder[] },
+  active: boolean,
+): OpenClawBot {
   const { skipped } = context;
+  const before = skipped.length;
   sweep(dir, id === DEFAULT, skipped);
   const meta = readProfileMeta(dir, skipped);
   const owner = { home: context.homeId, agent: id };
   const picture = readPicture(dir, skipped);
-  context.schedules.push(...readHermesSchedules(dir, owner, skipped));
-  const files = readFiles(dir, skipped);
   const settings = readProfileSettings(dir, skipped);
+  context.schedules.push(...readHermesSchedules(dir, owner, settings.timeZone, skipped));
+  const files = readFiles(dir, folders, skipped);
+  const skills = readHermesSkills(dir, folders, settings, skipped);
+  const chats = readHermesChats(dir, owner, skipped, context.gaveUp);
+  // What is counted as left behind says whose it is.
+  for (const entry of skipped.slice(before)) if (entry.left) entry.bot = id;
   return {
     source: owner,
     id,
@@ -163,14 +185,14 @@ function readProfile(context: Context, id: string, dir: string, active: boolean)
     ...(meta.previousNames.length > 0 ? { previousNames: meta.previousNames } : {}),
     ...(settings.model === undefined ? {} : { model: settings.model }),
     files,
-    skills: readHermesSkills(dir, settings, skipped),
-    chats: readHermesChats(dir, owner, skipped, context.gaveUp),
+    skills,
+    chats,
   };
 }
 
 /** Reports everything at the profile's root that isn't read, and the parts of read folders that aren't. */
 function sweep(dir: string, isHome: boolean, skipped: Skipped[]): void {
-  for (const entry of entries(dir)) {
+  for (const entry of entriesOrNone(dir)) {
     const path = join(dir, entry.name);
     const what = entry.isDirectory() ? "folder" : "file";
     if (TAKEN.has(entry.name) || (isHome && HOME_ONLY.has(entry.name))) continue;
@@ -187,7 +209,7 @@ function sweep(dir: string, isHome: boolean, skipped: Skipped[]): void {
   for (const [rel, kept] of Object.entries(keep)) {
     const folder = findInside(dir, rel);
     if (!isDir(folder)) continue;
-    for (const entry of entries(folder.path)) {
+    for (const entry of entriesOrNone(folder.path)) {
       if (kept.includes(entry.name)) continue;
       const path = join(folder.path, entry.name);
       const what = entry.isDirectory() ? "folder" : "file";
@@ -201,21 +223,21 @@ function sweep(dir: string, isHome: boolean, skipped: Skipped[]): void {
   }
 }
 
-function readFiles(dir: string, skipped: Skipped[]): OpenClawFile[] {
+function readFiles(
+  dir: string,
+  profile: readonly SeenFolder[],
+  skipped: Skipped[],
+): OpenClawFile[] {
   const files: OpenClawFile[] = [];
+  const memories = andFolder(profile, join(dir, "memories"));
   for (const [rel, name] of FILES) {
     const found = findInside(dir, rel);
-    const facts = isFile(found) ? fileFacts(name, found.path) : undefined;
-    if (facts !== undefined && !("why" in facts)) files.push(facts);
-    else if (facts !== undefined)
-      skipped.push({ what: "file", where: join(dir, rel), why: facts.why });
-    else
-      skipUnlessMissing(
-        skipped,
-        "file",
-        join(dir, rel),
-        "why" in found ? found : { why: WHY.notFile },
-      );
+    const folders = rel.startsWith("memories/") ? memories : profile;
+    const path = join(dir, rel);
+    if (isFile(found))
+      take(folders ? fileFacts(name, path, folders) : { why: WHY.changed }, path, files, skipped);
+    else if (!("why" in found)) skipped.push({ what: "file", where: path, why: WHY.notFile });
+    else if (found.why !== WHY.missing) take(found, path, files, skipped);
   }
   return files;
 }

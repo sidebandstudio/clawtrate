@@ -42,23 +42,33 @@
 // shelf has them: why a send or a Stop didn't go, and a Stop the engine refused, "Couldn't stop
 // Otto.", or never answered, "Otto may still be working.", with Try again, which asks again where
 // the chat was opened, with write held, once per press. Each has Dismiss, and two or more Clear
-// all. Dictation is not here yet.
+// all. A draft of three lines or more can be tucked into one, by its grabber or its chevron, to read
+// the chat under it; opened again, the caret or selection is where it was, or on the blank left to
+// fill in (`draftPlace`). The bar is the system's glass, and the chat passes under it (`Glass`).
+// Dictation is not here yet.
 
 import {
   atMenuRows,
   isStopNow,
+  menuRowsOf,
   parseThreadLinkMarkdown,
-  refusedWeekLimit,
+  rowsReadOn,
   sameStamp,
+  takenBackSend,
+  trimTyped,
   THREAD_LINK_WORDS,
+  TICK_MS,
   unansweredSend,
+  UNSURE_MS,
+  unsureSend,
   withThreadLinks,
   type Bot,
   type ConnectionState,
   type GatewayStamp,
   type MenuRow,
+  type TeamChat,
+  type BotTeam,
   type QuestionCard,
-  type Run,
   type Transcript,
 } from "@clawtrate/core";
 import { CameBack, runningTurn, Withdrawn } from "@clawtrate/engine-client";
@@ -77,13 +87,17 @@ import {
 import {
   AccessibilityInfo,
   AppState,
+  LayoutAnimation,
   Pressable,
+  ScrollView,
   TextInput,
   useWindowDimensions,
   View,
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
 } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import { scheduleOnRN } from "react-native-worklets";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { currentRun, sendName, unconfirmedNewTask } from "../../../../packages/ui/src/live.ts";
 import {
@@ -93,12 +107,19 @@ import {
   menuAt,
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
+import { LINK_OFFER, onlyLink, usePastedLinks } from "../../../../packages/ui/src/pasted-links.ts";
+import { goneLinksNote, tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
 import {
+  backTitle,
+  chatStop,
   COMPOSER_WORDS as W,
   composerView,
+  draftExcerpt,
+  draftPlace,
   fieldMaxHeight,
   refusalWords,
   sendWait,
+  tuckable,
   waitWords,
   yieldingFieldHeight,
   type SendWait,
@@ -106,10 +127,12 @@ import {
 import { engineMachine, machineName } from "../../../../packages/ui/src/format.ts";
 import { WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { ATTACH_WORDS } from "../presentation/attachments.ts";
-import { scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
+import { menuMaxHeight, scrubbedRow, shownRows } from "../presentation/composer-menus.ts";
 import { NOTICE_WORDS, stopNotices, type Notice } from "../presentation/endings.ts";
 import { OUTBOX_WORDS, spokenState } from "../presentation/outbox.ts";
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
+import { tasksToCome } from "../presentation/access.ts";
+import { TASK_WORDS } from "../presentation/summary.ts";
 import {
   MODE_WORD_MAX,
   SEND_MENU_WORDS as M,
@@ -123,16 +146,28 @@ import {
 } from "../presentation/send-menu.ts";
 import { useRuntime } from "../runtime.ts";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
-import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
+import { putEditBack } from "../take-out.ts";
+import { accessibilitySize, FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
-import { questionKey } from "../question-drafts.ts";
-import { bodyOf, named, type Drafts } from "../drafts.ts";
+import { CLOSED_SECRET, questionKey } from "../question-drafts.ts";
+import { bodyOf, named, type DraftNotice, type Drafts } from "../drafts.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
 import { AttachButton, AttachedFiles, useAttach } from "./Attach.tsx";
 import { useComposerSkill } from "./useComposerSkill.ts";
+import { HAND_TO_WORDS, handToOf } from "../../../../packages/ui/src/hand-to.ts";
+import {
+  teamAtRows,
+  TEAM_BOX_WORDS,
+  teamSendName,
+  whoMaySee,
+} from "../../../../packages/ui/src/team-chat/at-team.ts";
+import { TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
+import { takesChats } from "../../../../packages/ui/src/whose.ts";
+import { FixedParts, noPart } from "./ComposerLine.tsx";
 import { ComposerMenu, SkillLine, TokenChip, useMenuRead, type Outside } from "./ComposerMenu.tsx";
+import { AppTag } from "./AppTile.tsx";
 import { DraftTaskChip } from "./ThreadLink.tsx";
 import { ComposerQuotes } from "./ReplyQuotes.tsx";
 import { QUOTE_WORDS } from "../reply-quotes.ts";
@@ -143,7 +178,9 @@ import {
   useQuotes,
   type HeldQuote,
 } from "../../../../packages/ui/src/quotes.ts";
-import { ArrowUpIcon, CloseIcon } from "./icons.tsx";
+import { Glass } from "./Glass.tsx";
+import { ArrowUpIcon, ChevronDownIcon, ChevronUpIcon, CloseIcon, PencilIcon } from "./icons.tsx";
+import { useReduceMotion } from "./motion.ts";
 import { Button, secondaryLine, Txt } from "./ui.tsx";
 
 /** A round control in the bar: 40 points, its hit area 44. */
@@ -195,6 +232,48 @@ function Round({
   );
 }
 
+/** Above a long draft: a drag down on it, or its chevron, tucks the draft away. */
+function TuckGrip({ onTuck }: { onTuck: () => void }) {
+  const { c } = useTheme();
+  const pan = usePanGesture({
+    activeOffsetY: 10,
+    onActivate: () => {
+      "worklet";
+      scheduleOnRN(onTuck);
+    },
+  });
+  return (
+    <GestureDetector gesture={pan}>
+      <View
+        testID="draft-grip"
+        style={{ height: 28, alignItems: "center", justifyContent: "center" }}
+      >
+        <View
+          style={{ width: 36, height: 5, borderRadius: 2.5, backgroundColor: c["text-faint"] }}
+        />
+        <Pressable
+          testID="draft-tuck"
+          accessibilityRole="button"
+          accessibilityLabel={W.tuck}
+          hitSlop={{ top: 8, bottom: 8 }}
+          onPress={() => onTuck()}
+          style={{
+            position: "absolute",
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: TOUCH.taskRow,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <ChevronDownIcon color={c["text-muted"]} size={14} />
+        </Pressable>
+      </View>
+    </GestureDetector>
+  );
+}
+
 /** The send menu as a control offers it: the sheet, and its items as VoiceOver's actions. */
 type Menu = {
   open: () => void;
@@ -210,7 +289,7 @@ export const TASK_LINKS_OFFLINE = "Tasks go with a message once you reconnect.";
 
 /** The chips' tasks a send links, only when there are any: a send without chips is unchanged. */
 const linksOf = (linkKeys: string[]) => (linkKeys.length > 0 ? { linkKeys } : {});
-// The task a new task's Send made before its first message was refused, by engine and bot: Send
+// The task a new task's Send made before its first message was refused, by draft: Send
 // again goes into it, with or without files, also once New task has been closed and opened again.
 // shortcut: forgotten when the app ends, so a Send after a relaunch makes another task; keep it
 // with the draft if that matters.
@@ -222,16 +301,22 @@ const madeFor = new Map<string, string>();
 // back after it was handed over says so (`back`) to one still reading its files.
 type Ahead = { handed: Promise<boolean>; ended: Promise<void>; back?: true };
 const aheadIn = new WeakMap<Drafts, Map<string, readonly Ahead[]>>();
+// How long each Edit whose answer was lost has been asked for with a connection, by its id.
+const unanswered = new Map<string, number>();
+
+/** Under a message that came back: `plain`, or, set aside, that it isn't in the box yet. */
+const reasonBack = (drafts: Drafts, key: string, plain: string | null, unsure = false) =>
+  !drafts.setAside(key) ? plain : unsure ? `${W.mayHaveArrived} ${W.afterAnswer}` : W.afterAnswer;
 
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
-export type ComposerNotice = {
-  title: string;
-  reason: string;
-  answer?: { id: string; words: string };
-};
+export type ComposerNotice = DraftNotice & { answer?: { id: string; words: string } };
+
+export type AppEdit = { id: string; remove: () => void };
 
 export function Composer({
+  edit: routeEdit,
   bot,
+  team,
   firstMessage,
   taskKey,
   transcript,
@@ -242,13 +327,17 @@ export function Composer({
   draft,
   answersHere = false,
   answer = null,
+  asMessage = null,
   onSeparate,
   autoFocus = false,
   replyToId = null,
   quote = null,
   focusAt = 0,
+  asideAt = 0,
   outside,
   replyPreview,
+  over,
+  onFixed = noPart,
   fieldLines,
   fieldShortfall,
   notice: kept = null,
@@ -274,6 +363,7 @@ export function Composer({
   transcript: Transcript | undefined;
   connected: boolean;
   /** The connection: whose gateway its draft belongs to (`Drafts.place`), and what it may send. */
+  team?: { chat: TeamChat; info: BotTeam; bots: readonly Bot[] } | undefined;
   connection: Pick<
     ConnectionState,
     | "gatewayId"
@@ -286,6 +376,7 @@ export function Composer({
     | "computer"
     | "replyQuotes"
     | "queueSends"
+    | "handTo"
   >;
   /** The gateway the screen was opened on (`useOpenedOn`): the one its messages go to. */
   opened: GatewayStamp;
@@ -293,9 +384,12 @@ export function Composer({
   wait: SendWait | null;
   /** The task its draft is kept for, or `new:<bot>`. */
   draft: string;
+  edit?: AppEdit | undefined;
   /** The chat draws a question this phone can answer: a held message says to answer it there. */
   answersHere?: boolean;
   answer?: QuestionCard | null;
+  /** The open question the box's words go past as a message (#5923); they may go to it instead. */
+  asMessage?: QuestionCard | null;
   onSeparate?: (() => void) | undefined;
   autoFocus?: boolean;
   /** The message the next one sent replies to (`MessageActions`); the field takes the focus. */
@@ -313,12 +407,18 @@ export function Composer({
   onCreated?: (key: string) => void;
   /** Edit or Own answer asks for the focus, even if the draft did not change. */
   focusAt?: number;
+  /** Counts the messages Edit took back that were set aside for an answer (`Drafts.setAside`). */
+  asideAt?: number;
   /** Start as new task started one with the draft; the reply chosen as it was pressed. */
   onStarted?: (replied: string | null) => void;
   /** Taps on the screen outside the composer: an open "/" or "@" menu closes on one. */
   outside?: Outside;
   /** The reply bar in the attachments area above the field. */
   replyPreview?: ReactNode;
+  /** The chat's own lines over everything else here (`ComposerLine`), told once Send waits. */
+  over?: (asked: boolean) => ReactNode;
+  /** Told how tall each part here is that can't scroll: the box, and what stands of `over`. */
+  onFixed?: ((part: string, height: number) => void) | undefined;
   /** How many draft lines can fit before the field itself should scroll. */
   fieldLines?: number | undefined;
   /** How much room the chat above needs back from the field, or below zero has to spare. */
@@ -334,6 +434,7 @@ export function Composer({
   const links = useContext(ThreadLinksContext);
   const { c, scheme } = useTheme();
   const { fontScale, height } = useWindowDimensions();
+  const stack = stacked(fontScale);
   // Leave room for a drag above the answer bar even at the largest text size.
   const fieldPadding = fieldLines === 1 ? S["space-1"] : 10;
   const oneLine = fieldMaxHeight(fontScale, height, 1) + 2 * fieldPadding;
@@ -343,6 +444,13 @@ export function Composer({
   const { key: draftKey } = drafts.place(connection, draft);
   // The draft of where the composer is, read in the render that draws it (`drafts.ts`).
   const text = useSyncExternalStore(drafts.subscribe, () => drafts.get(draftKey));
+  const app = useSyncExternalStore(drafts.subscribe, () => drafts.app(draftKey));
+  const edit =
+    routeEdit?.id ?? (app && client.store.get().apps?.some((each) => each.id === app) ? app : null);
+  const removeApp = () => {
+    routeEdit?.remove();
+    if (app) drafts.set(draftKey, drafts.get(draftKey), undefined, undefined, undefined, null);
+  };
   const returned = useSyncExternalStore(drafts.subscribe, () => drafts.returned(draftKey));
   const lost = useSyncExternalStore(drafts.subscribe, () => drafts.lostFiles(draftKey));
   // The skill or command chosen from "/", kept with the words (`drafts.ts`).
@@ -357,16 +465,36 @@ export function Composer({
     () => connection.engine && drafts.questionId(draftKey),
   );
   const questionId = answer?.id ?? savedAnswer;
+  const secret = useSyncExternalStore(drafts.subscribe, () => drafts.secret(draftKey));
   const setText = (next: string) =>
-    drafts.set(draftKey, next, undefined, undefined, questionId || undefined);
+    drafts.set(
+      draftKey,
+      next,
+      !next && chooseBot ? null : undefined,
+      undefined,
+      questionId && answer?.questions.some((each) => each.secret)
+        ? { answer: questionId, secret: true }
+        : questionId || undefined,
+    );
   const entryKey = questionKey(draftKey, answer?.id ?? "");
   const answering = useSyncExternalStore(
     answer ? questions.subscribe : drafts.subscribe,
     () => answer && questions.get(entryKey).sending,
   );
   const [focused, setFocused] = useState(false);
-  const [notice, setNotice] = useState(kept);
-  useEffect(() => onNotice?.(notice), [onNotice, notice]);
+  const [own, setNotice] = useState(kept);
+  // A message that came back says why with its draft, also after the chat was left (`Drafts.notice`).
+  const cameBack = useSyncExternalStore(drafts.subscribe, () => drafts.notice(draftKey));
+  const notice: ComposerNotice | null = own ?? cameBack;
+  useEffect(() => onNotice?.(own), [onNotice, own]);
+  // Edit's too: the field takes the focus with nothing in it, so VoiceOver hears why.
+  const asideSaid = useRef(asideAt);
+  useEffect(() => {
+    if (asideAt === asideSaid.current) return;
+    asideSaid.current = asideAt;
+    setNotice({ title: W.takenBack, reason: W.afterAnswer, quiet: true });
+    say(`${W.takenBack} ${W.afterAnswer}`);
+  }, [asideAt]);
   // One send at a time: while one is handed over, another press does nothing. A task's message
   // lets go once its words leave the field, and the next waits behind it (`ahead`).
   const sending = useRef(false);
@@ -428,7 +556,31 @@ export function Composer({
     connection.engine &&
     (transcript?.questions.some((card) => card.status === "pending") ||
       transcript?.approvals.some((card) => card.status === "pending"));
-  const placeholder = answer ? "Your answer" : pending ? `Ask ${name}` : view.placeholder;
+  const namedBot = chip?.kind === "bot" ? chip : null;
+  const chooseBot = namedBot !== null && !namedBot.botId;
+  const to = namedBot && team?.bots.find((each) => each.id === namedBot.botId && takesChats(each));
+  const members = team?.info.members.map((member) => member.botId) ?? [];
+  const picksBot = team?.chat.route === "open" && connection.handTo && (!visibleChip || !!namedBot);
+  const action =
+    taskKey && (view.stoppable || (team?.chat.atWork && connected && !wait))
+      ? chatStop(taskKey, name, view.stoppable?.id ?? null, team?.info.name)
+      : null;
+  const teamLine =
+    team && !answer && !chooseBot
+      ? namedBot
+        ? team.chat.route === "open"
+          ? TEAM_BOX_WORDS.goesTo(to?.name ?? namedBot.name, whoMaySee(team.chat.botIds, members))
+          : HAND_TO_WORDS.line(to?.name ?? namedBot.name, name)
+        : TEAM_BOX_WORDS.answers(name)
+      : null;
+  const placeholder =
+    team && !answer
+      ? TEAM_BOX_WORDS.message(to?.name ?? name)
+      : answer
+        ? "Your answer"
+        : pending
+          ? `Ask ${name}`
+          : view.placeholder;
   // What a press of Send now is for: it goes so, or is pressed again (`sendsAs`).
   const pressedAs: SendAs = { mode: view.mode, chosen, run: run?.id ?? null };
   // The task's history, as shown, was read from the gateway its messages go to.
@@ -452,7 +604,8 @@ export function Composer({
     draftKey,
     { taskKey, text: previewBody, steer: view.mode === "steer", replyToId: replyTo },
     connection.sendLimits,
-    focused && attaches && !answering,
+    // Beside words typed for a secret it listens too, to say a pasted image can't go with them.
+    focused && attaches && (!answering || secret),
   );
   // How tall the attachments area is: the "/" and "@" menus leave it room.
   const [attachmentsHeight, setAttachmentsHeight] = useState(0);
@@ -467,6 +620,7 @@ export function Composer({
   };
   const quotes = useQuotes(quotePlace);
   const attachmentsShown =
+    !!asMessage ||
     !!reply ||
     attach.view.rows.length > 0 ||
     attach.line !== null ||
@@ -475,14 +629,13 @@ export function Composer({
   const hasContent =
     text.trim() !== "" ||
     attach.count > 0 ||
-    visibleChip !== null ||
+    (visibleChip !== null && !namedBot) ||
     taskKeys.length > 0 ||
     quotes.length > 0;
   // A new task's draft emptied by the person lets go of the task its refused first message made.
   useEffect(() => {
-    if (!taskKey && bot && !hasContent && !sending.current)
-      madeFor.delete(`${connection.gatewayId}|${bot.id}`);
-  }, [taskKey, bot, hasContent, connection.gatewayId]);
+    if (!taskKey && !hasContent && !sending.current) madeFor.delete(draftKey);
+  }, [taskKey, hasContent, draftKey]);
   // What VoiceOver last said of each message sent from here, until it is Sent or taken away. A
   // task just created follows its first message.
   const machines = client.store.get().workMachines;
@@ -512,12 +665,6 @@ export function Composer({
     }
   });
 
-  // Reply was chosen, or Edit put a message back: the field takes the focus, VoiceOver's too.
-  useEffect(() => {
-    if (!replyToId && !focusAt) return;
-    field.current?.focus();
-    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
-  }, [replyToId, quote, focusAt]);
   // The field's own autoFocus acts only as it mounts; one that turns on later focuses it here.
   const focusLater = useRef(!autoFocus);
   useEffect(() => {
@@ -534,21 +681,23 @@ export function Composer({
     selection !== null && selection.start === selection.end
       ? Math.min(selection.end, text.length)
       : null;
+  const writingMessage =
+    bot && !sample && !questionId && !secret && named(draftKey) && sameStamp(opened, connection);
   const typed =
-    bot &&
-    !sample &&
-    !questionId &&
-    focused &&
-    !closed &&
-    caret !== null &&
-    named(draftKey) &&
-    sameStamp(opened, connection)
+    writingMessage && focused && !closed && caret !== null
       ? menuAt(text.slice(0, caret), visibleChip !== null)
       : null;
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
-  const menu = useMenuRead(taskKey, draftKey, at?.trigger ?? null, skill.hello, skill.writes);
+  const menu = useMenuRead(
+    taskKey,
+    draftKey,
+    at?.trigger ?? null,
+    skill.hello,
+    skill.writes,
+    at?.query ?? "",
+  );
   const slashRows = at?.trigger === "/" ? menu.rows : null;
-  const menuRows =
+  const rows =
     bot && menu.rows && at?.trigger === "@" && links && links.gatewayId === connection.gatewayId
       ? atMenuRows(
           menu.rows,
@@ -560,54 +709,152 @@ export function Composer({
           redact,
         )
       : menu.rows;
+  const menuRows =
+    team && picksBot && rows && at?.trigger === "@"
+      ? teamAtRows(rows, team.chat.botIds, members, team.bots.filter(takesChats), at.query)
+      : rows;
   useEffect(() => outside?.subscribe(() => setClosed(true)), [outside]);
-  // Where the caret goes once the field shows the text a choice set.
-  const caretAt = useRef<number | null>(null);
+  // Where the caret goes once the field shows the text a choice set, or shows again after a tuck.
+  const caretAt = useRef<{ start: number; end: number } | null>(null);
   useLayoutEffect(() => {
     if (caretAt.current === null) return;
-    field.current?.setSelection(caretAt.current, caretAt.current);
+    // iOS gives no focus to a field out of sight, so an opened draft takes it here.
+    field.current?.focus();
+    field.current?.setSelection(caretAt.current.start, caretAt.current.end);
     caretAt.current = null;
   });
+  const offersLinks =
+    writingMessage &&
+    connection.engine &&
+    connected &&
+    links?.read &&
+    links.gatewayId === opened.gatewayId;
+  const { linkable, offered, dismissOffer, offer, elsewhere } = usePastedLinks({
+    text,
+    available: !!offersLinks,
+    draftKey,
+    gateway: opened.gatewayId,
+    taskKey,
+    taskKeys,
+    listedTask: (key) => links?.tasks.find((task) => task.key === key),
+    bot: to?.name ?? name,
+  });
+  const linkOffer = offer && redact(offer);
+  const linkAway = elsewhere && redact(elsewhere);
+  // At the largest text sizes a link fills the field and would push its own offer off the screen.
+  // Settled or gone from the list: the chat's own line says so over the box (`SettledChat`).
+  const away = wait === "settled" || wait === "unlisted";
+  const mostLines =
+    (linkOffer || linkAway || away) && accessibilitySize(fontScale) ? 1 : fieldLines;
+  useEffect(() => {
+    if (linkOffer) say(linkOffer);
+  }, [linkOffer]);
+  useEffect(() => {
+    if (linkAway) say(linkAway);
+  }, [linkAway]);
+
+  // A task may have disappeared between drawing the menu or offer and the press.
+  const addTasks = (keys: string[], words: string) => {
+    if (
+      !sameStamp(opened, client.store.get().connection) ||
+      drafts.get(draftKey) !== text ||
+      drafts.questionId(draftKey)
+    )
+      return false;
+    const listed = linkTasks(keys).filter(({ link }) => linkable(link));
+    if (!listed.length) return false;
+    const current = drafts.taskKeys(draftKey);
+    const added = listed.map(({ link }) => link.key).filter((key) => !current.includes(key));
+    drafts.set(draftKey, words, undefined, [...current, ...added]);
+    say(LINK_OFFER.added(listed));
+    return true;
+  };
   const choose = (picked: MenuRow) => {
     // The host may have learned a credential since this row was drawn.
     const [row] = shownRows([picked], "", redact);
     if (!row || at === null || caret === null || !skill.available(row)) return;
     if (row.attach && !skill.choose(row)) return;
+    if (
+      team &&
+      row.kind === "bot" &&
+      row.botId &&
+      (picksBot || handToOf(row, at, text, !!connection.handTo && !visibleChip))
+    ) {
+      const to = row.botId === bot?.id ? null : row;
+      const start = picksBot ? at.start : 0;
+      drafts.set(draftKey, text.slice(0, start) + text.slice(caret).trimStart(), to);
+      setSelection({ start, end: start });
+      caretAt.current = { start, end: start };
+      setClosed(true);
+      say(to ? TEAM_BOX_WORDS.only(row.name) : TEAM_BOX_WORDS.answers(name));
+      return;
+    }
     const chosen = chosenText(text, at, caret, row);
     const next = chosen.caret ?? 0;
     // The words and the chip in one store change.
     if (row.kind === "thread") {
       const task = parseThreadLinkMarkdown(row.insert)?.link;
-      if (
-        !task ||
-        task.gateway !== opened.gatewayId ||
-        !links?.tasks.some(({ key }) => key === task.key) ||
-        !sameStamp(opened, client.store.get().connection) ||
-        !client.linkTasks([task.key]).some(({ link }) => link.gateway === task.gateway)
-      )
-        return;
-      const keys = drafts.taskKeys(draftKey);
-      drafts.set(
-        draftKey,
-        chosen.text,
-        undefined,
-        keys.includes(task.key) ? keys : [...keys, task.key],
-      );
+      if (!task || !linkable(task) || !addTasks([task.key], chosen.text)) return;
     } else {
       drafts.set(draftKey, chosen.text, chosen.caret === null && !row.attach ? row : undefined);
+      say(MENU_WORDS.added(row));
     }
     setSelection({ start: next, end: next });
-    caretAt.current = next;
-    say(MENU_WORDS.added(row));
+    caretAt.current = { start: next, end: next };
     field.current?.focus();
   };
   const removeChip = () => {
-    if (!chipShown) return;
+    if (!chipShown || chooseBot) return;
     if (skill.pendingChip) skill.removePending();
     if (chip) drafts.setChip(draftKey, null);
     say(MENU_WORDS.removed(chipShown));
     field.current?.focus();
   };
+
+  // The draft tucked into one line, by its key, so another draft here isn't; one with no words is
+  // never tucked. An answer has its question above it, and a field of one line gives nothing back.
+  const [tuckedDraft, setTuckedDraft] = useState<string | null>(null);
+  const [long, setLong] = useState(false);
+  const tucked = tuckedDraft === draftKey && text.trim() !== "";
+  const canTuck = long && !questionId && fieldLines !== 1 && text.trim() !== "";
+  const tuckedRow = useRef<ComponentRef<typeof Pressable>>(null);
+  const reduceMotion = useReduceMotion(canTuck || tucked);
+  const place = draftPlace(text, selection);
+  const moveTuck = (to: string | null) => {
+    if (!reduceMotion)
+      LayoutAnimation.configureNext({
+        duration: 250,
+        update: { type: LayoutAnimation.Types.easeInEaseOut },
+      });
+    setTuckedDraft(to);
+  };
+  // Hidden while it has the focus, the field would drop the bar behind the keyboard: it lets go
+  // first, and the bar rides down with the keyboard.
+  const tucking = useRef(false);
+  const tuck = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setClosed(true);
+    if (!focused) return moveTuck(draftKey);
+    tucking.current = true;
+    field.current?.blur();
+  };
+  const untuck = () => {
+    caretAt.current = place;
+    setSelection(place);
+    moveTuck(null);
+    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
+  };
+  useEffect(() => {
+    if (tucked && tuckedRow.current)
+      AccessibilityInfo.sendAccessibilityEvent(tuckedRow.current, "focus");
+  }, [tucked]);
+  // Reply was chosen, or Edit put a message back: the field takes the focus, VoiceOver's too.
+  useEffect(() => {
+    if (!replyToId && !focusAt) return;
+    if (tucked) return untuck();
+    field.current?.focus();
+    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
+  }, [replyToId, quote, focusAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The notices above the composer: a Stop that didn't go through, until dismissed, then the
   // composer's own. A refusal dismissed is kept by its run and when it came, so the next one is
@@ -632,7 +879,10 @@ export function Composer({
       : []),
   ];
   const dismiss = (shown: readonly Notice[]) => {
-    if (shown.some((each) => each.stop === undefined)) setNotice(null);
+    if (shown.some((each) => each.stop === undefined)) {
+      setNotice(null);
+      if (!own) drafts.setNotice(draftKey, null);
+    }
     const stops = shown.filter((each) => each.stop !== undefined);
     if (stops.length > 0)
       setDismissedStops(
@@ -641,10 +891,22 @@ export function Composer({
   };
 
   // The run's own lifecycle says "Stopping" once core has it stopping (`useRunAnnouncement`).
-  const stop = (run: Run) => {
-    if (!taskKey) return;
-    letGo(run.id);
-    void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
+  const stop = () => {
+    if (!action) return;
+    if (team) {
+      const state = client.store.get();
+      if (sendWait(opened, state) || !canOperate(state.connection)) return;
+      say(redact(TEAM_CHAT_WORDS.stoppingSaid(team.info.name)));
+      void send(action.command).catch((error) =>
+        setNotice({
+          title: redact(TEAM_CHAT_WORDS.notStopped(team.info.name, error)),
+          reason: refusalWords(error, redact),
+        }),
+      );
+      return;
+    }
+    if (view.stoppable) letGo(view.stoppable.id);
+    void send(action.command).catch(() => {});
   };
   // A Stop asked again, once per press, where the chat was opened and with write held.
   const asking = useRef(false);
@@ -668,18 +930,28 @@ export function Composer({
   // a reply, with files or behind a chip, it is a message.
   const stopNow =
     taskKey !== null &&
+    !edit &&
     !replyTo &&
     attach.count === 0 &&
     chip === null &&
     taskKeys.length === 0 &&
-    !!currentRun(transcript) &&
+    (!!currentRun(transcript) || !!team?.chat.atWork) &&
     isStopNow(text);
   /** Send, as it says now, or as `as` says: an idle sheet's Send is a Send. */
-  const commandRefusal = tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows);
+  const commandRefusal = chooseBot
+    ? HAND_TO_WORDS.choose
+    : namedBot && (!to || !connection.handTo)
+      ? W.changed
+      : namedBot && (attach.count || quotes.length || edit || replyTo)
+        ? HAND_TO_WORDS.carriesOnly
+        : (tooManyLinks(taskKeys.length) ??
+          tasksRefusal(chip ? [chip] : [], taskKeys.length, text, slashRows));
   const sendReason =
     firstMessage?.disabled ??
     (questionId && !answer
-      ? "This question is unavailable. Close the preview to send a message."
+      ? secret
+        ? CLOSED_SECRET.text
+        : "This question is unavailable. Close the preview to send a message."
       : answer
         ? answering || answer.submitting
           ? "Sending…"
@@ -694,6 +966,7 @@ export function Composer({
               ? redact(WORKS_ON_WORDS.needsSubscription(bot.name, machineName(connection)))
               : (commandRefusal ?? attach.view.sendReason));
   const sendAnswer = async (card: QuestionCard) => {
+    const entryKey = questionKey(draftKey, card.id);
     const state = client.store.get();
     if (!state.connection.canAnswer || sendWait(opened, state) !== null) return;
     if (!taskKey || questions.get(entryKey).sending || drafts.questionId(draftKey) !== card.id)
@@ -714,7 +987,7 @@ export function Composer({
         key: taskKey,
         stamp: opened,
         questionId: card.id,
-        answers: { [card.questions[0]!.id]: [words.trim()] },
+        answers: { [card.questions[0]!.id]: [trimTyped(words)] },
       });
       questions.update(entryKey, (now) => ({ ...now, sent: true }));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -731,8 +1004,40 @@ export function Composer({
         questions.update(entryKey, (now) => ({ ...now, sending: false }));
     }
   };
+  const shownReply = asMessage ? (
+    <View
+      style={{
+        flexDirection: stack ? "column" : "row",
+        alignItems: stack ? "flex-start" : "center",
+        gap: S["space-3"],
+      }}
+    >
+      <Txt testID="as-message" size={S["text-sm"]} color="text-muted" style={!stack && { flex: 1 }}>
+        This goes as a message, not as the answer.
+      </Txt>
+      <Button
+        testID="send-as-answer"
+        small
+        label="Send as the answer"
+        disabled={asMessage.submitting}
+        onPress={() => {
+          if (drafts.get(draftKey) !== text || drafts.questionId(draftKey)) return;
+          drafts.set(draftKey, text, undefined, undefined, asMessage.id);
+          void sendAnswer(asMessage);
+        }}
+      />
+    </View>
+  ) : (
+    reply
+  );
+  // A last edit may arrive before React draws it. Only send what the field was checked for.
+  const unchanged = () =>
+    drafts.get(draftKey) === text &&
+    drafts.chip(draftKey) === chip &&
+    drafts.taskKeys(draftKey) === taskKeys &&
+    attached.get(draftKey) === attach.chips;
   const submit = (as: SendAs = pressedAs) => {
-    if (!hasContent || sending.current || sendReason !== null) return;
+    if (!hasContent || sending.current || sendReason !== null || !unchanged()) return;
     setClosed(true);
     if (firstMessage) return firstMessage.send(text);
     if (answer) return void sendAnswer(answer);
@@ -756,15 +1061,15 @@ export function Composer({
     // Send does something else now than when it was pressed: nothing goes, and the words stay.
     // Behind a message still on its way, it waits after it whatever Send said (`deliver`).
     const behindNow = connection.queueSends === true && ahead.has(draftKey);
-    if (taskKey && !behindNow && !sendsAs(as, client.store.get().transcripts[taskKey]))
+    if (taskKey && !namedBot && !behindNow && !sendsAs(as, client.store.get().transcripts[taskKey]))
       return setNotice({ title: W.notSent, reason: W.changed });
     if (stopNow) {
-      if (!view.stoppable) {
+      if (!action) {
         setNotice({ title: W.stopNow, reason: W.stopNowWhy });
         return;
       }
       setText("");
-      stop(view.stoppable);
+      stop();
       return;
     }
     void deliver(text, chip, replyTo, quote, as);
@@ -781,9 +1086,12 @@ export function Composer({
         // can't be read names no command, as on the desktop: the engine decides what one is.
         const known = links?.tasks.find((task) => task.botId === bot?.id) ?? links?.tasks[0];
         const rows = taskKey
-          ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" }).catch(() => null)
+          ? await send({ type: "readComposerMenu", key: taskKey, trigger: "/" }).then(
+              menuRowsOf,
+              () => null,
+            )
           : known
-            ? await client.readComposerMenu(known.key, "/").catch(() => null)
+            ? await client.readComposerMenu(known.key, "/").then(menuRowsOf, () => null)
             : null;
         refusal = tasksRefusal([], taskKeys.length, text, rows);
       }
@@ -796,12 +1104,7 @@ export function Composer({
         setNotice({ title, reason: waitWords(waits, connection) });
         return false;
       }
-      return (
-        drafts.get(draftKey) === text &&
-        drafts.chip(draftKey) === chip &&
-        drafts.taskKeys(draftKey) === taskKeys &&
-        attached.get(draftKey) === attach.chips
-      );
+      return true;
     } catch (error) {
       setNotice({ title, reason: refusalWords(error, redact) });
       return false;
@@ -813,7 +1116,18 @@ export function Composer({
     // Offline, no list can make the links: the words wait with their tasks, never go without them.
     if (client.store.get().connection.status !== "connected") throw new Error(TASK_LINKS_OFFLINE);
     const stillHere = drafts.taskKeys(draftKey);
-    const linked = linkTasks(taskKeys.filter((key) => stillHere.includes(key)));
+    const wanted = taskKeys.filter((key) => stillHere.includes(key));
+    const linked = linkTasks(wanted);
+    // Left behind, a chip would go with a later message once its chat is back.
+    const gone = wanted.length - linked.length;
+    if (gone > 0)
+      throw new Error(
+        rowsReadOn(client.store.get()) === null
+          ? tasksToCome(client.store.get())
+            ? TASK_WORDS.stillLoading
+            : TASK_LINKS_OFFLINE
+          : goneLinksNote(Array(gone).fill(undefined))!,
+      );
     const body = withThreadLinks(plain, linked);
     if (!body.trim() && !hasFiles) throw new Error(THREAD_LINK_WORDS.gone);
     return { body, keys: linked.map(({ link }) => link.key) };
@@ -833,7 +1147,10 @@ export function Composer({
     if (!bot) return;
     sending.current = true;
     const where = draftKey;
-    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) {
+    if (
+      ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) ||
+      !unchanged()
+    ) {
       sending.current = false;
       return;
     }
@@ -845,7 +1162,8 @@ export function Composer({
       return setNotice({ title: W.notSent, reason: M.stillSending });
     }
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
-    // field and the chip empty, and how many files went with them is kept, in the same change.
+    // field and the chip empty in the same change. Their files stay kept with the draft until the
+    // engine has them, and then how many went (`drafts.ts`).
     const held = drafts.hold(
       where,
       words,
@@ -853,6 +1171,7 @@ export function Composer({
       attach.count,
       token,
       replyTo ? chosen : null,
+      edit,
     );
     if (replyTo) latest.current.onReply?.(replyTo, null);
     let handed = (_ok: boolean) => {};
@@ -878,12 +1197,12 @@ export function Composer({
     };
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const pressedOn = opened;
-    const madeAt = `${connection.gatewayId}|${bot.id}`;
-    const saved = madeFor.get(madeAt);
+    const saved = madeFor.get(where);
     // A task deleted since is not sent into: Send makes another.
     if (saved && !client.store.get().tasksByBot[bot.id]?.some((each) => each.key === saved))
-      madeFor.delete(madeAt);
-    const makeThenSend = !taskKey && (attach.count > 0 || madeFor.has(madeAt));
+      madeFor.delete(where);
+    // With any chip, even one only gone, so the chips leave the box with the message.
+    const makeThenSend = !taskKey && (!!edit || attach.chips.length > 0 || madeFor.has(where));
     // What `attached.send` takes now, before any wait: a file picked meanwhile is the next message's.
     const taken = attached.get(where);
     const O = OUTBOX_WORDS;
@@ -903,7 +1222,7 @@ export function Composer({
         const links = before ? linkedBody(token, words, taken.length > 0) : null;
         if (links) held.linked(links.keys, links.body);
         // The files leave the draft with the words, and come back with them if refused.
-        const { messageId } = await attached.send(where, async (attachmentIds) => {
+        const { messageId } = await attached.send(where, async (attachmentIds, engineFiles) => {
           // Behind the last one: once it was handed over, and only to wait, never into its turn.
           if (before && (!(await before.handed) || before.back)) throw new CameBack();
           // Files take a moment to read: they go only if core says Send still goes now, to the
@@ -911,9 +1230,12 @@ export function Composer({
           const waits = sendWait(pressedOn, client.store.get());
           if (waits !== null) throw new Error(waitWords(waits, connection));
           // As it was pressed, or not at all: a run that started or ended meanwhile asks again.
-          const how = before
-            ? { mode: "queue" as const }
-            : sendsAs(as, client.store.get().transcripts[taskKey]);
+          const how =
+            token?.kind === "bot"
+              ? { mode: "auto" as const }
+              : before
+                ? { mode: "queue" as const }
+                : sendsAs(as, client.store.get().transcripts[taskKey]);
           if (!how) throw new Error(W.changed);
           const { body, keys } = links ?? linkedBody(token, words, attachmentIds.length > 0);
           held.linked(keys, body);
@@ -922,7 +1244,10 @@ export function Composer({
             key: taskKey,
             text: body,
             mode: how.mode,
+            ...(token?.kind === "bot" && token.botId && { handTo: token.botId }),
             attachmentIds,
+            ...(engineFiles.length > 0 && { engineFiles }),
+            ...(edit && { app: edit }),
             ...(replyTo ? { replyToId: replyTo } : {}),
             ...(replies.length > 0 && { quotes: replies }),
             ...linksOf(keys),
@@ -932,62 +1257,57 @@ export function Composer({
         });
         settleQuotes(true);
         settle(true);
-        if (sample) held.release();
+        if (sample) held.went();
         else {
           held.sent(taskKey, messageId);
           const said =
-            before || as.mode === "queue"
-              ? O.queued
-              : as.mode === "hold"
-                ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
-                : first;
+            token?.kind === "bot"
+              ? redact(HAND_TO_WORDS.sent(token.name))
+              : before || as.mode === "queue"
+                ? O.queued
+                : as.mode === "hold"
+                  ? `${O.held}. ${answersHere ? O.answerAbove : O.answerElsewhere}`
+                  : first;
           say(said);
           told.current!.set(messageId, said);
         }
+        routeEdit?.remove();
         onSent?.(replyTo, messageId, replyTo ? chosen : null);
       } else if (makeThenSend) {
         say(first);
+        // A bot switch while the files are read must leave these links with this send.
+        const { body, keys } = linkedBody(token, words, true);
+        held.linked(keys, body);
         await attached.send(where, async (attachmentIds) => {
-          // createTask takes no files: the task is made empty, then the message goes into it with
-          // them.
+          // createTask takes neither files nor an app.
           const key =
-            madeFor.get(madeAt) ??
-            (await send({ type: "newTask", botId: bot.id, label: null })).key;
-          madeFor.set(madeAt, key);
+            madeFor.get(where) ?? (await send({ type: "newTask", botId: bot.id, label: null })).key;
+          madeFor.set(where, key);
           // A message goes only to a task open in this view; its chat opens it again for itself.
           await send({ type: "openSession", key });
+          // Refused, the task made for it stays, and Send again goes into it: a delete sent by
+          // itself could go again after a reconnect, once someone wrote in it elsewhere.
           try {
-            const { body, keys } = linkedBody(token, words, true);
-            held.linked(keys, body);
             return await send({
               type: "sendMessage",
               key,
               text: body,
               mode: "auto",
               attachmentIds,
+              ...(edit && { app: edit }),
               ...linksOf(keys),
             });
-          } catch (error) {
-            // Nothing goes past the weekly limit until it changes: the task made for this message
-            // goes too, while nothing else is in it, so leaving New task leaves no empty chat.
-            const task = client.store.get().tasksByBot[bot.id]?.find((each) => each.key === key);
-            if (refusedWeekLimit(error) && task?.noMessages)
-              await send({ type: "deleteTask", key, stamp: pressedOn }).then(
-                () => madeFor.delete(madeAt),
-                () => {},
-              );
-            throw error;
           } finally {
             void send({ type: "closeSession", key }).catch(() => {});
           }
         });
-        const key = madeFor.get(madeAt)!;
-        madeFor.delete(madeAt);
+        const key = madeFor.get(where)!;
+        madeFor.delete(where);
         // The bot New task starts with next, once its first message went, on the engine it went to.
         const now = client.store.get().connection;
         if (now.engine && now.gatewayId && now.gatewayId === connection.gatewayId)
           drafts.started(now.gatewayId, bot.id);
-        held.release();
+        held.went();
         onCreated?.(key);
       } else {
         say(first);
@@ -1001,22 +1321,22 @@ export function Composer({
           ...linksOf(keys),
         });
         // The engine acknowledges creation directly, without a pending creation in core.
-        if (connection.engine) held.release();
+        if (connection.engine) held.went();
         onCreated?.(key);
       }
     } catch (error) {
-      const made = makeThenSend ? madeFor.get(madeAt) : undefined;
+      const made = makeThenSend ? madeFor.get(where) : undefined;
       // Sent, and no answer came: it stays in the chat, on its way, and isn't given back to be
-      // sent twice. A new task's files went only once its task was made, so that task opens, and
-      // the files `attached.send` gave back to New task's draft don't go a second time.
+      // sent twice, nor are the files `attached.send` gave back to the draft. A new task's files
+      // went only once its task was made, so that task opens.
       // Sent with no answer, the quotes went with it; refused, they come back with the words.
       if (unansweredSend(error) || error instanceof Withdrawn) settleQuotes(true);
       if (unansweredSend(error) && (made !== undefined || !makeThenSend)) {
         settle(true);
-        held.release();
+        held.went();
+        for (const chip of taken) attached.remove(where, chip.key);
         if (made !== undefined) {
-          madeFor.delete(madeAt);
-          for (const chip of taken) attached.remove(where, chip.key);
+          madeFor.delete(where);
           onCreated?.(made);
         }
       }
@@ -1037,15 +1357,22 @@ export function Composer({
         // The words come back first in the field, with their chip, in the same store change; their
         // passages and reply with them.
         settleQuotes(false);
-        held.back();
+        const back = held.back();
         if (replyTo && chosen) latest.current.onReply?.(replyTo, chosen);
         // Behind one that came back, they follow its words, and its notice says why.
         if (!(error instanceof CameBack)) {
-          if (mounted.current)
+          const quiet = takenBackSend(error);
+          if (mounted.current && !quiet)
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-          setNotice({
-            title: taskKey ? W.notSent : W.notStarted,
-            reason: refusalWords(error, redact),
+          drafts.setNotice(back, {
+            title: backTitle(error, taskKey ? W.notSent : W.notStarted),
+            reason: reasonBack(
+              drafts,
+              back,
+              refusalWords(error, redact) || null,
+              unsureSend(error),
+            ),
+            ...(quiet && { quiet }),
           });
         }
       }
@@ -1101,7 +1428,8 @@ export function Composer({
       !hasContent ||
       sending.current ||
       skill.pendingChip ||
-      attach.count > 0
+      attach.count > 0 ||
+      attach.view.sendReason !== null
     )
       return;
     if (wait !== null)
@@ -1109,7 +1437,10 @@ export function Composer({
     sending.current = true;
     setClosed(true);
     setNotice(null);
-    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(M.notStarted))) {
+    if (
+      ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(M.notStarted))) ||
+      !unchanged()
+    ) {
       sending.current = false;
       return;
     }
@@ -1135,7 +1466,7 @@ export function Composer({
         label: null,
         ...linksOf(linked.keys),
       });
-      if (connection.engine) held.release();
+      if (connection.engine) held.went();
       // The new task runs on its own; this viewer stays on this one.
       void send({ type: "closeSession", key }).catch(() => {});
       say(M.started);
@@ -1148,13 +1479,13 @@ export function Composer({
           (each) =>
             each.status === "failed" &&
             each.botId === bot.id &&
-            each.text === body.trim() &&
+            each.text === body &&
             each.label === null,
         );
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
       // Sent, and no answer came: the new task may hold it, so it isn't given back to go twice.
       if (unansweredSend(error)) {
-        held.release();
+        held.went();
         const unconfirmed = unconfirmedNewTask(error, bot.name);
         // It ends while the connection is down, and this composer with it.
         onNotice?.(unconfirmed);
@@ -1162,10 +1493,15 @@ export function Composer({
       }
       // Not asked of the gateway: back first in the field. Refused, they already are.
       else if (!held.tracked()) {
-        held.back();
-        if (mounted.current)
+        const back = held.back();
+        const quiet = takenBackSend(error);
+        if (mounted.current && !quiet)
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-        setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
+        drafts.setNotice(back, {
+          title: backTitle(error, M.notStarted),
+          reason: reasonBack(drafts, back, refusalWords(error, redact) || null, unsureSend(error)),
+          ...(quiet && { quiet }),
+        });
       } else {
         // Its answer didn't come: core checks whether it was made, and the words wait with it, so
         // the line says where they are until it knows (`checking`). Forgotten or dropped since,
@@ -1173,7 +1509,7 @@ export function Composer({
         const pending = client.store
           .get()
           .creations.find(
-            (each) => each.botId === bot.id && each.text === body.trim() && each.label === null,
+            (each) => each.botId === bot.id && each.text === body && each.label === null,
           );
         if (pending) {
           setNotice({ title: M.notSure, reason: M.checking });
@@ -1214,11 +1550,49 @@ export function Composer({
     return client.store.subscribe(settle);
   }, [checking, client, send, redact, onStarted]);
 
+  // An Edit whose answer was lost, here or before iOS ended the app (#5884), is asked for under its
+  // own id once the chat may send: taken out, by then or by this asking, its words come back first
+  // in the box, once; one that began to run stays in the chat. Unanswered, it is asked for again on
+  // the next connection, and after `UNSURE_MS` of asking with a connection its words come back as
+  // one that may have arrived, as the Mac's do, and it is asked for no more.
+  // One at a time, the newest message first, so an answer that comes late can't change their order.
+  const lostEdit = useSyncExternalStore(drafts.subscribe, () => drafts.lostEdits(draftKey)[0]?.id);
+  useEffect(() => {
+    const edit = drafts.lostEdits(draftKey)[0];
+    if (!taskKey || !connected || wait !== null || !edit || edit.id !== lostEdit) return;
+    const { id, message } = edit;
+    const place = { gatewayId: connection.gatewayId, taskKey };
+    void send({ type: "findSent", key: taskKey, sendId: id, edit: message }).then(
+      ({ found }) => {
+        // Over already after the wait ran out, or no longer the first: then it is asked for again.
+        if (drafts.lostEdits(draftKey)[0]?.id !== id) return;
+        if (found === "sent") drafts.editEnded(id);
+        else if (putEditBack({ drafts, attached }, draftKey, place, id))
+          setNotice({
+            title: W.takenBack,
+            reason: reasonBack(drafts, draftKey, null),
+            quiet: true,
+          });
+      },
+      () => {},
+    );
+    const clock = setInterval(() => {
+      const waited = (unanswered.get(id) ?? 0) + TICK_MS;
+      unanswered.set(id, waited);
+      if (waited < UNSURE_MS || !putEditBack({ drafts, attached }, draftKey, place, id)) return;
+      setNotice({
+        title: W.unsure,
+        reason: reasonBack(drafts, draftKey, W.mayHaveArrived, true),
+      });
+    }, TICK_MS);
+    return () => clearInterval(clock);
+  }, [taskKey, connected, connection.gatewayId, wait, draftKey, lostEdit, drafts, attached, send]);
+
   // The send menu (conversation.md, section 15): a task's alone, since a new task's first message
   // is what makes it. Its sheet is this composer's own, and goes with it.
   const items =
-    !questionId && !sample && taskKey !== null && !bot?.needsSubscription
-      ? sendMenu(view, attach.count > 0, decided)
+    !namedBot && !questionId && !sample && taskKey !== null && !bot?.needsSubscription
+      ? sendMenu(view, !!edit || attach.count > 0, decided)
       : [];
   const [owner] = useState(() => ({}));
   const mounted = useRef(false);
@@ -1298,321 +1672,526 @@ export function Composer({
         (message.text === skillCommand || message.text.startsWith(skillCommand + " ")),
     );
   const showMode = view.modeWord !== null && hasContent && items.length > 0;
+  const saysWait = asked !== null && wait !== null && !away;
+  // What stands above the bar keeps the screen's own ground: only the bar floats over the chat.
+  const above =
+    !!teamLine ||
+    !!linkOffer ||
+    !!linkAway ||
+    !!edit ||
+    saysWait ||
+    returned ||
+    lost ||
+    notices.length > 0 ||
+    skill.state !== null ||
+    at !== null ||
+    attachmentsShown ||
+    !!chipShown ||
+    commandRefusal !== null;
+  const stopping = view.stopping && (
+    <Txt
+      testID="stopping"
+      size={S["text-sm"]}
+      color="text-muted"
+      style={{ alignSelf: "center", paddingHorizontal: S["space-1"] }}
+    >
+      {W.stopping}
+    </Txt>
+  );
+  const stopButton = action && (
+    <Round
+      // A press held while the next run starts must not stop that one.
+      key={view.stoppable?.id}
+      testID="stop"
+      label={redact(action.name)}
+      fill="bg-bubble"
+      onPress={stop}
+    >
+      <View style={{ width: 10, height: 10, borderRadius: 2.5, backgroundColor: c.text }} />
+    </Round>
+  );
 
   return (
-    <View
-      style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-2"], gap: S["space-2"] }}
-    >
-      {asked && wait && (
-        <View testID="composer-waits" style={{ gap: S["space-2"] }}>
-          <Txt size={S["text-sm"]} color="text-muted">
-            {waitWords(wait, connection)}
+    <View style={{ flexShrink: 1, paddingBottom: S["space-2"] }}>
+      {over && <FixedParts value={onFixed}>{over(asked !== null)}</FixedParts>}
+      <ScrollView
+        testID="composer-above"
+        alwaysBounceVertical={false}
+        keyboardShouldPersistTaps="always"
+        // What the bar leaves no room for scrolls, so the field and Send stay in reach.
+        style={{ flexGrow: 0, flexShrink: 1, ...(above && { backgroundColor: c.bg }) }}
+        contentContainerStyle={{
+          paddingHorizontal: S["space-4"],
+          ...(above && { gap: S["space-2"], paddingBottom: S["space-2"] }),
+        }}
+      >
+        {saysWait && (
+          <View testID="composer-waits" style={{ gap: S["space-2"] }}>
+            <Txt size={S["text-sm"]} color="text-muted">
+              {waitWords(wait, connection)}
+            </Txt>
+            {wait === "naming" && (
+              <Button
+                testID="composer-retry"
+                label={W.retry}
+                onPress={() => void send({ type: "retry" }).catch(() => {})}
+              />
+            )}
+          </View>
+        )}
+        {returned && (
+          <Txt testID="composer-returned" size={S["text-sm"]} color="text-muted">
+            {W.returned}
           </Txt>
-          {wait === "naming" && (
-            <Button
-              testID="composer-retry"
-              label={W.retry}
-              onPress={() => void send({ type: "retry" }).catch(() => {})}
-            />
-          )}
-        </View>
-      )}
-      {returned && (
-        <Txt testID="composer-returned" size={S["text-sm"]} color="text-muted">
-          {W.returned}
-        </Txt>
-      )}
-      {lost && (
-        <Txt testID="composer-files-lost" size={S["text-sm"]} color="text-muted">
-          {ATTACH_WORDS.filesNotKept}
-        </Txt>
-      )}
-      {notices.length > 0 && (
-        <View
-          testID="notices"
-          accessibilityLabel={NOTICE_WORDS.group}
-          style={{ gap: S["space-2"] }}
-        >
-          {notices.map((each) => (
-            <View
-              key={each.id}
-              testID={each.stop === undefined ? "composer-notice" : "stop-notice"}
-              accessibilityRole="alert"
-              style={{
-                flexDirection: "row",
-                alignItems: "flex-start",
-                gap: S["space-2"],
-                backgroundColor: c["danger-soft"],
-                borderRadius: S["radius-md"],
-                padding: S["space-3"],
-              }}
-            >
-              <View style={{ flex: 1, gap: S["space-2"] }}>
-                <View>
-                  <Txt size={S["text-sm"]} weight="medium">
-                    {redact(each.title)}
-                  </Txt>
-                  {each.reason !== null && (
-                    <Txt size={S["text-sm"]} color="text-muted">
-                      {refusalWords(each.reason, redact)}
-                    </Txt>
-                  )}
-                </View>
-                {each.id === "composer" && notice?.answer && answer && (
-                  <Button
-                    testID="answer-try-again"
-                    label={NOTICE_WORDS.tryAgain}
-                    disabled={sendReason !== null}
-                    onPress={() => {
-                      if (drafts.get(draftKey) === text) void sendAnswer(answer);
-                    }}
-                  />
-                )}
-                {each.again && (
-                  <Button
-                    testID="stop-notice-retry"
-                    label={NOTICE_WORDS.tryAgain}
-                    onPress={() => stopAgain(each.stop!)}
-                  />
-                )}
-              </View>
-              <Pressable
-                testID="notice-dismiss"
-                accessibilityRole="button"
-                accessibilityLabel={NOTICE_WORDS.dismiss}
-                hitSlop={(TOUCH.taskRow - 28) / 2}
-                onPress={() => dismiss([each])}
+        )}
+        {lost && (
+          <Txt testID="composer-files-lost" size={S["text-sm"]} color="text-muted">
+            {ATTACH_WORDS.filesNotKept}
+          </Txt>
+        )}
+        {attach.notKept !== null && (
+          <Txt testID="composer-files-gone" size={S["text-sm"]} color="text-muted">
+            {attach.notKept}
+          </Txt>
+        )}
+        {notices.length > 0 && (
+          <View
+            testID="notices"
+            accessibilityLabel={NOTICE_WORDS.group}
+            style={{ gap: S["space-2"] }}
+          >
+            {notices.map((each) => (
+              <View
+                key={each.id}
+                testID={each.stop === undefined ? "composer-notice" : "stop-notice"}
+                accessibilityRole="alert"
                 style={{
-                  width: 28,
-                  height: 28,
-                  alignItems: "center",
-                  justifyContent: "center",
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: S["space-2"],
+                  backgroundColor:
+                    each.id === "composer" && notice?.quiet ? c["bg-inset"] : c["danger-soft"],
+                  borderRadius: S["radius-md"],
+                  padding: S["space-3"],
                 }}
               >
-                <CloseIcon color={c["text-muted"]} size={14} />
+                <View style={{ flex: 1, gap: S["space-2"] }}>
+                  <View>
+                    <Txt size={S["text-sm"]} weight="medium">
+                      {redact(each.title)}
+                    </Txt>
+                    {each.reason !== null && (
+                      <Txt size={S["text-sm"]} color="text-muted">
+                        {refusalWords(each.reason, redact)}
+                      </Txt>
+                    )}
+                  </View>
+                  {each.id === "composer" && notice?.answer && answer && (
+                    <Button
+                      testID="answer-try-again"
+                      label={NOTICE_WORDS.tryAgain}
+                      disabled={sendReason !== null}
+                      onPress={() => {
+                        if (drafts.get(draftKey) === text) void sendAnswer(answer);
+                      }}
+                    />
+                  )}
+                  {each.again && (
+                    <Button
+                      testID="stop-notice-retry"
+                      label={NOTICE_WORDS.tryAgain}
+                      onPress={() => stopAgain(each.stop!)}
+                    />
+                  )}
+                </View>
+                <Pressable
+                  testID="notice-dismiss"
+                  accessibilityRole="button"
+                  accessibilityLabel={NOTICE_WORDS.dismiss}
+                  hitSlop={(TOUCH.taskRow - 28) / 2}
+                  onPress={() => dismiss([each])}
+                  style={{
+                    width: 28,
+                    height: 28,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <CloseIcon color={c["text-muted"]} size={14} />
+                </Pressable>
+              </View>
+            ))}
+            {notices.length > 1 && (
+              <Pressable
+                testID="notices-clear"
+                accessibilityRole="button"
+                onPress={() => dismiss(notices)}
+                style={{
+                  minHeight: TOUCH.taskRow,
+                  justifyContent: "center",
+                  alignSelf: "flex-end",
+                }}
+              >
+                <Txt size={S["text-sm"]} weight="medium" color="accent">
+                  {NOTICE_WORDS.clearAll}
+                </Txt>
               </Pressable>
-            </View>
-          ))}
-          {notices.length > 1 && (
-            <Pressable
-              testID="notices-clear"
-              accessibilityRole="button"
-              onPress={() => dismiss(notices)}
-              style={{ minHeight: TOUCH.taskRow, justifyContent: "center", alignSelf: "flex-end" }}
-            >
-              <Txt size={S["text-sm"]} weight="medium" color="accent">
-                {NOTICE_WORDS.clearAll}
+            )}
+          </View>
+        )}
+        {(linkOffer || linkAway) && (
+          <ScrollView
+            style={{ maxHeight: menuMaxHeight(height) }}
+            contentContainerStyle={{ gap: S["space-2"] }}
+            keyboardShouldPersistTaps="handled"
+          >
+            {linkOffer && (
+              <View
+                style={{
+                  flexDirection: "row",
+                  flexWrap: "wrap",
+                  alignItems: "center",
+                  gap: S["space-1"],
+                }}
+              >
+                <Txt
+                  testID="link-offer"
+                  size={S["text-sm"]}
+                  style={{
+                    flexGrow: 1,
+                    flexShrink: 1,
+                    ...(accessibilitySize(fontScale) && { width: "100%" }),
+                  }}
+                >
+                  {linkOffer}
+                </Txt>
+                <Button
+                  small
+                  testID="link-chat"
+                  label={LINK_OFFER.link(offered.length)}
+                  // A link on its own becomes the chip, as on the Mac. Kept, it would be sent twice.
+                  onPress={() => addTasks(offered, onlyLink(text) ? "" : text)}
+                />
+                <Round
+                  testID="link-dismiss"
+                  label={NOTICE_WORDS.dismiss}
+                  fill="bg-bubble"
+                  onPress={dismissOffer}
+                >
+                  <CloseIcon color={c["text-muted"]} size={14} />
+                </Round>
+              </View>
+            )}
+            {linkAway && (
+              <Txt testID="link-away" size={S["text-sm"]} color="text-muted">
+                {linkAway}
               </Txt>
-            </Pressable>
-          )}
-        </View>
-      )}
-      {skill.state && (
-        <SkillLine
-          state={skill.state}
-          undo={() => {
-            if (!sending.current && !skillQueued) skill.undo();
-          }}
-          undoDisabled={!!skillQueued}
-          dismiss={skill.dismiss}
-        />
-      )}
-      {at && (
-        <ComposerMenu
-          bot={name}
-          trigger={at.trigger}
-          query={at.query}
-          rows={menuRows?.filter(skill.available) ?? null}
-          error={menu.error}
-          onChoose={choose}
-          onRetry={menu.retry}
-          taken={attachmentsShown ? attachmentsHeight : 0}
-        />
-      )}
-      <AttachedFiles
-        view={attach.view}
-        line={attach.line}
-        onRemove={attach.remove}
-        onHeight={setAttachmentsHeight}
-        reply={
-          quotes.length > 0 ? (
-            <>
-              {reply}
-              <ComposerQuotes
-                quotes={quotes}
-                onRemove={(id) => removeQuote(quotePlace, id)}
-                onEdit={(id, comment) => editQuote(quotePlace, id, comment)}
-              />
-            </>
-          ) : (
-            reply
-          )
-        }
-        tasks={taskKeys.map((key) => (
-          <DraftTaskChip
-            key={key}
-            taskKey={key}
-            gateway={opened.gatewayId}
-            onRemove={() => drafts.removeTask(draftKey, key)}
+            )}
+          </ScrollView>
+        )}
+        {skill.state && (
+          <SkillLine
+            state={skill.state}
+            undo={() => {
+              if (!sending.current && !skillQueued) skill.undo();
+            }}
+            undoDisabled={!!skillQueued}
+            dismiss={skill.dismiss}
           />
-        ))}
-      />
-      {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
-      {commandRefusal && (
-        <Txt testID="task-command-refusal" size={S["text-sm"]} color="text-muted">
-          {commandRefusal}
-        </Txt>
-      )}
+        )}
+        {at && (
+          <ComposerMenu
+            bot={name}
+            trigger={at.trigger}
+            query={at.query}
+            rows={menuRows?.filter(skill.available) ?? null}
+            error={menu.error}
+            search={menu.search}
+            onChoose={choose}
+            onRetry={menu.retry}
+            taken={attachmentsShown ? attachmentsHeight : 0}
+          />
+        )}
+        <AttachedFiles
+          view={attach.view}
+          line={attach.line}
+          onRemove={attach.remove}
+          onCameraAgain={attach.cameraAgain}
+          onHeight={setAttachmentsHeight}
+          reply={
+            quotes.length > 0 ? (
+              <>
+                {shownReply}
+                <ComposerQuotes
+                  quotes={quotes}
+                  onRemove={(id) => {
+                    removeQuote(quotePlace, id);
+                    drafts.setNotice(draftKey, null);
+                  }}
+                  onEdit={(id, comment) => {
+                    editQuote(quotePlace, id, comment);
+                    drafts.setNotice(draftKey, null);
+                  }}
+                />
+              </>
+            ) : (
+              shownReply
+            )
+          }
+          tasks={taskKeys.map((key) => (
+            <DraftTaskChip
+              key={key}
+              taskKey={key}
+              gateway={opened.gatewayId}
+              onRemove={() => drafts.removeTask(draftKey, key)}
+            />
+          ))}
+        />
+        {edit && <AppTag id={edit} remove={removeApp} />}
+        {teamLine && (
+          <Txt size={S["text-sm"]} color="text-muted">
+            {redact(teamLine)}
+          </Txt>
+        )}
+        {chooseBot ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap" }}>
+            {teamAtRows(
+              [],
+              team?.chat.botIds ?? (bot ? [bot.id] : []),
+              members,
+              (team?.bots ?? (bot ? [bot] : [])).filter(takesChats),
+              "",
+            ).map((row) => (
+              <Button
+                key={row.botId}
+                testID={"draft-recipient:" + row.botId}
+                variant="quiet"
+                label={redact(row.name)}
+                onPress={() => drafts.setChip(draftKey, row.botId === bot?.id ? null : row)}
+              />
+            ))}
+          </View>
+        ) : (
+          chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />
+        )}
+        {commandRefusal && (
+          <Txt testID="task-command-refusal" size={S["text-sm"]} color="text-muted">
+            {commandRefusal}
+          </Txt>
+        )}
+      </ScrollView>
       <View
         testID="composer"
+        onLayout={({ nativeEvent }) =>
+          onFixed("composer", nativeEvent.layout.height + S["space-2"])
+        }
         style={{
-          flexDirection: "row",
-          alignItems: "flex-end",
+          marginHorizontal: S["space-4"],
           minHeight: 48,
           borderRadius: 24,
           borderWidth: 1,
           borderColor: focused ? c["accent-line"] : c["border-strong"],
-          backgroundColor: c["bg-raised"],
-          paddingLeft: attaches ? 3 : S["space-4"],
-          paddingRight: 3,
-          paddingVertical: 3,
-          gap: S["space-1"],
+          overflow: "hidden",
         }}
       >
-        {attaches && (
-          // At the largest text sizes, centred on the field's last line rather than under it.
+        <Glass radius={24} />
+        {tucked ? (
           <View
-            style={
-              stacked(fontScale) && {
-                // A one-line field is often shorter than the estimate: then its own height.
-                height: fieldHeight > 0 ? Math.min(oneLine, fieldHeight) : oneLine,
-                justifyContent: "center",
-              }
-            }
-          >
-            <AttachButton
-              menu={
-                answering
-                  ? { menu: { offer: 0, rows: [] }, choose: () => {} }
-                  : attach.menu(() => {
-                      setClosed(true);
-                      onSeparate?.();
-                    })
-              }
-            />
-          </View>
-        )}
-        <TextInput
-          ref={field}
-          testID="composer-field"
-          editable={!firstMessage?.busy}
-          // VoiceOver names the empty field by its placeholder; a label too would say it twice.
-          placeholder={redact(placeholder)}
-          placeholderTextColor={c["text-faint"]}
-          value={text}
-          onChangeText={(next) => {
-            setClosed(false);
-            if (notice?.answer) setNotice(null);
-            setText(next);
-          }}
-          onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
-          // Backspace at the start of the words takes the chip away, as on the desktop.
-          onKeyPress={({ nativeEvent }) => {
-            if (nativeEvent.key === "Backspace" && selection?.start === 0 && selection.end === 0)
-              removeChip();
-          }}
-          multiline
-          // Return, on the screen's keyboard or a hardware one, adds a line.
-          submitBehavior="newline"
-          autoFocus={autoFocus}
-          keyboardAppearance={scheme}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onLayout={({ nativeEvent }) => setFieldHeight(nativeEvent.layout.height)}
-          style={{
-            flex: 1,
-            minHeight: TOUCH.roundButton,
-            // A long draft gives way before Jump to latest leaves the chat above.
-            maxHeight: yieldingFieldHeight(
-              fieldMaxHeight(fontScale, height, fieldLines) +
-                (fieldLines === undefined ? 0 : 2 * fieldPadding),
-              oneLine,
-              fieldHeight,
-              fieldShortfall,
-            ),
-            paddingTop: fieldPadding,
-            paddingBottom: fieldPadding,
-            fontFamily: FONTS.regular,
-            fontSize: TOUCH.bodyText,
-            color: c.text,
-          }}
-        />
-        {showMode && (
-          <Pressable
-            testID="mode-word"
-            accessibilityRole="button"
-            accessibilityLabel={M.modeWord(view.modeWord!)}
-            accessibilityActions={modeMenu.actions}
-            onAccessibilityAction={modeMenu.onAction}
-            hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
-            onPress={() => modeMenu.open()}
-            style={({ pressed }) => ({
-              height: TOUCH.roundButton,
-              minWidth: TOUCH.roundButton,
-              maxWidth: MODE_WORD_MAX,
-              paddingHorizontal: S["space-3"],
-              borderRadius: TOUCH.roundButton / 2,
+            style={{
+              flexDirection: "row",
               alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: c[pressed ? "bg-selected" : "button-fill"],
-              ...secondaryLine(c),
-            })}
+              paddingRight: view.stoppable ? 3 : 0,
+            }}
           >
-            {/* One line in its pill at every text size, so the composer stays one row. */}
-            <Txt
-              size={S["text-sm"]}
-              weight="medium"
-              numberOfLines={1}
-              maxFontSizeMultiplier={1.5}
-              adjustsFontSizeToFit
-              minimumFontScale={0.6}
+            <Pressable
+              ref={tuckedRow}
+              testID="draft-tucked"
+              accessibilityRole="button"
+              accessibilityLabel={`${W.draft}. ${draftExcerpt(text, place.start)}`}
+              accessibilityHint={W.untuck}
+              onPress={() => untuck()}
+              style={({ pressed }) => ({
+                flex: 1,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-2"],
+                minHeight: 46,
+                paddingHorizontal: S["space-4"],
+                opacity: pressed ? 0.7 : 1,
+              })}
             >
-              {view.modeWord}
-            </Txt>
-          </Pressable>
+              <PencilIcon color={c.accent} />
+              <Txt weight="medium" color="accent">
+                {W.draft}
+              </Txt>
+              <Txt numberOfLines={1} color="text-muted" style={{ flex: 1 }}>
+                {draftExcerpt(text, place.start)}
+              </Txt>
+              <ChevronUpIcon color={c["text-muted"]} size={14} />
+            </Pressable>
+            {stopping}
+            {stopButton}
+          </View>
+        ) : (
+          canTuck && <TuckGrip onTuck={tuck} />
         )}
-        {view.stopping && (
-          <Txt
-            testID="stopping"
-            size={S["text-sm"]}
-            color="text-muted"
-            style={{ alignSelf: "center", paddingHorizontal: S["space-1"] }}
-          >
-            {W.stopping}
-          </Txt>
-        )}
-        {view.stoppable && (
-          <Round
-            testID="stop"
-            label={redact(`Stop ${name}`)}
-            fill="bg-bubble"
-            onPress={() => stop(view.stoppable!)}
-          >
-            <View style={{ width: 10, height: 10, borderRadius: 2.5, backgroundColor: c.text }} />
-          </Round>
-        )}
-        {hasContent && (
-          <Round
-            testID="send"
-            label={questionId ? "Send answer" : sendName(view.mode)}
-            fill="bg-inverse"
-            disabled={sendReason}
-            onPress={() => submit()}
-            menu={items.length > 0 ? menuOf(true) : null}
-          >
-            <ArrowUpIcon color={c[sendReason === null ? "text-inverse" : "text-faint"]} />
-          </Round>
-        )}
+        {/* Kept while tucked, out of sight: its undo and its place are the system's. */}
+        <View
+          testID="composer-row"
+          style={{
+            display: tucked ? "none" : "flex",
+            flexDirection: "row",
+            alignItems: "flex-end",
+            paddingLeft: attaches ? 3 : S["space-4"],
+            paddingRight: 3,
+            paddingVertical: 2,
+            gap: S["space-1"],
+          }}
+        >
+          {attaches && (
+            // At the largest text sizes, centred on the field's last line rather than under it.
+            <View
+              style={
+                stack && {
+                  // A one-line field is often shorter than the estimate: then its own height.
+                  height: fieldHeight > 0 ? Math.min(oneLine, fieldHeight) : oneLine,
+                  justifyContent: "center",
+                }
+              }
+            >
+              <AttachButton
+                menu={
+                  // Files would make words typed for a secret a message.
+                  answering || secret
+                    ? { menu: { offer: 0, rows: [] }, choose: () => {} }
+                    : attach.menu(() => {
+                        setClosed(true);
+                        onSeparate?.();
+                      })
+                }
+              />
+            </View>
+          )}
+          <TextInput
+            ref={field}
+            testID="composer-field"
+            editable={!firstMessage?.busy}
+            // VoiceOver names the empty field by its placeholder; a label too would say it twice.
+            placeholder={redact(placeholder)}
+            placeholderTextColor={c["text-faint"]}
+            value={text}
+            // Undo and dictation also insert whole links. Only a press grants read access.
+            onChangeText={(next) => {
+              setClosed(false);
+              if (notice?.answer) setNotice(null);
+              setText(next);
+            }}
+            onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
+            // Backspace at the start of the words takes the chip away, as on the desktop.
+            onKeyPress={({ nativeEvent }) => {
+              if (nativeEvent.key === "Backspace" && selection?.start === 0 && selection.end === 0)
+                removeChip();
+            }}
+            multiline
+            // Return, on the screen's keyboard or a hardware one, adds a line.
+            submitBehavior="newline"
+            autoFocus={autoFocus}
+            onFocus={() => {
+              setFocused(true);
+              // A tucked draft that was sent is over: the next one starts open.
+              setTuckedDraft(null);
+            }}
+            onBlur={() => {
+              setFocused(false);
+              if (tucking.current) setTuckedDraft(draftKey);
+              tucking.current = false;
+            }}
+            onLayout={({ nativeEvent }) => {
+              const { height } = nativeEvent.layout;
+              if (height === 0) return;
+              setFieldHeight(height);
+              // iOS says a text's size only as it changes: a draft kept from before is long by this.
+              if (tuckable(height - 2 * fieldPadding, fontScale)) setLong(true);
+            }}
+            onContentSizeChange={({ nativeEvent: { contentSize } }) => {
+              if (contentSize.width > 0)
+                setLong(tuckable(contentSize.height - 2 * fieldPadding, fontScale));
+            }}
+            style={{
+              flex: 1,
+              minHeight: TOUCH.roundButton,
+              // A long draft gives way before Jump to latest leaves the chat above.
+              maxHeight: yieldingFieldHeight(
+                fieldMaxHeight(fontScale, height, mostLines) +
+                  (mostLines === undefined ? 0 : 2 * fieldPadding),
+                oneLine,
+                fieldHeight,
+                fieldShortfall,
+              ),
+              paddingTop: fieldPadding,
+              paddingBottom: fieldPadding,
+              fontFamily: FONTS.regular,
+              fontSize: TOUCH.bodyText,
+              color: c.text,
+            }}
+          />
+          {showMode && (
+            <Pressable
+              testID="mode-word"
+              accessibilityRole="button"
+              accessibilityLabel={M.modeWord(view.modeWord!)}
+              accessibilityActions={modeMenu.actions}
+              onAccessibilityAction={modeMenu.onAction}
+              hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
+              onPress={() => modeMenu.open()}
+              style={({ pressed }) => ({
+                height: TOUCH.roundButton,
+                minWidth: TOUCH.roundButton,
+                maxWidth: MODE_WORD_MAX,
+                paddingHorizontal: S["space-3"],
+                borderRadius: TOUCH.roundButton / 2,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: c[pressed ? "bg-selected" : "button-fill"],
+                ...secondaryLine(c),
+              })}
+            >
+              {/* One line in its pill at every text size, so the composer stays one row. */}
+              <Txt
+                size={S["text-sm"]}
+                weight="medium"
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.5}
+                adjustsFontSizeToFit
+                minimumFontScale={0.6}
+              >
+                {view.modeWord}
+              </Txt>
+            </Pressable>
+          )}
+          {stopping}
+          {stopButton}
+          {hasContent && (
+            <Round
+              testID="send"
+              label={
+                questionId
+                  ? "Send answer"
+                  : team
+                    ? redact(
+                        teamSendName(to?.name ?? name, namedBot ? "send" : view.mode, answersHere),
+                      )
+                    : sendName(view.mode)
+              }
+              fill="bg-inverse"
+              disabled={sendReason}
+              onPress={() => submit()}
+              menu={items.length > 0 ? menuOf(true) : null}
+            >
+              <ArrowUpIcon color={c[sendReason === null ? "text-inverse" : "text-faint"]} />
+            </Round>
+          )}
+        </View>
       </View>
     </View>
   );

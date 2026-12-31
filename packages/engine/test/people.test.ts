@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { asksNotYetLine } from "../src/bots/ask-words.ts";
 import { createBot } from "../src/bots/index.ts";
 import type { ToldWay } from "../src/devices/mark.ts";
 import { MARK_WORDS } from "../src/devices/mark-words.ts";
@@ -15,6 +16,7 @@ import { PEOPLE, PEOPLE_OFF, PEOPLE_REQUESTS } from "../src/devices/people-on.ts
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import { asksForWords, willAskForWords, type From } from "../src/turns/speaker.ts";
 import type { PeopleList, Scope } from "../src/wire/frames.ts";
+import { landedWriter } from "../src/moved-writer.ts";
 import { MADE_BY_MIGRATION, migrateTo } from "../src/schema.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
 import { connect, freePort, manualClock, owner, serve, type Frame, type Peer } from "./socket.ts";
@@ -76,7 +78,8 @@ async function engine(options: Parameters<typeof serve>[1] = {}) {
   const chat = (from: From) => String(commit("task.create", { botId: ada }, from).receipt.made[0]);
   /** `from`'s message in the chat, and its turn, begun unless it `waits`. */
   const send = (taskId: string, from: From, waits = false) => {
-    const messageId = commit("message.send", { taskId, text: "Hello" }, from).receipt.made[0]!;
+    const messageId = commit("message.send", { taskId, text: "Hello", queue: waits }, from).receipt
+      .made[0]!;
     const turnId = record.view((state) => state.turnOfMessage(messageId))?.id;
     if (!waits && turnId !== undefined)
       commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: true });
@@ -488,7 +491,9 @@ it("#3617: a device from before the record kept who made its code stays, and its
   const record = testRecord(path);
   onTestFinished(() => record.close());
   const { port } = await serve(record, { clock: manualClock() });
-  expect(devices()).toEqual(before.map((device) => ({ ...device, made_by: null })));
+  expect(devices()).toEqual(
+    before.map((device) => ({ ...device, made_by: null, shows_widgets: 0 })),
+  );
   expect(record.deviceRows().all()).toMatchObject([
     { id: "device-0", madeBy: null },
     { id: "device-1", madeBy: null },
@@ -809,6 +814,183 @@ it("#3617: another role counts at once, ends the invites they made and has their
   expect((await people()).people[1]).toMatchObject({ name: "Kit", role: "member" });
 });
 
+it.each(["writer", "link", "queued message"])(
+  "#5913: a role change replaces an earlier page with a %s",
+  async (what) => {
+    const { me, chat, send, db, joins, port, commit } = await engine();
+    const sam = await joins("Sam", "manager");
+    const taskId = chat(OWNERS);
+    const queued = what === "queued message";
+    const first = send(taskId, OWNERS);
+    const { messageId } = queued ? send(taskId, OWNERS, true) : first;
+    if (what === "writer") {
+      const writer = landedWriter({ who: "person", name: "Ana" }, "Desk", true);
+      db.prepare("UPDATE messages SET source = 'moved', line_json = ? WHERE id = ?").run(
+        JSON.stringify(writer),
+        messageId,
+      );
+    } else if (what === "link") {
+      const links = [{ taskId: chat(OWNERS), name: "Notes" }];
+      db.prepare("UPDATE messages SET links_json = ? WHERE id = ?").run(
+        JSON.stringify(links),
+        messageId,
+      );
+    }
+    if (!queued) commit("turn.end", { turnId: first.turnId, status: "finished" });
+    const last = send(taskId, OWNERS, queued);
+    const running = queued ? first : last;
+    const follow = { t: "follow", stream: "task", taskId };
+    sam.peer.send(follow);
+    const before = await until(sam.peer, (frame) => frame.t === "task.snapshot");
+    if (what === "writer") expect(JSON.stringify(before)).toContain("Ana, on Desk");
+    else expect((before.messages as Frame[]).at(-2)).not.toHaveProperty("cantChange");
+    sam.peer.socket.terminate();
+    await ask(me, "command", "person.role.set", { personId: sam.person, role: "member" });
+    for (const itemId of ["a", "b"])
+      commit("turn.item", {
+        turnId: running.turnId,
+        itemId,
+        kind: "command",
+        status: "completed",
+        title: "List",
+        detail: "x".repeat(600 * 1024),
+      });
+    const { peer } = await welcomed(port, { credential: sam.token });
+    peer.send({ ...follow, after: before.sequence, limit: 1 });
+    const page = await until(peer, (frame) => frame.t === "task.snapshot");
+    expect(page.upToDate).toBeUndefined();
+    const earlier = await ask(peer, "read", "task.history", {
+      taskId,
+      before: (page.messages as Frame[])[0]!.id,
+      limit: 1,
+    });
+    if (what === "writer") expect(JSON.stringify(earlier)).toContain("Ana, on another computer");
+    else expect(earlier.value).toMatchObject({ messages: [{ id: messageId, cantChange: true }] });
+  },
+);
+
+it("#5913: a role change while away sends no large chat again that says nothing by role", async () => {
+  const { me, chat, send, joins, port, commit } = await engine();
+  const sam = await joins("Sam", "manager");
+  const taskIds = [1, 2, 3].map(() => {
+    const taskId = chat(OWNERS);
+    const { turnId } = send(taskId, OWNERS);
+    const step = { kind: "command", status: "completed", title: "List" };
+    for (const itemId of ["a", "b", "c"])
+      commit("turn.item", { turnId, itemId, ...step, detail: "x".repeat(1024 * 1024) });
+    commit("turn.end", { turnId, status: "finished" });
+    return taskId;
+  });
+  const cursors = new Map<string, unknown>();
+  for (const taskId of taskIds) {
+    sam.peer.send({ t: "follow", stream: "task", taskId });
+    const { sequence } = await until(sam.peer, (frame) => frame.t === "task.snapshot");
+    cursors.set(taskId, sequence);
+  }
+  sam.peer.socket.terminate();
+  await ask(me, "command", "person.role.set", { personId: sam.person, role: "member" });
+  const { peer } = await welcomed(port, { credential: sam.token });
+  for (const [taskId, after] of cursors) peer.send({ t: "follow", stream: "task", taskId, after });
+  peer.send({ t: "ping" });
+  await until(peer, (frame) => frame.t === "pong");
+  const sent = peer.texts.map((text) => JSON.parse(text) as Frame);
+  expect(sent.filter(({ taskId }) => taskIds.includes(String(taskId)))).toEqual(
+    taskIds.map((taskId) => ({ t: "task.events", taskId, events: [] })),
+  );
+});
+
+it.each(["pin", "step", "reaction"])(
+  "#5913: a reconnect after a %s and a role change replaces old words before advancing the cursor",
+  async (what) => {
+    const { me, chat, send, db, joins, port, commit } = await engine();
+    const sam = await joins("Sam", "manager");
+    const taskId = chat(OWNERS);
+    const { messageId, turnId } = send(taskId, OWNERS);
+    const line = { kind: "bot-moved", botId: "ada", from: "PC", permissions: "ask", routines: 0 };
+    db.prepare("UPDATE messages SET role = 'system', line_json = ? WHERE id = ?").run(
+      JSON.stringify(line),
+      messageId,
+    );
+    sam.peer.send({ t: "follow", stream: "task", taskId });
+    const { sequence } = await until(sam.peer, (frame) => frame.t === "task.snapshot");
+    sam.peer.socket.terminate();
+    await ask(me, "command", "person.role.set", { personId: sam.person, role: "member" });
+    if (what === "pin") commit("task.pin", { taskId, pinned: true }, OWNERS);
+    else if (what === "reaction")
+      commit("message.react", { messageId, emoji: "\u{1f44d}" }, OWNERS);
+    else
+      commit("turn.item", {
+        turnId,
+        itemId: "step",
+        kind: "command",
+        status: "completed",
+        title: "List",
+      });
+    const { peer } = await welcomed(port, { credential: sam.token });
+    peer.send({ t: "follow", stream: "task", taskId, after: sequence });
+    // The socket can close after this first reply and reconnect from its cursor.
+    const first = await until(peer, (frame) => frame.taskId === taskId);
+    expect(first).toMatchObject({
+      t: "task.snapshot",
+      task: { pinned: what === "pin" },
+      upToDate: true,
+    });
+    expect(JSON.stringify(first)).toContain("another computer");
+    if (what === "reaction")
+      expect(first.messages).toMatchObject([{ reactedBy: [{ emoji: "\u{1f44d}" }] }]);
+  },
+);
+
+it.each(["a run that didn't start", "a bot that moved here"])(
+  "a chat with %s is sent anew to someone whose role changed while their app was away, over a restart too, and never as they only connect again",
+  async (what) => {
+    const { me, chat, send, db, joins, restart, port } = await engine();
+    const sam = await joins("Sam", "manager");
+    const taskId = chat(OWNERS);
+    const { messageId, turnId } = send(taskId, OWNERS);
+    if (what === "a bot that moved here") {
+      const line = { kind: "bot-moved", botId: "ada", from: "PC", permissions: "ask", routines: 0 };
+      db.prepare("UPDATE messages SET role = 'system', line_json = ? WHERE id = ?").run(
+        JSON.stringify(line),
+        messageId,
+      );
+    } else
+      db.prepare(
+        "UPDATE turns SET status = 'failed', failure_kind = 'other', failure_message = ? WHERE id = ?",
+      ).run(asksNotYetLine("OpenCode", "Ada"), turnId);
+    sam.peer.send({ t: "follow", stream: "task", taskId });
+    let after = (await until(sam.peer, (frame) => frame.t === "task.snapshot")).sequence;
+    sam.peer.socket.terminate();
+    /** The pages it is sent as it connects again and follows the chat from where it was. */
+    const pages = async () => {
+      const { peer } = await welcomed(port, { credential: sam.token });
+      peer.send({ t: "follow", stream: "task", taskId, after });
+      peer.send({ t: "read", id: "last", kind: "people.list", payload: {} });
+      const got: Frame[] = [];
+      await until(peer, (frame) => {
+        if (frame.t === "task.snapshot") got.push(frame);
+        return frame.id === "last";
+      });
+      peer.socket.terminate();
+      after = got.at(-1)?.sequence ?? after;
+      return got.map((page) => JSON.stringify(page));
+    };
+    const role = (to: string) =>
+      ask(me, "command", "person.role.set", { personId: sam.person, role: to });
+    for (const _ of [1, 2]) expect(await pages()).toEqual([]);
+    expect(await role("member")).toMatchObject({ ok: true });
+    const [others, ...more] = await pages();
+    expect(others).toMatch(/Ask a Manager or the owner|another computer/u);
+    expect(more).toEqual([]);
+    expect(await pages()).toEqual([]);
+    expect(await role("manager")).toMatchObject({ ok: true });
+    await restart();
+    const [theirs] = await pages();
+    expect(theirs).toMatch(/or give Ada full access|"from":"PC"/u);
+    expect(await pages()).toEqual([]);
+  },
+);
+
 it("#3617: an Owner made a Member or removed has every invite they made and every code made for them ended in the same step", async () => {
   for (const change of ["person.role.set", "person.remove"]) {
     const { port, me, invite, joins, people } = await engine();
@@ -916,13 +1098,26 @@ it("#3617: someone made a Member has a Member's rights at once, in a run that is
 it("#3617: a yes to an open card is a Manager's no more once they are a Member", async () => {
   const { port, me, joins, chat, send, commit } = await engine();
   const kit = await joins("Kit", "manager");
-  const { turnId } = send(chat(OWNERS), OWNERS);
+  const taskId = chat(OWNERS);
+  const { turnId } = send(taskId, OWNERS);
   const requestId = randomUUID();
   const options = [{ id: "allow_once", label: "Allow" }];
   const card = { kind: "approval", prompt: "Run it?", options, status: "open" };
   commit("turn.request", { turnId, requestId, ...card });
+  const follow = { t: "follow", stream: "task", taskId };
+  kit.peer.send(follow);
+  const page = await until(kit.peer, (frame) => frame.t === "task.snapshot");
+  expect(page.requests).toMatchObject([{ you: { answer: true } }]);
+  kit.peer.socket.terminate();
   await ask(me, "command", "person.role.set", { personId: kit.person, role: "member" });
   const again = await welcomed(port, { credential: kit.token });
+  again.peer.send({ ...follow, after: page.sequence });
+  const refreshed = await until(again.peer, (frame) => frame.taskId === taskId);
+  expect(refreshed).toMatchObject({
+    t: "task.snapshot",
+    requests: [{ you: { answer: false } }],
+    upToDate: true,
+  });
   const yes = { turnId, requestId, answer: { optionId: "allow_once" } };
   expect(await ask(again.peer, "command", "request.answer", yes)).toMatchObject({
     reason: "Only a Manager or the owner can allow this.",

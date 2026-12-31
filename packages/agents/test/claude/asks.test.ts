@@ -1,12 +1,21 @@
-import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, join, parse } from "node:path";
 import type {
   CanUseTool,
   HookInput,
   PermissionResult,
   PermissionUpdate,
 } from "@anthropic-ai/claude-agent-sdk";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { nothingAbove } from "../../../../test/own-folders.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import type { AgentEvent, RequestEvent } from "../../src/index.ts";
 import {
@@ -20,9 +29,12 @@ import {
   QUIET_TOOLS,
   SKILL_COMMAND_ASKS,
 } from "../../src/claude/asks.ts";
+import { queryOptions } from "../../src/claude/launch.ts";
 import { OWN_SETTINGS, OWN_SETTINGS_REFUSAL, OwnSettings } from "../../src/settings-files.ts";
 import { OpenWork } from "../../src/settle.ts";
+import { HERE_REACH, type Reach } from "../../src/there.ts";
 import { codexFolder } from "../codex-folder.ts";
+import { GONE, KEPT, otherFolder } from "../other-folder.ts";
 
 type ToolOptions = Parameters<CanUseTool>[2];
 
@@ -61,7 +73,11 @@ function home() {
 
 const options = (
   n: number,
-  more: { readonly title?: string; readonly displayName?: string } = {},
+  more: {
+    readonly title?: string;
+    readonly displayName?: string;
+    readonly decisionReason?: string;
+  } = {},
 ): ToolOptions => ({
   signal: new AbortController().signal,
   toolUseID: `tool-${n}`,
@@ -77,12 +93,18 @@ async function decided(
   n: number,
   toolName: string,
   input: Record<string, unknown>,
-  more: { readonly title?: string; readonly displayName?: string } = {},
+  more: Parameters<typeof options>[1] = {},
 ): Promise<"allowed" | RequestEvent> {
   const result = asks.decide("turn-1", toolName, input, options(n, more));
-  const raised = events.find(
-    (event): event is RequestEvent => event.type === "request" && event.id === `tool-${n}`,
-  );
+  const shown = () =>
+    events.find(
+      (event): event is RequestEvent => event.type === "request" && event.id === `tool-${n}`,
+    );
+  let over = false;
+  void result.finally(() => (over = true));
+  // A card that names the place it reads is up once that was looked at.
+  while (shown() === undefined && !over) await new Promise((next) => setImmediate(next));
+  const raised = shown();
   if (raised !== undefined) {
     asks.answer(raised.id, { optionId: "decline" });
     expect(await result).toMatchObject({ behavior: "deny" });
@@ -91,6 +113,39 @@ async function decided(
   expect(await result).toMatchObject({ behavior: "allow", updatedInput: input });
   return "allowed";
 }
+
+it("#7415: declining one question keeps the other answer in Claude Code's reply", async () => {
+  const questions = [
+    { question: "Which day?", options: [{ label: "Monday" }, { label: "Tuesday" }] },
+    { question: "Where?", options: [{ label: "Home" }, { label: "Office" }] },
+  ];
+  const skip = { optionId: "decline" };
+  for (const which of ["first", "last", "both", "cancel"]) {
+    const asks = new Asks(() => {}, true);
+    const controller = new AbortController();
+    const result = asks.decide(
+      "turn-1",
+      "AskUserQuestion",
+      { questions },
+      { ...options(1), signal: controller.signal },
+    );
+    asks.answer("tool-1/1", which === "first" || which === "both" ? skip : { optionId: "2" });
+    if (which === "cancel") controller.abort();
+    else asks.answer("tool-1/2", which === "first" ? { text: "Park" } : skip);
+    if (which === "both" || which === "cancel") {
+      expect(await result).toMatchObject({ behavior: "deny" });
+    } else {
+      const answers =
+        which === "first"
+          ? { "Which day?": "User skipped this question.", "Where?": "Park" }
+          : { "Which day?": "Tuesday", "Where?": "User skipped this question." };
+      expect(await result).toMatchObject({
+        behavior: "allow",
+        updatedInput: { questions, answers },
+      });
+    }
+  }
+});
 
 describe("a file sent with a message", () => {
   for (const asking of [true, false]) {
@@ -262,7 +317,7 @@ describe("F-721: what an approval asks to do", () => {
     });
     expect(await ask("Read", { file_path: "/work/notes.md" })).toMatchObject({
       prompt: "Read: /work/notes.md",
-      action: { kind: "tool", tool: "Read", exact: true },
+      action: { kind: "tool", tool: "Read", readScope: "once" },
     });
   });
 
@@ -304,8 +359,41 @@ describe("F-721: what an approval asks to do", () => {
   it("is exact for a command, with its description as the reason", async () => {
     const command = "git status";
     expect(await ask("Bash", { command, description: "Show what changed" })).toMatchObject({
-      action: { kind: "command", command, reason: "Show what changed", exact: true },
+      action: {
+        kind: "command",
+        command,
+        reason: "Show what changed",
+        botReason: true,
+        exact: true,
+      },
     });
+  });
+
+  it("#6585: says the bot's folder only for a command that starts in it", async () => {
+    const said = async (command: string, cwd: string | undefined, description?: string) => {
+      const events: AgentEvent[] = [];
+      const asks = new Asks((event) => events.push(event), true, undefined, "/work");
+      const input = { command, ...(description && { description }) };
+      const hook = { hook_event_name: "PreToolUse", session_id: "s", transcript_path: "/nowhere" };
+      const call = { ...hook, tool_name: "Bash", tool_input: input, tool_use_id: "tool-1", cwd };
+      if (cwd !== undefined) await asks.beforeTool("turn-1", call as HookInput);
+      return ((await decided(asks, events, 1, "Bash", input)) as RequestEvent).action?.folder;
+    };
+    expect(await said("cat /work/notes.md", "/work")).toBe("/work");
+    expect(await said("cat notes.md", "/work", "Read the notes")).toBe(".");
+    expect(await said("cat notes.md", "/work")).toBeUndefined();
+    expect(await said("cat /work/notes.md", "/elsewhere", "Read the notes")).toBeUndefined();
+    expect(await said("cat /work/notes.md", undefined, "Read the notes")).toBeUndefined();
+  });
+
+  it("#6050: has the description in one line, so none of it looks like Clawtrate's own", async () => {
+    const own = "If you allow this, it lasts until the end of this run.";
+    for (const end of ["\n", "\r", "\u0085", "\u2028"]) {
+      const description = ["Tidy up", own, "Thanks"].join(end);
+      expect(await ask("Bash", { command: "ls", description })).toMatchObject({
+        action: { reason: `Tidy up ${own} Thanks` },
+      });
+    }
   });
 
   it("is exact for a change of a file in the bot's folder only", async () => {
@@ -874,6 +962,72 @@ describe("the hook before each tool is used, when asking", () => {
     }
   });
 
+  it("#6016: a session kept to the bot's folder looks for no names beside or above it, and still for any in it", async () => {
+    const at = folder();
+    const { asks } = keptToFolder(at);
+    const above = join(at, "..");
+    const name = basename(at);
+    mkdirSync(join(at, "notes"));
+    symlinkSync(above, join(at, "out"));
+    const beside = [
+      ...[`${at}*`, `${at}?`, `${at}**/*.md`, `${at}[-_]2/*`, `${at}{,-2}/*.md`],
+      ...[at, `${at}/`, `${at}//`, `{${at}/,notes}`],
+      ...[`${above}/{${name},bot-2}/*`, `${above}/[a-z]*`, `${above}/${name}*/**`],
+      ...[`{${at},${above}}/*`, `{notes,${above}/x}/*.md`, "{~,notes}/*"],
+      ...["{,notes}/*", "{{,a},b}/*"],
+      ...["{.,notes}./*", "{notes,{a,.}.}/*", "{out,notes}/*", `${at}/{notes,out}/*`],
+      ...["[.][.]/*", ".[.]/*", "[.][.]/bot-2/*", `${at}/[.][.]/*`, "\\.\\./*", "[\\.]./*"],
+      ...["[.-.][.-.]/*", `${at}/[o-o]ut/*`],
+      ...["{[.],a}[.]/*", "{[}],.}./*", "{[}],/etc}/*", "{[]}],.}./*", "{\\},.}./*"],
+      ...["\\/etc/*", `${at}/[o]ut/*`, `${at}/\\out/*`],
+      ...["{a},.}./*", "{notes},b}/*", "\\./*", "{\\./*,notes}", "{notes,\\.}/*"],
+    ];
+    const inside = [
+      ...["*", "**", "*.md", "**/*.md", "./**/*.md", "*.{md,txt}", "**/*.{ts,tsx,js,jsx}"],
+      ...["{notes,plans}/**/*.md", "notes/{a,b}/{c,d}/*.md", "[a-z]*.md", "**/[Rr]eadme*"],
+      ...["notes.md", "notes/", "notes*", "notes/2026-*/**", ".claude/**"],
+      ...[`${name}*`, "**/{a,b{1,2}}.md"],
+      ...["src/[!.]*", "[!.]*", "app/[id]/*", "[a,b]*.md", "{a,b}[0-9].[jt]s", "notes\\ 1/*"],
+      ...[`${at}/*`, `${at}/**`, `${at}/notes*`, `${at}/notes/*.md`, `${at}/{notes,plans}/**`],
+      ...[`${at}/notes.md`, `${at}/notes/`, `${at}/[a-z]*`],
+    ];
+    const says = (input: Record<string, unknown>) =>
+      asks.beforeTool("turn-1", hookInput(at, "Glob", input));
+    for (const path of [undefined, at, "notes", join(at, "notes")]) {
+      const from = path === undefined ? {} : { path };
+      for (const pattern of beside)
+        // A link is one only from the folder it is in.
+        if (path === undefined || path === at || !pattern.startsWith("{out"))
+          expect(await says({ pattern, ...from }), `${pattern} ${path}`).toEqual(
+            refusedWith(OUTSIDE_FOLDER),
+          );
+      for (const pattern of inside)
+        expect(await says({ pattern, ...from }), `${pattern} ${path}`).toEqual({});
+    }
+  });
+
+  it("#6016: a session kept to the bot's folder searches for many names at once, up to a limit", async () => {
+    const at = folder();
+    const { asks } = keptToFolder(at);
+    const says = (pattern: string) => asks.beforeTool("turn-1", hookInput(at, "Glob", { pattern }));
+    const endings = "ts,tsx,js,jsx,mjs,cjs,json,md,mdx,css,scss,html,yml,yaml,toml,sh,txt";
+    const ten = "{a,b,c,d,e,f,g,h,i,j}";
+    for (const pattern of [
+      `{src,test,lib,app}/**/*.{${endings}}`,
+      `${at}/{src,test,lib,app}/**/*.{${endings}}`,
+      `${ten}${ten}${ten}/*`,
+    ])
+      expect(await says(pattern), pattern).toEqual({});
+    for (const pattern of [
+      `${ten}${ten}{${"a,".repeat(10)}a}/*`,
+      `${"{a,b}".repeat(63)}/*`,
+      `${"{".repeat(100_000)}/*`,
+      `{${",a".repeat(100_000)}}/*`,
+      `{${"a,".repeat(900)}a}${"/x".repeat(3000)}/*`,
+    ])
+      expect(await says(pattern), pattern.slice(0, 60)).toEqual(refusedWith(OUTSIDE_FOLDER));
+  });
+
   it("#4187: a session kept to the bot's folder takes a relative path from where the program is, and refuses one from elsewhere", async () => {
     const at = folder();
     const { asks } = keptToFolder(at);
@@ -885,7 +1039,7 @@ describe("the hook before each tool is used, when asking", () => {
     expect(await read(join(at, "notes"), up)).toEqual({});
     // The callback isn't told the folder: it goes by what the hook of the same call was told.
     const asked = asks.decide("turn-1", "Read", up, options(1));
-    asks.answer("tool-1", { optionId: "allow_once" });
+    await vi.waitFor(() => asks.answer("tool-1", { optionId: "allow_once" }), { interval: 1 });
     expect(await asked).toMatchObject({ behavior: "allow" });
     expect(await read(join(at, ".."), { file_path: "engine.db" })).toEqual(
       refusedWith(OUTSIDE_FOLDER),
@@ -896,6 +1050,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a session kept to the bot's folder loads a skill or command only from there, and none a link leads out to", async () => {
+    nothingAbove();
     const at = folder();
     const elsewhere = tempDir("claude-skills-");
     const { asks } = keptToFolder(at);
@@ -927,6 +1082,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a command of the bot's isn't its own while a folder above has a skill of that name, and a skill of the bot's is", async () => {
+    nothingAbove();
     const root = tempDir("claude-above-");
     const at = join(root, "bots", "ada");
     const write = (path: string) => {
@@ -962,6 +1118,7 @@ describe("the hook before each tool is used, when asking", () => {
   ];
 
   it("#4187: in a session kept to the bot's folder one of the program's own helpers starts with no card, for a helper too", async () => {
+    nothingAbove();
     const at = folder();
     const { asks } = keptToFolder(at);
     const every = askingEveryTime(at).asks;
@@ -1008,6 +1165,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: a helper asks before it starts while the bot's folder or one above has a folder of agents or is a git repository, or that can't be told", async () => {
+    nothingAbove();
     const places: [string, (root: string, at: string) => void][] = [
       ["its own", (_, at) => mkdirSync(join(at, ".claude", "agents"), { recursive: true })],
       ["one above", (root) => mkdirSync(join(root, ".claude", "agents"), { recursive: true })],
@@ -1128,6 +1286,7 @@ describe("the hook before each tool is used, when asking", () => {
   });
 
   it("#4187: each tool on that list asks or is left to the program as before, and the engine's own are never refused by it", async () => {
+    nothingAbove();
     const at = folder();
     const { asks, stand } = keptToFolder(at);
     mkdirSync(join(at, ".claude", "skills", "menus"), { recursive: true });
@@ -1306,6 +1465,8 @@ describe("the hook before each tool is used, when asking", () => {
         isOwnSkill: async () => true,
         hold: async () => true,
         holds: async () => true,
+        worktrees: async () => true,
+        needsNewer: async () => false,
         answeredElsewhere: async () => false,
         startsAnother: async () => false,
         theirs: async () => ({}),
@@ -1740,5 +1901,495 @@ describe("a bot that asks first can't change its own settings files, whichever a
     expect(await ruled.beforeTool("turn-1", mcp)).toMatchObject({
       hookSpecificOutput: { permissionDecision: "deny" },
     });
+  });
+});
+
+describe("#5833: the one place a call reads or searches, on its card", () => {
+  /** A bot's folder and a user's home beside it, with a file and a folder of notes there. */
+  const places = () => {
+    const root = realpathSync(tempDir("claude-places-"));
+    const [folder, home] = [join(root, "bot-1"), join(root, "sam")];
+    mkdirSync(folder);
+    mkdirSync(join(home, "Documents", "Invoices"), { recursive: true });
+    writeFileSync(join(home, "Documents", "june.pdf"), "june");
+    return { root, folder, home, documents: join(home, "Documents") };
+  };
+  const bot = ({ folder, home }: { folder: string; home: string }, reach?: Reach) => {
+    const events: AgentEvent[] = [];
+    const emit = (event: AgentEvent) => events.push(event);
+    const asks = new Asks(
+      ...([emit, true, undefined, folder, undefined, undefined, undefined, false, false] as const),
+      ...([[], undefined, false, home, reach] as const),
+    );
+    return { asks, events };
+  };
+  const asking = (at: { folder: string; home: string }) => {
+    const { asks, events } = bot(at);
+    let n = 0;
+    return async (tool: string, input: Record<string, unknown>) =>
+      (await decided(asks, events, ++n, tool, input)) as RequestEvent;
+  };
+  it("#5718: Read offers just the verified folder, or one file at home and in its main folders", async () => {
+    const at = places();
+    const ask = asking(at);
+    for (const folder of [
+      "",
+      "Documents",
+      "Desktop",
+      "Downloads",
+      "Library",
+      "dOcUmEnTs",
+      "Documents/Invoices",
+    ]) {
+      const parent = join(at.home, folder);
+      mkdirSync(parent, { recursive: true });
+      const file_path = join(parent, "may.txt");
+      writeFileSync(file_path, "may");
+      const read = await ask("Read", { file_path });
+      expect(read.action).not.toHaveProperty("exact");
+      expect(read.action?.readScope).toEqual(
+        folder === "Documents/Invoices"
+          ? { kind: "read_folder", path: parent.replaceAll("\\", "/") }
+          : { kind: "read_file", path: file_path.replaceAll("\\", "/") },
+      );
+      expect(read.options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
+    }
+    const link = join(at.folder, "alias");
+    symlinkSync(join(at.documents, "june.pdf"), link);
+    expect((await ask("Read", { file_path: link })).action?.readScope).toBe("once");
+    const hard = join(at.root, "another-name");
+    linkSync(join(at.documents, "june.pdf"), hard);
+    for (const file_path of [join(at.home, "missing"), at.documents, hard]) {
+      const read = await ask("Read", { file_path });
+      expect(read.action).not.toHaveProperty("exact");
+      expect(read.action?.readScope).toBe("once");
+      expect(read.action?.externalDisk).toBeUndefined();
+    }
+  });
+
+  it("#5718: a path in the bot's own folder gets one use even when it leads elsewhere", async () => {
+    const at = places();
+    const directory = join(at.folder, "notes");
+    mkdirSync(directory);
+    const inside = join(directory, "todo.txt");
+    writeFileSync(inside, "today");
+    const outside = join(at.documents, "Invoices", "may.txt");
+    writeFileSync(outside, "May");
+    const link = join(directory, "link");
+    symlinkSync(outside, link);
+    const ask = asking(at);
+    for (const file_path of [inside, link])
+      expect((await ask("Read", { file_path })).action?.readScope).toBe("once");
+  });
+
+  it("#5718: the same home and Desktop under another spelling offer only the file", async () => {
+    const at = places();
+    const other = join(at.root, "another spelling");
+    for (const folder of [other, join(other, "alias")]) {
+      const file_path = join(folder, "notes.txt");
+      const { asks, events } = bot(at, {
+        ms: 1000,
+        look: async (path) => ({
+          entry: {
+            dev: 2n,
+            ino:
+              path === at.home || path === other
+                ? 10n
+                : path === join(at.home, "Desktop") || path === join(other, "alias")
+                  ? 11n
+                  : path === at.folder
+                    ? 12n
+                    : 13n,
+            nlink: 1n,
+            isSymbolicLink: () => false,
+            isFile: () => path === file_path,
+          },
+        }),
+      });
+      expect(await decided(asks, events, 1, "Read", { file_path })).toMatchObject({
+        action: { readScope: { kind: "read_file", path: file_path.replaceAll("\\", "/") } },
+      });
+    }
+  });
+
+  it("#5718: missing Downloads leaves Taxes eligible, but an unknown lookup offers only the file", async () => {
+    const at = places();
+    for (const name of ["Taxes", "Desktop", "Library"]) mkdirSync(join(at.home, name));
+    const parent = join(at.home, "Taxes");
+    const file_path = join(parent, "notes.txt");
+    writeFileSync(file_path, "May");
+    expect((await asking(at)("Read", { file_path })).action?.readScope).toEqual({
+      kind: "read_folder",
+      path: parent.replaceAll("\\", "/"),
+    });
+    const { asks, events } = bot(at, {
+      ms: 1000,
+      look: async (path) =>
+        path === join(at.home, "Downloads") ? { entry: undefined } : HERE_REACH.look(path),
+    });
+    expect(await decided(asks, events, 1, "Read", { file_path })).toMatchObject({
+      action: { readScope: { kind: "read_file", path: file_path.replaceAll("\\", "/") } },
+    });
+  });
+
+  it("#5718: a file on another disk gets one use at its root and in a folder", async () => {
+    const at = places();
+    const mount = join(at.documents, "Invoices", "disk");
+    for (const folder of [mount, join(mount, "May")]) {
+      const file_path = join(folder, "notes.txt");
+      const { asks, events } = bot(at, {
+        ms: 1000,
+        look: async (path) => ({
+          entry: {
+            dev: path.startsWith(mount) ? 2n : 1n,
+            ino: path === folder ? 45n : path === mount ? 44n : path === at.folder ? 3n : 1n,
+            nlink: 1n,
+            isSymbolicLink: () => false,
+            isFile: () => path === file_path,
+          },
+        }),
+      });
+      const event = (await decided(asks, events, 1, "Read", { file_path })) as RequestEvent;
+      expect(event.action?.readScope).toBe("once");
+      expect(event.action?.externalDisk).toBe(true);
+      expect(event.action?.readFolders).toBeUndefined();
+    }
+  });
+
+  it("#5718: at the root of a disk only that file is offered", async () => {
+    const at = places();
+    const file_path = join(parse(at.root).root, "may.txt");
+    const { asks, events } = bot(at, {
+      ms: 1000,
+      look: async (path) => ({
+        entry: {
+          dev: 1n,
+          ino: path === at.folder ? 3n : 1n,
+          nlink: 1n,
+          isSymbolicLink: () => false,
+          isFile: () => path === file_path,
+        },
+      }),
+    });
+    const result = await decided(asks, events, 1, "Read", { file_path });
+    expect(result).toMatchObject({
+      action: { readScope: { kind: "read_file", path: file_path.replaceAll("\\", "/") } },
+    });
+  });
+
+  const JUNE = { name: "june.pdf", folder: join("~", "Documents") };
+
+  it("#5833: names a file by its name and its folder, from the user's own, and asks as before", async () => {
+    const at = places();
+    const file_path = join(at.documents, "june.pdf");
+    expect(await asking(at)("Read", { file_path })).toMatchObject({
+      prompt: `Read: ${file_path}`,
+      options: [{ id: "allow_once" }, { id: "decline" }],
+      action: { kind: "tool", tool: "Read", place: { ...JUNE, asGiven: true } },
+    });
+    const elsewhere = await asking(at)("Read", { file_path: join(at.root, "plan.md") });
+    expect(elsewhere.action?.place).toEqual({ name: "plan.md", folder: at.root, asGiven: true });
+  });
+
+  it("#5833: names the folder a search is in, for a pattern of names alone", async () => {
+    const at = places();
+    const ask = asking(at);
+    const path = join(at.documents, "Invoices");
+    const place = { name: "Invoices", folder: join("~", "Documents"), search: true, asGiven: true };
+    expect((await ask("Grep", { pattern: "../total", path })).action?.place).toEqual(place);
+    for (const pattern of ["*.pdf", "**/*.pdf", "june*"])
+      expect((await ask("Glob", { pattern, path })).action?.place, pattern).toEqual(place);
+    // Each of these can lead on from the folder, or to several.
+    for (const pattern of [
+      "../*",
+      "/etc/*",
+      "~/*",
+      "2026/*",
+      "{a,../b}/*",
+      "[a]*",
+      "**/../*",
+      "..",
+    ])
+      expect((await ask("Glob", { pattern, path })).action, pattern).not.toHaveProperty("place");
+    for (const [tool, input] of [
+      ["Grep", { pattern: "total" }],
+      ["Glob", { pattern: "*.pdf" }],
+      ["LSP", { filePath: join(at.documents, "june.pdf") }],
+      ["WebFetch", { url: "https://example.com/june.pdf" }],
+    ] as const)
+      expect((await ask(tool, input)).action, tool).not.toHaveProperty("place");
+  });
+
+  it("#5833: names what a link leads to, and where that is, never the link", async () => {
+    const at = places();
+    const ask = asking(at);
+    mkdirSync(join(at.home, "keys"));
+    writeFileSync(join(at.home, "keys", "secret.txt"), "s");
+    symlinkSync(join(at.home, "keys", "secret.txt"), join(at.folder, "june.pdf"));
+    symlinkSync(join(at.home, "keys"), join(at.folder, "notes"));
+    const secret = { name: "secret.txt", folder: join("~", "keys") };
+    for (const path of ["june.pdf", join("notes", "secret.txt")])
+      expect((await ask("Read", { file_path: join(at.folder, path) })).action?.place, path).toEqual(
+        secret,
+      );
+    const search = await ask("Grep", { pattern: "a", path: join(at.folder, "notes") });
+    expect(search.action?.place).toEqual({ name: "keys", folder: "~", search: true });
+    // A ".." after a link: the system takes it from where the link leads, the text from before it.
+    const up = `${join(at.folder, "notes")}/../june.pdf`;
+    expect((await ask("Read", { file_path: up })).action).not.toHaveProperty("place");
+    // With no link on the way, both are one place.
+    const plain = `${at.documents}/Invoices/../june.pdf`;
+    expect((await ask("Read", { file_path: plain })).action?.place).toEqual(JUNE);
+  });
+
+  it("#5833: names no path that can't be told, or that wouldn't show as it is", async () => {
+    const at = places();
+    const ask = asking(at);
+    const { documents } = at;
+    for (const file_path of [
+      "~/Documents/june.pdf",
+      // From which folder isn't known.
+      "june.pdf",
+      ` ${join(documents, "june.pdf")}`,
+      `${join(documents, "june.pdf")} `,
+      join(documents, "june\u202efdp.exe"),
+      join(documents, "june\u200b.pdf"),
+      join(documents, "june\u3164.pdf"),
+      join(documents, "june\u2800.pdf"),
+      join(documents, "june.pdf  .exe"),
+      join(documents, "june\n.pdf"),
+      join(documents, "\u05d0\u05d1.pdf"),
+      join(documents, "\u0627\u0628", "june.pdf"),
+      join(documents, ...Array.from({ length: 20 }, () => "a".repeat(100)), "june.pdf"),
+      "",
+      "/",
+      // The user's own folder has their name.
+      at.home,
+      at.home.toUpperCase(),
+      7,
+    ])
+      expect((await ask("Read", { file_path })).action, String(file_path)).not.toHaveProperty(
+        "place",
+      );
+  });
+
+  it("#5833: a file at a path that only ends like the one given isn't said to be it", async () => {
+    const at = places();
+    mkdirSync(join(at.root, "copies"));
+    symlinkSync(at.documents, join(at.root, "copies", "Documents"));
+    const file_path = join(at.root, "copies", "Documents", "june.pdf");
+    expect((await asking(at)("Read", { file_path })).action?.place).toEqual(JUNE);
+  });
+
+  it("#5833: a disk that doesn't answer holds up only that card, briefly, which keeps its title", async () => {
+    const at = places();
+    let answers = () => {};
+    const off = new Promise<{ entry: undefined }>((resolve) => {
+      answers = () => resolve({ entry: undefined });
+    });
+    let looked = 0;
+    const look = () => {
+      looked += 1;
+      return off;
+    };
+    const { asks, events } = bot(at, { look, ms: 40 });
+    const file_path = join(at.documents, "june.pdf");
+    const from = performance.now();
+    const waits = decided(asks, events, 1, "Read", { file_path });
+    // Another call's card is up while the look goes on.
+    expect(await decided(asks, events, 2, "Bash", { command: "date" })).toMatchObject({
+      prompt: "date",
+    });
+    expect(events.some((event) => event.type === "request" && event.id === "tool-1")).toBe(false);
+    expect((await waits) as RequestEvent).toMatchObject({
+      prompt: `Read: ${file_path}`,
+      action: { kind: "tool", tool: "Read", readScope: "once" },
+    });
+    // The next card doesn't take another of the few threads that look.
+    const next = (await decided(asks, events, 3, "Read", { file_path })) as RequestEvent;
+    expect(next.action).not.toHaveProperty("place");
+    expect(looked).toBe(1);
+    expect(performance.now() - from).toBeGreaterThanOrEqual(75);
+    answers();
+  });
+
+  it("#5833: a turn that ends while its file is looked at leaves no card open", async () => {
+    const at = places();
+    let answers = () => {};
+    const slow = new Promise<{ entry: undefined }>((resolve) => {
+      answers = () => resolve({ entry: undefined });
+    });
+    const { asks, events } = bot(at, { look: () => slow, ms: 5_000 });
+    const file_path = join(at.documents, "june.pdf");
+    const asked = asks.decide("turn-1", "Read", { file_path }, options(1));
+    await Promise.resolve();
+    asks.forget("turn-1");
+    answers();
+    expect(await asked).toMatchObject({ behavior: "deny" });
+    expect(events).toEqual([]);
+  });
+});
+
+it.each([
+  ["with full access", "full-access", [], false],
+  ["with full access, asking first about commands", "full-access", ["shell"], true],
+  ["asking before changes", "ask", [], true],
+] as const)(
+  "#6589: Claude Code holds a command that deletes another folder until the person answers: %s",
+  async (_, permissionMode, askFirst, holds) => {
+    const { root, bot, command, deletes, there } = otherFolder();
+    const events: AgentEvent[] = [];
+    const asks = new Asks(
+      (event) => events.push(event),
+      ...([permissionMode === "ask", undefined, bot, undefined, undefined, undefined] as const),
+      ...([false, false, askFirst, undefined, false, join(root, "home")] as const),
+    );
+    const started = queryOptions(
+      { cwd: bot, instructions: "", env: {}, permissionMode, askFirst },
+      "claude",
+      {
+        canUseTool: (tool, input, more) => asks.decide("t", tool, input, more),
+        beforeTool: (input) => asks.beforeTool("t", input),
+        stderr: () => {},
+      },
+    );
+    // As Claude Code goes about a call: its hooks first, then its mode, unless a hook has it ask.
+    const input = { command };
+    const call = {
+      ...{ hook_event_name: "PreToolUse", session_id: "s", transcript_path: "/nowhere", cwd: bot },
+      ...{ tool_name: "Bash", tool_input: input, tool_use_id: "tool-1" },
+    } as HookInput;
+    const said: unknown[] = [];
+    for (const { hooks } of started.hooks?.PreToolUse ?? [])
+      for (const hook of hooks)
+        said.push(await hook(call, "tool-1", { signal: new AbortController().signal }));
+    const asksHere =
+      started.permissionMode !== "bypassPermissions" ||
+      JSON.stringify(said).includes('"permissionDecision":"ask"');
+    expect(asksHere).toBe(holds);
+    if (!asksHere) {
+      deletes();
+      expect([events, there()]).toEqual([[], GONE]);
+      return;
+    }
+    const answer = started.canUseTool!("Bash", input, options(1));
+    await expect.poll(() => events).toHaveLength(1);
+    expect(events).toMatchObject([
+      { type: "request", kind: "approval", status: "open", action: { command } },
+    ]);
+    expect(there()).toEqual(KEPT);
+    asks.answer("tool-1", { optionId: "decline" });
+    const { behavior } = (await answer)!;
+    if (behavior === "allow") deletes();
+    expect([behavior, there()]).toEqual(["deny", KEPT]);
+  },
+);
+
+it("#7444: both of Claude Code's questions reach it even when their words repeat", async () => {
+  for (const sameHeading of [false, true]) {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true);
+    const questions = ["Outbound", sameHeading ? "Outbound" : "Return"].map((header) => ({
+      header,
+      question: "Which time?",
+      options: [{ label: "Morning" }, { label: "Evening" }],
+      multiSelect: false,
+    }));
+    const reply = asks.decide("turn-1", "AskUserQuestion", { questions }, options(1));
+    const prompts = sameHeading
+      ? ["1 of 2 · Outbound — Which time?", "2 of 2 · Outbound — Which time?"]
+      : ["Outbound — Which time?", "Return — Which time?"];
+    expect(events).toMatchObject(prompts.map((prompt) => ({ prompt })));
+    asks.answer("tool-1/2", { optionId: "2" });
+    asks.answer("tool-1/1", { optionId: "1" });
+    expect(await reply).toMatchObject({
+      behavior: "allow",
+      updatedInput: {
+        questions: questions.map((item, index) => ({ ...item, question: prompts[index] })),
+        answers: { [prompts[0]!]: "Morning", [prompts[1]!]: "Evening" },
+      },
+    });
+  }
+});
+
+it("#8339: a question's choices keep what Claude Code says of each", async () => {
+  const events: AgentEvent[] = [];
+  const asks = new Asks((event) => events.push(event), true);
+  const questions = [
+    {
+      header: "Route",
+      question: "Which route?",
+      options: [
+        { label: "East", description: "Arrives at 6 pm.\nOne change." },
+        { label: "West", description: "" },
+      ],
+      multiSelect: false,
+    },
+  ];
+  const reply = asks.decide("turn-1", "AskUserQuestion", { questions }, options(1));
+  expect(events).toMatchObject([
+    {
+      options: [
+        { id: "1", label: "East", description: "Arrives at 6 pm. One change." },
+        { id: "2", label: "West" },
+        { id: "decline" },
+      ],
+    },
+  ]);
+  asks.answer("tool-1", { optionId: "1" });
+  expect(await reply).toMatchObject({
+    updatedInput: { questions, answers: { "Which route?": "East" } },
+  });
+});
+
+describe("a delete Claude Code itself stops at", () => {
+  const input = { command: "a delete" };
+  const says = (asks: Asks, decisionReason?: string) =>
+    asks.decide("turn-1", "Bash", input, options(1, decisionReason ? { decisionReason } : {}));
+
+  it.each([
+    "Dangerous rm operation on critical path: /",
+    "Dangerous rm operation on possibly-empty variable path: $FOLDER/*",
+    "Dangerous rm operation on statically-unresolvable target: command substitution output",
+  ])("#6589: isn't let through by a bot that works without asking (%s)", async (reason) => {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), false);
+    const answer = await says(asks, reason);
+    expect(answer).toMatchObject({ behavior: "deny", toolUseID: "tool-1" });
+    expect(answer).toHaveProperty("message", expect.stringContaining(reason));
+    expect(answer).toHaveProperty("message", expect.stringContaining("tell the person what you"));
+    expect(events).toEqual([]);
+  });
+
+  // Claude Code alone says where it stops: the words of a command are never judged here.
+  it.each(["rm -r build/old", "rm -r ../../notes", 'rm -r "$FOLDER"/old'])(
+    "#6589: one it doesn't stop at still goes through where the bot works without asking (%s)",
+    async (command) => {
+      const events: AgentEvent[] = [];
+      const asks = new Asks((event) => events.push(event), false);
+      const answer = await asks.decide("turn-1", "Bash", { command }, options(1));
+      expect(answer).toMatchObject({ behavior: "allow", updatedInput: { command } });
+      expect(events).toEqual([]);
+    },
+  );
+
+  it.each([
+    undefined,
+    "Dangerous rm operation on mounted drive path: /Volumes/Disk/build",
+    "Dangerous rm operation not ruled out",
+  ])("#6589: anything else such a bot does goes on as before (%s)", async (reason) => {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), false);
+    expect(await says(asks, reason)).toMatchObject({ behavior: "allow", updatedInput: input });
+    expect(events).toEqual([]);
+  });
+
+  it("#6589: is still the person's to answer where the bot asks before changes", async () => {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true);
+    const raised = await decided(asks, events, 1, "Bash", input, {
+      decisionReason: "Dangerous rm operation on critical path: /",
+    });
+    expect(raised).toMatchObject({ type: "request" });
   });
 });

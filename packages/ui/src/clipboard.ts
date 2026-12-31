@@ -4,35 +4,15 @@
 
 export type CopyResult = "copied" | "manual";
 
-function copyWithSelection(text: string): boolean {
-  // Selecting moves focus to the helper; it goes back after, so a keyboard user stays on the button.
-  const before = document.activeElement;
-  const area = document.createElement("textarea");
-  area.value = text;
-  area.setAttribute("readonly", "");
-  area.style.position = "fixed";
-  area.style.opacity = "0";
-  document.body.appendChild(area);
-  area.select();
-  try {
-    return document.execCommand("copy");
-  } catch {
-    return false;
-  } finally {
-    area.remove();
-    if (before instanceof HTMLElement) before.focus();
-  }
-}
-
-/** A copy of both forms through the page's own copy event, where the async clipboard isn't. */
-function copyWithEvent(text: string, html: string): boolean {
+// A textarea outside a modal is inert and even one inside it normalizes line endings.
+function copyWithEvent(text: string, html?: string): boolean {
   if (typeof document === "undefined") return false;
-  // Copied only if this listener put both forms: a copy the page wasn't given leaves nothing.
+  // A copy the page never received may have taken the user's selection instead.
   let put = false;
   const take = (event: ClipboardEvent) => {
     if (!event.clipboardData) return;
     event.clipboardData.setData("text/plain", text);
-    event.clipboardData.setData("text/html", html);
+    if (html !== undefined) event.clipboardData.setData("text/html", html);
     event.preventDefault();
     event.stopImmediatePropagation();
     put = true;
@@ -48,7 +28,7 @@ function copyWithEvent(text: string, html: string): boolean {
 }
 
 /**
- * Copy text, falling back to a selection copy; "manual" means the user must press the shortcut.
+ * Copy text, falling back to the page's copy event; "manual" means the user must press the shortcut.
  * With `html`, its clean form goes beside it (`rich-copy.ts`), and a pasting app that reads HTML
  * keeps the text's form; without it, only the text, exactly as ever.
  */
@@ -83,7 +63,7 @@ export async function copyText(text: string, html?: string | null): Promise<Copy
       // Permission denied or document not focused; try the fallback.
     }
   }
-  return copyWithSelection(text) ? "copied" : "manual";
+  return copyWithEvent(text) ? "copied" : "manual";
 }
 
 /** Select an element's text so the user can copy it with the keyboard. */

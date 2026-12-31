@@ -12,7 +12,7 @@
 // Its composer has "@" as a task's does; "/" lists a task's own skills and commands, so it waits
 // for the task.
 
-import type { Bot, ClawtrateState } from "@clawtrate/core";
+import { WHILE_OPEN, type Bot, type ClawtrateState } from "@clawtrate/core";
 import { useContext, useEffect, useLayoutEffect, useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import { ScreenFrame } from "../components/ScreenFrame.tsx";
@@ -20,7 +20,7 @@ import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { Access } from "../components/Access.tsx";
 import { Avatar } from "../components/Avatar.tsx";
-import { Composer } from "../components/Composer.tsx";
+import { Composer, type AppEdit } from "../components/Composer.tsx";
 import { useOutside } from "../components/ComposerMenu.tsx";
 import { OthersChat, useMarkOffered } from "../components/OthersChat.tsx";
 import { Outgoing } from "../components/Outgoing.tsx";
@@ -41,7 +41,9 @@ import {
   refusalWords,
   sendWait,
 } from "../presentation/composer.ts";
+import { APPS_WORDS } from "../presentation/apps.ts";
 import { creationRow } from "../presentation/outbox.ts";
+import { sharedMachineLabel } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { S, useTheme } from "../theme/index.ts";
@@ -56,6 +58,8 @@ export function NewTask({
   choices,
   onSwitch,
   onOwnMark,
+  starts,
+  edit,
 }: {
   state: ClawtrateState;
   bot: Bot;
@@ -67,6 +71,8 @@ export function NewTask({
   onSwitch?: (botId: string) => void;
   /** Opens this device's row in Settings, where it can be marked as the owner's. */
   onOwnMark?: (() => void) | undefined;
+  edit?: AppEdit | undefined;
+  starts?: string | undefined;
 }) {
   const { c } = useTheme();
   const bar = useContext(NavBarScreen);
@@ -85,11 +91,20 @@ export function NewTask({
   // either way, and the page keeps clear of it.
   const rail = useVerticalBar();
   const vertical = rail && !navBar;
-  const { send, redact, drafts } = useRuntime();
+  const runtime = useRuntime();
+  const { send, redact, drafts } = runtime;
+  const machine = sharedMachineLabel(runtime);
   const [choosing, setChoosing] = useState(false);
-  const [draft, setDraft] = useState(`new:${bot.id}`);
+  const draftOf = (botId: string) => `${starts === undefined ? "new" : "app"}:${botId}`;
+  const [draft, setDraft] = useState(() => (edit ? `edit:${edit.id}` : draftOf(bot.id)));
   const field = drafts.place(state.connection, draft).key;
+  useLayoutEffect(() => {
+    if (starts !== undefined && !drafts.get(field)) drafts.set(field, starts);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the screen opens
+  }, []);
   useLayoutEffect(() => () => drafts.closeNew(field), [drafts, field]);
+  const newApp = starts === COMPOSER_WORDS.newAppStart;
+  const title = newApp ? APPS_WORDS.newApp : COMPOSER_WORDS.newTask;
   const back = backLabel ?? redact(`Back to ${bot.name}'s tasks`);
   const writes = canOperate(state.connection);
   const marks = useMarkOffered(state.connection.onlyReads === true, state.connection);
@@ -112,7 +127,7 @@ export function NewTask({
     <ScreenFrame top={!navBar} rail={rail} style={{ flex: 1, backgroundColor: c.bg }}>
       <View style={{ flex: 1 }} onTouchStart={outside.tap}>
         {vertical && <VerticalBar actions={[barBack(back, onBack, "back", backMenu)]} />}
-        {navBar && <NavBar title={COMPOSER_WORDS.newTask} />}
+        {navBar && <NavBar title={title} />}
         {choices ? (
           <>
             <View
@@ -145,12 +160,14 @@ export function NewTask({
               )}
               {!navBar && (
                 <Txt weight="strong" accessibilityRole="header">
-                  {COMPOSER_WORDS.newTask}
+                  {title}
                 </Txt>
               )}
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={redact(`Choose bot, ${bot.name}`)}
+                accessibilityLabel={[redact(`Choose bot, ${bot.name}`), machine]
+                  .filter(Boolean)
+                  .join(", ")}
                 accessibilityState={{ expanded: choosing }}
                 testID="new-task-bot"
                 onPress={() => setChoosing(!choosing)}
@@ -167,8 +184,15 @@ export function NewTask({
                 }}
               >
                 <Avatar bot={bot} size={S["avatar-pill"]} />
-                <Txt weight="medium" numberOfLines={1} style={{ flexShrink: 1 }}>
+                <Txt
+                  weight="medium"
+                  // As in a chat's header, until when its engine runs is never cut.
+                  numberOfLines={machine?.endsWith(WHILE_OPEN) ? 2 : 1}
+                  ellipsizeMode={machine ? "middle" : "tail"}
+                  style={{ flexShrink: 1 }}
+                >
                   {redact(bot.name)}
+                  {machine && <Txt size={S["text-xs"]} color="text-muted">{` · ${machine}`}</Txt>}
                 </Txt>
                 <View style={{ transform: [{ rotate: choosing ? "-90deg" : "90deg" }] }}>
                   <ChevronIcon color={c["text-muted"]} />
@@ -209,7 +233,7 @@ export function NewTask({
                 color="text-faint"
                 style={{ textAlign: "center" }}
               >
-                {redact(newTaskBody(bot.name))}
+                {redact((newApp ? APPS_WORDS.newHint : newTaskBody)(bot.name))}
               </Txt>
             )}
           </View>
@@ -261,7 +285,7 @@ export function NewTask({
           )}
         </ScrollView>
       </View>
-      <KeyboardPadding automaticOffset={navBar}>
+      <KeyboardPadding automaticOffset={navBar} style={{ flexShrink: 1 }}>
         {others ? (
           <OthersChat bar={others} stop={null} onNewChat={undefined} onMark={onOwnMark} />
         ) : writes && bot.cantChat ? (
@@ -278,7 +302,7 @@ export function NewTask({
             }}
           >
             <Txt size={S["text-sm"]} color="text-muted">
-              {COMPOSER_WORDS.cantChat}
+              {bot.cantChatWhy ? redact(bot.cantChatWhy) : COMPOSER_WORDS.cantChat}
             </Txt>
           </View>
         ) : writes ? (
@@ -291,6 +315,7 @@ export function NewTask({
             opened={opened}
             wait={wait}
             draft={draft}
+            edit={edit}
             autoFocus={arrived}
             outside={outside}
             onCreated={onCreated}
@@ -326,7 +351,7 @@ export function NewTask({
                 onPress={() => {
                   setChoosing(false);
                   if (other.id === bot.id) return;
-                  const destination = drafts.place(state.connection, `new:${other.id}`).key;
+                  const destination = drafts.place(state.connection, draftOf(other.id)).key;
                   setDraft(drafts.moveNew(field, destination));
                   onSwitch?.(other.id);
                 }}

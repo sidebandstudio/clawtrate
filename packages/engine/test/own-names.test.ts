@@ -22,7 +22,7 @@ function setUp() {
   const home = tempDir("own-names-");
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot);
-  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex" });
+  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex", at: 0 });
   const folder = join(botsRoot, "bot-1");
   const put = (path: string, text: string) => {
     mkdirSync(join(folder, path, ".."), { recursive: true });
@@ -65,11 +65,11 @@ describe("notes and skills under names in any language", () => {
     });
   });
 
-  it("#5249: such a skill is linked where the agents' programs look, and the other place has the agent's own", () => {
+  it("#5249: such a skill is linked where the agents' programs look, and the other place has the agent's own", async () => {
     const { botsRoot, folder, put } = setUp();
     put(`skills/${SKILL}/SKILL.md`, "Ask first.");
     put(`.claude/skills/${AGENTS}/SKILL.md`, "Read it.");
-    expect(linkBotSkills(botsRoot, "bot-1")).toEqual([]);
+    expect(await linkBotSkills(botsRoot, "bot-1")).toEqual([]);
     for (const place of [".claude/skills", ".agents/skills"])
       expect(readFileSync(join(folder, place, SKILL, "SKILL.md"), "utf8")).toBe("Ask first.");
     if (process.platform !== "win32")

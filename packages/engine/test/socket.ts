@@ -1,7 +1,7 @@
 import { connect as connectTcp } from "node:net";
 import { join } from "node:path";
 import type { ScriptedAgent } from "@clawtrate/agents";
-import { expect, onTestFinished } from "vitest";
+import { afterAll, beforeAll, expect, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import {
   ENGINE_PROTOCOL,
@@ -10,6 +10,7 @@ import {
   type EngineServerOptions,
   type ServerClock,
 } from "../src/index.ts";
+import { TURN_LIMIT_CHECK_MS } from "../src/turns/runner.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { listenOn } from "./ports.ts";
 
@@ -18,6 +19,23 @@ export { freePort, listenOn } from "./ports.ts";
 export const SECRET = "owner-secret-4f1c-0b7e-49d2-a3c8-5e6f";
 
 export type Frame = Record<string, unknown>;
+
+/**
+ * For the top of a file whose tests start engines on Windows. An engine there starts a PowerShell to
+ * read folders through, unless one runs already. This keeps one through the file, so not every
+ * engine starts its own. It holds no folder between two reads, so nothing of one test reaches the next.
+ */
+export function keepFolderHelper(): void {
+  if (process.platform !== "win32") return;
+  let close: (() => Promise<void>) | undefined;
+  beforeAll(async () => {
+    const { afterFolderRequests, prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+    close = prepareFolderReads();
+    await afterFolderRequests(() => undefined);
+    // PowerShell may take 30 seconds to start, and a hook has 10 of its own.
+  }, 40_000);
+  afterAll(() => close?.());
+}
 
 /** Calls and people are on here, whatever `CALLS` and `PEOPLE` say, so their tests run while no build has them. */
 export async function serve(
@@ -192,7 +210,12 @@ export async function heldAfter<T extends { port: number }>(closed: () => Promis
 }
 
 /** A clock that moves only when the test says; `jump` moves it without running its timers. */
-export function manualClock(): ServerClock & { advance(ms: number): void; jump(ms: number): void } {
+export function manualClock(): ServerClock & {
+  advance(ms: number): void;
+  /** As a computer awake moves on: its checks run on the way, where `advance` leaps as after a sleep. */
+  work(ms: number): void;
+  jump(ms: number): void;
+} {
   let time = 0;
   const timers = new Set<{ at: number; fn: () => void }>();
   return {
@@ -212,6 +235,10 @@ export function manualClock(): ServerClock & { advance(ms: number): void; jump(m
         timers.delete(timer);
         timer.fn();
       }
+    },
+    work(ms) {
+      for (let left = ms; left > 0; left -= TURN_LIMIT_CHECK_MS)
+        this.advance(Math.min(left, TURN_LIMIT_CHECK_MS));
     },
   };
 }

@@ -61,17 +61,30 @@ describe("a refused command, through the desktop's IPC", () => {
   });
 
   it("reaches the window marked when it is a send whose answer never came, never by its words", async () => {
-    const lost = Object.assign(new Error("The engine didn't confirm it."), { unanswered: true });
-    const bridge = await windowBridge([lost, new Error("The engine didn't confirm it.")]);
+    const lost = Object.assign(
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+      { unanswered: true },
+    );
+    const bridge = await windowBridge([
+      lost,
+      new Error(
+        "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ),
+    ]);
     const kept = await bridge.invoke(send).catch((error: unknown) => error);
     expect(unansweredSend(kept)).toBe(true);
-    expect((kept as Error).message).toBe("The engine didn't confirm it.");
+    expect((kept as Error).message).toBe(
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+    );
     const plain = await bridge.invoke(send).catch((error: unknown) => error);
     expect(unansweredSend(plain)).toBe(false);
   });
 
   it("reaches the window saying a new task's unanswered first message went after its task was made", async () => {
-    const words = "The engine didn't confirm it.";
+    const words =
+      "Your bots' computer didn't confirm this. Check whether it changed before you try again.";
     const made = Object.assign(new Error(words), { unanswered: true, taskMade: true });
     const unsure = Object.assign(new Error(words), { unanswered: true });
     // Only ever beside `unanswered`: alone it is no unanswered send, and doesn't cross.

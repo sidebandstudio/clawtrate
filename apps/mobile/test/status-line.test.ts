@@ -838,6 +838,7 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     canApprove = false,
     on?: string,
     machines?: readonly WorkMachine[],
+    excerpt = redact,
   ) {
     function Hear({
       shown,
@@ -846,7 +847,7 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
       shown: Transcript | undefined;
       covered?: boolean;
     }) {
-      useRunAnnouncement("Otto", shown, redact, redact, covered, on, canApprove, machines);
+      useRunAnnouncement("Otto", shown, redact, excerpt, covered, on, canApprove, machines);
       return null;
     }
     let renderer!: ReactTestRenderer;
@@ -858,6 +859,35 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
   }
   const ending = (id: string, state: Run["state"], outcomeKnown = true) =>
     run({ id, state, outcomeKnown, endedAt: 200 });
+
+  it("#1282: VoiceOver reads the failed card once before the next run in the same update", async () => {
+    const hear = await hearing(
+      transcript([]),
+      (text) => text.replace("Otto", "[bot]"),
+      false,
+      undefined,
+      undefined,
+      (text) => text.replace("The gateway didn't say why.", "[reason]"),
+    );
+    await hear(transcript([run({ id: "a" })]));
+    const next = () => transcript([ending("a", "failed"), run({ id: "b" })]);
+    await hear(next());
+    await hear(next());
+    expect(native.announced).toEqual([
+      "[bot] is working",
+      "The gateway couldn't run an earlier message. [reason]",
+      "[bot] is working",
+    ]);
+  });
+
+  it("#1282: VoiceOver stays quiet for past, covered and unconfirmed failures between runs", async () => {
+    const hear = await hearing(transcript([ending("past", "failed"), run({ id: "a" })]));
+    const covered = transcript([ending("a", "failed"), run({ id: "b" })]);
+    await hear(covered, true);
+    await hear(covered);
+    await hear(transcript([ending("b", "failed", false), run({ id: "c" })]));
+    expect(native.announced).toEqual([]);
+  });
 
   it("F-102: follows the run under another chat without speaking its end on return", async () => {
     const hear = await hearing(transcript([]));

@@ -5,6 +5,9 @@ export const computersWords = {
   pairedWith: (name: string) => `Paired with ${name}`,
   noBots: "No bots yet",
   more: (count: number) => `and ${count} more`,
+  pendingRemoval: (computer = "that computer", unlisted = false) =>
+    `This device wasn't removed yet. Clawtrate tries again when it next connects to ${computer}.` +
+    (unlisted ? ` You can also remove it on ${computer}, in its list of devices.` : ""),
   paired: "Paired",
   add: "Add computer",
   // A row's line before its bots: this computer where the bots live, and one reached over SSH.

@@ -14,7 +14,7 @@ import type {
   ChatServicePlace,
 } from "@clawtrate/core";
 import type { Seal } from "./crypto.ts";
-import type { Heard, ListenerCall } from "./listener/protocol.ts";
+import type { Deleted, Heard, ListenerCall } from "./listener/protocol.ts";
 import type { CallAnswer } from "./slack.ts";
 
 /** A room's own small store. Each call is done, and lasting, when it returns. */
@@ -58,6 +58,8 @@ export interface Parts {
   listener: ListenerPort;
   /** For a test that can't wait as long as `CHAT_PRESS_MS`. */
   pressMs?: number | undefined;
+  /** For a test of a service that is newer than its engines. Absent: `CHAT_PROTOCOL`. */
+  protocol?: number | undefined;
   /** What everybody together has used of the host's day. */
   day: { full(): Promise<boolean> };
 }
@@ -66,13 +68,26 @@ export interface RoomHost {
   kept: Kept;
   /** Work that goes on after the call that began it was answered. */
   background(work: Promise<unknown>): void;
+  /** A timer, which keeps the room awake. Gives what stops it. */
+  after(ms: number, then: () => void): () => void;
 }
 
 /**
  * What came of a delivery: the engine's own word, or why it has none. `spent`: the engine may ask
- * for nothing more today, so no answer could come.
+ * for nothing more today, so no answer could come. `held`: a question that waits for its computer
+ * (`InstallationPort.held`). `ended` and `taken-back`: one that waited and won't run, because its
+ * person stopped it or deleted it. `outdated`: its engine is too old to sign in.
  */
-export type Delivered = ChatGot["result"] | "away" | "silent" | "not-linked" | "spent";
+export type Delivered =
+  | ChatGot["result"]
+  | "away"
+  | "silent"
+  | "outdated"
+  | "not-linked"
+  | "spent"
+  | "held"
+  | "ended"
+  | "taken-back";
 
 export type ChatRemoved = Extract<ChatDelivery, { kind: "removed" }>;
 
@@ -105,12 +120,24 @@ export interface Run {
   alone?: true;
   /** Its person has read that the computer can't be reached. */
   told?: true;
+  /** Its answer is there (`ChatSend.last`), and the engine hasn't said yet that it's over. */
+  whole?: true;
 }
+
+/** One that waits for its computer, with the address it is answered at, which is in memory alone. */
+export type HeldRun = Run & { reply?: string };
+/** A question as its service names it when it is deleted: by its event, or by when it was sent. */
+export type Question = { eventId: string } | { sentAt: number };
 
 export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
-  /** The link is over at its installation. */
-  ended(removed: ChatRemoved): Promise<void>;
+  /** The link is over at its installation. What still waited for its computer, which won't run. */
+  ended(removed: ChatRemoved): Promise<HeldRun[]>;
+  /**
+   * Its person deleted a question there. One that waits for its computer won't run, nor one that
+   * comes only now, within two minutes and two seconds. One the engine has goes on.
+   */
+  takeBack(linkId: string, question: Question): Promise<void>;
   /** Slack never confirmed the end of this workspace's sign-in, whose last link was this engine's. */
   unrevoked(service: ChatServiceName, workspaceId: string): Promise<void>;
   /** It has, or the sign-in is someone else's now, after `end` said that it hadn't yet. */
@@ -191,6 +218,11 @@ export interface InstallationPort {
   send(engineId: string, send: ChatSend): Promise<ChatSendOutcome>;
   /** The engine can't be reached: a line in the place of this one's sign. */
   away(engineId: string, run: Run): Promise<void>;
+  /**
+   * What to show of a question that waits for its computer. `held`: that it does, once that takes a
+   * while. `running`: the sign that its bot works. Anything else is what came of it.
+   */
+  held(engineId: string, run: HeldRun, now: Delivered): Promise<void>;
   /** Taken once it returns; the work goes on after. `full`: everybody's day is used up. */
   slackEvent(envelope: unknown, full: boolean): Promise<void>;
   slackAction(payload: unknown, full: boolean): Promise<void>;
@@ -202,6 +234,8 @@ export interface InstallationPort {
   ): Promise<object | null>;
   /** A mention or a direct message, from the listener. Taken once it returns. */
   discordHeard(message: Heard, full: boolean): Promise<void>;
+  /** One of those was deleted, says the listener. */
+  discordDeleted(message: Deleted): Promise<void>;
   /** The person took the app away at the service, at this time. */
   removed(at: number): Promise<void>;
   /** Where a file named by a delivery is read, for the one request that asks. */
@@ -246,8 +280,17 @@ export interface ListenerPort {
 
 /** The page behind "Open Clawtrate" under a line that says a bot waits. */
 export const WAITING_PATH = "/open";
+/** Fixed pages for linking a bot. Neither takes any details of the conversation. */
+export const SLACK_LINK_PATH = "/open/slack";
+export const DISCORD_LINK_PATH = "/open/discord";
 export const MINUTE = 60_000;
 export const DAY = 24 * 60 * MINUTE;
+/**
+ * How long a question waits for its computer, from when it was asked. Its words are in memory
+ * meanwhile and nowhere else, so its room stays awake that long. On its way from Discord it waits at
+ * the listener no longer than that either.
+ */
+export const HOLD_MS = 2 * MINUTE;
 /** How the id of a link's last event begins, whichever room makes it. */
 export const ENDED = "ended-";
 /** How long an id and its outcome are kept: a day at most, with time for `wake` to come late. */
@@ -292,17 +335,18 @@ export async function within<T>(ms: number, work: (over: AbortSignal) => Promise
 /**
  * At most `max` in each minute, or each `ms`. Kept in memory: a room that rested starts at none.
  */
-export function minuteLimit(
-  max: number,
-  now: () => number,
-  ms = MINUTE,
-): (key?: string) => boolean {
+export function minuteLimit(max: number, now: () => number, ms = MINUTE) {
   let start = now();
   const counts = new Map<string, number>();
-  return (key = "") => {
+  // Releasing old keys spends no allowance and leaves the next window to its first request.
+  const expire = (at = now()) => {
+    if (counts.size && at - start >= ms) counts.clear();
+  };
+  const limit = (key = "") => {
+    const at = now();
     // A flood of new keys costs a new start, never the memory.
-    if (now() - start >= ms || counts.size >= MAX_KEYS) {
-      start = now();
+    if (at - start >= ms || counts.size >= MAX_KEYS) {
+      start = at;
       counts.clear();
     }
     const count = counts.get(key) ?? 0;
@@ -310,4 +354,5 @@ export function minuteLimit(
     counts.set(key, count + 1);
     return true;
   };
+  return Object.assign(limit, { expire });
 }

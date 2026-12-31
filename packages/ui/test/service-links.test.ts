@@ -140,15 +140,28 @@ describe("#4187: Slack and Discord in Connections", () => {
       const needs = groupNeeds(state({}), [link({ trouble })]);
       expect(needs && needsWords(needs)).toBe("Can't answer there");
       const ended = { step: "ended", service: "slack", why: made } as unknown as ServiceLinking;
-      expect(endedNote(ended, "slack")).toBe("Nothing was linked.");
+      expect(endedNote(ended, "slack")).toBe(SERVICE_WORDS.endedOther);
     }
     expect(stepKey({ step: "resting", service: "slack" } as unknown as ServiceLinking)).toBeNull();
     expect(stepKey({ step: "browser", service: "slack" })).toBe("browser:slack");
   });
 
+  it("#7307: an end this app doesn't know never says that nothing was linked, and says where to look", () => {
+    const ended = { step: "ended", service: "discord", why: "resting" };
+    expect(endedNote(ended as unknown as ServiceLinking, "discord")).toBe(
+      "Clawtrate can't tell how this ended. Check whether the bot is listed here before you link it again.",
+    );
+  });
+
+  it("#5721: says that messages aren't saved or logged wherever it says how they travel", () => {
+    const words = "It doesn't save or log them.";
+    expect(SERVICE_WORDS.transit).toContain(words);
+    expect(SERVICE_WORDS.readMeans("Otto", "#desk").join(" ")).toContain(words);
+  });
+
   it("#4187: says how messages travel, and why linking ended with nothing changed", () => {
     expect(SERVICE_WORDS.transit).toBe(
-      "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+      "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.",
     );
     expect(endedNote({ step: "ended", service: "slack", why: "admin" }, "slack")).toBe(
       "Not linked. Your Slack admin has to approve Clawtrate first.",
@@ -290,6 +303,30 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(noBotsLine(state({}), [])).toBe("None of your bots can be linked right now.");
   });
 
+  it("#5851: names each agent that can't answer there, and none for another reason", () => {
+    const [codex, kiro, copilot] = ["codex", "kiro", "copilot"].map((why) => ({ botId: why, why }));
+    const line = (...cannotLink: { botId: string; why: string }[]) =>
+      noBotsLine(
+        state({ cannotLink }),
+        cannotLink.map(({ botId }) => ({ id: botId })),
+      );
+    expect(line(kiro!)).toBe("Your bots run on Kiro. Not available here yet.");
+    expect(line(kiro!, { botId: "otto", why: "kiro" }, codex!)).toBe(
+      "Your bots run on Kiro and Codex. Not available here yet.",
+    );
+    expect(line(codex!, kiro!, copilot!)).toBe(
+      "Your bots run on Codex, Kiro, and GitHub Copilot. Not available here yet.",
+    );
+    // A reason of a newer engine's isn't an agent's name.
+    expect(line(kiro!, { botId: "otto", why: "resting" })).toBe(
+      "None of your bots can be linked right now.",
+    );
+    const other = { botId: "pip", why: "other" };
+    expect(noBotsLine(state({ cannotLink: [other] }), [{ id: "pip" }, { id: "otto" }])).toBeNull();
+    expect(SERVICE_WORDS.cannot("Kiro")).toBe("Runs on Kiro. Not available here yet.");
+    expect(SERVICE_WORDS.cannot(undefined)).toBe("Not available right now.");
+  });
+
   it("#4187: says why a bot can't use its tools there yet, and names Codex only for a bot on it", () => {
     expect(SERVICE_WORDS.useCodex).toBe("Not possible with Codex yet.");
     expect(SERVICE_WORDS.useUpdate).toBe(
@@ -329,6 +366,8 @@ describe("#4187: Slack and Discord in Connections", () => {
     const fine = [link({})];
     expect(groupNeeds(state({}), fine)).toBeNull();
     expect(groupNeeds(state({ reachable: false }), fine)).toBe("unreachable");
+    const old = groupNeeds(state({ reachable: false, outdated: true }), fine);
+    expect(old && needsWords(old)).toBe("Needs an update");
     // Once every link there has ended nothing is left to reach, so the row says what ended it.
     const over = link({ trouble: "sign-in-ended" });
     expect(groupNeeds(state({ reachable: false }), [over])).toBe("sign-in-ended");
@@ -389,7 +428,7 @@ describe("#4187: Slack and Discord in Connections", () => {
     expect(askRead("Otto", "#desk")).toBe("Let Otto read #desk?");
     expect(readMeans("Otto", "#desk")).toEqual([
       "Slack will ask to let Clawtrate view the messages in every public channel it was added to, and the names of public channels. Otto reads only #desk: its last messages, and only when you ask something that needs them.",
-      "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+      "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.",
     ]);
     expect(readMore("Otto", "#desk")).toBe(
       "Once Otto has read #desk in a chat, it can't use your accounts there. Turning this off stops the reading at once. Slack keeps the permission until Clawtrate is removed there.",

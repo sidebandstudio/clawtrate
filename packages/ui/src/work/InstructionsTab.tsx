@@ -13,7 +13,7 @@ import {
   type InstructionFile,
   type InstructionRead,
 } from "@clawtrate/core";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   BackIcon,
   CheckIcon,
@@ -24,10 +24,12 @@ import {
   EyeIcon,
   LockIcon,
 } from "../icons.tsx";
+import { focusNextFrame } from "../chat-focus.ts";
 import { Markdown } from "../Markdown.tsx";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
+import { isMac, shortcutKeys } from "../shortcut-keys.ts";
 import { FILE_TITLE, useInstructionsEditor } from "../bots/Instructions.tsx";
-import { Note } from "../bots/parts.tsx";
+import { NextDraft, Note } from "../bots/parts.tsx";
 import { useMarkdownPreview } from "../bots/Personality.tsx";
 import { PartArt } from "./art/PartArt.tsx";
 
@@ -78,7 +80,7 @@ export function InstructionsTab({
   /** Opened by "View personality": the sheet starts on its preview. */
   preview?: boolean;
 }) {
-  const editor = useInstructionsEditor({ botId, connection, visible, announce });
+  const editor = useInstructionsEditor({ botId, file, connection, visible, announce });
   const { reads, readError, online } = editor;
   const read = reads?.find((each) => each.name === file);
   return (
@@ -221,7 +223,7 @@ function Sheet({
   onWide: (wide: boolean) => void;
   startOnPreview?: boolean;
 }) {
-  const { canEdit, saving, outcomes, needsAdmin } = editor;
+  const { canEdit, saving, outcomes, needsAdmin, nextDraft } = editor;
   // A file too long to edit is read only in part, and has no preview.
   const [preview, setPreview] = useState(startOnPreview && !read.tooLong);
   const area = useRef<HTMLTextAreaElement>(null);
@@ -242,17 +244,37 @@ function Sheet({
     saved: outcome?.kind === "written",
     preview,
   });
-  const save = () => void editor.saveOne(read.name);
+  // Save can lose the keyboard when it disables itself, as can the choice it replaces.
+  const overwrite = useRef<HTMLButtonElement>(null);
+  const reading = useRef<HTMLDivElement>(null);
+  const returnFocus = useRef(false);
+  useEffect(() => {
+    if (!returnFocus.current || saving) return;
+    returnFocus.current = false;
+    // A quick answer comes before the browser takes the keyboard off the disabled button.
+    const at = document.activeElement;
+    if (at !== document.body && !at?.matches(":disabled")) return;
+    focusNextFrame(() =>
+      overwrite.current && !overwrite.current.disabled
+        ? overwrite.current
+        : (area.current ?? reading.current),
+    );
+  }, [saving, outcome]);
+  const save = () => {
+    returnFocus.current = true;
+    void editor.saveOne(read.name);
+  };
   // Cmd+S or Ctrl+S saves the file whose field has focus.
   const onKeyDown = (event: React.KeyboardEvent) => {
     if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
       event.preventDefault();
-      if (editable && unsaved && tooLongError === null) save();
+      if (editable && unsaved && !saving && outcome?.kind !== "changed" && tooLongError === null)
+        save();
     } else if (event.key === "Escape" && preview) {
       event.preventDefault();
       event.stopPropagation();
       setPreview(false);
-      requestAnimationFrame(() => area.current?.focus());
+      focusNextFrame(() => area.current);
     } else if (event.key === "Escape" && wide) {
       // The width goes back before Escape closes anything else.
       event.preventDefault();
@@ -274,6 +296,19 @@ function Sheet({
           <strong id={`${id}-name`}>{read.name}</strong>
           <span>{FILE_ABOUT[read.name]}</span>
         </div>
+        <NextDraft
+          show={
+            nextDraft &&
+            (() => {
+              if (!nextDraft()) return false;
+              if (editable) setPreview(false);
+              return true;
+            })
+          }
+          announce={editor.announce}
+          field={() => area.current ?? reading.current}
+          busy={saving}
+        />
         {editable ? (
           preview ? (
             <button
@@ -282,7 +317,7 @@ function Sheet({
               data-size="sm"
               onClick={() => {
                 setPreview(false);
-                requestAnimationFrame(() => area.current?.focus());
+                focusNextFrame(() => area.current);
               }}
             >
               <EditIcon /> Edit
@@ -350,6 +385,7 @@ function Sheet({
         />
       ) : (
         <div
+          ref={reading}
           className="ins-read"
           tabIndex={0}
           aria-label={`${read.name}, ${preview ? "preview" : "read only"}`}
@@ -404,6 +440,7 @@ function Sheet({
               type="button"
               className="button"
               data-size="sm"
+              ref={overwrite}
               disabled={
                 saving ||
                 !canEdit ||
@@ -411,6 +448,7 @@ function Sheet({
                 editor.tooLongErrorOf(outcome.now, draft.text) !== null
               }
               onClick={async () => {
+                returnFocus.current = true;
                 editor.setSaving(true);
                 const done = await editor.saveFile(read.name, draft.text, outcome.now, true);
                 if (!editor.live.current) return;
@@ -425,10 +463,7 @@ function Sheet({
               className="button"
               data-size="sm"
               disabled={saving}
-              onClick={() => {
-                editor.setDraft(read.name, { text: outcome.now.text, base: outcome.now });
-                editor.setOutcomes((current) => ({ ...current, [read.name]: undefined }));
-              }}
+              onClick={() => editor.discard(read.name)}
             >
               {editor.place.theirs}
             </button>
@@ -448,7 +483,7 @@ function Sheet({
             disabled={!unsaved || saving}
             onClick={() => {
               editor.discard(read.name);
-              requestAnimationFrame(() => area.current?.focus());
+              focusNextFrame(() => area.current);
             }}
           >
             Cancel
@@ -457,8 +492,8 @@ function Sheet({
             type="button"
             className="button"
             data-variant="primary"
-            title="Save changes (⌘S or Ctrl+S)"
-            disabled={!unsaved || saving || tooLongError !== null}
+            title={`Save changes (${shortcutKeys("⌘S")}${isMac() ? " or Ctrl+S" : ""})`}
+            disabled={!unsaved || saving || outcome?.kind === "changed" || tooLongError !== null}
             onClick={save}
           >
             Save

@@ -8,11 +8,11 @@
 // headers and footers its sections use, its settings (only whether even pages have their own), and
 // the pictures inside the file, as PNG, JPEG, GIF or WebP only, at most `MAX_PICTURE_BYTES` each.
 // What it never loads or runs: a picture or link kept outside the file, an embedded object, a
-// macro, a field's code (only the result the file stored is shown; in a header or footer a page
-// number's or count's code is matched against `PAGE` and `NUMPAGES`, never run, so the sheet's own
-// number and the count of sheets can stand in), an
-// embedded font. Tracked changes are read as accepted. What a document has that this can't show is
-// named once (`left`).
+// macro, a field's code (only the result the file stored is shown, and a form's tick or choice; in
+// a header or footer a page number's or count's code is matched against `PAGE` and `NUMPAGES`,
+// never run, so the sheet's own number and the count of sheets can stand in), an embedded font.
+// Tracked changes are read as accepted. What a document has that this can't show is named once
+// (`left`).
 //
 // Each header and footer part is read once, into the same kinds as the body, and each section says
 // which part each of its pages draws (`SectionFrames`): the first page's own (`w:titlePg`), even
@@ -27,16 +27,19 @@
 // is two blocks, `continues` and `continued`. Nothing is measured.
 
 import {
+  isReducedPictureArea,
   MAX_DOCX_BLOCKS,
   MAX_DOCX_CELLS,
   MAX_DOCX_CHARS,
   MAX_DOCX_NESTING,
   MAX_DOCX_PICTURES,
   MAX_PICTURE_BYTES,
+  pictureDimensions,
   pictureTypeOf,
 } from "@clawtrate/core";
 import { child, elements, parseXml, xmlText, type XmlNode } from "./xml.ts";
 import { Comments, type CommentRef } from "./comments.ts";
+import { symbolOf } from "./symbols.ts";
 import { openZip, type Zip } from "./zip.ts";
 
 /** The local family a font of the file is drawn in: never the file's own font. */
@@ -93,7 +96,7 @@ export type Inline =
   | CommentRef
   | { kind: "text"; text: string; marks: Marks }
   | { kind: "break" }
-  /** `href` only for an address outside the file that is `http:`, `https:` or `mailto:`. */
+  /** `href` only for a web link. An email address is part of the text to copy. */
   | { kind: "link"; href: string | null; content: Inline[] }
   | { kind: "picture"; picture: number; alt: string; width: number | null }
   | { kind: "note"; number: number }
@@ -152,6 +155,7 @@ export type Left =
   | "objects"
   | "linked-pictures"
   | "other-pictures"
+  | "symbols"
   | "macros";
 
 export type DocxPicture = { type: string; bytes: Uint8Array };
@@ -282,7 +286,7 @@ export function resolveTarget(from: string, target: string): string {
 }
 
 /**
- * An address a link may open: `http:`, `https:` or `mailto:` only, as Markdown's links are, and
+ * An address the reader may open (`http:` or `https:`) or show as text (`mailto:`),
  * never one that carries a user name or password, which a click would hand to the system.
  */
 export function safeHref(target: string): string | null {
@@ -300,6 +304,49 @@ export function safeHref(target: string): string | null {
       : null;
   } catch {
     return null;
+  }
+}
+
+/** A refused address can be its own label, even across styled runs or a page break. */
+function maskLinkLogin(target: string, label: Inline[], cut: boolean) {
+  const match = /^([a-z][a-z\d+.-]*:\/\/)([^/?#]+)@/i.exec(target.trim());
+  if (!match) return;
+  const runs = label.filter((piece) => piece.kind === "text");
+  const words = runs.map((run) => run.text).join("");
+  const scheme = match[1]!.toLowerCase();
+  const login = match[2]! + "@";
+  const nextLogin = (from: number) => {
+    for (let i = words.indexOf("://", from); i >= 0; i = words.indexOf("://", i + 3)) {
+      const start = i + 3;
+      if (
+        start < scheme.length ||
+        words.slice(start - scheme.length, start).toLowerCase() !== scheme
+      )
+        continue;
+      if (words.startsWith(login, start)) return start;
+      // The character limit may have cut the last address before its @.
+      if (cut && start + login.length > words.length && login.startsWith(words.slice(start)))
+        return start;
+    }
+    return -1;
+  };
+  let at = nextLogin(0);
+  if (at < 0) return;
+  // Keep each run on its own page and in its own style. Only the run where a login starts
+  // gets the ellipsis, even when the rest of the login is in the next run.
+  let offset = 0;
+  for (const run of runs) {
+    const end = offset + run.text.length;
+    let keep = offset;
+    let text = "";
+    while (at >= 0 && at < end) {
+      if (at >= offset) text += words.slice(keep, at) + "…";
+      keep = at + match[2]!.length;
+      if (keep > end) break;
+      at = nextLogin(keep);
+    }
+    run.text = text + words.slice(keep, end);
+    offset = end;
   }
 }
 
@@ -582,7 +629,15 @@ class Builder {
    * Open fields, innermost last: in their code or their result, the marks of the run they begin
    * in, and a page field's result.
    */
-  private fields: Array<{ state: "code" | "result"; code: string; marks: Marks; page?: true }> = [];
+  private fields: Array<{
+    state: "code" | "result";
+    code: string;
+    marks: Marks;
+    page?: true;
+    /** A form's tick or choice, and the characters read before it: shown if no result adds any. */
+    choice: string;
+    from: number;
+  }> = [];
   private inCode = 0;
   /** Reading a header or footer: a page number's or count's field is matched there. */
   private inFrame = false;
@@ -634,18 +689,18 @@ class Builder {
     this.look = look;
   }
 
-  /** From now on, pictures and links are looked up in `part`'s own relationships. */
+  /** Each note, header or footer starts with its own relationships and no open field. */
   readPart(part: string, rels: Map<string, Rel>) {
     this.part = part;
     this.rels = rels;
     this.previous = null;
+    this.fields = [];
+    this.inCode = 0;
   }
 
   /** A header's or footer's blocks, from its part, with no field left open from another part. */
   frame(root: XmlNode, part: string, rels: Map<string, Rel>): Block[] {
     this.readPart(part, rels);
-    this.fields = [];
-    this.inCode = 0;
     this.inFrame = true;
     try {
       return this.blocksOf(root, 1);
@@ -808,6 +863,10 @@ class Builder {
         }
         this.cells += 1;
         const pr = child(tc, "w:tcPr");
+        if (child(pr, "w:cellDel") !== undefined) {
+          this.left.add("changes");
+          continue;
+        }
         const span = intIn(child(pr, "w:gridSpan")?.attrs["w:val"], 1, 64) ?? 1;
         const merge = child(pr, "w:vMerge");
         // A cell merged into the one above it shows nothing of its own.
@@ -1085,13 +1144,25 @@ class Builder {
           break;
         case "w:hyperlink": {
           const rel = this.rels.get(each.attrs["r:id"] ?? "");
-          const href = rel?.external ? safeHref(rel.target) : null;
+          let href = rel?.external ? safeHref(rel.target) : null;
           const inner: Inline[][] = [[]];
           this.inlines(each, marks, inner);
+          const label = inner.flat();
+          if (!href && rel?.external) maskLinkLogin(rel.target, label, this.cut);
+          // Like Markdown, show an email address once, even across runs or pages.
+          if (href?.startsWith("mailto:")) {
+            const address = href.slice("mailto:".length);
+            const words = label
+              .map((piece) => (piece.kind === "text" ? piece.text : ""))
+              .join("")
+              .replace(/^mailto:/i, "");
+            if (label.length > 0 && address && address !== words) {
+              this.text(` (${address})`, {}, inner);
+            }
+            href = null;
+          }
           // A comment opens from a button. Never put that control inside a link.
-          const safe = !inner
-            .flat()
-            .some((piece) => piece.kind === "comment" || piece.kind === "link");
+          const safe = !label.some((piece) => piece.kind === "comment" || piece.kind === "link");
           // A link a page splits is a link on each part, as its paragraph is.
           inner.forEach((content, at) => {
             if (at > 0) {
@@ -1206,7 +1277,8 @@ class Builder {
         // Open fields kept as a stack, with a count of those still in their code: no search.
         const open = this.fields.at(-1);
         if (type === "begin") {
-          this.fields.push({ state: "code", code: "", marks });
+          const choice = this.inCode === 0 ? formChoice(child(each, "w:ffData")) : "";
+          this.fields.push({ state: "code", code: "", marks, choice, from: this.chars });
           this.inCode += 1;
         } else if (type === "separate" && open?.state === "code") {
           open.state = "result";
@@ -1229,6 +1301,7 @@ class Builder {
             if (field) here().push({ kind: "page-field", field, text: "", marks: open.marks });
           }
           if (open.page) this.pageField = null;
+          if (this.chars === open.from) this.text(open.choice, open.marks, pieces);
         }
         continue;
       }
@@ -1250,6 +1323,18 @@ class Builder {
         case "w:noBreakHyphen":
           this.text("‑", marks, pieces);
           break;
+        case "w:sym": {
+          const symbol = symbolOf(each.attrs["w:font"] ?? "", each.attrs["w:char"] ?? "");
+          if (symbol === null) this.left.add("symbols");
+          this.text(symbol ?? "\uFFFD", marks, pieces);
+          break;
+        }
+        // The words a reading guide (furigana) stands over; the guide itself is left out.
+        case "w:ruby": {
+          const base = child(each, "w:rubyBase");
+          if (base) this.inlines(base, marks, pieces);
+          break;
+        }
         // Where Word last broke the page: a new page in the body's own text, nowhere else.
         case "w:lastRenderedPageBreak":
           if (this.inBody) {
@@ -1295,7 +1380,9 @@ class Builder {
         }
         case "mc:AlternateContent": {
           const choice = child(each, "mc:Choice");
-          if (choice) this.runContent(choice, marks, pieces);
+          // Word writes an emoji as a character of a font, and the emoji itself as the fallback.
+          const taken = child(choice, "?:symEx") ? child(each, "mc:Fallback") : choice;
+          if (taken) this.runContent(taken, marks, pieces);
           break;
         }
       }
@@ -1365,6 +1452,18 @@ function pageFieldOf(code: string): PageField | null {
   return name === "PAGE" ? "page" : name === "NUMPAGES" ? "pages" : null;
 }
 
+/** What a form's check box or list shows, from its field's data; nothing for any other field. */
+function formChoice(data: XmlNode | undefined): string {
+  const box = child(data, "w:checkBox");
+  if (box) return isOn(child(box, "w:checked") ?? child(box, "w:default")) ? "☒" : "☐";
+  const list = child(data, "w:ddList");
+  if (!list) return "";
+  const entries = elements(list, "w:listEntry");
+  const at = (name: string) =>
+    intIn(child(list, name)?.attrs["w:val"] ?? "", 0, entries.length - 1);
+  return entries[at("w:result") ?? at("w:default") ?? 0]?.attrs["w:val"] ?? "";
+}
+
 const sameMarks = (a: Marks, b: Marks) =>
   a.bold === b.bold &&
   a.italic === b.italic &&
@@ -1428,7 +1527,9 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxDocument> {
 async function read(bytes: Uint8Array): Promise<DocxDocument> {
   const zip = openZip(bytes);
   const top = await relsOf(zip, "");
-  const main = [...top.values()].find((rel) => relKind(rel.type) === "officeDocument");
+  const main = [...top.values()].find(
+    (rel) => relKind(rel.type) === "officeDocument" && !rel.external,
+  );
   const part = main ? resolveTarget("", main.target) : "word/document.xml";
   const document = await partOf(zip, part);
   const body = document && child(document, "w:body");
@@ -1545,10 +1646,12 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     const byId = new Map<string, XmlNode>();
     for (const note of elements(root, `w:${kind}`))
       if (!byId.has(note.attrs["w:id"] ?? "")) byId.set(note.attrs["w:id"] ?? "", note);
-    builder.readPart(name, await relsOf(zip, name));
+    const noteRels = await relsOf(zip, name);
     for (const { id, number } of wanted) {
       const note = byId.get(id);
-      if (note) notes.push({ number, blocks: builder.blocksOf(note, 1) });
+      if (!note) continue;
+      builder.readPart(name, noteRels);
+      notes.push({ number, blocks: builder.blocksOf(note, 1) });
     }
   }
   notes.sort((a, b) => a.number - b.number);
@@ -1570,7 +1673,9 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
       try {
         const data = await zip.read(target, MAX_PICTURE_BYTES);
         const type = data && pictureTypeOf(data);
-        if (data && type) picture = { type, bytes: data };
+        // Check the header before either the preview or the Library cover decodes the picture.
+        if (data && type && isReducedPictureArea(pictureDimensions(type, data)))
+          picture = { type, bytes: data };
       } catch {
         // Past its bound, or not what it says: not drawn.
       }
@@ -1726,5 +1831,6 @@ const LEFT_ORDER: Left[] = [
   "objects",
   "linked-pictures",
   "other-pictures",
+  "symbols",
   "macros",
 ];

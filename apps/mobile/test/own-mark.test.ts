@@ -2,7 +2,7 @@
 // for `sudo`'s answer there and for the administrator's Terminal, the owner's app as a client of its
 // own, and this iPhone on the phone's own engine client.
 import { randomUUID } from "node:crypto";
-import { AttachmentStore, type ClawtrateState } from "@clawtrate/core";
+import { AttachmentStore, createStore, type ClawtrateState } from "@clawtrate/core";
 import {
   createEngineClient,
   EngineRefusal,
@@ -32,12 +32,16 @@ import {
   type MarkEngine,
   type OwnMarkState,
 } from "../src/own-mark.ts";
+import type { Runtime } from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
 /** What went on the clipboard. */
 const copied = vi.hoisted(() => [] as string[]);
 const WINDOW = vi.hoisted(() => ({ fontScale: 1, width: 390, height: 844 }));
 
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
@@ -61,6 +65,12 @@ vi.mock("react-native-safe-area-context", () => ({
 vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => !!copied.push(text),
+}));
+// What Copy loads may reach the app's runtime, whose iOS host doesn't load in Node.
+vi.mock("../src/host/index.ts", () => ({
+  createIosHost: () => {
+    throw new Error("the unit tests start no iOS host");
+  },
 }));
 
 const PROGRAM = "/opt/clawtrate/bin/clawtrate-engine";
@@ -728,6 +738,26 @@ describe("#4146: another device marked as the owner's own", () => {
       ]),
     );
   });
+});
+
+it("#4280: with a Mac's two engines paired, a device marked as yours is said to be on the one that marked it", () => {
+  const machines = createStore<readonly Runtime[]>([]);
+  const told: ((marked: { deviceId: string; name: string; app: boolean }) => void)[] = [];
+  const engine = (withApp: boolean) => ({
+    machines,
+    client: { state: { connection: { gatewayId: `mark-${withApp}`, computer: "Studio" } } },
+    redact: (text: string) => text,
+    engineSession: { computer: "Studio", named: true, withApp },
+    ownMark: { onDeviceMarked: (each: (typeof told)[number]) => (told.push(each), () => {}) },
+  });
+  const both = [false, true].map(engine) as unknown as Runtime[];
+  machines.set(both);
+  const said: string[] = [];
+  onTestFinished(sayMarks(both, (text) => said.push(text)));
+  for (const tell of told) tell({ deviceId: "macbook", name: "MacBook", app: false });
+  const line = (where: string) =>
+    `MacBook was marked as yours on ${where}. If that wasn't you, remove it under Paired devices.`;
+  expect(said).toEqual([line("Studio"), line("Studio (while Clawtrate is open)")]);
 });
 
 describe("#4146: the iPhone app says it shows a code", () => {

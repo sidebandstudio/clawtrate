@@ -1,6 +1,6 @@
 // The skill or command chosen from "/" for a message not sent yet, kept with its draft (#5062).
 import type { MenuRow } from "@clawtrate/core";
-import { beforeEach, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { followDraft } from "../src/Composer.tsx";
 import { readDraftChips, writeDraftChips } from "../src/draft-chips.ts";
 import { forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
@@ -59,6 +59,76 @@ it("#5062: a command chosen or removed in another window on the same draft is re
   expect(readDraftChips("windows|otto-task")).toBe(there);
   kept.delete(at);
   expect(readDraftChips("windows|otto-task")).toEqual([]);
+});
+
+describe("#7822: two windows choose a skill for one message", () => {
+  const skill = (name: string): MenuRow => ({ ...WEATHER, name, insert: `/${name}` });
+  const names = (key: string) => readDraftChips(key).map(({ name }) => name);
+  /** What another window has the browser keep. */
+  const elsewhere = (key: string, ...chosen: string[]) =>
+    chosen.length === 0
+      ? kept.delete(`clawtrate.draft-chips.${key}`)
+      : kept.set(`clawtrate.draft-chips.${key}`, JSON.stringify(chosen.map(skill)));
+  const keptThere = (key: string) =>
+    JSON.parse(kept.get(`clawtrate.draft-chips.${key}`) ?? "[]").map(
+      ({ name }: MenuRow) => name,
+    ) as string[];
+  let full: { mockRestore(): void };
+  beforeEach(() => {
+    full = vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+  });
+
+  it("#7822: with storage full, the one chosen here stays as the other window picks another, and both are kept once there is room", () => {
+    const key = "full|otto-task";
+    writeDraftChips(key, [skill("weather")]);
+    elsewhere(key, "tides");
+    expect(names(key)).toEqual(["tides", "weather"]);
+    expect(readDraftChips(key)).toBe(readDraftChips(key));
+    elsewhere(key, "moon");
+    expect(names(key)).toEqual(["moon", "weather"]);
+    expect(keptThere(key)).toEqual(["moon"]);
+
+    full.mockRestore();
+    writeDraftChips(key, readDraftChips(key));
+    expect(keptThere(key)).toEqual(["moon", "weather"]);
+  });
+
+  it("#7822: one the other window sent or removed goes here too, and never comes back", () => {
+    const key = "sent|otto-task";
+    elsewhere(key, "weather");
+    writeDraftChips(key, [...readDraftChips(key), skill("tides")]);
+    elsewhere(key);
+    expect(names(key)).toEqual(["tides"]);
+    full.mockRestore();
+    writeDraftChips(key, readDraftChips(key));
+    expect(keptThere(key)).toEqual(["tides"]);
+  });
+
+  it("#7822: the one chosen here goes once it is sent or removed here, and the other window's stays", () => {
+    const key = "gone|otto-task";
+    const weather = skill("weather");
+    writeDraftChips(key, [weather]);
+    elsewhere(key, "tides");
+    writeDraftChips(
+      key,
+      readDraftChips(key).filter((chip) => chip !== weather),
+    );
+    expect(names(key)).toEqual(["tides"]);
+    elsewhere(key, "moon");
+    expect(names(key)).toEqual(["moon"]);
+  });
+
+  it("#7822: both go along from a new bot's stand-in draft to the listed conversation", () => {
+    writeDraftChips("along|stand-in", [skill("weather")]);
+    elsewhere("along|stand-in", "tides");
+    full.mockRestore();
+    followDraft("along", null, "stand-in", "listed");
+    expect(names("along|listed")).toEqual(["tides", "weather"]);
+    expect(keptThere("along|listed")).toEqual(["tides", "weather"]);
+    expect(names("along|stand-in")).toEqual([]);
+  });
 });
 
 it("#5062: a skill still being attached is kept for this page alone", () => {

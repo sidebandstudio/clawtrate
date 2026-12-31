@@ -8,15 +8,24 @@
 import {
   DRAFT_DISCARD_EMOJI,
   drawsDraftCard,
+  gatewayStamp,
+  HostReplyLost,
   MAX_OUTBOX,
   namesOutgoing,
+  newSendId,
   refusedWeekLimit,
   saidErrorRows,
+  sameStamp,
+  takenBackSend,
+  unansweredSend,
+  unsureSend,
   type MessageReaction,
   type OutgoingMessage,
+  type Task,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
+import { readReplyTags } from "@clawtrate/engine/reply-tags";
 import {
   createContext,
   memo,
@@ -32,23 +41,51 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useBridge, useClawtrateSelector } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
+import { haptic } from "./haptics.ts";
+import { composing } from "./held-keys.ts";
+import { newDraft, type Draft } from "./routines/draft.ts";
+import { Editor, type EditorTarget } from "./routines/Editor.tsx";
 import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { pressPlace } from "./press-place.ts";
 import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
 import { wordsShown } from "./cards/question-draft.ts";
+import { typedMarkup } from "./reply-markup.ts";
 import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { messageOfWords, namedAfter, quotedAs, type Sent } from "./whose.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
-import { ShelfRow } from "./Composer.tsx";
-import { readDraft, writeDraft } from "./kept-drafts.ts";
+import { cameBack } from "./came-back.ts";
+import {
+  CAME_BACK,
+  ShelfRow,
+  TAKEN_BACK,
+  UNCONFIRMED,
+  useWhyBack,
+  whyCameBack,
+} from "./Composer.tsx";
+import { endWhy, sayWhy, whyBack, type Why } from "./draft-why.ts";
+import { readDraft, unkeptDrafts, writeDraft } from "./kept-drafts.ts";
+import { savedViewer } from "./saved-answers.ts";
+import { withoutSent } from "./secret-draft.ts";
+import {
+  alreadyBack,
+  keepSend,
+  recoverSends,
+  type Became,
+  type KeptSend,
+  type MarkReturn,
+} from "./kept-sends.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
+import { SentLinkActionsContext } from "./ThreadLink.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { MessageWords } from "./MessageBoundary.tsx";
+import { sentText } from "./menu-rows.ts";
 import { NewerNote } from "./search/found.tsx";
+import { ChatOrigin } from "./chat-origin.ts";
+import { OpenTaskContext } from "./cards/context.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
 import { WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { saveFilesWord } from "./message-files.ts";
@@ -63,6 +100,7 @@ import {
 } from "./whole-text.tsx";
 import {
   itemText,
+  MAKE_ROUTINE,
   messageOf,
   REACTIONS,
   reactionName,
@@ -73,8 +111,11 @@ import {
   replyQuoteWords,
   userCut,
   type CutRef,
+  BRANCH_TASK,
+  branchReplies,
   type MessageRef,
 } from "./message-words.ts";
+import { wordsToCopy } from "./words-to-copy.ts";
 
 // The words and the message a Copy takes live in `message-words.ts`, which the phone reads too.
 export { itemText, messageOf, REACTIONS, userCut, type MessageRef };
@@ -86,6 +127,7 @@ const LONG_PRESS_SLOP = 10;
 
 type MessageEnv = {
   taskKey: string;
+  branchBot?: string | undefined;
   transcript: Transcript;
   botName: string;
   /** This person may write in the chat: reacting and replying are offered. */
@@ -99,13 +141,26 @@ type MessageEnv = {
   connected: boolean;
   openThread: (messageId: string, from: HTMLElement | null) => void;
   announce: (text: string) => void;
+  /** The bot a routine made from this person's message is for, where they may (`routineBotOf`). */
+  routineBot?: string | null | undefined;
+  /** The engine keeps the files a routine is given. */
+  keepsFiles?: boolean | undefined;
+  /** The chat it is, also while no list has it: whose files such a routine's words may name. */
+  task?: Task | undefined;
 };
 
 const MessageContext = createContext<MessageEnv | null>(null);
 // The toolbar and the speaker's name do not depend on the stream of text in this chat.
 // Only quotes and the open thread need the whole transcript.
-type MessageControls = Omit<MessageEnv, "transcript" | "connected"> & {
+type MessageControls = Omit<MessageEnv, "transcript" | "connected" | "routineBot" | "task"> & {
   reactions: Transcript["reactions"];
+  branch?: ((messageId: string) => Promise<void>) | undefined;
+  replies: ReadonlySet<string> | undefined;
+  /**
+   * Opens the routine editor with these words and the files of the message `filesOf` (#5961); absent
+   * where no routine can be made.
+   */
+  makeRoutine?: ((words: string, filesOf?: string) => void) | undefined;
 };
 const ControlsContext = createContext<MessageControls | null>(null);
 const RepliesContext = createContext<ReadonlyMap<string, Replies> | null>(null);
@@ -118,11 +173,114 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
     canReact = canOperate,
     openThread,
     announce,
+    routineBot,
+    keepsFiles,
     transcript: { reactions },
   } = env;
+  const bridge = useBridge();
+  const [routine, setRoutine] = useState<EditorTarget | null>(null);
+  const press = useRef(0);
+  const notice = useContext(SentLinkActionsContext)?.notice;
+  const makeRoutine = useMemo(
+    () =>
+      routineBot
+        ? (text: string, filesOf?: string) => {
+            const { routines, connection } = bridge.getState();
+            const stamp = gatewayStamp(connection);
+            const blank = newDraft(
+              routineBot,
+              routines.routines,
+              Date.now(),
+              routines.omitted === 0,
+            );
+            const mine = ++press.current;
+            const open = (more: Pick<Draft, "files"> = {}) =>
+              setRoutine({
+                mode: "new",
+                botId: routineBot,
+                from: { ...blank, text, ...more },
+                source: { chat: taskKey },
+              });
+            if (filesOf === undefined) return open();
+            const failed = (reason: string) => {
+              const title = "Couldn't make a routine.";
+              if (notice) notice({ title, reason });
+              else announce(`${title} ${reason}`);
+            };
+            bridge
+              .invoke({ type: "readMessageFiles", key: taskKey, messageId: filesOf, stamp })
+              .then(
+                (files) => {
+                  if (press.current !== mine) return;
+                  // The files are those of the engine that was asked, as it was connected then.
+                  const now = bridge.getState().connection;
+                  if (!sameStamp(gatewayStamp(now), stamp) || now.hello !== connection.hello)
+                    return failed("The connection changed meanwhile. Try again.");
+                  open({ files });
+                },
+                (error: unknown) => {
+                  if (press.current === mine)
+                    failed(error instanceof Error ? error.message : String(error));
+                },
+              );
+          }
+        : undefined,
+    [routineBot, bridge, taskKey, announce, notice],
+  );
+  const open = useContext(OpenTaskContext);
+  const captureChat = useContext(ChatOrigin);
+  const { branchBot, connected } = env;
+  const branching = useRef(false);
+  const branch = useMemo(() => {
+    if (!branchBot || !connected || !canOperate || !open) return;
+    return async (messageId: string) => {
+      if (branching.current) return;
+      branching.current = true;
+      const stillHere = captureChat();
+      try {
+        const { key } = await bridge.invoke({ type: "branchTask", key: taskKey, messageId });
+        if (stillHere()) open(branchBot, key, "compose");
+      } catch (error) {
+        announce(error instanceof Error ? error.message : String(error));
+      } finally {
+        branching.current = false;
+      }
+    };
+  }, [branchBot, connected, canOperate, open, bridge, taskKey, announce, captureChat]);
+  const replies = useMemo(
+    () => branch && branchReplies(env.transcript),
+    [branch, env.transcript.items],
+  );
+  // Another chat, or none: a press that still waits for its files opens nothing.
+  useEffect(() => () => void press.current++, [makeRoutine]);
+  const closeRoutine = useCallback(() => setRoutine(null), []);
   const controls = useMemo(
-    () => ({ taskKey, botName, canOperate, canReact, openThread, announce, reactions }),
-    [taskKey, botName, canOperate, canReact, openThread, announce, reactions],
+    () => ({
+      taskKey,
+      botName,
+      canOperate,
+      canReact,
+      openThread,
+      announce,
+      reactions,
+      branch,
+      replies,
+      makeRoutine,
+      keepsFiles,
+    }),
+    [
+      taskKey,
+      botName,
+      canOperate,
+      canReact,
+      openThread,
+      announce,
+      reactions,
+      makeRoutine,
+      branch,
+      replies,
+      keepsFiles,
+    ],
   );
   // Most chats have no threads. Leave their links asleep as each token arrives.
   const threads = threadsOf(env.transcript);
@@ -133,7 +291,47 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
           {children}
         </RepliesContext.Provider>
       </ControlsContext.Provider>
+      {routine && (
+        <RoutineFromMessage
+          target={routine}
+          chat={env.task}
+          onClose={closeRoutine}
+          announce={announce}
+        />
+      )}
     </MessageContext.Provider>
+  );
+}
+
+/**
+ * The routine editor as Make routine opens it: a new routine of the chat's bot with the message's
+ * words, which the person names, schedules and creates there. Cancel leaves the chat as it was.
+ */
+function RoutineFromMessage({
+  target,
+  chat,
+  onClose,
+  announce,
+}: {
+  target: EditorTarget;
+  /** The message's chat, whose files the words may name. */
+  chat: Task | undefined;
+  onClose: () => void;
+  announce: (text: string) => void;
+}) {
+  const state = useClawtrateState();
+  return (
+    <Editor
+      state={state}
+      target={target}
+      openChat={chat ?? null}
+      onClose={onClose}
+      onSaved={() => {
+        onClose();
+        haptic("confirm");
+        announce("Routine created");
+      }}
+    />
   );
 }
 
@@ -391,6 +589,10 @@ function nearestFree(
   return best;
 }
 
+/** Said, and shown under the reply for a moment. */
+const ANSWER_SAVED = "Answer saved. It's in Search, under Saved.";
+const SAVED_NOTE_MS = 4000;
+
 /**
  * React, reply and more, shown beside a message while it is hovered, while focus is in
  * them, or after a touch and hold. One tab stop: Left and Right move between them. A message with
@@ -416,11 +618,15 @@ export function MessageActions({
   const reads = useWholeReadsContext();
   const bridge = useBridge();
   const [menu, setMenu] = useState<null | "react" | "more">(null);
+  const [saveNote, setSaveNote] = useState<null | "saved" | "failed">(null);
+  useEffect(() => {
+    if (saveNote !== "saved") return;
+    const timer = setTimeout(() => setSaveNote(null), SAVED_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [saveNote]);
   const [place, setPlace] = useState<Placement | null>(null);
   const [held, setHeld] = useState(false);
   const [hovered, setHovered] = useState(false);
-  /** A finger opened the bar, which keeps its buttons where a touch reaches them. */
-  const touched = useRef(false);
   const bar = useRef<HTMLDivElement>(null);
   const reactRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -476,8 +682,8 @@ export function MessageActions({
     const height = toolbar.offsetHeight;
     // A mouse on a touch screen still gets the larger hit areas. Leave another 2 px because
     // the browser can give a touch within a pixel of an edge to what lies past it.
-    const scroller =
-      touched.current || role !== "user" ? turn.closest<HTMLElement>(".transcript") : null;
+    const touched = turn.dataset.touchActions === "true";
+    const scroller = touched || role !== "user" ? turn.closest<HTMLElement>(".transcript") : null;
     const shown = scroller ? shownOf(scroller) : null;
     const reach = scroller ? reachPast(toolbar) : 0;
     const first = shown ? shown.top + reach + 2 - turnBox.top : -Infinity;
@@ -530,14 +736,14 @@ export function MessageActions({
     // Under the bubble: its reactions and replies link, as far as a touch on them reaches. As in
     // takenIn, only one whose touch area can reach where the transcript shows has its style read.
     let under = box.bottom;
-    if (touched.current && shown)
+    if (touched && shown)
       for (const each of turn.querySelectorAll(CONTROLS)) {
         const at = each.getBoundingClientRect();
         if (toolbar.contains(each) || at.top < box.bottom || !meets(at, shown, TOUCH_REACH))
           continue;
         under = Math.max(under, touchArea(each).bottom);
       }
-    const lowest = under - turnBox.top + (touched.current ? reach + 2 : 0);
+    const lowest = under - turnBox.top + (touched ? reach + 2 : 0);
     const kept = Number.parseFloat(turn.style.paddingBottom) || 0;
     const below = { top: Math.max(lowest, turnBox.height - kept), left: corner };
     const places = [
@@ -576,6 +782,20 @@ export function MessageActions({
         blocked.filter((area) => !after.includes(area)),
       )
     ) {
+      // A multi-line reply can leave room beside a heading or short line. Use a gap
+      // inside this reply before moving the next message to fit the toolbar.
+      const within = nearestFree(
+        below,
+        leftmost,
+        rightmost,
+        Math.max(first, top),
+        Math.min(last, box.bottom - turnBox.top - height),
+        blocked,
+      );
+      if (within) {
+        setPlace(within);
+        return;
+      }
       turn.style.paddingBottom = `${kept + Math.max(...pushed.map((area) => below.top - area.top))}px`;
       setPlace(below);
       return;
@@ -630,6 +850,16 @@ export function MessageActions({
     };
   }, [showing, turnRef, placeSoon]);
 
+  // Scrolling can make room below a tall reply without resizing it or moving the
+  // pointer off it. Only track a bar the pointer has already brought up.
+  useEffect(() => {
+    if (!hovered || filesOnly || role !== "assistant") return;
+    const transcript = turnRef.current?.closest(".transcript");
+    if (!transcript) return;
+    transcript.addEventListener("scroll", placeSoon);
+    return () => transcript.removeEventListener("scroll", placeSoon);
+  }, [hovered, filesOnly, role, turnRef, placeSoon]);
+
   // A finger's bar is placed again when what is drawn over the transcript comes, goes or changes
   // size: Jump to latest when a reply comes, and the status strip, which widens the transcript's
   // mask without resizing it, when the connection drops. Also when the transcript's view or its
@@ -670,20 +900,18 @@ export function MessageActions({
     // a mouse attached.
     const hovering = (event: PointerEvent) =>
       event.pointerType === "mouse" || (event.pointerType === "pen" && event.buttons === 0);
-    const onEnter = (event: PointerEvent) => {
-      if (!hovering(event)) return;
-      measure();
-      turn.dataset.hover = "true";
-      setHovered(true);
-    };
-    // A tap takes the hover away; the mouse moving on over the message brings it back.
+    // Loading older messages can put a new reply under a stationary pointer. Wait for
+    // movement before showing its actions so their space cannot shift the reading line.
     const onHover = (event: PointerEvent) => {
       if (!hovering(event)) return;
       const file = filesOnly ? (event.target as Element).closest(FILE_ROW) : null;
       // The bar of files goes along to the file the mouse is on.
       const another = file !== null && file !== row.current;
       if (another) row.current = file;
-      if (another || !turn.dataset.hover) onEnter(event);
+      if (!another && turn.dataset.hover) return;
+      measure();
+      turn.dataset.hover = "true";
+      setHovered(true);
     };
     const onFocus = (event: FocusEvent) => {
       const file = (event.target as Element).closest(FILE_ROW);
@@ -696,7 +924,6 @@ export function MessageActions({
       delete turn.dataset.hover;
       setHovered(false);
     };
-    turn.addEventListener("pointerenter", onEnter);
     turn.addEventListener("pointermove", onHover);
     turn.addEventListener("pointerleave", onLeave);
     // Touch and hold on the message shows its actions; a tap elsewhere hides them. The finger that
@@ -720,7 +947,8 @@ export function MessageActions({
       stop();
       // The transcript can scroll before its scroll event comes: a message that moved opens nothing.
       if (moved()) return;
-      touched.current = true;
+      // Size the bar for the finger before measuring it, even on a laptop with a mouse.
+      turn.dataset.touchActions = "true";
       measure();
       setHeld(true);
       if (!filesOnly) return;
@@ -808,7 +1036,6 @@ export function MessageActions({
     turn.addEventListener("pointerdown", onDown);
     return () => {
       end();
-      turn.removeEventListener("pointerenter", onEnter);
       turn.removeEventListener("pointermove", onHover);
       turn.removeEventListener("pointerleave", onLeave);
       turn.removeEventListener("pointerdown", onDown);
@@ -821,8 +1048,9 @@ export function MessageActions({
 
   useEffect(() => {
     if (!held) {
-      if (!touched.current) return;
-      touched.current = false;
+      const turn = turnRef.current;
+      if (!turn?.dataset.touchActions) return;
+      delete turn.dataset.touchActions;
       // A mouse still over the message, or focus in the bar, keeps it shown: at its usual place.
       if (bar.current && getComputedStyle(bar.current).pointerEvents !== "none") measure();
       return;
@@ -882,7 +1110,17 @@ export function MessageActions({
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
   const copyWhole = (of: MessageRef) =>
     wholeMessageText(of, reads).then(
-      (text) => copy(text, "text", htmlOfMarkdown(text)),
+      (text) =>
+        copy(
+          wordsToCopy(text),
+          "text",
+          htmlOfMarkdown(
+            text,
+            of.role === "user" ? typedMarkup() : readReplyTags,
+            of.role === "user",
+            true,
+          ),
+        ),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );
@@ -899,19 +1137,66 @@ export function MessageActions({
   const touch =
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
   const givers = message && touch ? badgesOf(message, env).filter(({ others }) => others) : [];
+  const { makeRoutine } = env;
+  const filesOf = message?.routineFiles ? messageId : undefined;
+  const forRoutine = filesOf === undefined || env.keepsFiles ? message?.routine : undefined;
+  const saved: MenuEntry[] = [];
+  if (menu === "more" && message?.role === "assistant" && message.text.trim()) {
+    const state = bridge.getState();
+    const { connection } = state;
+    const chat = state.transcripts[env.taskKey];
+    const item = chat?.items.find((each) => each.messageId === messageId);
+    if (
+      savedViewer(state) &&
+      connection.canOperate &&
+      chat?.status === "ready" &&
+      !chat.behind &&
+      item?.answerToSave &&
+      (item.runId === undefined ||
+        chat.runs.some((run) => run.id === item.runId && run.state === "completed"))
+    ) {
+      const { gatewayId, target, hello } = connection;
+      saved.push(
+        more("Save answer", () => {
+          setSaveNote(null);
+          void bridge
+            .invoke({
+              type: "saveAnswer",
+              stamp: { gatewayId, target, hello },
+              messageId,
+              saved: true,
+            })
+            .then(
+              () => {
+                setSaveNote("saved");
+                env.announce(ANSWER_SAVED);
+              },
+              () => setSaveNote("failed"),
+            );
+        }),
+      );
+    }
+  }
   const moreEntries: MenuEntry[] = [
     ...givers.map((each) => ({ kind: "line" as const, text: reactionName(each, false) })),
     ...(givers.length > 0 ? [{ kind: "rule" as const }] : []),
     ...(message
       ? [
+          ...(env.replies?.has(messageId)
+            ? [more(BRANCH_TASK, () => void env.branch?.(messageId))]
+            : []),
           more("Copy text", () => void copyWhole(message)),
+          ...saved,
+          ...(forRoutine !== undefined && makeRoutine
+            ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine, filesOf))]
+            : []),
           more("Copy message ID", () => void copy(messageId, "message ID")),
         ]
       : []),
     ...(files ? [more(saveFilesWord(files.count), files.save)] : []),
   ];
 
-  return (
+  const actions = (
     <div
       ref={bar}
       className="msg-actions"
@@ -984,6 +1269,21 @@ export function MessageActions({
         />
       )}
     </div>
+  );
+  return (
+    <>
+      {actions}
+      {saveNote === "saved" && (
+        <p className="load-note" data-tone="quiet" aria-hidden="true">
+          {ANSWER_SAVED}
+        </p>
+      )}
+      {saveNote === "failed" && (
+        <p className="load-note" role="alert">
+          Couldn't save this answer.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -1297,11 +1597,54 @@ export function ThreadView({
   const env = useMessages();
   const bridge = useBridge();
   const workMachines = useClawtrateSelector((state) => state.workMachines);
+  const runsHeld = useClawtrateSelector((state) => state.runsHeld === true);
   const text = useSyncExternalStore(onThreadDraft, () => readDraft(draftKey));
   const setText = (next: string | ((current: string) => string)) => {
     writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
     threadListeners.forEach((listener) => listener());
   };
+  // As the message box does (#5864): on an engine a reply is kept until it is there, and asked for
+  // as its thread is opened after the app ended.
+  const engine = draftKey.startsWith('["engine:');
+  const why = useWhyBack(draftKey);
+  /** A reply that didn't go is ahead of anything typed since, as it was pressed `at`, with why. */
+  const putBack = useCallback(
+    (at: number, words: string, said: Omit<Why, "id"> | null, mark: (draft: string) => void) => {
+      const back = cameBack(draftKey, { at, text: words }, readDraft(draftKey)).text;
+      mark(back);
+      writeDraft(draftKey, back);
+      threadListeners.forEach((listener) => listener());
+      if (said) sayWhy(draftKey, said);
+    },
+    [draftKey],
+  );
+  const [taskKey, online] = [env?.taskKey, env?.connected === true];
+  useEffect(() => {
+    if (!engine || taskKey === undefined) return;
+    const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
+    const settle = (send: KeptSend, became: Became, _behind: boolean, mark: MarkReturn) => {
+      // Ended before the box was emptied: its words are there still.
+      const there = !send.emptied && readDraft(draftKey).startsWith(send.text);
+      if (became.found !== "sent") {
+        const why = send.said ?? whyCameBack(became);
+        if (alreadyBack(send, readDraft(draftKey))) {
+          if (
+            !whyBack(draftKey).some(
+              (line) => line.title === why.title && line.reason === why.reason,
+            )
+          )
+            sayWhy(draftKey, why);
+        } else if (there) sayWhy(draftKey, why);
+        else putBack(send.at, send.text, why, (draft) => mark(draft, why));
+      } else if (there) {
+        writeDraft(draftKey, withoutSent(draftKey, send.text));
+        threadListeners.forEach((listener) => listener());
+      }
+      return null;
+    };
+    const stored = () => writeDraft(draftKey, readDraft(draftKey));
+    return recoverSends([draftKey], online, ask, settle, stored);
+  }, [engine, online, taskKey, draftKey, bridge, putBack]);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const error = errors[draftKey];
   const setError = (next: string | null) => setErrors((all) => ({ ...all, [draftKey]: next }));
@@ -1394,9 +1737,14 @@ export function ThreadView({
   const stopping = run?.state === "stopping";
   const asking = questionPending(transcript, run);
   const send = async (pastWeek = false) => {
-    const body = text.trim();
+    const body = sentText([], text);
     if (!body) return;
+    const [sendId, pressed] = [newSendId(), Date.now()];
+    const none = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
+    const kept = engine ? keepSend(draftKey, { id: sendId, at: pressed, text, ...none }) : null;
+    endWhy(draftKey);
     setText("");
+    kept?.emptied();
     setError(null);
     setAtLimit(null);
     // The reply sent goes to the end, wherever the reader was, and the end is followed from there.
@@ -1410,17 +1758,35 @@ export function ThreadView({
         mode: "auto",
         attachmentIds: [],
         replyToId: messageId,
+        ...(engine && { sendId }),
+        ...(kept?.kept() && { kept: true as const }),
         ...(pastWeek && { pastWeekLimit: true as const }),
       });
       sent.current.set(answer.messageId, { id: answer.messageId, mode: "new", runId: null });
       setAdded((count) => count + 1);
     } catch (failure) {
-      // The refused words come back, ahead of anything typed since.
-      setText((current) => (current.trim() ? `${body}\n${current}` : body));
+      // The engine took it, or its chat was deleted meanwhile: nothing comes back.
+      if (unansweredSend(failure) || kept?.dropped()) return;
+      // The browser lost its host, which may have it: it is asked for once that is back.
+      const cut = failure instanceof HostReplyLost;
+      if (cut && kept?.leaves()) return;
       const reason = failure instanceof Error ? failure.message : String(failure);
       const refused = refusedWeekLimit(failure);
+      const title = unsureSend(failure)
+        ? UNCONFIRMED
+        : takenBackSend(failure)
+          ? TAKEN_BACK
+          : "Couldn't send this reply:";
+      const said = cut ? CAME_BACK.unsure : { title, reason: reason || null };
+      putBack(pressed, text, refused ? null : said, (draft) => kept?.returning(draft, said));
+      // As on recovery, try again once the copy beside the draft has freed its space.
+      if (kept && unkeptDrafts().get(draftKey) === Infinity) {
+        kept.settled();
+        writeDraft(draftKey, readDraft(draftKey));
+      }
       if (refused) setAtLimit({ refused, reason });
-      else setError(reason);
+    } finally {
+      kept?.settled();
     }
   };
   const line = (
@@ -1473,7 +1839,8 @@ export function ThreadView({
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
-          onClose();
+          // An input method's Escape ends its suggestion, not the thread (#7272).
+          if (!composing(event)) onClose();
         }
       }}
     >
@@ -1520,6 +1887,7 @@ export function ThreadView({
                 by={namedAfter(message, pending[index - 1])}
                 closed={!env.canOperate}
                 machines={workMachines}
+                runsHeld={runsHeld}
                 taskKey={env.taskKey}
                 stopping={stopping}
                 asking={asking}
@@ -1548,6 +1916,11 @@ export function ThreadView({
               Couldn't send this reply: {error}
             </p>
           )}
+          {why.map(({ id, title, reason }) => (
+            <p className="thread-error" role="alert" key={id}>
+              {title} {reason}
+            </p>
+          ))}
           {atLimit && (
             <WeekLimitRefusal
               key={draftKey}
@@ -1574,8 +1947,7 @@ export function ThreadView({
               data-keeps-words=""
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
-                  return;
+                if (event.key !== "Enter" || event.shiftKey || composing(event)) return;
                 event.preventDefault();
                 // A held key sends nothing (#5578), such as words that came back refused.
                 if (!event.repeat) void send();

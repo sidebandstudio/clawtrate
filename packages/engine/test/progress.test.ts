@@ -3,12 +3,13 @@
 import { randomUUID } from "node:crypto";
 import {
   CodexAdapter,
+  OpenWork,
   ScriptedAgent,
   type AgentAdapter,
   type MessageEvent,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createTurnRunner, Live, openRecord, type BotSetup } from "../src/index.ts";
 import { TaskAnswer } from "../src/turns/task-result.ts";
 import { normalize, playCodex } from "../../agents/test/codex/replay.ts";
@@ -31,8 +32,8 @@ async function played(
    */
   during?: (
     kind: string,
-    send: (text: string) => void,
-    press: (optionId: string) => boolean,
+    send: (text: string, inThread?: boolean) => void,
+    press: (choice: string | { text: string }) => boolean,
   ) => void,
 ) {
   const path = recordPath();
@@ -50,12 +51,17 @@ async function played(
   onTestFinished(() => runner.close());
   const taskId = taskIdOf(createTask(record));
   const kinds: string[] = [];
-  const send = (text: string) =>
-    record.commit({ id: randomUUID(), kind: "message.send", payload: { taskId, text }, at: 6000 });
-  const press = (optionId: string) => {
+  /** `inThread`: as a reply to the bot's first words. */
+  const send = (text: string, inThread = false) => {
+    const replyTo = record.snapshot(taskId).messages.find(({ role }) => role === "bot")?.id;
+    const payload = { taskId, text, ...(inThread && { replyTo }) };
+    record.commit({ id: randomUUID(), kind: "message.send", payload, at: 6000 });
+  };
+  const press = (choice: string | { text: string }) => {
     const open = record.snapshot(taskId).requests.find((each) => each.status === "open");
     if (open === undefined) return false;
-    const payload = { turnId: open.turnId, requestId: open.id, answer: { optionId } };
+    const answer = typeof choice === "string" ? { optionId: choice } : choice;
+    const payload = { turnId: open.turnId, requestId: open.id, answer };
     record.commit({ id: randomUUID(), kind: "request.answer", payload, at: 6000 });
     return true;
   };
@@ -70,13 +76,64 @@ async function played(
   await ended;
   const words = (messages: { role: string; text: string; progress?: true }[]) =>
     messages.filter((m) => m.role === "bot").map(({ text, progress }) => ({ text, progress }));
+  const messages = record.snapshot(taskId).messages;
   return {
     kinds,
-    words: words(record.snapshot(taskId).messages),
+    messages,
+    words: words(messages),
     // A reload reads the record afresh.
+    stored: () => openRecord(path).snapshot(taskId).messages,
     reloaded: () => words(openRecord(path).snapshot(taskId).messages),
   };
 }
+
+describe("#7816: the bot's words after a message sent in a thread while it works", () => {
+  const play = (inThread: boolean) => {
+    let sent = false;
+    const steps: ScriptStep[] = [
+      say("I'll look at the beds."),
+      work("look"),
+      { type: "heed", saying: "About that: " },
+      work("dig"),
+      say("All done."),
+    ];
+    return played(
+      steps,
+      new ScriptedAgent({ turns: [steps], capabilities: { canSteer: true } }),
+      (kind, send) => {
+        if (kind !== "item.changed" || sent) return;
+        sent = true;
+        send("Why?", inThread);
+      },
+    );
+  };
+  const threads = (messages: readonly { role: string; text: string; thread?: unknown }[]) =>
+    messages.filter(({ role }) => role === "bot").map(({ text, thread }) => [text, thread]);
+
+  it("#7816: only the first of them belong in its thread, also when the bot works on and after a restart", async () => {
+    const { messages, words, stored } = await play(true);
+    const first = messages.find(({ role }) => role === "bot")!;
+    const thread = messages.find(({ status }) => status === "steered")?.replyTo;
+    expect(thread).toMatchObject({ messageId: first.id, text: first.text });
+    const expected = [
+      ["I'll look at the beds.", undefined],
+      ["About that: Why?", thread],
+      ["All done.", undefined],
+    ];
+    expect(threads(messages)).toEqual(expected);
+    expect(threads(stored())).toEqual(expected);
+    expect(words[1]?.progress).toBe(true);
+  });
+
+  it("#7816: belong in no thread when it was sent to the chat", async () => {
+    const { messages } = await play(false);
+    expect(threads(messages).map(([, thread]) => thread)).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+});
 
 describe("progress notes", () => {
   it("#3704: words an action followed are progress, the words after the last action the answer", async () => {
@@ -271,6 +328,89 @@ describe("progress notes", () => {
     expect(unmarked.repeated({ phase: "partial_answer" })).toEqual([]);
     unmarked.add("b", said("b", "Last section."));
     expect(unmarked.ids).toEqual(["a", "b"]);
+  });
+
+  it("#6368: a repeated reply cannot point to commentary from before the choice was taken", () => {
+    const answer = new TaskAnswer();
+    answer.heard({ id: "bed", kind: "question" });
+    const message = { type: "message", turnId: "t", text: "Watered.", streaming: false } as const;
+    answer.add("before", { ...message, id: "before", phase: "commentary" });
+    answer.took("bed");
+    expect(answer.said).toBeUndefined();
+    answer.add("after", { ...message, id: "after", phase: "final_answer" });
+    expect(answer.questionReply).toEqual({ answeredRequest: "bed", replyId: "after" });
+  });
+
+  it("#6368: only one selected option and one whole final reply get a link", async () => {
+    const ask = {
+      type: "ask",
+      id: "bed",
+      kind: "question",
+      prompt: "Which bed?",
+      options: [{ id: "north", label: "North bed" }],
+    } as const;
+    const reply = say("Watered the north bed.");
+    const answer = async (steps: ScriptStep[], choice: string | { text: string } = "north") => {
+      const { messages } = await played(steps, undefined, (_kind, _send, press) => {
+        press(choice);
+      });
+      const given = messages.find((message) => message.answers)?.answers;
+      expect(given?.requestId).toBe("bed");
+      if (given?.replyId === undefined) return;
+      const linked = messages.find((message) => message.id === given.replyId);
+      expect(linked).toMatchObject({ role: "bot", status: "whole" });
+      return linked?.text;
+    };
+    const final = say("Watered.", { phase: "final_answer" });
+    expect(await answer([ask, reply])).toBe("Watered the north bed.");
+    const allow = { ...ask, kind: "approval", id: "allow", prompt: "Water now?" } as const;
+    expect(await answer([ask, allow, reply])).toBe("Watered the north bed.");
+    expect(await answer([allow, ask, reply])).toBe("Watered the north bed.");
+    expect(await answer([say("Which bed?"), ask, final])).toBe("Watered.");
+    const turn = await played(
+      [say("Which bed?"), ask, work("water"), final],
+      undefined,
+      (_kind, _send, press) => press("north"),
+    );
+    expect(turn.words).toEqual([
+      { text: "Which bed?", progress: true },
+      { text: "Watered.", progress: undefined },
+    ]);
+    expect(turn.messages.find((m) => m.answers)?.answers?.replyId).toBe(turn.messages.at(-1)?.id);
+    expect(await answer([ask, reply, final])).toBeUndefined();
+    expect(await answer([ask, say("I started thi", { unfinished: true })])).toBeUndefined();
+    expect(await answer([ask, reply, { ...reply, unfinished: true }])).toBeUndefined();
+    expect(
+      await answer([say("Wat", { id: "r", unfinished: true }), ask, { ...final, id: "r" }]),
+    ).toBeUndefined();
+    expect(await answer([ask, reply], { text: "North bed" })).toBeUndefined();
+    const skip = { ...ask, options: [...ask.options, { id: "decline", label: "Skip" }] };
+    expect(await answer([skip, reply], "decline")).toBeUndefined();
+    expect(await answer([ask, { ...ask, id: "again" }, reply])).toBeUndefined();
+    expect(await answer([ask, reply, { type: "end", outcome: "stopped" }])).toBeUndefined();
+    expect(await answer([ask, say("Just a part.", { phase: "partial_answer" })])).toBeUndefined();
+    expect(await answer([ask, say("Checking.", { phase: "commentary" })])).toBeUndefined();
+    expect(await answer([ask, reply, work("look")])).toBeUndefined();
+    expect(
+      await answer([ask, reply, { type: "end", outcome: "failed", failure: { kind: "other" } }]),
+    ).toBeUndefined();
+    // The answer to a secret one is in no message at all.
+    const secret = await played(
+      [{ ...ask, secret: true }, reply],
+      undefined,
+      (_kind, _send, press) => {
+        press("north");
+      },
+    );
+    expect(secret.words).toEqual([{ text: "Watered the north bed.", progress: undefined }]);
+    expect(secret.messages.filter((message) => message.answers)).toEqual([]);
+    // A program may end without closing a stream as the scripted agent normally does.
+    const settle = vi.spyOn(OpenWork.prototype, "settle").mockReturnValue([]);
+    onTestFinished(() => {
+      settle.mockRestore();
+    });
+    expect(await answer([ask, reply, say("Still working", { unfinished: true })])).toBeUndefined();
+    expect(await answer([ask, reply, say("Watered", { unfinished: true })])).toBeUndefined();
   });
 
   it("#4745: the same words after the person answered a question are said again", async () => {

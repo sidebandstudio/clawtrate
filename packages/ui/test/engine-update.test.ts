@@ -4,10 +4,12 @@
 import {
   createStore,
   initialState,
+  longRestartLine,
   type Bot,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type DesktopUpdateSnapshot,
   type EngineUpdateState,
   type Task,
   type TaskStatus,
@@ -15,7 +17,7 @@ import {
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createEngineUpdates } from "../../engine-client/src/engine-update.ts";
 import { NotAvailable } from "../../engine-client/src/errors.ts";
 import { EngineRefusal } from "../../engine-client/src/requests.ts";
@@ -23,16 +25,26 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { engineCard, engineCheckDue, workingBots } from "../src/engine-update.ts";
 import { botsElsewhere } from "../src/format.ts";
 import { footWords } from "../src/OtherComputer.tsx";
-import { stripFor } from "../src/StatusStrip.tsx";
-import { UpdateAnnouncer } from "../src/TitleBar.tsx";
+import { ComputerDetails } from "../src/settings/ComputerDetails.tsx";
+import { engineRestart, stripFor } from "../src/StatusStrip.tsx";
+import type { Machine } from "../src/setup/MachinesSection.tsx";
+import { UpdateAnnouncer, UpdateButton } from "../src/TitleBar.tsx";
 import { updateEntry } from "../src/update-entry.ts";
 import { EngineUpdate, EngineUpdatedNotice, useEngineResult } from "../src/Updates.tsx";
 
 type Node = { type: string; children: (Node | string)[] | null };
+type Instance = {
+  props: Record<string, unknown>;
+  findByProps(props: Record<string, unknown>): Instance;
+};
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): {
+  create(
+    element: unknown,
+    options?: { createNodeMock(element: { props: Record<string, unknown> }): unknown },
+  ): {
+    root: Instance;
     toJSON(): Node | Node[] | null;
     update(element: unknown): void;
     unmount(): void;
@@ -72,11 +84,128 @@ function at(
   };
 }
 
+describe("#6922: the update panel opened again after choosing to wait", () => {
+  const OFFER = { version: "0.2.0", offerId: "A" };
+  it.each<[string, Pick<DesktopUpdateSnapshot, "state" | "install">]>([
+    [
+      "Download",
+      {
+        state: { kind: "offered", releaseDate: "2026-11-16", ...OFFER },
+        install: { kind: "unavailable-in-this-build", reason: "no-verified-download" },
+      },
+    ],
+    [
+      "Restart",
+      {
+        state: { kind: "verified", size: 100, ...OFFER },
+        install: { kind: "restart-available", offerId: "A" },
+      },
+    ],
+  ])("has the keyboard itself, not the app's own %s", async (label, app) => {
+    const state = at(AVAILABLE, 1);
+    const invoke = vi.fn(async () => {});
+    const bridge = {
+      getState: () => state,
+      subscribe: () => () => {},
+      invoke,
+    } as unknown as ClawtrateBridge;
+    const nothing = async () => {};
+    const [download, restart] = [vi.fn(nothing), vi.fn(nothing)];
+    const own = vi.fn();
+    const panel = vi.fn();
+    let tree!: ReturnType<typeof create>;
+    await act(() => {
+      tree = create(
+        createElement(BridgeProvider, {
+          bridge,
+          children: createElement(UpdateButton, {
+            reading: {
+              snapshot: {
+                runningVersion: "0.1.0",
+                runningTrack: "stable",
+                selectedTrack: "stable",
+                tracks: [{ track: "stable", source: "stable.example" }],
+                revision: 1,
+                lastCheck: null,
+                pendingTrack: null,
+                preferenceIssue: null,
+                lastAttempt: null,
+                ...app,
+              },
+              pending: null,
+              localChoice: null,
+              engine: behind,
+              computer: { name: "Devbox", own: false },
+              working: false,
+              message: null,
+              retryRead: nothing,
+              chooseTrack: nothing,
+              check: nothing,
+              restart,
+              download,
+              setBackgroundDownload: nothing,
+              setIdleInstall: nothing,
+              moveToApplications: nothing,
+            },
+            waitingMessages: "",
+            onOpenUpdates: () => {},
+          }),
+        }),
+        // Only the app's own button, the one filled in this panel, can take the keyboard here.
+        {
+          createNodeMock: ({ props }) =>
+            props["data-variant"] === "primary" ? { focus: own } : null,
+        },
+      );
+    });
+    onTestFinished(() => act(() => tree.unmount()));
+    const toggle = (newState: "open" | "closed") =>
+      act(() =>
+        (
+          tree.root.findByProps({ "data-testid": "update-panel" }).props.onToggle as (
+            event: object,
+          ) => void
+        )({
+          nativeEvent: { newState },
+          currentTarget: { focus: panel },
+        }),
+      );
+    expect(tree.root.findByProps({ "data-variant": "primary" }).props.children).toBe(label);
+    await toggle("open");
+    expect(own).toHaveBeenCalledTimes(1);
+
+    // Enter on "Update when it finishes" closes the panel.
+    const hidePopover = vi.fn();
+    await act(() =>
+      (tree.root.findByProps({ "data-send": "update" }).props.onClick as (event: object) => void)({
+        detail: 0,
+        currentTarget: { closest: () => ({ hidePopover }) },
+      }),
+    );
+    expect(hidePopover).toHaveBeenCalledTimes(1);
+    await toggle("closed");
+
+    // The second Enter opens it, and a third has nothing to press.
+    await toggle("open");
+    expect(panel).toHaveBeenCalledTimes(1);
+    expect(own).toHaveBeenCalledTimes(1);
+
+    // Opened once more on purpose, the app's own button has the keyboard as before.
+    await toggle("closed");
+    await toggle("open");
+    expect(own).toHaveBeenCalledTimes(2);
+    expect(panel).toHaveBeenCalledTimes(1);
+    expect(invoke.mock.calls).toEqual([[{ type: "updateEngine" }]]);
+    expect(download).not.toHaveBeenCalled();
+    expect(restart).not.toHaveBeenCalled();
+  });
+});
+
 describe("F-790: the engine's update card", () => {
   it("offers Update engine while nothing runs, in one grey sentence", () => {
     expect(engineCard(behind, at(AVAILABLE))).toEqual({
       title: "Clawtrate 0.1.0 is available for Devbox",
-      line: "Updating restarts Clawtrate on Devbox for about a minute.",
+      line: "Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.",
       actions: [{ label: "Update Clawtrate on Devbox", send: "update", filled: true }],
     });
     // An update that came back is ready again; the notice says so.
@@ -154,13 +283,11 @@ describe("F-790: the engine's update card", () => {
       line: "Couldn't reach the update server.",
       actions: [{ label: "Try again", send: "update", filled: true }],
     });
-    // The command under Other ways, only where running it can help.
     expect(
       engineCard(behind, at({ phase: "failed", reason: "not-available", asked: true })),
     ).toEqual({
       title: "Couldn't update Clawtrate on Devbox.",
-      line: "Clawtrate on Devbox is too old to update from the app.",
-      otherWays: "Devbox",
+      line: "Clawtrate on Devbox is too old to update from here. Open it there: it offers the update.",
       actions: [],
     });
     expect(
@@ -173,7 +300,6 @@ describe("F-790: the engine's update card", () => {
       ),
     ).toMatchObject({
       line: "This Mac can't update its engine from the app.",
-      otherWays: "this Mac",
       actions: [],
     });
     expect(
@@ -181,6 +307,16 @@ describe("F-790: the engine's update card", () => {
     ).toEqual({
       title: "Couldn't update Clawtrate on Devbox.",
       line: "Clawtrate on Devbox wasn't installed from a release, so update it the way it was installed.",
+      actions: [],
+    });
+    // The Clawtrate app there runs it: the person opens it.
+    expect(
+      engineCard(
+        behind,
+        at({ phase: "failed", reason: "not-packaged", detail: "in-app", asked: true }),
+      ),
+    ).toMatchObject({
+      line: "Open Clawtrate on Devbox: it offers its own updates.",
       actions: [],
     });
     expect(engineCard(behind, at({ phase: "failed", reason: "root", asked: true }))).toMatchObject({
@@ -194,7 +330,7 @@ describe("F-790: the engine's update card", () => {
           status: "reconnecting",
         }),
       ),
-    ).toMatchObject({ line: "Clawtrate on Devbox hasn't come back after 5 minutes." });
+    ).toMatchObject({ line: "Clawtrate on Devbox hasn't come back after 25 minutes." });
   });
 
   it("#5519: a check that failed says it couldn't check, with why, and Try again only checks again", () => {
@@ -247,6 +383,56 @@ describe("F-790: the engine's update card", () => {
       title: "Couldn't update Clawtrate on Devbox.",
       actions: [{ label: "Try again", send: "update" }],
     });
+  });
+
+  it("#6416: a check of the engine that the Clawtrate app on another Mac runs says that the app updates it", () => {
+    const card = (update: Partial<EngineUpdateState>, known: typeof behind | null = null) =>
+      engineCard(
+        known,
+        at({ phase: "failed", reason: "not-packaged", ...update } as EngineUpdateState, 0, "done", {
+          ...{ computer: "Studio", serverVersion: "0.1.0", canManage: true },
+        }),
+      );
+    // Also where it is older than this app, as in the title bar's panel.
+    for (const known of [null, behind])
+      expect(card({ detail: "in-app" }, known)).toEqual({
+        title: "The Clawtrate app on Studio updates it.",
+        line: "Update the app there.",
+        actions: [],
+      });
+    // One that wasn't installed from a release, or is too old to say that the app runs it.
+    expect(card({})).toEqual({
+      title: "Couldn't check for updates on Studio.",
+      line: "Clawtrate on Studio wasn't installed from a release, so update it the way it was installed.",
+      actions: [],
+    });
+  });
+
+  it("#6416: the computer's page says that in one sentence, and that a check failed only where it did", () => {
+    const page = (update: Partial<EngineUpdateState>) => {
+      const state = at({ phase: "failed", ...update } as EngineUpdateState, 0, "done", {
+        ...{ computer: "Studio", serverVersion: "0.1.0", canManage: true },
+      });
+      const bridge = { getState: () => state, subscribe: () => () => {} };
+      return renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: bridge as unknown as ClawtrateBridge,
+          children: createElement(ComputerDetails, {
+            machine: { kind: "ssh", name: "Studio", current: true } as Machine,
+            ...{ live: true, pages: undefined, onDetails: null },
+          }),
+        }),
+      );
+    };
+    const byApp = '<small role="status">The Clawtrate app on Studio updates it.</small>';
+    const failed = "Couldn&#x27;t check for updates.";
+    const own = page({ reason: "not-packaged", detail: "in-app" });
+    expect(own).toContain(byApp);
+    expect(own).not.toContain(failed);
+    for (const other of [page({ reason: "not-packaged" }), page({ reason: "no-feed" })]) {
+      expect(other).toContain(failed);
+      expect(other).not.toContain(byApp);
+    }
   });
 
   it("#5144: says an update was cut off only when it was, with Try again beside it", () => {
@@ -308,6 +494,37 @@ describe("F-790: the engine's update card", () => {
       });
   });
 
+  it("#5505: a separate engine on the app's version offers its newer release and waits for busy bots", () => {
+    const connection = { serverVersion: "0.1.0", canManage: true };
+    const offer = { phase: "available", current: "0.1.0", newest: "0.2.0" } as const;
+    const live = at(offer, 0, "done", connection);
+    expect(engineCheckDue(null, live)).toBe(false);
+    expect(engineCard(null, live)).toMatchObject({
+      title: "Clawtrate 0.2.0 is available for Devbox",
+      actions: [{ label: "Update Clawtrate on Devbox", send: "update" }],
+    });
+    expect(
+      engineCard(null, at(offer, 1, "running", { ...connection, scopes: ["owner"] })),
+    ).toMatchObject({
+      title: "Engine 0.2.0 is available",
+      actions: [
+        { label: "Update when it finishes", send: "update" },
+        { label: "Update now", send: "now" },
+      ],
+    });
+    for (const change of [
+      { status: "reconnecting" },
+      { saved: { at: 1, tasks: [], url: null } },
+      { serverVersion: "0.0.9" },
+      { bundledEngine: true },
+      { canManage: false },
+      { onlyReads: true },
+      { cantRunComputer: true },
+    ] satisfies Partial<ClawtrateState["connection"]>[]) {
+      expect(engineCard(null, at(offer, 0, "done", { ...connection, ...change }))).toBeNull();
+    }
+  });
+
   it("is not there while the engine isn't behind and nothing is under way", () => {
     expect(engineCard(null, at())).toBeNull();
     expect(engineCard(null, at({ phase: "current", current: "0.1.0" }))).toBeNull();
@@ -327,6 +544,22 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
   const title = "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0)";
   const refused = { phase: "failed", reason: "not-available" } as const;
 
+  it("#5505: an unsupported check says why it stopped without offering an unconfirmed SSH update", () => {
+    const connection = { ...machine([kept]), serverVersion: "0.1.0", canManage: true };
+    for (const reason of ["not-available", "not-supported"] as const) {
+      const state = at({ phase: "failed", reason }, 0, "done", connection);
+      expect(engineCheckDue(null, state)).toBe(false);
+      expect(engineCard(null, state)).toMatchObject({
+        title: "Couldn't check for updates on Devbox.",
+        line:
+          reason === "not-available"
+            ? "Clawtrate on Devbox can't check for updates from here."
+            : "Clawtrate on Devbox can't start its updater. Update it the way it was installed.",
+        actions: [],
+      });
+    }
+  });
+
   it("offers the update over SSH, and never to wait for the bots", () => {
     for (const update of [
       refused,
@@ -335,7 +568,7 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
     ] as const) {
       expect(overSsh(update)).toEqual({
         title,
-        line: "Updating restarts Clawtrate on Devbox for about a minute.",
+        line: "Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.",
         actions: [{ label: "Update Clawtrate on Devbox", send: "ssh", filled: true }],
       });
       expect(overSsh(update, 1)).toEqual({
@@ -351,12 +584,22 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
     ]);
   });
 
+  it("#8540: a code-paired computer offers Update when supported and names the older copy otherwise", () => {
+    expect(overSsh(AVAILABLE, 0, [])?.actions).toEqual([
+      { label: "Update Clawtrate on Devbox", send: "update", filled: true },
+    ]);
+    expect(overSsh(refused, 0, [])).toEqual({
+      title,
+      line: "Clawtrate on Devbox is too old to update from here. Open it there: it offers the update.",
+      actions: [],
+    });
+  });
+
   it("offers it nowhere else: a computer added with a code, another one's SSH, or one that let this app go", () => {
     for (const list of [[], [{ ...kept, current: false }], [{ ...kept, revoked: true }]])
       expect(overSsh(refused, 0, list)).toEqual({
         title,
-        line: "Clawtrate on Devbox is too old to update from the app.",
-        otherWays: "Devbox",
+        line: "Clawtrate on Devbox is too old to update from here. Open it there: it offers the update.",
         actions: [],
       });
   });
@@ -367,7 +610,6 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
     const signIn = {
       title: "Couldn't update Clawtrate on Devbox.",
       line: "Clawtrate couldn't sign in to Devbox over SSH.",
-      otherWays: "Devbox",
       actions: tryAgain,
     };
     expect(overSsh({ ...failed, ssh: "sign-in" })).toEqual(signIn);
@@ -420,7 +662,7 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
     });
   });
 
-  it("says that neither version started, with another try over SSH and the command there", () => {
+  it("says that neither version started, with another try over SSH", () => {
     for (const busy of [0, 1])
       expect(
         overSsh({ phase: "failed", reason: "not-running", asked: true, ssh: "down" }, busy),
@@ -428,7 +670,6 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
         title: "Clawtrate on Devbox didn't start again after the update.",
         line: "Its bots and chats are still there. Clawtrate keeps looking for it.",
         still: "If its disk is full, make some room first.",
-        otherWays: "Devbox",
         actions: [{ label: "Try again", send: "ssh", filled: true }],
       });
   });
@@ -508,10 +749,12 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
 
 describe("#4704: the engine's update while it waits for the bots before its restart", () => {
   const waiting: EngineUpdateState = { phase: "updating", waitsForBots: true };
-  it("says it waits for the bots, with Update now while connected", () => {
+  const warning =
+    "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress.";
+  it("#7076: the restart waits up to 10 minutes and stops unfinished runs sooner with Update now", () => {
     expect(engineCard(behind, at(waiting))).toEqual({
       title: "Updating Clawtrate on Devbox…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: warning + " Update now stops them immediately.",
       actions: [{ label: "Update now", send: "now" }],
       busy: true,
     });
@@ -521,7 +764,7 @@ describe("#4704: the engine's update while it waits for the bots before its rest
     const lost = at(waiting, 0, "done", { status: "reconnecting" });
     expect(engineCard(null, lost)).toEqual({
       title: "Updating Clawtrate on Devbox…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: warning,
       actions: [],
       busy: true,
     });
@@ -550,39 +793,36 @@ describe("F-790: the engine's update, drawn", () => {
     expect(draw(at())).not.toContain("clawtrate-engine");
   });
 
-  it("#5412: keeps the command under Other ways, closed, where only that helps", () => {
+  it("#5412: shows where to open an old copy and keeps SSH retries free of commands", () => {
     for (const asked of [{}, { asked: true as const }]) {
       const html = draw(at({ phase: "failed", reason: "not-available", ...asked }));
-      const [shown, closed] = html.split('<details class="b-disclosure">');
-      expect(shown).toContain("Clawtrate on Devbox is too old to update from the app.");
-      expect(shown).not.toContain("clawtrate-engine");
-      expect(closed).toContain("Other ways</summary>");
-      expect(closed!.replace(/<[^>]*>/g, "")).toContain(
-        "Run this in Terminal on Devbox.~/.local/bin/clawtrate-engine updateCopy",
+      expect(html).toContain(
+        "Clawtrate on Devbox is too old to update from here. Open it there: it offers the update.",
       );
+      expect(html).not.toMatch(/<details|clawtrate-engine|Terminal/);
     }
-    expect(draw(at({ phase: "failed", reason: "no-feed", asked: true }))).not.toContain("<details");
-    // One that is down is started by its whole path.
     const down = { phase: "failed", reason: "not-running", asked: true, ssh: "down" } as const;
-    expect(draw(at(down)).replace(/<[^>]*>/g, "")).toContain(
-      "Run this in Terminal on Devbox.~/.local/bin/clawtrate-engine updateCopy",
-    );
+    expect(draw(at(down))).toContain("Try again");
+    expect(draw(at(down))).not.toMatch(/<details|clawtrate-engine|Terminal/);
   });
 });
 
 describe("the engine is asked before Update engine is offered", () => {
   const title = "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0)";
 
-  it("offers nothing while the check is out, and says why with only Other ways where it got no answer", () => {
+  it("offers nothing while the check is out, and says why it got no answer", () => {
     for (const update of [undefined, { phase: "checking" }] as const)
       expect(engineCard(behind, at(update))).toEqual({ title, actions: [] });
     for (const [reason, line] of [
-      ["not-available", "Clawtrate on Devbox is too old to update from the app."],
+      [
+        "not-available",
+        "Clawtrate on Devbox is too old to update from here. Open it there: it offers the update.",
+      ],
       ["not-allowed", "This device isn't allowed to update Clawtrate on Devbox."],
     ] as const)
       expect(engineCard(behind, at({ phase: "failed", reason }))).toEqual({
         ...{ title, line },
-        ...{ otherWays: "Devbox", actions: [] },
+        actions: [],
       });
     // An update the person asked for still says why it failed.
     expect(
@@ -661,7 +901,7 @@ describe("the engine is asked before Update engine is offered", () => {
     expect(
       await card(async () => ({ result: "available", current: "0.0.9", newest: "0.1.0" })),
     ).toEqual({
-      text: "Clawtrate 0.1.0 is available for DevboxUpdating restarts Clawtrate on Devbox for about a minute.Update Clawtrate on Devbox",
+      text: "Clawtrate 0.1.0 is available for DevboxUpdating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.Update Clawtrate on Devbox",
       buttons: ["Update Clawtrate on Devbox"],
       calls: ["engine.update.check"],
     });
@@ -675,17 +915,20 @@ describe("the engine is asked before Update engine is offered", () => {
     });
   });
 
-  it("says why, with the command under Other ways, where the engine has no such call or refuses it", async () => {
+  it("says why when the engine has no such call or refuses it", async () => {
     for (const [refusal, why] of [
-      [new NotAvailable(), "Clawtrate on Devbox is too old to update from the app."],
+      [
+        new NotAvailable(),
+        "Clawtrate on Devbox is too old to update from here. Open it there: it offers the update.",
+      ],
       [
         new EngineRefusal("not allowed"),
         "This device isn't allowed to update Clawtrate on Devbox.",
       ],
     ] as const)
       expect(await card(() => Promise.reject(refusal))).toEqual({
-        text: `${title}${why}Other waysRun this in Terminal on Devbox.~/.local/bin/clawtrate-engine updateCopy`,
-        buttons: ["Copy"],
+        text: `${title}${why}`,
+        buttons: [],
         calls: ["engine.update.check"],
       });
   });
@@ -721,9 +964,9 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
       ],
       [
         AVAILABLE,
-        "Clawtrate 0.1.0 is available for Devbox | Updating restarts Clawtrate on Devbox for about a minute. | Update Clawtrate on Devbox",
-        "Clawtrate 0.1.0 is available for your computer | Updating restarts Clawtrate on your computer for about a minute. | Update Clawtrate on your computer",
-        "Engine 0.0.9 is behind Clawtrate 0.1.0 | Updating restarts the engine on this Mac for about a minute. | Update engine",
+        "Clawtrate 0.1.0 is available for Devbox | Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer. | Update Clawtrate on Devbox",
+        "Clawtrate 0.1.0 is available for your computer | Updating restarts Clawtrate on your computer. This usually takes about a minute. With a long chat history it can take longer. | Update Clawtrate on your computer",
+        "Engine 0.0.9 is behind Clawtrate 0.1.0 | Updating restarts the engine on this Mac. This usually takes about a minute. With a long chat history it can take longer. | Update engine",
       ],
       [
         { phase: "current", current: "0.0.9" },
@@ -756,7 +999,7 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
       expect(said(update, MAC)).toBe(here);
     }
     expect(said({ phase: "failed", reason: "not-supported" }, over({}))).toBe(
-      "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0) | Updating restarts Clawtrate on Devbox for about a minute. | Update Clawtrate on Devbox",
+      "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0) | Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer. | Update Clawtrate on Devbox",
     );
   });
 
@@ -776,11 +1019,13 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
         "The engine runs as an administrator account, so it can't update itself.",
       ],
       "not-supported": [
-        (_: string, On: string) => `${On} can't update Clawtrate from the app.`,
+        (on: string) =>
+          `Clawtrate on ${on} can't start its updater. Update it the way it was installed.`,
         "This Mac can't update its engine from the app.",
       ],
       "not-available": [
-        (on: string) => `Clawtrate on ${on} is too old to update from the app.`,
+        (on: string) =>
+          `Clawtrate on ${on} is too old to update from here. Open it there: it offers the update.`,
         "This engine is too old to update from here.",
       ],
       "not-allowed": [
@@ -792,8 +1037,8 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
         "The engine isn't connected.",
       ],
       "not-running": [
-        (on: string) => `Clawtrate on ${on} hasn't come back after 5 minutes.`,
-        "The engine hasn't come back after 5 minutes.",
+        (on: string) => `Clawtrate on ${on} hasn't come back after 25 minutes.`,
+        "The engine hasn't come back after 25 minutes.",
       ],
       "not-packaged": [
         (on: string) =>
@@ -894,6 +1139,19 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
     await panel.end();
   });
 
+  it("#8340: a later version replaces the update result in an open panel on the same computer", async () => {
+    function Result() {
+      return useEngineResult(true)?.to ?? null;
+    }
+    const here = { gatewayId: "studio", serverVersion: "0.1.0" };
+    const panel = await mounted(createElement(Result), at(UPDATED, 0, "done", here));
+    await panel.set(at(undefined, 0, "done", here));
+    expect(panel.text()).toBe("0.1.0");
+    await panel.set(at(undefined, 0, "done", { ...here, serverVersion: "0.2.0" }));
+    expect(panel.text()).toBe("");
+    await panel.end();
+  });
+
   it("#5484: a screen reader hears Clawtrate update there, and Engine update on this Mac", () => {
     const name = (change: Partial<ClawtrateState["connection"]>) =>
       renderToStaticMarkup(
@@ -910,8 +1168,8 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
   });
 });
 
-describe("the command under Other ways", () => {
-  it("#5589: names the program with its folder, whichever computer the bots are on", () => {
+describe("when an updater cannot start", () => {
+  it("#5589: no launcher path appears, whichever computer the bots are on", () => {
     const draw = (backgroundEngine?: ClawtrateState["connection"]["backgroundEngine"]) => {
       const state = at({ phase: "failed", reason: "not-supported", asked: true });
       const connection = { ...state.connection, ...(backgroundEngine && { backgroundEngine }) };
@@ -923,11 +1181,15 @@ describe("the command under Other ways", () => {
         }),
       ).replace(/<[^>]*>/g, "");
     };
-    const whole = ".~/.local/bin/clawtrate-engine updateCopy";
-    expect(draw()).toContain(whole);
-    expect(draw({ state: "open", app: "on", launcher: true })).toContain(whole);
-    expect(draw({ state: "open", app: "on" })).toContain(whole);
-    expect(draw({ state: "open", app: "beside" })).toContain(whole);
+    for (const text of [
+      draw(),
+      draw({ state: "open", app: "on", launcher: true }),
+      draw({ state: "open", app: "on" }),
+      draw({ state: "open", app: "beside" }),
+    ]) {
+      expect(text).toContain("Update it the way it was installed.");
+      expect(text).not.toMatch(/clawtrate-engine|Terminal|Other ways/);
+    }
   });
 });
 
@@ -1027,6 +1289,37 @@ describe("F-790: the title bar's button and the window while it runs", () => {
     await act(async () => renderer.unmount());
   });
 
+  it("#385: says why a restart asked for in the title bar didn't happen, each time, once Settings has the keyboard", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const reading = (over: object) =>
+      ({
+        ...{ snapshot: null, pending: null, engineFailed: false, engineUpdating: false },
+        ...{ computer: { name: "Devbox" }, working: false, message: null, ...over },
+      }) as unknown as Parameters<typeof UpdateAnnouncer>[0]["reading"];
+    let renderer!: ReturnType<typeof create>;
+    const says = async (over: object, ms = 0) => {
+      const element = createElement(UpdateAnnouncer, { reading: reading(over) });
+      await act(async () => {
+        if (renderer) renderer.update(element);
+        else renderer = create(element);
+      });
+      await act(async () => void vi.advanceTimersByTime(ms));
+      return (renderer.toJSON() as Node).children?.join("") ?? "";
+    };
+    const message = "Another update action is in progress.";
+    expect(await says({})).toBe("");
+    for (let asked = 0; asked < 2; asked += 1) {
+      expect(await says({ fromTitleBar: true, working: true }, 1000)).toBe("");
+      expect(await says({ fromTitleBar: true, message })).toBe("");
+      expect(await says({ fromTitleBar: true, message }, 1000)).toBe(message);
+    }
+    // Asked for on the page, which says it itself.
+    expect(await says({ fromTitleBar: false, working: true }, 1000)).toBe("");
+    expect(await says({ fromTitleBar: false, message }, 1000)).toBe("");
+    await act(async () => renderer.unmount());
+  });
+
   it("#5484: names Clawtrate on another computer to its owner too, never as this Mac's own", () => {
     const devbox = {
       scopes: ["owner"],
@@ -1041,6 +1334,54 @@ describe("F-790: the title bar's button and the window while it runs", () => {
     expect(stripFor(dropped, "dropped", null, "slow")?.text).toBe(
       "Restarting Clawtrate on Devbox…",
     );
+  });
+
+  it("#5984: a long restart says below its title that it may take a while, on the card and over a chat, still with nothing to press", () => {
+    const own: Partial<ClawtrateState["connection"]> = {
+      computer: "this Mac",
+      scopes: ["owner"],
+    };
+    const long = { phase: "restarting", long: true } as const;
+    for (const [change, card, strip] of [
+      [{}, "Restarting Clawtrate on Devbox…", "Restarting Clawtrate on Devbox…"],
+      [own, "Restarting the engine…", "Engine restarting…"],
+    ] as const) {
+      const lost = { ...change, status: "reconnecting" as const };
+      expect(engineCard(null, at({ phase: "restarting" }, 0, "done", lost))).toEqual({
+        title: card,
+        actions: [],
+        busy: true,
+      });
+      expect(engineCard(null, at(long, 0, "done", lost))).toEqual({
+        title: card,
+        line: longRestartLine(),
+        actions: [],
+        busy: true,
+      });
+      expect(stripFor(at(long, 0, "done", lost), "dropped", null, "slow")).toEqual({
+        tone: "busy",
+        text: strip,
+        more: longRestartLine(),
+        action: null,
+        countdown: false,
+        scene: true,
+        whole: true,
+      });
+    }
+  });
+
+  it("#6007: another computer's engine is known to restart only while this window follows its update and waits for it", () => {
+    const away = { status: "reconnecting" as const };
+    const restarting = at({ phase: "restarting" }, 0, "done", away);
+    for (const stage of ["opening", "slow", "trying"] as const)
+      expect(engineRestart(restarting, stage)).toEqual(
+        stripFor(restarting, "dropped", null, stage),
+      );
+    for (const stage of ["unreached", "stopped", null] as const)
+      expect(engineRestart(restarting, stage)).toBeNull();
+    expect(engineRestart(at({ phase: "updating" }, 0, "done", away), "slow")).toBeNull();
+    expect(engineRestart(at(undefined, 0, "done", away), "slow")).toBeNull();
+    expect(engineRestart(at({ phase: "restarting" }, 0, "done"), "slow")).toBeNull();
   });
 
   it("says that it restarts where the connection is lost, as a calm wait with nothing to press", () => {

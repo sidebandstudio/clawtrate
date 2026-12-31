@@ -29,6 +29,11 @@ const ON = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const FIRST = "scene=first-bot&access=admin&accounts=none";
 const NO_FEED =
   "Couldn't reach the update server. Check your internet connection, then press Try again.";
+const LONG_LINE =
+  "This is taking longer than usual. With a long chat history it can take up to 25 minutes. Your chats are safe.";
+/** What stands at the message box while they are away: on a restart, and otherwise. */
+const AFTER_RESTART = "You can keep writing. Sending works again after the restart.";
+const AWAY = "Can't reach this bot's computer right now.";
 const PORT_TAKEN =
   "Another program on this Mac is in the way (port 4790). Quit it, or restart this Mac, then press Try again.";
 
@@ -192,7 +197,7 @@ async function computers(page: Page, background: string, theme?: Theme, answer?:
   return settings;
 }
 
-const NOT_STARTED = "The new version didn't start. Your data is as it was before the update.";
+const NOT_STARTED = "The new version didn't start. Your data was put back.";
 
 /**
  * Each state the cover shows, its words and buttons, and what the rail's foot says.
@@ -273,8 +278,22 @@ const STATES: {
     name: "held-no-copy",
     foot: "Not connected",
     title: "Your bots on this Mac couldn't finish updating",
-    line: "Your data couldn't be backed up first, so nothing was changed. You can go back to version 1.4.0. To try the update again, make room on this Mac, then restart it.",
+    line: "Your data couldn't be backed up first, so the update wasn't installed. You can go back to version 1.4.0. To try the update again, make room on this Mac, then restart it.",
     buttons: ["Go back to 1.4.0", "Open without them"],
+  },
+  {
+    name: "held-copy-gone",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: "Restart this Mac, then press Try again.",
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "held-blocked",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: "Another program is using ~/.clawtrate-engine/engine-start.json. Your data is safe. The update tries again by itself every five minutes. If this keeps happening, restart this Mac.",
+    buttons: ["Try again", "Open without them"],
   },
   {
     name: "going-back",
@@ -311,6 +330,20 @@ const STATES: {
     title: "Your bots on this Mac need an update",
     line: "This can take a few minutes.",
     buttons: ["Updating…", "Open without them"],
+  },
+  {
+    name: "restarting",
+    foot: "Restarting…",
+    title: "Restarting your bots on this Mac…",
+    line: "This can take a few minutes.",
+    buttons: ["Open without them"],
+  },
+  {
+    name: "restarting-long",
+    foot: "Restarting…",
+    title: "Restarting your bots on this Mac…",
+    line: LONG_LINE,
+    buttons: ["Open without them"],
   },
   {
     name: "update-waits",
@@ -814,6 +847,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(phone.locator(".command")).toHaveCount(1);
       });
 
+    test("#5752: a key that can't be read has Try again as the main button on this Mac's page, and the next try makes the code", async ({
+      page,
+    }) => {
+      const settings = await notYet(page, "Computers", "dark", true);
+      await drop(page, OPEN, { ...NOT_YET, tunnel: { on: true, available: true } });
+      await page.evaluate(() => {
+        type Host = { invoke(command: { type: string }): Promise<unknown> };
+        const fixture = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        let asks = 0;
+        fixture.invoke = async (command) => {
+          if (command.type !== "otherComputerPhoneCode") return invoke(command);
+          if (++asks <= 2) return { kind: "no-key", why: "unreadable" };
+          return {
+            kind: "made",
+            link: "clawtrate://pair?host=homelab.example.com&code=PICTURESONLYABCDEFGH",
+            expiresAtMs: Date.now() + 5 * 60_000,
+          };
+        };
+      });
+      await page.evaluate(() => (window as unknown as { listed: () => void }).listed());
+      await settings.getByTestId("settings-your-phone").click();
+      // Your iPhone asks for a code itself, which the key stops.
+      const phone = settings.getByTestId("other-phone");
+      await expect(phone.getByRole("button")).toHaveText(["Try again", "Make a new key"]);
+      await expect(phone.getByRole("alert")).toHaveText(/^Clawtrate can't read the key/);
+      await picture(page, `background-key-unreadable-dark-${size.name}.png`);
+      const again = phone.getByRole("button", { name: "Try again" });
+      await again.click();
+      await expect(phone.getByRole("alert")).toHaveText(/^Tried again, with the same result\./);
+      await expect(again).toBeFocused();
+      await again.click();
+      await expect(phone.getByRole("button", { name: "Copy code" })).toBeVisible();
+      expect(await presses(page)).toEqual([]);
+    });
+
     for (const theme of ["dark", "light"] as const)
       test(`#5146: this Mac's page names the port another program is using, and Try again makes the code once it is free, ${theme}`, async ({
         page,
@@ -870,8 +939,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             if (!lost)
               return {
                 kind: "made",
-                code: "MADEUPCODE",
-                host: null,
+                code: "MADEUPCODEABCDEFGHIJ",
+                host: "studio.example.net",
+                engineId: "12345678-1234-4567-8901-123456789abc",
+                key: "A".repeat(43),
                 expiresAt: Date.now() + 60_000,
               };
             lost = false;
@@ -882,7 +953,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const card = settings.getByTestId("work-code");
         await card.getByRole("button", { name: "Make a code" }).click();
         await lostKey(page, card, `background-lost-key-add-${theme}-${size.name}.png`);
-        await expect(card.getByTestId("work-code-text")).toHaveText("MADEUPCODE");
+        await expect(card.getByRole("button", { name: "Copy code" })).toBeVisible();
+        await expect(card).not.toContainText("MADEUPCODEABCDEFGHIJ");
       });
 
     for (const theme of ["dark", "light"] as const)
@@ -1049,6 +1121,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "key-gone",
         "This Mac lost the key your devices check. To let devices in, make a new key.",
       ],
+      [
+        "wifi-key-unreadable",
+        "key-unreadable",
+        "Clawtrate can't read the key your devices check. Restart this Mac, then press Try again.",
+      ],
     ] as const)
       test(`#4124: on the Wi-Fi, the page says why phones weren't let in and what to do next, until it is opened again (${name})`, async ({
         page,
@@ -1145,7 +1222,17 @@ test.describe("When this Mac's background bots count as on screen", () => {
     await ready(page);
     await page.evaluate(() => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
-      clawtrateFixture.setState((state) => ({ ...state, bots: [], tasksByBot: {} }));
+      // Another engine than the one whose chat is open: that chat would stay (#7283).
+      clawtrateFixture.setState((state) => {
+        const connection = { ...state.connection, gatewayId: "engine-without-bots" };
+        const { gatewayId, target, connectedAt } = connection;
+        const read = { gatewayId, target, connectedAt };
+        return {
+          ...state,
+          ...{ connection, bots: [], tasksByBot: {} },
+          discovery: { ...state.discovery, tasksRead: read, botsRead: read },
+        };
+      });
     });
     const first = page.getByRole("heading", { name: "Set up your first bot" });
     await expect(first).toBeVisible();
@@ -2092,6 +2179,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await drop(page, { state: "stopped", service: true, launcher: true, app: "on" });
       await expect(strip.getByRole("button")).toHaveText("Start");
       await expect(why).toHaveCount(0);
+    });
+
+    test("#6007: the strip over the chat says that an update restarts the bots, then that it may take a while, and offers Start only once it ended without them", async ({
+      page,
+    }) => {
+      await ready(page);
+      const stopped = { state: "stopped", service: true, launcher: true, app: "on" } as const;
+      const update = { state: "running", restarting: true } as const;
+      await drop(page, { ...stopped, update });
+      const strip = page.getByTestId("status-strip");
+      await expect(strip.locator("strong")).toHaveText("Restarting your bots on this Mac…");
+      await expect(strip).not.toContainText("longer than usual");
+      await expect(strip.getByRole("button")).toHaveCount(0);
+      await picture(page, `this-mac-strip-restarting-dark-${size.name}.png`);
+      await drop(page, { ...stopped, update: { ...update, long: true } });
+      await expect(strip).toContainText(LONG_LINE);
+      await expect(strip.getByRole("button")).toHaveCount(0);
+      await picture(page, `this-mac-strip-restarting-long-dark-${size.name}.png`);
+      // At the message box the same restart, and why Send waits.
+      const box = page.getByTestId("composer");
+      await page.getByTestId("composer-input").fill("Is the backup done?");
+      await expect(box.getByText(AFTER_RESTART).filter({ visible: true })).toHaveCount(1);
+      await expect(page.getByTestId("send")).toBeDisabled();
+      await expect(page.getByTestId("send")).toHaveAccessibleDescription(AFTER_RESTART);
+      await expect(page.getByText(AWAY)).toHaveCount(0);
+      await page.getByTestId("composer-input").fill("");
+      await drop(page, stopped);
+      await expect(strip).toContainText("Your bots on this Mac aren't running");
+      await expect(strip.getByRole("button")).toHaveText("Start");
+      await expect(box.getByText(AWAY).filter({ visible: true })).toHaveCount(1);
+      await expect(page.getByText(AFTER_RESTART)).toHaveCount(0);
     });
 
     test("#4124: where the app can't start the bots, the strip has Try again, which looks at once", async ({

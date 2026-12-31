@@ -3,7 +3,7 @@
 // in the gateway's own shapes (apps/desktop/src/fixture/pictures.ts, `pictures-looked`) and opens on
 // the gateway: the flag is read from the gateway's label in core
 // (packages/core/test/looked-at-pictures.test.ts), and the engine marks no picture so.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -61,6 +61,31 @@ for (const size of [WIDE, PHONE])
       await drawn(page);
       await replyInView(page);
       await picture(page, `looked-at-open-dark-${size.name}.png`);
+    });
+
+    test(`#6792: one press keeps a failed thumbnail’s explanation open at ${size.name}`, async ({
+      page,
+    }) => {
+      await open(page, "dark", "pictures-looked-odd");
+      const press = (control: Locator) => (size.phone ? control.tap() : control.click());
+      const first = lines(page).first();
+      await press(first.locator("summary"));
+      const failed = first.getByTestId("picture").nth(2);
+      await expect(failed).toHaveAttribute("data-state", "failed");
+      const about = failed.getByRole("button", { name: "About this picture" });
+      const reason = failed.getByRole("note");
+      await expect(reason).toBeHidden();
+      // At the end of the chat, growing the row on hover moves it away from the pointer.
+      const height = await failed.evaluate((box) => box.clientHeight);
+      await press(about);
+      await expect(about).toHaveAttribute("aria-expanded", "true");
+      await expect(reason).toBeInViewport();
+      expect(await failed.evaluate((box) => box.clientHeight)).toBe(height);
+      await picture(failed, `looked-at-reason-dark-${size.name}.png`);
+      await press(about);
+      await expect(reason).toBeHidden();
+      await press(failed.getByRole("button", { name: "Try again" }));
+      await expect(failed).toHaveAttribute("data-state", "shown");
     });
   });
 
@@ -203,7 +228,7 @@ test.describe("looked-at thumbnails at phone width", () => {
     await expect(page.getByRole("dialog")).toBeVisible();
   });
 
-  test("F-682: a thumbnail that couldn't be read shows its whole sentence and Try again", async ({
+  test("F-682: a failed thumbnail opens its explanation and keeps Try again in view", async ({
     page,
   }) => {
     await open(page, "dark", "pictures-looked-odd");
@@ -211,9 +236,12 @@ test.describe("looked-at thumbnails at phone width", () => {
     await first.locator("summary").click();
     const failed = first.getByTestId("picture").nth(2);
     await expect(failed).toHaveAttribute("data-state", "failed");
-    await expect(failed).toContainText(
+    const reason = failed.getByText(
       "The gateway timed out before the picture could be downloaded.",
     );
+    await expect(reason).toBeHidden();
+    await failed.getByRole("button", { name: "About this picture" }).click();
+    await expect(reason).toBeVisible();
     const again = failed.getByRole("button", { name: "Try again" });
     const [box, button] = [(await failed.boundingBox())!, (await again.boundingBox())!];
     expect(button.y).toBeGreaterThanOrEqual(box.y);

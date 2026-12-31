@@ -11,6 +11,9 @@
 // 4. `service install`, `status`, `pair`, the engine ended by its pid and started again by the
 //    system, and `service uninstall`.
 //
+// A maker's site that is down (5xx or 429) says nothing of the install: that one is asked for again
+// a few times (`install-tries.ts`), and with the site still down it is not proven.
+//
 // Each step prints one line saying what it proved; the first that does not hold ends the run with
 // one line saying why, and a failing exit. No secret, code or token is ever printed.
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
@@ -33,6 +36,7 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { WebSocket } from "ws";
+import type { AgentAdapter } from "@clawtrate/agents";
 import {
   createEngineClient,
   DEVICE_SESSION_ENDED,
@@ -41,6 +45,7 @@ import {
 } from "../../engine-client/src/index.ts";
 import {
   BASH,
+  fetchInstaller,
   httpsGet,
   INSTALL_LOCKS,
   INSTALLER_MAX_BYTES,
@@ -70,6 +75,15 @@ import {
   type KnownAgent,
   type ShellAgent,
 } from "../src/wire/frames.ts";
+import { streamsRefused } from "./install-streams.ts";
+import {
+  answered,
+  installTries,
+  timeline,
+  type Asked,
+  type Hop,
+  type Step,
+} from "./install-tries.ts";
 
 /** What this proof knows of one agent whose installer the engine runs; each path is from the home. */
 interface Proven {
@@ -186,6 +200,9 @@ const firstLine = (text: string): string =>
     .find((line) => line !== "") ?? "(nothing)";
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Asks for an install, again while its maker's site is down. */
+const trying = installTries(said, sleep);
 
 /** `probe`'s first answer that is not undefined, asked every `every` ms until `ms` have passed. */
 async function until<T>(
@@ -351,21 +368,56 @@ interface Started {
   command: string;
   args: readonly string[];
   stdio: SpawnOptions["stdio"];
+  /** As it started, why its streams aren't an installer's. */
+  refused: string | undefined;
   env: SpawnOptions["env"];
   child: ChildProcess;
 }
 
+/** Whether it only tried an installer's lock. */
+const onlyTried = (args: readonly string[]): boolean => args.slice(-2).join(" ") === "-c exit 0";
+
 /** Node's own `spawn`, with each start the engine made kept: the engine's own record of it. */
-const keeping = (started: Started[]): typeof spawn =>
+const keeping = (started: Started[], steps: Step[]): typeof spawn =>
   ((command: string, args: readonly string[], options: SpawnOptions) => {
+    const { stdio, env } = options;
+    const refused = streamsRefused(stdio);
     const child = spawn(command, [...args], options);
-    started.push({ command, args: [...args], stdio: options.stdio, env: options.env, child });
+    started.push({ command, args: [...args], stdio, refused, env, child });
+    const what = onlyTried(args) ? "a try of the lock" : "an installer or a sign-in";
+    const step: Step = { what, began: Date.now() };
+    steps.push(step);
+    child.once("exit", (code, signal) => {
+      step.ended = Date.now();
+      step.says = `ended with ${code ?? signal}`;
+    });
     return child;
   }) as unknown as typeof spawn;
 
 /** Those that started an installer: the rest only tried its lock. */
 const installersOf = (started: readonly Started[]): Started[] =>
-  started.filter(({ args }) => args.slice(-2).join(" ") !== "-c exit 0");
+  started.filter(({ args }) => !onlyTried(args));
+
+/** Keeps each look `adapter` makes in `steps`: when, and whether it found the program. */
+function keepLooks(agent: string, adapter: AgentAdapter, steps: Step[]): void {
+  const look = adapter.look?.bind(adapter);
+  if (look === undefined) return;
+  adapter.look = async (input) => {
+    const step: Step = { what: `a look at ${agent}`, began: Date.now() };
+    steps.push(step);
+    try {
+      const answer = await look(input);
+      if (!answer.found) step.says = "not found";
+      else step.says = "couldNotLook" in answer ? "there, but it could not be looked at" : "found";
+      return answer;
+    } catch (error) {
+      step.says = "failed";
+      throw error;
+    } finally {
+      step.ended = Date.now();
+    }
+  };
+}
 
 interface Owner {
   /** What the engine welcomed it with. */
@@ -436,35 +488,50 @@ async function owner(
   };
 }
 
-/** Each answer the installers' fetch got, as `host status [→ host]`: never a body. */
-const hops: string[] = [];
-/** How many bytes the body of the fetch's last complete answer held. */
-const fetched = { bytes: 0 };
+/** One engine's fetches of installers: what each answered, and the engine's own fetch that keeps it. */
+interface Fetched {
+  hops: Hop[];
+  /** How many bytes the body of the last complete answer held. */
+  bytes: number;
+  get: InstallerGet;
+}
 
 /** The engine's own fetch, its default, with each answer's status, redirect and size kept. */
-const keptGet: InstallerGet = async (url, signal) => {
-  const answer = await httpsGet(url, signal).catch((error: unknown) => {
-    hops.push(`${url.host} ${(error as NodeJS.ErrnoException).code ?? "failed"}`);
-    throw error;
-  });
-  const to = answer.location === null ? "" : ` → ${new URL(answer.location, url).host}`;
-  hops.push(`${url.host} ${answer.status}${to}`);
-  const { body } = answer;
-  async function* counted(): AsyncIterable<Uint8Array> {
-    let bytes = 0;
-    for await (const part of body) {
-      bytes += part.byteLength;
-      yield part;
-    }
-    fetched.bytes = bytes;
-  }
-  return { ...answer, body: counted() };
-};
+function keptFetch(): Fetched {
+  const kept: Fetched = {
+    hops: [],
+    bytes: 0,
+    async get(url, signal) {
+      const answer = await httpsGet(url, signal).catch((error: unknown) => {
+        kept.hops.push({
+          says: `${url.host} ${(error as NodeJS.ErrnoException).code ?? "failed"}`,
+        });
+        throw error;
+      });
+      const { body, location, status } = answer;
+      const to = location === null ? "" : ` → ${new URL(location, url).host}`;
+      kept.hops.push({ status, says: `${url.host} ${status}${to}` });
+      async function* counted(): AsyncIterable<Uint8Array> {
+        let bytes = 0;
+        for await (const part of body) {
+          bytes += part.byteLength;
+          yield part;
+        }
+        kept.bytes = bytes;
+      }
+      return { ...answer, body: counted() };
+    },
+  };
+  return kept;
+}
 
 interface Running {
   engine: Engine;
   owner: Owner;
   started: Started[];
+  /** Its looks and its starts, in order. */
+  steps: Step[];
+  fetched: Fetched;
 }
 
 /** Once a shell shows how each of these agents' programs is. */
@@ -480,25 +547,31 @@ const looked = (reached: Owner, agents: readonly BotAgent[] = KINDS): Promise<tr
 
 /**
  * The engine with the real options and the set-up the desktop's launch passes, and its owner.
- * `person`: the home folder of whom it installs for. `fetch`: what gives it each installer.
+ * `person`: the home folder of whom it installs for. `fetch`: what gives it each installer, made
+ * from the kept fetch.
  */
 async function startAsTheApp(
   home: string,
   started: Started[],
   person = homedir(),
-  fetch: InstallerGet = keptGet,
+  fetch: (kept: InstallerGet) => InstallerGet = (kept) => kept,
 ): Promise<Running> {
   const secret = randomBytes(32).toString("base64url");
+  const fetched = keptFetch();
+  const steps: Step[] = [];
+  const options = realEngineOptions({ ...process.env, HOME: person });
+  for (const [agent, adapter] of options.agents) keepLooks(agent, adapter, steps);
+  const start = setUpStarter(keeping(started, steps));
   const engine = await startEngine({
     home,
     ownerSecret: secret,
-    ...realEngineOptions({ ...process.env, HOME: person }),
-    setUp: { home: person, start: setUpStarter(keeping(started)), fetch },
+    ...options,
+    setUp: { home: person, start, fetch: fetch(fetched.get) },
   });
   const reached = await owner(engine.port, { credential: secret });
   // The first follow looks at each agent; the shell shows `looking` until it ends.
   await looked(reached);
-  return { engine, owner: reached, started };
+  return { engine, owner: reached, started, steps, fetched };
 }
 
 async function stop({ engine, owner: reached }: Running): Promise<void> {
@@ -539,16 +612,17 @@ const profiles = (home: string): Map<string, string> =>
 
 /**
  * Whether a change at `path` is one the system's own programs may have made, whatever the job did:
- * anywhere in the person's Library but `LaunchAgents`, and never a path named for an agent or its
- * maker. On the runs, the system wrote across the Library during every install, its caches,
- * containers, preferences, keychains and stores, in more folders each run, some long after the
- * installer had ended: each such change is printed, and none is counted as the installer's.
+ * anywhere in the person's Library but `LaunchAgents`, or in the photo library macOS makes and opens
+ * by itself, and never a path named for an agent or its maker. On the runs, the system wrote across
+ * the Library during every install, its caches, containers, preferences, keychains and stores, in
+ * more folders each run, some long after the installer had ended: each such change is printed, and
+ * none is counted as the installer's.
  */
 const maybeSystem = (home: string, path: string): boolean => {
   const parts = relative(home, path).split(sep);
   return (
-    parts[0] === "Library" &&
-    parts[1] !== "LaunchAgents" &&
+    ((parts[0] === "Library" && parts[1] !== "LaunchAgents") ||
+      (parts[0] === "Pictures" && parts[1] === "Photos Library.photoslibrary")) &&
     !parts.some((part) => /claude|codex|anthropic|openai|opencode|kiro|copilot/i.test(part))
   );
 };
@@ -723,6 +797,47 @@ const installAnswer = (answer: Record<string, unknown>): string => {
   return value?.result === "failed" ? String(value.reason) : String(value?.result ?? answer.reason);
 };
 
+/** One press of install: what this engine answered, and what its fetches got since the press. */
+async function pressed({ owner: reached, fetched }: Running, agent: BotAgent): Promise<Asked> {
+  fetched.hops = [];
+  fetched.bytes = 0;
+  const { hops } = fetched;
+  try {
+    const answer = await reached.call("agent.install", { agent }, INSTALL_WAIT_MS);
+    return { answer: installAnswer(answer), hops };
+  } catch (error) {
+    throw new NotProven(answered({ answer: (error as Error).message, hops }));
+  }
+}
+
+/**
+ * The same of the service's engine, which gave `answer` before any installer was seen. It fetches
+ * in a process of its own, so this is what the site answers this proof right after, asked as the
+ * engine asks.
+ */
+async function ofTheService(agent: BotAgent, answer: string): Promise<Asked> {
+  const { hops, get } = keptFetch();
+  const after = (ms: number, fn: () => void) => {
+    const timer = setTimeout(fn, ms);
+    return () => clearTimeout(timer);
+  };
+  // What it got is in `hops`, also when it failed.
+  await fetchInstaller(INSTALLERS[agent]!, after, get).catch(() => {});
+  return { answer, hops, after: true };
+}
+
+/** The starts of `agent`'s installs on record for `person`. */
+const recordsOf = (person: string, agent: BotAgent) => {
+  const spec = INSTALLERS[agent]!;
+  return startRecord(dirname(installLockFile(INSTALL_LOCKS[platform]!, person, spec)), spec.starts);
+};
+
+/** Before another try: a start the failed download left would be set aside by it, and not be seen. */
+function leftNoStart(person: string, agent: BotAgent): void {
+  const left = recordsOf(person, agent).names().length;
+  hold(left === 0, `the ${agent} download that failed left ${left} starts on record`);
+}
+
 /**
  * What `agent`'s program in the home of `person` prints first for its version, which is the fixed
  * one where the engine names one; undefined when it doesn't run.
@@ -744,19 +859,33 @@ async function programRuns(person: string, agent: BotAgent): Promise<string | un
 
 /** Two engines, each with its own home, asked at the same moment to install for the same person. */
 async function installingTwice(): Promise<void> {
-  const person = realpathSync(newFolder("person"));
-  const both = await Promise.all(
-    ["one", "two"].map((name) => startAsTheApp(join(newFolder(name), "home"), [], person)),
-  );
+  const startBoth = async () => {
+    const person = realpathSync(newFolder("person"));
+    const both = await Promise.all(
+      ["one", "two"].map((name) => startAsTheApp(join(newFolder(name), "home"), [], person)),
+    );
+    return { person, both };
+  };
+  let { person, both } = await startBoth();
   for (const agent of KINDS) {
-    const answers = await Promise.all(
-      both.map(({ owner: reached }) => reached.call("agent.install", { agent }, INSTALL_WAIT_MS)),
-    );
-    const said = answers.map(installAnswer);
-    hold(
-      said.toSorted().join(" ") === "busy installed",
-      `two engines asked at once to install ${agent} answered ${said.join(" and ")}`,
-    );
+    const what = `two engines asked at once to install ${agent}`;
+    let since = 0;
+    const { asked, why } = await trying(what, async (attempt) => {
+      if (attempt > 1) {
+        leftNoStart(person, agent);
+        // One of the two may have installed it: another try has a person and engines of its own.
+        for (const each of both) await stop(each);
+        ({ person, both } = await startBoth());
+      }
+      since = Date.now();
+      return Promise.all(both.map((each) => pressed(each, agent)));
+    });
+    const answers = asked.map(({ answer }) => answer);
+    const right = answers.toSorted().join(" ") === "busy installed";
+    if (!right)
+      for (const [n, { steps }] of both.entries())
+        said(`${agent}, engine ${n + 1} after the press: ${timeline(steps, since)}`);
+    hold(right, `${what} answered ${why}`);
     const version = await programRuns(person, agent);
     hold(version !== undefined, `${agent}, installed by one of two engines, does not run`);
     proved(
@@ -770,36 +899,36 @@ async function installingTwice(): Promise<void> {
  * An installer that ends with an error, a made-up one, and the maker's own on the second press: the
  * first leaves no start on record, so the second starts at once and installs.
  */
-async function triedAgain(lockTool: InstallLock): Promise<void> {
+async function triedAgain(): Promise<void> {
   const person = realpathSync(newFolder("person"));
   const home = join(newFolder("again"), "home");
   let fails = true;
-  const running = await startAsTheApp(home, [], person, async (url, signal) => {
-    if (!fails) return keptGet(url, signal);
+  const running = await startAsTheApp(home, [], person, (kept) => async (url, signal) => {
+    if (!fails) return kept(url, signal);
     const body = (async function* () {
       yield Buffer.from("#!/bin/bash\nexit 1\n");
     })();
     return { status: 200, location: null, body, close: () => {} };
   });
   for (const agent of KINDS) {
-    const spec = INSTALLERS[agent]!;
-    const records = startRecord(dirname(installLockFile(lockTool, person, spec)), spec.starts);
     const before = installersOf(running.started).length;
-    const press = async () =>
-      installAnswer(await running.owner.call("agent.install", { agent }, INSTALL_WAIT_MS));
     fails = true;
-    const first = await press();
+    const { answer: first } = await pressed(running, agent);
     hold(first === "installer-failed", `an installer that ended with an error answered ${first}`);
-    const left = records.names().length;
+    const left = recordsOf(person, agent).names().length;
     hold(left === 0, `the ${agent} install that failed left ${left} starts on record`);
     fails = false;
-    hops.length = 0;
-    const second = await press();
+    const { asked, why } = await trying(`the second press for ${agent}`, async (attempt) => {
+      if (attempt > 1) leftNoStart(person, agent);
+      return [await pressed(running, agent)];
+    });
+    const second = asked[0]!.answer;
     const version = await programRuns(person, agent);
+    // Over every try: one whose download failed starts no installer.
     const starts = installersOf(running.started).length - before;
     hold(
       second === "installed" && version !== undefined && starts === 2,
-      `the second press for ${agent} answered ${second} after ${starts} starts; its fetch got ${hops.join(", ") || "no answer"}`,
+      `the second press for ${agent} answered ${why}, after ${starts} starts`,
     );
     proved(
       `an installer of ${agent} that ends with an error leaves no start on record, and a second press starts it again: ${second} (${version})`,
@@ -877,23 +1006,28 @@ async function restartedMidway(lockTool: InstallLock): Promise<void> {
   };
   /** Presses install, and the installer's scope once it runs in one. */
   const press = async (agent: BotAgent): Promise<{ scope: string; answer: Promise<string> }> => {
-    let early: string | undefined;
-    // Its answer is lost when its engine is started again: the race it is in ends with this run.
-    const answer = device.call("agent.install", { agent }, INSTALL_WAIT_MS).then(installAnswer);
-    answer.then(
-      (each) => (early = each),
-      () => {},
-    );
-    const scope = await until(
-      `the ${agent} installer's start in a scope of its own`,
-      90_000,
-      () => {
-        hold(early === undefined, `agent.install ${agent} answered ${early} before it was seen`);
-        return scopeOf(home);
-      },
-      20,
-    );
-    return { scope, answer };
+    type Pressed = Asked & { going?: { scope: string; answer: Promise<string> } };
+    const what = `the install of ${agent} asked of the service`;
+    const { asked, why } = await trying(what, async (attempt): Promise<Pressed[]> => {
+      if (attempt > 1) leftNoStart(person, agent);
+      let early: string | undefined;
+      // Its answer is lost when its engine is started again: the race it is in ends with this run.
+      const answer = device.call("agent.install", { agent }, INSTALL_WAIT_MS).then(installAnswer);
+      answer.then(
+        (each) => (early = each),
+        () => {},
+      );
+      const seen = `the ${agent} installer's start in a scope of its own`;
+      const probe = () => (early === undefined ? scopeOf(home) : null);
+      const scope = await until(seen, 90_000, probe, 20).catch(async (error: Error) => {
+        throw new NotProven(answered(await ofTheService(agent, error.message)));
+      });
+      if (scope === null) return [await ofTheService(agent, early!)];
+      return [{ answer: "its installer started", going: { scope, answer } }];
+    });
+    const going = asked[0]!.going;
+    hold(going !== undefined, `agent.install ${agent} answered ${why}, before it was seen`);
+    return going;
   };
   const scripts = () => readdirSync(join(home, "installs"));
 
@@ -932,9 +1066,8 @@ async function restartedMidway(lockTool: InstallLock): Promise<void> {
       said(`the service runs a released engine, which doesn't offer ${agent}: not proven for it`);
       continue;
     }
-    const spec = INSTALLERS[agent]!;
-    const lock = installLockFile(lockTool, person, spec);
-    const records = startRecord(dirname(lock), spec.starts);
+    const lock = installLockFile(lockTool, person, INSTALLERS[agent]!);
+    const records = recordsOf(person, agent);
     const { scope } = await press(agent);
     const still = (value: 0 | 1): Promise<true> => {
       writeFileSync(join(scope, "cgroup.freeze"), String(value));
@@ -1025,7 +1158,7 @@ async function installing(home: string): Promise<void> {
     );
     await locking(lockTool);
     await installingTwice();
-    await triedAgain(lockTool);
+    await triedAgain();
     await restartedMidway(lockTool);
   }
 
@@ -1052,15 +1185,13 @@ async function installing(home: string): Promise<void> {
     const profilesBefore = profiles(person);
     const pathBefore = writablePath(person, skip);
     const appsBefore = applications();
-    hops.length = 0;
-    fetched.bytes = 0;
-    const answer = await reached.call("agent.install", { agent }, INSTALL_WAIT_MS);
+    // What is counted from here on is counted over every try.
+    const { asked, why } = await trying(`agent.install ${agent}`, async (attempt) => {
+      if (attempt > 1) leftNoStart(person, agent);
+      return [await pressed(running, agent)];
+    });
     const ended = Date.now();
-    const value = answer.value as { result?: string; reason?: string } | undefined;
-    hold(
-      answer.ok === true && value?.result === "installed",
-      `agent.install ${agent} answered ${JSON.stringify(answer.value ?? answer.reason)}; its fetch got ${hops.join(", ") || "no answer"}`,
-    );
+    hold(asked[0]!.answer === "installed", `agent.install ${agent} answered ${why}`);
     hold(
       reached.shells.some((shell) => shell.find((each) => each.agent === agent)?.installing),
       `the ${agent} row never showed installing`,
@@ -1094,10 +1225,14 @@ async function installing(home: string): Promise<void> {
       `the install of ${agent} was given other variables: ${names.filter((name) => given[name] !== wanted[name]).join(", ")}`,
     );
     const terminal = await run(BASH, ["-c", ": < /dev/tty"]);
+    hold(terminal.code !== 0, `the installer of ${agent} had a terminal`);
+    const { child, refused } = launch!;
     hold(
-      JSON.stringify(launch!.stdio) === JSON.stringify(["ignore", "ignore", "ignore"]) &&
-        terminal.code !== 0,
-      `the installer of ${agent} had a terminal, or a stream of the engine's`,
+      refused === undefined &&
+        child.stdin === null &&
+        child.stdout === null &&
+        child.stderr === null,
+      `the installer of ${agent} was given ${refused ?? "a pipe to the engine"}: ${JSON.stringify(launch!.stdio)}`,
     );
     const version = await programRuns(person, agent);
     hold(version !== undefined, `the installed ${agent} does not run`);
@@ -1108,14 +1243,14 @@ async function installing(home: string): Promise<void> {
         .map(([name, value]) => `${name}=${value}`)
         .join(
           " ",
-        )} and no terminal; the row showed installing, its look now finds the program, with no sign-in, and the program runs (${version})`,
+        )}, no input, a private file for its output and no terminal; the row showed installing, its look now finds the program, with no sign-in, and the program runs (${version})`,
     );
     const apps = applications();
     hold(apps === appsBefore, `the install of ${agent} changed Applications, now ${apps}`);
     if (platform === "darwin")
       proved(`the install of ${agent} put no app in Applications and took none away`);
     said(
-      `the ${agent} installer is ${fetched.bytes} bytes; the engine takes up to ${INSTALLER_MAX_BYTES}`,
+      `the ${agent} installer is ${running.fetched.bytes} bytes; the engine takes up to ${INSTALLER_MAX_BYTES}`,
     );
 
     const profilesAfter = profiles(person);
@@ -1161,7 +1296,7 @@ async function installing(home: string): Promise<void> {
     );
     if (meanwhile.length > 0) {
       said(
-        `${meanwhile.length} paths in ~/Library outside LaunchAgents, named for neither agent, changed meanwhile, not counted as the installer's: ${grouped(person, meanwhile)}`,
+        `${meanwhile.length} paths in ~/Library outside LaunchAgents or in the photo library, named for neither agent, changed meanwhile, not counted as the installer's: ${grouped(person, meanwhile)}`,
       );
     }
     let left = changed.filter((path) => !meanwhile.includes(path));
@@ -1213,18 +1348,15 @@ async function installing(home: string): Promise<void> {
 
     const free = await run(lockTool.tool, [...taking, "/usr/bin/true"]);
     hold(free.code === 0, `the lock ${lock} is still held: ${lockTool.tool} exited ${free.code}`);
-    const records = startRecord(dirname(lock), spec.starts).names();
+    const records = recordsOf(person, agent).names();
     hold(records.length === 0, `the install's start record is still there: ${records.length}`);
     const installs = join(home, "installs");
     const scripts = existsSync(installs) ? readdirSync(installs) : [];
     hold(scripts.length === 0, `the install left ${scripts.join(", ")} in the engine's home`);
     proved(`the ${agent} lock is released, its start record removed, and no script is left`);
 
-    const again = await reached.call("agent.install", { agent }, 60_000);
-    hold(
-      again.ok === true && (again.value as { result?: string }).result === "already",
-      `a second agent.install ${agent} answered ${JSON.stringify(again.value ?? again.reason)}`,
-    );
+    const again = await pressed(running, agent);
+    hold(again.answer === "already", `a second agent.install ${agent} answered ${answered(again)}`);
     hold(
       installersOf(started).length === before + 1,
       `a second agent.install ${agent} started a program`,

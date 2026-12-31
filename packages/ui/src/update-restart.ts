@@ -1,8 +1,11 @@
-import type {
-  ClawtrateState,
-  DesktopUpdateSnapshot,
-  DesktopUpdateState,
-  UpdateInspectionFailure,
+import {
+  endsWithEngine,
+  waitingRecording,
+  type ClawtrateState,
+  type DesktopUpdateSnapshot,
+  type DesktopUpdateState,
+  type OutgoingMessage,
+  type UpdateInspectionFailure,
 } from "@clawtrate/core";
 import { hereOf, machineName } from "./format.ts";
 import { versionLabel } from "./version-label.ts";
@@ -10,12 +13,24 @@ import { versionLabel } from "./version-label.ts";
 export { downloadBlocked } from "@clawtrate/core";
 
 type Reason = Extract<DesktopUpdateState, { kind: "handoff-failed" }>["reason"];
+const CANT_HERE = "Clawtrate can't update itself from where it is now.";
+const IN_APPLICATIONS = "Clawtrate is in Applications now.";
+export const WINDOWS_INSTALL_STEPS =
+  "To update, download the new installer, quit Clawtrate, then run it.";
+/** The same where the update didn't fit: the installer takes that room however it is started. */
+export const WINDOWS_NO_ROOM_STEPS =
+  "The update didn't fit on the disk. Free up space first, then download the new installer, quit Clawtrate and run it.";
 const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
   "windows-install-pending-trial": "Restart to update on Windows is unavailable in this build.",
+  "windows-all-users": WINDOWS_INSTALL_STEPS,
+  "windows-registration-failed": "Clawtrate couldn't check how it's installed on this PC.",
   "build-not-signed": "This build can't install updates itself.",
   "no-installer-path": "Clawtrate can't install updates on this system.",
   "windows-folder-quote":
     "This copy can't update itself because the path to its folder has an apostrophe. Download the new installer from clawtrate.dev/download/windows, quit Clawtrate, then run it.",
+  "mac-translocated": `${CANT_HERE} Move it to Applications.`,
+  "mac-translocated-finder": `${CANT_HERE} Quit Clawtrate and drag it to Applications in Finder.`,
+  "mac-in-applications": `${IN_APPLICATIONS} Quit and open it again to finish.`,
   "artifact-changed": "Couldn't verify the saved update again.",
   "mac-designated-requirement": "The update doesn't meet this app's macOS signing requirement.",
   "inspection-failed": "Couldn't finish checking the downloaded update.",
@@ -29,6 +44,22 @@ const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
   "mac-updater-refused":
     "The macOS updater refused the update before receiving it. Nothing was installed.",
 };
+
+const MOVES = {
+  "mac-translocated": "Move to Applications",
+  "mac-translocated-finder": null,
+  "mac-in-applications": "Quit and open",
+} as const;
+
+/** What to do where this copy can't update itself, and its button (#5730); null anywhere else. */
+export function misplacedLines(install: DesktopUpdateSnapshot["install"]) {
+  if (install.kind !== "unavailable-in-this-build") return null;
+  const { reason } = install;
+  const button = Object.hasOwn(MOVES, reason) ? MOVES[reason as keyof typeof MOVES] : undefined;
+  if (button === undefined) return null;
+  const title = button === "Quit and open" ? IN_APPLICATIONS : CANT_HERE;
+  return { title, line: reasons[reason as keyof typeof MOVES].slice(title.length + 1), button };
+}
 
 export function refusalLine(reason: Reason) {
   if (reason === "no-verified-download") return "";
@@ -117,16 +148,19 @@ export function handoffLocked(state: DesktopUpdateState) {
 
 /** Whether the app that handed the update off finished quitting, when it recorded that. */
 function quitLine(attempt: NonNullable<DesktopUpdateSnapshot["lastAttempt"]>) {
-  if (attempt.quit === "not-finished")
-    return " No finished quit was recorded for this update, and macOS installs it only after the app quits.";
+  if (attempt.quit === "not-finished") return " No finished quit was recorded for this update.";
+  if (attempt.quit === "not-read")
+    return " Clawtrate couldn't read whether the app finished quitting for the update.";
   if (attempt.quit !== "finished") return "";
-  if (attempt.quitMs === undefined) return " The app quit, but macOS didn't install the update.";
-  return ` The app quit for the update after ${Math.max(1, Math.round(attempt.quitMs / 1000))} s, but macOS didn't install it.`;
+  if (attempt.quitMs === undefined) return " The app finished quitting.";
+  return ` The app quit for the update after ${Math.max(1, Math.round(attempt.quitMs / 1000))} s.`;
 }
 
 export function attemptLine(
   attempt: DesktopUpdateSnapshot["lastAttempt"],
   runningTrack: DesktopUpdateSnapshot["runningTrack"],
+  /** Nothing is offered yet, so the next step is a check. */
+  unchecked = true,
 ) {
   if (!attempt) return null;
   if (attempt.running) {
@@ -136,56 +170,92 @@ export function attemptLine(
     const target = versionLabel(attempt.target, attempt.track);
     if (attempt.kind === "target-running") return `Clawtrate ${running} is running.`;
     if (attempt.kind === "old-version-running")
-      return `Clawtrate ${running} is running, not ${target}.${quitLine(attempt)} Check for updates to try again.`;
+      return `Clawtrate ${running} is running, not ${target}.${quitLine(attempt)}${unchecked ? " Check for updates to try again." : ""}`;
     return `Clawtrate ${running} is running. Clawtrate couldn't confirm that it restarted into ${target}.${quitLine(attempt)}`;
   }
   return `Clawtrate couldn't confirm that it restarted into ${versionLabel(attempt.target, attempt.track)}.`;
 }
 
-/** Use the frame handoff recorded in each outbox, including tasks outside the current view. */
+type Outboxes = Pick<ClawtrateState, "transcripts" | "tasksByBot" | "bots">;
+/** What `message` waits for is over: it ended, or its engine has it, which a restart takes nothing from. */
+const isOver = (message: OutgoingMessage, engine: boolean) =>
+  ["cancelled", "failed", "handled"].includes(message.status) ||
+  (engine && (message.onItsWay !== true || message.unanswered === true));
+
+/**
+ * What a restart does to the messages on their way, in every task's outbox, and to what lives only
+ * in this window (`here`): files, passages from Ask about this and a waiting recording. `isKept`: this
+ * device keeps the message of that id, so the next start asks for it (`kept-sends.ts`).
+ */
 export function restartWaitingMessages(
-  state: Pick<ClawtrateState, "transcripts" | "tasksByBot" | "bots"> &
-    Partial<Pick<ClawtrateState, "connection">>,
-  /** What lives only in this window: files added to a composer, passages from Ask about this. */
-  here: { files: number; passages: number } = { files: 0, passages: 0 },
+  state: Outboxes & Partial<Pick<ClawtrateState, "connection" | "botHomes">>,
+  here: { files: number; passages: number; pages?: number; recording?: string | null } = {
+    files: 0,
+    passages: 0,
+  },
+  isKept: (id: string) => boolean = () => false,
 ) {
-  let sent = 0;
-  let unsent = 0;
+  const engine = state.connection?.engine === true;
+  const count = { keptUnsent: 0, keptSent: 0, unsent: 0, sent: 0 };
   let recipient: string | null | undefined;
   for (const [key, transcript] of Object.entries(state.transcripts)) {
-    const pending = transcript.outbox.filter(
-      (m) => !["cancelled", "failed", "handled"].includes(m.status),
-    );
+    const pending = transcript.outbox.filter((message) => !isOver(message, engine));
     if (!pending.length) continue;
     const bot = state.bots.find((bot) => state.tasksByBot[bot.id]?.some((t) => t.key === key));
     if (recipient === undefined) recipient = bot?.name ?? null;
     else if (bot?.name !== recipient) recipient = null;
     for (const message of pending) {
-      if (
-        ["held", "queued", "not-sent", "awaiting-access"].includes(message.status) ||
-        (message.status === "sending" && message.leftAt === null)
-      )
-        unsent++;
-      else sent++;
+      // The engine client leaves leftAt null even while awaiting a receipt. Only a row
+      // queued behind an earlier send is known to be waiting on this device.
+      const unsent = engine
+        ? message.status === "queued" && !message.carried
+        : !message.carried &&
+          (["held", "queued", "not-sent", "awaiting-access"].includes(message.status) ||
+            (message.status === "sending" && message.leftAt === null));
+      if (isKept(message.id)) count[unsent ? "keptUnsent" : "keptSent"]++;
+      else count[unsent ? "unsent" : "sent"]++;
     }
   }
   const to = recipient ? " to " + recipient : "";
-  // On the engine, runs go on where its bots live.
-  const runsOn = state.connection?.engine ? machineName(state.connection) : "the gateway";
+  const runsOn = engine ? machineName(state.connection!) : "the gateway";
+  const runs = state.connection?.bundledEngine ? "" : ` Runs on ${runsOn} keep going.`;
   const warnings: string[] = [];
+  const { keptUnsent, keptSent, unsent, sent } = count;
+  if (keptUnsent)
+    warnings.push(
+      keptUnsent === 1
+        ? `1 message${to} hasn't been sent yet. If it doesn't go out before the restart, it's back in its message box afterwards.`
+        : `${keptUnsent} messages${to} haven't been sent yet. The ones that don't go out before the restart are back in their message boxes afterwards.`,
+    );
+  if (keptSent)
+    warnings.push(
+      keptSent === 1
+        ? `1 message${to} isn't confirmed yet. After the restart, Clawtrate checks whether it arrived.`
+        : `${keptSent} messages${to} aren't confirmed yet. After the restart, Clawtrate checks whether they arrived.`,
+    );
   if (unsent)
     warnings.push(
       unsent === 1
-        ? `1 message${to} hasn't been sent yet. Restarting discards it: it isn't kept as a draft. Runs on ${runsOn} keep going.`
-        : `${unsent} messages${to} haven't been sent yet. Restarting discards them: they aren't kept as drafts. Runs on ${runsOn} keep going.`,
+        ? `1 message${to} hasn't been sent yet. Restarting discards it: it isn't kept as a draft.${runs}`
+        : `${unsent} messages${to} haven't been sent yet. Restarting discards them: they aren't kept as drafts.${runs}`,
     );
-  if (sent)
+  if (sent && engine)
     warnings.push(
       sent === 1
-        ? `1 message${to} was sent to the gateway and isn't confirmed yet. Restarting stops following it. The gateway may still have it.`
-        : `${sent} messages${to} were sent to the gateway and aren't confirmed yet. Restarting stops following them. The gateway may still have them.`,
+        ? `1 message${to} isn't confirmed yet. This device hasn't kept a copy. Check the chat before sending it again.`
+        : `${sent} messages${to} aren't confirmed yet. This device hasn't kept copies. Check your chats before sending them again.`,
     );
-  if (here.files)
+  else if (sent)
+    warnings.push(
+      sent === 1
+        ? `1 message${to} was sent to ${runsOn} and isn't confirmed yet. Restarting stops following it. The gateway may still have it.`
+        : `${sent} messages${to} were sent to ${runsOn} and aren't confirmed yet. Restarting stops following them. The gateway may still have them.`,
+    );
+  if (here.pages) {
+    const edits = here.pages === 1 ? "changes on 1 page" : `changes on ${here.pages} pages`;
+    const files = here.files === 1 ? "1 unsent attachment" : `${here.files} unsent attachments`;
+    warnings.push(`Restarting discards ${here.files ? `${files} and ` : ""}${edits}.`);
+  } else if (here.files)
     warnings.push(
       here.files === 1
         ? "1 file added to a message hasn't been sent yet. Restarting discards it."
@@ -197,7 +267,22 @@ export function restartWaitingMessages(
         ? "1 passage chosen with Ask about this hasn't been sent yet. Restarting discards it."
         : `${here.passages} passages chosen with Ask about this haven't been sent yet. Restarting discards them.`,
     );
+  if (here.recording)
+    warnings.push(`${waitingRecording(here.recording, state)} Restart and lose it?`);
   return warnings.join(" ");
+}
+
+/** The chat with a message still on its way to the engine, which holds an update back; or null. */
+export function chatStillSending(
+  state: Outboxes & Pick<ClawtrateState, "connection">,
+): { botId: string; key: string } | null {
+  if (!state.connection.engine) return null;
+  for (const [key, { outbox }] of Object.entries(state.transcripts)) {
+    if (outbox.every((message) => isOver(message, true))) continue;
+    const bot = state.bots.find(({ id }) => state.tasksByBot[id]?.some((task) => task.key === key));
+    if (bot) return { botId: bot.id, key };
+  }
+  return null;
 }
 
 /** What says where the bots the app shows run: their homes, and the connection to their engine. */
@@ -238,7 +323,7 @@ export function restartStopsLine(state: BotsShown): string | null {
   if (!here) return null;
   const runs = here.bots
     .flatMap((bot) => here.tasksByBot[bot.id] ?? [])
-    .filter((task) => task.status === "running").length;
+    .filter(endsWithEngine).length;
   if (!runs) return null;
   return runs === 1
     ? `1 run on ${here.name} stops when Clawtrate restarts.`
@@ -247,4 +332,4 @@ export function restartStopsLine(state: BotsShown): string | null {
 
 /** After that warning, where the update also installs with no press (`installsByItself`). */
 export const OR_LEAVE_IT =
-  "Or leave it. It installs by itself while you're away and no bot is working.";
+  "Or leave it. It installs by itself while you're away and no bot is working or waiting for you.";

@@ -1,0 +1,39 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+  - button "studio, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- region "studio Your bots":
+  - button "Back to Computers": Computers
+  - heading "studio Your bots" [level=3]
+  - status: Your SSH key for studio is locked It needs its passphrase. Connect with a code instead, or unlock the key and press Check again.
+  - button "Connect with a code"
+  - button "Check again"
+  - group: Other ways
+  - button "Details"
+  - button "Remove Clawtrate from studio…"
+  - status
+- status

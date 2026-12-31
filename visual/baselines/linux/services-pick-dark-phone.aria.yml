@@ -17,17 +17,17 @@
   - group "What a linked bot can do":
     - heading "What a linked bot can do" [level=4]
     - text: Answer from its own files Ask my bot On any message in Slack, open “…”, then Connect to apps. It works in every channel, and you alone see the answer. Send files It reads the pictures and text files you attach yourself. Use its own name Answers in Slack carry the bot's name. Who sees the answers Only you
-    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+    - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.
   - dialog "Which bot answers your Slack messages?":
     - heading "Which bot answers your Slack messages?" [level=2]
     - paragraph: Now Otto. You'll confirm before it moves.
     - radiogroup "Which bot answers in Slack":
       - radio "main"
-      - radio "Juniper"
+      - radio "Juniper research"
       - radio "Marlow Runs on Codex. Not available here yet." [disabled]
       - radio "Otto answers now" [checked]
-      - radio "Pip"
-      - radio "Quartermaster of the Family Calendar and Errands"
+      - radio "Pip planning"
+      - radio "Quartermaster of the Family Calendar and Errands household logistics"
     - button "Cancel"
   - status
 - status

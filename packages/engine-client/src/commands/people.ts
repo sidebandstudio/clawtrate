@@ -13,7 +13,8 @@ import {
 import type { EngineClient } from "../client.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { scheduleOf, type CheckIn, type Cursor, type Page } from "./routines.ts";
+import { scheduleOf } from "../schedule.ts";
+import type { CheckIn, Cursor, Page } from "./routines.ts";
 
 type Fields = Record<string, unknown>;
 const fieldsOf = (value: unknown): Fields =>

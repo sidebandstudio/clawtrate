@@ -32,6 +32,19 @@ export function confirmedNow(
 }
 
 /**
+ * Why nothing goes out while the engine is away, or null where it isn't: nothing keeps a message for
+ * later, so Send waits whenever this says why, and the line at the box says the same words.
+ * `restarting`: the engine is known to restart on its update (`engineRestart`).
+ */
+export function awayReason(
+  connection: Pick<ConnectionState, "engine" | "status">,
+  restarting: boolean,
+): string | null {
+  if (connection.engine !== true || connection.status === "connected") return null;
+  return restarting ? OTHER_WORDS.awayRestarting : OTHER_WORDS.away;
+}
+
+/**
  * Why Send waits in this task's chat while its engine connection comes back, or null when it doesn't:
  * - offline, on the engine the task was confirmed on, while the connection is only away (no error,
  *   no refusal: those keep their own screens);
@@ -49,12 +62,15 @@ export function reconnectHold(at: {
   interactive: boolean;
   confirmed: Confirmed | null | undefined;
   transcript: Pick<Transcript, "status" | "loadedAt" | "behind"> | undefined;
+  restarting?: boolean;
 }): string | null {
   const { connection, confirmed } = at;
   if (connection.engine !== true || connection.saved !== undefined) return null;
   if (!confirmed || connection.gatewayId !== confirmed.engineId) return null;
   if (connection.status !== "connected")
-    return connection.status === "error" || connection.error ? null : OTHER_WORDS.away;
+    return connection.status === "error" || connection.error
+      ? null
+      : awayReason(connection, at.restarting === true);
   if (!at.interactive) return null;
   // Confirmed on this very connection and still ready: nothing came back, nothing to wait for.
   const same = confirmed.target === connection.target && confirmed.hello === connection.hello;

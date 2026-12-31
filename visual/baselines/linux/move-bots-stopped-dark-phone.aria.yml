@@ -17,8 +17,16 @@
         - text: Didn't move
       - listitem:
         - paragraph: Pip
-    - alert: That bot changed while it moved, so it stayed on studio. Move it again to finish.
+    - alert: That bot changed while it moved, so it stayed on studio. Remove its unfinished copy on office, then move it again.
     - button "Move again"
+  - heading "Bots" [level=4]
+  - list "Bots":
+    - listitem: main dev-1
+    - listitem: Juniper dev-1
+    - listitem: Marlow dev-1
+    - listitem: Otto dev-1
+    - listitem: Pip
+    - listitem: Quartermaster of the Family Calendar and Errands dev-1
   - heading "Phones and other computers" [level=4]
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":
@@ -27,6 +35,8 @@
     - text: iPhone Connected · Joined Nov 13, 5:40 PM
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
+  - text: Engine 0.1.0
+  - button "View updates"
   - button "Details"
   - status
 - status

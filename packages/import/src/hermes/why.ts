@@ -4,11 +4,13 @@ import { WHY } from "../files.ts";
 export const HERMES_WHY = {
   secret: "holds sign-ins or keys; never opened",
   org: "an organisation's skills",
+  off: "turned off in Hermes",
   outsideHome: "outside the home",
   notProfile: "not a Hermes profile name",
   newer: "written by a newer Hermes",
   notClosed: "Hermes was not closed cleanly; open and close it once",
   notShown: "not shown in Hermes",
+  changedWhileRead: "changed in Hermes while the chat was read",
   noPrompt: "no prompt",
   olderSchedule: "a schedule in an older form",
   unknown: "unknown kind",

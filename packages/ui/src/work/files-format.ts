@@ -17,11 +17,20 @@ export function formatSize(bytes: number | null): string {
   return `${shown.replace(/\.0$/, "")} ${units[unit]}`;
 }
 
-/** A name split so a long one is cut in the middle and keeps its end: "disk-report-…-final.md". */
+/**
+ * A name split so a long one is cut in the middle and keeps its end: "disk-report-…-final.md".
+ * Never within a character as a person sees it, such as an emoji.
+ */
 export function nameParts(name: string): { start: string; end: string } {
   if (name.length <= 16) return { start: name, end: "" };
   const keep = Math.min(10, Math.max(name.length - name.lastIndexOf(".") + 3, 8));
-  return { start: name.slice(0, name.length - keep), end: name.slice(name.length - keep) };
+  const cut = name.length - keep;
+  const characters =
+    typeof Intl.Segmenter === "function" ? new Intl.Segmenter("en").segment(name) : undefined;
+  // A browser without it still never cuts within a code point.
+  const half = /[\uDC00-\uDFFF]/.test(name[cut]!) ? 1 : 0;
+  const at = characters?.containing(cut)?.index ?? cut - half;
+  return { start: name.slice(0, at), end: name.slice(at) };
 }
 
 /** The folder a path is in ("" at the root). */
@@ -48,12 +57,20 @@ export function shownFolder(path: string, workspacePath: string | null = null): 
   return within === null ? null : folderOf(within);
 }
 
+/** On the engine: how many of a task's files it couldn't check. It never says which. */
+export const uncheckedSentence = (count: number) =>
+  `${count} ${count === 1 ? "file" : "files"} couldn't be checked.`;
+
 /** On the engine: the one sentence for a file it can't show here. */
 export function engineLimitSentence(name: string, limit: FileLimit): string {
   return limit.code === "text-too-large"
     ? `${sized(name, limit.size)}Files up to ${formatSize(limit.limit)} are shown here.`
     : `${name} isn't text or a picture, so it can't be shown here.`;
 }
+
+/** On the engine: where a file too large to show is, when it can't be saved from here. */
+export const wholeFileSentence = (bot: string, computer: string) =>
+  `The whole file is in ${bot}'s workspace on ${computer}.`;
 
 /** On the engine: a changed file outside the bot's folder, which is never read. */
 export const outsideSentence = (name: string, bot: string) =>

@@ -16,6 +16,7 @@ import {
   type WorkMachine,
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState } from "react";
+import { composing } from "../held-keys.ts";
 import { useBridge } from "../bridge.tsx";
 import { machineName } from "../format.ts";
 import { Select, type SelectRow } from "./parts.tsx";
@@ -201,11 +202,11 @@ export function refreshLine(result: ModelRefresh): string {
 
 /**
  * A typed model id, or why it can't be one, under the rule the bridge applies to every model id
- * (`modelIdProblem`). A leading `<provider>/` is the provider's own and is dropped.
+ * (`modelIdProblem`). OpenCode needs the vendor prefix even when the vendor is OpenCode itself.
  */
 export function typedModel(text: string, provider: string): { id: string } | { error: string } {
   let id = text.trim();
-  if (id.startsWith(`${provider}/`)) id = id.slice(provider.length + 1);
+  if (provider !== "opencode" && id.startsWith(`${provider}/`)) id = id.slice(provider.length + 1);
   switch (modelIdProblem(id)) {
     case "empty":
       return { error: "Type a model id." };
@@ -235,6 +236,7 @@ export function ModelPair({
   choiceOnly = false,
   modelLabelShown = true,
   held,
+  noteId,
   announce,
 }: {
   accounts: AccountsState;
@@ -256,6 +258,8 @@ export function ModelPair({
   modelLabelShown?: boolean;
   /** Why the bot can't have a model marked `noGoogle` (`Bot.google`); none for most. */
   held?: string | undefined;
+  /** The id under which the screen shows the chosen model's note itself, in a place of its own. */
+  noteId?: string;
   /** The screen's polite announcer: what a Refresh found is said there once. */
   announce: (text: string) => void;
 }) {
@@ -263,7 +267,8 @@ export function ModelPair({
   const who = providerName(provider);
   // What to know of the chosen model stays in view: it may be one nobody picked from the menu.
   const known = menu.row?.note;
-  const knownId = useId();
+  const ownId = useId();
+  const knownId = noteId ?? ownId;
   const found = list.refresh;
   // A model goes by its name where it has one.
   const shownName = (each: CatalogModel) => each.name || each.id;
@@ -406,7 +411,7 @@ export function ModelPair({
           />
         )}
       </div>
-      {known !== undefined && (
+      {known !== undefined && noteId === undefined && (
         <p className="b-hint" id={knownId} data-testid="model-note">
           {known}
         </p>
@@ -429,6 +434,7 @@ export function ModelPair({
                 setTypedError(null);
               }}
               onKeyDown={(event) => {
+                if (composing(event)) return;
                 if (event.key === "Enter") {
                   event.preventDefault();
                   takeTyped();

@@ -3,6 +3,7 @@
 // the record, as no command adds one yet. No service, agent program or network.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { StatementSync } from "node:sqlite";
 import {
   CantAnswerOnlyError,
   ScriptedAgent,
@@ -133,7 +134,12 @@ async function open({
     /** The model its sessions say they run on. */
     model: undefined as string | undefined,
     posts: [] as ChatReply[],
-    posting: async (): Promise<boolean> => true,
+    posting: async (): Promise<boolean | "ended"> => true,
+    /** Whether the last reply handed over may still go on. */
+    holds: (): boolean => true,
+    there: (): "unsure" | undefined => undefined,
+    /** The bots whose settings file was looked at again. */
+    looks: [] as string[],
     notices: [] as ChatNotice[],
     telling,
     /** What the runner asked the rest of the engine for, for the runs so far. */
@@ -176,10 +182,13 @@ async function open({
     record,
     db,
     onlyAnswers: () => f.limits,
-    post(reply) {
+    post(reply, { holds }) {
       f.posts.push(reply);
+      f.holds = holds;
       return f.posting();
     },
+    there: () => f.there(),
+    look: (botId) => void f.looks.push(botId),
     notify(notice) {
       f.notices.push(notice);
       f.telling();
@@ -195,7 +204,7 @@ async function open({
     record,
     tools: { grant: () => asks("tools"), answer: () => false } as unknown as ToolGrants,
     situation: {
-      start: (_task, _messages, { instructions: text }) => ({ text, parts: [], told: TOLD }),
+      start: (_task, { instructions: text }) => ({ text, parts: [], told: TOLD }),
       note: () => (asks("note"), { context: "A note.", told: TOLD }),
     },
     replyFiles: { hand: (_taskId, text) => (asks("reply files"), text) },
@@ -344,6 +353,44 @@ async function asking(place = CHANNEL) {
   return { f, linked: link, seq, waiting: waiting!, digest: waiting!.reply!.digest };
 }
 
+it("#6096: Stop reaches a run that only answers while its agent program is getting ready", async () => {
+  const f = await open();
+  const link = f.link();
+  f.opening = async () => {
+    f.commit("turn.stop", { turnId: f.record.snapshot(f.taskOf(link)).turns[0]!.id });
+    await vi.waitFor(() => expect(f.opened[0]!.signal?.aborted).toBe(true));
+  };
+  await f.take(f.message(link));
+  expect(f.opened[0]).toMatchObject({ answersOnly: true, signal: { aborted: true } });
+  expect(f.turns(f.taskOf(link))).toEqual(["stopped"]);
+  expect(f.given).toEqual([]);
+});
+
+it("#7207: after a restart, finding posts handed over or still running skips settled chat events", async () => {
+  const { record, db, clock, chat } = await open();
+  chat.close();
+  const prepare = vi.spyOn(db, "prepare");
+  try {
+    const never = () => {
+      throw new Error("No chat is linked.");
+    };
+    new Chat({ record, db, clock, onlyAnswers: () => true, post: never, notify: never }).close();
+    const queries = prepare.mock.calls
+      .map(([sql]) => sql)
+      .filter((sql) => /FROM chat_events WHERE .*state = '(claimed|running)'/.test(sql));
+    expect(queries).toHaveLength(2);
+    for (const sql of queries) {
+      const plan = db
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all()
+        .map((row) => row.detail);
+      expect(plan.join("\n"), sql).toContain("chat_events_open");
+    }
+  } finally {
+    prepare.mockRestore();
+  }
+});
+
 it("#4187: with chat off, nothing is linked, taken, run or posted", async () => {
   const f = await open();
   const link = f.link();
@@ -486,7 +533,7 @@ it("#4187: a new chat in a thread stops nothing, and leaves its task and the oth
   expect(f.chat.start(SAM, waits)).toBe(true);
   await f.idle();
   expect(f.chat.outcome(waits)).toBe("posted");
-  expect(f.words(before)).toEqual(["waits", "runs", "The light is on.", "The light is on."]);
+  expect(f.words(before)).toEqual(["runs", "The light is on.", "waits", "The light is on."]);
   expect(f.words(after)).toEqual(["Afresh", "The light is on."]);
   f.clock.advance(1);
   await f.take(f.message(link, there));
@@ -606,12 +653,12 @@ it("#4187: an event from before a move or a relink starts nothing on the new lin
   expect(moved.id).not.toBe(first.id);
   expect(f.links()).toEqual([moved.id]);
   expect(f.chat.receive(old)).toEqual({ result: "gone" });
-  expect(f.chat.receive({ ...old, linkId: moved.id })).toEqual({ result: "refused" });
+  expect(f.chat.receive({ ...old, linkId: moved.id })).toEqual({ result: "changed" });
 
   f.chat.unlink(SAM, moved.id);
   f.clock.advance(1000);
   const relinked = f.link();
-  expect(f.chat.receive({ ...old, linkId: relinked.id })).toEqual({ result: "refused" });
+  expect(f.chat.receive({ ...old, linkId: relinked.id })).toEqual({ result: "changed" });
   expect(f.events).toEqual([]);
 
   await f.take(f.message(relinked));
@@ -674,10 +721,10 @@ it("#4187: starting a message that waited ends the retry that waits in its chat,
   await vi.waitFor(() => expect(f.chat.outcome(late)).toBe("posted"));
 });
 
-it("#4187: a time from before the link, or far ahead of this clock, is refused", async () => {
+it("#4187: a time from before the link, or far ahead of this clock, starts nothing", async () => {
   const f = await open();
   const link = f.link();
-  expect(f.chat.receive(f.message(link, { sentAt: f.now - 1 }))).toEqual({ result: "refused" });
+  expect(f.chat.receive(f.message(link, { sentAt: f.now - 1 }))).toEqual({ result: "changed" });
   const ahead = { sentAt: f.now + LATE_MS + 1 };
   expect(f.chat.receive(f.message(link, ahead))).toEqual({ result: "refused" });
   expect(f.count("chat_events")).toBe(0);
@@ -697,12 +744,11 @@ it("#4187: a link takes at most five open messages, and one turned away is taken
   const f = await open();
   const link = f.link(CHANNEL);
   const late = await f.take(f.undated(link));
-  await f.take(f.message(link));
   f.steps = [HOLD];
-  for (let n = 2; n < LINK_OPEN_MAX; n += 1) f.chat.receive(f.message(link));
-  // One waits, one asks and the others run.
+  for (let n = 1; n < LINK_OPEN_MAX; n += 1) f.chat.receive(f.message(link));
+  // One waits and the others run.
   const states = f.db.prepare("SELECT DISTINCT state FROM chat_events ORDER BY state").all();
-  expect(states.map((row) => row.state)).toEqual(["asking", "running", "waiting"]);
+  expect(states.map((row) => row.state)).toEqual(["running", "waiting"]);
   const events = f.count("events");
 
   const next = f.undated(link);
@@ -715,8 +761,58 @@ it("#4187: a link takes at most five open messages, and one turned away is taken
   f.chat.dismiss(SAM, late);
   const taken = f.chat.receive(next);
   expect(taken.result).toBe("waiting");
-  expect(f.chat.receive(next)).toEqual({ result: "duplicate" });
+  expect(f.chat.receive(next)).toEqual({ result: "waiting" });
   expect(f.chat.waiting(SAM).map((each) => each.seq)).toContain("seq" in taken && taken.seq);
+});
+
+it("#5841: an answer on its way takes no place of a question", async () => {
+  const f = await open();
+  const link = f.link();
+  f.posting = () => new Promise(() => {});
+  for (let n = 0; n < LINK_OPEN_MAX; n += 1) await f.take(f.message(link));
+  const states = f.db.prepare("SELECT DISTINCT state FROM chat_events").all();
+  expect(states.map((row) => row.state)).toEqual(["claimed"]);
+  expect(f.chat.receive(f.message(link)).result).toBe("running");
+});
+
+it("#5846: only the five newest answers of a chat wait for Post, and none takes the place of a question", async () => {
+  const f = await open();
+  const link = f.link(CHANNEL);
+  const other = await f.take(f.message(f.link({ ...CHANNEL, placeId: "C2" })));
+  const waiting = () => f.chat.waiting(SAM).map(({ seq }) => seq);
+  // The first is answered last, so it is the newest answer.
+  f.steps = [HOLD, { type: "say", pieces: ["The light was off."] }];
+  const slow = f.chat.receive(f.message(link, { threadId: "1.1" }));
+  await vi.waitFor(() => expect(f.given.length).toBe(2));
+  const slowTask = f.taskOf(link);
+  f.steps = undefined;
+  const [seqs, tasks] = [[] as number[], [] as string[]];
+  for (let n = 0; n < LINK_OPEN_MAX; n += 1) {
+    f.clock.advance(1);
+    const taken = f.chat.receive(f.message(link, { threadId: `2.${n}` }));
+    seqs.push("seq" in taken ? taken.seq : -1);
+    tasks.push(f.taskOf(link));
+    await vi.waitFor(() => expect(waiting()).toEqual([other, ...seqs]));
+  }
+  expect(f.chat.receive(f.undated(link)).result).toBe("waiting");
+
+  f.clock.advance(1);
+  const first = "seq" in slow ? slow.seq : -1;
+  const { id: turnId } = f.record.view((state) => state.runningTurn(slowTask))!;
+  const requestId = f.record.snapshot(slowTask).requests[0]!.id;
+  f.commit("request.answer", { turnId, requestId, answer: { text: "No" } }, APP);
+  await vi.waitFor(() => expect(waiting()).toContain(first));
+  const [oldest, ...rest] = seqs;
+  expect(waiting().filter((seq) => seq <= seqs.at(-1)!)).toEqual([other, first, ...rest]);
+  // The next takes the place of the one answered first, not of the one asked first.
+  f.clock.advance(1);
+  const next = await f.take(f.message(link, { threadId: "3.1" }));
+  expect(waiting()).toEqual(expect.arrayContaining([first, next, ...rest.slice(1)]));
+  expect(f.chat.outcome(rest[0]!)).toBe("ended");
+  // It ended as with a no: nothing was posted, and it stays in its task.
+  expect(f.chat.outcome(oldest!)).toBe("ended");
+  expect(f.posts).toEqual([]);
+  expect(f.words(tasks[0]!)).toEqual(["the lighthouse", "The light is on."]);
 });
 
 it("#4187: a person has at most twenty open messages on all their links, and nobody else's count", async () => {
@@ -787,7 +883,12 @@ it("#4187: a late message that ends without its person's no leaves its chat", as
   const f = await open();
   const link = f.link();
   const ends: ((taskId: string) => void)[] = [
-    (taskId) => void f.commit("task.archive", { taskId }, APP),
+    (taskId) => {
+      // Switched off before the press, with the old row still there until the next sweep.
+      f.on = false;
+      f.commit("task.archive", { taskId }, APP);
+      f.on = true;
+    },
     () => void f.chat.move(SAM, link.id, "cedar"),
     () => void f.chat.unlink(SAM, link.id),
   ];
@@ -1014,9 +1115,53 @@ for (const what of ["a message that waits for Start", "a run that waits its turn
     expect(again.chat.outcome(seq)).toBe("ended");
     expect(again.chat.waiting(SAM)).toEqual([]);
     expect(again.given.map((turn) => turn.text).join()).not.toContain(text);
-    if (waits) expect(again.words(taskId)).not.toContain(text);
-    else expect(again.turns(taskId)).not.toContain("queued");
+    // What the bot hasn't had goes, a run's message as one that waits for Start.
+    expect(again.words(taskId)).not.toContain(text);
+    if (!waits) expect(again.turns(taskId)).not.toContain("queued");
     expect(again.posts).toEqual([]);
+  });
+}
+
+for (const [how, end, stays] of [
+  [
+    "Stop in the thread keeps",
+    (f: Engine, { id }: ChatLink) => f.chat.stop({ ...SLACK, threadId: "1.1" }, id),
+    true,
+  ],
+  [
+    "Stop there while the engine was away keeps",
+    (f: Engine, { id }: ChatLink) => f.chat.stopped(id, "1.1"),
+    true,
+  ],
+  ["unlinking takes back", (f: Engine, { id }: ChatLink) => f.chat.unlink(SAM, id), false],
+  ["a move takes back", (f: Engine, { id }: ChatLink) => f.chat.move(SAM, id, "cedar"), false],
+  [
+    "a role lost takes back",
+    (f: Engine) => {
+      f.role("sam", "member");
+      f.chat.sweep();
+    },
+    false,
+  ],
+] as const) {
+  it(`#6218: ${how} a message whose run waits its turn, and it never runs`, async () => {
+    const f = await open();
+    const link = f.link();
+    await f.take(f.message(link, { threadId: "1.1" }));
+    const taskId = f.taskOf(link);
+    f.steps = [HOLD];
+    f.commit("message.send", { taskId, text: "Wait here" }, SAM);
+    await vi.waitFor(() => expect(f.given.length).toBe(2));
+    const text = "Sink the ferry";
+    const received = f.chat.receive(f.message(link, { threadId: "1.1", text }));
+    expect(f.turns(taskId).at(-1)).toBe("queued");
+    end(f, link);
+    expect("seq" in received && f.chat.outcome(received.seq)).toBe("ended");
+    expect(f.words(taskId).includes(text)).toBe(stays);
+    expect(f.turns(taskId)).not.toContain("queued");
+    expect(f.turns(taskId).at(-1)).toBe(stays ? "stopped" : "running");
+    await tick();
+    expect(f.given.map((turn) => turn.text).join()).not.toContain(text);
   });
 }
 
@@ -1028,7 +1173,73 @@ it("#4187: another person can't end a link", async () => {
   expect(f.links()).toEqual([link.id]);
 });
 
-it("#4187: an archived or deleted task ends what waits in it, and the next message has a new one", async () => {
+it("#6418: Settle and Stop and settle leave each live decision in reach until it is answered", async () => {
+  const f = await open();
+  const link = f.link(CHANNEL);
+  const post = await f.take(f.message(link));
+  const start = await f.take(f.undated(link));
+  const taskId = f.taskOf(link);
+  const settle = (stop: boolean) =>
+    f.record.refusal({
+      id: "settle",
+      kind: "task.archive",
+      payload: { taskId, stop },
+      at: f.now,
+      from: SAM,
+    });
+  for (const stop of [false, true])
+    expect(settle(stop)).toBe(
+      "Open this chat and choose Post or Don’t post for the waiting answer.",
+    );
+  expect(f.chat.dismiss(SAM, post)).toBe(true);
+  for (const stop of [false, true])
+    expect(settle(stop)).toBe(
+      "Open this chat and choose Answer or Don’t answer for the waiting message.",
+    );
+  expect(f.chat.dismiss(SAM, start)).toBe(true);
+  f.commit("task.archive", { taskId }, SAM);
+  expect(f.record.snapshot(taskId).task).toMatchObject({ archivedAt: f.now });
+  expect(f.posts).toEqual([]);
+});
+
+it("#6418: an answer being posted or past its deadline no longer holds Settle", async () => {
+  const { f, linked, seq, digest } = await asking();
+  const sending = f.chat.approve(SAM, seq, digest);
+  expect(f.chat.waits()).toMatchObject([{ stands: "posting" }]);
+  const settle = (taskId: string) =>
+    f.record.refusal({
+      id: "settle",
+      kind: "task.archive",
+      payload: { taskId },
+      at: f.now,
+      from: SAM,
+    });
+  expect(settle(f.taskOf(linked))).toBeUndefined();
+  expect(await sending).toBe("posted");
+
+  const shared = f.link({ ...DISCORD, audience: "shared" });
+  await f.take(f.message(shared));
+  expect(f.chat.waits()).toMatchObject([{ stands: "post" }]);
+  f.clock.advance(DISCORD_REPLY_MS);
+  expect(settle(f.taskOf(shared))).toBeUndefined();
+});
+
+it("#6418: settling many leaves the chat with a decision and settles the rest", async () => {
+  const f = await open({ team: false });
+  const link = f.link(SLACK, "maple", APP);
+  const seq = await f.take(f.undated(link));
+  const waiting = f.taskOf(link);
+  const other = String(f.commit("task.create", { botId: "maple" }, APP).events[0]!.taskId);
+  f.commit("task.mark", { taskId: waiting, unread: false }, APP);
+  // Isolate the decision from the separate age check for old runs.
+  f.db.prepare("UPDATE messages SET created_at = 0 WHERE task_id = ?").run(waiting);
+  const taskIds = [waiting, other];
+  expect(f.record.view((state) => state.atRest(taskIds, f.now))).toEqual(taskIds);
+  expect(f.commit("tasks.archive", { taskIds }, APP).receipt.made).toEqual([other]);
+  expect(f.chat.waiting(APP)).toMatchObject([{ seq, stands: "start" }]);
+});
+
+it("#4187: archiving after switching off or deleting a task ends what waits and the next message starts afresh", async () => {
   const f = await open();
   const link = f.link(CHANNEL);
   const tasks: string[] = [];
@@ -1037,7 +1248,9 @@ it("#4187: an archived or deleted task ends what waits in it, and the next messa
     const late = await f.take(f.undated(link));
     const taskId = f.taskOf(link);
     tasks.push(taskId);
+    if (kind === "task.archive") f.on = false;
     f.commit(kind, { taskId }, APP);
+    f.on = true;
     await f.idle();
     expect([f.chat.outcome(asked), f.chat.outcome(late)], kind).toEqual(["ended", "ended"]);
     expect(f.chat.waiting(SAM)).toEqual([]);
@@ -1093,6 +1306,20 @@ it("#4187: only an Owner links a bot, from a device that may manage, and nothing
   refused(SAM);
   expect(f.links()).toEqual([]);
   expect(f.record.view((state) => state.ownerPerson())).toBeNull();
+});
+
+it("#5851: says which agent keeps a bot from being linked, and nothing of one that can be", async () => {
+  const f = await open();
+  const kiro = { agent: "kiro", subscription: "kiro", model: null, effort: null };
+  f.commit("bot.update", { botId: "maple", ...kiro }, APP);
+  expect(f.chat.notLinkable("maple")).toBeUndefined();
+  f.limits = false;
+  expect(f.chat.notLinkable("maple")).toBe("kiro");
+  expect(f.chat.notLinkable("cedar")).toBe("codex");
+  f.limits = true;
+  f.db.exec("UPDATE bots SET works_on = 'mac-2' WHERE id = 'maple'");
+  expect(f.chat.notLinkable("maple")).toBe("other");
+  expect(f.chat.notLinkable("nobody")).toBe("other");
 });
 
 it("#4187: only a bot here, on an agent that can be held to only answering, is linked", async () => {
@@ -1243,7 +1470,7 @@ it("#4187: its session is held to only answering, in an empty folder of its own,
   await f.take(f.message(f.link(), { text: "/look @SOUL.md !ls" }));
   const [{ cwd, instructions, found, env, ...rest }] = f.opened as [(typeof f.opened)[0]];
   // Named one by one, so that anything more a session comes to be given is seen here.
-  expect(rest).toEqual({ answersOnly: true, fast: false });
+  expect(rest).toEqual({ answersOnly: true, fast: false, signal: expect.any(AbortSignal) });
   expect([found, env]).toEqual([[], {}]);
   expect(cwd.startsWith(f.botsRoot)).toBe(false);
   expect(f.given).toEqual([
@@ -1255,6 +1482,15 @@ it("#4187: its session is held to only answering, in an empty folder of its own,
   // Closed with its turn, and its folder goes.
   expect(f.closed).toEqual(["session-1"]);
   await vi.waitFor(() => expect(existsSync(cwd)).toBe(false));
+});
+
+it("#7490: an answer-only session gets no advice about reading files or making apps", async () => {
+  const f = await open();
+  await f.take(f.message(f.link()));
+  const session = f.opened[0]!;
+  expect(session.answersOnly).toBe(true);
+  expect(session.instructions).not.toContain("Skip shell commands");
+  expect(session.instructions).not.toContain("list_apps");
 });
 
 it("#4187: it is told the bot's own instructions and memory, never the person's profile", async () => {
@@ -1399,6 +1635,26 @@ it("#4187: it is told the task's last four finished exchanges, 8 KiB in all", as
   expect(history).toContain("Long 3");
   expect(history).not.toContain("Long 0");
   expect(history.length).toBeLessThanOrEqual(EXCHANGES_MAX_CHARS);
+});
+
+it("#8756: it is told them without every message and step of a very long chat being read", async () => {
+  const f = await open();
+  const link = f.link();
+  await f.take(f.message(link, { text: "The first" }));
+  f.db
+    .prepare(
+      `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
+       INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_at)
+       SELECT 'm-' || i, ?, iif(i % 2, 'person', 'bot'), 'Words', 'whole', i, 100 + i, i FROM n`,
+    )
+    .run(f.taskOf(link));
+  const all = vi.spyOn(StatementSync.prototype, "all");
+  onTestFinished(() => all.mockRestore());
+  await f.take(f.message(link, { text: "The last" }));
+  const read = all.mock.results.map(({ value }) => (value as unknown[]).length);
+  all.mockRestore();
+  expect(f.opened.at(-1)!.instructions).toContain("The first");
+  expect(Math.max(...read)).toBeLessThan(300);
 });
 
 it("#4187: it goes on in no session, no later run goes on in its, and each is told what was said", async () => {
@@ -1896,15 +2152,37 @@ it("#4187: a time for a Discord reply that is over is refused, and one later tha
   expect(f.chat.outcome(asked)).toBe("expired");
 });
 
+it("#6418: the phone hears when a reply may not have arrived, and the engine never repeats it", async () => {
+  const f = await open();
+  const link = f.link();
+  f.posting = () => new Promise(() => {});
+  const sent = f.message(link);
+  const seq = await f.take(sent);
+  f.clock.advance(POST_MS);
+  await tick();
+  expect(f.notices).toMatchObject([{ what: "here", brief: "Your reply may not have arrived." }]);
+  expect(f.chat.outcome(seq)).toBe("uncertain");
+  expect(f.chat.receive(sent)).toEqual({ result: "duplicate" });
+  expect(f.posts).toHaveLength(1);
+  f.commit("task.archive", { taskId: f.taskOf(link) }, APP);
+});
+
+it("#6418: the phone hears about an uncertain part even if the rest of a private reply failed", async () => {
+  const f = await open();
+  f.there = () => "unsure";
+  f.posting = async () => false;
+  await f.take(f.message(f.link()));
+  expect(f.notices).toMatchObject([{ what: "here", brief: "Your reply may not have arrived." }]);
+  expect(f.posts).toHaveLength(1);
+});
+
 it("#4187: a post with no answer after a minute is uncertain, its person is told, and a later answer changes nothing", async () => {
   const f = await open();
   const link = f.link();
   const answers: ((_: boolean) => void)[] = [];
   f.posting = () => new Promise<boolean>((resolve) => void answers.push(resolve));
   const seqs: number[] = [];
-  // One under way is still open: a service that answers nothing isn't given more and more.
   for (let n = 0; n < LINK_OPEN_MAX; n += 1) seqs.push(await f.take(f.message(link)));
-  expect(f.chat.receive(f.message(link))).toEqual({ result: "full" });
   f.clock.advance(POST_MS - 1);
   await tick();
   expect([f.chat.outcome(seqs[0]!), f.notices]).toEqual([undefined, []]);
@@ -1972,7 +2250,9 @@ it("#4187: a crash after the claim leaves the reply uncertain, and the link stil
   await vi.waitFor(() => expect(f.posts.length).toBe(1));
   const again = await restart(f);
   expect("seq" in received && again.chat.outcome(received.seq)).toBe("uncertain");
-  expect(again.notices).toMatchObject([{ what: "here", taskId: again.taskOf(link) }]);
+  expect(again.notices).toMatchObject([
+    { what: "here", taskId: again.taskOf(link), brief: "Your reply may not have arrived." },
+  ]);
   expect(again.chat.receive(sent)).toEqual({ result: "duplicate" });
   await again.idle();
   expect(again.posts).toEqual([]);
@@ -2112,9 +2392,8 @@ for (const leads of [true, false]) {
     const situation = createSituation({ record, botsRoot, clock });
     const told = [teamChat, theirs].map((taskId) => {
       const task = record.view((state) => state.task(taskId))!;
-      const { messages } = record.snapshot(taskId);
       const setup = { instructions: "", folder: join(botsRoot, task.botId) };
-      const { text } = situation.start(task, messages, setup as never);
+      const { text } = situation.start(task, setup as never);
       return [text, situation.note(task, undefined, undefined).context];
     });
     expect(told[0]![0]).toContain("Harbour");
@@ -2230,4 +2509,66 @@ it("#4187: a skill shared with a bot is put in its folder for no run that only a
   await f.idle();
   expect(existsSync(join(skill("maple"), "SKILL.md"))).toBe(true);
   await limited();
+});
+
+it("#8612: while a bot's settings file can't be opened no answer is put up for Post, and one going out stops", async () => {
+  const f = await open();
+  const link = f.link(CHANNEL);
+  const waits = await f.take(f.message(link));
+  expect(f.chat.asking()).toMatchObject([{ seq: waits }]);
+  const { digest } = f.chat.asking()[0]!;
+  let finish = (_: "ended"): void => {};
+  f.posting = () => new Promise((resolve) => (finish = resolve));
+  // Only its own person's Post looks at the file.
+  expect(await f.chat.approve(KIM, waits, digest)).toBeUndefined();
+  expect(f.looks).toEqual([]);
+  const posting = f.chat.approve(SAM, waits, digest);
+  expect(f.looks).toEqual(["maple"]);
+  expect(f.holds()).toBe(true);
+  const later = await f.take(f.message(link));
+  f.commit("bot.folder", { botId: "maple", held: true });
+  // The rest of a long answer isn't sent, and nothing else is asked about.
+  expect(f.holds()).toBe(false);
+  expect(f.chat.asking()).toEqual([]);
+  expect(f.chat.waiting(SAM).map(({ seq }) => seq)).toContain(later);
+  // Nor is anyone else told that the file can't be opened.
+  expect([f.chat.heldFor(SAM, waits), f.chat.heldFor(KIM, waits)]).toEqual([true, false]);
+  // As the service's own sender says of what it kept back.
+  finish("ended");
+  expect(await posting).toBe("failed");
+  f.posting = async () => true;
+  expect(await f.chat.again(SAM, waits)).toBeUndefined();
+  expect(f.posts).toHaveLength(1);
+  f.commit("bot.folder", { botId: "maple", held: false });
+  expect(f.chat.asking()).toMatchObject([{ seq: later }]);
+  expect(await f.chat.again(SAM, waits)).toBe("posted");
+});
+
+it("#8612: a run its person stopped isn't said to have ended because the settings file couldn't be opened", async () => {
+  const f = await open();
+  const link = f.link();
+  f.opening = async () => {
+    f.commit("turn.stop", { turnId: f.record.snapshot(f.taskOf(link)).turns[0]!.id });
+    f.commit("bot.folder", { botId: "maple", held: true });
+  };
+  const seq = await f.take(f.message(link));
+  expect(f.turns(f.taskOf(link))).toEqual(["stopped"]);
+  expect(f.chat.unanswered(seq)).toBeUndefined();
+  const { messages } = f.record.snapshot(f.taskOf(link));
+  expect(messages.map(({ text }) => text).join()).not.toContain("settings file");
+});
+
+it("#8612: an answer that was ready as the engine closed goes out once the settings file can be opened", async () => {
+  const f = await open();
+  const seq = await f.take(f.message(f.link()));
+  expect(f.posts).toHaveLength(1);
+  // As the record is when the process ends between the end of the run and its post.
+  f.db.exec("UPDATE chat_events SET state = 'running', outcome = NULL");
+  f.commit("bot.folder", { botId: "maple", held: true });
+  const next = await restart(f);
+  await next.idle();
+  expect([next.posts.length, next.chat.outcome(seq)]).toEqual([0, undefined]);
+  next.commit("bot.folder", { botId: "maple", held: false });
+  await next.idle();
+  expect([next.posts.length, next.chat.outcome(seq)]).toEqual([1, "posted"]);
 });

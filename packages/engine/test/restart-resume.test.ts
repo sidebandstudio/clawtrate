@@ -2,15 +2,18 @@
 // place in its task's lane; one whose input may have gone ends stopped, as before. The cuts are
 // real: an engine of its own process, killed by its handle at each point (`resume-child.ts`).
 import { spawn } from "node:child_process";
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
   renameSync,
+  rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
@@ -26,7 +29,7 @@ import {
   TURN_LIMIT_CHECK_MS,
   type StartEngineOptions,
 } from "../src/index.ts";
-import { ACTIVATION_LOOK_MS } from "../src/activation.ts";
+import { ACTIVATION_LOOK_MS, mayRunWork } from "../src/activation.ts";
 import { askControl } from "../src/control.ts";
 import { SWITCH_FILE } from "../src/record-copy.ts";
 import { retireSwitch, writeSwitch } from "../src/record-switch.ts";
@@ -411,7 +414,7 @@ describe("a restart after the engine was killed", () => {
     }, 30_000);
   }
 
-  it("#4390: a message sent into the run, which had not said it took it, is given in its own run alone", async () => {
+  it("#5957: a message sent into the run, which had not said it took it, isn't given again", async () => {
     const { home, taskId } = await seeded();
     queued(home, taskId, ["First", "Second"]);
     await cutAt(home, "giving");
@@ -428,22 +431,19 @@ describe("a restart after the engine was killed", () => {
     db.close();
     expect(taken.changes).toBe(1);
 
-    const again = scripted([say("Second back"), say("Third back")]);
+    const again = scripted([say("Second back")]);
     const engine = await start(home, again.agents);
     await allEnded(engine, taskId, 3);
     await engine.close();
-    expect(kept(home).turns.map((turn) => turn.status)).toEqual([
-      "stopped",
-      "finished",
-      "finished",
-    ]);
-    // The new conversation is told of the first, and of the third only by its own run.
-    const [second, third] = again.agent.prompts;
-    expect(second).toContain(HISTORY_OPEN);
-    expect(second).toContain("First");
-    expect(second).not.toContain("Third");
-    expect(third?.endsWith("Third")).toBe(true);
-    expect(again.agent.prompts).toHaveLength(2);
+    expect(kept(home).turns.map((turn) => turn.status)).toEqual(["stopped", "finished", "failed"]);
+    // The new conversation is told of both as history, as of any words given before the kill.
+    const [history, request] = again.agent.prompts[0]!.split("</task-history>");
+    expect(history).toContain(HISTORY_OPEN);
+    expect(history).toContain("First");
+    expect(history).toContain("Third");
+    expect(request?.endsWith("Second")).toBe(true);
+    expect(request).not.toContain("Third");
+    expect(again.agent.prompts).toHaveLength(1);
   }, 30_000);
 
   it.each<[string, readonly ScriptStep[], string, string | null]>([
@@ -533,6 +533,45 @@ describe("a restart after the engine was killed", () => {
       kept(home).attempts.map((each) => [each.generation, each.phase, each.recovered_at]),
     ).toEqual([[1, "ended", null]]);
   }, 30_000);
+
+  it.each([
+    ["question", "open", "waiting"],
+    ["approval", "closed", "stopped"],
+  ] as const)(
+    "#6302: a run's %s is %s at the next start, once its engine closed the normal way",
+    async (kind, status, task) => {
+      const { home, taskId } = await seeded();
+      const first = await start(
+        home,
+        scripted([[{ type: "ask", id: "q1", kind, prompt: "This one?" }]], undefined, "talk-1")
+          .agents,
+      );
+      const peer = await owner(first.port);
+      peer.send({ t: "follow", stream: "shell" });
+      await command(peer, "message.send", { taskId, text: "Plan the week" });
+      await until(
+        peer,
+        (frame) =>
+          frame.t === "shell" &&
+          (frame.tasks as Frame[]).some((each) => each.id === taskId && each.status === "waiting"),
+      );
+      await first.close();
+
+      const { agents, counts } = scripted([say("Thanks")], undefined, "talk-1");
+      const again = await start(home, agents);
+      await owner(again.port);
+      await again.close();
+      const record = openRecord(join(home, "record.sqlite"));
+      try {
+        const shown = record.snapshot(taskId);
+        expect(shown.requests).toMatchObject([{ id: "q1", kind, status }]);
+        expect(shown.task).toMatchObject({ status: task });
+        expect(counts.started).toBe(0);
+      } finally {
+        record.close();
+      }
+    },
+  );
 
   it("after its turn ended: gives it nothing again", async () => {
     const { home, taskId } = await seeded();
@@ -666,11 +705,6 @@ describe("a turn put back by a restart", () => {
       "stopped",
     ],
     [
-      "its bot moved to another model",
-      ({ home, botId }, now) => committed(home, "bot.update", { botId, model: "another" }, now),
-      "stopped",
-    ],
-    [
       "its task deleted",
       ({ home, taskId }, now) => committed(home, "task.delete", { taskId }, now),
       undefined,
@@ -698,7 +732,21 @@ describe("a turn put back by a restart", () => {
     }, 30_000);
   }
 
-  it("never goes when its bot moves to another model while its session opens: ended as a restart ends it", async () => {
+  it("#6726: goes again on the model it was sent for when its bot moved to another before the restart", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, botId } = await quitWhileOpening(clock);
+    committed(home, "bot.update", { botId, model: "another" }, clock.now());
+    const again = scripted([say("Back")]);
+    const engine = await start(home, again.agents, { clock });
+    await allEnded(engine, taskId, 1);
+    await engine.close();
+    expect(again.counts.started).toBe(1);
+    expect(again.agent.opened.map((each) => each.model)).toEqual([undefined]);
+    expect(kept(home).turns.map((turn) => turn.status)).toEqual(["finished"]);
+  }, 30_000);
+
+  it("#6726: goes on, on the model it was sent for, when its bot moves to another while its session opens", async () => {
     const clock = manualClock();
     clock.jump(1_000_000);
     const { home, taskId, botId } = await quitWhileOpening(clock);
@@ -709,16 +757,15 @@ describe("a turn put back by a restart", () => {
     const again = scripted([say("Back")], () => (reached(), held));
     const engine = await start(home, again.agents, { clock });
     await opening;
-    // Moved while its session opens, after it resumed on the old model.
+    // Moved while its session opens, after it resumed on the model it was sent for.
     const peer = await owner(engine.port);
     await command(peer, "bot.update", { botId, model: "another" });
     release();
     await allEnded(engine, taskId, 1);
     await engine.close();
-    expect(again.counts).toEqual({ opened: 1, started: 0 });
-    expect(kept(home).turns.map((turn) => [turn.status, turn.failure_kind])).toEqual([
-      ["stopped", "engine-restarted"],
-    ]);
+    expect(again.counts).toEqual({ opened: 1, started: 1 });
+    expect(again.agent.opened.map((each) => each.model)).toEqual([undefined]);
+    expect(kept(home).turns.map((turn) => turn.status)).toEqual(["finished"]);
   }, 30_000);
 
   it("writes its reply under ids of its own attempt, never an earlier attempt's, and is said resumed", async () => {
@@ -876,6 +923,26 @@ describe("only the engine an update ends on runs work", () => {
     await expect.poll(() => agent.counts.started).toBe(2);
   }, 30_000);
 
+  it("#6441: the shell says that a message waits for the update that still watches this start, until it decides", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, root, pending } = await switchedWithoutMigrating(clock);
+    updateLock(root);
+    const agent = scripted([say("First done"), say("Second done")]);
+    const engine = await start(home, agent.agents, { clock, version: "2.0.0", programRoot: root });
+    const peer = await owner(engine.port);
+    peer.send({ t: "follow", stream: "shell" });
+    await until(peer, (frame) => frame.t === "shell" && frame.runsHeld === true);
+    await command(peer, "message.send", { taskId, text: "Second" });
+    await onFor(clock, 15_000);
+    expect(agent.counts).toEqual({ opened: 0, started: 0 });
+    retireSwitch(home, pending);
+    await onFor(clock, ACTIVATION_LOOK_MS);
+    await until(peer, (frame) => frame.t === "shell" && !("runsHeld" in frame));
+    await allEnded(engine, taskId, 2);
+    expect(agent.agent.started.map((turn) => turn.text)).toEqual(["First", "Second"]);
+  }, 30_000);
+
   it("takes the switch an update that died left, under its lock, and runs its work once", async () => {
     const clock = manualClock();
     clock.jump(1_000_000);
@@ -890,6 +957,105 @@ describe("only the engine an update ends on runs work", () => {
     expect(existsSync(join(home, SWITCH_FILE))).toBe(false);
     expect(existsSync(join(root, UPDATE_LOCK))).toBe(false);
   }, 30_000);
+
+  it("#8670: runs nothing while the update's switch can't be read, and its work once it can and is decided", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, root, pending } = await switchedWithoutMigrating(clock);
+    updateLock(root);
+    const { readFileSync } = fs;
+    const free = () => {
+      fs.readFileSync = readFileSync;
+      syncBuiltinESMExports();
+    };
+    onTestFinished(free);
+    fs.readFileSync = ((...args: Parameters<typeof readFileSync>) => {
+      if (args[0] !== join(home, SWITCH_FILE)) return readFileSync(...args);
+      throw Object.assign(new Error("EBUSY: open"), { code: "EBUSY", syscall: "open" });
+    }) as typeof readFileSync;
+    syncBuiltinESMExports();
+    const agent = scripted([say("From 2.0.0"), say("Check-in done")]);
+    const engine = await start(home, agent.agents, { clock, version: "2.0.0", programRoot: root });
+    await onFor(clock, 2 * 60_000);
+    expect(agent.counts).toEqual({ opened: 0, started: 0 });
+    free();
+    await onFor(clock, ACTIVATION_LOOK_MS);
+    expect(agent.counts).toEqual({ opened: 0, started: 0 });
+    retireSwitch(home, pending);
+    await onFor(clock, ACTIVATION_LOOK_MS);
+    await allEnded(engine, taskId, 1);
+  }, 30_000);
+
+  /** Puts a switch nobody can ever read in the place of the one in `home`: a link to itself. */
+  function unreadable(home: string): void {
+    rmSync(join(home, SWITCH_FILE));
+    symlinkSync(SWITCH_FILE, join(home, SWITCH_FILE));
+  }
+
+  it("#8670: a switch that can never be read holds work only while the update runs", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, taskId, root } = await switchedWithoutMigrating(clock);
+    unreadable(home);
+    updateLock(root);
+    const agent = scripted([say("From 2.0.0"), say("Check-in done")]);
+    const engine = await start(home, agent.agents, { clock, version: "2.0.0", programRoot: root });
+    await onFor(clock, 2 * 60_000);
+    expect(agent.counts).toEqual({ opened: 0, started: 0 });
+    rmSync(join(root, UPDATE_LOCK));
+    await onFor(clock, ACTIVATION_LOOK_MS);
+    await allEnded(engine, taskId, 1);
+    await onFor(clock, TICK_MS);
+    await expect.poll(() => agent.counts.started).toBe(2);
+  }, 30_000);
+
+  it("#8670: with a switch that can't be read, work waits for an update that may still run or sends this version back", async () => {
+    const clock = manualClock();
+    clock.jump(1_000_000);
+    const { home, root } = await switchedWithoutMigrating(clock);
+    unreadable(home);
+    const may = () => mayRunWork(home, "2.0.0", root);
+    const lock = join(root, UPDATE_LOCK);
+    expect(may()).toBe(true);
+    // A lock that is there and can't be opened, or a disk with no room for another beside it.
+    const real = { openSync: fs.openSync, writeFileSync: fs.writeFileSync, statSync: fs.statSync };
+    const put = (change: Partial<typeof real>) => {
+      Object.assign(fs, real, change);
+      syncBuiltinESMExports();
+    };
+    onTestFinished(() => put({}));
+    const failing = (code: string) => () => {
+      throw Object.assign(new Error(`${code}: open`), { code, syscall: "open" });
+    };
+    updateLock(root);
+    const opened = (...args: Parameters<typeof fs.openSync>) =>
+      args[0] === lock ? failing("EMFILE")() : real.openSync(...args);
+    put({ openSync: opened as typeof fs.openSync });
+    expect(may()).toBe(false);
+    const hourAgo = Date.now() / 1000 - 61 * 60;
+    utimesSync(lock, hourAgo, hourAgo);
+    expect(may()).toBe(true);
+    put({});
+    updateLock(root);
+    put({ writeFileSync: failing("ENOSPC") });
+    expect(may()).toBe(false);
+    // The update sends it back and ends right after a look at `current`.
+    put({
+      statSync: ((...args: Parameters<typeof fs.statSync>) => {
+        const said = real.statSync(...args);
+        if (args[0] === join(root, "2.0.0") && existsSync(lock)) {
+          pointCurrent(root, "1.0.0");
+          rmSync(lock);
+        }
+        return said;
+      }) as typeof fs.statSync,
+    });
+    expect(may()).toBe(false);
+    put({});
+    pointCurrent(root, "1.0.0");
+    rmSync(lock, { force: true });
+    expect(may()).toBe(false);
+  });
 
   it("never runs while being sent back, even with the update gone", async () => {
     const clock = manualClock();

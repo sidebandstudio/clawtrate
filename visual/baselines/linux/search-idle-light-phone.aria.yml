@@ -107,6 +107,8 @@
   - status
 - dialog "Search":
   - combobox "Search"
+  - button "Unread"
   - button "Cancel"
+  - paragraph: Results appear here as you type.
   - status
 - status

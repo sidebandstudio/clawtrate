@@ -25,6 +25,7 @@
 //   unrevoked  Discord as linked; Slack unlinked, and Slack never confirmed that its sign-in ended
 //   newer      as linked, with Otto not answering in Slack for a reason this app doesn't know
 //   unreachable  as linked, and Slack and Discord can't reach the bots
+//   outdated   as unreachable, as the engine is too old for the channel service
 //   cleanup    Discord as linked; Slack unlinked, and Slack hasn't confirmed the app is gone
 //   browser    offered, and Slack open in the browser
 //   confirm    offered, and back from Slack with Harbour Press, to choose a bot and link
@@ -83,6 +84,7 @@ const SCENES = [
   "unrevoked",
   "newer",
   "unreachable",
+  "outdated",
   "cleanup",
   "browser",
   "confirm",
@@ -279,6 +281,8 @@ function sceneState(scene: ServicesScene, bots: readonly { id: string }[]): Serv
       return { ...base, links: [{ ...SLACK, trouble: "unrevoked" }, DISCORD] };
     case "unreachable":
       return { ...base, reachable: false, links: [SLACK, DISCORD] };
+    case "outdated":
+      return { ...base, reachable: false, outdated: true, links: [SLACK, DISCORD] };
     case "use":
       return { ...base, links: [{ ...SLACK, use: "on" }, DISCORD] };
     case "nouse":

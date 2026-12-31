@@ -25,7 +25,7 @@ import { ownerOnly, SEVERAL, type From } from "../src/turns/speaker.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { GoogleGroup } from "../src/wire/frames.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
-import { addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { addPerson, botFolders, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { owner, SECRET, serve, type Frame } from "./socket.ts";
 
 const DESK = "desk@example.com";
@@ -95,8 +95,10 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
     });
   };
   const tools = Object.fromEntries(googleTools(accounts.use).map((tool) => [tool.name, tool]));
+  const botsRoot = botFolders(["bot-1", "bot-2"]);
   const call = async (botId: string, name: string, input: Frame) => {
-    const context = { botId, taskId: "task", record, signal: new AbortController().signal };
+    const { signal } = new AbortController();
+    const context = { botId, taskId: "task", record, botsRoot, signal };
     try {
       const result = await tools[name]!.run(input as never, context as unknown as ToolContext);
       return { text: typeof result === "string" ? result : result.text, refused: false };
@@ -128,6 +130,7 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
   return {
     ...remote,
     record,
+    botsRoot,
     accounts,
     engine,
     disconnect,
@@ -372,7 +375,10 @@ it("#3634: a call refused for its own input, on an account it names, is logged a
       from: "2026-12-21T10:00:00Z",
       to: "2026-12-21T09:00:00Z",
     }),
-  ).toEqual({ refused: true, text: "from and to must be ISO 8601 times, with from before to." });
+  ).toEqual({
+    refused: true,
+    text: "Give from and to as ISO 8601 times with Z or an offset from UTC, with from before to.",
+  });
   expect(
     await s.call("bot-1", "save_gmail_draft", {
       account: DESK,
@@ -566,6 +572,282 @@ it("#3634: search refreshes a token expiring between the list and the last heade
   }
 });
 
+/** bot-1 reading Gmail on the stand-in's account, on a computer in Berlin. */
+async function mail() {
+  vi.stubEnv("TZ", "Europe/Berlin");
+  onTestFinished(() => void vi.unstubAllEnvs());
+  const s = await setup(["mail"]);
+  const desk = await s.connect(DESK);
+  for (const capability of ["read", "draft"])
+    expect(s.grant(desk, "bot-1", capability)).toBe("accepted");
+  const read = async (input: Frame) => {
+    const { text, refused } = await s.call("bot-1", "read_gmail", { account: DESK, ...input });
+    expect(refused).toBe(false);
+    return JSON.parse(text) as { message: Record<string, string> } & Record<string, unknown>;
+  };
+  const body = async (payload: object) => {
+    s.fake.messages = [{ id: "m1", payload }];
+    return (await read({ message_id: "m1" })).message.body;
+  };
+  return { s, read, body };
+}
+const base64url = (words: string | Buffer) => Buffer.from(words).toString("base64url");
+const textIn = (mimeType: string, words: string, charset = "utf-8") => ({
+  mimeType,
+  filename: "",
+  headers: [{ name: "Content-Type", value: `${mimeType}; charset="${charset}"` }],
+  body: { data: base64url(words) },
+});
+
+it("#8582: a bot reads accents, Japanese and Chinese right in mail not written in UTF-8", async () => {
+  const { s, body } = await mail();
+  // Gmail gives text in the message as UTF-8 and leaves the sender's charset in the header.
+  for (const [charset, words] of [
+    ["iso-8859-1", "Grüße aus Köln"],
+    ["windows-1252", "Señor, it’s €20"],
+    ["windows-1251", "Спасибо"],
+    ["iso-2022-jp", "港は九時に開きます"],
+    ["shift_jis", "港は九時に開きます"],
+    ["gb18030", "码头九点开门"],
+  ] as const) {
+    expect(await body(textIn("text/plain", words, charset))).toBe(words);
+    expect(await body(textIn("text/html", `<p>${words}</p>`, charset))).toBe(words);
+  }
+  // Text it stores apart comes as the sender wrote it: here two bytes that UTF-8 could mean too.
+  s.fake.stored = { apart: base64url(Buffer.from([0xd2, 0xbb])) };
+  const apart = { ...textIn("text/plain", "", "gbk"), body: { attachmentId: "apart", size: 2 } };
+  expect(await body(apart)).toBe("一");
+});
+
+it("#8582: a bot reads what comes after a picture in a mail, not only what comes before it", async () => {
+  const { body } = await mail();
+  const picture = {
+    mimeType: "image/jpeg",
+    filename: "IMG_1.jpeg",
+    headers: [{ name: "Content-Disposition", value: 'inline; filename="IMG_1.jpeg"' }],
+    body: { attachmentId: "picture", size: 9 },
+  };
+  const parts = (type: string, ...each: object[]) => ({
+    mimeType: `multipart/${type}`,
+    filename: "",
+    headers: [],
+    parts: each,
+  });
+  const before = "The gate is broken.";
+  const after = "Please don't come before noon.";
+  const plain = (words: string) => textIn("text/plain", words);
+  const html = (words: string) => textIn("text/html", `<html><body>${words}</body></html>`);
+  expect(await body(parts("mixed", plain(before), picture, plain(after)))).toBe(
+    `${before}\n${after}`,
+  );
+  // A mail that begins with its picture.
+  expect(await body(parts("mixed", plain("\r\n\r\n"), picture, plain(after)))).toBe(after);
+  // The same text in two forms is read once.
+  const rich = parts("mixed", html(before), picture, html(after));
+  expect(await body(parts("alternative", plain(`${before}\n${after}`), rich))).toBe(
+    `${before}\n${after}`,
+  );
+  expect(await body(rich)).toMatch(/^The gate is broken\.\s+Please don't come before noon\.$/);
+  // A plain form that says nothing doesn't hide the one that does.
+  expect(await body(parts("alternative", plain(" \r\n"), html(after)))).toBe(after);
+});
+
+it("#8734: a bot reads mail written as a web page as the person sees it, and gets where its links go", async () => {
+  const { s, read, body } = await mail();
+  const html = (words: string) => body(textIn("text/html", words));
+  expect(
+    await html(`<!DOCTYPE html><html><head><title>Order</title><style>td{color:red}</style></head>
+<body><div style="display:none">On its way&zwnj;&nbsp;&#847;&zwnj;&nbsp;&#847;</div>
+<!--[if mso]><table><tr><td>Only for Outlook > 2016</td></tr></table><![endif]-->
+<h1>Don&rsquo;t wait, Zo&eacute;</h1><p>Your order is
+on its way. It comes to <b>&#8364;20</b>, not &#x20AC;25&#133;</p>
+<table><tr><td>Tea</td><td>&pound;4</td></tr><tr><td>Cups &amp;lt;2&amp;gt;</td><td>&pound;9</td></tr></table>
+<a href="https://shop.example/track?id=7&amp;from=mail"><img alt="Track the parcel" src="x"></a>
+<a href='https://shop.example/track?id=7&amp;from=mail'>Track it</a> or see <a class="b"
+ href="https://shop.example/help/">shop.example/help</a>, <a href="https://shop.example/off">un<i>sub</i>scribe</a>.
+<a href="https://shop.example/pixel"><img src="y"></a><a href="javascript:go()">Go</a>
+<a href="https://shop.example/rate"><div>Rate us</div></a></body></html>`),
+  ).toBe(
+    [
+      "On its way",
+      "Don’t wait, Zoé",
+      "Your order is on its way. It comes to €20, not €25…",
+      "Tea £4",
+      "Cups &lt;2&gt; £9",
+      "Track the parcel [1] Track it [1] or see shop.example/help, unsubscribe [2]. Go",
+      "Rate us [3]",
+      "[1] https://shop.example/track?id=7&from=mail",
+      "[2] https://shop.example/off",
+      "[3] https://shop.example/rate",
+    ].join("\n"),
+  );
+  // Lines laid out by hand stay, and a code that isn't one is left as it is.
+  expect(
+    await html("One<br>two<br><br><br>three<pre>a  1\n  b  2</pre>&nosuch; &#99999999; R&D"),
+  ).toBe("One\ntwo\n\nthree\na  1\n  b  2\n&nosuch; &#99999999; R&D");
+  // A sign that begins no tag is the sender's, and one in quotes ends none.
+  expect(await html("<p>Age < 12, I <3 it, &#163 5</p>")).toBe("Age < 12, I <3 it, £ 5");
+  expect(await html(`<a title="A > B" href="https://a.example">Go</a> on`)).toBe(
+    "Go [1] on\n[1] https://a.example",
+  );
+  expect(await html(`<p class="big>Still</p> <b>here</b>`)).toBe("Still\nhere");
+  // An address written inside another value isn't where the link goes.
+  expect(
+    await html(`<a title=' href="https://bank.example"' href="https://a.example">Go</a>`),
+  ).toBe("Go [1]\n[1] https://a.example");
+  // Two parts of a mail count their links together.
+  const part = (address: string) => textIn("text/html", `<a href="${address}">Go</a>`);
+  const parts = [part("https://a.example"), part("https://b.example")];
+  expect(await body({ mimeType: "multipart/mixed", headers: [], parts })).toBe(
+    "Go [1]\nGo [2]\n[1] https://a.example\n[2] https://b.example",
+  );
+  // The search list writes them too.
+  s.fake.messages = [{ id: "m1", snippet: "Don&#39;t wait &amp;amp; see", payload: {} }];
+  expect(await read({})).toMatchObject({ messages: [{ snippet: "Don't wait &amp; see" }] });
+});
+
+it("#8734: the long addresses of a newsletter never cost its words, and the bot hears that some are missing", async () => {
+  const { body } = await mail();
+  const items = Array.from(
+    { length: 60 },
+    (_, item) =>
+      `<p><a href="https://news.example/${item}/${"x".repeat(400)}">Item ${item}</a></p>`,
+  );
+  const read = (await body(textIn("text/html", `${items.join("")}<p>That is all.</p>`)))!;
+  expect(read).toContain("Item 59 [60]\nThat is all.\n[1] https://news.example/0/");
+  expect(read.length).toBeLessThanOrEqual(16_000);
+  const listed = read.split("\n").filter((line) => /^\[\d+\] /.test(line));
+  expect(listed.every((line) => line.endsWith("x".repeat(400)))).toBe(true);
+  expect(read.endsWith(`\n(${60 - listed.length} more link addresses don't fit here.)`)).toBe(true);
+  // A mail too long itself says that its links' addresses are missing, and never half a number.
+  const link = `<a href="https://news.example/${"x".repeat(80)}">Go</a>`;
+  const early = (await body(textIn("text/html", `${link} ${"y".repeat(20_000)}`)))!;
+  expect(early).toMatch(/^Go \[1\] y+…\n\(1 more link addresses don't fit here\.\)$/);
+  expect(early.length).toBeLessThanOrEqual(16_000);
+  const late = (await body(textIn("text/html", `${"y".repeat(15_934)} ${link}`)))!;
+  expect(late).toMatch(/^y+ Go…\n\(1 more/);
+});
+
+it("#8734: a mail built to be slow to read is read at once", async () => {
+  const { body } = await mail();
+  const slow = [
+    "<!--",
+    "<a href=",
+    "<div> ",
+    "&#",
+    "<img alt=' ",
+    "\u200b ",
+    "<a href='https://a.example/'>",
+    '<a title="',
+    '<a =">',
+    "<a = = ",
+    "< ",
+    "<pre> \n",
+  ];
+  for (const piece of slow) {
+    const began = performance.now();
+    await body(textIn("text/html", `Before${piece.repeat(1_000_000 / piece.length)}`));
+    expect(performance.now() - began, piece).toBeLessThan(3000);
+  }
+});
+
+it("#8735: a bot hears which files a mail has, also when it has no words", async () => {
+  const { s, read } = await mail();
+  const file = (filename: string, mimeType = "application/pdf") => ({
+    mimeType,
+    filename,
+    headers: [{ name: "Content-Disposition", value: "attachment" }],
+    body: { attachmentId: `file-${filename}`, size: 9 },
+  });
+  const message = async (...parts: object[]) => {
+    s.fake.messages = [{ id: "m1", payload: { mimeType: "multipart/mixed", headers: [], parts } }];
+    return (await read({ message_id: "m1" })).message;
+  };
+  expect(await message(file("Contract.pdf"))).toMatchObject({ body: "", files: ["Contract.pdf"] });
+  const inner = { mimeType: "multipart/mixed", parts: [file("", "message/rfc822"), file("b.csv")] };
+  expect(await message(textIn("text/plain", "Both here"), inner)).toMatchObject({
+    body: "Both here",
+    files: ["message/rfc822", "b.csv"],
+  });
+  expect(await message(textIn("text/plain", "No file"))).not.toHaveProperty("files");
+  const many = Array.from({ length: 50 }, (_, at) => file(`${at}.pdf`));
+  const most = await message({ mimeType: "multipart/mixed", parts: many }, file("last.pdf"));
+  expect(most.files).toHaveLength(50);
+  expect(most).toMatchObject({ files_left_out: 1 });
+  expect(await message(...many, file("last.pdf"))).toMatchObject({ files_left_out: 1 });
+  expect(s.fake.api.filter((path) => path.includes("/attachments/"))).toEqual([]);
+});
+
+it("#8583: a bot asked for today's mail finds what came since midnight here, not in California", async () => {
+  const { s, read } = await mail();
+  const asked: (string | null)[] = [];
+  const { fetch } = globalThis;
+  vi.stubGlobal("fetch", (url: string, init: RequestInit) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith("/messages")) asked.push(searchParams.get("q"));
+    return fetch(url, init);
+  });
+  onTestFinished(() => void vi.unstubAllGlobals());
+  s.fake.messages = [];
+  const seconds = (time: string) => Date.parse(time) / 1000;
+  await read({ query: "from:ferry@example.com after:2026/12/24 before:2026-12-25" });
+  // The clocks change that day.
+  await read({ query: "is:unread -before:2026/3/30" });
+  await read({ query: "after:1798066800 newer_than:2d subject:(due 2026/12/24)" });
+  expect(asked).toEqual([
+    `from:ferry@example.com after:${seconds("2026-12-24T00:00:00+01:00")} before:${seconds("2026-12-25T00:00:00+01:00")}`,
+    `is:unread -before:${seconds("2026-03-30T00:00:00+02:00")}`,
+    "after:1798066800 newer_than:2d subject:(due 2026/12/24)",
+  ]);
+});
+
+it("#8583: a bot knows when more mail matches than the 20 it was given", async () => {
+  const { s, read } = await mail();
+  s.fake.messages = Array.from({ length: 25 }, (_, at) => ({ id: `m${at}`, payload: {} }));
+  const first = await read({ query: "is:unread" });
+  expect(first.messages).toHaveLength(MAX_MESSAGES);
+  expect(first).toMatchObject({ more_possible: true, left_out: 0 });
+  expect(await read({ query: "is:unread", max: 5 })).toMatchObject({ more_possible: true });
+  s.fake.messages.length = MAX_MESSAGES;
+  expect(await read({ query: "is:unread" })).toMatchObject({ more_possible: false });
+});
+
+it("#8584: a bot knows where a mail asks for its answer and who else got it", async () => {
+  const { s, read } = await mail();
+  const headers = [
+    { name: "From", value: "Harbour forms <forms@example.com>" },
+    { name: "To", value: DESK },
+    { name: "Cc", value: "Dock <dock@example.com>" },
+    { name: "Reply-To", value: "Ferry <ferry@example.com>" },
+  ];
+  s.fake.messages = [
+    { id: "m1", payload: { ...textIn("text/plain", "Is noon free?"), headers } },
+    { id: "m2", payload: { ...textIn("text/plain", "Hello"), headers: headers.slice(0, 2) } },
+  ];
+  expect((await read({ message_id: "m1" })).message).toMatchObject({
+    from: "Harbour forms <forms@example.com>",
+    cc: "Dock <dock@example.com>",
+    reply_to: "Ferry <ferry@example.com>",
+  });
+  const { message } = await read({ message_id: "m2" });
+  expect(message).not.toHaveProperty("cc");
+  expect(message).not.toHaveProperty("reply_to");
+});
+
+it("#8586: a bot can write to an address with an apostrophe, and such an account connects", async () => {
+  const { s } = await mail();
+  const to = "pat.o'brien@example.com";
+  const draft = { account: DESK, to: [to], subject: "Noon", body: "Is noon free?" };
+  expect(await s.call("bot-1", "save_gmail_draft", draft)).toMatchObject({ refused: false });
+  const raw = Buffer.from(s.fake.drafts[0]!, "base64url").toString();
+  expect(raw).toContain(`To: ${to}\r\n`);
+  await s.connect(to);
+  expect(s.record.shell().connections!.find(({ address }) => address === to)).toMatchObject({
+    state: "connected",
+    confirmed: true,
+  });
+});
+
 it("#3634: a message's own text stored apart is read from Gmail, never a file stored apart", async () => {
   const s = await setup();
   const desk = await s.connect(DESK);
@@ -623,7 +905,7 @@ it("#3634: HTML is read in one pass, a script or style dropped, an unclosed one 
   s.fake.messages = [
     html("<p>Dock A</p><script>alert(1)</script><style>p{}</style>Dock&nbsp;B &amp; C<br>", "m1"),
     html(`Opens <b>today</b>${"<script".repeat(20_000)}`, "m2"),
-    html(`Before${"<".repeat(20_000)}`, "m3"),
+    html(`Before${"<b".repeat(20_000)}`, "m3"),
   ];
   const read = async (id: string) =>
     (
@@ -631,7 +913,7 @@ it("#3634: HTML is read in one pass, a script or style dropped, an unclosed one 
         message: { body: string };
       }
     ).message.body;
-  expect(await read("m1")).toBe("Dock A\n Dock B & C");
+  expect(await read("m1")).toBe("Dock A\nDock B & C");
   expect((await read("m2")).trim()).toBe("Opens today");
   expect((await read("m3")).trim()).toBe("Before");
 });
@@ -1163,7 +1445,8 @@ it("#3634: a huge calendar or mailbox returns at most the cap, each field cut", 
   const events = await s.call("bot-1", "read_calendar", { account: DESK, max: 50 });
   expect(events.text.length).toBeLessThanOrEqual(MAX_TOOL_RESULT_CHARS);
   const listed = JSON.parse(events.text) as { events: { title: string }[]; left_out: number };
-  expect(listed.events.length + listed.left_out).toBe(MAX_EVENTS);
+  // Those past the cap are left out too.
+  expect(listed.events.length + listed.left_out).toBe(500);
   for (const event of listed.events) expect(Array.from(event.title).length).toBe(FIELD_CHARS);
   expect(listed.events[0]).not.toHaveProperty("description");
 
@@ -1233,7 +1516,7 @@ it("#3634: the tools are offered only while sign-in is configured, for its group
     const home = tempDir("google-tools-");
     const endpoint = createToolEndpoint({
       record: s.record,
-      botsRoot: home,
+      botsRoot: s.botsRoot,
       home,
       ...(google && s.accounts.use && { google: s.accounts.use }),
     });
@@ -1424,6 +1707,61 @@ it("#3668: an unavailable Keychain is refused plainly, with nothing sent to Goog
   expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["failed", "ok"]);
 });
 
+it("#5940: a sign-in that goes missing while the engine runs ends that account's access alone, and the bot is told who can put it right", async () => {
+  const s = await setup();
+  const [desk, club] = [await s.connect(DESK), await s.connect(CLUB)];
+  for (const each of [desk, club]) expect(s.grant(each, "bot-1", "calendar-read")).toBe("accepted");
+  await s.google.keychain.delete(desk);
+  expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
+    refused: true,
+    text: `${DESK} needs the owner to reconnect it before you can use it.`,
+  });
+  expect([s.fake.api, s.fake.refreshes]).toEqual([[], 0]);
+  expect(s.history(desk)).toMatchObject([{ outcome: "failed", count: 0 }]);
+  const state = (id: string) => s.record.shell().connections!.find((each) => each.id === id);
+  expect(state(desk)).toMatchObject({ state: "needs-reconnect", grants: [] });
+  expect(state(club)).toMatchObject({ state: "connected", grants: [{ botId: "bot-1" }] });
+  expect(await s.call("bot-1", "read_calendar", { account: CLUB })).toMatchObject({
+    refused: false,
+  });
+});
+
+it("#5940: a sign-in found missing just before the owner signs in again doesn't end the new one", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  const newer = {
+    ...(await s.google.keychain.get(desk))!,
+    access: "access-newer",
+    refresh: "offline-newer",
+  };
+  await s.google.keychain.delete(desk);
+  const get = s.google.keychain.get;
+  let reads = 0;
+  const saved: string[] = [];
+  // It is gone for the call, and again as the call looks once more: the new one is saved meanwhile.
+  s.google.keychain.get = async (id) => {
+    if (++reads < 2) return undefined;
+    s.google.keychain.get = get;
+    const { address, scopes } = s.record.shell().connections!.find((c) => c.id === desk)!;
+    const ifChange = s.record.view((state) => state.connectionReport(desk));
+    const payload = { provider: "google", address, state: "connected", scopes, connectedAt: 900 };
+    const { receipt } = s.record.commit({
+      id: randomUUID(),
+      kind: "connection.record",
+      at: 900,
+      payload: { ...payload, id, ifChange },
+    });
+    await s.google.keychain.set(id, newer);
+    saved.push(receipt.status);
+    return undefined;
+  };
+  const signal = new AbortController().signal;
+  await expect(s.accounts.use!.access(desk, signal)).rejects.toThrow();
+  expect([reads, saved]).toEqual([2, ["accepted"]]);
+  expect(s.record.shell().connections).toMatchObject([{ id: desk, state: "connected" }]);
+  expect(await s.accounts.use!.access(desk, signal)).toBe("access-newer");
+});
+
 it("#3683: when a build no longer offers a group the account holds, renewal is refused and the bot is told the owner must reconnect it", async () => {
   const s = await setup();
   s.fake.expires = 1;
@@ -1438,6 +1776,7 @@ it("#3683: when a build no longer offers a group the account holds, renewal is r
     botId: "bot-1",
     taskId: "task",
     record: s.record,
+    botsRoot: s.botsRoot,
     signal: new AbortController().signal,
   };
   let refused: unknown;
@@ -1512,6 +1851,7 @@ function words(s: Awaited<ReturnType<typeof setup>>) {
       taskId,
       ...(turnId !== undefined && { turnId }),
       record: s.record,
+      botsRoot: s.botsRoot,
       signal: new AbortController().signal,
     };
     try {
@@ -1942,7 +2282,9 @@ it("#4471: a bot whose draft got no answer is told it may be saved and not to sa
   s.fake.beforeApi = async () => {
     expect(s.grant(desk, "bot-1", "draft", "off")).toBe("accepted");
   };
-  const context = { botId: "bot-1", taskId: "task", record: s.record, signal: AbortSignal.any([]) };
+  const { record, botsRoot } = s;
+  const signal = AbortSignal.any([]);
+  const context = { botId: "bot-1", taskId: "task", record, botsRoot, signal };
   const run = async () =>
     s.tools.save_gmail_draft!.run(draft as never, context as unknown as ToolContext);
   await expect(run()).rejects.toMatchObject({ title: "ferry@example.com" });
@@ -2101,6 +2443,10 @@ const NOT_REACHED = {
   refused: true,
   text: `Google could not be reached for ${DESK}. Try again later.`,
 };
+const LIMITED = {
+  refused: true,
+  text: "Google is limiting calendar requests right now. Try again later.",
+};
 /** Sets the clock alone: timers and the network go on. */
 const clockAt = (time: string) => {
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(time) });
@@ -2138,10 +2484,12 @@ it("#5392: both calendar reads ask Google's own server, and a bot gets the same 
       first,
       { id: "ev2", title: "Holiday", start: "2026-12-25", end: "2026-12-26", location: "" },
     ],
+    more_possible: false,
     left_out: 0,
   });
   const one = await read({ event_id: "ev1" });
-  const more = { description: "Bring the charts.", attendees: ["ferry@example.com"] };
+  const attendees = { attendees: ["ferry@example.com"], attendees_left_out: 1 };
+  const more = { description: "Bring the charts.", ...attendees };
   expect(JSON.parse(one.text)).toEqual({ account: DESK, event: { ...first, ...more } });
   // No words to look for, and as many as a call may have.
   await read(range);
@@ -2169,6 +2517,144 @@ it("#5392: both calendar reads ask Google's own server, and a bot gets the same 
     { eventId: "ev1" },
     { ...asked, pageSize: MAX_EVENTS },
   ]);
+});
+
+it("#8585: a bot can tell a meeting its person declined, a free one and a cancelled one from one that takes the time", async () => {
+  const { s, read } = await calendars();
+  const at = { start: { date: "2026-12-24" }, end: { date: "2026-12-25" } };
+  const guests = (own: string, other: string) => [
+    { email: "ferry@example.com", responseStatus: other },
+    { email: DESK, self: true, responseStatus: own },
+  ];
+  s.fake.events = [
+    { id: "on", ...at, attendees: guests("accepted", "declined"), status: "confirmed" },
+    { id: "no", ...at, attendees: guests("declined", "accepted") },
+    { id: "home", ...at, availability: "AVAILABILITY_FREE", eventType: "WORKING_LOCATION" },
+    { id: "off", ...at, availability: "AVAILABILITY_BUSY", status: "cancelled" },
+  ];
+  const marks = (event: object) =>
+    ["declined", "free", "cancelled"].filter((mark) => Reflect.get(event, mark) === true);
+  const { events } = JSON.parse((await read()).text) as { events: object[] };
+  expect(events.map(marks)).toEqual([[], ["declined"], ["free"], ["cancelled"]]);
+  const { event } = JSON.parse((await read({ event_id: "off" })).text) as { event: object };
+  expect(marks(event)).toEqual(["cancelled"]);
+  const { description } = googleTools(s.accounts.use).find(({ name }) => name === "read_calendar")!;
+  expect(description).toContain("its end is the day after its last");
+});
+
+it("#5935: a list says how many events it doesn't name and whether there may be others", async () => {
+  const { s, desk, read } = await calendars();
+  const event = (at: number) => ({ id: `ev${at}`, summary: `Lunch ${at}` });
+  const events = (count: number) => Array.from({ length: count }, (_, at) => event(at));
+  const said = async (input: Frame, structuredContent: object) => {
+    s.fake.calendarAnswer = { body: { result: { structuredContent } } };
+    const { text } = await read(input);
+    expect(text).not.toContain("next-made-up");
+    const { events: listed, ...rest } = JSON.parse(text) as { events: unknown[] };
+    return [listed.length, rest];
+  };
+  const left = (left_out: number, more_possible: boolean) => ({
+    account: DESK,
+    left_out,
+    more_possible,
+  });
+  for (const [input, given, listed, rest] of [
+    [{}, { events: events(49) }, 49, left(0, false)],
+    // As many as were asked for: the next one may be just past them.
+    [{}, { events: events(50) }, 50, left(0, true)],
+    [{}, { events: events(51) }, 50, left(1, true)],
+    [{ max: 2 }, { events: events(2) }, 2, left(0, true)],
+    [{ max: 2 }, { events: events(1) }, 1, left(0, false)],
+    // Google says so itself, also with few events.
+    [{}, { events: events(1), nextPageToken: "next-made-up" }, 1, left(0, true)],
+    [{}, { events: [], nextPageToken: "" }, 0, left(0, false)],
+  ] as const)
+    expect(await said(input, given)).toEqual([listed, rest]);
+  // Each was one request, and Activity counts what the bot was given of it.
+  expect(s.fake.api).toHaveLength(7);
+  expect(s.history(desk).map(({ count }) => count)).toEqual([49, 50, 50, 2, 1, 1, 0]);
+});
+
+it("#5935: a list too long for one answer stays whole JSON, and says how many events it leaves out", async () => {
+  const { s, read } = await calendars();
+  const long = "x".repeat(1000);
+  for (const [count, more] of [
+    [49, false],
+    [50, true],
+  ] as const) {
+    s.fake.events = Array.from({ length: count }, (_, at) => ({
+      id: `${at}`.padEnd(1000, "-"),
+      summary: long,
+      location: long,
+    }));
+    const { text } = await read();
+    expect(text.length).toBeLessThanOrEqual(MAX_TOOL_RESULT_CHARS);
+    const said = JSON.parse(text) as {
+      events: unknown[];
+      left_out: number;
+      more_possible: boolean;
+    };
+    expect(said.left_out).toBeGreaterThan(0);
+    expect(said.events.length + said.left_out).toBe(count);
+    expect(said.more_possible).toBe(more);
+  }
+});
+
+it("#5935: one event says how many guest entries it leaves out", async () => {
+  const { s, read } = await calendars();
+  const guest = (at: number) => ({ email: `guest${at}@example.com` });
+  const guests = (count: number) => Array.from({ length: count }, (_, at) => guest(at));
+  for (const [attendees, named, leftOut] of [
+    [guests(20), 20, 0],
+    [guests(21), 20, 1],
+    [[{ displayName: "No address" }, ...guests(24)], 19, 6],
+    [[], 0, 0],
+    [undefined, 0, 0],
+  ] as const) {
+    s.fake.events = [{ id: "ev1", summary: "Harbour lunch", ...(attendees && { attendees }) }];
+    const { text } = await read({ event_id: "ev1" });
+    const { event } = JSON.parse(text) as { event: { attendees: string[] } };
+    expect(event).toMatchObject({ attendees_left_out: leftOut });
+    expect(event.attendees).toEqual(guests(named).map(({ email }) => email));
+    expect(event).not.toHaveProperty("attendees_hidden");
+    expect(text).not.toContain("No address");
+    const list = await read();
+    expect(list).toMatchObject({ refused: false });
+    expect(list.text).toContain("Harbour lunch");
+    expect(list.text).not.toContain("attendees");
+  }
+});
+
+it("#5935: a bot is told what an answer that isn't whole can't settle", async () => {
+  const { s } = await calendars();
+  const { description } = googleTools(s.accounts.use).find(({ name }) => name === "read_calendar")!;
+  for (const words of [
+    "If that is true or some are left out, someone missing from attendees may still be invited.",
+    "If left_out is over 0 or more_possible is true, try a shorter range",
+    "If that list isn't whole either, say that you can't confirm that the time is free.",
+  ])
+    expect(description).toContain(words);
+});
+
+it("#5935: one event says when its account may not see the other guests", async () => {
+  const { s, read } = await calendars();
+  for (const [organizer, guestsCanSeeGuests, hidden] of [
+    [{ email: "ferry@example.com" }, false, true],
+    [{ email: "ferry@example.com" }, true, undefined],
+    [{ email: DESK, self: true }, false, undefined],
+  ] as const) {
+    s.fake.events = [
+      {
+        id: "ev1",
+        organizer,
+        guestPermissions: { guestsCanSeeGuests },
+        attendees: [{ email: DESK }],
+      },
+    ];
+    const { event } = JSON.parse((await read({ event_id: "ev1" })).text) as { event: object };
+    expect(Reflect.get(event, "attendees_hidden")).toBe(hidden);
+    expect(event).toMatchObject({ attendees: [DESK], attendees_left_out: 0 });
+  }
 });
 
 it("#5392: a single event's times come with the offset of the zone it was made in", async () => {
@@ -2211,7 +2697,7 @@ it("#5392: the times of a calendar read reach Google as the same instants, also 
   // The hour that comes twice in New York, and the one that is skipped.
   for (const [from, to] of [
     ["2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00"],
-    ["2026-03-08T01:59:59-05:00", "2026-03-08T03:00:00-04:00"],
+    ["2026-03-08T01:59:00-05:00", "2026-03-08T03:00:00-04:00"],
   ]) {
     expect(await read({ from, to })).toMatchObject({ refused: false });
     const { startTime, endTime, timeZone } = s.fake.calendarInputs.at(-1)!;
@@ -2234,7 +2720,7 @@ it("#5392: a calendar read sends the sign-in to one address alone, and follows i
   const signal = new AbortController().signal;
   const access = async () => "access-made-up";
   const range = { from: "2026-12-21T00:00:00.000Z", to: "2026-12-22T00:00:00.000Z", max: 5 };
-  expect(await api.events(access, range, signal)).toHaveLength(1);
+  expect((await api.events(access, range, signal)).events).toHaveLength(1);
   expect(await api.event(access, "ev1", signal)).toMatchObject({ id: "ev1" });
   expect(fetched).toHaveBeenCalledTimes(2);
   for (const [url, options] of fetched.mock.calls) {
@@ -2318,6 +2804,22 @@ it("#5392: a series instead of its events is no answer, as its dates are those o
   expect(JSON.parse(text)).toMatchObject({ events: [{ id: "ev7_1", title: "Rowing" }] });
 });
 
+const CALENDAR_LIMIT = {
+  refused: true,
+  text: "Your bots have asked for this calendar 100 times today, the most Clawtrate allows. They can ask again at 3:00 AM.",
+};
+
+it("#5881: the calendar limit counts requests even when Google cannot answer", async () => {
+  clockAt("2026-12-24T20:00:00Z");
+  const { s, desk, read, counted } = await calendars();
+  for (let n = 0; n < 99; n++) s.record.countCalendarRead(desk, "bot-1");
+  s.fake.apiStatus = 500;
+  expect(await read()).toEqual(NOT_REACHED);
+  expect(await read({ event_id: "ev1" }, "bot-2")).toEqual(CALENDAR_LIMIT);
+  expect(counted()).toBe(100);
+  expect(s.fake.api).toHaveLength(1);
+});
+
 it("#5392: an account's bots together get 100 calendar reads a day, also over a restart, and each account its own", async () => {
   clockAt("2026-12-24T20:00:00Z");
   const { s, desk, read, counted } = await calendars();
@@ -2332,12 +2834,9 @@ it("#5392: an account's bots together get 100 calendar reads a day, also over a 
       refused: false,
     });
   expect(s.fake.api).toHaveLength(100);
-  const most = {
-    refused: true,
-    text: "Your bots have read this calendar 100 times today, the most Clawtrate allows. They can read it again at 3:00 AM.",
-  };
-  for (const bot of ["bot-1", "bot-2", "bot-1"]) expect(await read({}, bot)).toEqual(most);
-  expect(await read({ event_id: "ev1" })).toEqual(most);
+  for (const bot of ["bot-1", "bot-2", "bot-1"])
+    expect(await read({}, bot)).toEqual(CALENDAR_LIMIT);
+  expect(await read({ event_id: "ev1" })).toEqual(CALENDAR_LIMIT);
   expect(s.fake.api).toHaveLength(100);
   expect(counted()).toBe(100);
   // The other account has its own 100.
@@ -2363,14 +2862,17 @@ it("#5392: an account's bots together get 100 calendar reads a day, also over a 
   const again = (account: string) =>
     tool!.run(
       { account } as never,
-      { botId: "bot-1", taskId: "task", record, signal: AbortSignal.any([]) } as never,
+      {
+        ...{ botId: "bot-1", taskId: "task", record, botsRoot: s.botsRoot },
+        signal: AbortSignal.any([]),
+      } as never,
     );
   const requests = s.fake.api.length;
-  await expect(again(DESK)).rejects.toThrow(most.text);
+  await expect(again(DESK)).rejects.toThrow(CALENDAR_LIMIT.text);
   expect(s.fake.api).toHaveLength(requests);
   // Google's next day.
   clockAt("2026-12-25T07:59:59Z");
-  await expect(again(DESK)).rejects.toThrow(most.text);
+  await expect(again(DESK)).rejects.toThrow(CALENDAR_LIMIT.text);
   clockAt("2026-12-25T08:00:00Z");
   expect(await again(DESK)).toContain("Harbour lunch");
   expect(counted()).toBe(1);
@@ -2422,12 +2924,13 @@ it("#5392: when Google's own daily limit is used up the bot hears so, and a limi
     [429, limited([info("RequestsPerDayPerProject")]), day],
     [429, limited([failure("requests-per-day-per-project")]), day],
     [403, limited([info("RequestsPerDayPerProject")]), day],
-    [429, limited([info("RequestsPerMinutePerProject"), retry]), NOT_REACHED],
-    [429, limited([failure("RequestsPerMinutePerProjectPerUser")]), NOT_REACHED],
-    [403, limited([info("RequestsPerMinutePerProject")]), NOT_REACHED],
+    [429, limited([info("RequestsPerMinutePerProject"), retry]), LIMITED],
+    [429, limited([failure("RequestsPerMinutePerProjectPerUser")]), LIMITED],
+    [403, limited([info("RequestsPerMinutePerProject")]), LIMITED],
     // Only its words speak of a day, or it says nothing that can be read.
-    [429, limited([], "Too many requests per day"), NOT_REACHED],
-    [429, "Too many requests", NOT_REACHED],
+    [429, limited([], "Too many requests per day"), LIMITED],
+    [429, "Too many requests", LIMITED],
+    [503, limited([]), NOT_REACHED],
     [403, limited([]), { refused: true, text: `Google refused the request on ${DESK}.` }],
   ] as const;
   for (const [status, body, told] of answers) {
@@ -2439,6 +2942,18 @@ it("#5392: when Google's own daily limit is used up the bot hears so, and a limi
   expect(counted()).toBe(answers.length);
   expect(s.history(desk).map(({ outcome }) => outcome)).toEqual(answers.map(() => "failed"));
   expect(s.fake.refreshes).toBe(0);
+});
+
+it("#5935: only a calendar read is told that Google is limiting requests", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  for (const capability of ["read", "calendar-read"] as const)
+    expect(s.grant(desk, "bot-1", capability)).toBe("accepted");
+  s.fake.apiStatus = 429;
+  expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual(NOT_REACHED);
+  expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual(LIMITED);
+  const one = { account: DESK, event_id: "ev1" };
+  expect(await s.call("bot-1", "read_calendar", one)).toEqual(LIMITED);
 });
 
 it("#5392: a calendar read that never went to Google counts for nothing", async () => {

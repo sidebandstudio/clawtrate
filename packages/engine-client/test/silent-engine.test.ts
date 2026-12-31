@@ -1,18 +1,21 @@
-// An engine that stops answering on a connection that stays open (#2576), for the local owner's
-// client (`liveness`), on a real engine whose frames to the client are held: the engine still takes
-// what the client sends, and nothing it sends back arrives. The client asks with a ping after
-// `PING_AFTER_MS` of silence and every as long again, and lets the socket go after `SILENT_MS` with
-// no frame. A command or call that went is then never sent again, under any id; a socket that
-// closed still sends it again once under its own id, as ever. An ordinary read may go once more to
-// the same engine; a one-shot read never; another engine is sent nothing meant for the old one.
-// A dial after the first welcome is bounded the same way. Every name is made up.
+// An engine that stops answering on a connection that stays open (#2576), for the clients that stay
+// connected, on the Mac and the iPhone (`liveness`), on a real engine whose frames to the client
+// are held: the engine still takes what the client sends, and nothing it sends back arrives. The
+// client asks with a ping after `PING_AFTER_MS` of silence and every as long again, and lets the
+// socket go after `SILENT_MS` with no frame. A command or call that went is then never sent again,
+// under any id; a socket that closed still sends it again once under its own id, as ever. A
+// person's message is looked for in its task after either (`lost-sends.test.ts`). An ordinary read
+// may go once more to the same engine; a one-shot read never; another engine is sent nothing meant
+// for the old one. A dial after the first welcome is bounded the same way. Every name is made up.
 import { WebSocket } from "ws";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
   createEngineClient,
+  MAX_LONG_FRAME_CHARS,
   OutcomeUnknownError,
   RETRY_MAX_MS,
   PING_AFTER_MS,
+  RESUME_MS,
   RETRY_FIRST_MS,
   SILENT_MS,
   type EngineSocket,
@@ -126,6 +129,120 @@ describe("an engine that stops answering on an open connection", () => {
     expect(me.sockets).toHaveLength(1);
   });
 
+  it("#5913: is not let go while a long chat arrives in pieces, and is as soon as ever once they stop", async () => {
+    const said = "Long. ".repeat(100_000);
+    const { address } = await engine([[{ type: "say", pieces: [said] }]]);
+    const { key } = await taskOf(await peer(address));
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await me.apply({ type: "openSession", key });
+    await heldFrame(me, (frame) => frame.t === "part" && frame.last === true);
+    const pieces = me.hold.frames.filter(({ frame }) => frame.t === "part");
+    expect(pieces.length).toBeGreaterThan(7);
+    // Nothing else comes: no answer to a ping gets past the chat. The first ones come faster than
+    // the app asks, and it asks all the same: the engine would take an app it never hears for gone.
+    const early = pieces.splice(0, 4);
+    for (const { deliver } of early) {
+      deliver();
+      await pass(me, PING_AFTER_MS / 2);
+    }
+    expect(sentBy(me, isPing)[0]!.length).toBeGreaterThanOrEqual(2);
+    for (const { deliver } of pieces.slice(0, -1)) {
+      deliver();
+      await pass(me, SILENT_MS - 5_000);
+      expect(me.client.state.connection.status).toBe("connected");
+    }
+    expect(me.client.state.transcripts[key]?.status).toBe("loading");
+    pieces.at(-1)!.deliver();
+    expect(me.client.state.transcripts[key]?.status).toBe("ready");
+    expect(me.client.record(key)!.messages.at(-1)!.text === said).toBe(true);
+    expect(me.sockets).toHaveLength(1);
+    await pass(me, SILENT_MS - 5_000);
+    expect(me.client.state.connection.status).toBe("connected");
+    await pass(me, 5_000);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
+  it("#5913: a connection that breaks among the pieces is made again, and the chat comes whole", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Long. ".repeat(100_000)] }]]);
+    const { key } = await taskOf(await peer(address));
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await me.apply({ type: "openSession", key });
+    await heldFrame(me, (frame) => frame.t === "part" && frame.last === true);
+    for (const { frame, deliver } of me.hold.frames)
+      if (frame.t === "part" && !frame.last) deliver();
+    me.sockets[0]!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    // The last piece of the old connection comes late: it ends nothing on the new one.
+    thaw(me);
+    await pass(me, RETRY_FIRST_MS);
+    await until(me.client, (state) => state.transcripts[key]?.status === "ready");
+    expect(me.sockets).toHaveLength(2);
+  });
+
+  it("#5913: pieces without end are let go once they are longer than a frame may be", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Long. ".repeat(100_000)] }]]);
+    const { key } = await taskOf(await peer(address));
+    const much = "y".repeat(MAX_LONG_FRAME_CHARS / 4);
+    const me = await peer(address, {
+      reconnect: false,
+      reshape(frame) {
+        if (frame.t !== "part") return;
+        frame.text = much;
+        delete frame.last;
+      },
+    });
+    await connected(me.client);
+    await me.apply({ type: "openSession", key });
+    await me.sockets[0]!.closed;
+    expect(me.client.state.connection.status).toBe("reconnecting");
+    expect(me.client.state.transcripts[key]?.status).toBe("loading");
+  });
+
+  it("#5913: a long chat opens from an engine that sends no pieces, whole", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Long. ".repeat(100_000)] }]]);
+    const { key } = await taskOf(await peer(address));
+    const kinds: unknown[] = [];
+    const me = await peer(address, {
+      liveness: true,
+      // An engine from before them reads nothing of it, as it does of anything it doesn't know.
+      rewrite(frame) {
+        if (frame.kind === "connection.understands")
+          delete (frame.payload as { parts?: true }).parts;
+      },
+      reshape: (frame) => void kinds.push(frame.t),
+    });
+    await connected(me.client);
+    await me.apply({ type: "openSession", key });
+    await until(me.client, (state) => state.transcripts[key]?.status === "ready");
+    expect(kinds).toContain("task.snapshot");
+    expect(kinds).not.toContain("part");
+  });
+
+  it("#5913: a chat that stops halfway is let go 45 s after its last piece", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Long. ".repeat(100_000)] }]]);
+    const { key } = await taskOf(await peer(address));
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await me.apply({ type: "openSession", key });
+    await heldFrame(me, (frame) => frame.t === "part" && frame.last === true);
+    await pass(me, 30_000);
+    me.hold.frames.find(({ frame }) => frame.t === "part")!.deliver();
+    await pass(me, SILENT_MS - 5_000);
+    expect(me.client.state.connection.status).toBe("connected");
+    await pass(me, 5_000);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+    // The next connection starts afresh: the half that came is never joined to anything.
+    thaw(me);
+    await pass(me, RETRY_FIRST_MS);
+    await until(me.client, (state) => state.transcripts[key]?.status === "ready");
+    expect(me.sockets).toHaveLength(2);
+  });
+
   it("after this process slept (its timer fired late), is asked afresh and given its time again", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
     const me = await peer(address, { liveness: true });
@@ -149,9 +266,12 @@ describe("an engine that stops answering on an open connection", () => {
     expect(me.client.state.connection.status).toBe("reconnecting");
   });
 
-  it("is never watched without `liveness`: a phone's or a paired device's client is as before", async () => {
+  it("is never watched without `liveness`: a client joining with a code is as before", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
-    const me = await peer(address);
+    const owner = await peer(address);
+    await connected(owner.client);
+    const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+    const me = await peer(address, { pair: { code, name: "Pad" } });
     await connected(me.client);
     freeze(me);
     await pass(me, 3 * SILENT_MS);
@@ -160,8 +280,99 @@ describe("an engine that stops answering on an open connection", () => {
   });
 });
 
+describe("a socket that says how many bytes came in", () => {
+  it("#6092: stays while a part of a big answer keeps coming, and is let go once nothing does", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    let silent = 0;
+    me.client.onSilent(() => silent++);
+    for (let gone = 0; gone < 4 * SILENT_MS; gone += 5_000) {
+      me.arrived.bytes += 1_000;
+      await pass(me, 5_000);
+    }
+    expect(me.client.state.connection.status).toBe("connected");
+    expect(silent).toBe(0);
+    await pass(me, SILENT_MS + PING_AFTER_MS);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+    expect(silent).toBe(1);
+  });
+
+  it("#6092: is let go as soon as ever when the connection dies right after a piece of a long chat", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Long. ".repeat(100_000)] }]]);
+    const { key } = await taskOf(await peer(address));
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await me.apply({ type: "openSession", key });
+    await heldFrame(me, (frame) => frame.t === "part" && frame.last === true);
+    await pass(me, 25_000);
+    me.arrived.bytes += 1_000;
+    me.hold.frames.find(({ frame }) => frame.t === "part")!.deliver();
+    await pass(me, SILENT_MS - 5_000);
+    expect(me.client.state.connection.status).toBe("connected");
+    await pass(me, 5_000);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
+  it("#6092: is let go as soon as ever when the connection dies right after an answer to a ping", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    await pass(me, PING_AFTER_MS);
+    const pong = await heldFrame(me, (frame) => frame.t === "pong");
+    await pass(me, 15_000);
+    me.arrived.bytes += 1_000;
+    pong.deliver();
+    await pass(me, SILENT_MS - 5_000);
+    expect(me.client.state.connection.status).toBe("connected");
+    await pass(me, 5_000);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
+  it("#6092: after this process slept, any byte in the next 10 s answers, and one from before it doesn't", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    await settle();
+    freeze(me);
+    me.arrived.bytes += 1_000;
+    me.clock.advance(10 * 60_000);
+    expect(sentBy(me, isPing)[0]).toHaveLength(1);
+    me.arrived.bytes += 1;
+    me.clock.advance(RESUME_MS);
+    expect(me.client.state.connection.status).toBe("connected");
+    me.arrived.bytes += 1_000;
+    me.clock.advance(10 * 60_000);
+    me.clock.advance(RESUME_MS);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
+  it("#6092: when the host says this computer woke, any byte in the next 10 s answers, one from before doesn't, and the clock needn't show the sleep", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    await settle();
+    freeze(me);
+    me.arrived.bytes += 1_000;
+    me.client.afterWake();
+    expect(sentBy(me, isPing)[0]).toHaveLength(1);
+    me.arrived.bytes += 1;
+    me.clock.advance(RESUME_MS);
+    expect(me.client.state.connection.status).toBe("connected");
+    me.arrived.bytes += 1_000;
+    me.client.afterWake();
+    me.clock.advance(RESUME_MS - 1);
+    expect(me.client.state.connection.status).toBe("connected");
+    me.clock.advance(1);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+});
+
 describe("what waits, by the kind of drop", () => {
-  it("side by side: a closed socket sends a message.send again under its id; a silent one never, under any id, though the engine took it", async () => {
+  it("side by side: a message the engine took before its socket closed or went silent is in the chat once, and not sent again", async () => {
     const { address } = await engine([
       [{ type: "say", pieces: ["One."] }],
       [{ type: "say", pieces: ["Two."] }],
@@ -169,7 +380,7 @@ describe("what waits, by the kind of drop", () => {
       [{ type: "say", pieces: ["Four."] }],
     ]);
 
-    // A socket that closes after the message went: today's drop, unchanged.
+    // A socket that closes after the message went.
     const closed = await peer(address, { liveness: true });
     const one = await taskOf(closed);
     closed.cut.after = sends("Second");
@@ -177,26 +388,22 @@ describe("what waits, by the kind of drop", () => {
     await until(closed.client, (state) => state.connection.status === "reconnecting");
     closed.clock.advance(RETRY_FIRST_MS);
     await sentClosed;
-    const closedIds = sentBy(closed, sends("Second"))
-      .slice(-2)
-      .map((frames) => frames.map((frame) => frame.id));
-    expect(closedIds[0]).toHaveLength(1);
-    expect(closedIds[1]).toEqual(closedIds[0]);
+    expect(sentBy(closed, sends("Second")).map((frames) => frames.length)).toEqual([1, 0]);
+    expect(saying(closed, one.key, "Second")).toHaveLength(1);
 
     // The engine takes the message, then nothing it says arrives: let go as silent.
     const silent = await peer(address, { liveness: true });
     const two = await taskOf(silent, "Bea");
     freeze(silent);
-    const sentSilent = send(silent, two.key, "Third").catch((error: unknown) => error);
+    const sentSilent = send(silent, two.key, "Third");
     await heldFrame(silent, (frame) => frame.t === "result");
     await pass(silent, SILENT_MS);
     expect(silent.client.state.connection.status).toBe("reconnecting");
-    // Its answer is unknown: it is never given back to be sent again.
-    expect(await sentSilent).toBeInstanceOf(OutcomeUnknownError);
     // The engine answers again; its late answer on the old socket changes nothing.
     thaw(silent);
     silent.clock.advance(RETRY_FIRST_MS);
     await connected(silent.client);
+    await sentSilent;
     await until(silent.client, () => saying(silent, two.key, "Third").length > 0);
     await settle();
     const silentFrames = sentBy(silent, sends("Third"));
@@ -297,7 +504,7 @@ describe("dials after the first welcome", () => {
     const me = await peer(address, { liveness: true });
     const { key } = await taskOf(me);
     freeze(me);
-    const sending = send(me, key, "Second").catch((error: unknown) => error);
+    const sending = send(me, key, "Second");
     await heldFrame(me, (frame) => frame.t === "result");
     await pass(me, SILENT_MS);
     expect(me.client.state.connection.status).toBe("reconnecting");
@@ -316,11 +523,11 @@ describe("dials after the first welcome", () => {
       await pass(me, 5_000);
       expect(me.client.state.connection.status).toBe("reconnecting");
     }
-    expect(await sending).toBeInstanceOf(OutcomeUnknownError);
     // It answers again: the third re-dial is welcomed.
     thaw(me);
     me.clock.advance(4 * RETRY_FIRST_MS);
     await connected(me.client);
+    await sending;
     await until(me.client, () => saying(me, key, "Second").length > 0);
     expect(me.sockets).toHaveLength(4);
     // No ping before a welcome; the message went once, on the socket it was sent on.
@@ -450,6 +657,18 @@ describe("silence is counted by the watch, and only a welcome starts the count o
     expect(sentBy(me, isPing)[1]).toEqual([]);
   });
 
+  it("#5913: a piece before the welcome does not count: a warm dial is let go 45 s from the dial, and it is joined to nothing", async () => {
+    const me = await warmDial();
+    await pass(me, 40_000);
+    me.hold.when = (frame) => frame.t !== "part";
+    inject(me, { t: "part", text: '{"t":' });
+    await settle();
+    expect(dialOpen(me, 1)).toBe(true);
+    await pass(me, 5_000);
+    expect(dialOpen(me, 1)).toBe(false);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+  });
+
   it("the wall clock stepped back 60 s during a warm dial: let go at 45 s of elapsed time", async () => {
     const me = await warmDial();
     await pass(me, 20_000);
@@ -474,7 +693,7 @@ describe("silence is counted by the watch, and only a welcome starts the count o
   });
 });
 
-describe("the one resend a closed socket leaves a command, across dials never welcomed (#2578)", () => {
+describe("a message the engine took, across dials never welcomed (#2578)", () => {
   /**
    * A message sent on a socket that then closes; `gaps` dials that are never welcomed, each ended
    * by an early close or by 45 s of silence; then the same engine welcomes the next dial.
@@ -525,34 +744,34 @@ describe("the one resend a closed socket leaves a command, across dials never we
     return { me, key, answer, counts, ids };
   }
 
-  it("an unwelcomed dial that closes early: sent again once under its id, one message (control)", async () => {
+  it("an unwelcomed dial that closes early: one message, not sent again", async () => {
     const { counts, ids, answer, me, key } = await across(["close"]);
-    expect(counts).toEqual([1, 0, 1]);
+    expect(counts).toEqual([1, 0, 0]);
     expect(ids.size).toBe(1);
     expect(answer).not.toBeInstanceOf(Error);
     expect(saying(me, key, "Second")).toHaveLength(1);
   });
 
-  it("an unwelcomed dial that stays silent 45 s: still sent again once under its id, one message", async () => {
+  it("an unwelcomed dial that stays silent 45 s: one message, not sent again", async () => {
     const { counts, ids, answer, me, key } = await across(["silence"]);
-    expect(counts).toEqual([1, 0, 1]);
+    expect(counts).toEqual([1, 0, 0]);
     expect(ids.size).toBe(1);
     expect(answer).not.toBeInstanceOf(Error);
     expect(saying(me, key, "Second")).toHaveLength(1);
   });
 
-  it("two unwelcomed dials, one closing early and one silent: sent again once, one message", async () => {
+  it("two unwelcomed dials, one closing early and one silent: one message, not sent again", async () => {
     const { counts, ids, answer, me, key } = await across(["close", "silence"]);
-    expect(counts).toEqual([1, 0, 0, 1]);
+    expect(counts).toEqual([1, 0, 0, 0]);
     expect(ids.size).toBe(1);
     expect(answer).not.toBeInstanceOf(Error);
     expect(saying(me, key, "Second")).toHaveLength(1);
   });
 
-  it("a welcomed socket lost to silence, then an unwelcomed dial: never sent again, unknown", async () => {
+  it("a welcomed socket lost to silence, then an unwelcomed dial: one message, not sent again", async () => {
     const { counts, answer, me, key } = await across(["silence"], "silent");
     expect(counts).toEqual([1, 0, 0]);
-    expect(answer).toBeInstanceOf(OutcomeUnknownError);
+    expect(answer).not.toBeInstanceOf(Error);
     expect(saying(me, key, "Second")).toHaveLength(1);
   });
 });

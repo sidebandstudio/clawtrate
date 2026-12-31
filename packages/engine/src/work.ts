@@ -26,6 +26,7 @@ import { WebSocket, type RawData } from "ws";
 import {
   ASK_LABEL_MAX_CHARS,
   ASK_PROMPT_MAX_CHARS,
+  asksNotYet,
   CantAskEveryTimeError,
   FolderSettingsError,
   type SettingsRefusal,
@@ -59,8 +60,16 @@ import type {
 } from "@clawtrate/agents";
 import { BOT_FOLDER } from "./bots/bot.ts";
 import { partsInside, type DiskNames } from "./bots/index.ts";
+import type { LocalWorkHome } from "@clawtrate/core";
+import { shownComputer } from "./computer-name.ts";
 import { hashText, isDeviceName as isWindowsDevice, readSteadyBytes, walk } from "./bots/files.ts";
 import { RECEIVED_FOLDER, receiveFiles } from "./bots/received.ts";
+import {
+  areGivenReferences,
+  referenceFiles,
+  referencesText,
+  type GivenReference,
+} from "./bots/references.ts";
 import {
   type CarriedFile,
   carriedFilesOf,
@@ -69,6 +78,7 @@ import {
   type Receiving,
   writeFailed,
 } from "./carry.ts";
+import { asksNotYetLine, fullNotAllowedLine } from "./bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "./devices/roles.ts";
 import { HomeInUseError, prepareHome } from "./home.ts";
 import { keyedSocket, keyUrl, pinnedSocket, showsKey } from "./key-check.ts";
@@ -111,7 +121,9 @@ export const WORK_FILE = "work.json";
  * its home, and it is removed only for the session it names.
  */
 export const JOINED_FILE = "joined.json";
-/** Held by the one process changing either file; `work`, `work join` and `work leave` can overlap. */
+/** Earlier app joins awaiting only a Leave acknowledgement. Never used to start work. */
+const DEPARTURES_FILE = "departures.json";
+/** Held by the one process changing these files; `work`, `work join` and `work leave` can overlap. */
 export const LOCK_FILE = "work.lock";
 /** A lock this old was left by a process that stopped while it held it. */
 const LOCK_STALE_MS = 10_000;
@@ -161,6 +173,8 @@ const PING = JSON.stringify({ t: "ping" });
 
 /** The home this computer joined, and its session there. */
 export interface Joined {
+  /** The local app accepted this invitation and keeps its link open. */
+  desktop?: true;
   address: string;
   /** The home's engine id, which every welcome must carry. */
   engineId: string;
@@ -255,7 +269,10 @@ const HIDDEN = "[hidden]";
 export class Said extends Error {}
 /** A refusal the home says in words of its own: these are for one from before it could. */
 class SaidThere extends Said {
-  readonly why: { readonly cantAsk: true } | { readonly folderSettings: SettingsRefusal };
+  readonly why:
+    | { readonly cantAsk: true }
+    | { readonly asksNotYet: true; readonly fullNotAllowed?: true }
+    | { readonly folderSettings: SettingsRefusal };
 
   constructor(why: SaidThere["why"], message: string) {
     super(message);
@@ -507,6 +524,7 @@ function outwardFrom(given: readonly (string | undefined)[]): (event: AgentEvent
         options: event.options.map((option) => ({
           ...option,
           label: asked(option.label, ASK_LABEL_MAX_CHARS),
+          ...(option.description !== undefined && { description: without(option.description) }),
         })),
         ...(event.text !== undefined && { text: without(event.text) }),
       };
@@ -712,7 +730,7 @@ function withKey(given: string): { address: string; key?: string } {
 /** Whether an address is this computer's own, whose engine is known without its key. */
 const isOwn = (address: string): boolean => LOOPBACK.has(new URL(address).hostname);
 
-const isJoined = (kept: Record<string, unknown>): boolean => {
+const isJoined = (kept: Record<string, unknown>): kept is Joined & Record<string, unknown> => {
   const { address, engineId, pin, key, id, token, leaving } = kept;
   if (typeof address !== "string" || !isId(engineId) || !isId(id) || !isToken(token)) return false;
   if ((pin !== undefined && !isPin(pin)) || (key !== undefined && !isPin(key))) return false;
@@ -943,6 +961,8 @@ async function goesOn(
       return false;
     }
     locked(home, () => {
+      signal?.throwIfAborted();
+      if (!readSwitch(home).on) throw new Error(SWITCH_OFF);
       const kept = readJoined(home);
       if (kept === undefined || !sameJoin(kept, joined)) throw new Error(JOINED_MEANWHILE);
       const { pin: _pin, key: _key, ...session } = kept;
@@ -957,7 +977,8 @@ async function goesOn(
 /**
  * Joins the home with a work code its person made, once this computer's switch is on: both are
  * needed. The home must answer as the engine the code came from. A computer works for one home at a
- * time; one that joined already takes a code only from that home, and only with a new key of its.
+ * time. An active join takes a code only from that home, and only with a new key of its.
+ * The app may accept a fresh invitation while its previous Leave awaits confirmation.
  * Resolves with whether the home confirmed the session kept; unconfirmed, it stays kept, and `work`
  * links it, or forgets it once the home says it ended.
  */
@@ -967,6 +988,8 @@ export async function joinHome(
   code: string,
   name: string,
   signal?: AbortSignal,
+  /** Only a local confirmation may turn on work as part of a first join. */
+  desktop = false,
 ): Promise<boolean> {
   const { engineId, pin } = at;
   const { address, key } = withKey(at.address);
@@ -981,9 +1004,16 @@ export async function joinHome(
   };
   // This computer's own address keeps no key: it is checked for the code alone.
   const kept: Reached = isOwn(address) && pin === undefined ? { address } : reached;
+  // A fresh Off during a first join wins even when the switch was already off. Each
+  // switch write replaces the file, so remember which one the person consented over.
+  const switchVersion = () => statSync(join(home, WORK_FILE), { throwIfNoEntry: false })?.ino;
+  const before = desktop ? switchVersion() : undefined;
   const state = readWork(home);
-  if (!state.on) throw new Error(`${SWITCH_OFF} Turn it on first: clawtrate-engine work on`);
-  if (state.home !== undefined) {
+  const replacing = desktop && state.home?.desktop === true && state.home.leaving === true;
+  const fresh = desktop && (!state.home || replacing);
+  if (!state.on && !fresh)
+    throw new Error(`${SWITCH_OFF} Turn it on first: clawtrate-engine work on`);
+  if (state.home !== undefined && !replacing) {
     const known = knownKey(state.home);
     const given = knownKey(kept);
     const renewed = known !== undefined && given !== undefined && given !== known;
@@ -1010,6 +1040,7 @@ export async function joinHome(
     const host = (answer.computer as Record<string, unknown> | undefined)?.host;
     const joined: Joined = {
       ...kept,
+      ...(desktop && { desktop: true as const }),
       engineId,
       id: machine.id,
       token: machine.token,
@@ -1018,18 +1049,43 @@ export async function joinHome(
     try {
       prepareHome(home);
       // The home showed the new key and took the code: the session the code made isn't needed.
-      if (state.home !== undefined && (await goesOn(home, state.home, kept, signal))) {
+      if (
+        !replacing &&
+        state.home !== undefined &&
+        (await goesOn(home, state.home, kept, signal))
+      ) {
         await told(socket, LEAVE);
         return true;
       }
       // Checked again as it is kept: the switch may have turned off, or another join been kept.
       locked(home, () => {
         const now = readWork(home);
-        if (!now.on) throw new Error(`${SWITCH_OFF} Nothing was joined.`);
+        signal?.throwIfAborted();
+        const enable = fresh && !state.on && before === switchVersion();
+        if (!now.on && !enable) throw new Error(`${SWITCH_OFF} Nothing was joined.`);
         if (now.home !== undefined && !(state.home && sameJoin(now.home, state.home))) {
           throw new Error(JOINED_MEANWHILE);
         }
+        if (replacing && now.home) {
+          // Its Leave may already have arrived. Only set aside the exact departure still waiting.
+          if (!now.home.leaving || now.home.desktop !== true || !knownKey(now.home))
+            throw new Error(JOINED_MEANWHILE);
+          writeKept(join(home, DEPARTURES_FILE), {
+            ...departures(home),
+            [joinKey(now.home)]: now.home,
+          });
+        }
+        // Never turn on a previous join, even briefly. A refusal leaves the switch alone.
         writeKept(join(home, JOINED_FILE), joined);
+        if (!now.on) {
+          try {
+            writeKept(join(home, WORK_FILE), { on: true, limit: now.limit });
+          } catch (error) {
+            if (now.home) writeKept(join(home, JOINED_FILE), now.home);
+            else rmSync(join(home, JOINED_FILE));
+            throw error;
+          }
+        }
       });
     } catch (error) {
       // The session the home gave is kept nowhere here, so it is ended there.
@@ -1066,6 +1122,64 @@ async function toldLeft(joined: Joined, signal?: AbortSignal): Promise<boolean> 
   }
 }
 
+function departures(home: string): Record<string, Joined> {
+  return (
+    readKept<Record<string, Joined>>(join(home, DEPARTURES_FILE), (entries) =>
+      Object.entries(entries).every(
+        ([id, old]) =>
+          isObject(old) &&
+          isJoined(old) &&
+          old.desktop === true &&
+          old.leaving === true &&
+          (isPin(old.key) || isPin(old.pin)) &&
+          id === joinKey(old),
+      ),
+    ) ?? {}
+  );
+}
+
+/** A short, key-checked Leave exchange only. No work link, agents, or access to the new join. */
+export async function tellDepartures(home: string, signal: AbortSignal): Promise<void> {
+  for (const [id, old] of Object.entries(departures(home))) {
+    if (signal.aborted) return;
+    // A stop between saving the departure and replacing it leaves the original link responsible.
+    if (sameJoin(readJoined(home), old) || !(await toldLeft(old, signal))) continue;
+    locked(home, () => {
+      const pending = departures(home);
+      if (pending[id]?.token !== old.token) return;
+      delete pending[id];
+      if (Object.keys(pending).length) writeKept(join(home, DEPARTURES_FILE), pending);
+      else rmSync(join(home, DEPARTURES_FILE));
+    });
+  }
+}
+
+/** The join this Mac accepted, including one switched off since. A pending departure takes no work. */
+export function desktopHome(joined: Joined | undefined): LocalWorkHome | null {
+  if (joined?.desktop !== true || joined.leaving) return null;
+  return {
+    id: joinKey(joined),
+    name: shownComputer(joined.name ?? new URL(joined.address).hostname),
+  };
+}
+
+/** The app confirms the exact join under the same lock as a new invitation. Its existing link
+ * delivers the departure, including after a restart if the other computer is away. */
+export function markLeaving(home: string, expected?: LocalWorkHome): Joined {
+  return locked(home, () => {
+    const kept = readJoined(home);
+    if (kept === undefined) throw new Error(NOT_JOINED);
+    if (expected !== undefined) {
+      const current = desktopHome(kept);
+      if (!current || current.id !== expected.id || current.name !== expected.name)
+        throw new Error(JOINED_MEANWHILE);
+      writeKept(join(home, WORK_FILE), { ...readSwitch(home), on: false });
+    }
+    if (kept.leaving !== true) writeKept(join(home, JOINED_FILE), { ...kept, leaving: true });
+    return kept;
+  });
+}
+
 /**
  * Leaves the home: no session here takes work for it from now, and the home is told. The home is
  * forgotten once it confirms; until then it is kept, marked, so `work` can tell it later. Resolves
@@ -1073,12 +1187,7 @@ async function toldLeft(joined: Joined, signal?: AbortSignal): Promise<boolean> 
  */
 export async function leaveHome(home: string, signal?: AbortSignal): Promise<boolean> {
   if (readJoined(home) === undefined) throw new Error(NOT_JOINED);
-  const joined = locked(home, () => {
-    const kept = readJoined(home);
-    if (kept === undefined) throw new Error(NOT_JOINED);
-    if (kept.leaving !== true) writeKept(join(home, JOINED_FILE), { ...kept, leaving: true });
-    return kept;
-  });
+  const joined = markLeaving(home);
   const left = await toldLeft(joined, signal);
   if (left) forget(home, joined);
   return left;
@@ -1101,6 +1210,7 @@ export interface WorkSessionAsked {
   botId: string;
   agent: string;
   instructions: string;
+  references?: GivenReference[];
   /** The bot's own setting; none runs as the agent's program does by default. */
   permissionMode?: PermissionMode;
   /** Every change is asked about, whatever this computer's program is set to. */
@@ -1129,6 +1239,8 @@ export type WorkSessionOwn = Pick<
 >;
 
 export interface WorkOptions {
+  /** A link kept open by the app must never follow a later command-line join. */
+  desktopOnly?: boolean;
   home: string;
   /** This computer's own agents' programs. */
   agents: ReadonlyMap<string, AgentAdapter>;
@@ -1143,6 +1255,8 @@ export interface WorkOptions {
 }
 
 export interface Work {
+  /** Apply a local change immediately, even where file watching is unavailable. */
+  refresh(): void;
   /**
    * A session for one of the home's bots, by this computer's rules alone: refused unless it has
    * joined a home and its switch is on, in the bot's own folder here, with this computer's
@@ -1229,7 +1343,7 @@ export function startWork(options: WorkOptions): Work {
   const workFiles = [
     home,
     ...[
-      ...[WORK_FILE, JOINED_FILE, LOCK_FILE, HOLDER_FILE, LINK_LOCK_FILE],
+      ...[WORK_FILE, JOINED_FILE, DEPARTURES_FILE, LOCK_FILE, HOLDER_FILE, LINK_LOCK_FILE],
       ...[CONVERSATIONS_FILE, PLACED_FILE],
     ].map((name) => join(home, name)),
   ];
@@ -1255,6 +1369,7 @@ export function startWork(options: WorkOptions): Work {
         moves: boolean;
         /** The home said there too that a bot moved to it keeps its weekly limit. */
         movesWeekLimit: boolean;
+        routineFiles: boolean;
         /** And that a bot moved to it goes on asking before each use of a tool. */
         askFirst: boolean;
         /** Which of `MOVED_LIMITS` it said a bot moved to it arrives with. */
@@ -1263,6 +1378,10 @@ export function startWork(options: WorkOptions): Work {
         names: DiskNames;
         /** The home's version, as its welcome said it. */
         version?: string;
+        /** Tells the home of this computer's programs, and of whether its limit leaves out full access. */
+        says?: () => void;
+        /** Whether it does, as the home was last told. */
+        fullNotAllowed?: boolean;
       }
     | undefined;
   let wake = (): void => {};
@@ -1277,7 +1396,9 @@ export function startWork(options: WorkOptions): Work {
     const toolCalls = new Map<string, { sid: string; resolve: (answer: ToolAnswer) => void }>();
     const moving = new Map<string, { resolve(value: unknown): void; reject(error: Error): void }>();
     /** The files of a message coming in now, for the session its turn starts in: one at a time. */
-    let incoming: { held: Serving; files: readonly CarriedFile[]; parts: Receiving } | undefined;
+    let incoming:
+      | { held: Serving; files: readonly CarriedFile[]; parts: Receiving; fromBot: boolean }
+      | undefined;
     /** Removes what has come of a message's files: `held`'s, or any. */
     const dropIncoming = (held = incoming?.held): void => {
       if (incoming === undefined || incoming.held !== held) return;
@@ -1395,6 +1516,10 @@ export function startWork(options: WorkOptions): Work {
         throw new Said(REFUSED);
       }
       const asked: WorkSessionAsked = { botId, agent, subscription, instructions };
+      if (body.references !== undefined) {
+        if (!areGivenReferences(body.references)) throw new Said(REFUSED);
+        asked.references = body.references;
+      }
       for (const key of ["resumeSessionId", "model", "effort"] as const) {
         const value = body[key];
         if (value === undefined) continue;
@@ -1539,6 +1664,8 @@ export function startWork(options: WorkOptions): Work {
           return send({ kind: "event", sid, event: { type: "session", status: "closed" } });
         }
         if (held.session === undefined) return;
+        // No home reads it yet.
+        if (event.type === "trying_again") return;
         if (event.type === "request") {
           if (event.status === "open") {
             // A link can change while the home decides. Check again before taking its answer.
@@ -1565,7 +1692,8 @@ export function startWork(options: WorkOptions): Work {
       Buffer.byteLength(JSON.stringify({ t: "work", body })) <= WORK_FRAME_BYTES;
     /** Whether the event went home, whole or with less of it. */
     const sendEvent = (sid: string, event: AgentEvent): boolean => {
-      const body = { kind: "event", sid, event };
+      const whole = event.type === "message" && !event.streaming && !event.unfinished;
+      const body = { kind: "event", sid, event: whole ? { ...event, whole: true } : event };
       if (fits(body)) return (send(body), true);
       // What can't go whole goes without its call's input and detail, or its text cut.
       let less: AgentEvent = event;
@@ -1586,7 +1714,7 @@ export function startWork(options: WorkOptions): Work {
      * this computer names them. Each is read back, and its hash goes to the home.
      */
     const place = (): { id: string; hash: string }[] => {
-      const { held, files, parts } = incoming!;
+      const { held, files, parts, fromBot } = incoming!;
       /** The file being placed or read back: the one it is about when that fails. */
       let about = files[0]!.id;
       try {
@@ -1613,7 +1741,12 @@ export function startWork(options: WorkOptions): Work {
         held.files = new Map(
           files.map(({ id, name, type }, n) => [
             id,
-            { path: at[n]!, name, mimeType: type, inBotFolder: true as const },
+            {
+              path: at[n]!,
+              name,
+              mimeType: type,
+              ...(fromBot ? { fromBot: true as const } : { inBotFolder: true as const }),
+            },
           ]),
         );
         return placed;
@@ -1634,7 +1767,7 @@ export function startWork(options: WorkOptions): Work {
         try {
           const folders = walk(home, [INCOMING_FOLDER, randomUUID()], true)!;
           const parts = receiveParts(folders, files);
-          incoming = { held, files, parts };
+          incoming = { held, files, parts, fromBot: said.fromBot === true };
         } catch (error) {
           throw writeFailed(error, "not-placed", files[0]!.id);
         }
@@ -1694,13 +1827,17 @@ export function startWork(options: WorkOptions): Work {
           return;
         }
         case "steer":
-          return session.steerTurn(steerInputOf(input));
+          // Answered once the program has the words: the home doesn't wait until they are taken.
+          return new Promise<void>((written, refused) => {
+            session.steerTurn({ ...steerInputOf(input), written }).then(written, refused);
+          });
         case "interrupt":
           return session.interruptTurn();
         case "respond": {
           const response = responseOf(input);
           if (!held.requests.get(response.requestId)?.()) throw new Said(REFUSED);
-          return session.respond(response);
+          const given = await session.respond(response);
+          return { given: given || [response.requestId] };
         }
         case "close":
           dropIncoming(held);
@@ -1790,7 +1927,10 @@ export function startWork(options: WorkOptions): Work {
   };
   const now = (): WorkState | undefined => {
     try {
-      return readWork(home);
+      const state = readWork(home);
+      if (options.desktopOnly && state.home?.desktop !== true)
+        return { on: false, limit: state.limit };
+      return state;
     } catch {
       return undefined;
     }
@@ -1839,7 +1979,10 @@ export function startWork(options: WorkOptions): Work {
     if (joined.leaving === true && !link.leaving) {
       link.leaving = true;
       link.socket.send(LEAVE);
+      return;
     }
+    if (link.fullNotAllowed === undefined || link.leaving) return;
+    if (pastLimit("full-access", state?.limit ?? null) !== link.fullNotAllowed) link.says?.();
   };
 
   /**
@@ -1949,15 +2092,19 @@ export function startWork(options: WorkOptions): Work {
           served: serving,
           moves: frame.moves === true,
           movesWeekLimit: frame.movesWeekLimit === true,
+          routineFiles: frame.routineFiles === true,
           askFirst: typeof frame.askFirst === "object",
           movesLimits: Array.isArray(frame.movesLimits) ? frame.movesLimits : [],
           names: {
             takesNames: frame.takesNames === true,
+            ...(frame.takesWindowsNames === true && { takesWindowsNames: true }),
             tellsCaseApart: frame.tellsCaseApart === true,
             tellsAccentsApart: frame.tellsAccentsApart === true,
           },
           ...(typeof frame.version === "string" && { version: frame.version }),
         };
+        // Reconnecting to deliver a pending departure needs no agent or sign-in lookup.
+        if (refusal(joined) !== undefined) return check();
         // Read each time it is said: what a program can be held to goes by its last look.
         const offered = () =>
           Object.fromEntries(
@@ -1968,8 +2115,23 @@ export function startWork(options: WorkOptions): Work {
         // This computer tells its program to ask when the home's `open` says so (`asksEveryTime`).
         // It takes the files of a message (`takeFiles`), and offers a file its bot sends (`offerIn`).
         // It closes one link before it dials the next, whichever program here does (`holdLink`).
-        const does = { asksWhenTold: true, takesFiles: true, sendsFiles: true, oneLink: true };
-        out({ kind: "agents", agents: offered(), ...does });
+        const does = {
+          asksWhenTold: true,
+          takesFiles: true,
+          takesBotFiles: true,
+          sendsFiles: true,
+          checksReferences: true,
+          oneLink: true,
+        };
+        /** Its programs, and whether its limit leaves out full access: said again once that changes. */
+        const says = (more: object = {}) => {
+          const fullNotAllowed = pastLimit("full-access", now()?.limit ?? null);
+          if (link?.socket === socket) link.fullNotAllowed = fullNotAllowed;
+          const limited = fullNotAllowed && { fullNotAllowed };
+          out({ kind: "agents", agents: offered(), ...does, ...limited, ...more });
+        };
+        link.says = says;
+        says();
         // Then what each one's own sign-in here is, once looked at, and again whenever the home
         // asks: it moves a bot here only onto one signed in (#2534). With them the models each
         // lists, which a bot here is held to. One look at a time.
@@ -1980,7 +2142,7 @@ export function startWork(options: WorkOptions): Work {
           void looksHere(agents, env, home, signal).then(({ signIns, models }) => {
             looking = false;
             if (link?.socket === socket && Object.keys(signIns).length > 0)
-              out({ kind: "agents", agents: offered(), ...does, signIns, models });
+              says({ signIns, models });
           });
         };
         look();
@@ -2041,6 +2203,7 @@ export function startWork(options: WorkOptions): Work {
 
   /** This engine's bots, the home they move to and the link they go on, or why none can now. */
   const movingTo = () => {
+    signal.throwIfAborted();
     if (options.own === undefined) throw new Said(MOVE_NOT_JOINED);
     const joined = now()?.home;
     if (joined === undefined || refusal(joined) !== undefined) throw new Said(MOVE_NOT_JOINED);
@@ -2051,12 +2214,20 @@ export function startWork(options: WorkOptions): Work {
     // Where this computer runs the home's bots, as `open` names each one's folder.
     const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
     const { movesWeekLimit, askFirst, movesLimits, names } = linked;
-    const takes = [movesWeekLimit, askFirst, movesLimits, names] as const;
+    const takes = [
+      movesWeekLimit,
+      askFirst,
+      movesLimits,
+      names,
+      signal,
+      linked.routineFiles,
+    ] as const;
     return { own: options.own, linked, parent, key: joinKey(joined), takes };
   };
 
   const work: Work = {
     done,
+    refresh: check,
     async move(botIds) {
       const { own, linked, parent, key, takes } = movingTo();
       const ask = (body: Payload) => linked.served.move(body);
@@ -2066,7 +2237,7 @@ export function startWork(options: WorkOptions): Work {
       const { own, parent, key, takes } = movingTo();
       for (const botId of botIds) {
         try {
-          leavingFor(own, parent, key, botId, ...takes);
+          await leavingFor(own, parent, key, botId, ...takes);
         } catch (error) {
           if (error instanceof MoveRefused) return { botId, reason: error.message };
           throw error;
@@ -2093,8 +2264,19 @@ export function startWork(options: WorkOptions): Work {
       const cwd = walk(botsRoot, [engineId, asked.botId], true)!.at(-1)!.path;
       const whose = `${engineId}/${asked.botId}`;
       const most = stricter(asked.permissionMode, state.limit);
+      const says = adapter.capabilities();
+      if (asksNotYet(says)) {
+        const program = AGENT_NAMES[asked.agent as BotAgent];
+        // Whatever the bot is set to: only full access would do, and this computer doesn't allow it.
+        if (pastLimit("full-access", state.limit))
+          throw new SaidThere(
+            { asksNotYet: true, fullNotAllowed: true },
+            fullNotAllowedLine(program),
+          );
+        if (most === "ask") throw new SaidThere({ asksNotYet: true }, asksNotYetLine(program));
+      }
       // The most the agent offers within it: an agent is never given a mode it doesn't enforce.
-      const offered = adapter.capabilities().permissionModes;
+      const offered = says.permissionModes;
       const permissionMode =
         most && MODES.slice(0, MODES.indexOf(most) + 1).findLast((mode) => offered.includes(mode));
       if (most !== undefined && permissionMode === undefined) {
@@ -2125,9 +2307,14 @@ export function startWork(options: WorkOptions): Work {
       let session: AgentSession;
       try {
         let timedOut = false;
+        const given =
+          asked.references === undefined
+            ? undefined
+            : referencesText(referenceFiles(cwd, asked.references), true, true);
         const pending = adapter.openSession({
           cwd,
-          instructions: asked.instructions,
+          instructions:
+            given === undefined ? asked.instructions : `${asked.instructions}\n\n${given}`,
           env: { ...env },
           ...(permissionMode && { permissionMode }),
           ...(asked.asksEveryTime === true && { asksEveryTime: true }),

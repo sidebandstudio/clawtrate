@@ -200,10 +200,7 @@ test.describe("#2112: With Tailscale, when it can't turn on", () => {
     ],
     ["not-signed-in", "Tailscale on this PC isn't signed in. Sign in, then press Try again."],
     ["not-running", "Tailscale isn't running on this PC. Open it, then press Try again."],
-    [
-      "no-https",
-      "HTTPS certificates are off for your Tailscale network. Turn them on in Tailscale's admin console, then press Try again.",
-    ],
+    ["no-https", "HTTPS certificates are off for your Tailscale network."],
     ["version", "Tailscale on this PC is too old. Update it, then press Try again."],
     [
       "no-port",
@@ -224,6 +221,9 @@ test.describe("#2112: With Tailscale, when it can't turn on", () => {
           // A reason the engine's look already gives opens on it; any other comes with the press.
           if (!look.includes(reason)) await shown.getByRole("button", { name: "Turn on" }).click();
           await expect(shown.getByTestId("tailscale-problem")).toHaveText(line);
+          await expect(shown.getByRole("button", { name: "Open Tailscale" })).toHaveCount(
+            reason === "no-https" ? 1 : 0,
+          );
           await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
           await picture(page, `this-pc-tailscale-${reason}-dark-${size.name}.png`);
         });
@@ -285,6 +285,40 @@ test.describe("#2112: With Tailscale, refused once and then made, and the rest o
         await ask.getByRole("button", { name: "Make a new key" }).click();
         await expect(shown.getByTestId("phone-leads")).toHaveText(leads(PC_NAME));
         expect(await sentOf(page, "phoneTailscaleCode")).toBe(2);
+      });
+
+      test("#5752: with a key that can't be read, Try again is the main button and says that it tried, then makes the code", async ({
+        page,
+      }) => {
+        const words =
+          "Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.";
+        const shown = await sheet(page, "key-unreadable", "dark");
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        const why = shown.getByTestId("tailscale-problem");
+        await expect(why).toHaveText(words);
+        const again = shown.getByRole("button", { name: "Try again" });
+        await expect(again).toBeFocused();
+        await expect(again).toHaveAttribute("data-variant", "primary");
+        await expect(shown.getByRole("button", { name: "Make a new key" })).toBeVisible();
+        await picture(page, `this-pc-tailscale-key-unreadable-dark-${size.name}.png`);
+        await again.click();
+        await expect(why).toHaveText(`Tried again, with the same result. ${words}`);
+        await again.click();
+        await expect(shown.getByTestId("phone-leads")).toHaveText(leads(PC_NAME));
+        expect(await sentOf(page, "phoneTailscaleCode")).toBe(3);
+        expect(await sentOf(page, "engineKeyRenew")).toBe(0);
+      });
+
+      test("#5752: on This Mac each way that can't read the key has its own Try again and Make a new key", async ({
+        page,
+      }) => {
+        const shown = await sheet(page, "key-unreadable", "dark", "key-unreadable");
+        await shown.getByRole("button", { name: "Turn on, Tailscale" }).click();
+        for (const way of ["Wi-Fi", "Tailscale"]) {
+          await expect(shown.getByRole("button", { name: `Try again, ${way}` })).toBeVisible();
+          await expect(shown.getByRole("button", { name: `Make a new key, ${way}` })).toBeVisible();
+        }
+        await picture(page, `this-mac-tailscale-key-unreadable-dark-${size.name}.png`);
       });
 
       test("the phone that joined, and Remove's question", async ({ page }) => {

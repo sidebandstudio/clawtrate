@@ -5,6 +5,14 @@
   - text: Connected · over SSH
   - button "What your bots run on"
   - button "Bring your bots over None found on homelab yet"
+  - heading "Bots" [level=4]
+  - list "Bots":
+    - listitem: main dev-1
+    - listitem: Juniper dev-1
+    - listitem: Marlow dev-1
+    - listitem: Otto dev-1
+    - listitem: Pip
+    - listitem: Quartermaster of the Family Calendar and Errands dev-1
   - heading "Phones and other computers" [level=4]
   - text: Connect a phone or computer Makes a setup code for homelab.
   - button "Make a code"
@@ -14,11 +22,14 @@
     - text: iPhone Connected · Joined Nov 13, 5:40 PM
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
+  - text: Engine 0.1.0
+  - button "Check for updates"
   - button "Details"
   - button "Remove Clawtrate from homelab…"
   - alertdialog "Remove Clawtrate from homelab?":
     - heading "Remove Clawtrate from homelab?" [level=2]
-    - paragraph: Clawtrate stops there and this Mac disconnects. Your bots and their files stay on homelab. Install again to bring them back.
+    - paragraph: Clawtrate and its bots stop there, including any bot that's working, and this Mac disconnects. Your bots and their files stay on homelab. Install again to bring them back.
+    - paragraph: Otto has a run in progress. Removing homelab can interrupt it.
     - button "Cancel"
     - button "Remove"
   - status

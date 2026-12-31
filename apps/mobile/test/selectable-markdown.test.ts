@@ -1,0 +1,208 @@
+// In-place selectable Markdown for bot replies (#5845): verifies that displayed runs across
+// paragraphs, formatting, links, lists, blockquotes, tables and fenced code align character-for-
+// character with the engine's counted words (`replyWords` / `messageQuotes`). Every name and text
+// is invented.
+
+import { describe, expect, it } from "vitest";
+import { messageQuotes } from "../../../packages/engine/src/turns/quotes.ts";
+import type { StateView, Task } from "../../../packages/engine/src/types.ts";
+import { passageRange, replyWords } from "../src/reply-quotes.ts";
+import { buildSelectableDoc, passageFromSelection } from "../src/selectable-markdown.ts";
+
+const REPLY = [
+  "# Plan",
+  "",
+  "Water the **ferns** first, then check [the shed](https://example.test/shed).",
+  "",
+  "> Water the ferns again on Sunday.",
+  "",
+  "- one `pot` each",
+  "- keep  them   shaded",
+  "",
+  "| Plant | Water |",
+  "| --- | --- |",
+  "| Fern | Daily |",
+  "",
+  "Water the ferns once more after the table.",
+  "",
+  "```",
+  "drip --slow",
+  "```",
+].join("\n");
+
+const OPTS = {
+  redact: (text: string) => text,
+  hasThreadLinks: false,
+  hasFileLink: () => false,
+};
+
+const engineAccepts = (text: string, quotes: unknown[]) => {
+  const task = { id: "task-1", botId: "bot-1" } as Task;
+  const state = {
+    bot: () => ({ name: "Fennel" }),
+    message: (id: string) =>
+      id === "m-1" ? { id, role: "bot", taskId: "task-1", text } : undefined,
+  } as unknown as StateView;
+  return messageQuotes(state, task, quotes);
+};
+
+const rangeOf = (haystack: string, needle: string, from = 0) => {
+  const start = haystack.indexOf(needle, from);
+  expect(start).toBeGreaterThanOrEqual(0);
+  return { start, end: start + needle.length };
+};
+
+describe("#5845: selectable bot reply alignment", () => {
+  it("merges contiguous prose, heading, blockquote and list into one selectable segment", () => {
+    const doc = buildSelectableDoc(REPLY, null, OPTS);
+    expect(doc.segments.map((s) => s.kind)).toEqual(["selectable", "block", "selectable", "code"]);
+    const first = doc.segments[0]!;
+    expect(first.kind).toBe("selectable");
+    if (first.kind !== "selectable") return;
+    expect(first.blocks).toHaveLength(4);
+    expect(first.plain).toContain("Plan");
+    expect(first.plain).toContain("Water the ferns first");
+    expect(first.plain).toContain("Water the ferns again on Sunday.");
+    expect(first.plain).toContain("• one pot each");
+  });
+
+  it("maps selections across bold, links, blockquotes and lists to exact engine offsets", () => {
+    const doc = buildSelectableDoc(REPLY, null, OPTS);
+    const seg = doc.segments[0]!;
+    if (seg.kind !== "selectable") throw new Error("expected selectable");
+
+    const passage = passageFromSelection(
+      doc.words,
+      seg.wordOffsets,
+      rangeOf(seg.plain, "ferns first, then check the shed"),
+    )!;
+    expect(passage).toMatchObject({ text: "ferns first, then check the shed", cut: false });
+    expect(engineAccepts(REPLY, [{ messageId: "m-1", comment: "", ...passage }])).toMatchObject([
+      { text: "ferns first, then check the shed", from: "Fennel" },
+    ]);
+
+    const across = passageFromSelection(
+      doc.words,
+      seg.wordOffsets,
+      rangeOf(seg.plain, "pot each\n• keep  them   shaded"),
+    )!;
+    expect(across.text).toBe("pot each\nkeep them shaded");
+    expect(engineAccepts(REPLY, [{ messageId: "m-1", comment: "Check", ...across }])).toHaveLength(
+      1,
+    );
+  });
+
+  it("distinguishes repeated phrases inside one segment and after a non-selectable table", () => {
+    const doc = buildSelectableDoc(REPLY, null, OPTS);
+    const firstSeg = doc.segments[0]!;
+    const afterTableSeg = doc.segments[2]!;
+    if (firstSeg.kind !== "selectable" || afterTableSeg.kind !== "selectable") {
+      throw new Error("expected selectable segments");
+    }
+
+    const r1 = rangeOf(firstSeg.plain, "Water the ferns");
+    const r2 = rangeOf(firstSeg.plain, "Water the ferns", r1.end);
+    const r3 = rangeOf(afterTableSeg.plain, "Water the ferns");
+
+    const p1 = passageFromSelection(doc.words, firstSeg.wordOffsets, r1)!;
+    const p2 = passageFromSelection(doc.words, firstSeg.wordOffsets, r2)!;
+    const p3 = passageFromSelection(doc.words, afterTableSeg.wordOffsets, r3)!;
+
+    expect(p1.at).toBe(replyWords(REPLY).words.indexOf("Water the ferns"));
+    expect(p2.at).toBeGreaterThan(p1.at);
+    expect(p3.at).toBeGreaterThan(p2.at);
+    expect(p3.at).toBe(replyWords(REPLY).words.lastIndexOf("Water the ferns"));
+    for (const p of [p1, p2, p3]) {
+      expect(p.text).toBe("Water the ferns");
+      expect(engineAccepts(REPLY, [{ messageId: "m-1", comment: "", ...p }])).toHaveLength(1);
+      expect(passageRange(REPLY, p)).not.toBeNull();
+    }
+  });
+
+  it("aligns selections inside a fenced code block after prose and tables", () => {
+    const doc = buildSelectableDoc(REPLY, null, OPTS);
+    const codeSeg = doc.segments[3]!;
+    if (codeSeg.kind !== "code") throw new Error("expected code segment");
+
+    const passage = passageFromSelection(
+      doc.words,
+      codeSeg.wordOffsets,
+      rangeOf(codeSeg.text, "drip --slow"),
+    )!;
+    expect(passage.text).toBe("drip --slow");
+    expect(engineAccepts(REPLY, [{ messageId: "m-1", comment: "", ...passage }])).toHaveLength(1);
+  });
+
+  it("returns null when selecting only decorative list bullets, whitespace or link host notes", () => {
+    const md = "- item\n\nSee [docs](http://localhost:8080/page).";
+    const doc = buildSelectableDoc(md, null, OPTS);
+    const seg = doc.segments[0]!;
+    if (seg.kind !== "selectable") throw new Error("expected selectable");
+
+    expect(passageFromSelection(doc.words, seg.wordOffsets, rangeOf(seg.plain, "• "))).toBeNull();
+    expect(
+      passageFromSelection(
+        doc.words,
+        seg.wordOffsets,
+        rangeOf(seg.plain, "(localhost:8080, this iPhone)"),
+      ),
+    ).toBeNull();
+    expect(passageFromSelection(doc.words, seg.wordOffsets, { start: 3, end: 3 })).toBeNull();
+  });
+
+  it("marks highlighted runs when an active quote mark matches a passage", () => {
+    const md = "First paragraph.\n\nSecond paragraph with target words.";
+    const doc = buildSelectableDoc(md, null, OPTS);
+    const seg = doc.segments[0]!;
+    if (seg.kind !== "selectable") throw new Error("expected selectable");
+    const passage = passageFromSelection(
+      doc.words,
+      seg.wordOffsets,
+      rangeOf(seg.plain, "target words"),
+    )!;
+    const mark = passageRange(md, passage);
+    const markedDoc = buildSelectableDoc(md, mark, OPTS);
+    const markedSeg = markedDoc.segments[0]!;
+    if (markedSeg.kind !== "selectable") throw new Error("expected selectable");
+    const highlighted = markedSeg.runs
+      .filter((run) => run.fill === "mark")
+      .map((r) => r.text)
+      .join("");
+    expect(highlighted).toBe("target words");
+  });
+
+  it("preserves full spoken text across paragraphs when one paragraph has a link", () => {
+    const md = "Intro line.\n\nOpen [docs](https://example.test/docs) next.";
+    const doc = buildSelectableDoc(md, null, OPTS);
+    const seg = doc.segments[0]!;
+    if (seg.kind !== "selectable") throw new Error("expected selectable");
+    expect(seg.spoken).toContain("Intro line.");
+    expect(seg.spoken).toContain("example.test");
+  });
+
+  it("keeps emoji surrogate offsets intact and truncates quotes at 1,000 characters", () => {
+    const emoji = "😀 hello world";
+    const emojiDoc = buildSelectableDoc(emoji, null, OPTS);
+    const emojiSeg = emojiDoc.segments[0]!;
+    if (emojiSeg.kind !== "selectable") throw new Error("expected selectable");
+    const p = passageFromSelection(
+      emojiDoc.words,
+      emojiSeg.wordOffsets,
+      rangeOf(emojiSeg.plain, "hello"),
+    )!;
+    expect(p).toMatchObject({ text: "hello", cut: false });
+    expect(engineAccepts(emoji, [{ messageId: "m-1", comment: "", ...p }])).toHaveLength(1);
+
+    const long = `${"word ".repeat(300)}end`;
+    const longDoc = buildSelectableDoc(long, null, OPTS);
+    const longSeg = longDoc.segments[0]!;
+    if (longSeg.kind !== "selectable") throw new Error("expected selectable");
+    const cut = passageFromSelection(longDoc.words, longSeg.wordOffsets, {
+      start: 0,
+      end: longSeg.plain.length,
+    })!;
+    expect(cut).toMatchObject({ at: 0, cut: true });
+    expect(cut.text).toHaveLength(1_000);
+    expect(engineAccepts(long, [{ messageId: "m-1", comment: "", ...cut }])).toHaveLength(1);
+  });
+});

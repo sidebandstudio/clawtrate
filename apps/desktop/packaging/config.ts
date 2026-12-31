@@ -23,6 +23,7 @@ import { APP_ENTITLEMENTS, electronBuilderSign, signAdHoc, signDeveloperId } fro
 import { packageOutput } from "./output.ts";
 import { linkTeam, macSigningRequested, notarizeWith, signingPlan, type Env } from "./signing.ts";
 import { buildSpeech, SPEECH_FILE, USAGE_STRINGS } from "./speech.ts";
+import { writeInstalledFiles } from "./installed-files.ts";
 import { ENGINE_LAUNCHER } from "../src/host/engine-launcher.ts";
 import { buildLauncher } from "./engine-launcher.ts";
 
@@ -64,6 +65,7 @@ export function afterPack(env: Env, proof?: ComputerProof) {
     const problem = platform === "darwin" && connectionVariableProblem(env);
     if (problem) throw new Error(problem);
     await context.packager.addElectronFuses(context, fuses(platform));
+    if (platform === "win32") writeInstalledFiles(context.appOutDir);
     // Built before the app is signed, so its signature covers the modules and the helpers too.
     if (platform === "darwin") {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
@@ -153,7 +155,8 @@ export function builderConfig(
     // need no node_modules. Nothing else is shipped: not the web preview's or
     // the fixture mode's builds, and no source. resources/icon.png, generated
     // from the logo, is the window icon on Windows and Linux (the main process
-    // reads it from the archive); macOS takes its icon from the bundle.
+    // reads it from the archive); macOS takes its icon from the bundle, and shows
+    // this one while Clawtrate moves to Applications.
     files: [
       "package.json",
       "out/main/**",
@@ -206,8 +209,8 @@ export function builderConfig(
       perMachine: false,
       allowToChangeInstallationDirectory: true,
       differentialPackage: false,
-      // The installer registers Clawtrate's links; the uninstaller removes them and the copy of the
-      // installer kept for an updater.
+      // The installer registers Clawtrate's links; the uninstaller removes them, the copy of the
+      // installer kept for an updater, and from the install folder only what was installed.
       include: "packaging/installer.nsh",
     },
   };

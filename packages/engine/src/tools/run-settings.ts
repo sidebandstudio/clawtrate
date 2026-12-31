@@ -2,10 +2,12 @@
 // with (#4319) and sets or lowers its weekly limit in tokens (#4659), each with the write its
 // settings make (`bots/run-settings.ts`), said in a line with Undo, then read back. Each changes only the bot itself, effort and fast mode from its next run. `set_fast_mode` turns fast mode off and never on: on
 // uses the person's plan faster, and only the person turns it on, with its switch.
+import { settingRefusal } from "../setting-refusal.ts";
 import { z } from "zod";
 import { modelOf, ONLY_LOWER, weekLimitText } from "../bots/run-settings.ts";
 import { effortOn } from "../agents/models.ts";
-import { dayOf, ownZone } from "../turns/run-limit.ts";
+import { ownZone } from "../situation.ts";
+import { dayOf } from "../turns/run-limit.ts";
 import { tokensText } from "../turns/week-limit.ts";
 import {
   isOffered,
@@ -15,7 +17,7 @@ import {
   WEEK_TOKENS_MIN,
   type BotWeek,
 } from "../wire/frames.ts";
-import { defineTool, refuse, type Tool, type ToolContext } from "./tool.ts";
+import { defineTool, refuse, receiptRefusal, type Tool, type ToolContext } from "./tool.ts";
 
 const NOT_READY = "Your settings can't be changed now. Nothing was changed.";
 const NOT_SAVED = "Your settings could not be saved. Nothing was changed.";
@@ -41,7 +43,7 @@ function own(context: ToolContext) {
 function commit(context: ToolContext, payload: Record<string, unknown>) {
   const { botId, taskId } = context;
   const result = context.commit("bot.run-setting.change", { botId, taskId, ...payload });
-  if (result.receipt.status === "refused") refuse(result.receipt.error ?? NOT_SAVED);
+  if (result.receipt.status === "refused") throw receiptRefusal(result.receipt, NOT_SAVED);
   return result;
 }
 
@@ -127,7 +129,7 @@ export const setFastMode = defineTool({
   name: "set_fast_mode",
   description:
     "Turns your own fast mode off, as the switch in your settings does, so you use less of the " +
-    "person's plan. Only the person can turn it on, with its switch in your settings: with on " +
+    "person's plan. Only the person can turn it on: with on " +
     "set to true this changes nothing. The task shows a line saying you turned it off, and the " +
     "person can undo it. It holds from your next run, and not in a task that has its own choice " +
     "of fast mode. Returns whether it is on now, read back after the change, or why nothing was " +
@@ -144,8 +146,9 @@ export const setFastMode = defineTool({
       const runsFast = (context.elsewhere === true && !saidThere) || model?.fast === true;
       if (bot.fast && runsFast) return "Fast mode is already on. Nothing was changed.";
       return refuse(
-        "Only the person can turn fast mode on, with its switch in your settings. Nothing was " +
-          "changed.",
+        settingRefusal("Only the person can turn fast mode on. Nothing was changed.", {
+          part: "fast-mode",
+        }),
       );
     }
     // Off is written whatever the bot's own model: a task with a model of its own takes fast mode
@@ -169,7 +172,7 @@ export const setRunLimit = defineTool({
     "Lowers your own daily run limit, Runs a day in your settings, or sets a first one: only when " +
     "the person asks you to in the chat. At the limit your routines are skipped and other bots " +
     "can't message you until the next day; the person's own messages always run. Only the person " +
-    "can raise the limit or turn it off, in your settings. It holds at once. The task shows a line " +
+    "can raise the limit or turn it off. It holds at once. The task shows a line " +
     "saying you changed it, and the person can undo it. Returns your limit as it is saved now and " +
     "how many runs you have used today, or why nothing was changed.",
   input: {
@@ -188,7 +191,7 @@ export const setRunLimit = defineTool({
     if (bot.runsADay === asked) {
       return `Your daily run limit is already ${asked ?? "off"}. Nothing was changed.`;
     }
-    if (asked === null) return refuse(ONLY_LOWER(bot.runsADay!).refused);
+    if (asked === null) return refuse(ONLY_LOWER(bot.runsADay!));
     const at = commit(context, { setting: "runs", runsADay, turnId }).events[0]!.occurredAt;
     const [now, used] = context.record.view((state) => [
       state.bot(context.botId)?.runsADay ?? null,
@@ -208,8 +211,8 @@ export const setWeekLimit = defineTool({
     "Sets your own weekly limit in tokens, or lowers the one you have: only when the person asks " +
     "you to in the chat. A first one holds every week and pauses new work when it is reached; of " +
     "one you have, only the number changes. Only a person can raise or remove the limit, have it " +
-    "only warn, or have it hold for one week only, in Settings › Usage: when that is what they " +
-    "ask for, tell them so and don't call this. It holds at once. The task shows a line saying " +
+    "only warn, or have it hold for one week only. Pass on the link when refused. " +
+    "It holds at once. The task shows a line saying " +
     "you changed it, and the person can undo it. Returns your limit as it is saved now, what you " +
     "have used this week and when the week ends, or why nothing was changed.",
   input: {

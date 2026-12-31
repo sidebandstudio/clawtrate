@@ -118,6 +118,61 @@ describe("F-631: sorting by a column", () => {
   });
 });
 
+describe("#8915: sorting amounts as a sheet shows them", () => {
+  const sorted = (cells: string[]) =>
+    sortRows(
+      cells.map((cell) => [cell]),
+      { column: 0, direction: "descending" },
+    ).flat();
+
+  it("#8915: a column of amounts sorts by amount, not by the digits before a comma", () => {
+    expect(sorted(["1,234", "950", "12,000", "", "-3,100"])).toEqual([
+      "12,000",
+      "1,234",
+      "950",
+      "-3,100",
+      "",
+    ]);
+    expect(sorted(["$950.00", "$(1,234.50)", "$12,000.00", "$-", "-$20.00", "$1,234.50"])).toEqual([
+      "$12,000.00",
+      "$1,234.50",
+      "$950.00",
+      "$-",
+      "-$20.00",
+      "$(1,234.50)",
+    ]);
+    expect(sorted(["1.25%", "10%", "1.5%", "(3.00%)"])).toEqual([
+      "10%",
+      "1.5%",
+      "1.25%",
+      "(3.00%)",
+    ]);
+    expect(sorted(["950.00 USD", "1,234.00 USD"])).toEqual(["1,234.00 USD", "950.00 USD"]);
+    expect(sorted(["950.00 €", "1,234.00 €"])).toEqual(["1,234.00 €", "950.00 €"]);
+  });
+
+  it("#8915: amounts in different units, dates, versions and ranges stay text", () => {
+    for (const cells of [
+      ["$5", "€4"],
+      ["10%", "0.3"],
+      ["9 MB", "1 GB"],
+      ["2026-11-30", "2026-12-01"],
+      ["1.2.3", "1.10.0"],
+      ["1-5", "6-10"],
+      ["1,5", "2,25"],
+      ["(5", "6"],
+      ["-", ""],
+    ])
+      expect(
+        isNumberColumn(
+          cells.map((cell) => [cell]),
+          0,
+        ),
+        cells.join(),
+      ).toBe(false);
+  });
+});
+
 describe("F-631: sorting long whole numbers", () => {
   it("F-631: whole numbers too long to hold apart as numbers still sort exactly, both ways", () => {
     const big = [["9007199254740993"], ["9007199254740992"], ["+9007199254740994"], ["-1"]];
@@ -192,6 +247,7 @@ describe("F-631: a table shown only in part", () => {
       createElement(ArtifactView, {
         file: csv,
         bot: "Pip",
+        sender: "Pip",
         sentAt: null,
         phase,
         view: "preview",

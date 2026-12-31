@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ScriptStep } from "@clawtrate/agents";
 import { expect, it } from "vitest";
-import type { ServiceWaiting, ShellServiceLinks } from "../src/wire/frames.ts";
+import type { ServiceWaiting, ShellServiceLinks, ShellTask } from "../src/wire/frames.ts";
 import {
   CHANNEL,
   chatEngine,
@@ -16,6 +16,7 @@ import {
   soon,
 } from "./chat-service-stand-in.ts";
 import { addPerson } from "./helpers.ts";
+import { owner } from "./socket.ts";
 
 type Engine = Awaited<ReturnType<typeof chatEngine>>;
 
@@ -73,6 +74,19 @@ it("#4187: a reply that waits is told with its chat and none of its words, which
   ]);
   // Another chat has nothing of it.
   expect(await inTask(engine, "another")).toEqual([]);
+});
+
+it("#8767: an app that takes its list in parts has the chat a reply waits in at once, however old", async () => {
+  const { engine, taskId } = await asked();
+  for (let n = 0; n < 300; n += 1)
+    await engine.ask("command", "task.create", { botId: "maple", title: `Chat ${n}` });
+  const app = await owner(engine.engine.port);
+  app.send({ t: "follow", stream: "shell", changes: true, holds: "", pages: [] });
+  let shell = await app.next();
+  while (shell.t !== "shell") shell = await app.next();
+  expect(shell.more).toBe(true);
+  const waiting = (shell.tasks as ShellTask[]).find(({ id }) => id === taskId);
+  expect(waiting).toMatchObject({ isMain: false, status: expect.not.stringMatching("waiting") });
 });
 
 it("#4187: the words given are the ones that are posted, a table as the lines it goes in", async () => {
@@ -332,6 +346,7 @@ it("#4187: a late message waits for its start, with when it was asked and when i
   const service = await chatService();
   const engine = await chatEngine(service);
   const linkId = await engine.link();
+  service.ahead += 20 * 60_000;
   engine.clock.advance(20 * 60_000);
   await soon(() => expect(service.signedIn).toHaveLength(2));
   await soon(() => expect(engine.links()?.reachable).toBe(true));

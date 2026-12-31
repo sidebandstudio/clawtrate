@@ -10,6 +10,8 @@
 import {
   AttachmentStore,
   MAX_FULL_READS,
+  showWidget,
+  widgetsByRun,
   type BridgeCommand,
   type ClawtrateState,
   type Task,
@@ -22,6 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EXTRA_COMMANDS } from "../../../packages/engine-client/src/commands/extras.ts";
 import { fromSnapshot, withoutOwn } from "../../../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../../packages/engine-client/src/fold/transcript.ts";
+import { SAMPLES } from "../../../packages/core/test/widget-samples.ts";
 import { connected, plainClient, type PlainClient } from "./fixtures/plain-chat.ts";
 import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
 import { createAttached } from "../src/attached.ts";
@@ -32,6 +35,7 @@ import { createDrafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { MAX_READS } from "../../../packages/ui/src/cards/raw-reads.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import type { ConversationRow } from "../src/presentation/run-activity.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { DARK, FONTS, LIGHT } from "../src/theme/tokens.ts";
@@ -45,6 +49,9 @@ const native = vi.hoisted(() => ({
   announced: [] as string[],
   sheets: [] as Sheet[],
   copied: [] as string[],
+  alert: vi.fn(),
+  widgets: true,
+  placed: [] as string[],
 }));
 
 vi.mock("react-native", async () => {
@@ -61,6 +68,7 @@ vi.mock("react-native", async () => {
       createElement("TextInput", { ...props, ref }),
     ),
     Keyboard: { addListener: () => ({ remove: () => {} }), metrics: () => undefined },
+    Alert: { alert: native.alert },
     Linking: { openURL: async () => {} },
     useWindowDimensions: () => native.window,
     ActionSheetIOS: {
@@ -109,6 +117,9 @@ vi.mock("../src/gateway-read.ts", async (load) => ({
   useGatewayRead: () => {},
 }));
 vi.mock("../src/host/index.ts", () => ({
+  get widgetPreview() {
+    return native.widgets ? { Face: "WidgetFace", placed: async () => native.placed } : null;
+  },
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
   },
@@ -180,6 +191,8 @@ type Work = {
   status?: string;
   input?: unknown;
   inputCut?: true;
+  engineTool?: string;
+  engineTitle?: string;
 };
 const work = (id: string, kind: string, title: string, detail = "", more: Partial<Work> = {}) => ({
   id,
@@ -324,6 +337,8 @@ function served(
       kind: each.kind,
       status: each.status ?? "completed",
       title: each.title,
+      engineTool: each.engineTool,
+      engineTitle: each.engineTitle,
       detail: each.detail ?? "",
       ordinal: i + 1,
     })),
@@ -428,6 +443,9 @@ beforeEach(() => {
   native.announced = [];
   native.sheets = [];
   native.copied = [];
+  native.alert.mockClear();
+  native.widgets = true;
+  native.placed = [];
   scroll.scrollTo.mockClear();
   scroll.scrollToEnd.mockClear();
   scroll.setVisibleContentAnchorOffset.mockClear();
@@ -863,7 +881,9 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     expect(one(drawn, "action-tab-raw", shell(ran)).props.accessibilityState).toEqual({
       selected: true,
     });
-    expect(reads()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:c1" }]);
+    expect(reads()).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: TURN },
+    ]);
     const raw = () => one(drawn, "action-raw", shell(ran));
     await settle(() => textOf(raw()).includes("Arguments"));
     const words = textOf(raw());
@@ -887,7 +907,12 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     await press(sizes);
     expect(reads()).toHaveLength(1);
     await press(one(drawn, "action-tab-raw", shell(sizes)));
-    expect(reads().at(-1)).toEqual({ type: "readStepRaw", key: task.key, stepId: "tool:c4" });
+    expect(reads().at(-1)).toEqual({
+      type: "readStepRaw",
+      key: task.key,
+      stepId: "tool:c4",
+      runId: TURN,
+    });
     const whole = () => one(drawn, "action-raw", shell(sizes));
     await settle(() => textOf(whole()).includes("collection-1/"));
     // Long, it shows eight lines with Show all, as the desktop bounds it.
@@ -934,6 +959,77 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     expect(raw()).toContain(TURN);
     expect(raw()).not.toContain(LATER);
     expect(raw()).not.toContain("du -sh");
+  });
+
+  it("#5781: each of two turns that reuse a call id reads Raw of its own turn's call, whichever opens first", async () => {
+    const { client, task } = opened({
+      works: () => [HISTORY[0]!],
+      later: [{ ...HISTORY[3]!, id: HISTORY[0]!.id }],
+    });
+    const drawn = await draw(client, { task });
+    const rawOf = async (words: string) => {
+      const line = card(drawn, words);
+      await press(line);
+      await press(one(drawn, "action-tab-raw", shell(line)));
+      const raw = () => textOf(one(drawn, "action-raw", shell(line)));
+      await settle(() => raw().includes("Arguments"));
+      return raw();
+    };
+    const later = await rawOf("Ran du");
+    expect(later).toContain('"command": "du -sh /srv/media/*"');
+    expect(later).toContain(LATER);
+    expect(later).not.toContain("cat notes/space.md");
+    const older = await rawOf("Ran cat");
+    expect(older).toContain('"command": "cat notes/space.md"');
+    expect(older).not.toContain(LATER);
+    expect(drawn.commands.filter((command) => command.type === "readStepRaw")).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: LATER },
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: TURN },
+    ]);
+  });
+
+  it("#5781 #5802: two turns that reuse a call id each draw their action as a row of its own, under its own turn", async () => {
+    const { client, task } = opened({
+      works: () => [HISTORY[0]!],
+      later: [{ ...HISTORY[3]!, id: HISTORY[0]!.id }],
+    });
+    const drawn = await draw(client, { task });
+    const list = one(drawn, "transcript");
+    const rows = list.props.data as ConversationRow[];
+    const keys = rows.map((row, index) => list.props.keyExtractor(row, index) as string);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(
+      rows.flatMap((row) =>
+        row.kind === "action" ? [[row.activityId, row.calls[0]!.runId, row.text]] : [],
+      ),
+    ).toEqual([
+      [TURN, TURN, expect.stringMatching(/^Ran cat/)],
+      [LATER, LATER, expect.stringMatching(/^Ran du/)],
+    ]);
+  });
+
+  it("#5802: opening an action of one of two turns that reuse a call id leaves the other turn's closed, and on Readable", async () => {
+    const { client, task } = opened({
+      works: () => [HISTORY[0]!],
+      later: [{ ...HISTORY[3]!, id: HISTORY[0]!.id }],
+    });
+    const drawn = await draw(client, { task });
+    const older = () => card(drawn, "Ran cat");
+    const later = () => card(drawn, "Ran du");
+    const tab = (line: ReactTestInstance, view: string) =>
+      one(drawn, `action-tab-${view}`, shell(line)).props.accessibilityState;
+    await press(older());
+    expect(isOpen(older())).toBe(true);
+    expect(isOpen(later())).toBe(false);
+    expect(all(drawn, "action-body")).toHaveLength(1);
+    await press(one(drawn, "action-tab-raw", shell(older())));
+    await press(later());
+    expect(isOpen(later())).toBe(true);
+    expect(tab(later(), "readable")).toEqual({ selected: true });
+    expect(tab(older(), "raw")).toEqual({ selected: true });
+    await press(older());
+    expect(isOpen(older())).toBe(false);
+    expect(isOpen(later())).toBe(true);
   });
 
   it("F-431: touch and hold offers Copy result, which copies exactly the result the readable view shows, scrubbed; a fold offers Copy list; a scroll under the finger opens nothing", async () => {
@@ -1107,7 +1203,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
       await press(one(drawn, "thought-raw-toggle"));
       await settle(() => all(drawn, "action-raw-block").length === 1);
       expect(drawn.commands.filter((c) => c.type === "readStepRaw")).toEqual([
-        { type: "readStepRaw", key: task.key, stepId: "reasoning:r1" },
+        { type: "readStepRaw", key: task.key, stepId: "reasoning:r1", runId: TURN },
       ]);
       const kept = { kind: "thinking", title: "Thinking" };
       expect(textOf(one(drawn, "action-raw"))).toContain("history returned it");
@@ -1451,7 +1547,9 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     await press(ran);
     await press(one(drawn, "action-tab-raw", shell(ran)));
     const raw = () => textOf(one(drawn, "action-raw", shell(ran)));
-    expect(reads()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:c1" }]);
+    expect(reads()).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: TURN },
+    ]);
     // On its way: switching tabs and drawing again asks nothing more.
     await press(one(drawn, "action-tab-readable", shell(ran)));
     await press(one(drawn, "action-tab-raw", shell(ran)));
@@ -1669,7 +1767,9 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     // Only the panel still showing Raw asks.
     await settle(() => asked().length === 1);
     await act(() => sleep(30));
-    expect(asked()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:o2" }]);
+    expect(asked()).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:o2", runId: TURN },
+    ]);
     client.stop();
   });
 
@@ -1724,4 +1824,150 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     for (let i = 1; i <= OPEN; i += 1) expect(raw(i)).not.toContain("Couldn't load");
     client.stop();
   });
+});
+
+async function widgetChat() {
+  const { design, data } = SAMPLES.meeting!;
+  const widget = showWidget(design, data, AT);
+  const change = (engineTool: string) =>
+    work(engineTool, "tool", engineTool, "", { engineTool, engineTitle: `[next] ${widget.name}` });
+  const { client, task, transcript } = opened({
+    works: () => [change("make_widget")],
+    later: [change("update_widget")],
+  });
+  client.set((state) => ({
+    ...state,
+    widgets: [{ id: "next", taskId: task.key, botId: BOT.id, madeAt: AT, widget }],
+    connection: { ...state.connection, widgets: true, canManage: true },
+  }));
+  const drawn = await draw(client, { task }, (command) => command.type === "removeWidget");
+  return { client, drawn, transcript };
+}
+
+it("#7457: only the newest finished run shows the widget, small first, with the steps to add it", async () => {
+  const { drawn, transcript } = await widgetChat();
+  expect([...widgetsByRun(transcript().runs)]).toEqual([[LATER, ["next"]]]);
+  const view = one(drawn, "widget-card");
+  expect(textOf(view)).toContain(
+    "Touch and hold your Home Screen, tap Edit, then Add Widget, and pick Clawtrate",
+  );
+  expect(
+    view.findAll((node) => String(node.type) === "WidgetFace").map((node) => node.props.size),
+  ).toEqual(["small", "medium", "rectangular", "inline"]);
+  await act(async () => drawn.renderer.unmount());
+});
+
+it("#8743: at the largest text sizes a widget's Remove stands under its name", async () => {
+  for (const [fontScale, direction] of [
+    [1, "row"],
+    [3.1, "column"],
+  ] as const) {
+    native.window = { width: 390, height: 844, fontScale, scale: 3 };
+    const { drawn } = await widgetChat();
+    const row = one(drawn, "widget-card").children[0] as ReactTestInstance;
+    expect(textOf(row)).toContain("Remove");
+    expect(styleOf(row).flexDirection).toBe(direction);
+    await act(async () => drawn.renderer.unmount());
+  }
+});
+
+it("#7457: a Lock Screen widget gives the steps for that screen", async () => {
+  const { client, drawn } = await widgetChat();
+  await act(async () =>
+    client.set((state) => {
+      const entry = state.widgets![0]!;
+      const moments = entry.widget.moments.map(({ at, sizes }) => ({
+        at,
+        sizes: { rectangular: sizes.rectangular! },
+      }));
+      return { ...state, widgets: [{ ...entry, widget: { ...entry.widget, moments } }] };
+    }),
+  );
+  const words = textOf(one(drawn, "widget-card"));
+  expect(words).toContain("Touch and hold your Lock Screen");
+  expect(words).not.toContain("Home Screen");
+  await act(async () => drawn.renderer.unmount());
+});
+
+it("#7457: the card offers a size even when it first appears in a later moment", async () => {
+  const { client, drawn } = await widgetChat();
+  await act(async () =>
+    client.set((state) => {
+      const entry = state.widgets![0]!;
+      const first = entry.widget.moments[0]!;
+      const moments = [
+        { at: first.at, sizes: { medium: first.sizes.medium! } },
+        { at: first.at + 60_000, sizes: { small: first.sizes.small! } },
+      ];
+      return { ...state, widgets: [{ ...entry, widget: { ...entry.widget, moments } }] };
+    }),
+  );
+  expect(
+    one(drawn, "widget-card")
+      .findAll((node) => String(node.type) === "WidgetFace")
+      .map((node) => node.props.size),
+  ).toEqual(["small", "medium"]);
+  await act(async () => drawn.renderer.unmount());
+});
+
+it.each([BOT.id, "other-bot"])(
+  "#7457: a replacement widget of the same name by %s leaves the old card hidden",
+  async (botId) => {
+    const { client, drawn } = await widgetChat();
+    await act(async () =>
+      client.set((state) => ({
+        ...state,
+        widgets: [{ ...state.widgets![0]!, id: "other", taskId: "another", botId }],
+      })),
+    );
+    expect(all(drawn, "widget-card")).toHaveLength(0);
+    await act(async () => drawn.renderer.unmount());
+  },
+);
+
+it("#7457: a placed widget says so and Remove confirms before showing the engine’s refusal", async () => {
+  native.placed = ["engine-test/next"];
+  const { drawn } = await widgetChat();
+  const view = one(drawn, "widget-card");
+  expect(textOf(view)).toContain("On your iPhone");
+  await press(one(drawn, "widget-remove"));
+  expect(drawn.held).toHaveLength(0);
+  const [title, , buttons] = native.alert.mock.calls[0]!;
+  expect(title).toBe("Remove Next up?");
+  expect(buttons).toMatchObject([{ style: "cancel" }, { style: "destructive", text: "Remove" }]);
+  await act(async () => buttons[1].onPress());
+  expect(drawn.held[0]?.command).toMatchObject({
+    type: "removeWidget",
+    widgetId: "next",
+    stamp: { gatewayId: ENGINE.gatewayId },
+  });
+  await drawn.held[0]!.fail();
+  expect(textOf(view)).toContain("The engine didn't answer.");
+  await act(async () => drawn.renderer.unmount());
+});
+
+it("#7457: Remove is disabled offline and absent for a reader", async () => {
+  const { client, drawn } = await widgetChat();
+  await act(async () =>
+    client.set((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "disconnected" },
+    })),
+  );
+  expect(one(drawn, "widget-remove").props.disabled).toBe(true);
+  await act(async () =>
+    client.set((state) => ({
+      ...state,
+      connection: { ...state.connection, status: "connected", canManage: false },
+    })),
+  );
+  expect(all(drawn, "widget-remove")).toHaveLength(0);
+  await act(async () => drawn.renderer.unmount());
+});
+
+it("#7457: a build without the module shows no widget card", async () => {
+  native.widgets = false;
+  const { drawn } = await widgetChat();
+  expect(all(drawn, "widget-card")).toHaveLength(0);
+  await act(async () => drawn.renderer.unmount());
 });

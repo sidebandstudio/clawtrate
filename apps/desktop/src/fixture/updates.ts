@@ -133,7 +133,27 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
   // `signed=1`: a build that can install updates itself, in any state.
   const supportsRestart =
     kind === "ready" || kind === "offered" || kind === "inspecting" || params.get("signed") === "1";
+  // `place=hidden`: macOS runs this copy from its hidden place; `place=finder`: and only the person
+  // can move it to Applications; `place=arrived`: the person did, while it was open.
+  // On Windows, all-users needs a new installer. registration-failed lets the person retry.
+  // download=registration-failed gives that same answer after a press in the update panel.
+  const place = params.get("place");
+  let registrationFailed = place === "registration-failed";
   function installFor(state: DesktopUpdateState): DesktopUpdateSnapshot["install"] {
+    if (place === "all-users")
+      return { kind: "unavailable-in-this-build", reason: "windows-all-users" };
+    if (registrationFailed && state.kind === "offered")
+      return { kind: "unavailable-in-this-build", reason: "windows-registration-failed" };
+    if (place === "hidden" || place === "finder" || place === "arrived")
+      return {
+        kind: "unavailable-in-this-build",
+        reason:
+          place === "hidden"
+            ? "mac-translocated"
+            : place === "finder"
+              ? "mac-translocated-finder"
+              : "mac-in-applications",
+      };
     if (kind === "inspection-failed" && state.kind === "verified")
       return {
         kind: "unavailable-in-this-build",
@@ -199,8 +219,20 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
             target: version,
             track: selectedTrack,
             running: observed,
+            // quit=not-read: its record of the quit is there and can't be read.
+            ...(params.get("quit") === "not-read" && { quit: "not-read" as const }),
           }
         : null,
+    // `failed=VERSION`: on Windows, the hand-over of that version failed before this offer.
+    // `noroom=VERSION`: and a restart into that one since then stopped for too little room.
+    ...(params.has("failed") && {
+      lastFailure: {
+        version: params.get("failed")!,
+        track: selectedTrack,
+        state: states["installer-failed"],
+        noRoom: params.get("noroom") ?? undefined,
+      },
+    }),
     install: installFor(initialState),
     idleInstall: true,
     // `leave=on`: the update also installs by itself.
@@ -224,6 +256,16 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
       (state.kind === "failed" && state.stage === "check")
     )
       return rest;
+    // One Mac update with its installation tip and a short or long list of changes.
+    const count = params.get("whatsNew");
+    if ("version" in state && (count === "3" || count === "4" || count === "27")) {
+      const items = [
+        "If it says “Couldn't install”: quit Clawtrate, drag it to Applications and open it again",
+        ...FIXTURE_BETA_NOTES[0]!.items,
+        ...Array.from({ length: Number(count) - 3 }, (_, i) => `Another change ${i + 4}`),
+      ];
+      return { ...rest, whatsNew: { coming: [{ version: state.version, items }], running: null } };
+    }
     const [offered, skipped] = notes;
     const coming =
       "version" in state && state.version === offered!.version ? [offered!, skipped!] : [];
@@ -297,9 +339,17 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
       publish({ idleInstall: on });
       return reply("accepted");
     },
+    // The copy goes on until the app is gone; `move=ends`: nothing moved.
+    moveToApplications: () =>
+      params.get("move") === "ends" ? Promise.resolve() : new Promise(() => {}),
     download: async (id) => {
       if (snapshot.pendingTrack) return reply("busy");
       if (snapshot.state.kind !== "offered" || snapshot.state.offerId !== id) return reply("stale");
+      if (!registrationFailed && params.get("download") === "registration-failed") {
+        registrationFailed = true;
+        publish({});
+        return reply("invalid");
+      }
       // `download=hold`: the transfer runs and its request stays unanswered, as a long one does.
       if (params.get("download") === "hold") {
         publish({ state: { ...states.downloading, version: snapshot.state.version } });

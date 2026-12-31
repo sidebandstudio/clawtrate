@@ -95,7 +95,12 @@ const removalOnly = "This account can only be disconnected.";
 const inFlight = "This account is being disconnected. Try again once that ends.";
 
 /** The socket's signal is also its identity. Only one live browser return can be spent. */
-export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
+export function googleAccounts(
+  record: EngineRecord,
+  options?: GoogleOptions,
+  /** Does what clears up after the last start, now unless the engine waits with it (`copied.ts`). */
+  later: (work: () => void) => void = (work) => work(),
+) {
   const clientId = options?.clientId.trim() ?? "";
   const allowed = options?.groups.filter(isGoogleGroup) ?? [];
   const store = options?.keychain;
@@ -267,16 +272,17 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
 
   /**
    * A sign-in belongs to the client id it was made with. One made with another than this build's is
-   * never used or renewed: its account needs signing in again, and says so from the start. Google
-   * isn't asked. One the keychain can't read now is told apart at its first use.
+   * never used or renewed: its account needs signing in again, and says so from the start. So does
+   * one whose sign-in isn't in the keychain any more, as on another Mac. Google isn't asked. One the
+   * keychain can't read now is told apart at its first use.
    */
-  async function endOtherClients() {
+  async function endUnusable() {
     for (const { id } of record.shell().connections ?? []) {
       await inAccount(id, async () => {
         if (account(id).state !== "connected") return;
         const value = await store!.get(id);
         const now = account(id);
-        if (!value || value.clientId === clientId || now.state !== "connected") return;
+        if (value?.clientId === clientId || now.state !== "connected") return;
         report(now, { ...now, state: "needs-reconnect" });
       }).catch(() => {});
     }
@@ -760,18 +766,18 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         throw new KeychainUnavailable();
       });
       signal.throwIfAborted();
-      if (!value || !validToken(value) || value.address !== address) throw new Error();
+      if (value && (!validToken(value) || value.address !== address)) throw new Error();
       return value;
     };
     const held = await read();
-    // Another client's sign-in goes on to `renew`, which never sends it: the account needs
-    // signing in again.
-    if (held.clientId === clientId && held.expires > Date.now() + 60_000) return held.access;
+    // Another client's sign-in goes on to `renew`, which never sends it, and so does one that is
+    // gone: the account needs signing in again.
+    if (held?.clientId === clientId && held.expires > Date.now() + 60_000) return held.access;
     const renewed = await waitFor(renew(id), signal);
     if (renewed === "keychain") throw new KeychainUnavailable();
     if (renewed !== true) throw new Error();
     const value = await read();
-    if (value.clientId !== clientId || value.expires <= Date.now()) throw new Error();
+    if (value?.clientId !== clientId || value.expires <= Date.now()) throw new Error();
     return value.access;
   }
   const use: GoogleUse | undefined =
@@ -789,8 +795,8 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
           },
         }
       : undefined;
-  if (store) void clearUnfinished().catch(() => {});
-  if (use) void endOtherClients().catch(() => {});
+  if (store) later(() => void clearUnfinished().catch(() => {}));
+  if (use) later(() => void endUnusable().catch(() => {}));
   return {
     callers,
     ...(use && { use }),

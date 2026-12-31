@@ -8,6 +8,8 @@ import type { HeardFileSend, ListenerPort, Parts, RoomHost } from "../room.ts";
 import { record, type CallAnswer } from "../slack.ts";
 import {
   callOf,
+  deletedId,
+  deletedOf,
   heardOf,
   LISTENER_FRAME_MAX_BYTES,
   HEARD_A_MINUTE,
@@ -40,7 +42,7 @@ export class ListenerRoom implements ListenerPort {
   /** Each file on its way, by its call: tells it that another piece may go. */
   readonly #more = new Map<string, () => void>();
   /** What closes each socket that doesn't sign in. */
-  readonly #late = new Map<string, ReturnType<typeof setTimeout>>();
+  readonly #late = new Map<string, () => void>();
   readonly #files = new Set<{ installationId: string; engineId: string; done: Promise<void> }>();
 
   constructor(parts: Parts, host: RoomHost & { sockets(): RoomSocket[] }) {
@@ -64,10 +66,10 @@ export class ListenerRoom implements ListenerPort {
     this.#frame(socket, { t: "hello", protocol: CHAT_PROTOCOL, origin, nonce });
     // In memory: nothing is written for a socket that may be anyone's.
     const { id } = socket.state;
-    const late = setTimeout(() => {
+    const late = this.#host.after(SIGN_IN_MS, () => {
       this.#late.delete(id);
       if (!socket.state?.signed) socket.close(CLOSED.refused, "no sign-in");
-    }, SIGN_IN_MS);
+    });
     this.#late.set(id, late);
   }
 
@@ -83,6 +85,7 @@ export class ListenerRoom implements ListenerPort {
     }
     if (!frame) return socket.close(CLOSED.frame, "frame");
     if (!socket.state?.signed) return this.#signIn(socket, frame);
+    if (!this.#isOurs(socket)) return;
     if (frame.t === "answer") {
       const answer = answerOf(frame.answer);
       return void (typeof frame.id === "string" && this.#calls.get(frame.id)?.(answer));
@@ -90,13 +93,17 @@ export class ListenerRoom implements ListenerPort {
     if (frame.t === "more")
       return void (typeof frame.id === "string" && this.#more.get(frame.id)?.());
     const heard = frame.t === "heard" ? heardOf(frame.message) : null;
-    if (!heard) return socket.close(CLOSED.frame, "frame");
+    const deleted = frame.t === "deleted" ? deletedOf(frame.message) : null;
+    if (!heard && !deleted) return socket.close(CLOSED.frame, "frame");
     // Not taken: the listener sends it again when it comes back.
     if (!this.#heard()) return socket.close(CLOSED.busy, "busy");
     try {
-      const full = await this.#parts.day.full();
-      await this.#parts.installation(`discord:${heard.user}`).discordHeard(heard, full);
-      this.#frame(socket, { t: "taken", id: heard.id });
+      if (heard) {
+        const full = await this.#parts.day.full();
+        await this.#parts.installation(`discord:${heard.user}`).discordHeard(heard, full);
+      } else if (deleted)
+        await this.#parts.installation(`discord:${deleted.user}`).discordDeleted(deleted);
+      this.#frame(socket, { t: "taken", id: heard ? heard.id : deletedId(deleted!) });
     } catch {
       this.#parts.log("A message wasn't taken.");
     }
@@ -120,16 +127,34 @@ export class ListenerRoom implements ListenerPort {
       ));
     if (!known) return socket.close(CLOSED.refused, "sign-in");
     for (const one of this.#host.sockets())
-      if (one.state?.signed && one.state.id !== state.id) {
-        one.state = { ...one.state, signed: false };
+      if (one.state?.id !== state.id && this.#isOurs(one)) {
+        one.state = { ...one.state!, signed: false };
         one.close(CLOSED.replaced, "replaced");
         this.#lost();
       }
-    socket.state = { id: state.id, nonce: "", signed: true, at: this.#parts.now() };
+    const at = this.#parts.now();
+    socket.state = { id: state.id, nonce: "", signed: true, at, listener: this.#signsFor() };
     // Left alone it would keep the room awake for the rest of its time, after each connection.
-    clearTimeout(this.#late.get(state.id));
+    this.#late.get(state.id)?.();
     this.#late.delete(state.id);
     this.#frame(socket, { t: "ready" });
+  }
+
+  #signsFor(): string {
+    const { discord, origin } = this.#parts.settings;
+    return `${discord?.listenerKey} ${CHAT_PROTOCOL} ${origin}`;
+  }
+  /**
+   * Whether a listener that signed in is still the one these settings name. The host may hand its
+   * socket on to a service with another key. One that isn't hears nothing and is no longer heard.
+   */
+  #isOurs(socket: RoomSocket): boolean {
+    const { state } = socket;
+    if (!state?.signed) return false;
+    if (state.listener === this.#signsFor()) return true;
+    socket.state = { ...state, signed: false };
+    socket.close(CLOSED.refused, "sign-in");
+    return false;
   }
 
   closed(socket: RoomSocket): void {
@@ -161,7 +186,7 @@ export class ListenerRoom implements ListenerPort {
   ): { answer: Promise<CallAnswer>; id: string; at?: RoomSocket } {
     const id = randomToken(12);
     const busy = { ok: false, why: "slow-down" } as const;
-    const at = this.#host.sockets().find((one) => one.state?.signed);
+    const at = this.#host.sockets().find((one) => this.#isOurs(one));
     if (!at || this.#calls.size >= MAX_CALLS) return { id, answer: Promise.resolve(busy) };
     const answer = new Promise<CallAnswer>((resolve) => {
       const settle = (given: CallAnswer) => {

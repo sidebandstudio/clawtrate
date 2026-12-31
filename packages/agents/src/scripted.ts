@@ -16,17 +16,21 @@ import type {
   NoticeEvent,
   OpenSessionInput,
   RequestAction,
+  RequestAnswer,
   RequestEvent,
   RequestOption,
   SessionEvent,
+  SteerInput,
   TurnFailure,
   ToolServer,
+  TryingAgainEvent,
   TurnInput,
   UsageEvent,
   WorkItemEvent,
   WorkItemKind,
   WorkItemStatus,
 } from "./adapter.ts";
+import { NotTakenError } from "./adapter.ts";
 import type { Clock } from "./clock.ts";
 import { forConversation, turnText } from "./context.ts";
 import { ENGINE_TICKET, startedTaskOf, TOOL_SERVER_NAME } from "./engine-tools.ts";
@@ -71,6 +75,8 @@ export type ScriptStep =
       readonly kind: "question" | "approval";
       readonly prompt: string;
       readonly options?: readonly RequestOption[];
+      /** A reply that depends on the answer. A stopped turn never calls it. */
+      readonly reply?: (answer: RequestAnswer) => string;
       readonly action?: RequestAction;
       readonly itemId?: string;
       readonly within?: string;
@@ -80,6 +86,7 @@ export type ScriptStep =
       readonly ownerOnly?: true;
       readonly ruleAsked?: true;
       readonly secret?: true;
+      readonly optionsOnly?: true;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -87,6 +94,11 @@ export type ScriptStep =
   | { readonly type: "limits"; readonly limits: AgentLimits }
   /** Says what was used so far, as a program does once a call to its model came back. */
   | ({ readonly type: "usage" } & Pick<UsageEvent, "of" | "count" | "atLeast" | "covers">)
+  /**
+   * Says its model is asked again, or answers again, as a program does while it retries. It says by
+   * itself that the model answers before its next words, call or question, a helper's left out.
+   */
+  | ({ readonly type: "trying_again" } & Pick<TryingAgainEvent, "trying">)
   /** Reports what it offers by name, as a program does when it learns it or it changes. */
   | { readonly type: "commands"; readonly commands: readonly AgentCommand[] }
   /** Says the tools the session has, by the program's names (`ToolsEvent`). */
@@ -96,6 +108,8 @@ export type ScriptStep =
       readonly unheld?: readonly string[];
       readonly unheldTools?: readonly string[];
     }
+  /** Compacts its conversation, as a program does as its context fills up. */
+  | { readonly type: "compacted" }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
   /**
@@ -214,18 +228,28 @@ interface Turn {
   readonly id: string;
   messages: number;
   asking: RequestEvent | null;
-  wake: (() => void) | null;
+  wake: ((answer?: RequestAnswer) => void) | null;
   /** The engine tool call in flight, ended with the turn. */
   calling: AbortController | null;
   /** The last engine tool call's result text, or its failure's: what a `found` say says. */
   found: string;
-  /** The words of each steer no `heed` step has taken yet, in order. */
-  steers: string[];
+  /** Each steer no `heed` step has taken yet, in order. */
+  steers: Pick<SteerInput, "text" | "taken">[];
   /** Resumes a `heed` step waiting for a steer. */
   heeding: (() => void) | null;
+  /** It said its model is asked again, and no step of its own came since. */
+  trying: boolean;
 }
 
 type Ending = Extract<ScriptStep, { type: "end" }>;
+
+/** Whether the turn's own model answered for this step to come: words, a call begun or a question. */
+function modelAnswered(step: ScriptStep): boolean {
+  if (step.type === "work")
+    return step.within === undefined && (step.status ?? "running") === "running";
+  if (step.type === "ask") return step.within === undefined;
+  return ["say", "tool", "use", "heed"].includes(step.type);
+}
 
 class ScriptedSession implements AgentSession {
   readonly #options: ScriptedAgentOptions;
@@ -293,19 +317,20 @@ class ScriptedSession implements AgentSession {
       found: "",
       steers: [],
       heeding: null,
+      trying: false,
     };
     this.#turn = turn;
     this.#emit({ type: "turn_started", turnId: turn.id });
     void this.#run(turn, script);
   }
 
-  async steerTurn(input: { readonly text: string }): Promise<void> {
+  async steerTurn(input: Pick<SteerInput, "text" | "taken">): Promise<void> {
     if (!this.#steered) throw new Error("the scripted agent cannot steer");
     const turn = this.#turn;
     if (!turn) throw new Error("no turn is running");
     this.#beforeActing?.();
     this.#steered.push(input.text);
-    turn.steers.push(input.text);
+    turn.steers.push(input);
     turn.heeding?.();
   }
 
@@ -313,16 +338,21 @@ class ScriptedSession implements AgentSession {
     this.#stop();
   }
 
-  async respond(input: { readonly requestId: string }): Promise<void> {
+  async respond(input: {
+    readonly requestId: string;
+    readonly answer: RequestAnswer;
+  }): Promise<void> {
     const turn = this.#turn;
     const asking = turn?.asking;
     if (!turn || asking?.id !== input.requestId) {
       throw new Error(`no open request ${input.requestId}`);
     }
+    if (asking.optionsOnly && "text" in input.answer)
+      throw new NotTakenError(`request ${input.requestId} does not take that answer`);
     this.#beforeActing?.();
     turn.asking = null;
     this.#emitFor(turn, { ...asking, status: "answered" });
-    turn.wake?.();
+    turn.wake?.(input.answer);
   }
 
   async close(): Promise<void> {
@@ -354,6 +384,10 @@ class ScriptedSession implements AgentSession {
     for (const step of script) {
       if (this.#turn !== turn) return;
       if (step.type === "end") return this.#end(turn, step);
+      if (turn.trying && modelAnswered(step)) {
+        turn.trying = false;
+        this.#emitFor(turn, { type: "trying_again", turnId: turn.id, trying: null });
+      }
       if (step.type === "say") this.#say(turn, step);
       else if (step.type === "work") {
         const { id, kind, title, within, detail, input, changes, reads, onlyReads } = step;
@@ -375,7 +409,7 @@ class ScriptedSession implements AgentSession {
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
         const { id, kind, prompt, options = [], action, itemId, text, textCut } = step;
-        const { ownerOnly, ruleAsked, secret, within } = step;
+        const { ownerOnly, ruleAsked, secret, optionsOnly, within } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -392,20 +426,28 @@ class ScriptedSession implements AgentSession {
           ...(ownerOnly === undefined ? {} : { ownerOnly }),
           ...(ruleAsked === undefined ? {} : { ruleAsked }),
           ...(secret === undefined ? {} : { secret }),
+          ...(optionsOnly === undefined ? {} : { optionsOnly }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
-        const answered = new Promise<void>((resolve) => (turn.wake = resolve));
+        const answered = new Promise<RequestAnswer | undefined>((resolve) => (turn.wake = resolve));
         this.#emitFor(turn, turn.asking);
-        await answered;
+        const answer = await answered;
         turn.wake = null;
+        if (this.#turn === turn && answer && step.reply)
+          this.#say(turn, { type: "say", pieces: [step.reply(answer)] });
       } else if (step.type === "limits") {
         this.#emit({ type: "limits", limits: step.limits });
       } else if (step.type === "usage") {
+        this.#emitFor(turn, { ...step, turnId: turn.id });
+      } else if (step.type === "trying_again") {
+        turn.trying = step.trying !== null;
         this.#emitFor(turn, { ...step, turnId: turn.id });
       } else if (step.type === "commands") {
         this.#emit({ type: "commands", commands: step.commands });
       } else if (step.type === "tools") {
         this.#emit(step);
+      } else if (step.type === "compacted") {
+        this.#emit({ ...this.#state, compacted: true });
       } else if (step.type === "notice") {
         this.#emit({ type: "notice", notice: step.notice });
       } else if (step.type === "tool") {
@@ -418,7 +460,8 @@ class ScriptedSession implements AgentSession {
           turn.heeding = null;
           if (this.#turn !== turn) return;
         }
-        const words = turn.steers.shift()!;
+        const { text: words, taken } = turn.steers.shift()!;
+        taken?.();
         const id = step.id === undefined ? {} : { id: step.id };
         this.#say(turn, { type: "say", pieces: [`${step.saying}${words}`], ...id });
       } else {
@@ -464,7 +507,9 @@ class ScriptedSession implements AgentSession {
     } catch (error) {
       // Ended with the turn: the turn's own end settles the item.
       if (calling.signal.aborted) return;
-      const detail = error instanceof Error ? error.message : String(error);
+      const message = error instanceof Error ? error.message : String(error);
+      const cause = error instanceof Error ? error.cause : undefined;
+      const detail = cause instanceof Error ? `${message}: ${cause.message}` : message;
       this.#emitFor(turn, { ...item, status: "failed", detail });
     } finally {
       if (turn.calling === calling) turn.calling = null;

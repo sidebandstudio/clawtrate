@@ -7,7 +7,7 @@ import { NodesIcon } from "../icons.tsx";
 import { SettingsCard, SettingsGroup, SettingsOpenRow, SettingsPage } from "../settings/parts.tsx";
 import { CONNECT_WORDS } from "./connect-words.ts";
 import { Faces, GoogleMark } from "./parts.tsx";
-import { accountNeeds, ACCESS_WORDS, googleOff, hasAccess } from "./words.ts";
+import { accountNeeds, ACCESS_WORDS, googleOff, hasAccess, isPaused } from "./words.ts";
 
 /** What a connection's row opens, for the way back to put the keyboard on it again. */
 export const connectionPage = (id: string) => `connection:${id}`;
@@ -56,25 +56,31 @@ export function ConnectionsList({
   );
 }
 
-/** No account yet, where one can be connected. */
+/** No account yet, or none shown, where one can be connected, or where a Member asks the owner to. */
 export function NoConnections({
+  told,
   notHere,
   onAdd,
 }: {
+  /** The engine said there are none; else that it shows this device none. */
+  told: boolean;
   /** No account can be connected here: the computer its bots run on, for the line that says so. */
   notHere?: string | undefined;
-  onAdd: () => void;
+  /** Null for a Member, who connects none. */
+  onAdd: React.MouseEventHandler<HTMLButtonElement> | null;
 }) {
   return (
     <SettingsPage>
       <div className="cx-empty" data-testid="connections">
         <NodesIcon />
-        <h4>{CONNECT_WORDS.empty}</h4>
-        <p>{CONNECT_WORDS.emptyLine}</p>
+        <h4>{told ? CONNECT_WORDS.empty : CONNECT_WORDS.noneShown}</h4>
+        <p>{onAdd ? CONNECT_WORDS.emptyLine : ACCESS_WORDS.askOwner()}</p>
         {notHere !== undefined && <p>{ACCESS_WORDS.notHereYet(notHere)}</p>}
-        <button type="button" className="button" aria-haspopup="dialog" onClick={onAdd}>
-          {CONNECT_WORDS.addAnApp}
-        </button>
+        {onAdd && (
+          <button type="button" className="button" aria-haspopup="dialog" onClick={onAdd}>
+            {CONNECT_WORDS.addAnApp}
+          </button>
+        )}
       </div>
     </SettingsPage>
   );
@@ -92,12 +98,17 @@ export function GoogleRow({
   offer: GoogleOffer | undefined;
   onOpen: (id: string) => void;
 }) {
-  const needs = accountNeeds(account, offer);
   // Only from an engine that says whether each grant still works, and only those that do.
   const holding =
     account.grantsKnown && !googleOff(account, offer)
       ? bots.filter((bot) => hasAccess(account, bot.id))
       : null;
+  const own = accountNeeds(account, offer);
+  const paused = own ? [] : (holding ?? []).filter((bot) => isPaused(account, bot.id));
+  const needs =
+    paused.length > 0
+      ? { word: ACCESS_WORDS.pausedFor(paused.map(({ name }) => name)), amber: true }
+      : own;
   return (
     <ConnectionRow
       id={account.id}
@@ -109,13 +120,21 @@ export function GoogleRow({
           <span className="visually-hidden">{`${ACCESS_WORDS.google}, ${account.address}`}</span>
         </>
       }
+      // The row's name has said the address and who is paused: its line adds only what the account
+      // needs.
       line={
         <>
-          {account.address}
+          <span aria-hidden="true">
+            {account.address}
+            {needs && " · "}
+          </span>
           {needs && (
             <>
-              {" · "}
-              <span className="cx-needs" data-tone={needs.amber ? "warn" : undefined}>
+              <span
+                className="cx-needs"
+                data-tone={needs.amber ? "warn" : undefined}
+                aria-hidden={paused.length > 0 || undefined}
+              >
                 {needs.word}
               </span>
             </>
@@ -123,6 +142,7 @@ export function GoogleRow({
         </>
       }
       bots={holding}
+      paused={paused}
       onOpen={onOpen}
     />
   );
@@ -138,6 +158,7 @@ export function ConnectionRow({
   name,
   line,
   bots,
+  paused,
   onOpen,
 }: {
   id: string;
@@ -145,6 +166,8 @@ export function ConnectionRow({
   name: ReactNode;
   line: ReactNode;
   bots: readonly Bot[] | null;
+  /** Those of them whose access is paused. */
+  paused?: readonly Bot[] | undefined;
   onOpen: (id: string) => void;
 }) {
   return (
@@ -154,7 +177,12 @@ export function ConnectionRow({
       title={name}
       line={line}
       value={
-        bots && (bots.length > 0 ? <Faces bots={bots} /> : <span>{ACCESS_WORDS.noAccess}</span>)
+        bots &&
+        (bots.length > 0 ? (
+          <Faces bots={bots} {...(paused && { paused })} />
+        ) : (
+          <span>{ACCESS_WORDS.noAccess}</span>
+        ))
       }
       page={connectionPage(id)}
       onOpen={() => onOpen(id)}

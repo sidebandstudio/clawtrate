@@ -4,6 +4,8 @@
 // check names a stand-in on loopback in the app's environment instead, as `dev-engine.ts` does. A
 // build with neither asks for nothing and registers nothing.
 
+import type { KeyValueStore } from "@clawtrate/core";
+import type { Widgets } from "../widgets.ts";
 import type { SimulatorCheck } from "./dev-engine.ts";
 
 export const DEV_PUSH_URL = "CLAWTRATE_PUSH_URL";
@@ -13,11 +15,14 @@ export type Permission = "undetermined" | "granted" | "denied";
 /** What the sender's `/register` takes: this install's APNs token and the environment it is for. */
 export type ApnsRegistration = { apnsToken: string; environment: "development" | "production" };
 
+export type DeliveredAlert = { date: number; payload: unknown; dismiss(): Promise<void> };
+
 export type PushSystem = {
   permission(): Promise<Permission>;
   /** The system's dialog, for alerts, sounds and the badge, and its answer. */
   ask(): Promise<Permission>;
-  registration(): Promise<ApnsRegistration>;
+  registration(token?: string): Promise<ApnsRegistration>;
+  delivered?(): Promise<DeliveredAlert[]>;
 };
 
 /**
@@ -27,13 +32,28 @@ export type PushSystem = {
 export type Briefs = {
   /** The key the engine seals briefs to, as `device.push.set` takes it: made the first time. */
   key(): Promise<{ p256dh: string; auth: string }>;
-  /** What the extension titles a notification with: `{ engineId, names: { [botId]: name } }`. */
-  names(json: string): Promise<void>;
-  /** The key and the names go, so no brief sealed before can be read. */
+  /**
+   * What the extension titles an engine's notifications with, beside every other paired engine's:
+   * `{ engineId, names: { [botId]: name } }`.
+   */
+  names(engineId: string, json: string): Promise<void>;
+  /** A removed engine's names go. */
+  forgetNames(engineId: string): Promise<void>;
+  /** The key and every engine's names go, so no brief sealed before can be read. */
   forget(): Promise<void>;
 };
 
-export type PushHost = { sender: string; system: PushSystem; briefs: Briefs | null };
+export type PushHost = {
+  sender: string;
+  system: PushSystem;
+  briefs: Briefs | null;
+  widgets?: Pick<Widgets, "showWords" | "widgetPush" | "widgetToken" | "addListener">;
+  /**
+   * Where the phone keeps the address the sender answered: this device's Keychain alone, never
+   * backed up or synced, so a phone restored from a backup can't take over this one's alerts.
+   */
+  keychain: KeyValueStore;
+};
 
 const LOOPBACK_URL = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
 
@@ -58,7 +78,7 @@ export function apnsEnvironment(
 }
 
 /** What a tapped notification names: the sender's custom keys (docs/design/push.md, 4.3). */
-export type Tap = { engineId: string; botId: string; taskId: string };
+export type Tap = { engineId: string; botId: string; taskId: string; appId?: string; say?: string };
 
 /** The taps that open the app: the one that launched it, then each while it runs. */
 export type Taps = {

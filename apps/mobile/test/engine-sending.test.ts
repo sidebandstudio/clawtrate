@@ -2,7 +2,7 @@
 // over a real engine in this process whose frames to the phone the test holds and lets go
 // (fixtures/engine-chat.ts): the bubble at once, replaced by the engine's message with no second
 // copy; a refusal gives the words, files and links back ahead of a newer draft; a lost answer gives
-// nothing back and sends nothing again, and a new task's says where to look; a steer, a queued
+// nothing back, and the message is in its chat once, a new task's too; a steer, a queued
 // send and a held one in their places; and a closed task's row back when it opens again. A task
 // with no messages opens on its empty chat before its record comes, and one touched in its bot's
 // list opens on its messages, read as the row was touched. The "Sending" line is in
@@ -15,8 +15,8 @@ import { act, createElement, type ReactElement } from "react";
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { connected, peer, stamp } from "../../../packages/engine-client/test/engine.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
 import { ProfileTasks } from "../src/components/ProfileTasks.tsx";
 import { draftKey } from "../src/drafts.ts";
@@ -36,7 +36,17 @@ import {
 import { until } from "./fixtures/waits.ts";
 
 type Sheet = { options: { options: string[] }; choose: (index: number) => void };
-const native = vi.hoisted(() => ({ sheets: [] as Sheet[] }));
+const native = vi.hoisted(() => ({
+  sheets: [] as Sheet[],
+  state: "active",
+  listeners: new Set<(state: string) => void>(),
+}));
+
+const appGoes = (state: string) =>
+  act(async () => {
+    native.state = state;
+    for (const listener of native.listeners) listener(state);
+  });
 
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
@@ -59,7 +69,15 @@ vi.mock("react-native", async () => {
         native.sheets.push({ options, choose }),
       dismissActionSheet: () => {},
     },
-    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AppState: {
+      get currentState() {
+        return native.state;
+      },
+      addEventListener: (_: string, listener: (state: string) => void) => {
+        native.listeners.add(listener);
+        return { remove: () => native.listeners.delete(listener) };
+      },
+    },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: () => {},
@@ -92,11 +110,6 @@ vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
 }));
-// The chat's read mark has tests of its own (engine-task-read.test.ts).
-vi.mock("../src/gateway-read.ts", async (load) => ({
-  ...(await load<typeof GatewayReadModule>()),
-  useGatewayRead: () => {},
-}));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
     throw new Error("the unit tests start no iOS host");
@@ -105,6 +118,7 @@ vi.mock("../src/host/index.ts", () => ({
 
 beforeEach(() => {
   native.sheets = [];
+  native.state = "active";
   vi.mocked(impactAsync).mockClear();
   vi.mocked(notificationAsync).mockClear();
   stubAnimationFrames();
@@ -195,20 +209,12 @@ const order = (renderer: ReactTestRenderer) =>
 const sendIds = (chat: EngineChat) =>
   chat.me.sockets.flatMap(({ sent }) => sent.filter((frame) => frame.kind === "message.send"));
 
-/**
- * The answer to the command waiting now is lost, and so is its retry's under the same id after
- * the client reconnects: the send ends unanswered, with the client reconnecting again.
- */
-async function bothAnswersLost(chat: EngineChat, of: (frame: Frame) => boolean = isResult) {
-  const cut = async () => {
-    await settle(() => chat.held.waiting().some(of));
-    chat.held.drop();
-    chat.me.sockets.at(-1)!.socket.terminate();
-    await settle(() => chat.me.client.state.connection.status === "reconnecting");
-  };
-  await cut();
-  await act(async () => chat.me.clock.advance(RETRY_FIRST_MS));
-  await cut();
+/** The answer to the command waiting now is lost, with the client reconnecting. */
+async function answerLost(chat: EngineChat) {
+  await settle(() => chat.held.waiting().some(isResult));
+  chat.held.drop();
+  chat.me.sockets.at(-1)!.socket.terminate();
+  await settle(() => chat.me.client.state.connection.status === "reconnecting");
 }
 
 /** After a lost answer: the client reconnects with nothing held, and the task loads again. */
@@ -219,6 +225,52 @@ async function reconnected(chat: EngineChat) {
 }
 
 describe("a task's chat as it opens on the engine", () => {
+  it.each([false, true])(
+    "F-022 #6366: a reply under Control Center stays unread until the chat returns (marked on another device: %s)",
+    async (marked) => {
+      const pace = paced();
+      const { chat, renderer, send } = await drawn([[PAUSE, { type: "say", pieces: ["Clear."] }]], {
+        agent: { clock: pace.clock },
+      });
+      await send(NEXT);
+      await settle(() => chat.task().status === "running");
+      await act(async () => one(renderer, "composer-field").props.onChangeText("Next draft"));
+      await appGoes("inactive");
+      // The engine has processed every frame from this phone before the reply arrives.
+      await chat.me.client.read("devices.list", {});
+      await act(() => pace.next());
+      await settle(() => chat.task().status === "done");
+      expect(chat.sent("task.mark")).toEqual([]);
+      expect(chat.task().unread).toBe(true);
+      if (marked) {
+        const other = await peer(chat.address);
+        await connected(other.client);
+        for (const unread of [false, true])
+          await other.apply({
+            type: "markTask",
+            key: chat.key,
+            unread,
+            opened: false,
+            stamp: stamp(other.client),
+          });
+        await settle(() => chat.task().unreadMarker != null);
+      }
+      await appGoes("active");
+      if (!marked) await settle(() => chat.task().unread === false);
+      expect(chat.task().unread).toBe(marked);
+      expect(chat.sent("task.mark")).toHaveLength(marked ? 0 : 1);
+      expect(chat.sent("task.unseen")).toEqual([
+        { taskId: chat.key, unseen: true },
+        { taskId: chat.key, unseen: false },
+      ]);
+      expect(chat.me.sockets).toHaveLength(1);
+      expect(chat.me.sockets[0]!.sent).not.toContainEqual(
+        expect.objectContaining({ t: "unfollow", taskId: chat.key }),
+      );
+      expect(one(renderer, "composer-field").props.value).toBe("Next draft");
+    },
+  );
+
   it("#3220: a task the engine lists with no messages opens on its empty chat, with no loading view before its record comes", async () => {
     const chat = await engineChat([[]]);
     await chat.session.apply({ type: "closeSession", key: chat.key });
@@ -350,25 +402,107 @@ describe("your message on its way to the engine", () => {
     expect(all(renderer, "outgoing")).toHaveLength(0);
   });
 
-  it("whose answer is lost, keeps its row with no caption, gives nothing back and sends nothing again", async () => {
+  async function takenBack() {
+    const pace = paced();
+    const screen = await drawn([[PAUSE], [], []], {
+      agent: { clock: pace.clock },
+    });
+    const { chat, runtime, draft } = screen;
+    const { session, key } = chat;
+    await act(() =>
+      session.apply({
+        type: "sendMessage",
+        key,
+        text: "Plan Saturday",
+        mode: "auto",
+        attachmentIds: [],
+      }),
+    );
+    await settle(() => chat.task().status === "running");
+    const file = chat.files.add(
+      { fileName: "notes.txt", mimeType: "text/plain" },
+      NOTES.length,
+      () => toBase64(NOTES),
+    ).id;
+    const { messageId } = await act(() =>
+      session.apply({
+        type: "sendMessage",
+        key,
+        text: "Read these",
+        mode: "queue",
+        attachmentIds: [file],
+      }),
+    );
+    await settle(() => !!chat.me.client.record(key)?.messages.some((m) => m.id === messageId));
+    const back = await act(() => session.apply({ type: "takeBackMessage", key, messageId }));
+    const kept = back.attachments[0]!.id;
+    await act(async () => runtime.attached.putBack(draft(), back.attachments));
+    await act(() => pace.next());
+    await settle(() => chat.task().status !== "running");
+    return { ...screen, kept };
+  }
+
+  it("#6319: a file the engine kept from a message taken back is in the box as a file, and goes with the next message under the engine's id", async () => {
+    const { chat, renderer, kept, send } = await takenBack();
+    // No copy of it is here to preview.
+    expect(textOf(one(renderer, "attached-file"))).toContain("notes.txt");
+    expect(one(renderer, "attached-file").findAll((node) => "source" in node.props)).toEqual([]);
+    await send(NEXT);
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send").at(-1)).toMatchObject({ text: NEXT, files: [kept] });
+    await settle(() => all(renderer, "outgoing").length === 0);
+    const sent = chat.me.client.record(chat.key)!.messages.find((m) => m.text === NEXT)!;
+    expect(sent.files.map((each) => each.name)).toEqual(["notes.txt"]);
+    expect(all(renderer, "attached-file")).toHaveLength(0);
+  });
+
+  it.each([true, false])(
+    "#8326: a missing file taken back leaves a new file of the same name ready to retry (engine keeps uploads: %s)",
+    async (keeps) => {
+      const { chat, renderer, runtime, draft, kept, send } = await takenBack();
+      await act(() => chat.me.client.call("file.drop", { fileId: kept }));
+      if (!keeps)
+        chat.held.rewrite = (frame) => {
+          if (frame.kind === "file.keep") frame.kind = "file.keep.unknown";
+        };
+      await act(async () =>
+        one(renderer, "attach").props.onChoose({ nativeEvent: { id: "attach:files", offer: 0 } }),
+      );
+      await settle(() => all(renderer, "attached-file").length === 2);
+      await send(NEXT);
+      await settle(() => all(renderer, "composer-notice").length === 1);
+      expect(textOf(one(renderer, "attached-refused"))).toContain("Wasn't kept. Add it again.");
+      const [old, added] = runtime.attached.get(draft());
+      expect(old?.gone).toBe(true);
+      const uploaded = (chat.sent("message.send").at(-1) as { files: string[] }).files[1];
+      if (keeps) expect(added).toMatchObject({ uri: "", engine: { id: uploaded } });
+      else expect(added?.uri).toBe("file:///cache/notes.txt");
+      const puts = chat.sent("file.put.begin").length;
+      await press(one(renderer, "send"));
+      await settle(() => !!chat.me.client.record(chat.key)?.messages.some((m) => m.text === NEXT));
+      const sent = chat.me.client.record(chat.key)!.messages.find((m) => m.text === NEXT)!;
+      expect(sent.files.map((file) => file.name)).toEqual(["notes.txt"]);
+      if (keeps) expect(sent.files[0]!.id).toBe(uploaded);
+      expect(chat.sent("file.put.begin")).toHaveLength(puts + (keeps ? 0 : 1));
+    },
+  );
+
+  it("whose answer is lost, keeps its row while it waits for the connection, and is in the chat once, with nothing given back", async () => {
     const { chat, renderer, runtime, transcript, draft, send } = await drawn([[]]);
     chat.held.hold(answersAndEvents);
     await send(NEXT);
-    await bothAnswersLost(chat);
-    await settle(() => transcript().outbox[0]?.unanswered === true);
-    // Offline, it doesn't wait for the connection: it went.
-    expect(all(renderer, "outgoing-waiting")).toHaveLength(1);
-    expect(all(renderer, "outgoing-caption")).toHaveLength(0);
+    await answerLost(chat);
+    await settle(() => transcript().outbox[0]?.carried === "waiting");
+    expect(all(renderer, "outgoing")).toHaveLength(1);
+    expect(textOf(one(renderer, "outgoing-caption"))).toBe("Sends when reconnected");
     expect(runtime.drafts.get(draft())).toBe("");
-    const sent = sendIds(chat);
-    expect(sent).toHaveLength(2);
-    expect(sent[1]!.id).toBe(sent[0]!.id);
 
     await reconnected(chat);
     await settle(() => transcript().outbox.length === 0 && shown(renderer, NEXT) === 1);
     expect(one(renderer, "composer-field").props.value).toBe("");
     expect(all(renderer, "composer-notice")).toHaveLength(0);
-    expect(chat.me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
+    // The engine had taken it: it is found in the chat, and not sent again.
+    expect(sendIds(chat)).toHaveLength(1);
   });
 
   it.each([
@@ -451,19 +585,17 @@ describe("your message on its way to the engine", () => {
     expect(all(renderer, "outgoing")).toHaveLength(0);
   });
 
-  it.each([
-    ["the new task", "Check the new task before sending again."],
-    ["Otto's tasks", "Check Otto's tasks before sending again."],
-  ] as const)(
-    "F-282: Start as new task whose answer is lost says to check %s, gives nothing back and sends nothing again",
-    async (where, reason) => {
+  it.each(["with a message of its own", "made with its message"] as const)(
+    "F-282: Start as new task whose answer is lost starts one task, %s, with nothing given back and no notice",
+    async (how) => {
       const { chat, renderer, runtime, draft } = await drawn([[]]);
-      const made = where === "the new task";
-      // Made first, only the message's answers are lost; with a link, one task.create's are.
-      if (!made) await act(async () => runtime.drafts.set(draft(), "", null, [chat.key]));
+      const alone = how === "with a message of its own";
+      const before = chat.me.client.state.tasksByBot[chat.botId]!.length;
+      // Made first, only the message's answer is lost; with a link, the one task.create's is.
+      if (!alone) await act(async () => runtime.drafts.set(draft(), "", null, [chat.key]));
       const ids = () => new Set(sendIds(chat).map((frame) => frame.id));
       chat.held.hold((frame) =>
-        made
+        alone
           ? isEvents(frame) || (isResult(frame) && ids().has(frame.id as string))
           : isResult(frame),
       );
@@ -471,19 +603,29 @@ describe("your message on its way to the engine", () => {
       await act(async () => one(renderer, "send").props.onLongPress({ nativeEvent: {} }));
       const sheet = native.sheets.at(-1)!;
       await act(async () => sheet.choose(sheet.options.options.indexOf(SEND_MENU_WORDS.newTask)));
-      await bothAnswersLost(chat);
-      // Ended while the connection is down: said once the composer is back.
+      await answerLost(chat);
       await reconnected(chat);
-      await settle(() => all(renderer, "composer-notice").length === 1);
-      const notice = one(renderer, "composer-notice");
-      expect(textOf(notice)).toBe(`Couldn't confirm your message was sent.${reason}`);
-      expect(all(renderer, "stop-notice-retry")).toHaveLength(0);
+      const tasks = () => chat.me.client.state.tasksByBot[chat.botId]!;
+      await settle(() => tasks().length === before + 1);
+      const first = () =>
+        chat.me.sockets.flatMap(({ sent }) =>
+          sent.filter(
+            (frame) =>
+              frame.kind === (alone ? "message.send" : "task.create") &&
+              (frame.payload as { text?: string }).text?.includes(NEXT),
+          ),
+        );
+      // With no chat to look in, the task.create goes again under its id: the engine runs it once.
+      await settle(() => first().length === (alone ? 1 : 2));
+      expect(new Set(first().map((frame) => frame.id)).size).toBe(1);
+      // The client looks for idle on its own clock, and the test's moves only when told.
+      let idle = false;
+      void chat.me.client.idle().then(() => (idle = true));
+      await settle(() => (chat.me.clock.advance(0), idle));
+      expect(tasks()).toHaveLength(before + 1);
+      expect(all(renderer, "composer-notice")).toHaveLength(0);
       expect(one(renderer, "composer-field").props.value).toBe("");
       expect(runtime.drafts.taskKeys(draft())).toEqual([]);
-      const creates = chat.me.sockets[2]!.sent.filter(
-        (frame) => frame.kind === "task.create" || frame.kind === "message.send",
-      );
-      expect(creates).toEqual([]);
     },
   );
 });

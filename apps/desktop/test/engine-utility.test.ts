@@ -17,11 +17,14 @@ import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   CLOSED_MS,
+  ATTEMPT_FILE,
   openForStart,
   readAttempt,
+  writeAttempt,
 } from "../../../packages/engine/src/record-switch.ts";
+import { NO_SPACE_LINE } from "../../../packages/engine/src/record-copy.ts";
 import { openDatabase } from "../../../packages/engine/src/schema.ts";
-import { BEFORE_LAST_MIGRATION } from "../../../packages/engine/test/helpers.ts";
+import { BEFORE_LAST_MIGRATION, noRoomToMigrate } from "../../../packages/engine/test/helpers.ts";
 import { EARLY_GOOGLE_FILE } from "../../../packages/engine/src/connections/mac.ts";
 import { ENGINE_PROTOCOL } from "../../../packages/engine/src/wire/frames.ts";
 import { EARLY_BUILD, googleFrom } from "../../../packages/engine/test/google-module.ts";
@@ -583,6 +586,126 @@ describe("the app's own engine after an app update that changes its record", () 
     const again = serve({ home: where, secret: secret() }, () => ({ clock }));
     expect(await movedUntilAnswered(again.main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
     await again.main.ready();
+    again.main.emit("close");
+    await again.closed;
+  });
+
+  it("#5907: sends both that there was no room and that the copy is gone", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    await first.main.ready();
+    first.main.emit("close");
+    await first.closed;
+    fromBefore(where);
+    for (let now = 1; now <= 3; now += 1) {
+      const opened = openForStart(where, { version: ENGINE_VERSION, now });
+      opened.db.close();
+      opened.lock.release();
+    }
+    // The last had no room to put the record back, and its copy was removed since.
+    const attempt = readAttempt(where)!;
+    writeAttempt(where, { ...attempt, reason: NO_SPACE_LINE });
+    for (const name of [attempt.copy, attempt.copyLink!]) rmSync(join(where, name));
+    const held = serve({ home: where, secret: secret() }, () => ({ clock: handClock() }));
+    expect(await held.main.answer()).toEqual({
+      type: "failed",
+      code: "HELD",
+      why: "failing",
+      failures: 3,
+      reason: "Not enough space to update your chats",
+      copyGone: true,
+    });
+    held.main.emit("message", { data: { type: "stop" } });
+    await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", copyGone: true });
+  });
+
+  it("#5907: sends that there is no room, by its code alone, at each start until there is, then opens", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    await first.main.ready();
+    first.main.emit("close");
+    await first.closed;
+    fromBefore(where);
+    const free = noRoomToMigrate();
+    // Three that fail, and the one that holds after them.
+    for (const code of ["NO_SPACE", "NO_SPACE", "NO_SPACE", "ENGINE_HELD"]) {
+      const { main, closed } = serve({ home: where, secret: secret() }, () => ({
+        clock: handClock(),
+      }));
+      expect(await main.answer()).toEqual({ type: "failed", code: "HELD", why: "no-space" });
+      main.emit("message", { data: { type: "stop" } });
+      await expect(closed).rejects.toMatchObject({ code });
+    }
+    free();
+    const clock = handClock();
+    const again = serve({ home: where, secret: secret() }, () => ({ clock }));
+    expect(await movedUntilAnswered(again.main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
+    await again.main.ready();
+    again.main.emit("close");
+    await again.closed;
+  });
+
+  it("#5672: sends which file keeps it closed, and opens at the next start once it is let go", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    await first.main.ready();
+    first.main.emit("close");
+    await first.closed;
+    fromBefore(where);
+    const note = join(where, ATTEMPT_FILE);
+    const { readFileSync } = fs;
+    const free = () => {
+      fs.readFileSync = readFileSync;
+      syncBuiltinESMExports();
+    };
+    onTestFinished(free);
+    fs.readFileSync = ((...args: Parameters<typeof readFileSync>) => {
+      if (args[0] !== note) return readFileSync(...args);
+      throw Object.assign(new Error("held"), { code: "EBUSY", syscall: "open", path: note });
+    }) as typeof readFileSync;
+    syncBuiltinESMExports();
+    const held = serve({ home: where, secret: secret() });
+    // An end with nothing sent fails here at once.
+    expect(await Promise.race([held.main.answer(), held.closed])).toMatchObject({
+      code: "HELD",
+      why: "blocked",
+      reason: `Another program is using ${note}.`,
+    });
+    held.main.emit("message", { data: { type: "stop" } });
+    await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "blocked" });
+    free();
+    const clock = handClock();
+    const again = serve({ home: where, secret: secret() }, () => ({ clock }));
+    expect(await movedUntilAnswered(again.main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
+    await again.main.ready();
+    again.main.emit("close");
+    await again.closed;
+  });
+
+  it("#8820: sends that another program has the record, with no update under way, and opens the same record once it lets go", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    const { engineId } = await first.main.ready();
+    first.main.emit("close");
+    await first.closed;
+    const record = join(where, "record.sqlite");
+    const other = new DatabaseSync(record);
+    onTestFinished(() => void (other.isOpen && other.close()));
+    other.exec("BEGIN EXCLUSIVE");
+    for (let press = 1; press <= 2; press += 1) {
+      const held = serve({ home: where, secret: secret() });
+      // An end with nothing sent fails here at once.
+      expect(await Promise.race([held.main.answer(), held.closed])).toEqual({
+        ...{ type: "failed", code: "HELD", why: "blocked", failures: 0 },
+        ...{ reason: `Another program is using ${record}.`, record: true },
+      });
+      held.main.emit("message", { data: { type: "stop" } });
+      await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", why: "blocked" });
+    }
+    other.exec("ROLLBACK");
+    other.close();
+    const again = serve({ home: where, secret: secret() });
+    expect((await again.main.ready()).engineId).toBe(engineId);
     again.main.emit("close");
     await again.closed;
   });

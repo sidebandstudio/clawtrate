@@ -1,0 +1,29 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on an agent on your computer.
+  - heading "What your bots run on" [level=3]
+  - button "Set up Claude Code and Codex"
+  - list:
+    - listitem:
+      - paragraph: OpenCode
+      - paragraph: OpenCode on this Mac needs an update.
+      - paragraph: Clawtrate can't update this copy of OpenCode to version 1.19.6.
+      - button "Get OpenCode"
+      - button "Check again"
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Needs a paid Claude plan. Not on this Mac.
+      - button "Set up Claude Code": Set up
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
+      - button "Set up Codex": Set up
+  - button "Skip for now"
+  - button "Set up your first bot" [disabled]
+- status

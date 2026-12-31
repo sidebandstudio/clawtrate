@@ -9,6 +9,9 @@ import { useCallback, useSyncExternalStore } from "react";
 import { readPreference, writePreference } from "../preferences.ts";
 import { languageOf } from "./artifact.ts";
 import { hasViews, type ArtifactPhase } from "./ArtifactReader.tsx";
+import { foldCase } from "./fold-case.ts";
+
+export { foldCase };
 
 type Content = Extract<ArtifactPhase, { status: "content" }>;
 
@@ -107,22 +110,6 @@ export function isFindKey(
     !event.altKey &&
     event.key.toLowerCase() === "f"
   );
-}
-
-/**
- * `text` with letter case ignored, each character folded only when that keeps its length, so an
- * offset in the folded text is the same offset in the text. Σ lowers to ς at a word's end and to
- * σ elsewhere, so ς folds to σ, as Unicode's case folding has it: `Σ` finds the end of `ΟΣ`.
- */
-export function foldCase(text: string): string {
-  const lower = text.toLowerCase();
-  if (lower.length === text.length) return lower.replaceAll("ς", "σ");
-  let out = "";
-  for (const char of text) {
-    const folded = char.toLowerCase();
-    out += folded.length === char.length ? folded : char;
-  }
-  return out.replaceAll("ς", "σ");
 }
 
 /** What the person reads but never searches: line numbers, buttons and words for screen readers. */
@@ -315,12 +302,18 @@ const SIDE_ROOM = 24;
  * clear for the Find bar. It jumps, with nothing animated.
  */
 export function bringIntoView(range: Range, top = 0): void {
+  const text = range.startContainer.parentElement;
   // A match inside a closed disclosure (a diagram's Source, a slide's Notes) is opened first: a
   // match Find counts is one it can show.
-  for (let box = range.startContainer.parentElement; box; box = box.parentElement)
+  for (let box = text; box; box = box.parentElement)
     if (box.tagName === "DETAILS" && !(box as HTMLDetailsElement).open)
       (box as HTMLDetailsElement).open = true;
-  for (let box = range.startContainer.parentElement; box; box = box.parentElement) {
+  // A wrapped chunk can be much taller than its estimate. Lay out just the match's chunk
+  // before scrolling, or the pane can stop at the estimated end of the comparison.
+  const chunk = text?.closest<HTMLElement>(".compare-lines[data-wrap] .compare-chunk");
+  const skipped = chunk && !text?.checkVisibility({ contentVisibilityAuto: true }) ? chunk : null;
+  if (skipped) skipped.style.contentVisibility = "visible";
+  for (let box = text; box; box = box.parentElement) {
     const style = getComputedStyle(box);
     const at = range.getBoundingClientRect();
     const edge = box.getBoundingClientRect();
@@ -328,14 +321,25 @@ export function bringIntoView(range: Range, top = 0): void {
       // Where the match ends from the start of the box's content.
       const end = at.right - edge.left + box.scrollLeft;
       if (end <= box.clientWidth - SIDE_ROOM) box.scrollLeft = 0;
-      else if (at.left < edge.left || at.right > edge.right - SIDE_ROOM)
-        box.scrollLeft = end - box.clientWidth + SIDE_ROOM;
+      else {
+        const sign = box.classList.contains("compare-lines")
+          ? text?.closest(".diff-line")?.querySelector(".sign")
+          : null;
+        const left = sign?.getBoundingClientRect().right ?? edge.left;
+        if (at.left < left || at.right > edge.right - SIDE_ROOM) {
+          const target = end - box.clientWidth + SIDE_ROOM;
+          // For a long match, give up the extra room before hiding its start under the sign.
+          const start = Math.floor(box.scrollLeft + at.left - left);
+          box.scrollLeft = sign ? Math.min(target, start) : target;
+        }
+      }
     }
     if (/auto|scroll/.test(style.overflowY) && box.scrollHeight > box.clientHeight) {
       if (at.top < edge.top + top || at.bottom > edge.bottom)
         box.scrollTop += at.top - edge.top - top - (box.clientHeight - top) / 3;
     }
   }
+  if (skipped) skipped.style.contentVisibility = "";
 }
 
 // Wrap lines: one choice for code, one for plain text and one for a comparison of two files

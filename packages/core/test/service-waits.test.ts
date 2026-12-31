@@ -110,7 +110,10 @@ describe("#4187: what waits from Slack and Discord", () => {
     expect(between([], [made])).toMatchObject([{ event: "approval", requestId: "service-8" }]);
     expect(between([], [task({ status: "waiting", waitingFor: "approval" })])).toEqual([]);
     // Looked at, or switched off: as every other.
-    expect(between([], [made], { ...VIEW, onScreenBot: "otto", focused: true })).toEqual([]);
+    const looking = { ...VIEW, onScreenBot: "otto", focused: true };
+    expect(between([], [made], { ...looking, onScreenTask: made.key })).toEqual([]);
+    // Another chat of the bot is on screen (#7372).
+    expect(between([], [made], { ...looking, onScreenTask: "t-9" })).toHaveLength(1);
     expect(between([], [made], { ...VIEW, off: ["otto"] })).toEqual([]);
   });
 
@@ -140,6 +143,15 @@ describe("#4187: what waits from Slack and Discord", () => {
         .otto?.[0]?.serviceWaits;
     expect(kept([post])).toEqual([post]);
     expect(kept(many)).toHaveLength(MAX_SERVICE_WAITS);
+  });
+
+  it("#6454: the state keeps the workspace of what waits", () => {
+    const named = { ...post, workspace: "Harbour Press" };
+    const state = {
+      ...initialState,
+      tasksByBot: { otto: [task({ serviceWaits: [named, post] })] },
+    };
+    expect(enforceState(state).tasksByBot.otto?.[0]?.serviceWaits).toEqual([named, post]);
   });
 
   it("#4187: a choice names one thing that waits, and only Post names what it was pressed under", () => {

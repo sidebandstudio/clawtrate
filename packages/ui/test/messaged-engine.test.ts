@@ -18,6 +18,7 @@ import {
   type MessagedKey,
   type ReceivedState,
 } from "../src/cards/model.ts";
+import { HANDED_WORDS } from "../src/cards/handed-words.ts";
 import { stepRawState } from "../src/cards/raw-reads.ts";
 
 const task: Task = {
@@ -284,6 +285,13 @@ describe("what became of a message to another bot (#3844)", () => {
     expect(selectMessageCards(told([failed]), {}).botMessages[0]!.error).toBe("Timed out.");
   });
 
+  // The other bot's program may never have started, and the engine says only that its run failed.
+  it("#1326: when the other bot's run failed, neither card says the bot received the message", () => {
+    const words = "Marlow's run for this message failed.";
+    expect(read([{ status: "completed", ...STARTED, targetEnd: "failed" }]).note).toBe(words);
+    expect(HANDED_WORDS.failed("Marlow")).toBe(words);
+  });
+
   it("#3844: a message the engine refused says it couldn't be sent and why; one the bot was given stays Messaged and says what happened", () => {
     const refused = { askedBot: "Marlow", engineRefused: true, detail: "Marlow was removed." };
     expect(read([{ status: "failed", ...refused }])).toEqual({
@@ -325,11 +333,10 @@ describe("what became of a message to another bot (#3844)", () => {
       ]);
   });
 
-  it("#3844: a bot that isn't allowed to message another says so to the person, and where to allow it; every other reason stays as it is", () => {
+  it("#3844: a bot that isn't allowed to message another says so to the person; every other reason stays as it is", () => {
     const note = (detail: string) =>
       read([{ status: "failed", askedBot: "Marlow", engineRefused: true, detail }]).note;
-    const allow =
-      "Ada can't message Marlow. To allow it, open Marlow's settings, Messages from other bots.";
+    const allow = "Marlow didn't allow messages from Ada.";
     expect(note("You can't message Marlow.")).toBe(allow);
     // Marlow had another name then.
     expect(note("You can't message Dr. Otto.")).toBe(allow);

@@ -28,6 +28,8 @@ import { createDrafts, type Drafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext } from "../src/runtime.ts";
 import { ReplyBar } from "../src/components/MessageActions.tsx";
+import { InlineQuoteBar } from "../src/components/ReplyQuotes.tsx";
+import { replyWords } from "../src/reply-quotes.ts";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -53,6 +55,8 @@ const native = vi.hoisted(() => ({
   dismissed: 0,
   /** A file being sent is read once this settles, when a test holds it. */
   reading: null as Promise<void> | null,
+  /** The person's text size, 1 for the default. */
+  fontScale: 1,
 }));
 
 vi.mock("react-native", async () => {
@@ -74,7 +78,7 @@ vi.mock("react-native", async () => {
       metrics: () => undefined,
     },
     Linking: { openURL: async () => {} },
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: native.fontScale, scale: 3 }),
     ActionSheetIOS: {
       showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
         native.sheets.push({ options, choose }),
@@ -119,6 +123,7 @@ vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Pa
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/RoutineHarbour.tsx", () => ({ RoutineHarbour: "RoutineHarbour" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
@@ -149,6 +154,7 @@ beforeEach(() => {
   native.appState = "active";
   native.dismissed = 0;
   native.reading = null;
+  native.fontScale = 1;
   stubAnimationFrames();
 });
 
@@ -287,15 +293,21 @@ const itemOf = (chat: EngineChat, role: "user" | "assistant") =>
   chat.me.client.state.transcripts[chat.key]!.items.find((item) => item.role === role)!;
 
 /**
- * The task's chat over the engine's client, drawn from its state as it changes; `refuse` stands in
- * for the runtime's answer to a command.
+ * The task's chat over the engine's client, drawn from its state as it changes; `refuse` and
+ * `answer` stand in for the runtime's answer to a command, and `storage` is where its drafts are
+ * kept.
  */
 async function drawEngine(
   chat: EngineChat,
-  screen: Screen & { refuse?: (command: BridgeCommand) => Error | null } = {},
+  screen: Screen & {
+    onOpenTask?: (target: { key: string }) => void;
+    refuse?: (command: BridgeCommand) => Error | null;
+    answer?: (command: BridgeCommand) => Promise<unknown> | null;
+    storage?: ReturnType<typeof memoryStorage>;
+  } = {},
 ): Promise<Drawn> {
   const client = chat.me.client;
-  const drafts = createDrafts(memoryStorage(), client.store);
+  const drafts = createDrafts(screen.storage ?? memoryStorage(), client.store);
   const commands: BridgeCommand[] = [];
   const secrets = createSecrets();
   secrets.learn("connection", JSON.stringify({ token: SECRET }));
@@ -304,7 +316,8 @@ async function drawEngine(
     send: (command: BridgeCommand) => {
       commands.push(command);
       const refused = screen.refuse?.(command);
-      return refused ? Promise.reject(refused) : chat.session.apply(command);
+      if (refused) return Promise.reject(refused);
+      return screen.answer?.(command) ?? chat.session.apply(command);
     },
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
@@ -315,6 +328,7 @@ async function drawEngine(
     return createElement(Chat, {
       state: shape ? shape(live) : live,
       bot: chat.bot(),
+      ...(screen.onOpenTask && { onOpenTask: screen.onOpenTask }),
       task: task ?? live.tasksByBot[chat.botId]!.find((each) => each.key === chat.key)!,
       now: 0,
       onBack: () => {},
@@ -365,7 +379,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await hold(drawn, yours(drawn));
     expect(sheet()).toEqual({
       title: fullDate(itemOf(chat, "user").timestamp!),
-      choices: ["Reply", "React", "Copy", "Select Text"],
+      choices: ["Reply", "React", "Copy", "Select Text", "Make Routine"],
     });
     await hold(drawn, theirs(drawn));
     expect(sheet()).toEqual({
@@ -398,6 +412,30 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await choose("Copy");
     await settle(() => native.announced.includes("Couldn't copy."));
     expect(drawn.commands.some((command) => command.type === "readHistoryItem")).toBe(false);
+  });
+
+  it("#8740: Copy, whole or of a selection, gives a linked file's words and not its address inside Clawtrate", async () => {
+    const link = "[the watering list](clawtrate://file/engine-1/task-1/file-1)";
+    const chat = await onEngine({ reply: `Print ${link} before Friday.` });
+    const drawn = await drawEngine(chat);
+    await press(one(drawn, "message-copy"));
+    await settle(() => native.copied.length === 1);
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    await press(one(drawn, "select-copy"));
+    await settle(() => native.copied.length === 2);
+    const words = "Print the watering list before Friday.";
+    expect(native.copied).toEqual([words, words]);
+    // A selection that starts inside the link's words and goes on past it.
+    const text = `Print ${link} before Friday.`;
+    await act(async () =>
+      one(drawn, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: text.indexOf("list]"), end: text.length } },
+      }),
+    );
+    await press(one(drawn, "select-copy"));
+    await settle(() => native.copied.length === 3);
+    expect(native.copied[2]).toBe("list before Friday.");
   });
 
   it("F-243: a deleted message can't be copied from an open menu", async () => {
@@ -662,12 +700,14 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
       [scrollers[0]!, "61%"],
       [scrollers[1]!, "df -h /"],
     ] as const) {
-      // A hold on a word in it opens the bubble's own menu.
       const at = scroller.find(
         (node) => (node.type as unknown) === "Text" && textOf(node) === word,
       );
-      expect(heldMenu(at)?.titles, word).toEqual(["Reply", "React", "Copy", "Select Text"]);
+      expect(at).toBeDefined();
     }
+    // The bubble's whole-message menu sits on its footer (`message-actions`), leaving text free to
+    // select while horizontal scrollers still scroll sideways.
+    expect(heldMenu(bubble)?.titles).toEqual(["Reply", "React", "Copy", "Select Text"]);
     // The link in the table keeps its own presses, below the hold.
     const link = bubble.find(
       (node) => typeof node.type === "string" && node.props.accessibilityRole === "link",
@@ -684,7 +724,10 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
       { name: "copy", label: "Copy" },
       { name: "select", label: "Select Text" },
     ];
-    expect(yours(drawn).props).toMatchObject({ accessible: true, accessibilityActions: offered });
+    expect(yours(drawn).props).toMatchObject({
+      accessible: true,
+      accessibilityActions: [...offered, { name: "routine", label: "Make Routine" }],
+    });
     // The bot's bubble is not one element: its parts keep their own, links among them.
     expect(theirs(drawn).props.accessible).toBe(false);
     const parts = spokenParts(drawn);
@@ -823,7 +866,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
   it("F-243: Select Text on a connection that only reads has Copy and no Add to Chat, and Done closes it", async () => {
     const reading = (state: ClawtrateState): ClawtrateState => ({
       ...state,
-      connection: { ...state.connection, canOperate: false },
+      connection: { ...state.connection, canOperate: false, canManage: false },
     });
     const drawn = await drawEngine(await onEngine(), { state: reading });
     await hold(drawn, yours(drawn));
@@ -946,9 +989,10 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     expect(textOf(one(drawn, "thread-outgoing"))).toBe("Please read this file");
     expect(textOf(one(drawn, "reply-thread"))).toContain("0 replies");
     await act(() => chat.held.release());
-    await settle(() => textOf(one(drawn, "reply-thread")).includes("1 reply"));
+    // #7782: the bot's answer counts too.
+    await settle(() => textOf(one(drawn, "reply-thread")).includes("2 replies"));
     await press(one(drawn, "thread-close"));
-    expect(one(drawn, "thread-count-link").props.accessibilityLabel).toBe("1 reply");
+    expect(one(drawn, "thread-count-link").props.accessibilityLabel).toBe("2 replies");
   });
 
   it("F-067: on a connection that only reads, a reply whose parent is outside the loaded page shows the engine's excerpt of it, and closes on leaving the chat", async () => {
@@ -1177,30 +1221,315 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await settle(() => all(drawn, "draft-discard").length === 1);
     expect(all(drawn, "draft-folded")).toHaveLength(0);
   });
+
+  it("#5845: selecting a passage in a bot reply highlights it in place, offers an inline comment bar, and preserves any existing draft", async () => {
+    const reply =
+      "Check the cache first.\n\nThen check the cache again before deploying to staging.";
+    const chat = await onEngine({ reply });
+    const drawn = await drawEngine(chat);
+
+    // User bubble keeps its long-press held-menu; finished bot reply stays unwrapped for word
+    // selection and puts Copy and the system menu on its quiet footer.
+    expect(all(drawn, "held-menu")).toHaveLength(1);
+    expect(all(drawn, "message-copy")).toHaveLength(1);
+    expect(all(drawn, "message-actions")).toHaveLength(1);
+
+    await press(one(drawn, "message-copy"));
+    await settle(() => native.copied.length === 1);
+    expect(native.copied).toEqual([reply]);
+
+    // Trigger native Quote on the second occurrence of "check the cache" (paragraphs join with \n).
+    const selectable = one(drawn, "selectable-reply");
+    expect(selectable.props.canQuote).toBe(true);
+    const plain = "Check the cache first.\nThen check the cache again before deploying to staging.";
+    const secondStart = plain.indexOf("check the cache");
+    const secondEnd = secondStart + "check the cache".length;
+    await act(async () => {
+      selectable.props.onQuote({ nativeEvent: { start: secondStart, end: secondEnd } });
+    });
+
+    // Passage stays highlighted in the reply while the inline bar opens with Send (empty composer).
+    expect(all(drawn, "turn-bot-quoted")).toHaveLength(1);
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(1);
+    expect(textOf(one(drawn, "quote-excerpt"))).toContain("check the cache");
+    expect(all(drawn, "quote-send")).toHaveLength(1);
+
+    // Cancel clears the inline bar and the highlight without touching the conversation.
+    await press(one(drawn, "quote-cancel"));
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(0);
+    expect(all(drawn, "turn-bot-quoted")).toHaveLength(0);
+
+    // With an existing draft in the composer, Send is hidden and Add to draft keeps the draft.
+    await type(drawn, "Existing note");
+    await act(async () => {
+      one(drawn, "selectable-reply").props.onQuote({
+        nativeEvent: { start: secondStart, end: secondEnd },
+      });
+    });
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(1);
+    expect(all(drawn, "quote-send")).toHaveLength(0);
+    await act(async () => {
+      one(drawn, "quote-comment").props.onChangeText("Is this right?");
+    });
+    await press(one(drawn, "quote-add"));
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(0);
+    expect(one(drawn, "composer-field").props.value).toBe("Existing note");
+    expect(all(drawn, "composer-quote")).toHaveLength(1);
+    expect(textOf(one(drawn, "composer-quote"))).toContain("check the cache");
+    expect(textOf(one(drawn, "composer-quote-note"))).toBe("Is this right?");
+
+    // Removing the draft and quote lets Send send just the quoted passage directly to the engine.
+    await press(one(drawn, "composer-quote-remove"));
+    await type(drawn, "");
+    await act(async () => {
+      one(drawn, "selectable-reply").props.onQuote({
+        nativeEvent: { start: secondStart, end: secondEnd },
+      });
+    });
+    expect(all(drawn, "quote-send")).toHaveLength(1);
+    await act(async () => {
+      one(drawn, "quote-comment").props.onChangeText("Check this line");
+    });
+    await press(one(drawn, "quote-send"));
+    await settle(() => all(drawn, "inline-quote-bar").length === 0);
+    await settle(() => all(drawn, "quoted-passage").length === 1);
+    expect(textOf(one(drawn, "quoted-passage"))).toContain("check the cache");
+    expect(textOf(one(drawn, "quoted-passage-comment"))).toBe("Check this line");
+
+    // Confirm the engine stored the second occurrence's exact `at` offset.
+    const sentWithQuote = chat.me.client.state.transcripts[chat.key]?.items.find(
+      (item) => item.role === "user" && item.quotes?.length,
+    );
+    expect(sentWithQuote?.quotes?.[0]).toMatchObject({
+      text: "check the cache",
+      at: replyWords(reply).words.lastIndexOf("check the cache"),
+      comment: "Check this line",
+    });
+
+    // Whole-message Select Text stays reachable from the message-actions menu.
+    await hold(drawn, all(drawn, "turn-bot")[0]!);
+    await choose("Select Text");
+    expect(all(drawn, "select-text")).toHaveLength(1);
+  });
+});
+
+describe("words in the quote bar (#5921)", () => {
+  const REPLY = "Check the cache first.\n\nThen check the cache again before deploying to staging.";
+  const PASSAGE = "Check the cache";
+  const REFUSED = "The engine is busy. Try again.";
+
+  /** The task's chat, whose message sends wait for the test's answer. */
+  async function quoteChat(storage?: ReturnType<typeof memoryStorage>) {
+    const chat = await onEngine({ reply: REPLY });
+    const answer = deferred<{ messageId: string }>();
+    const drawn = await drawEngine(chat, {
+      answer: (command) => (command.type === "sendMessage" ? answer.promise : null),
+      ...(storage && { storage }),
+    });
+    return { chat, answer, drawn };
+  }
+  /** Quote the passage in the reply with a comment, in the bar above the keyboard. */
+  async function quoteInBar(drawn: Drawn, comment: string) {
+    await act(async () => {
+      one(drawn, "selectable-reply").props.onQuote({
+        nativeEvent: { start: 0, end: PASSAGE.length },
+      });
+    });
+    await act(async () => one(drawn, "quote-comment").props.onChangeText(comment));
+  }
+
+  it("#5921: the bar's comment can't be typed in while its quote sends, and is kept when it is refused", async () => {
+    const { answer, drawn } = await quoteChat();
+    await quoteInBar(drawn, "Is this right?");
+    expect(one(drawn, "quote-comment").props.editable).toBe(true);
+    await press(one(drawn, "quote-send"));
+    expect(one(drawn, "quote-comment").props.editable).toBe(false);
+    await act(async () => answer.reject(new Error(REFUSED)));
+    expect(textOf(one(drawn, "quote-note"))).toBe(REFUSED);
+    expect(one(drawn, "quote-comment").props).toMatchObject({
+      editable: true,
+      value: "Is this right?",
+    });
+  });
+
+  it("#5921: Select Text's quote comment can't be typed in while its quote sends", async () => {
+    const { answer, drawn } = await quoteChat();
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    await act(async () =>
+      one(drawn, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: PASSAGE.length } },
+      }),
+    );
+    await press(one(drawn, "select-quote"));
+    await act(async () => one(drawn, "quote-comment").props.onChangeText("Is this right?"));
+    expect(one(drawn, "quote-comment").props.editable).toBe(true);
+    await press(one(drawn, "quote-send"));
+    expect(one(drawn, "quote-comment").props.editable).toBe(false);
+    await act(async () => answer.resolve({ messageId: "m-quoted" }));
+    expect(all(drawn, "quote-sheet")).toHaveLength(0);
+  });
+
+  it("the passage being quoted sits on a quiet fill with no coloured edge, in the bar, the box and Select Text", async () => {
+    const { drawn } = await quoteChat();
+    const quiet = (id: string) => {
+      const { style } = one(drawn, id).props;
+      expect(style).toMatchObject({ backgroundColor: LIGHT["bg-selected"] });
+      expect(style.borderLeftWidth).toBeUndefined();
+    };
+    await quoteInBar(drawn, "Is this right?");
+    quiet("quote-excerpt");
+    await press(one(drawn, "quote-add"));
+    quiet("composer-quote");
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    await act(async () =>
+      one(drawn, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: PASSAGE.length } },
+      }),
+    );
+    await press(one(drawn, "select-quote"));
+    quiet("quote-excerpt");
+  });
+
+  it("the message a reply answers sits on the same quiet fill above the box, with no coloured edge", async () => {
+    const { drawn } = await quoteChat();
+    await hold(drawn, theirs(drawn));
+    await choose("Reply");
+    const [target] = one(drawn, "reply-bar").findAll(
+      (node) => typeof node.type === "string" && node.props.accessible === true,
+    );
+    expect(target!.props.style).toMatchObject({ backgroundColor: LIGHT["bg-selected"] });
+    expect(target!.props.style.borderLeftWidth).toBeUndefined();
+  });
+
+  it("#5921: a quote refused after the person went to another computer goes back to its own chat, with its comment", async () => {
+    const { answer, drawn } = await quoteChat();
+    await quoteInBar(drawn, "Is this right?");
+    await press(one(drawn, "quote-send"));
+    // Another computer: the bar goes while the quote is on its way.
+    await drawn.update({
+      state: (state) => ({
+        ...state,
+        connection: { ...state.connection, gatewayId: "engine-elsewhere" },
+      }),
+    });
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(0);
+    await act(async () => answer.reject(new Error(REFUSED)));
+    // Back on the first computer, it waits in the chat's box.
+    await drawn.update({});
+    expect(all(drawn, "composer-quote")).toHaveLength(1);
+    expect(textOf(one(drawn, "composer-quote"))).toContain(PASSAGE);
+    expect(textOf(one(drawn, "composer-quote-note"))).toBe("Is this right?");
+  });
+
+  it("#5921: a quote sent from the bar comes back to its chat's box when iOS ends the app before the engine answers", async () => {
+    const storage = memoryStorage();
+    const { chat, drawn } = await quoteChat(storage);
+    await quoteInBar(drawn, "Is this right?");
+    await press(one(drawn, "quote-send"));
+    await act(() => sleep(20));
+    // iOS ends the app: the next launch reads what the store kept.
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    const back = await drawEngine(chat, { storage: kept });
+    await act(() => back.drafts.ready);
+    expect(one(back, "composer-field").props.value).toBe(`> ${PASSAGE}\n\nIs this right?`);
+    expect(all(back, "composer-returned")).toHaveLength(1);
+  });
+});
+
+describe("a quote's comment not sent yet (#5864)", () => {
+  const REPLY = "Check the cache first.\n\nThen check the cache again before deploying to staging.";
+  const PASSAGE = "Check the cache";
+  /** The comments of the quotes waiting in the chat's box. */
+  const inBox = (drawn: Drawn) => all(drawn, "composer-quote-note").map(textOf);
+  async function quoteInBar(drawn: Drawn, comment?: string) {
+    await act(async () => {
+      one(drawn, "selectable-reply").props.onQuote({
+        nativeEvent: { start: 0, end: PASSAGE.length },
+      });
+    });
+    if (comment !== undefined)
+      await act(async () => one(drawn, "quote-comment").props.onChangeText(comment));
+  }
+  async function quoteInSheet(drawn: Drawn, comment?: string) {
+    await hold(drawn, all(drawn, "turn-bot")[0]!);
+    await choose("Select Text");
+    await act(async () =>
+      one(drawn, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: PASSAGE.length } },
+      }),
+    );
+    await press(one(drawn, "select-quote"));
+    if (comment !== undefined)
+      await act(async () => one(drawn, "quote-comment").props.onChangeText(comment));
+  }
+
+  it("#5864: a comment typed in the quote bar waits in the chat's box with its passage once the chat is covered or left; Cancel, or no comment, leaves nothing there", async () => {
+    const chat = await onEngine({ reply: REPLY });
+    const drawn = await drawEngine(chat);
+    await quoteInBar(drawn, "Is this right?");
+    await press(one(drawn, "quote-cancel"));
+    await quoteInBar(drawn);
+    await drawn.update({ covered: true });
+    await drawn.update({});
+    expect(all(drawn, "composer-quote")).toHaveLength(0);
+
+    await quoteInBar(drawn, "Is this right?");
+    await drawn.update({ covered: true });
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(0);
+    await drawn.update({});
+    expect(textOf(one(drawn, "composer-quote"))).toContain(PASSAGE);
+    expect(inBox(drawn)).toEqual(["Is this right?"]);
+
+    await press(one(drawn, "composer-quote-remove"));
+    await quoteInBar(drawn, "Still on?");
+    await act(async () => drawn.renderer.unmount());
+    expect(inBox(await drawEngine(chat))).toEqual(["Still on?"]);
+  });
+
+  it("#5864: a comment typed in Select Text's quote sheet waits in the chat's box with its passage once the sheet is put away; Add to draft puts it there once", async () => {
+    const chat = await onEngine({ reply: REPLY });
+    const drawn = await drawEngine(chat);
+    await quoteInSheet(drawn);
+    await press(one(drawn, "quote-close"));
+    expect(all(drawn, "composer-quote")).toHaveLength(0);
+
+    await quoteInSheet(drawn, "Is this right?");
+    await press(one(drawn, "quote-close"));
+    expect(all(drawn, "quote-sheet")).toHaveLength(0);
+    expect(textOf(one(drawn, "composer-quote"))).toContain(PASSAGE);
+    expect(inBox(drawn)).toEqual(["Is this right?"]);
+
+    await quoteInSheet(drawn, "And this?");
+    await press(one(drawn, "quote-add"));
+    expect(all(drawn, "quote-sheet")).toHaveLength(0);
+    expect(inBox(drawn)).toEqual(["Is this right?", "And this?"]);
+  });
 });
 
 describe("the answer bar above the composer (#3824)", () => {
+  const shape = {
+    width: 459,
+    height: 667,
+    hasHinge: true,
+    sizeClass: "compact" as const,
+    verticalBarEdge: "right" as const,
+    nativeBar: true,
+    safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+    regions: [],
+  };
+  const onFoldedDuo = (child: ReactElement) =>
+    createElement(VerticalBarHost.Provider, { value: { shape, BarView: () => null } }, child);
+
   it("#3824: on the folded Duo the answer bar's title keeps to one line, so the chat keeps a strip above the keyboard at the largest text size", async () => {
-    const shape = {
-      width: 459,
-      height: 667,
-      hasHinge: true,
-      sizeClass: "compact" as const,
-      verticalBarEdge: "right" as const,
-      nativeBar: true,
-      safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
-      regions: [],
-    };
     const title = async (folded: boolean) => {
       const bar = createElement(ReplyBar, {
         answer: { title: "Answering Wren" },
         onClear: () => {},
       });
-      const renderer = await mount(
-        folded
-          ? createElement(VerticalBarHost.Provider, { value: { shape, BarView: () => null } }, bar)
-          : bar,
-      );
+      const renderer = await mount(folded ? onFoldedDuo(bar) : bar);
       const words = renderer.root.find(
         (node) => typeof node.type === "string" && node.children.includes("Answering Wren"),
       );
@@ -1209,4 +1538,232 @@ describe("the answer bar above the composer (#3824)", () => {
     expect(await title(true)).toBe(1);
     expect(await title(false)).toBeUndefined();
   });
+
+  it("on the folded Duo a reply's bar keeps its title and the message to one line each, so its fill isn't cut under the header", async () => {
+    const lines = async (folded: boolean) => {
+      const bar = createElement(ReplyBar, {
+        target: { messageId: "m-1", sender: "Wren", text: "The disk is nearly full." },
+        onClear: () => {},
+      });
+      const renderer = await mount(folded ? onFoldedDuo(bar) : bar);
+      return renderer.root
+        .findAll((node) => node.type === ("Text" as never))
+        .map((node) => node.props.numberOfLines as number | undefined);
+    };
+    expect(await lines(true)).toEqual([1, 1]);
+    expect(await lines(false)).toEqual([undefined, 2]);
+  });
+
+  it("at the largest text size on the folded Duo a reply's bar shows only the name, and VoiceOver still hears Replying to", async () => {
+    const draw = async () => {
+      const renderer = await mount(
+        onFoldedDuo(
+          createElement(ReplyBar, {
+            target: { messageId: "m-1", sender: "Wren", text: "The disk is nearly full." },
+            onClear: () => {},
+          }),
+        ),
+      );
+      const bar = renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.accessible === true,
+      );
+      return {
+        shown: bar.findAll((node) => node.type === ("Text" as never)).map(textOf),
+        spoken: bar.props.accessibilityLabel,
+      };
+    };
+    const spoken = "Replying to Wren: The disk is nearly full.";
+    expect(await draw()).toEqual({
+      shown: ["Replying to Wren", "The disk is nearly full."],
+      spoken,
+    });
+    native.fontScale = 3.1;
+    expect(await draw()).toEqual({ shown: ["Wren", "The disk is nearly full."], spoken });
+  });
+
+  it("at the largest text size on the folded Duo, the quote bar gives the passage's room to its comment field, which shows Comment and reads out the passage and the longer words, and puts Send beside Cancel", async () => {
+    const draw = async () => {
+      const renderer = await mount(
+        onFoldedDuo(
+          createElement(InlineQuoteBar, {
+            bot: "Wren",
+            passage: { at: 0, text: "check the cache", cut: false },
+            sends: true,
+            onAdd: () => null,
+            onKeep: () => {},
+            onSend: async () => null,
+            onCancel: () => {},
+          }),
+        ),
+      );
+      const ids = (...wanted: string[]) =>
+        renderer.root
+          .findAll((node) => typeof node.type === "string" && wanted.includes(node.props.testID))
+          .map((node) => node.props);
+      const field = ids("quote-comment")[0]!;
+      return {
+        excerpt: ids("quote-excerpt").length,
+        placeholder: field.placeholder,
+        label: field.accessibilityLabel,
+        hint: field.accessibilityHint,
+        pills: ids("quote-cancel", "quote-send", "quote-add").map((props) => props.testID),
+      };
+    };
+    expect(await draw()).toEqual({
+      excerpt: 1,
+      placeholder: "Add an optional comment…",
+      label: "Comment",
+      hint: undefined,
+      pills: ["quote-cancel", "quote-add", "quote-send"],
+    });
+    native.fontScale = 3.1;
+    // The placeholder says only Comment; VoiceOver, which reads the label first, still hears the rest.
+    expect(await draw()).toEqual({
+      excerpt: 0,
+      placeholder: "Comment",
+      label: "Add an optional comment…",
+      hint: "Wren: check the cache",
+      pills: ["quote-cancel", "quote-send", "quote-add"],
+    });
+  });
+});
+
+describe("#5961: making a routine from your own message on iPhone", () => {
+  const ASK = "Water the tomatoes and tell me how dry the soil is.";
+  const editor = (drawn: Drawn) => all(drawn, "routine-editor");
+  const typeIn = (drawn: Drawn, testID: string, value: string) =>
+    act(async () => {
+      const node = one(drawn, testID);
+      node.props.text.set(value);
+      node.props.onTextChange(value);
+    });
+  const routinesOn = async (chat: EngineChat) => {
+    await chat.session.apply({ type: "refreshRoutines" });
+    return chat.me.client.state.routines.routines;
+  };
+
+  it("#5961: Make routine is offered on your own plain message, and only where you may make routines", async () => {
+    const chat = await onEngine({ you: ASK });
+    const drawn = await drawEngine(chat);
+    await hold(drawn, yours(drawn));
+    expect(sheet().choices).toContain("Make Routine");
+    await hold(drawn, theirs(drawn));
+    expect(sheet().choices).not.toContain("Make Routine");
+    const manages = (canManage: boolean) => (state: ClawtrateState) => ({
+      ...state,
+      connection: { ...state.connection, canManage },
+    });
+    await drawn.update({ state: manages(false) });
+    await hold(drawn, yours(drawn));
+    expect(sheet().choices).not.toContain("Make Routine");
+    expect(yours(drawn).props.accessibilityActions).not.toContainEqual(
+      expect.objectContaining({ name: "routine" }),
+    );
+  });
+
+  it("#5961: a message that quotes something has no Make routine", async () => {
+    const chat = await onEngine({ you: `> It is 91% full.\n\n${ASK}` });
+    const drawn = await drawEngine(chat);
+    await hold(drawn, yours(drawn));
+    expect(sheet().choices).toEqual(["Reply", "React", "Copy", "Select Text"]);
+  });
+
+  it("#5961: Make routine opens the routine editor for the chat's bot with the message's words; Cancel leaves the message box and the routines as they were", async () => {
+    const chat = await onEngine({ you: ASK });
+    const drawn = await drawEngine(chat);
+    await type(drawn, "Half a thought");
+    await hold(drawn, yours(drawn));
+    await choose("Make Routine");
+    expect(editor(drawn)).toHaveLength(1);
+    expect(one(drawn, "routine-instruction").props.text.value).toBe(ASK);
+    expect(one(drawn, "routine-name").props.text.value).toBe("");
+    expect(one(drawn, "routine-bot-picker").props.selection).toBe(chat.botId);
+    await press(one(drawn, "routine-editor-cancel"));
+    expect(editor(drawn)).toHaveLength(0);
+    expect(field(drawn).props.value).toBe("Half a thought");
+    expect(drawn.commands.filter(({ type }) => type.includes("Routine"))).toEqual([]);
+    expect(await routinesOn(chat)).toEqual([]);
+  });
+
+  it("#5961: Create makes exactly one routine for the chat's bot and runs nothing", async () => {
+    const chat = await onEngine({ you: ASK });
+    const drawn = await drawEngine(chat);
+    const sends = sentOn(chat).length;
+    await hold(drawn, yours(drawn));
+    await choose("Make Routine");
+    await typeIn(drawn, "routine-name", "Tomato check");
+    await press(one(drawn, "routine-editor-save"));
+    await settle(() => native.announced.includes("Routine created"));
+    expect(editor(drawn)).toHaveLength(0);
+    const created = drawn.commands.filter(({ type }) => type === "createRoutine");
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({
+      input: { botId: chat.botId, name: "Tomato check", text: ASK },
+    });
+    const routines = await routinesOn(chat);
+    expect(routines).toHaveLength(1);
+    expect(routines[0]).toMatchObject({ botId: chat.botId, name: "Tomato check", text: ASK });
+    expect(routines[0]!.lastRunAt ?? null).toBeNull();
+    expect(chat.task().status).toBe("done");
+    expect(sentOn(chat)).toHaveLength(sends);
+  });
+});
+
+it("#8156: Message actions starts a task at the selected reply and leaves word selection and the original draft alone", async () => {
+  const chat = await onEngine();
+  const open = vi.fn();
+  const drawn = await drawEngine(chat, { onOpenTask: open });
+  await type(drawn, "A draft");
+  expect(all(drawn, "selectable-reply").length).toBeGreaterThan(0);
+  expect(heldMenu(yours(drawn))?.titles).not.toContain("New task from here");
+  await hold(drawn, theirs(drawn));
+  expect(sheet().choices).toContain("New task from here");
+  await choose("New task from here");
+  await settle(() => open.mock.calls.length === 1);
+  expect(drawn.commands).toContainEqual({
+    type: "branchTask",
+    key: chat.key,
+    messageId: itemOf(chat, "assistant").messageId,
+  });
+  expect(open).toHaveBeenCalledWith(
+    expect.objectContaining({
+      botId: chat.botId,
+      compose: true,
+      key: expect.not.stringMatching(chat.key),
+    }),
+  );
+  expect(field(drawn).props.value).toBe("A draft");
+  const { key } = open.mock.calls[0]![0] as { key: string };
+  const messageId = itemOf(chat, "assistant").messageId;
+  await act(async () => {
+    await chat.session.apply({ type: "openSession", key });
+  });
+  await settle(() => chat.me.client.state.transcripts[key]?.status === "ready");
+  const task = chat.me.client.state.tasksByBot[chat.botId]!.find((each) => each.key === key)!;
+  await drawn.update({ task });
+  const line = one(drawn, "engine-line");
+  const link = line.find(
+    (node) => typeof node.type === "string" && node.props.accessibilityRole === "link",
+  );
+  await press(link);
+  expect(open).toHaveBeenLastCalledWith(
+    expect.objectContaining({ botId: chat.botId, key: chat.key, messageId }),
+  );
+});
+
+it("#8156: repeated Message actions while waiting start just one task on iPhone", async () => {
+  const chat = await onEngine();
+  const open = vi.fn();
+  const pending = deferred<{ key: string }>();
+  const drawn = await drawEngine(chat, {
+    onOpenTask: open,
+    answer: (command) => (command.type === "branchTask" ? pending.promise : null),
+  });
+  await hold(drawn, theirs(drawn));
+  await choose("New task from here");
+  await hold(drawn, theirs(drawn));
+  await choose("New task from here");
+  expect(drawn.commands.filter((c) => c.type === "branchTask")).toHaveLength(1);
+  await act(async () => pending.resolve({ key: "made" }));
+  expect(open).toHaveBeenCalledTimes(1);
 });

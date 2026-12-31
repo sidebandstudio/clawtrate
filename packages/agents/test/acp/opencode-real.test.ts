@@ -504,11 +504,13 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
   }, 60_000);
 
   // OpenCode 1.19.6 answers a conversation it does not have with a plain internal error, not the
-  // protocol's "not found": the adapter cannot tell it is gone, so the open fails and says why.
-  it("fails to open a conversation it does not have, in its own words", async () => {
-    await expect(start({ resumeSessionId: "ses_missing00000000000000000" })).rejects.toThrow(
-      "Internal error",
-    );
+  // protocol's "not found": the adapter asks for it over the port, and is told there is none.
+  it("#5829: begins a new conversation in place of one it does not have", async () => {
+    const missing = "ses_missing00000000000000000";
+    const { session, heard } = await start({ resumeSessionId: missing });
+    expect(heard.events[0]).toMatchObject({ status: "ready", conversationGone: true });
+    expect(heard.events[0]).not.toMatchObject({ agentSessionId: missing });
+    await session.close();
   }, 60_000);
 
   it("stops a turn, and its late words never land in the next turn", async () => {
@@ -548,7 +550,7 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
       // Left open for a while: its run goes on waiting.
       await new Promise((resolve) => setTimeout(resolve, 2_000));
       expect(heard.of("turn_ended")).toEqual([]);
-      await session.respond({ requestId: asked.id, answer: { optionId: "once" } });
+      await session.respond({ requestId: asked.id, answer: { optionId: "allow_once" } });
       expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
       expect(providers.seen.at(-1)!.includes("own::own")).toBe(true);
       await session.close();
@@ -557,15 +559,20 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
   );
 
   it("shows a command's permission request, and the person's refusal fails the call", async () => {
-    providers.replies.push({ call: "bash", args: { command: "echo hi", description: "Say hi" } });
+    providers.replies.push(
+      { call: "bash", args: { command: "echo hi", description: "Say hi" } },
+      { say: ["Not without it."] },
+    );
     const { session, heard } = await start();
     await session.startTurn({ turnId: "t1", text: words("Run echo"), files: [] });
     const asked = await heard.nextOf("request");
-    const reject = asked.options.find((option) => /reject|deny/i.test(option.id + option.label));
+    const reject = asked.options.find((option) => option.id === "decline");
     expect(reject).toBeDefined();
     await session.respond({ requestId: asked.id, answer: { optionId: reject!.id } });
     expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
     expect(heard.of("work_item").some((item) => item.status === "failed")).toBe(true);
+    // Told why, it goes on (#6832).
+    expect(heard.of("message").at(-1)).toMatchObject({ text: "Not without it." });
     await session.close();
   }, 60_000);
 
@@ -606,7 +613,7 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     const { session, heard } = await start({ env, permissionMode: "ask" });
     await session.startTurn({ turnId: "t1", text: words("Write the file"), files: [] });
     const asked = await heard.nextOf("request");
-    const reject = asked.options.find((option) => /reject|deny/i.test(option.id + option.label));
+    const reject = asked.options.find((option) => option.id === "decline");
     await session.respond({ requestId: asked.id, answer: { optionId: reject!.id } });
     expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
     expect(existsSync(join(base.cwd, "global.txt"))).toBe(false);
@@ -640,7 +647,7 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     const asking = await start({ cwd: folder, permissionMode: "ask" });
     await asking.session.startTurn({ turnId: "t1", text: words("Write the file"), files: [] });
     const asked = await asking.heard.nextOf("request");
-    const reject = asked.options.find((option) => /reject|deny/i.test(option.id + option.label));
+    const reject = asked.options.find((option) => option.id === "decline");
     await asking.session.respond({ requestId: asked.id, answer: { optionId: reject!.id } });
     expect(await asking.heard.ended("t1")).toMatchObject({ outcome: "finished" });
     expect(existsSync(join(folder, "asked.txt"))).toBe(false);

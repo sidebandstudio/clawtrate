@@ -319,6 +319,31 @@ describe("the main window and a task on the engine", () => {
     }
   });
 
+  it("#6247: a bot on another computer has Duplicate… offered in its Settings, as one here has", () => {
+    kept["clawtrate.workTab"] = "settings";
+    try {
+      const button = (html: string) => /<button[^>]*data-bs="duplicate-bot"[^>]*>/.exec(html)?.[0];
+      const away = draw(true, undefined, (state) => ({
+        ...state,
+        workMachines: [
+          { id: "machine-1", name: "Air", connected: true, lastSeenAt: 0, canDuplicate: true },
+        ],
+        bots: state.bots.map((bot) => ({
+          ...bot,
+          worksOn: "machine-1",
+          createdAt: 1,
+          botSequence: 1,
+        })),
+      }));
+      for (const html of [draw(true), away]) {
+        expect(button(html)).toBeDefined();
+        expect(button(html)).not.toContain("disabled");
+      }
+    } finally {
+      kept["clawtrate.workTab"] = "computer";
+    }
+  });
+
   it("offers Change picture on the engine, as on a gateway", () => {
     expect(text(draw(true))).toContain('aria-label="Change Ada\'s picture"');
     expect(text(draw(false))).toContain('aria-label="Change Ada\'s picture"');

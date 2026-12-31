@@ -2,7 +2,8 @@
 // records in dark at 1440 and at phone width: Computers and the engine's computer, Providers and one
 // subscription, the Settings of a bot that works on another computer, and what bots do without
 // asking; the engine's computer on a device nobody marked; and where the keyboard goes as what was
-// open closes for an Owner who becomes a Manager. The engine's own words say what this person can't
+// open closes for an Owner who becomes a Manager. And where a Member reads who connects an account
+// (#6561): Connections and a bot's Settings. The engine's own words say what this person can't
 // change, as its client folds them (packages/engine-client/src/fold/shell.ts); every name is made up.
 import { test, type Page } from "@playwright/test";
 import type {
@@ -45,12 +46,16 @@ const COMMAND: Partial<Bot> = {
   allowedAt: [AT - 8 * DAY],
 };
 
-/** What the engine says to each: a Manager, an Owner beside the first, a device nobody marked. */
+/** What the engine says to each: a Manager, a Member, an Owner beside the first, a device nobody marked. */
 const TOLD = {
   manager: { cantRunComputer: true, ownersAlone: true, canManage: true },
+  member: {
+    ...{ cantRunComputer: true, ownersAlone: true, canManage: false },
+    ...{ scopes: ["read", "operate"], macComputer: false },
+  },
   owner: { ownersAlone: true, canManage: true },
   nobody: { onlyReads: true, ownersAlone: true, canManage: false },
-} as const satisfies Record<string, Partial<ClawtrateState["connection"]>>;
+} satisfies Record<string, Partial<ClawtrateState["connection"]>>;
 
 /** The person at this app has become a Manager. */
 const becomesManager = (page: Page) =>
@@ -75,7 +80,7 @@ async function appOf(
 ) {
   await openFixture(page, `${ON}&${panel}`, "dark");
   await page.evaluate(
-    ({ paired, allows, at, told }) => {
+    ({ paired, allows, at, told, makesNone }) => {
       type Command = { type: string };
       const fixture = (
         window as unknown as {
@@ -86,8 +91,9 @@ async function appOf(
       const made = {
         ...{
           kind: "made",
-          code: "PICTURESONLY",
-          engineId: "engine-studio",
+          code: "PICTURESONLYABCDEFGH",
+          engineId: "12345678-1234-4567-8901-123456789abc",
+          key: "A".repeat(43),
           host: "studio.example.net",
         },
         expiresAt: at + 5 * 60_000,
@@ -116,6 +122,7 @@ async function appOf(
       });
       fixture.setState((state: ClawtrateState) => ({
         ...state,
+        ...(makesNone && { cantMakeBots: true as const }),
         connection: {
           ...state.connection,
           ...{ engine: true, computer: "studio", gatewayName: "studio" },
@@ -163,7 +170,7 @@ async function appOf(
         },
       }));
     },
-    { paired: PAIRED, allows, at: AT, told: TOLD[who] },
+    { paired: PAIRED, allows, at: AT, told: TOLD[who], makesNone: who === "member" },
   );
 }
 
@@ -273,6 +280,30 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, name("unmarked"));
     });
 
+    test("#6561: a Member reads in Connections and in a bot's Settings who connects an account, with nothing to press", async ({
+      page,
+    }) => {
+      const settings = await inSettings(page, "Connections", undefined, "member");
+      const shown = settings.getByTestId("connections");
+      await expect(shown).toContainText(
+        "Ask the owner to connect an account, such as Gmail, and choose what each bot can do with it.",
+      );
+      await expect(shown.getByRole("button")).toHaveCount(0);
+      await picture(page, `member-settings-connections-dark-${size.name}.png`);
+
+      await appOf(page, "member", "panel=open&tab=settings");
+      const row = page.getByTestId("bot-settings").getByTestId("bot-owner-connects");
+      await expect(row).toContainText(
+        "Ask the owner to connect an account, such as Gmail, and choose what Otto can do with it.",
+      );
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await expect(page.getByTestId("bot-settings").getByTestId("models-unknown")).toHaveText(
+        "MacBook Air's models aren't known here yet. These are studio's.",
+      );
+      await row.scrollIntoViewIfNeeded();
+      await picture(page, `member-settings-bot-dark-${size.name}.png`);
+    });
+
     test("#3617: a subscription's name and its Remove close for an Owner who becomes a Manager, and the keyboard goes to the page's heading", async ({
       page,
     }) => {
@@ -303,7 +334,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const add = page.getByRole("button", { name: "Add computer" });
       await add.click();
       await settings.getByRole("button", { name: "Make a code" }).click();
-      await expect(settings.getByTestId("work-code-text")).toBeVisible();
+      await expect(
+        settings.getByTestId("work-code").getByRole("button", { name: "Copy code" }),
+      ).toBeVisible();
       await becomesManager(page);
       await expect(settings.getByTestId("work-code")).toHaveCount(0);
       await expect(add).toBeFocused();

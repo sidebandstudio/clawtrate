@@ -1,7 +1,7 @@
 // Settings, opened with the rail's gear or Cmd/Ctrl+, (bots.md section 7). A page, not a window:
 // the rail's list of bots gives way to "Back to chats" and the list of sections, and the chosen
 // section stands where the chat was. A section is rows; a row that holds more opens a page one
-// level down, with a way back. It opens on Usage (Accounts on a gateway). Escape, or Back to
+// level down, with a way back. It opens on its first section. Escape, or Back to
 // chats, goes back to the chats, and focus returns to where it was. Where there is no rail (the
 // connection screen) it is the same two panes over the whole window.
 
@@ -27,8 +27,9 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { focusUnmoved } from "./chat-focus.ts";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
+import { parseSettingAddress } from "@clawtrate/engine/wire";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { backgroundFoot, notYetOf } from "./background-engine.ts";
+import { backgroundFoot, backgroundUpdating, notYetOf } from "./background-engine.ts";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
@@ -43,6 +44,7 @@ import { NotificationsPage } from "./settings/NotificationsPage.tsx";
 import { VoicePage } from "./settings/VoicePage.tsx";
 import { useLanguages } from "./speech-languages.ts";
 import { useSpokenReplies } from "./call-offered.ts";
+import { isMembers } from "./access.ts";
 import { connectionDot } from "./connection-dot.ts";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
@@ -104,6 +106,7 @@ import {
   COMPUTER_USE_TITLE,
   sectionNameOn,
   settingsGroupsOn,
+  SETTINGS_GROUPS,
   SETTINGS_SECTIONS,
   SettingsSlotsContext,
   TEAMS_NAME,
@@ -111,6 +114,7 @@ import {
 } from "./settings-meta.ts";
 import { runsBots } from "./whose.ts";
 import { OFFLINE_TRYING_AGAIN } from "./format.ts";
+import { isMac, shortcutKeys } from "./shortcut-keys.ts";
 export {
   sectionNameOn,
   SETTINGS_SECTIONS,
@@ -144,6 +148,21 @@ export function gatewayWords(connection: ConnectionState): string {
   const state = gatewayState(connection);
   const trying = connection.status === "connecting" || connection.status === "reconnecting";
   return trying && state === "Offline" ? OFFLINE_TRYING_AGAIN : state;
+}
+
+/** What the row of the computer the bots run on says of it, beside its `dot`. */
+export function hereWords(
+  connection: ConnectionState,
+  dot: ReturnType<typeof connectionDot>,
+): string {
+  if (connection.status === "connected") return "Running";
+  return (
+    backgroundFoot(connection) ??
+    backgroundUpdating(connection) ??
+    (dot === "error" && connection.status !== "error"
+      ? OTHER_WORDS.notResponding
+      : gatewayWords(connection))
+  );
 }
 
 type Section = SettingsSection;
@@ -217,6 +236,7 @@ export function Settings({
   accounts,
   bots,
   waitingMessages,
+  stillSending = null,
   initialSection,
   initialAccount = null,
   initialMachine = null,
@@ -235,7 +255,9 @@ export function Settings({
   accounts: AccountsState;
   bots: readonly Bot[];
   waitingMessages: string;
-  /** The section to open on; otherwise Usage (Accounts on a gateway). */
+  /** The chat with a message still on its way (`chatStillSending`). */
+  stillSending?: { botId: string; key: string } | null;
+  /** The section to open on; otherwise the first in the list. */
   initialSection: Section | null;
   /** With `initialSection` "accounts": the subscription whose page it opens on. */
   initialAccount?: string | null;
@@ -248,7 +270,7 @@ export function Settings({
   initialService?: AskedService | null;
   /** Told the service whose page in Connections is on screen, and null for none. */
   onServiceShown?: (service: ChatServiceName | null) => void;
-  /** With `initialSection`: the row it opens at, by its test id, with focus on its control. */
+  /** The row to focus by test id, or the team id when opening Bot teams. */
   initialRow?: string | null;
   /** With `initialSection` "updates": open at its OpenClaw section, with focus on its heading. */
   atOpenClaw?: boolean;
@@ -266,7 +288,8 @@ export function Settings({
   // Settings is two parts, the list and the section: in the shell they stand in different places.
   const navRef = useRef<HTMLElement>(null);
   const sectionRef = useRef<HTMLElement>(null);
-  const openedAtRef = useRef(initialRow);
+  const openedAtRef = useRef(initialSection === "teams" ? null : initialRow);
+  const teamAtOpen = useRef(initialSection === "teams" ? initialRow : null);
   const parts = () => [navRef.current, sectionRef.current];
   /** The first element in Settings that matches: the section's first, then the list's. */
   const find = (selector: string) =>
@@ -278,7 +301,7 @@ export function Settings({
   const holdsFocus = () => parts().some((part) => part?.contains(document.activeElement));
   const engine = connection.engine === true;
   // Connections: for the engine's owner, with an account or a service there, or a way to add one;
-  // for anyone, with T3 Code there.
+  // for a Member, to say who connects one; for anyone, with T3 Code there.
   const known = useClawtrateState();
   const { connections: google, serviceLinks } = known;
   const t3Code = useT3Code(known);
@@ -299,7 +322,7 @@ export function Settings({
   const accessNotYet = engine && !accessOwn && notYetOf(connection, botHomes).google;
   const shown = {
     people: known.people !== undefined,
-    access: accessOwn || t3CodeListed(t3Code, connection) || accessNotYet,
+    access: accessOwn || t3CodeListed(t3Code, connection) || accessNotYet || isMembers(connection),
     computerUse: computerUseShown(useClawtrateState(), bridge),
     teams: connection.botTeams === true,
     skills: skillsShown(connection),
@@ -307,7 +330,7 @@ export function Settings({
     voice: bridge.speech?.choice !== undefined || replies,
     runsBots: runsBots(known),
   };
-  const first: Section = !engine ? "accounts" : shown.runsBots ? "usage" : "general";
+  const first: Section = SETTINGS_GROUPS[0]![1][0]!;
   const [section, setSectionState] = useState<Section>(() => initialSection ?? first);
   // Opened for that line or for T3 Code alone, it goes with it, as when the engine started again
   // and can use accounts, or T3 Code is off and gone.
@@ -471,7 +494,8 @@ export function Settings({
       const current = find('.b-nav-item[aria-current="page"]');
       if (!sectionShown && current) return void current.focus();
       // Opened at a row (search found it by its words): that row's control, in view.
-      const row = initialRow ? find(`[data-testid="${initialRow}"]`) : null;
+      const row =
+        initialRow && initialSection !== "teams" ? find(`[data-testid="${initialRow}"]`) : null;
       if (row) return void focusAtRow(row, find("#b-section-title"));
       find("#b-section-title")?.focus();
     };
@@ -524,6 +548,7 @@ export function Settings({
   }, []);
 
   const dot = connectionDot(connection, useWait(connection).stage);
+  const botsPaused = connection.status === "connected" && known.engineCopied?.state !== undefined;
   const toNav = (
     <BackTo name="Settings" label="Back to settings" data-b="to-nav" onClick={backToList} />
   );
@@ -543,9 +568,10 @@ export function Settings({
   const accountsSection = useAccountsSection({
     // On the engine, Subscriptions stands in this section's place and looks at the agents itself,
     // once each time it is opened: this section's own look on opening and its finder ask nothing
-    // more, nor does Your plan, where Settings opens.
+    // more, nor does Usage, nor General, where Settings opens and nothing shows an account.
     refreshOnOpen:
-      section !== "updates" && !(engine && (section === "accounts" || section === "usage")),
+      section !== "updates" &&
+      !(engine && (section === "accounts" || section === "usage" || section === "general")),
     shown: section === "accounts" && !engine,
     accounts,
     bots,
@@ -604,6 +630,8 @@ export function Settings({
     shown: sectionShown && section === "access",
     asked: initialService,
     onServiceShown,
+    engine: updateReading.engine,
+    openUpdates: () => setSection("updates"),
     notYet: accessNotYet,
     t3Code,
     openBot: onOpenBot,
@@ -613,6 +641,7 @@ export function Settings({
     toNav,
     announce,
     shown: sectionShown && section === "skills",
+    initial: initialSection === "skills" && initialRow ? parseSettingAddress(initialRow) : null,
     onClose,
   });
   const [aboutYou, holdAboutYou] = useAboutYou(connection, section === "general" && page === null);
@@ -634,19 +663,20 @@ export function Settings({
     connection,
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
-        <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {connection.status === "connected"
-          ? "Running"
-          : (backgroundFoot(connection) ??
-            (dot === "error" && connection.status !== "error"
-              ? OTHER_WORDS.notResponding
-              : gatewayWords(connection)))}
+        <span className="status-dot" data-status={botsPaused ? "idle" : dot} aria-hidden="true" />
+        {botsPaused ? "Paused" : hereWords(connection, dot)}
       </span>
     ),
     toNav,
     onClose,
     announce,
     initialMachine,
+    initialComputer:
+      initialRow === "machine-page" || initialRow === "connect-device"
+        ? { current: true }
+        : initialRow?.startsWith("saved-computer-")
+          ? { id: initialRow.slice("saved-computer-".length) }
+          : null,
     initialOwnMark: initialRow === OWN_MARK_ROW || initialRow === OWN_MARK_FROM_CONNECTIONS,
     initialDevices: initialRow === MARKED_DEVICES,
     // Its switch, once this device is marked; until then the button that led there.
@@ -660,6 +690,7 @@ export function Settings({
     phoneAsk,
     onPhone: () => setSection("gateway", true),
     machineAsk,
+    pages: { open: setSection, updates: updateReading },
   });
 
   // This copy's version, beside Updates in the list and on its page. A Beta build numbered with
@@ -727,9 +758,9 @@ export function Settings({
           body: (
             <BotTeamsSection
               announce={announce}
-              openedAtRef={openedAtRef}
+              openedAtRef={teamAtOpen}
               onOpenBot={onOpenBot}
-              onOpenTask={onOpenTask}
+              onOpenTask={sectionShown ? onOpenTask : null}
             />
           ),
           foot: null,
@@ -756,7 +787,14 @@ export function Settings({
         return {
           title: COMPUTER_USE_TITLE,
           back: toNav,
-          body: <ComputerUsePage announce={announce} openBot={onOpenBot} onWatch={onWatch} />,
+          body: (
+            <ComputerUsePage
+              announce={announce}
+              openBot={onOpenBot}
+              openTask={onOpenTask}
+              onWatch={onWatch}
+            />
+          ),
           foot: null,
         };
       case "allowed":
@@ -773,7 +811,13 @@ export function Settings({
           foot: null,
           body: (
             <UpdatesPage
+              showAllChanges={initialRow === "update-changes"}
               waitingMessages={waitingMessages}
+              onOpenSending={
+                stillSending &&
+                onOpenTask &&
+                (() => onOpenTask(stillSending.botId, stillSending.key))
+              }
               onOpenComputer={(machine) => setSection("gateway", false, null, machine)}
               {...updateReading}
             />
@@ -840,7 +884,6 @@ export function Settings({
   const onPane = slots?.onPane;
   useLayoutEffect(() => onPane?.(pane), [onPane, pane]);
 
-  const searchKeys = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "") ? "⌘K" : "Ctrl+K";
   const nav = (
     <nav className="b-nav" aria-label="Settings" ref={navRef}>
       <div className="b-nav-head">
@@ -851,12 +894,12 @@ export function Settings({
         <button
           type="button"
           className="b-nav-search"
-          aria-keyshortcuts={searchKeys === "⌘K" ? "Meta+K" : "Control+K"}
+          aria-keyshortcuts={isMac() ? "Meta+K" : "Control+K"}
           onClick={slots.openSearch}
         >
           <SearchIcon />
           <span>Search settings</span>
-          <kbd aria-hidden="true">{searchKeys}</kbd>
+          <kbd aria-hidden="true">{shortcutKeys("⌘K")}</kbd>
         </button>
       )}
       {settingsGroupsOn(engine, shown).map(([group, entries]) => (

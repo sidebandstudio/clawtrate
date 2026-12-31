@@ -22,6 +22,8 @@ const SCENES = {
   // Downloaded, and the engine waits for its bots before it restarts.
   finishing: { phase: "updating", waitsForBots: true },
   restarting: { phase: "restarting" },
+  // It has gone on for five minutes.
+  "restarting-long": { phase: "restarting", long: true },
   updated: { phase: "updated", from: OLD, to: NEW },
   installed: { phase: "updated", from: OLD, to: NEW, atNextStart: true },
   current: { phase: "current", current: OLD },
@@ -29,6 +31,8 @@ const SCENES = {
   "no-feed": { phase: "failed", reason: "no-feed", asked: true },
   // The check failed, with no update asked for.
   "check-no-feed": { phase: "failed", reason: "no-feed" },
+  // The Clawtrate app there runs the engine, so the check found nothing to ask.
+  "check-in-app": { phase: "failed", reason: "not-packaged", detail: "in-app" },
   "cut-off": { phase: "failed", reason: "failed", asked: true, cutOff: true },
   "no-room": {
     ...{ phase: "failed", reason: "failed", asked: true },
@@ -103,7 +107,7 @@ export function engineUpdateScene(scene: EngineUpdateScene, state: ClawtrateStat
         machine: { kept: DEVBOX, list: [DEVBOX], run: null },
         otherComputer: { name: "Devbox", host: "devbox", current: true, here: "this Mac" },
       }),
-      ...(["restarting", "ssh-not-back", "ssh-down", "ssh-busy"].includes(scene) && {
+      ...(/^(restarting|ssh-(not-back|down|busy)$)/.test(scene) && {
         status: "reconnecting" as const,
         retryAt: null,
       }),

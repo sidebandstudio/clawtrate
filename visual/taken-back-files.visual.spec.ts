@@ -2,6 +2,7 @@
 // closed and opened. One the engine no longer has is named, and Send waits for the person.
 import { expect as baseExpect, test, type Page } from "@playwright/test";
 import type { AttachmentInfo, BridgeCommand } from "../packages/core/src/index.ts";
+import { DEFAULT_LIMITS } from "../packages/ui/src/file-limits.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 import { TASK, type Fixture } from "./link-chips-helpers.ts";
 
@@ -161,7 +162,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           mimeType: "text/plain",
           buffer: Buffer.from("Beans"),
         });
-        await expect(chips(page)).toHaveText([/beds\.txt/, /seeds\.txt1 KB/]);
+        await expect(chips(page)).toHaveText([/seeds\.txt5 B/, /beds\.txt/]);
         await expect(page.getByTestId("send")).toBeEnabled();
         await page.getByTestId("send").click();
         await expect(chips(page)).toHaveCount(0);
@@ -169,6 +170,48 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         baseExpect(last.text).toBe(words);
         baseExpect(last.attachmentIds).toHaveLength(2);
         baseExpect(last.engineFiles?.map((file) => file.fileName)).toEqual(["beds.txt"]);
+        baseExpect(last.attachmentIds?.[1]).toBe(last.engineFiles![0]!.id);
+      });
+
+      test("#8608: after a removal that couldn't be saved it asks about the files, and asks for none again", async ({
+        page,
+      }) => {
+        await openFixture(page, QUERY, theme);
+        await takeBack(page);
+        // As a start finds it: both are named still, one has no copy left, and no order was taken.
+        await page.evaluate(() => {
+          const ENGINE = "clawtrate.draft-engine-files.";
+          const list = Object.keys(localStorage).find((name) => name.startsWith(ENGINE))!;
+          const draft = list.slice(ENGINE.length);
+          const [seeds, beds] = JSON.parse(localStorage.getItem(list)!) as AttachmentInfo[];
+          localStorage.setItem(list, JSON.stringify([beds]));
+          localStorage.setItem(`clawtrate.draft-held-files.${draft}`, JSON.stringify([seeds]));
+          localStorage.setItem(`clawtrate.draft-file-order.${draft}`, "[]");
+        });
+        await openAgain(page);
+        const seeds = chips(page).filter({ hasText: "seeds.txt" });
+        await expect(chips(page)).toHaveCount(2);
+        await expect(seeds).toHaveText(/Wasn't kept\. You may have removed it\./);
+        const question = page.getByText(
+          "These files may include one you removed. Check them before you send.",
+        );
+        await expect(question).toBeVisible();
+        await expect(page.getByTestId("send")).toBeDisabled();
+        await field(page).press("Enter");
+        await settle(page);
+        baseExpect(await sends(page)).toHaveLength(0);
+        await expect(page).toHaveScreenshot(`taken-back-files-unsure-${theme}-${size.name}.png`);
+
+        // Kept, the one that is gone is asked for as ever.
+        await page.getByRole("button", { name: "Keep these files" }).click();
+        await expect(question).toHaveCount(0);
+        await expect(seeds).toHaveText(/Wasn't kept\. Add it again\./);
+        await seeds.getByRole("button", { name: "Remove seeds.txt" }).click();
+        await page.getByTestId("send").click();
+        await expect(chips(page)).toHaveCount(0);
+        const sent = await sends(page);
+        baseExpect(sent).toHaveLength(1);
+        baseExpect(sent[0]!.engineFiles?.map((file) => file.fileName)).toEqual(["beds.txt"]);
       });
     });
   }
@@ -183,10 +226,10 @@ test("#4791: of two files with one name that are gone, one added again leaves th
   await page.getByTestId("send").click();
   await expect(chips(page)).toHaveText([/Wasn't kept/, /Wasn't kept/]);
   await add(page, "notes.txt");
-  await expect(chips(page)).toHaveText([/Wasn't kept/, /notes\.txt1 KB/]);
+  await expect(chips(page)).toHaveText([/^notes\.txt1 of 2.*5 B$/, /2 of 2.*Wasn't kept/]);
   await expect(page.getByTestId("send")).toBeDisabled();
   await add(page, "notes.txt");
-  await expect(chips(page)).toHaveText([/notes\.txt1 KB/, /notes\.txt1 KB/]);
+  await expect(chips(page)).toHaveText([/^notes\.txt1 of 2.*5 B$/, /^notes\.txt2 of 2.*5 B$/]);
   await expect(page.getByTestId("send")).toBeEnabled();
 });
 
@@ -207,4 +250,36 @@ test("#4791: with no words in the box, a file only picked is still named once th
   await field(page).fill("Then");
   await field(page).fill("");
   await expect(page.getByText("beds.txt wasn't kept.")).toBeVisible();
+});
+
+test("#5864: files that come back all stay, more than a message carries too, and one that is gone can be added again", async ({
+  page,
+}) => {
+  await openFixture(page, QUERY, "dark");
+  await takeBack(page, ["seeds.txt", "beds.txt", "rows.txt"]);
+  await refuseNext(page, "seeds.txt");
+  await page.getByTestId("send").click();
+  await expect(chips(page)).toHaveText([/seeds\.txt.*Wasn't kept/, /beds/, /rows/]);
+  await page.evaluate(
+    (sendLimits) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, sendLimits },
+      }));
+    },
+    { ...DEFAULT_LIMITS, files: 2 },
+  );
+  const box = page.locator(".composer");
+  await add(page, "seeds.txt");
+  await expect(chips(page)).toHaveText([/seeds\.txt5 B/, /beds/, /rows/]);
+  await expect(box.getByText("No files added")).toHaveCount(0);
+  await expect(
+    box.getByText("3 files attached. A message can carry up to 2 files."),
+  ).not.toHaveCount(0);
+  await expect(page.getByTestId("send")).toBeDisabled();
+  // One more of its own is refused, and takes nothing away.
+  await add(page, "more.txt");
+  await expect(box.getByText("No files added. This message is full.")).toBeVisible();
+  await expect(chips(page)).toHaveText([/seeds\.txt5 B/, /beds/, /rows/]);
 });

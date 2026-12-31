@@ -6,14 +6,17 @@
 // The two panes share the system's one sheet (`system-sheet.ts`): a newer sheet takes the older's
 // place, and putting one away never closes the other's.
 
-import "./row-gestures.ts";
+import { swipeRow } from "./row-gestures.ts";
 import {
   AttachmentStore,
+  ENGINE_UNCONFIRMED,
   gatewayStamp,
   threadLinkMarkdown,
   type BridgeCommand,
+  type ConnectionState,
   type QuestionCard,
   type TaskContext,
+  type TranscriptItem,
 } from "@clawtrate/core";
 import {
   createElement,
@@ -40,8 +43,7 @@ import { askUserQuestionId } from "../../../packages/core/src/action-feed.ts";
 import { createAttached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
-import type * as GatewayReadModule from "../src/gateway-read.ts";
-import { TaskTitleRow } from "../src/components/PriorityRow.tsx";
+import * as priority from "../src/components/PriorityRow.tsx";
 import { Name, Txt } from "../src/components/ui.tsx";
 import { createDrafts, draftKey } from "../src/drafts.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
@@ -52,6 +54,8 @@ import { BotTasks } from "../src/screens/BotTasks.tsx";
 import { Chat, NoChat } from "../src/screens/Chat.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
 import { homeThreadList, openHomeThread } from "../src/lists.ts";
+import { loadReads, readsOn, readTask } from "../src/reads.ts";
+import { isUnread } from "../../../packages/ui/src/unread.ts";
 import { dismissSheet, showSheet } from "../src/system-sheet.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 
@@ -66,6 +70,7 @@ const native = vi.hoisted(() => ({
   /** Times a sheet was put away. */
   dismissed: 0,
   keyboard: 0,
+  appState: "active",
   fontScale: 1,
   copied: [] as string[],
   announced: [] as string[],
@@ -79,6 +84,7 @@ vi.mock("react-native", async () => {
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
+    FlatList: (await import("./flat-list-native.ts")).FlatList,
     Pressable: "Pressable",
     Modal: "Modal",
     PanResponder: { create: (panHandlers: object) => ({ panHandlers }) },
@@ -102,7 +108,12 @@ vi.mock("react-native", async () => {
       alert: (title: string, _message: string, buttons: Asked["buttons"]) =>
         native.alerts.push({ title, buttons }),
     },
-    AppState: { currentState: "active", addEventListener: () => ({ remove: () => {} }) },
+    AppState: {
+      get currentState() {
+        return native.appState;
+      },
+      addEventListener: () => ({ remove: () => {} }),
+    },
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       announceForAccessibilityWithOptions: (words: string) => native.announced.push(words),
@@ -135,11 +146,6 @@ vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
-}));
-// The chat's read of its task has tests of its own (engine-task-read.test.ts, held-tasks.test.ts).
-vi.mock("../src/gateway-read.ts", async (load) => ({
-  ...(await load<typeof GatewayReadModule>()),
-  useGatewayRead: () => {},
 }));
 vi.mock("../src/host/index.ts", () => ({
   createIosHost: () => {
@@ -206,6 +212,7 @@ beforeEach(() => {
   native.dismissed = 0;
   native.copied = [];
   native.announced = [];
+  native.appState = "active";
   native.fontScale = 1;
   stubAnimationFrames();
 });
@@ -220,12 +227,17 @@ async function phone(
   options: {
     question?: boolean;
     empty?: boolean;
+    opened?: Promise<void>;
+    undoSetting?: () => Promise<void>;
+    readDelete?: () => { seen: number } | Promise<{ seen: number }>;
     /** Lets the archive that Delete makes first go, or refuses it. */
     archived?: () => Promise<void>;
     deleted?: () => Promise<void>;
     links?: { sent: string; reply: string };
     /** The task has a page before its latest, given once this settles. */
     earlier?: Promise<void>;
+    /** The chat hears that the page came once this settles, after the page shows. */
+    answered?: Promise<void>;
   } = {},
 ) {
   const deleted = options.deleted ?? (async () => {});
@@ -297,6 +309,12 @@ async function phone(
   const send = async (command: BridgeCommand): Promise<unknown> => {
     sent.push(command);
     switch (command.type) {
+      case "openSession":
+        return options.opened;
+      case "undoSetting":
+        return options.undoSetting?.();
+      case "readTaskDelete":
+        return options.readDelete?.();
       case "deleteTask":
         await archived();
         leave(command.key);
@@ -317,6 +335,7 @@ async function phone(
               })),
           hasMore: false,
         }));
+        await options.answered;
         return {};
       default:
         return undefined;
@@ -349,6 +368,7 @@ const createNodeMock = (element: ReactElement) =>
 
 type Drawn = {
   renderer: ReactTestRenderer;
+  onRead: () => void;
   runtime: Runtime;
   picks: { next: Picked; wait: Promise<void> | null; opened: number; removed: string[] };
   /** The chat beside the list goes, as Back would take it. */
@@ -361,6 +381,7 @@ async function draw(
   setupAsk: ComponentProps<typeof Chat>["setupAsk"] = null,
   places?: ComponentProps<typeof Chat>["places"],
 ): Promise<Drawn> {
+  const onRead = vi.fn();
   const store = new AttachmentStore({ newId: () => "file" });
   // The system's pickers: each gives what the test sets, once `wait` lets it, and each copy the
   // app deletes is noted.
@@ -435,7 +456,7 @@ async function draw(
             task,
             now: 0,
             onBack: () => {},
-            onRead: () => {},
+            onRead,
           }),
         ),
     );
@@ -448,11 +469,152 @@ async function draw(
     ),
     { createNodeMock },
   );
-  return { renderer, runtime, picks, closeChat: () => act(async () => close()) };
+  return { renderer, runtime, picks, onRead, closeChat: () => act(async () => close()) };
 }
 
 const all = (drawn: Drawn, id: string) =>
   drawn.renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === id);
+
+it("#8289: a list of 500 tasks draws a window and no rows again when another bot changes", async () => {
+  const { client } = await phone();
+  const tasks = Array.from({ length: 500 }, (_, i) =>
+    task({ botId: "otto", key: `errand-${i}`, title: `Errand ${i}` }),
+  );
+  client.store.update((state) => ({
+    ...state,
+    tasksByBot: { otto: tasks, main: [task({ botId: "main", key: HIDDEN })] },
+  }));
+  const titles = vi.spyOn(priority, "TaskTitleRow");
+  try {
+    const drawn = await draw(client);
+    expect(one(drawn, "bot-tasks-otto").props.data).toHaveLength(500);
+    expect(titles).toHaveBeenCalledTimes(12);
+    await swipeRow(drawn.renderer, "task-errand-0", 120);
+    titles.mockClear();
+    await act(async () => client.task("main", HIDDEN, (row) => ({ ...row, title: "Changed" })));
+    expect(titles).not.toHaveBeenCalled();
+    expect(all(drawn, "swipe-settle-errand-0")).toHaveLength(1);
+    await act(async () => client.task("otto", "errand-1", (row) => ({ ...row, title: "Changed" })));
+    expect(titles).toHaveBeenCalledTimes(1);
+    expect(one(drawn, "task-errand-1").props.accessibilityLabel).toBe("Changed");
+  } finally {
+    titles.mockRestore();
+  }
+});
+
+it("#6366: even with current history the chat waits for its open to succeed before reading", async () => {
+  const opened = deferred<void>();
+  const { client, sent } = await phone({ opened: opened.promise });
+  client.transcript(KEY, (now) => ({ ...now, loadedAt: 1 }));
+  await draw(client);
+  expect(sent("markTask")).toEqual([]);
+  await act(async () => opened.resolve());
+  expect(sent("markTask")).toEqual([{ type: "markTask", key: KEY, unread: false, opened: true }]);
+});
+
+it.each(["active", "inactive"])(
+  "#6366: a read-only phone waits for both the foreground and current history (%s)",
+  async (appState) => {
+    native.appState = appState;
+    const { client, sent } = await phone();
+    client.store.update((now) => ({
+      ...now,
+      connection: { ...now.connection, canOperate: false, onlyReads: true },
+    }));
+    client.transcript(KEY, (now) => ({ ...now, loadedAt: 1, behind: true }));
+    const { onRead } = await draw(client);
+    expect(onRead).not.toHaveBeenCalled();
+    await act(async () => client.transcript(KEY, ({ behind: _, ...now }) => now));
+    if (appState === "inactive") {
+      expect(onRead).not.toHaveBeenCalled();
+      native.appState = "active";
+      await act(async () => client.transcript(KEY, (now) => ({ ...now, loadedAt: 2 })));
+    }
+    expect(onRead).toHaveBeenCalledTimes(1);
+    expect(sent("markTask")).toEqual([]);
+  },
+);
+
+it("#6366: a local read of a repeated mark survives restarting the phone", () => {
+  const marked = task({
+    key: KEY,
+    botId: "otto",
+    sessionId: "s-disk",
+    title: "Saturday",
+    updatedAt: 100,
+    unread: true,
+    unreadMarker: 101,
+  });
+  const previous = { home: { usedAt: 10, seen: { [BACKUPS]: 10 } } };
+  const saved = JSON.stringify(readTask(previous, "home", marked, 101));
+  const seen = readsOn(loadReads({ get: () => saved, set: vi.fn() }), "home");
+  expect(seen[BACKUPS]).toBe(10);
+  expect(isUnread(marked, seen)).toBe(false);
+  expect(isUnread({ ...marked, unreadMarker: null, updatedAt: 101 }, seen)).toBe(true);
+});
+
+it("#6366: opening cached history while reconnecting leaves the latest reply unread", async () => {
+  const { client, sent } = await phone();
+  client.store.update((now) => ({
+    ...now,
+    connection: {
+      ...now.connection,
+      engine: true,
+      status: "reconnecting",
+      canOperate: false,
+      onlyReads: true,
+      connectedAt: null,
+    },
+  }));
+  client.task("otto", KEY, (now) => ({ ...now, unread: true, updatedAt: 20 }));
+  client.transcript(KEY, (now) => ({ ...now, loadedAt: 10 }));
+  const { onRead } = await draw(client);
+  expect(onRead).not.toHaveBeenCalled();
+  await act(async () =>
+    client.store.update((now) => ({
+      ...now,
+      connection: { ...now.connection, status: "connected", connectedAt: 30 },
+    })),
+  );
+  expect(onRead).not.toHaveBeenCalled();
+  await act(async () => client.transcript(KEY, (now) => ({ ...now, loadedAt: 31 })));
+  expect(onRead).toHaveBeenCalledTimes(1);
+  expect(sent("markTask")).toEqual([]);
+});
+
+it("#6366: a read-only phone keeps a newer manual mark when history arrives", async () => {
+  const { client, sent } = await phone();
+  client.store.update((now) => ({
+    ...now,
+    connection: { ...now.connection, canOperate: false, onlyReads: true },
+  }));
+  client.task("otto", KEY, (now) => ({ ...now, unread: true, unreadMarker: 10 }));
+  client.transcript(KEY, (now) => ({ ...now, loadedAt: 1, behind: true }));
+  const { onRead } = await draw(client);
+  await act(async () => client.task("otto", KEY, (now) => ({ ...now, unreadMarker: 20 })));
+  await act(async () => client.transcript(KEY, ({ behind: _, ...now }) => now));
+  expect(onRead).not.toHaveBeenCalled();
+  expect(sent("markTask")).toEqual([]);
+});
+
+it.each([false, true])(
+  "#6366: a ready chat waits for its follow after reconnect (marked again: %s)",
+  async (again) => {
+    const { client, sent } = await phone();
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    client.task("otto", KEY, (now) => ({ ...now, unread: true, unreadMarker: 10 }));
+    client.transcript(KEY, (now) => ({ ...now, loadedAt: 1, behind: true }));
+    const drawn = await draw(client);
+    expect(all(drawn, "transcript")).toHaveLength(1);
+    expect(sent("markTask")).toEqual([]);
+    if (again)
+      await act(async () => client.task("otto", KEY, (now) => ({ ...now, unreadMarker: 20 })));
+    await act(async () => client.transcript(KEY, ({ behind: _, ...now }) => now));
+    expect(sent("markTask")).toEqual(
+      again ? [] : [{ type: "markTask", key: KEY, unread: false, opened: true, unreadMarker: 10 }],
+    );
+  },
+);
 
 it("F-553: names and centers the empty chat pane in both appearances", async () => {
   for (const scheme of ["dark", "light"] as const) {
@@ -471,7 +633,7 @@ it("F-553: names and centers the empty chat pane in both appearances", async () 
 
 it("F-667: a task row gives its timestamp room and truncates the title at the end", async () => {
   const renderer = await mount(
-    createElement(TaskTitleRow, {
+    createElement(priority.TaskTitleRow, {
       name: createElement(Txt, { testID: "name" }, "A long task title"),
       time: createElement(Txt, { testID: "time" }, "2:13 PM"),
       gap: 8,
@@ -487,7 +649,7 @@ it("F-667: a task row gives its timestamp room and truncates the title at the en
 it("#5635: at the largest text size a task row keeps its whole title and puts the time under it", async () => {
   native.fontScale = 3.1;
   const renderer = await mount(
-    createElement(TaskTitleRow, {
+    createElement(priority.TaskTitleRow, {
       name: createElement(Name, { testID: "name", children: "Old check 5" }),
       time: createElement(Txt, { testID: "time" }, "8:57 AM"),
       gap: 8,
@@ -509,6 +671,185 @@ const one = (drawn: Drawn, id: string) => {
   return found[0]!;
 };
 const settle = (check: () => boolean) => act(() => until(check));
+
+describe("a setting the bot changed", () => {
+  type Change = NonNullable<TranscriptItem["settingChange"]>;
+  const change = { changeId: "c1", setting: "uses-mac", undone: false, replaced: false };
+  const words = "Otto may use Studio without asking.";
+  const more = "Open Clawtrate on Studio to finish.";
+  const undo = "setting-change-undo";
+  const setting = (
+    over: Partial<Change> = {},
+    text = `Otto may use this Mac without asking.\n${more}`,
+  ) => said("system", "setting", text, { settingChange: { ...change, ...over } });
+
+  async function chat() {
+    const answer = deferred<void>();
+    const { client, sent } = await phone({ undoSetting: () => answer.promise });
+    const connect = (fields: Partial<ConnectionState>) =>
+      client.store.update((now) => ({ ...now, connection: { ...now.connection, ...fields } }));
+    connect({ engine: true, canManage: true, computer: "Studio" });
+    const show = (...items: TranscriptItem[]) =>
+      client.transcript(KEY, (now) => ({ ...now, items: [HISTORY[0]!, ...items, HISTORY[1]!] }));
+    show(setting(), said("system", "old", "An older line."));
+    const drawn = await draw(client);
+    return {
+      drawn,
+      connect,
+      sent,
+      answer,
+      update: (...items: TranscriptItem[]) => act(async () => show(...items)),
+      press: () => one(drawn, undo).props.onPress({ nativeEvent: {} }),
+      line: () => one(drawn, "bot-line-words").props.children,
+    };
+  }
+
+  it("#8251: Undo names the setting and leaves both lines in place at large text, with older events plain", async () => {
+    native.fontScale = 3;
+    const { drawn, line, press, sent, answer, update } = await chat();
+    const { data, keyExtractor } = one(drawn, "transcript").props;
+    expect(data.map(keyExtractor)).toEqual([
+      "user:u1:0",
+      "event:setting",
+      "event:old",
+      "bot:b1:1:t0",
+    ]);
+    expect(one(drawn, "event-line").props.children).toBe("An older line.");
+    expect(line()).toBe(`${words}\n${more}`);
+    expect(one(drawn, "bot-line-words").props.numberOfLines).toBeUndefined();
+    expect(one(drawn, undo).props.accessibilityLabel).toBe(`Undo: ${words}`);
+    await act(async () => {
+      press();
+      press();
+    });
+    expect(sent("undoSetting")).toEqual([
+      { type: "undoSetting", changeId: "c1", stamp: { gatewayId: "gateway-a", target: 1 } },
+    ]);
+    expect(all(drawn, undo)).toHaveLength(0);
+    expect(line()).toBe(`${words}\n${more}`);
+    await update(setting({ undone: true }, "Otto asks again."));
+    await act(async () => answer.resolve());
+    expect(line()).toBe("Otto asks again.");
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8251: the connection may undo a shared setting, but only the device's person may undo its own", async () => {
+    const { drawn, connect, update } = await chat();
+    expect(all(drawn, undo)).toHaveLength(1);
+    await update(setting({ yours: false }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ canManage: false }));
+    await update(setting());
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ ownersAlone: true, canManage: true }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ canManage: false }));
+    await update(setting({ yours: true }));
+    expect(all(drawn, undo)).toHaveLength(1);
+    await act(async () => connect({ status: "reconnecting" }));
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8251: a stale press cannot undo on a different computer even before the chat redraws", async () => {
+    const { drawn, connect, sent } = await chat();
+    const button = one(drawn, undo);
+    await act(async () => {
+      connect({ gatewayId: "another", target: 2 });
+      button.props.onPress({ nativeEvent: {} });
+    });
+    expect(sent("undoSetting")).toEqual([]);
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8251: a team manager can undo the bot's own skill removal but no other shared setting", async () => {
+    const { drawn, connect, update, press, sent } = await chat();
+    await act(async () => connect({ ownersAlone: true }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await update(setting({ setting: "own-skill" }, "Otto removed its skill Tide."));
+    await act(async () => press());
+    expect(sent("undoSetting")).toHaveLength(1);
+    await act(async () => connect({ canManage: false }));
+    await update(setting({ setting: "own-skill", changeId: "c2" }, "Otto removed its skill Wind."));
+    expect(all(drawn, undo)).toHaveLength(0);
+  });
+
+  it("#8251: an unanswered Undo stays unconfirmed and can be tried again after reconnecting", async () => {
+    const { drawn, connect, press, answer, line, sent } = await chat();
+    await act(async () => press());
+    await act(async () => connect({ status: "reconnecting" }));
+    await act(async () =>
+      answer.reject(Object.assign(new Error("No answer."), { name: "OutcomeUnknownError" })),
+    );
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => connect({ status: "connected" }));
+    expect(line()).toBe(`${words}\n${more} ${ENGINE_UNCONFIRMED}`);
+    await act(async () => press());
+    expect(sent("undoSetting")).toHaveLength(2);
+  });
+
+  it("#8251: reopening the chat takes over a pending Undo and redacts its refusal", async () => {
+    const { drawn, press, answer, line } = await chat();
+    await act(async () => press());
+    await drawn.closeChat();
+    await act(async () => one(drawn, `task-${KEY}`).props.onPress({ nativeEvent: {} }));
+    expect(all(drawn, undo)).toHaveLength(0);
+    await act(async () => answer.reject(new Error(SECRET)));
+    expect(line()).toBe(`${words}\n${more} Undo didn't go through: ${REDACTED}`);
+  });
+
+  it.each([
+    ["undo-unfinished", "Undo didn't go through: Open Studio.", 1],
+    ["undo-unknown", "Open Studio.", 1],
+    ["refused", "Undo didn't go through: Open Studio.", 0],
+  ])(
+    "#8251: a remounted setting line shows the answer and offers another press only when useful (%s)",
+    async (kind, reason, buttons) => {
+      const { drawn, press, answer, line, update, sent } = await chat();
+      await act(async () => press());
+      await update();
+      await update(setting());
+      expect(all(drawn, undo)).toHaveLength(0);
+      await act(async () => answer.reject(Object.assign(new Error("Open Studio."), { kind })));
+      expect(line()).toBe(`${words}\n${more} ${reason}`);
+      expect(all(drawn, undo)).toHaveLength(buttons);
+      if (buttons) {
+        await act(async () => press());
+        expect(sent("undoSetting")).toHaveLength(2);
+      }
+    },
+  );
+
+  it("#8251: a late refusal stays off a replaced change and another change in its place", async () => {
+    const { drawn, press, answer, update, line } = await chat();
+    await act(async () => press());
+    await update(setting({ replaced: true }));
+    await act(async () => answer.reject(new Error("No longer current.")));
+    expect(line()).toBe(`${words}\n${more}`);
+    expect(all(drawn, undo)).toHaveLength(0);
+    await update(setting());
+    expect(all(drawn, undo)).toHaveLength(1);
+    await update(setting({ changeId: "c2" }, "Otto may use this Mac."));
+    expect(line()).toBe("Otto may use Studio.");
+    expect(all(drawn, undo)).toHaveLength(1);
+  });
+
+  it.each([false, true])(
+    "#8251: undoing a newer change restores Undo despite a late refusal (chat closed: %s)",
+    async (closed) => {
+      const { drawn, press, answer, update, line } = await chat();
+      await act(async () => press());
+      if (closed) await drawn.closeChat();
+      await update(setting({ replaced: true }));
+      await update(setting());
+      if (closed)
+        await act(async () => one(drawn, `task-${KEY}`).props.onPress({ nativeEvent: {} }));
+      await act(async () => answer.reject(new Error("No longer current.")));
+      expect(line()).toBe(`${words}\n${more}`);
+      expect(all(drawn, undo)).toHaveLength(1);
+    },
+  );
+});
+
 /** Touch and hold: the system's context menu it opens. */
 const hold = async (node: ReactTestInstance) => {
   const menu = heldMenu(node);
@@ -1146,64 +1487,128 @@ describe("#2284: a task with history before its latest page", () => {
     },
   );
 
-  it("#3400: an earlier page keeps the message being read at its place on screen", async () => {
+  it("#5913: a second short page measured before the read ends asks once more, stopping without progress", async () => {
     const page = Promise.withResolvers<void>();
-    const { client, sent } = await phone({ earlier: page.promise });
+    const { client } = await phone({ earlier: page.promise });
+    const send = client.send;
+    let reads = 0;
+    client.send = async (command) => {
+      if (command.type !== "loadEarlier") return send(command);
+      reads++;
+      if (reads === 1) await page.promise;
+    };
     try {
-      client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
-      client.transcript(KEY, (now) => ({
-        ...now,
-        items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
-      }));
       const drawn = await draw(client);
       const view = () => one(drawn, "transcript");
-      const header = (height: number) =>
-        one(drawn, "transcript-start").parent!.props.onLayout({
-          nativeEvent: { layout: { width: 390, height } },
-        });
-      const keys = () =>
-        (view().props.data as unknown[]).map(view().props.keyExtractor as (row: unknown) => string);
       await act(async () => {
-        view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
-        view().props.onContentSizeChange(390, 1540);
-        header(8);
+        view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 800 } } });
+        view().props.onContentSizeChange(390, 250);
       });
-      await act(async () => {
-        view().props.onScrollBeginDrag();
-        reportScroll(drawn, 0, 1540);
-      });
-      expect(sent("loadEarlier")).toHaveLength(1);
-      // The loading line shows above the first stamp, the message being read below it.
-      await act(async () => header(27));
-      const [stamp, message, reply] = keys();
-      expect(stamp).toMatch(/^stamp:/);
       await act(async () =>
-        layRows(drawn, { [stamp!]: [27, 31], [message!]: [62, 40], [reply!]: [106, 60] }),
+        client.transcript(KEY, (now) => ({ ...now, items: [...EARLIER, ...now.items] })),
       );
-      await act(async () => reportScroll(drawn, 0, 1540));
-      scroll.setVisibleContentAnchorOffset.mockClear();
-      await act(async () => {
-        page.resolve();
-        await page.promise;
-      });
-      await settle(() => words(client)[0] === "Pack the tent");
-      // As the list lays the page out: the loading line goes, the list moves the reader by the
-      // rows above, and the message's margin grows as its stamp moves to the page's top.
-      await act(async () => {
-        header(8);
-        reportScroll(drawn, 513, 2050);
-        layRows(drawn, { [message!]: [565, 40] });
-        view().props.onContentSizeChange(390, 2050);
-      });
-      await act(() => new Promise((done) => setTimeout(done, 20)));
-      // 565 - 513 puts it at 52 on screen, 10 points above the 62 it was read at.
-      expect(
-        scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(100)),
-      ).toEqual([90]);
+      await act(async () => view().props.onContentSizeChange(390, 500));
+      expect(reads).toBe(1);
+      await act(async () => page.resolve());
+      expect(reads).toBe(2);
+      await act(async () => view().props.onContentSizeChange(390, 510));
+      expect(reads).toBe(2);
+      expect(view().props.maintainScrollAtEnd).toBe(true);
     } finally {
       client.stop();
     }
   });
+
+  it.each([
+    "as the loading line goes",
+    "a render before the loading line goes",
+    "as rows above it measure anew",
+  ])(
+    "#3400: an earlier page that shows %s keeps the message being read at its place on screen",
+    async (when) => {
+      const page = Promise.withResolvers<void>();
+      const answered = Promise.withResolvers<void>();
+      const early = when === "a render before the loading line goes";
+      const anew = when === "as rows above it measure anew";
+      if (!early) answered.resolve();
+      const { client, sent } = await phone({ earlier: page.promise, answered: answered.promise });
+      try {
+        client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+        client.transcript(KEY, (now) => ({
+          ...now,
+          items: [{ ...HISTORY[0]!, timestamp: 2 }, HISTORY[1]!],
+        }));
+        const drawn = await draw(client);
+        const view = () => one(drawn, "transcript");
+        const header = (height: number) =>
+          one(drawn, "transcript-start").parent!.props.onLayout({
+            nativeEvent: { layout: { width: 390, height } },
+          });
+        const keys = () =>
+          (view().props.data as unknown[]).map(
+            view().props.keyExtractor as (row: unknown) => string,
+          );
+        await act(async () => {
+          view().props.onLayout({ nativeEvent: { layout: { width: 390, height: 700 } } });
+          view().props.onContentSizeChange(390, 1540);
+          header(8);
+        });
+        await act(async () => {
+          view().props.onScrollBeginDrag();
+          reportScroll(drawn, 0, 1540);
+          view().props.onScrollEndDrag();
+        });
+        expect(sent("loadEarlier")).toHaveLength(1);
+        // The loading line shows above the first stamp, the message being read below it.
+        await act(async () => header(27));
+        const [stamp, message, reply] = keys();
+        expect(stamp).toMatch(/^stamp:/);
+        await act(async () =>
+          layRows(drawn, { [stamp!]: [27, 31], [message!]: [62, 40], [reply!]: [106, 60] }),
+        );
+        await act(async () => reportScroll(drawn, 0, 1540));
+        scroll.setVisibleContentAnchorOffset.mockClear();
+        await act(async () => {
+          page.resolve();
+          await page.promise;
+        });
+        await settle(() => words(client)[0] === "Pack the tent");
+        if (early) {
+          // The list moves the rows by the page before it moves the reader, and the loading line
+          // goes in between.
+          await act(async () => layRows(drawn, { [message!]: [565, 40] }));
+          expect(one(drawn, "earlier-loading")).toBeDefined();
+          await act(async () => {
+            answered.resolve();
+            await answered.promise;
+          });
+          await settle(() => all(drawn, "earlier-loading").length === 0);
+        }
+        // As the list lays the page out: the loading line goes, the list moves the reader by the
+        // rows above, and the message's margin grows as its stamp moves to the page's top.
+        await act(async () => {
+          header(8);
+          reportScroll(drawn, 513, 2050);
+          layRows(drawn, { [message!]: [565, 40] });
+          view().props.onContentSizeChange(390, 2050);
+        });
+        // Two rows above come out a point shorter each: the list places the message 2 points higher
+        // at once, and moves the reader with it by a scroll still to come.
+        if (anew) await act(async () => layRows(drawn, { [message!]: [563, 40] }));
+        await act(() => new Promise((done) => setTimeout(done, 20)));
+        const moves = () =>
+          scroll.setVisibleContentAnchorOffset.mock.calls.map(([change]) => change(100));
+        // 565 - 513 puts it at 52 on screen, 10 points above the 62 it was read at, and 563 at 50.
+        expect(moves()).toEqual([anew ? 88 : 90]);
+        // The pin's move lands as a scroll, with the list's own 2 points when they come late.
+        await act(async () => reportScroll(drawn, anew ? 513 - 12 - 2 : 513 - 10, 2050));
+        await act(() => new Promise((done) => setTimeout(done, 20)));
+        expect(moves()).toEqual(anew ? [88, 102] : [90]);
+      } finally {
+        client.stop();
+      }
+    },
+  );
 
   it("reads it with no scroll when the end the task opens at is near the top", async () => {
     const page = Promise.withResolvers<void>();
@@ -1259,6 +1664,26 @@ describe("#2284: a task with history before its latest page", () => {
       client.stop();
     }
   });
+});
+
+it("#1862: a More choice cannot open Task details before the replacement session renders", async () => {
+  const { client } = await phone();
+  try {
+    const drawn = await draw(client);
+    const offer = one(drawn, "chat-more").props.menu.offer;
+    await act(async () => {
+      client.task("otto", KEY, (task) => ({ ...task, sessionId: "replacement", updatedAt: 21 }));
+      // The store has changed, but the button still shows the old menu.
+      const more = one(drawn, "chat-more");
+      expect(more.props.menu.offer).toBe(offer);
+      more.props.onChoose({ nativeEvent: { id: "details", offer } });
+    });
+    expect(one(drawn, "chat-more").props.menu.offer).not.toBe(offer);
+    expect(native.alerts.at(-1)?.title).toContain("This task changed");
+    expect(all(drawn, "task-info")).toHaveLength(0);
+  } finally {
+    client.stop();
+  }
 });
 
 it("F-646 MENU: a choice for a replaced session does not open Task details", async () => {
@@ -1361,6 +1786,77 @@ it("#4899: a refused setup ask says why above its button, in the engine's words"
 });
 
 describe("a task deleted while its chat is open beside the list", () => {
+  it("#7842: a late refusal names the first chat without replacing the second question", async () => {
+    const step = deferred<void>();
+    const { client, sent } = await phone({
+      readDelete: () => ({ seen: 4 }),
+      archived: () => step.promise,
+    });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Delete");
+    await choose(await hold(one(drawn, `task-${BACKUPS}`)), "Delete…");
+    await act(async () =>
+      step.reject(
+        Object.assign(new Error("This chat has new messages."), { kind: "new-messages" }),
+      ),
+    );
+    expect(native.alerts.at(-1)?.title).toBe("Delete “Backups”?");
+    expect(sent("deleteTask")).toHaveLength(1);
+    expect(native.announced).toContain("Couldn't delete Saturday. This chat has new messages.");
+    expect(one(drawn, "task-notice-text").children).toEqual([
+      "Couldn't delete Saturday. This chat has new messages.",
+    ]);
+    client.stop();
+  });
+
+  it("#7842: an unanswered read leaves the row available and a late answer cannot delete it after another question", async () => {
+    const read = deferred<{ seen: number }>();
+    const { client, sent } = await phone({ readDelete: () => read.promise });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Delete");
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Cancel");
+    await act(async () => read.resolve({ seen: 4 }));
+    expect(sent("deleteTask")).toHaveLength(0);
+    client.stop();
+  });
+
+  it("#7842: a chat that disappeared before the refusal is not offered again", async () => {
+    const { client, sent } = await phone({
+      readDelete: () => ({ seen: 4 }),
+      deleted: async () => {
+        throw Object.assign(new Error("This chat has new messages."), { kind: "new-messages" });
+      },
+    });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    await answer("Delete");
+    expect(native.alerts).toHaveLength(1);
+    expect(sent("readTaskDelete")).toHaveLength(1);
+    client.stop();
+  });
+
+  it("#7842: a failed opening read reports the error on Delete and keeps the chat", async () => {
+    const { client, sent } = await phone({
+      readDelete: () => {
+        throw new Error("Read failed.");
+      },
+    });
+    client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+    const drawn = await draw(client);
+    await choose(await hold(one(drawn, `task-${KEY}`)), "Delete…");
+    expect(all(drawn, "task-notice-text")).toHaveLength(0);
+    await answer("Delete");
+    expect(sent("deleteTask")).toHaveLength(0);
+    expect(native.announced.at(-1)).toContain("Read failed.");
+    client.stop();
+  });
+
   it("F-278: the chat goes once the list no longer has the task, its message sheet with it, and a late choice on that sheet does nothing", async () => {
     const step = deferred<void>();
     const { client, sent } = await phone({ archived: () => step.promise });
@@ -1578,6 +2074,39 @@ it.each(["drag", "Back"])(
       else await press(one(drawn, "quote-back"));
       await press(one(drawn, "quoted-passage"));
       expect(scroll.scrollToKey).toHaveBeenCalledTimes(2);
+    } finally {
+      client.stop();
+    }
+  },
+);
+
+it.each([false, true])(
+  "#5913: a quote above a short page waits for its passage (drag away: %s)",
+  async (drag) => {
+    const page = Promise.withResolvers<void>();
+    const { client, sent } = await phone({ earlier: page.promise });
+    try {
+      client.store.update((now) => ({ ...now, connection: { ...now.connection, engine: true } }));
+      client.transcript(KEY, (now) => ({
+        ...now,
+        items: [
+          ...HISTORY,
+          said("user", "u2:2", "Which tent?", {
+            messageId: "u2",
+            quotes: [
+              { messageId: "b0", at: 0, text: "Tent", comment: "", cut: false, from: "Otto" },
+            ],
+          }),
+        ],
+      }));
+      const drawn = await draw(client);
+      await act(async () => one(drawn, "quoted-passage").props.onPress({ nativeEvent: {} }));
+      expect(sent("loadEarlier")).toHaveLength(1);
+      if (drag) await act(async () => one(drawn, "transcript").props.onScrollBeginDrag());
+      await act(async () => page.resolve());
+      expect(all(drawn, "turn-bot-quoted")).toHaveLength(drag ? 0 : 1);
+      expect(all(drawn, "quote-back")).toHaveLength(drag ? 0 : 1);
+      expect(sent("loadEarlier")).toHaveLength(1);
     } finally {
       client.stop();
     }

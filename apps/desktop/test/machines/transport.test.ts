@@ -543,7 +543,8 @@ describe("forward", () => {
       },
     });
     const held = await transport.forward("box", 18789, call);
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
 
     const folder = dirname(held.socketPath);
     expect(dirname(folder)).toBe(tmpdir());
@@ -568,7 +569,8 @@ describe("forward", () => {
     const { transport, heard, options } = signIn("forward");
     const held = await transport.forward("box", 18789, options);
     expect(heard).toEqual([CHECK_PAGE]);
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
     await held.close();
   });
 
@@ -588,7 +590,8 @@ describe("forward", () => {
       timeoutMs: 10_000,
       onCheck: (page) => heard.push(page),
     });
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
     expect(fake.calls()[0]?.args.slice(0, 2)).toEqual([...SSH_CHECK_OPTIONS]);
     await new Promise((resolve) => setTimeout(resolve, 1_200));
     expect(heard).toEqual([]);
@@ -600,7 +603,8 @@ describe("forward", () => {
       ssh: { listen: true, drip: [[400, "x".repeat(ANSWER_LIMIT_BYTES + 4096)]] },
     });
     const held = await transport.forward("box", 18789, call);
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
     let ended = false;
     void held.ended.then(() => (ended = true));
     await new Promise((resolve) => setTimeout(resolve, 1_200));
@@ -613,7 +617,7 @@ describe("forward", () => {
   it("answers a drop with ssh's own code, and keeps the folder until close", async () => {
     const { transport } = setUp({ ssh: { listen: true, exitAfterMs: 500 } });
     const held = await transport.forward("box", 18789, call);
-    if (held.state !== "forwarded") throw new Error("not forwarded");
+    if (held.state !== "forwarded" || held.socketPath === null) throw new Error("not forwarded");
     // A drop: ssh's own code, though `close` comes after.
     await expect(held.ended).resolves.toMatchObject({ code: 0, timedOut: false, cut: false });
     expect(existsSync(dirname(held.socketPath))).toBe(true);

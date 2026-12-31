@@ -212,6 +212,8 @@ function setting({
   const answers: (RequestAnswer | undefined)[] = [];
   /** What happens while the next card is up, before its answer comes. */
   const meanwhile: (() => void)[] = [];
+  /** The subscriptions a look found signed out. */
+  const signedOut = new Set<string>();
   const context = (): ToolContext =>
     ({
       botId: "ada",
@@ -221,6 +223,13 @@ function setting({
       record,
       signal: new AbortController().signal,
       canAsk: canAskOf,
+      programs: {
+        // It reads the record, as the engine's own does.
+        signInOf: ({ id }: { id: string }) =>
+          record.view((state) => state.subscription(id)) && {
+            state: signedOut.has(id) ? "not-signed-in" : "ready",
+          },
+      },
       commit: (kind: string, payload: Record<string, unknown>) =>
         record.commit({ id: `effect:tool:${randomUUID()}`, kind, payload, at: ++at }),
       refusal: (kind: string, payload: Record<string, unknown>) =>
@@ -245,7 +254,8 @@ function setting({
       const result = await tool.run(input as never, context());
       return typeof result === "string" ? result : result.text;
     } catch (error) {
-      if (error instanceof ToolRefusal) return { refused: error.message };
+      if (error instanceof ToolRefusal)
+        return { refused: error.message, forPerson: error.forPerson };
       throw error;
     }
   };
@@ -261,7 +271,19 @@ function setting({
   return {
     ...{ record, write, ok, commit, work, home, asked, routine, messaged, ended },
     taskId: () => taskId,
-    ...{ cards, answers, meanwhile, call, run, startsOn, lines, changeOf, undo, requests },
+    ...{
+      cards,
+      answers,
+      meanwhile,
+      signedOut,
+      call,
+      run,
+      startsOn,
+      lines,
+      changeOf,
+      undo,
+      requests,
+    },
   };
 }
 
@@ -423,6 +445,26 @@ describe("#3873: a bot changes a setting from its chat", () => {
     );
     expect(s.lines()).toEqual([]);
     expect(s.startsOn()).toBe("codex");
+  });
+
+  it("#7307: an accepted change that reads differently afterwards doesn't say that nothing was changed", async () => {
+    const s = setting();
+    s.asked();
+    const entry = SETTINGS["new-bots-start"]!;
+    const { read } = entry;
+    // Once it is on Work, it reads as Home.
+    const reads = vi.spyOn(entry, "read").mockImplementation((state, of) => {
+      const now = read(state, of);
+      return now === s.work ? s.home : now;
+    });
+    onTestFinished(() => reads.mockRestore());
+    const accepted = "The change was accepted, but the setting reads differently now.";
+    expect(await s.run(s.work)).toEqual({
+      refused: `${accepted} Read it again before you tell the person or change it again.`,
+      forPerson: accepted,
+    });
+    expect(s.startsOn()).toBe(s.work);
+    expect(s.lines()).toHaveLength(1);
   });
 
   it("#3873: in a routine's run the change asks with one card, and Allow makes exactly that", async () => {
@@ -687,6 +729,29 @@ describe("#3873: a bot removes a named subscription", () => {
     );
     expect(alone.lines()[0]!.text).toBe(`Ada removed ${NAME("Work")}.`);
     expect(alone.startsOn()).toBe("codex");
+  });
+
+  it("#7368: the card says that its bots wait where the subscription they move to is signed out", async () => {
+    const s = setting();
+    s.signedOut.add("codex");
+    onWork(s, "kit");
+    s.asked();
+    s.answers.push(DECLINE, DECLINE, DECLINE, ALLOW);
+    await remove(s);
+    onWork(s, "ada");
+    await remove(s);
+    s.signedOut.clear();
+    await remove(s);
+    const moves = `Remove ${NAME("Work")}? Ada and Kit move to Codex.`;
+    expect(s.cards.map((card) => card.prompt)).toEqual([
+      `Remove ${NAME("Work")}? Kit moves to Codex. Codex is signed out, so it waits until you sign in.${LEAVES}`,
+      `${moves} Codex is signed out, so they wait until you sign in.${LEAVES}`,
+      `${moves}${LEAVES}`,
+    ]);
+    // Signed out while the card is up: Allow doesn't cover it.
+    s.meanwhile.push(() => s.signedOut.add("codex"));
+    expect(await remove(s)).toEqual({ refused: CHANGED });
+    expect(there(s)).toBe(true);
   });
 
   it("#3873: the card opens to every bot that moves where it cuts their names", async () => {
@@ -1308,7 +1373,11 @@ describe("#3873: a bot changes its own access", () => {
       for (const [before, line] of [
         [{ askFirst: ["shell"] }, `${web}\n${files}`],
         [{ rules: { deny: ["shell"] } }, `${web}\n${files}`],
-        [{ rules: { deny: [], writeOnly: ["notes.md"] } }, web],
+        [
+          { rules: { deny: [], writeOnly: ["notes.md"] } },
+          `${web}\nFor this to hold, have Ada ask before running programs.`,
+        ],
+        [{ askFirst: ["shell"], rules: { deny: [], writeOnly: ["notes.md"] } }, web],
       ] as const) {
         const s = claude();
         s.ok("bot.update", { botId: "ada", ...before });
@@ -1318,7 +1387,7 @@ describe("#3873: a bot changes its own access", () => {
       }
     });
 
-    it("#5129: asked to take one off, or for another bot's list, it says where the person does that", async () => {
+    it("#5129: only the person can remove a rule or change another bot's list", async () => {
       const s = setting();
       const askFirst = [own("message_bot")];
       for (const botId of ["ada", "kit"]) s.ok("bot.update", { botId, askFirst });
@@ -1326,14 +1395,13 @@ describe("#3873: a bot changes its own access", () => {
       const asks = (more: Record<string, unknown>, name = "message_bot") =>
         s.call(askBeforeEachUse, { name, ...more });
       const off = {
-        refused: `You can only add to this list. The person can take one off in Bot settings, then Rules.${NOTHING}`,
+        refused: `You can only add to this list. Only the person can take one off.${NOTHING}`,
       };
       expect(await asks({ on: false })).toEqual(off);
       expect(await asks({ on: false, bot: "Ada" }, "send_file")).toEqual(off);
       for (const on of [true, false, undefined])
         expect(await asks({ on, bot: "Kit" }, "send_file")).toEqual({
-          refused:
-            "You can only add to your own list. For Kit, the person opens Kit's Bot settings, then Rules.",
+          refused: "You can only add to your own list. Only the person can change Kit's list.",
         });
       expect(await asks({ bot: "Nobody" })).toEqual({
         refused: `No bot of the person's has that name.${NOTHING}`,
@@ -1885,7 +1953,7 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
     });
   }
 
-  it("#3617: a Manager's words rename or remove no subscription, install no agent, update no engine, set no time limit and change no bot's access, and each refusal names where Settings has it", async () => {
+  it("#3617: a Manager's words rename or remove no subscription, install no agent, update no engine, set no time limit and change no bot's access, and each refusal says who can ask", async () => {
     const rename = (work: string) => ({ subscription: work, name: "Client" });
     for (const [tool, input, place] of [
       ["rename_subscription", rename, "Settings › Providers"],
@@ -1909,6 +1977,20 @@ describe("#3617: with a team, a bot changes where new bots start only for the ow
       expect(shown.requests, tool).toEqual([]);
       expect(changes(shown), tool).toEqual([]);
       expect(JSON.stringify(shown), tool).toContain(settingNotTheOwner(place));
+      expect(settingNotTheOwner(place)).not.toContain(place);
+      const link =
+        tool === "install_agent"
+          ? "place/agent"
+          : place === "Settings › Providers"
+            ? "place/subscriptions"
+            : place === "Settings › Updates"
+              ? "place/updates"
+              : tool === "set_messages_from"
+                ? "messages"
+                : tool === "ask_before_each_use"
+                  ? "rules"
+                  : null;
+      if (link) expect(JSON.stringify(shown), tool).toContain("clawtrate-setting:" + link + "/");
     }
   });
 

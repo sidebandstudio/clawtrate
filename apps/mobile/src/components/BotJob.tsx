@@ -2,8 +2,9 @@ import {
   cleanJob,
   isJobDocument,
   jobDigest,
+  jobProblem,
   JOB_CHANGED,
-  NEEDS_A_JOB,
+  JOB_TOO_LONG,
   sameStamp,
   type Bot,
   type ConnectionState,
@@ -12,7 +13,7 @@ import {
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, View } from "react-native";
 import { JOB_ROW, NOT_SET_YET } from "../../../../packages/ui/src/bots/setup-ask.ts";
-import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import { useKeptRead, useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useRuntime } from "../runtime.ts";
 import { S } from "../theme/index.ts";
@@ -38,6 +39,7 @@ export function BotJob({
   scope,
   load,
   onPersonality,
+  onEdit,
   onSaved,
 }: {
   active?: boolean;
@@ -46,6 +48,7 @@ export function BotJob({
   scope: string | null;
   load: () => Promise<JobRead>;
   onPersonality?: () => void;
+  onEdit?: (state: "saving" | "changed" | null) => void;
   /** The job is saved: what else shows the files it is kept in reads them again. */
   onSaved?: () => void;
 }) {
@@ -57,23 +60,37 @@ export function BotJob({
     load,
   );
   const loaded = read.status === "ready" ? read.value : null;
+  // Shown while it is read again, but only a finished read is changed.
+  const shown = useKeptRead(read, scope && String(connection.connectedAt));
+  const last = shown.status === "ready" ? shown.value : null;
   const [saved, setSaved] = useState<{ read: JobRead; job: string } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  // A draft the field closed on because the job changed under it: kept here to copy.
+  const [kept, setKept] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const job = saved && saved.read === loaded ? saved.job : (loaded?.job ?? null);
+  const job = saved && saved.read === last ? saved.job : (last?.job ?? null);
   const expected = useMemo(() => jobDigest(job), [job]);
   const masked = job !== null && redact(job) !== job;
   const initial = masked ? "" : (job ?? "");
+  const changed = draft !== null && draft.text !== initial;
+  useLayoutEffect(() => {
+    onEdit?.(busy ? "saving" : changed ? "changed" : null);
+  }, [busy, changed, onEdit]);
   const document = connection.engine === true && isJobDocument(job);
+  // A page over the field blocks new edits, but a Save already sent still belongs to it.
   const canEdit =
-    !document && active && connection.canManage && sameStamp(loaded?.stamp, connection);
-  if (draft && (!active || (connection.status === "connected" && !connection.canManage))) {
+    !document && (active || busy) && connection.canManage && sameStamp(loaded?.stamp, connection);
+  // Until a reconnect reads the job again the field stays, without Save. Taking it away moved the
+  // row below under a finger about to press it, and put the keyboard away while typing.
+  const waits = draft !== null && read.status === "loading";
+  if (draft && connection.status === "connected" && !connection.canManage) {
     setDraft(null);
     setProblem(null);
   } else if (draft && loaded && (document || draft.masked !== masked)) {
     setDraft(null);
     setProblem(JOB_CHANGED);
+    if (draft.text.trim() && jobDigest(draft.text) !== draft.original) setKept(draft.text);
   } else if (draft && loaded && scope && draft.at !== connection.connectedAt) {
     setDraft({ ...draft, at: connection.connectedAt, scope });
   }
@@ -99,6 +116,7 @@ export function BotJob({
       now.bots.some((row) => row.id === bot.id)
     );
   };
+  const editing = () => (waits ? field.current === view : current());
   const say = (text: string) =>
     AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
   const showProblem = (text: string) => {
@@ -107,8 +125,10 @@ export function BotJob({
   };
   const save = async () => {
     if (pending.current || !draft || draft.text === initial || !loaded || !current()) return;
+    const wrong = jobProblem(draft.text);
+    // The field says itself that it is too long.
+    if (wrong !== null) return wrong === JOB_TOO_LONG ? say(wrong) : showProblem(wrong);
     const next = cleanJob(draft.text);
-    if (!next) return showProblem(NEEDS_A_JOB);
     pending.current = true;
     setBusy(true);
     setProblem(null);
@@ -124,6 +144,7 @@ export function BotJob({
       field.current = null;
       setSaved({ read: loaded, job: result.job });
       setDraft(null);
+      setKept(null);
       say("Saved");
       onSaved?.();
     } catch (error) {
@@ -140,19 +161,31 @@ export function BotJob({
     }
   };
   // With no read to show, the heading would sit alone over whatever comes next.
-  if (scope === null) return null;
-  const conflict = draft !== null && (draft.original !== expected || problem === JOB_CHANGED);
+  if (scope === null && draft === null) return null;
+  const conflict =
+    draft !== null && loaded !== null && (draft.original !== expected || problem === JOB_CHANGED);
   const value = (
     <Txt testID="bot-job-value" color={job?.trim() ? "text" : "text-muted"}>
       {job?.trim() ? redact(job) : NOT_SET_YET}
     </Txt>
+  );
+  const keptDraft = kept !== null && (
+    <>
+      <Txt accessibilityRole="alert">
+        The Personality was changed somewhere else, so your draft wasn't saved. You can copy it
+        here.
+      </Txt>
+      <Txt selectable color="text-muted" testID="bot-job-draft">
+        {kept}
+      </Txt>
+    </>
   );
   return (
     <View style={{ gap: S["space-2"] }} testID="bot-job">
       <Txt accessibilityRole="header" size={S["text-lg"]} weight="strong">
         {JOB_ROW}
       </Txt>
-      {draft !== null && canEdit ? (
+      {draft !== null && active && (canEdit || waits) ? (
         <>
           {conflict && (
             <>
@@ -168,14 +201,14 @@ export function BotJob({
               label={`What ${redact(bot.name)} is for`}
               value={draft.text}
               onChange={(job) => {
-                if (!current() || pending.current) return;
+                if (!editing() || pending.current) return;
                 setDraft({ ...draft, text: job });
                 setProblem(null);
               }}
               editable={!busy}
               autoFocus={!conflict}
             />
-            {masked && (
+            {draft.masked && (
               <Txt color="text-muted" testID="bot-job-masked">
                 Part of it is hidden on this phone, so type all of what it's for again.
               </Txt>
@@ -190,14 +223,14 @@ export function BotJob({
               testID="bot-job-save"
               onPress={() => void save()}
               busy={busy}
-              disabled={busy || draft.text === initial}
+              disabled={busy || !canEdit || draft.text === initial}
             />
           </KeyboardRoom>
           <Button
             label="Cancel"
             disabled={busy}
             onPress={() => {
-              if (!current() || pending.current) return;
+              if (!editing() || pending.current) return;
               field.current = null;
               setDraft(null);
               setProblem(null);
@@ -205,12 +238,16 @@ export function BotJob({
           />
         </>
       ) : document && onPersonality ? (
-        <Button label="View personality" testID="bot-job-personality" onPress={onPersonality} />
-      ) : loaded ? (
+        <>
+          <Button label="View personality" testID="bot-job-personality" onPress={onPersonality} />
+          {keptDraft}
+        </>
+      ) : last ? (
         <>
           {value}
           {problem === JOB_CHANGED && <Txt accessibilityRole="alert">{problem}</Txt>}
-          {canEdit && (
+          {keptDraft}
+          {active && canEdit && scope !== null && (
             <Button
               label="Change"
               testID="bot-job-change"
@@ -238,7 +275,7 @@ export function BotJob({
       ) : (
         <Txt color="text-muted">Loading…</Txt>
       )}
-      {!connection.canManage && (
+      {!connection.canManage && !waits && (
         <Access
           connection={connection}
           testID="bot-job-access"

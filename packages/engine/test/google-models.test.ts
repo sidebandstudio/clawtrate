@@ -10,6 +10,7 @@ import {
   mayUseGoogle,
   MODELS_EMPTY_KEEP_MS,
   MODELS_KEEP_MS,
+  shownList,
   shownModels,
   type KeptModel,
 } from "../src/agents/models.ts";
@@ -23,13 +24,12 @@ import type { Payload } from "../src/types.ts";
 import { KNOWN_AGENTS } from "../src/wire/frames.ts";
 import { REPORT_ID_PREFIX } from "../src/worker.ts";
 import { addDevice, addPerson, testRecord } from "./helpers.ts";
-import { connected, FREE, hasRead, LIST, model, PAID, setup } from "./google-models-setup.ts";
-import { moveTo, otherComputer } from "./moved.ts";
+import { connected, DESK, FREE, hasRead, LIST, model, PAID, setup } from "./google-models-setup.ts";
+import { moveTo, otherComputer, removeUnfinished } from "./moved.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
 
-const HAS_READ =
-  "Otto has read your calendar, and this model's maker may use chats to improve its AI.";
-const HELD = `${HAS_READ} Make a new bot for it.`;
+const HELD =
+  "Otto may have seen your calendar, and this model's maker may use chats to improve its AI. To use this model, make a new bot.";
 const TURN_OFF =
   "Turn off Otto's Google access first. This model's maker may use chats to improve its AI.";
 const CANT =
@@ -38,11 +38,11 @@ const TOOL_CANT =
   "You can't use a Google account on this model. Its maker may use chats to improve its AI.";
 /** Of an agent no model of which may, by its name. */
 const heldFrom = (agent: string) =>
-  `Otto has read your calendar, and ${agent} may use chats to improve its AI. To use ${agent}, make a new bot.`;
+  `Otto may have seen your calendar, and ${agent} may use chats to improve its AI. To use ${agent}, make a new bot.`;
 const turnOffFor = (agent: string) =>
   `Turn off Otto's Google access first. ${agent} may use chats to improve its AI.`;
 const wontRun = (on: string, change = "model") =>
-  `Otto has read your calendar, so it can't run on ${on}. Choose another ${change}.`;
+  `Otto may have seen your calendar, so it can't run on ${on}. Choose another ${change}.`;
 
 const RUNS_ELSEWHERE =
   "Another of your chats is running on a model that can't use a Google account. Try again when it has finished.";
@@ -158,9 +158,9 @@ describe("the mark a read leaves", () => {
     const s = await setup();
     const why = () => s.refusal("bot.update", { botId: "otto", model: FREE });
     s.record.markGmailRead("otto");
-    expect(why()).toBe(HELD.replace("your calendar", "your mail"));
+    expect(why()).toBe(HELD.replace("your calendar", "your Gmail"));
     hasRead(s);
-    expect(why()).toBe(HELD.replace("your calendar", "your mail and calendar"));
+    expect(why()).toBe(HELD.replace("your calendar", "your Gmail and calendar"));
   });
 
   it("#5570: a copy of a marked bot is marked, also when its source reads while it is made", async () => {
@@ -253,6 +253,7 @@ describe("a bot moved from another computer", () => {
       });
       await expect(moving).rejects.toThrow(MOVE_CHANGED);
       expect(parts).toEqual(went);
+      await removeUnfinished(record);
       const { botId } = await moveTo({ record, botsRoot, working: true }, from, "Mac");
       expect(record.view((state) => state.googleReads(botId))).toEqual(["calendar"]);
     },
@@ -345,6 +346,23 @@ describe("choosing", () => {
     hasRead(s);
     expect(s.refusal("bot.runs-on.undo", { botId: "otto", changeId })).toBe(HELD);
     expect(s.row().model).toBe(PAID);
+  });
+
+  it("#7831: Undo of a move to another agent leaves a chat's own model that may not with the bot's", async () => {
+    const s = await setup();
+    s.stands({ model: PAID });
+    const [free, effort] = [s.chat(), s.chat()];
+    s.ok("task.model.set", { taskId: free, model: FREE });
+    s.ok("task.model.set", { taskId: effort, effort: "high" });
+    const change = { botId: "otto", agent: "codex", model: null, by: "bot", taskId: effort };
+    s.ok("bot.update", change, `${REPORT_ID_PREFIX}tool:1`);
+    const line = s.record.snapshot(effort).messages.find((each) => each.line != null)!.line!;
+    const { changeId } = line as unknown as { changeId: string };
+    hasRead(s);
+    expect(s.refusal("bot.runs-on.undo", { botId: "otto", changeId })).toBeNull();
+    expect(s.row().model).toBe(PAID);
+    expect(s.record.view((state) => state.task(free))).toMatchObject({ model: null });
+    expect(s.record.view((state) => state.task(effort))).toMatchObject({ effort: "high" });
   });
 
   it("#5570: a bot already on such a model still takes a new effort, a name and its other settings", async () => {
@@ -570,6 +588,33 @@ describe("what the app is told", () => {
     }
   }
 
+  it("#5881: a refused calendar request still holds the bot after access is off and the engine reopens", async () => {
+    const s = await connected();
+    const taskId = s.chat();
+    expect(s.grant("calendar-read")).toBeNull();
+    s.fake.apiStatus = 403;
+    expect(await s.call("read_calendar", {}, taskId)).toEqual({
+      refused: true,
+      text: `Google refused the request on ${DESK}.`,
+    });
+    expect(s.fake.api).toHaveLength(1);
+    expect(s.record.readers()["connection.log"]!({ connectionId: s.connectionId })).toMatchObject({
+      value: { entries: [{ capability: "calendar-read", outcome: "failed" }] },
+    });
+    expect(s.grant("calendar-read", "off")).toBeNull();
+
+    const again = await setup({ path: s.path });
+    again.record.markLoggedReads();
+    expect(again.record.view((state) => state.googleAccessOn("otto"))).toBe(false);
+    expect(again.reads()).toEqual(["calendar"]);
+    expect(again.record.view((state) => state.googleReadIn(taskId))).toEqual(["calendar"]);
+    expect(again.refusal("bot.update", { botId: "otto", model: FREE })).toBe(HELD);
+    expect((await shown(again)).otto.google).toEqual({
+      choice: HELD,
+      agents: { kiro: heldFrom("Kiro") },
+    });
+  });
+
   it("#5570: nothing of a bot this isn't about, and the reason of one it is", async () => {
     const s = await setup();
     s.db.exec(`INSERT INTO subscriptions (id, agent, name, home, created_at)
@@ -642,6 +687,38 @@ describe("OpenCode's prices", () => {
     expect(await readsAfter(MODELS_EMPTY_KEEP_MS)).toBe(4);
     expect(await s.run(s.chat())).toMatchObject({ failureMessage: wontRun("Paid") });
     expect(await readsAfter(MODELS_EMPTY_KEEP_MS)).toBe(4);
+  });
+
+  it("#6452: that don't come leave no model shown as one that costs something, and a free one stays free", async () => {
+    const s = await setup();
+    const list = { now: LIST };
+    const readsAfter = looks(s, list);
+    const shown = () => {
+      const kept = s.record.view((state) => state.subscriptionState("opencode"));
+      return shownList(kept?.models, kept?.modelsAt).models;
+    };
+    const notes = () =>
+      Object.fromEntries(shown().map((each) => [each.id, [each.note, each.pickNote]]));
+    await readsAfter(0);
+    expect(notes()[PAID]).toEqual([undefined, undefined]);
+    const free = notes()[FREE];
+    list.now = unpriced;
+    // Read twice without them: what was known before is still only that.
+    for (const reads of [2, 3]) {
+      expect(await readsAfter(MODELS_KEEP_MS)).toBe(reads);
+      expect(notes()[PAID]).toEqual([
+        "OpenCode didn't say what it costs. Its maker may use your chats.",
+        "OpenCode didn't say what it costs. The model's maker may use your chats.",
+      ]);
+      expect(notes()[FREE]).toEqual(free);
+      expect(JSON.stringify(shown())).not.toContain("paidBefore");
+    }
+    // A bot that has read a Google account runs on: the next prices say whether it still can.
+    hasRead(s);
+    expect(await s.run(s.chat())).toMatchObject({ status: "finished" });
+    list.now = LIST;
+    await readsAfter(MODELS_EMPTY_KEEP_MS);
+    expect(notes()[PAID]).toEqual([undefined, undefined]);
   });
 
   it("#5570: missing from a list kept before there were any are asked for within the hour too", async () => {

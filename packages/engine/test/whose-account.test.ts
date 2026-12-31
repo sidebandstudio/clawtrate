@@ -2,8 +2,10 @@
 // what each person's device is sent of it. Every person, address and file here is a stand-in, each
 // card is opened as its tool opens it, and no agent runs.
 import { randomUUID } from "node:crypto";
+import type { Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished } from "vitest";
+import type { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { BriefMaterial } from "../src/briefs/state.ts";
 import { ACCOUNT_CARD, ALLOW_REQUEST, ANSWER_FIRST } from "../src/chat/work.ts";
@@ -52,8 +54,15 @@ const MAY_DECLINE = { answer: false, decline: true };
 const OTHERS = ["noor", "kit", "sam", "phone"] as const;
 type Who = (typeof OTHERS)[number] | "me" | "marked";
 
-/** A chat whose run works, the engine's socket, and each person's device. `team`: they are here. */
-async function setup({ team = true, named = true } = {}) {
+/**
+ * A chat whose run works, the engine's socket, and each person's device. `team`: they are here.
+ * `waiting`: how much each socket still has to send.
+ */
+async function setup({
+  team = true,
+  named = true,
+  waiting = (_socket: WebSocket): number => 0,
+} = {}) {
   const path = recordPath();
   const record = testRecord(path, { newId: randomUUID });
   onTestFinished(() => record.close());
@@ -96,6 +105,7 @@ async function setup({ team = true, named = true } = {}) {
     readers: endpoint.readers(),
     computer: { host: HOST, os: "darwin", arch: "arm64" },
     push: { url: sender.url },
+    bufferedAmount: waiting,
   });
 
   const taskId = String(ok("task.create", { botId: "bot-1", title: "Supper" }).events[0]!.taskId);
@@ -219,6 +229,7 @@ async function chatOf(peer: Peer, taskId: string) {
   await ask(peer, "read", "task.item", { taskId, turnId: "", itemId: "" });
   peer.send({ t: "follow", stream: "task", taskId });
   return (await until(peer, (frame) => frame.t === "task.snapshot")) as Frame & {
+    messages: Frame[];
     requests: Frame[];
     items: Frame[];
     sequence: number;
@@ -437,6 +448,7 @@ it.each([
         options: [no],
         status: "open",
         byOwner: true,
+        settledPrompt: `${by} was asked about ${what}.`,
         answer: null,
         createdAt: expect.any(Number),
         itemId: "card",
@@ -462,10 +474,101 @@ it.each([
         answer: { optionId: "allow_once" },
         options: [no],
       });
-      for (const key of ["action", "byOwner"]) expect(card).not.toHaveProperty(key);
+      for (const key of ["action", "byOwner", "settledPrompt"])
+        expect(card).not.toHaveProperty(key);
     }
   },
 );
+
+it.each(["drops right after the answer", "stays while the run goes on"])(
+  "#5913: an app from before settledPrompt, on a slow connection that %s, reads that the person was asked",
+  async (what) => {
+    let blocked = false;
+    let line: WebSocket | undefined;
+    const waiting = (socket: WebSocket) => {
+      line = socket;
+      return blocked ? 1024 * 1024 : 0;
+    };
+    const s = await setup({ waiting });
+    const { taskId, turnId } = s;
+    s.asksEmail("mail");
+    let kit = await s.enter("kit");
+    const { sequence, requests } = await chatOf(kit, taskId);
+    expect(requests).toMatchObject([{ prompt: "Robin is asked about an email." }]);
+    const seen = kit.texts.length;
+    blocked = true;
+    s.answers("mail", "send", { digest: DIGEST });
+    const settled = {
+      t: "task.snapshot",
+      requests: [{ status: "answered", prompt: "Robin was asked about an email." }],
+    };
+    if (what.startsWith("drops")) {
+      kit.socket.close();
+      await kit.closed;
+      const sent = kit.texts.slice(seen).map((text) => JSON.parse(text) as Frame);
+      const events = sent.flatMap((frame) => (frame.events ?? []) as { sequence: number }[]);
+      blocked = false;
+      kit = await s.enter("kit");
+      const after = events.at(-1)?.sequence ?? sequence;
+      kit.send({ t: "follow", stream: "task", taskId, after });
+      expect(await until(kit, (frame) => frame.taskId === taskId)).toMatchObject({
+        ...settled,
+        // The older pages the app has loaded stay.
+        upToDate: true,
+      });
+      return;
+    }
+    s.ok("turn.message", { turnId, messageId: "reply", text: "Sent.", status: "whole" });
+    s.ok("turn.end", { turnId, status: "finished" });
+    blocked = false;
+    (line as unknown as { _socket: Socket })._socket.emit("drain");
+    await caughtUp(kit);
+    const sent = kit.texts.slice(seen).map((text) => JSON.parse(text) as Frame);
+    const [chat, ...more] = sent.filter((frame) => frame.taskId === taskId);
+    expect(chat).toMatchObject({ ...settled, turns: [{ status: "finished" }] });
+    expect((chat!.messages as Frame[]).at(-1)).toMatchObject({ text: "Sent." });
+    expect(more).toEqual([]);
+  },
+);
+
+it("#5913: a reaction to an older message reaches an app from before settledPrompt whose chat waits when an account card is answered", async () => {
+  let blocked = false;
+  let line: WebSocket | undefined;
+  const waiting = (socket: WebSocket) => {
+    line = socket;
+    return blocked ? 1024 * 1024 : 0;
+  };
+  const s = await setup({ waiting });
+  const { taskId, turnId } = s;
+  for (let i = 0; i < 101; i++)
+    s.ok("turn.message", { turnId, messageId: `reply-${i}`, text: "Hi", status: "whole" });
+  s.asksEmail("mail");
+  const other = String(s.ok("task.create", { botId: "bot-1" }).events[0]!.taskId);
+  const kit = await s.enter("kit");
+  await chatOf(kit, taskId);
+  const seen = kit.texts.length;
+  blocked = true;
+  kit.send({ t: "follow", stream: "task", taskId: other });
+  await new Promise((resolve) => line!.once("message", resolve));
+  s.ok(
+    "message.react",
+    { messageId: "reply-0", emoji: "\u{1f44d}" },
+    { allowed: "owner", owner: true },
+  );
+  s.answers("mail", "send", { digest: DIGEST });
+  blocked = false;
+  (line as unknown as { _socket: Socket })._socket.emit("drain");
+  await caughtUp(kit);
+  const sent = kit.texts.slice(seen).map((text) => JSON.parse(text) as Frame);
+  const frames = sent.filter((frame) => frame.taskId === taskId);
+  const told = frames.some(({ events }) =>
+    ((events ?? []) as Frame[]).some(({ kind }) => kind === "message.reacted"),
+  );
+  const chat = frames.findLast(({ t }) => t === "task.snapshot")!;
+  expect(chat.requests).toMatchObject([{ prompt: "Robin was asked about an email." }]);
+  // Told of it, or told to load the older pages again, which have it.
+  expect(told || chat.upToDate !== true).toBe(true);
+});
 
 it.each(["sent", "not-sent", "unconfirmed"] as const)(
   "#3617: with a team, everyone else who has the chat open is told that an email is being sent and then that it ended %s, and is sent the chat anew only for the answer",
@@ -647,6 +750,32 @@ it("#3617: with a team, a Send from a device nobody marked is answered with who 
   });
 });
 
+it("#7457: only the original owner's devices see widget calls in shared task events, history and item reads", async () => {
+  for (const team of [true, false]) {
+    const s = await setup({ team });
+    const { taskId, turnId } = s;
+    const me = await s.enter("marked");
+    const other = await s.enter(team ? "sam" : "phone");
+    const { sequence } = await chatOf(other, taskId);
+    await chatOf(me, taskId);
+    const tools = ["make_widget", "update_widget", "widget_guide"];
+    const input = { design: { name: LETTER.subject }, values: { next: DESK } };
+    for (const tool of tools) {
+      s.step(tool, tool, input, `clawtrate: ${tool}`)("completed", { engineTitle: LETTER.subject });
+    }
+    s.ok("turn.end", { turnId, status: "finished" });
+    s.run();
+    const { items } = await asksForAll(s, other, sequence);
+    expect(items.map((item) => item.engineTool)).toEqual(tools);
+    expect(words(other)).toEqual([]);
+    for (const itemId of tools) {
+      expect(await ask(me, "read", "task.item", { taskId, turnId, itemId })).toMatchObject({
+        value: { item: { input, detail: FOUND, engineTitle: LETTER.subject } },
+      });
+    }
+  }
+});
+
 it.each(Object.keys(ACCOUNT_TOOLS))(
   "#3617: with a team, everyone else sees that a step of %s happened, live and when they open it, and nothing it was given or found",
   async (tool) => {
@@ -716,7 +845,42 @@ it("#3617: with a team, a command or a search that names such a tool is sent to 
       input: { command: title },
     });
   const { items } = await chatOf(kit, s.taskId);
-  expect(items).toEqual(JSON.parse(JSON.stringify(s.record.snapshot(s.taskId).items)));
+  const [command, search] = JSON.parse(JSON.stringify(s.record.snapshot(s.taskId).items));
+  expect(items).toEqual([{ ...command, does: { reads: "rg src" } }, search]);
+});
+
+it("#6643: what a command reads goes with the command, and never with a step withheld from someone", async () => {
+  const s = await setup();
+  s.connects();
+  const [me, kit] = [await s.enter("me"), await s.enter("kit")];
+  const title = "cat orders/week.txt && rm orders/old.txt";
+  const step = (itemId: string, more: Frame = {}) =>
+    s.ok("turn.item", {
+      ...{ turnId: s.turnId, itemId, kind: "command", status: "completed", title, detail: "Six" },
+      ...{ input: { command: title, description: "Read the week's orders" }, ...more },
+    });
+  const live = async (peer: Peer, itemId: string) => {
+    await caughtUp(peer);
+    return peer.texts.filter((text) => text.includes(`"${itemId}"`)).join("\n");
+  };
+  for (const peer of [me, kit]) await chatOf(peer, s.taskId);
+  step("open");
+  // One the engine proved to be its own tool that uses a connected account.
+  step("withheld", { engineTool: "read_gmail" });
+  const does = { changes: "Delete orders/old.txt" };
+  for (const peer of [me, kit]) expect(await live(peer, "open")).toContain(JSON.stringify(does));
+  expect(await live(me, "withheld")).toContain(JSON.stringify(does));
+  const sent = await live(kit, "withheld");
+  expect(sent).toMatch(/"title":"mcp__clawtrate__read_gmail"/);
+  const held = async (peer: Peer) => (await chatOf(peer, s.taskId)).items;
+  expect(await held(me)).toMatchObject([{ does }, { does }]);
+  const [open, withheld] = await held(kit);
+  expect(open).toMatchObject({ title, does });
+  expect(withheld).toMatchObject({ title: "mcp__clawtrate__read_gmail", detail: null });
+  for (const said of [sent, JSON.stringify(withheld)])
+    expect(said).not.toMatch(/"does"|orders|old\.txt|Read the week/);
+  // It is worked out as it is sent: the record keeps the call alone.
+  expect(JSON.stringify(s.record.eventsAfter(0))).not.toContain('"does"');
 });
 
 it("#3617: with a team, a step of a program that titles its calls as it likes is sent to everyone else as a tool call alone, once the engine knows an account", async () => {
@@ -1139,5 +1303,56 @@ it("#3617: with a team, a brief's list says a draft, a reading and the account w
     s.answers("read", "decline");
     s.asksAccount();
     expect(listed(s)?.prompt).toBe(account);
+  }
+});
+
+it("#5980: with a team, a page of history is measured by what each person is sent of it", async () => {
+  const s = await setup();
+  s.step("read-1", "read_gmail", { account: DESK })("completed");
+  const command = { turnId: s.turnId, itemId: "ls", kind: "command", title: "ls" };
+  s.ok("turn.item", { ...command, status: "completed", detail: "Six files" });
+  s.ok("turn.end", { turnId: s.turnId, status: "finished" });
+  s.run();
+  const before = s.record.snapshot(s.taskId).messages.at(-1)!.id;
+  const large = (itemId: string) =>
+    s.db
+      .prepare("UPDATE items SET detail_json = ? WHERE id = ?")
+      .run(JSON.stringify("y".repeat(4 * 1024 * 1024)), itemId);
+  const [marked, sam] = [await s.enter("marked"), await s.enter("sam")];
+  // What an app says of who asks counts for nothing.
+  const read = (peer: Peer) =>
+    ask(peer, "read", "task.history", { taskId: s.taskId, before, accountsClosed: true });
+
+  large("read-1");
+  expect(await read(marked)).toEqual({ ok: false, reason: "too large" });
+  const { ok, value } = await read(sam);
+  expect(ok).toBe(true);
+  expect(value!.items).toMatchObject([{ id: "read-1", detail: null }, { detail: "Six files" }]);
+
+  large("ls");
+  expect(await read(sam)).toEqual({ ok: false, reason: "too large" });
+});
+
+it("#8612: that a run went without its bot's accounts is said to the owner, and with a team to nobody else", async () => {
+  for (const team of [false, true]) {
+    const s = await setup({ team });
+    const told = async (who: Who) => {
+      const peer = await s.enter(who);
+      await chatOf(peer, s.taskId);
+      const before = peer.texts.length;
+      const { events } = s.ok("turn.notice", { taskId: s.taskId, accountsOff: true });
+      // What is kept says nothing of accounts, as an older engine sends it to anyone.
+      expect(JSON.stringify(events)).not.toMatch(/account/i);
+      await caughtUp(peer);
+      // As it happened, and as the chat is sent anew.
+      const live = peer.texts.slice(before).join("\n").includes("connected accounts");
+      const { messages } = await chatOf(peer, s.taskId);
+      const lines = messages.filter(({ text }) => String(text).includes("connected accounts"));
+      expect(lines.every(({ line }) => line === null)).toBe(true);
+      return [live, lines.length > 0];
+    };
+    for (const who of ["me", "marked"] as const) expect(await told(who)).toEqual([true, true]);
+    for (const who of team ? OTHERS : (["phone"] as const))
+      expect(await told(who), who).toEqual([!team, !team]);
   }
 });

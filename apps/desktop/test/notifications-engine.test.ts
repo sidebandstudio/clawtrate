@@ -11,6 +11,7 @@ import { startHostRuntime, type EngineHostRuntime } from "../src/host/runtime.ts
 import {
   electronNotifier,
   followEngine,
+  SAY_MISSED_MS,
   startNotifications,
   type SystemNotifier,
 } from "../src/main/notifications.ts";
@@ -150,11 +151,41 @@ async function notificationsOn(
       for (const timer of timers.splice(0))
         if (!timer.cleared && timer.ms === NOTICE_SETTLE_MS) timer.run();
     },
+    /** What was asked while its computer couldn't be reached is said. */
+    sayMissed() {
+      for (const timer of timers.splice(0))
+        if (!timer.cleared && timer.ms === SAY_MISSED_MS) timer.run();
+    },
   };
 }
 
 describe("system notifications on the engine", () => {
-  it("a turn that finishes in a background task notifies once", async () => {
+  it("#8399: Finished still shows for the open chat when the window is not focused", async () => {
+    const turn = gate();
+    const engine = await engineAt(
+      join(tempDir("notify-engine-"), "home"),
+      [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Tidied."] },
+        ],
+      ],
+      turn.clock,
+    );
+    const runtime = await runtimeOn(engine);
+    const app = await notificationsOn(runtime);
+    const { botId, key } = await startTask(runtime);
+    await until(runtime, (state) => rowOf(state, key)?.status === "running");
+    app.notifications.showing(botId);
+    turn.open();
+    await until(runtime, (state) => rowOf(state, key)?.status === "done");
+    app.settle();
+    expect(rowOf(runtime.client.state, key)?.unread).toBe(false);
+    expect(app.shown.map((each) => each.body)).toEqual(["Notes\nFinished."]);
+    expect(app.shown[0]!.closed).toBe(false);
+  });
+
+  it.each(["here", "elsewhere"])("#8399: Finished goes when read %s", async (where) => {
     const turn = gate();
     const engine = await engineAt(
       join(tempDir("notify-engine-"), "home"),
@@ -170,17 +201,22 @@ describe("system notifications on the engine", () => {
     const app = await notificationsOn(runtime);
     const { session, key } = await startTask(runtime);
     await until(runtime, (state) => rowOf(state, key)?.status === "running");
-    // Nobody has it open.
+    // The rename's answer confirms the engine received the close before the bot replies.
     await session.apply({ type: "closeSession", key });
+    await session.apply({ type: "renameTask", key, label: "Inbox", stamp: stamp(runtime) });
     turn.open();
     await until(runtime, (state) => rowOf(state, key)?.status === "done");
     app.settle();
-    expect(app.shown.map((each) => each.body)).toEqual(["Notes\nFinished."]);
-    // What follows on the list says nothing more of it.
-    await session.apply({ type: "markTask", key, unread: false, opened: true });
+    expect(app.shown.map((each) => each.body)).toEqual(["Inbox\nFinished."]);
+    expect(rowOf(runtime.client.state, key)?.unread).toBe(true);
+    expect(app.shown[0]!.closed).toBe(false);
+    const reader = where === "here" ? runtime : await runtimeOn(engine);
+    await until(reader, (state) => rowOf(state, key)?.unread);
+    await reader.session({}).apply({ type: "markTask", key, unread: false, opened: true });
     await until(runtime, (state) => rowOf(state, key)?.unread === false);
     app.settle();
     expect(app.shown).toHaveLength(1);
+    expect(app.shown[0]!.closed).toBe(true);
   });
 
   it("a question notifies once, and choosing it opens its task", async () => {
@@ -554,7 +590,7 @@ describe("system notifications on the engine", () => {
     expect(center.bodies()).toEqual([]);
   });
 
-  it("a reconnect's catch-up notifies nothing new, nor anything again after the engine restarts", async () => {
+  it("#7365: a question asked while the connection was away is said once it has been back a moment, and not again after the engine restarts", async () => {
     const home = join(tempDir("notify-engine-"), "home");
     const turn = gate();
     const engine = await engineAt(
@@ -572,15 +608,16 @@ describe("system notifications on the engine", () => {
     const { key } = await startTask(runtime);
     await until(runtime, (state) => rowOf(state, key)?.status === "running");
 
-    // Away while the turn goes on to ask: back, the question is there, and nothing shows.
+    // Away while the turn goes on to ask: back, the question is there, and is said a moment later.
     runtime.detach();
     const watcher = await runtimeOn(engine);
     turn.open();
     await until(watcher, (state) => rowOf(state, key)?.waitingFor === "question");
     await runtime.reattach({ port: engine.port, ownerSecret: SECRET, engineId: engine.engineId });
     await until(runtime, (state) => rowOf(state, key)?.waitingFor === "question");
-    app.settle();
     expect(app.shown).toEqual([]);
+    app.sayMissed();
+    expect(app.shown.map(({ body }) => body)).toEqual(["Notes\nHas a question for you."]);
 
     // The engine starts again in its folder: whatever it holds of the task, nothing shows again.
     runtime.detach();
@@ -595,8 +632,8 @@ describe("system notifications on the engine", () => {
         state.discovery.tasksRead?.connectedAt === state.connection.connectedAt &&
         rowOf(state, key),
     );
-    app.settle();
-    expect(app.shown).toEqual([]);
+    app.sayMissed();
+    expect(app.shown).toHaveLength(1);
   });
 
   it("opening on a task that was already waiting notifies nothing", async () => {

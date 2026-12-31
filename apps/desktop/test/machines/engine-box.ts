@@ -3,9 +3,10 @@
 // and a fake transport answers the package's commands as the box would. Nothing runs `ssh`, and
 // nothing dials anything but that engine's loopback port.
 import { ScriptedAgent } from "@clawtrate/agents";
-import type { ClawtrateState } from "@clawtrate/core";
+import { botMainConversation, type ClawtrateState } from "@clawtrate/core";
 import { startEngine } from "@clawtrate/engine";
 import { askControlWithin } from "@clawtrate/engine/control";
+import type { DeviceSummary } from "@clawtrate/engine/wire";
 import {
   createEngineClient,
   createEngineSession,
@@ -13,17 +14,21 @@ import {
   type EngineSocket,
 } from "@clawtrate/engine-client";
 import {
+  ENGINE_KEY_SCRIPT,
   INSTALL_SCRIPT,
   LOOK_COMMAND,
   PAIR_SCRIPT,
   PHONE_PAIR_SCRIPT,
-  REMOVE_SCRIPT,
+  CHECKED_PAIR,
+  CHECKED_REMOVE,
+  REMOVAL_STATUS_SCRIPT,
   scriptCommand,
   SERVICE_INSTALL_SCRIPT,
-  SERVICE_UNINSTALL_SCRIPT,
+  CHECKED_UNINSTALL,
   STATUS_SCRIPT,
   TRUE_COMMAND,
-  TUNNEL_OFF_SCRIPT,
+  UNSETTLED,
+  CHECKED_TUNNEL_OFF,
   TUNNEL_ON_SCRIPT,
   UPDATE_BEGUN,
   UPDATE_NOW_SCRIPT,
@@ -33,8 +38,10 @@ import {
   type Transport,
 } from "@clawtrate/machines";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { connect as dial, createServer, Server, type Socket } from "node:net";
 import { join } from "node:path";
+import { setTimeout as later } from "node:timers/promises";
 import { onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { saysWhere } from "../../../../test/says-where.ts";
@@ -73,7 +80,11 @@ export const stampOf = ({ connection: { gatewayId, target } }: ClawtrateState) =
 export async function socketInFront(port: number) {
   const socketPath = join(tempDir("f-"), "e.sock");
   const open = new Set<Socket>();
+  /** The app's end of each. */
+  const locals = new Set<Socket>();
+  let frozen = false;
   const server = createServer((local) => {
+    locals.add(local.on("close", () => locals.delete(local)));
     const remote = dial(port, "127.0.0.1");
     const end = () => {
       local.destroy();
@@ -86,7 +97,8 @@ export async function socketInFront(port: number) {
         end();
       });
     }
-    local.pipe(remote).pipe(local);
+    if (frozen) local.pause();
+    else local.pipe(remote).pipe(local);
   });
   await new Promise<void>((resolve) => server.listen(socketPath, resolve));
   let closed: Promise<void> | null = null;
@@ -96,7 +108,20 @@ export async function socketInFront(port: number) {
       server.close(() => resolve());
     }));
   onTestFinished(close);
-  return { socketPath, close };
+  /** Nothing passes any more, either way, and nothing is closed: the network is gone. */
+  const freeze = () => {
+    frozen = true;
+    for (const socket of open) socket.unpipe().pause();
+  };
+  /** Bytes that still reach the app once it is frozen. */
+  const arrives = (chunk: Buffer) => {
+    for (const local of locals) local.write(chunk);
+  };
+  /** Its open connections end, and it still takes new ones. */
+  const cut = () => {
+    for (const socket of open) socket.destroy();
+  };
+  return { socketPath, close, freeze, arrives, cut };
 }
 
 /**
@@ -304,6 +329,7 @@ export async function engineBox(
     | "markTerminal"
     | "markAdministrator"
     | "markProgram"
+    | "people"
   > & { home?: string; port?: number } = {},
   runs = agents(),
 ) {
@@ -328,15 +354,17 @@ export async function engineBox(
   onTestFinished(() => owner.stop());
   void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
   await until(owner.store, (state) => state.connection.status === "connected");
-  const devices = async () =>
-    (await owner.read("devices.list", {})) as { id: string; name: string }[];
+  const devices = async () => (await owner.read("devices.list", {})) as DeviceSummary[];
   /**
    * The engine goes and starts again on the same home and port, as its own update restarts it: the
    * forward in front of it stays, and a dial meanwhile is ended, as one to an engine that isn't
    * back. It is back once `away` settles, or is done, called while no engine holds the record. The
-   * test holds the port in between (`holdPort`).
+   * test holds the port in between (`holdPort`). `moves`: it comes back on another port.
    */
-  const restart = async (away: Promise<unknown> | (() => void) = Promise.resolve()) => {
+  const restart = async (
+    away: Promise<unknown> | (() => void) = Promise.resolve(),
+    moves = false,
+  ) => {
     const { port } = engine;
     const hold = holdPort(port);
     try {
@@ -344,10 +372,13 @@ export async function engineBox(
       await hold.held();
       await (typeof away === "function" ? away() : away);
       hold.giveBack();
-      engine = await started(port);
+      // A free one, while the test still holds its own.
+      engine = await started(moves ? 0 : port);
     } finally {
       hold.end();
     }
+    if (moves)
+      void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws`, engineId: engine.engineId });
   };
   return {
     get engine() {
@@ -376,6 +407,35 @@ export async function seedBox(owner: EngineClient, name = "Ada") {
   });
   await until(owner.store, (state) => state.bots.some((bot) => bot.name === name));
   session.dispose();
+}
+
+/**
+ * The app's chat with the first bot of the machine in use, whose engine's owner is `owner`: `send`
+ * settles as the app's send does, and `received` with how often that engine has the words, once it
+ * has them.
+ */
+export async function chat(
+  app: {
+    client: { state: ClawtrateState; store: Parameters<typeof until>[0] };
+    session(asks: object): Pick<ReturnType<typeof createEngineSession>, "apply" | "dispose">;
+  },
+  owner: EngineClient,
+) {
+  const { id } = await until(app.client.store, (state) => state.bots[0]);
+  const { key } = botMainConversation(id, app.client.state.tasksByBot[id] ?? []);
+  const [mine, theirs] = [app.session({}), createEngineSession(owner)];
+  onTestFinished(() => [mine, theirs].forEach((each) => each.dispose()));
+  await mine.apply({ type: "openSession", key });
+  await theirs.apply({ type: "openSession", key });
+  return {
+    send: (text: string) =>
+      mine.apply({ type: "sendMessage", key, text, attachmentIds: [], mode: "auto" }),
+    received: (text: string) =>
+      until(owner.store, ({ transcripts }) => {
+        const all = transcripts[key]?.items.filter(({ role }) => role === "user") ?? [];
+        return all.filter((item) => JSON.stringify(item.blocks).includes(text)).length || false;
+      }),
+  };
 }
 
 export const PKG: ReleasePackage = {
@@ -422,6 +482,9 @@ export type Say = {
   service?: Record<string, unknown>;
   /** The engine there doesn't run. */
   stopped?: boolean;
+  missingProgram?: boolean;
+  missingRecord?: boolean;
+  unsettled?: boolean;
   /** Another engine's id, in place of its own, as `status` there says it. */
   engineId?: string;
   /** What the engine's own update there prints as it ends, or that it is cut off; it has begun. */
@@ -442,15 +505,27 @@ export type Say = {
   /** The port its engine says it is on, in place of its own: the test dials it by its own. */
   port?: number;
   /** The engine's key, as `pair` says it with a code; an engine from before says none. */
-  key?: string;
+  key?: string | undefined;
+  /**
+   * `pair --renew-for`: without it, the engine makes a new key, which `pair` says from then on.
+   * `cut`: it does, and `ssh` ends before the answer; `held`: it does, and an abort ends the wait
+   * for the answer; `refused`: it can't.
+   */
+  newKey?: "cut" | "held" | "refused";
   /** The owner of the engine that makes the codes `pair` says, in place of the box's own. */
   owner?: EngineClient;
   /** The port each forward leads to, in place of its engine's. */
   leadsTo?: number;
+  /** A forward the app ended is gone only once this settles, as when `ssh` is slow to end. */
+  endsLate?: Promise<void>;
+  /** As on Windows: each forward is dialled by a stream of its own, and nothing is held. */
+  streams?: boolean;
+  /** How long each such stream signs in before it leads anywhere, with nothing said meanwhile. */
+  signInMs?: number;
   /** Holds each forward until it settles, as a machine still starting holds the first connection. */
   hold?: Promise<void>;
   /**
-   * The call `at` (by default `status`) first asks for Tailscale SSH's check with this page, as the
+   * The call `at` (by default `status`; `dial`, each dial of a stream) first asks for Tailscale SSH's check with this page, as the
    * app's transport reads its banner, then waits for `answered`: `approved` goes on, `expired`
    * answers as a call that timed out. An abort ends the wait.
    */
@@ -489,7 +564,7 @@ const json = (value: unknown) => answer({ stdout: `${JSON.stringify(value)}\n` }
 /**
  * A transport whose box is `box`, answering as `say` says at each call (a test may change it). It
  * records what ran, by a short name (`true`, `look`, `install`, `service`, `tunnel-on`, `status`,
- * `forward`, `pair`, `phone`, `update` (`--now`), `update-waits`, `close`, `tunnel-off`,
+ * `forward`, `pair`, `phone`, `new-key`, `update` (`--now`), `update-waits`, `close`, `tunnel-off`,
  * `uninstall`, `remove`; `key`, its SSH key read), each code `pair` made, what the box's engine let
  * in when removal started, and the lines in the known hosts (`kept`).
  */
@@ -509,6 +584,9 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
   const devicesAtRemoval: { id: string; name: string }[][] = [];
   /** Each forward held: its socket, and how it ends by itself. */
   const forwards: { front: Awaited<ReturnType<typeof socketInFront>>; end(): void }[] = [];
+  /** Each stream dialled, in order. */
+  const dials: Socket[] = [];
+  onTestFinished(() => dials.forEach((stream) => stream.destroy()));
   let uninstalled = false;
   const named: Record<string, string> = {
     [TRUE_COMMAND]: "true",
@@ -518,12 +596,18 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
     [scriptCommand(STATUS_SCRIPT, [])]: "status",
     [scriptCommand(PAIR_SCRIPT, [])]: "pair",
     [scriptCommand(PHONE_PAIR_SCRIPT, [])]: "phone",
-    [scriptCommand(TUNNEL_OFF_SCRIPT, [])]: "tunnel-off",
-    [scriptCommand(SERVICE_UNINSTALL_SCRIPT, [])]: "uninstall",
-    [scriptCommand(REMOVE_SCRIPT, [])]: "remove",
+    [scriptCommand(ENGINE_KEY_SCRIPT, [box.engine.engineId])]: "new-key",
+    [scriptCommand(REMOVAL_STATUS_SCRIPT, [])]: "status",
+    [scriptCommand(CHECKED_PAIR, [box.engine.engineId, "running"])]: "pair",
+    [scriptCommand(CHECKED_REMOVE, [box.engine.engineId, "stopped"])]: "remove",
     [scriptCommand(UPDATE_NOW_SCRIPT, [])]: "update",
     [scriptCommand(UPDATE_SCRIPT, [])]: "update-waits",
   };
+  for (const state of ["running", "stopped"]) {
+    const args = [box.engine.engineId, state];
+    named[scriptCommand(CHECKED_TUNNEL_OFF, args)] = "tunnel-off";
+    named[scriptCommand(CHECKED_UNINSTALL, args)] = "uninstall";
+  }
   const installing = scriptCommand(INSTALL_SCRIPT, []);
   /** Each `onCheck` a call was given, as `ssh` could still call it late. */
   const onChecks: ((link: string) => void)[] = [];
@@ -578,9 +662,18 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
         case "tunnel-on":
           return answer({ code: 1 });
         case "status":
+          if (say.missingProgram) return answer({ code: 127 });
+          if (say.unsettled && command === scriptCommand(REMOVAL_STATUS_SCRIPT, []))
+            return answer({ code: UNSETTLED });
           return json(
             uninstalled || say.stopped
-              ? { running: false }
+              ? {
+                  running: false,
+                  ...(command === scriptCommand(REMOVAL_STATUS_SCRIPT, []) &&
+                    !say.missingRecord && {
+                      engineId: say.engineId ?? box.engine.engineId,
+                    }),
+                }
               : {
                   running: true,
                   port: say.port ?? box.engine.port,
@@ -603,6 +696,22 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
             engineId: box.engine.engineId,
             ...(say.key !== undefined && { key: say.key }),
           });
+        }
+        case "new-key": {
+          if (
+            say.newKey === "refused" ||
+            (say.engineId ?? box.engine.engineId) !== box.engine.engineId
+          )
+            return answer({ code: 1 });
+          const { key } = (await box.owner.call("key.renew", {})) as { key: string };
+          say.key = key;
+          if (say.newKey === "cut") return answer({ code: 255 });
+          if (say.newKey === "held")
+            return new Promise<Answer>((_, reject) => {
+              const signal = options.signal!;
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
+          return answer();
         }
         case "phone":
           if (say.phone === "wait")
@@ -686,10 +795,45 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
       kept.push(line);
       return true;
     },
-    async forward() {
+    async forward(_name, _port, { onCheck }) {
       calls.push("forward");
       if (say.hold) await say.hold;
       if (say.down || refusal()) return { state: "forward-failed", answer: answer({ code: 255 }) };
+      if (say.streams) {
+        const own: Socket[] = [];
+        let end: (answer: Answer) => void = () => {};
+        const ended = new Promise<Answer>((resolve) => (end = resolve));
+        return {
+          state: "forwarded",
+          socketPath: null,
+          dial() {
+            const asked = say.check?.at === "dial" ? say.check : null;
+            if (asked) onCheck?.(asked.link);
+            const stream = dial({
+              host: "box.example",
+              port: say.leadsTo ?? box.engine.port,
+              lookup: (_host, options, done) =>
+                void Promise.resolve(asked?.answered ?? later(say.signInMs ?? 0)).then(
+                  (outcome) => {
+                    if (outcome === "expired" || say.down) stream.destroy();
+                    else if (options.all) done(null, [{ address: "127.0.0.1", family: 4 }]);
+                    else done(null, "127.0.0.1", 4);
+                  },
+                ),
+            });
+            stream.on("error", () => {});
+            dials.push(stream);
+            own.push(stream);
+            return stream;
+          },
+          ended,
+          close: async () => {
+            calls.push("close");
+            for (const stream of own) stream.destroy();
+            end(answer({ code: null }));
+          },
+        };
+      }
       const front = await socketInFront(say.leadsTo ?? box.engine.port);
       let end: (answer: Answer) => void = () => {};
       const ended = new Promise<Answer>((resolve) => (end = resolve));
@@ -701,6 +845,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
         close: async () => {
           calls.push("close");
           await front.close();
+          await say.endsLate;
           end(answer({ code: null }));
         },
       };
@@ -714,9 +859,15 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
   };
   /** The forward drops on its own, as when the network goes: its socket ends, then `ssh`. */
   const drop = async () => {
+    if (say.streams) {
+      const open = dials.filter((stream) => !stream.closed);
+      await Promise.all(open.map((stream) => once(stream.destroy(), "close")));
+      // The app's socket ends right after its stream.
+      return new Promise<void>((resolve) => void setImmediate(resolve));
+    }
     const forward = forwards.at(-1)!;
     await forward.front.close();
     forward.end();
   };
-  return { transport, say, calls, codes, kept, devicesAtRemoval, forwards, drop, onChecks };
+  return { transport, say, calls, codes, kept, devicesAtRemoval, forwards, dials, drop, onChecks };
 }

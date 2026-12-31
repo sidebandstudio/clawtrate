@@ -191,6 +191,8 @@ test("#4320: a person has a bot ask first before it changes routines, and takes 
     await settings.getByRole("button", { name: "Add", exact: true }).click();
     const asked = settings.getByTestId("bot-ask-first-tools");
     await expect(asked).toContainText("Change routines");
+    // The engine's word for it: this bot may change any file.
+    await expect(asked).toContainText("Bypassable");
     await expect.poll(() => bot()?.askFirst).toHaveLength(6);
     // A fresh page reads it back from the engine.
     await page.reload();

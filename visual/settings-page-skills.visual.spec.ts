@@ -83,7 +83,7 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
         for (const name of ["Otto", "Quartermaster of the Family Calendar"]) {
           const line = botRow(page, name).locator(".sp-line");
           await expect(line).toContainText("The next run tries again.");
-          await expect(line).not.toContainText("From its next run");
+          await expect(line).not.toContainText("Used from the next run that starts on its own.");
           const cut = await line.evaluate(
             (each) =>
               each.scrollWidth > each.clientWidth || each.scrollHeight > each.clientHeight + 1,
@@ -93,6 +93,75 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
         await picture(page, `settings-page-skills-left-${theme}-${size.name}.png`);
       });
     });
+
+for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
+  test.describe(`failed skill removals in Settings at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#2112: Skills names the bot that kept a copy after Off and Delete", async ({ page }) => {
+      const skills = await openSkills(page, "dark", "removal");
+      const deleted = skills.getByTestId("skills-deleted");
+      await deleted.locator("summary").click();
+      const tide = skills.getByRole("button", { name: /^tide-table/u });
+      const check = async (row: Locator, outcome: string) => {
+        await expect(row).toContainText("Otto");
+        const line = row.locator(".sp-line");
+        await expect(line).toContainText(`the bot ${outcome}. The next run tries again.`);
+        expect(
+          await line.evaluate(
+            (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+          ),
+        ).toBe(true);
+      };
+      await check(tide, "can still use it");
+      await check(
+        deleted.locator(".sp-row", { hasText: "trip-costs" }),
+        "may still be able to use it",
+      );
+      await picture(page, `settings-page-skills-removal-dark-${size.name}.png`);
+      await tide.click();
+      const row = botRow(page, "Otto");
+      await check(row, "can still use it");
+      await expect(row).not.toContainText("Off from the next run that starts on its own.");
+      await row.scrollIntoViewIfNeeded();
+      await picture(page, `settings-page-skills-removal-bot-dark-${size.name}.png`);
+    });
+  });
+
+for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
+  test.describe(`bots' own skills that wait in Settings at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#2112: a skill's page and Deleted say which bot's own skill is still in its archive, and why", async ({
+      page,
+    }) => {
+      const skills = await openSkills(page, "dark", "waiting");
+      const deleted = skills.getByTestId("skills-deleted");
+      await deleted.locator("summary").click();
+      const harbor = deleted.locator(".sp-row", { hasText: "harbor-guide" });
+      await expect(harbor).toContainText("Otto The bot's own skill is still in its archive");
+      await picture(page, `settings-page-skills-waiting-dark-${size.name}.png`);
+      const open = (name: RegExp) => skills.getByRole("button", { name }).first().click();
+      await open(/^trip-costs/u);
+      // On for the bot and up to date, under another name than its own had.
+      await expect(botRow(page, "Marlow").locator(".sp-line")).toContainText(
+        "holiday-costs: The bot's own skill is still in its archive. The bot's next run tries to put it back.",
+      );
+      await page.getByRole("button", { name: "Back to Skills" }).click();
+      await open(/^tide-table/u);
+      const line = botRow(page, "Otto").locator(".sp-line");
+      await expect(line).toContainText("Has its own tide-table.");
+      await expect(line).toContainText("Codex doesn't see the newer skill now.");
+      await expect(botRow(page, "Quartermaster")).not.toContainText("archive");
+      expect(
+        await line.evaluate(
+          (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+        ),
+      ).toBe(true);
+      await line.scrollIntoViewIfNeeded();
+      await picture(page, `settings-page-skills-waiting-bot-dark-${size.name}.png`);
+    });
+  });
 
 /** Tall enough for a whole page. */
 const WIDE = { ...SIZES[0]!, height: 1300 };
@@ -174,6 +243,12 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
           .click();
         await expect(heading(page)).toHaveText("trip-costs");
         await expect(heading(page)).toBeFocused();
+        await expect(skills.getByRole("switch", { name: "Juniper" })).toHaveAccessibleDescription(
+          "research",
+        );
+        await expect(skills.getByRole("switch", { name: "Marlow" })).toHaveAccessibleDescription(
+          "Follows its own changes.",
+        );
         await expect(page.getByTestId("skill-says")).toContainText("scripts/convert.py");
         await picture(page, name("skill"));
         await skills.getByRole("button", { name: "Edit trip-costs" }).click();
@@ -251,7 +326,9 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
         await page.getByRole("button", { name: "Use the shared one" }).click();
         await expect(pip).toBeFocused();
         await expect(pip).toHaveAttribute("aria-checked", "true");
-        await expect(skills).toContainText("Pip uses the shared one from its next run.");
+        await expect(skills).toContainText(
+          "Pip uses the shared one from the next run that starts on its own.",
+        );
         await skills.getByRole("button", { name: "Undo" }).click();
         await expect(heading(page)).toBeFocused();
         await expect(pip).toHaveAttribute("aria-checked", "false");
@@ -314,12 +391,17 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
         const skills = await openSkills(page, theme, "own");
         await picture(page, name("own"));
         await skills.getByRole("button", { name: /^proofread/u }).click();
+        await expect(page.getByTestId("skill-says")).toBeVisible();
+        await expect(botRow(page, "Marlow").locator(".sp-line")).toHaveText("editing");
+        await picture(page, name("owner"));
         await skills.getByRole("switch", { name: "Otto" }).click();
         await expect(skills.getByRole("switch", { name: "Marlow" })).toHaveAttribute(
           "aria-checked",
           "true",
         );
-        await expect(botRow(page, "Otto")).toContainText("From its next run");
+        await expect(botRow(page, "Otto")).toContainText(
+          "Used from the next run that starts on its own.",
+        );
         await page.getByRole("button", { name: "Back to Skills" }).click();
         await expect(
           skills

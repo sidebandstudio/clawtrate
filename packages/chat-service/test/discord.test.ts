@@ -1,7 +1,14 @@
-import { chatFilePath, type ChatBegun, type ChatDelivery, type ChatStarted } from "@clawtrate/core";
+import {
+  CHAT_GOT_MS,
+  chatFilePath,
+  type ChatBegun,
+  type ChatDelivery,
+  type ChatStarted,
+} from "@clawtrate/core";
 import { generateKeyPairSync } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toDiscordText } from "../src/discord.ts";
+import { MINUTE } from "../src/room.ts";
 import { LINES } from "../src/words.ts";
 import { HIDING } from "./links.ts";
 import { idAt } from "./listener/server.ts";
@@ -9,7 +16,9 @@ import { engineKey, type EngineKey, type StandInEngine } from "./stand-ins.ts";
 import { APP, createWorld, FACE, ORIGIN, type World } from "./world.ts";
 
 const BEA = "800000000000000001";
-const TOKEN = "canary-command-token";
+const PERSON = "Bea Example";
+const TOKEN = "canary.command-token";
+const USERNAME = "canary.command-user";
 let world: World;
 let own: EngineKey;
 let ids: number;
@@ -19,6 +28,11 @@ beforeEach(async () => {
   ids = 0;
 });
 afterEach(() => world.close());
+const later = async (ms: number) => {
+  world.pass(ms);
+  await world.host.tick();
+  await world.host.settled();
+};
 
 const EDIT = `PATCH /webhooks/${APP}/T/messages/@original`;
 const FOLLOW = `POST /webhooks/${APP}/T`;
@@ -35,7 +49,7 @@ const command = (data: object, more: object = {}, user = BEA) =>
       token: TOKEN,
       channel_id: "600000000000000001",
       guild_id: "500000000000000001",
-      member: { user: { id: user, username: "canary-name" } },
+      member: { user: { id: user, username: USERNAME } },
       data,
       ...more,
     },
@@ -70,7 +84,7 @@ const signIn = async (engine: StandInEngine) => {
   const started = await engine.call({ kind: "start", service: "discord" });
   const { request, url } = (started as { value: ChatStarted }).value;
   const browser = await world.open(url);
-  world.discord.people.set("code-1", { id: BEA, global_name: "Bea" });
+  world.discord.people.set("code-1", { id: BEA, global_name: PERSON });
   const state = browser.there!.searchParams.get("state")!;
   const back = await world.get(
     `/discord/return?${new URLSearchParams({ code: "code-1", state })}`,
@@ -127,13 +141,15 @@ describe("Discord", () => {
     expect(there.searchParams.get("redirect_uri")).toBe(`${ORIGIN}/discord/return`);
     expect(finished).toMatchObject({
       ok: true,
-      value: { person: "Bea", places: [{ place: { placeId: BEA, audience: "private" } }] },
+      value: { person: PERSON, places: [{ place: { placeId: BEA, audience: "private" } }] },
     });
     expect(world.discord.calls.map(({ call }) => call)).toEqual([
       "POST /oauth2/token",
       "GET /users/@me",
     ]);
-    expect(world.host.everything()).not.toMatch(/bearer|renews|Bea"/);
+    const kept = world.host.everything();
+    expect(kept).not.toContain(PERSON);
+    expect(kept).not.toMatch(/bearer|renews/);
     expect(world.lines.join() + JSON.stringify(engine.frames)).not.toMatch(/bearer|renews/);
   });
 
@@ -183,22 +199,26 @@ describe("Discord", () => {
   it("#5450: a channel's name goes to the engine with its link command, and is kept nowhere", async () => {
     const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
     const id = "600000000000000001";
+    // The dot keeps the marker out of random base64url ids, even after truncation.
+    const marker = "channel.canary";
+    const long = marker.padEnd(300, marker);
     for (const [channel, name] of [
-      [{ id, type: 0, name: "canary-rota" }, "#canary-rota"],
-      [{ id, type: 5, name: "canary-news" }, "#canary-news"],
-      [{ id, type: 11, name: "canary thread" }, "canary thread"],
-      [{ id, type: 0, name: "x".repeat(300) }, `#${"x".repeat(100)}`],
+      [{ id, type: 0, name: `${marker}-rota` }, `#${marker}-rota`],
+      [{ id, type: 5, name: `${marker}-news` }, `#${marker}-news`],
+      [{ id, type: 11, name: `${marker} thread` }, `${marker} thread`],
+      [{ id, type: 0, name: long }, `#${long.slice(0, 100)}`],
       [{ id, type: 0, name: " " }, ""],
       [{ id, type: 0, name: "\u200B\u2028" }, ""],
-      [{ id, type: 0, name: "\u200Bcanary-dock" }, "#canary-dock"],
-      [{ id, type: 0, name: { text: "canary" } }, ""],
+      [{ id, type: 0, name: `\u200B${marker}-dock` }, `#${marker}-dock`],
+      [{ id, type: 0, name: { text: marker } }, ""],
       [undefined, ""],
     ] as const) {
       const engine = await world.engine();
       const { request } = await signIn(engine);
       await world.post(command(data, { channel }));
       expect(await engine.seen("place")).toMatchObject({ request, name });
-      expect(world.host.everything() + world.lines.join()).not.toMatch(/canary-|canary thread|xxx/);
+      const recorded = world.host.everything() + world.lines.join();
+      for (const secret of [marker, TOKEN, USERNAME]) expect(recorded).not.toContain(secret);
       await engine.call({ kind: "cancel", request });
     }
   });
@@ -389,6 +409,22 @@ describe("Discord", () => {
     expect(engine.deliveries).toHaveLength(1);
   });
 
+  it("#5896: a command and a press that come late carry the time Discord made them", async () => {
+    const engine = await world.engine({}, own);
+    await shared(engine);
+    const at = world.now() - 60_000;
+    const asked = { type: 1, name: "ask", options: [{ type: 3, name: "question", value: "Hm?" }] };
+    await world.post(command(asked, { id: idAt(at) }));
+    const delivery = await engine.seen("event");
+    expect(delivery.sentAt).toBe(at);
+    const button = { type: 3, data: { component_type: 2, custom_id: "post card-1" } };
+    await world.post(command({}, { ...button, id: idAt(at + 1_000) }));
+    const pressed = await engine.seen("event", (one) => one.kind === "press");
+    expect(pressed).toMatchObject({ card: "card-1", press: "post", sentAt: at + 1_000 });
+    // Its answers still have their time from when it came.
+    expect(pressed.reply!.until).toBeGreaterThan(at + 15 * 60_000 + 1_000);
+  });
+
   it("#4187: in a server the person sees a card first, and Post makes it everyone's", async () => {
     const engine = await world.engine({}, own);
     await shared(engine);
@@ -567,8 +603,9 @@ describe("Discord", () => {
     await shared(engine);
     await world.post(ask("send it"));
     const { eventId, threadId } = await engine.seen("event");
-    await vi.waitFor(() => expect(answers()).toHaveLength(1), { timeout: 5_000 });
-    expect(answers()[0]!.body.content).toBe(LINES.unreachable(FACE.name));
+    await world.host.settled();
+    await later(2 * MINUTE + CHAT_GOT_MS);
+    expect(answers().map(({ body }) => body.content)).toEqual([LINES.unreachable(FACE.name)]);
     const at = world.now();
     const given = {
       name: "plan.pdf",
@@ -860,20 +897,51 @@ describe("Discord", () => {
     expect(answers()).toEqual([]);
   });
 
-  it("#4187: someone who isn't linked and an engine that is away each get a line at once", async () => {
+  it("#4187: someone who isn't linked gets a line at once, and of an engine that is away after two minutes", async () => {
     const engine = await world.engine({}, own);
     await link(engine);
     const stranger = await said(ask("me too", "800000000000000002"));
     expect(stranger.value).toMatchObject({
       type: 4,
-      data: { content: LINES.notLinked(), flags: 68 },
+      data: {
+        content: LINES.notLinked(),
+        flags: 68,
+        components: [
+          {
+            type: 1,
+            components: [
+              { type: 2, style: 5, label: "Open Clawtrate", url: `${ORIGIN}/open/discord` },
+            ],
+          },
+        ],
+      },
     });
     engine.socket.close();
     await engine.closed;
     await world.post(ask("anyone?"));
     await world.host.settled();
+    expect(answers()).toEqual([]);
+    await later(2 * MINUTE);
     expect(answers().map(({ body }) => body.content)).toEqual([LINES.unreachable("Otto")]);
     expect(engine.deliveries).toEqual([]);
+  });
+
+  it("#5721: another engine that takes the place over ends a command that waits there, and it says so", async () => {
+    const engine = await world.engine({}, own);
+    await link(engine);
+    engine.socket.close();
+    await engine.closed;
+    await world.post(ask("anyone?"));
+    await world.host.settled();
+    expect(world.waiting()).toHaveLength(1);
+    const other = await world.engine();
+    await link(other, "link-2");
+    await world.host.settled();
+    expect(world.waiting()).toEqual([]);
+    expect(answers().map(({ body }) => body.content)).toEqual([LINES.pressEnded()]);
+    await later(5 * MINUTE);
+    expect(answers()).toHaveLength(1);
+    expect([...other.deliveries, ...(await world.engine({}, own)).deliveries]).toEqual([]);
   });
 
   it("#4187: a question too long for a bot is told so, and doesn't reach it", async () => {

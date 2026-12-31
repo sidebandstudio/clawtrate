@@ -3,10 +3,12 @@
 // before it, reads Codex and Claude Code alone (`KINDS_READ_UNNAMED`). Such an app's fold has no
 // title or name for another kind and throws on its subscription; and a bot on one, with no account
 // it knows, it would show as broken. So that app is sent nothing of another kind: not its
-// subscriptions, its agent rows, its place among the offered agents, its bots or those bots' tasks.
+// subscriptions, its agent rows, its place among the offered agents, its bots or those bots' tasks and apps.
 // The bot runs on, untouched; only what that app is shown changes. A kind the engine adds later is
 // left out the same way, with no change here.
+import type { WidgetSummary } from "@clawtrate/core";
 import type {
+  AppSummary,
   ShellAgent,
   ShellBot,
   ShellConnection,
@@ -18,6 +20,8 @@ import type {
 interface KindsCarried {
   bots: ShellBot[];
   tasks: ShellTask[];
+  apps?: AppSummary[];
+  widgets?: WidgetSummary[];
   subscriptions: ShellSubscription[];
   connections?: ShellConnection[];
   agents?: ShellAgent[];
@@ -41,9 +45,12 @@ export function shellForKinds<T extends KindsCarried>(shell: T, kinds: ReadonlyS
       connections: shell.connections.map((account) => ({
         ...account,
         grants: account.grants.filter((grant) => !left.has(grant.botId)),
+        ...(account.heldBots && { heldBots: account.heldBots.filter((id) => !left.has(id)) }),
       })),
     }),
     tasks: shell.tasks.filter((task) => !left.has(task.botId)),
+    ...(shell.apps && { apps: shell.apps.filter((app) => !left.has(app.botId)) }),
+    ...(shell.widgets && { widgets: shell.widgets.filter((widget) => !left.has(widget.botId)) }),
     subscriptions: shell.subscriptions.filter((each) => reads(each.agent)),
     ...(shell.agents === undefined
       ? {}
@@ -67,6 +74,8 @@ const LISTS: Readonly<Record<string, { list: string; by: "agent" | "botId" | "su
   // What the bots asked from a bot team's chat said and asked for, and where each stands.
   "botTeam.entries": { list: "entries", by: "botId" },
   "botTeam.asked": { list: "asked", by: "botId" },
+  // Who waits for a bot's answer, each by the bot whose chat it is to come to.
+  "bot.teams": { list: "waiting", by: "botId" },
   // Every routine's runs, each with its routine's bot.
   "checkins.runs": { list: "runs", by: "botId" },
   // The runs counted by bot, routine and source, each row with its bot.

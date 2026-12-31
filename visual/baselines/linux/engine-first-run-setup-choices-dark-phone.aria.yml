@@ -1,0 +1,37 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Use your Claude or ChatGPT plan, or choose OpenCode under More agents.
+  - heading "What your bots run on" [level=3]
+  - button "Set up Claude Code and Codex"
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Needs a paid Claude plan. Not on this Mac.
+      - button "Set up Claude Code": Set up
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
+      - button "Set up Codex": Set up
+    - listitem:
+      - button "More agents" [expanded]
+    - listitem:
+      - paragraph: OpenCode
+      - paragraph: Use OpenCode without an account or with your own provider. Not on this Mac.
+      - button "Set up OpenCode": Set up
+    - listitem:
+      - paragraph: Kiro
+      - paragraph: Needs a Kiro account, free or paid. Not on this Mac.
+      - button "Set up Kiro": Set up
+    - listitem:
+      - paragraph: GitHub Copilot
+      - paragraph: Needs a GitHub account with Copilot, free or paid. Not on this Mac.
+      - button "Set up GitHub Copilot": Set up
+  - button "Skip for now"
+  - button "Set up your first bot" [disabled]
+- status

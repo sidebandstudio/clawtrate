@@ -1,7 +1,8 @@
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type AgentSession } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
+  carriedOnLine,
   createTurnRunner,
   ENGINE_PROTOCOL,
   EXCERPT_CHARS,
@@ -19,6 +20,9 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { DECIDERS } from "../src/commands.ts";
+import { briefOf } from "../src/devices/brief.ts";
+import { cutAtWord } from "../src/tasks/commands.ts";
+import { drawnWords } from "../src/tasks/words.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Peer } from "./socket.ts";
@@ -303,27 +307,59 @@ describe("archiving and deleting", () => {
     expect(listed(record, running)).toBeUndefined();
   });
 
-  it("stops as a stop does: a queued turn goes with its message", () => {
+  it("#5883: a late message holds off Stop and settle until taken back", () => {
     const record = testRecord();
     const taskId = newTask(record);
     const running = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
     run(record, "turn.begin", { turnId: running, canSteer: false });
-    say(record, taskId, "Waiting");
+    const waiting = () => record.readers()["task.waiting"]!({ taskId });
+    expect(waiting()).toEqual({ value: { count: 0, last: null } });
+    const messageId = String(say(record, taskId, "Waiting").events[0]?.payload.messageId);
+    const refused = run(record, "task.archive", { taskId, stop: true });
+    expect(refused.receipt).toMatchObject({
+      status: "refused",
+      refusedKind: null,
+      error: "You have a message waiting in this chat. Edit or cancel it first.",
+    });
+    expect(refused.events).toEqual([]);
+    expect(waiting()).toEqual({ value: { count: 1, last: messageId } });
+    expect(record.snapshot(taskId).messages.map((m) => m.text)).toEqual(["Hi", "Waiting"]);
+    run(record, "queued.take-back", { messageId });
     const archived = run(record, "task.archive", { taskId, stop: true });
-    expect(archived.events.map((event) => event.kind)).toEqual([
-      "turn.stopping",
-      "turn.cancelled",
-      "task.archived",
-    ]);
-    const shown = record.snapshot(taskId);
-    expect(shown.messages.map((message) => message.text)).toEqual(["Hi"]);
-    expect(shown.turns.map((turn) => turn.status)).toEqual(["running"]);
+    expect(archived.events.map((event) => event.kind)).toEqual(["turn.stopping", "task.archived"]);
+    run(record, "task.restore", { taskId });
+    expect(record.snapshot(taskId).messages.map((m) => m.text)).toEqual(["Hi"]);
+  });
 
-    // A task with only a queued turn is left as it was before the message, not stopped.
-    const queued = newTask(record);
-    say(record, queued, "Never seen");
-    run(record, "task.archive", { taskId: queued, stop: true });
-    expect(record.snapshot(queued)).toMatchObject({ task: { status: "idle" }, messages: [] });
+  it("#5883: a waiting message outside the page counts, even as the only turn left", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const send = (text: string) => String(say(record, taskId, text).events[0]?.payload.messageId);
+    const first = send("First");
+    const last = send("Last");
+    expect(run(record, "task.archive", { taskId, stop: true }).receipt).toMatchObject({
+      status: "refused",
+      error: "You have messages waiting in this chat. Edit or cancel them first.",
+    });
+    expect(record.snapshot(taskId, 1).messages.map((m) => m.id)).toEqual([last]);
+    const read = (messageId: string) => record.readers()["task.waiting"]!({ taskId, messageId });
+    expect(read(first)).toEqual({ value: { count: 2, last } });
+    run(record, "queued.take-back", { messageId: last });
+    expect(read(first)).toMatchObject({
+      value: { count: 1, last: first, message: { id: first, text: "First" } },
+    });
+    // #6649: with when it was written, for its place among those taken back.
+    const { createdAt } = record.snapshot(taskId).messages.find((m) => m.id === first)!;
+    expect(read(first)).toMatchObject({ value: { message: { createdAt } } });
+    // #6804: and the command that sent it, as every read of the chat says.
+    const { commandId } = record.snapshot(taskId).messages.find((m) => m.id === first)!;
+    expect(read(first)).toMatchObject({ value: { message: { commandId } } });
+    expect(run(record, "task.archive", { taskId, stop: true }).receipt.status).toBe("refused");
+    // Stopped, it waits no more, and stays in the chat (#6218).
+    run(record, "turn.stop", { turnId: record.snapshot(taskId).turns[0]!.id });
+    expect(read(first)).toMatchObject({ value: { count: 0, last: null } });
+    expect(record.snapshot(taskId).messages).toMatchObject([{ id: first, text: "First" }]);
+    expect(run(record, "task.archive", { taskId, stop: true }).receipt.status).toBe("accepted");
   });
 
   it("takes no message or answer once archived, and is never marked unread", async () => {
@@ -351,7 +387,7 @@ describe("archiving and deleting", () => {
     const refused = "That task is archived. Restore it first.";
     expect(run(record, "message.send", { taskId, text: "More" }).receipt.error).toBe(refused);
 
-    // What a stopping turn still asks, and still says, after the archive.
+    // A stopping turn's new question isn't opened after the archive; what it still says is kept.
     const other = newTask(record);
     const late = String(say(record, other, "Go").events[0]?.payload.startsTurn);
     run(record, "turn.begin", { turnId: late, canSteer: false });
@@ -364,10 +400,12 @@ describe("archiving and deleting", () => {
       options: [],
       status: "open",
     });
+    expect(record.snapshot(other).requests).toEqual([]);
     const answer = { text: "Yes" };
-    expect(
-      run(record, "request.answer", { turnId: late, requestId: "q2", answer }).receipt.error,
-    ).toBe(refused);
+    const toLate = { turnId: late, requestId: "q2", answer };
+    expect(run(record, "request.answer", toLate).receipt.error).toBe(
+      "That question does not exist.",
+    );
     // A bot's late message, nobody following, leaves an archived task read.
     await serve(record);
     run(record, "turn.message", { turnId: late, messageId: "r1", text: "Late", whole: true });
@@ -375,6 +413,47 @@ describe("archiving and deleting", () => {
       task: { unread: false },
       messages: [{ text: "Go" }, { text: "Late" }],
     });
+  });
+
+  it("#6144: a run asked to stop opens no new question, its task restored at once or only stopped, and one nobody stopped does", () => {
+    const record = testRecord();
+    const asks = (turnId: string, requestId: string, more: object = {}) =>
+      run(record, "turn.request", {
+        ...{ turnId, requestId, kind: "question", prompt: "Which one?", options: [] },
+        ...{ status: "open", ...more },
+      });
+    const working = () => {
+      const taskId = newTask(record);
+      const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+      run(record, "turn.begin", { turnId, canSteer: false });
+      return { taskId, turnId };
+    };
+    const settled = working();
+    run(record, "task.archive", { taskId: settled.taskId, stop: true });
+    run(record, "task.restore", { taskId: settled.taskId });
+    expect(asks(settled.turnId, "late").events).toEqual([]);
+    expect(record.snapshot(settled.taskId)).toMatchObject({
+      task: { archivedAt: null, status: "running" },
+      requests: [],
+    });
+
+    // Stopped with an approval open: that one still closes as its agent says, and no other opens.
+    const stopped = working();
+    const approval = { kind: "approval", options: [{ id: "once", label: "Allow" }] };
+    asks(stopped.turnId, "before", approval);
+    run(record, "turn.stop", { turnId: stopped.turnId });
+    asks(stopped.turnId, "after");
+    asks(stopped.turnId, "after-too", approval);
+    asks(stopped.turnId, "before", { ...approval, status: "dismissed" });
+    const { requests } = record.snapshot(stopped.taskId);
+    expect(requests).toMatchObject([{ id: "before", status: "closed" }]);
+
+    // The restored task's next run asks as any does.
+    run(record, "turn.end", { turnId: settled.turnId, status: "stopped" });
+    const next = String(say(record, settled.taskId, "Again").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: next, canSteer: false });
+    asks(next, "new");
+    expect(record.snapshot(settled.taskId).requests).toMatchObject([{ id: "new", status: "open" }]);
   });
 
   it.each([
@@ -899,6 +978,56 @@ describe("text cut short", () => {
     expect(words).toBe(`${"word ".repeat(10).trim()} word…`);
   });
 
+  it("#5843: a chat's preview is the last thing said, not the line that it goes on with another agent", () => {
+    const record = testRecord();
+    const other = newTask(record, 1000, "bot-1", "Other");
+    const taskId = newTask(record, 1000, "bot-1", "Launch");
+    const turnId = String(
+      say(record, taskId, "The launch is on Friday").events[0]?.payload.startsTurn,
+    );
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.message", { turnId, messageId: "reply", text: "Noted.", whole: true }, 2500);
+    say(record, other, "Later words", 2700);
+    const before = listed(record, taskId);
+    expect(before?.preview).toBe("Noted.");
+    run(record, "turn.line", { taskId, text: carriedOnLine("claude") }, 3000);
+    // Only the words stay: the chat's time and its place in the list go by the line, as before.
+    expect(listed(record, taskId)).toMatchObject({
+      preview: "Noted.",
+      lastMessageAt: 3000,
+      unread: before?.unread,
+    });
+    expect(record.shell().tasks.map(({ id }) => id)).toEqual([taskId, other]);
+    say(record, taskId, "And the party?", 4000);
+    expect(listed(record, taskId)?.preview).toBe("And the party?");
+  });
+
+  it("#5843: a chat in which nobody said anything has an empty preview, also with a line in it", () => {
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Quiet");
+    expect(listed(record, taskId)).toMatchObject({ preview: "", lastMessageAt: null });
+    run(record, "turn.line", { taskId, text: carriedOnLine("claude") }, 3000);
+    expect(listed(record, taskId)).toMatchObject({ preview: "", lastMessageAt: 3000 });
+    expect(listed(record, taskId)).not.toHaveProperty("previewPlain");
+  });
+
+  it("#5843: a long message is cut for a preview as it is when every character of it is read", () => {
+    const max = 12;
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    const whole = (text: string) => {
+      const chars = graphemes(text);
+      return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+    };
+    // The start read of a long text ends inside a character, at each place in it.
+    for (let lead = 0; lead <= max + 1; lead++) {
+      const text = "a".repeat(lead) + family.repeat(max);
+      expect(cutAtWord(text, max)).toBe(whole(text));
+      expect(cutAtWord("a".repeat(lead) + `e${"\u0301".repeat(max * 5)}`, max)).toBe(
+        whole("a".repeat(lead) + `e${"\u0301".repeat(max * 5)}`),
+      );
+    }
+  });
+
   it("previews a message after collapsing its spaces", () => {
     const record = testRecord();
     const taskId = newTask(record, 1000, "bot-1", "Spaces");
@@ -942,6 +1071,168 @@ describe("text cut short", () => {
     return hit;
   };
 
+  it("#7024: Search finds a phrase across emphasis, code, links and line breaks", () => {
+    const message =
+      "The **final** *invoice* for [June](https://example.org/june)\n  is `due` ~~Monday~~ _or_ Tuesday.";
+    expect(found(message, "FINAL invoice for June is due Monday or Tuesday")).toMatchObject({
+      excerpt: "The final invoice for June is due Monday or Tuesday.",
+      excerptPlain: true,
+    });
+    expect(found(message, "https://example.org/june")).toBeDefined();
+    expect(found("请看**账单** 👩‍💻 今天", "请看账单 👩‍💻")).toBeDefined();
+    expect(found("请看**账单** 👩‍💻 今天", "请看账单 👨‍💻")).toBeUndefined();
+    expect(found("ΟΣ **κόσμος**", "οσ κόσμος")).toBeDefined();
+  });
+
+  it("#7941: Search finds a word that turns bold halfway through", () => {
+    expect(found("The blue**berry** pie.", "blueberry pie")).toMatchObject({
+      excerpt: "The blueberry pie.",
+      excerptPlain: true,
+    });
+    expect(found("A blue**ber**ry pie.", "blueberry pie")).toBeDefined();
+  });
+
+  it("#7941: Search finds a phrase across code inside bold text", () => {
+    expect(found("See **red `elm` wood** today.", "See red elm wood today")).toMatchObject({
+      excerpt: "See red elm wood today.",
+      excerptPlain: true,
+    });
+    const message = "Run **both `2*3*4` and `src/**/my_file.ts` now**.";
+    expect(found(message, "both 2*3*4 and src/**/my_file.ts now")).toBeDefined();
+    expect(found(message, "both 234")).toBeUndefined();
+    expect(found("Use **`blue**berry**` here**.", "blueberry here")).toBeUndefined();
+  });
+
+  it("#7941: Search keeps stars and underscores in file names and paths literal", () => {
+    for (const path of ["my_file.ts", "a*b*c.txt", "src/**/my_file.ts", "src/_draft_/a*.ts"]) {
+      expect(found(`Open **the \`${path}\` file**.`, `the ${path} file`)).toBeDefined();
+      expect(found(`Open ${path}.`, path)).toBeDefined();
+    }
+  });
+
+  it("#8377: Search finds a phrase whose bold or italic part follows a slash", () => {
+    const answer = found("Please answer yes/**no** today.", "answer yes/no today");
+    expect(answer).toMatchObject({ excerpt: "Please answer yes/no today.", excerptPlain: true });
+    expect(found("Write and/*or* here.", "and/or here")).toBeDefined();
+    expect(found("今天 是/**否** 回答", "是/否 回答")).toBeDefined();
+    const globs = "Look in src/**/a.ts and test/**/b.ts, or lib/*.ts and docs/*.md.";
+    expect(found(globs, "src/**/a.ts and test/**/b.ts, or lib/*.ts and docs/*.md")).toBeDefined();
+    expect(found(globs, "src//a.ts and test//b.ts")).toBeUndefined();
+  });
+
+  it("#8460: Search finds common entities outside code", () => {
+    const text = "Tidal &amp; lunar &lt;&gt;&quot;&#39;&apos;&nbsp;now";
+    expect(found(text, "Tidal & lunar <>\"'' now")?.excerpt).toBe("Tidal & lunar <>\"'' now");
+    expect(found("Go `a &amp; b` **now**", "**a &amp; b** now")).toBeDefined();
+    expect(found("Keep `a &amp; b` literal", "a & b")).toBeUndefined();
+    for (const inner of ["~~~", "````"])
+      expect(found(`~~~~\n${inner}\nA &amp; B\n~~~~`, "A & B")).toBeUndefined();
+  });
+
+  it("#8460: Search finds escaped punctuation outside code", () => {
+    const shown = "Price 5 * 3 and *pear*";
+    expect(found("Price 5 \\* 3 and \\*pear\\*", shown)?.excerpt).toBe(shown);
+    expect(found("Write \\*pear\\* here", "Write pear here")).toBeUndefined();
+    expect(found("Keep `5 \\* 3` literal", "5 * 3")).toBeUndefined();
+  });
+
+  it("#8460: Search never joins parts of a token across a mark", () => {
+    for (const mark of ["&#45;", "\\-", "[-][id]"]) {
+      const text = `Look qX7pZm${mark}test-token-0000-made-up-ABCDEFGHIJKL here.\n\n[id]: /go`;
+      expect(found(text, "Zm-test")).toBeUndefined();
+    }
+    expect(found("_X7pZm&#45;_test_-token-0000-made-up-ABCDEFGHI_", "Zm-test")).toBeUndefined();
+  });
+
+  it("#8460: Search keeps the words after indentation and leaves reference labels alone", () => {
+    expect(found("    code\nTry **pear** today", "Try pear today")).toBeDefined();
+    expect(found("    ```js\n    ```ts\nTry **pear** today", "Try pear today")).toBeDefined();
+    expect(found("Try **pear** today\n[g]: /go", "pear today [g]: /go")).toBeDefined();
+    expect(found("See [green][g] today.\n\n`a\n[g]: /go\nb`", "See green today")).toBeUndefined();
+  });
+
+  it("#8460: Search reads emphasis beside a long id", () => {
+    expect(found(`${"a".repeat(43)} Try _pear_ today.`, "Try pear today")).toBeDefined();
+  });
+
+  it("#8909: Search finds words by either kind of apostrophe, quote and hyphen", () => {
+    const message = "Don’t forget Ada’s “blue” **check\u2011up**, 2024–2025.";
+    for (const term of ["don't forget ada's", "DON’T", '"blue" check-up', "2024-2025"])
+      expect(found(message, term), term).toMatchObject({
+        excerpt: "Don’t forget Ada’s “blue” check\u2011up, 2024–2025.",
+      });
+    expect(found("Don't forget the check-up", "don’t forget the check\u2011up")?.excerpt).toBe(
+      "Don't forget the check-up",
+    );
+    expect(found("Dont forget", "don’t")).toBeUndefined();
+  });
+
+  it("#7024: Search accepts formatted phrases and keeps literal marks and file names searchable", () => {
+    const long = `${"Earlier. ".repeat(30)}The final invoice is due.`;
+    expect(found(long, "**final**  invoice")?.excerpt).toContain("final invoice");
+    const message = "Open **these** files: my_file and *.ts";
+    for (const term of ["**", "my_file", "*.ts"]) {
+      expect(found(message, term)).toBeDefined();
+      expect(found("Open these files: myfile and notes.ts", term)).toBeUndefined();
+    }
+  });
+
+  it("#7024: Search keeps inline code literal", () => {
+    expect(found("Use `2*3*4` today", "234")).toBeUndefined();
+    expect(found("Use `2*3*4` today", "Use 2*3*4 today")).toBeDefined();
+  });
+
+  it("#7024: Search keeps fenced code literal", () => {
+    for (const fence of ["```", "~~~"]) {
+      const message = `First **line** here.\n\n${fence}js\n2*3*4\n${fence}\n\n**Last** line.`;
+      expect(found(message, "234")).toBeUndefined();
+      expect(found(message, "2*3*4")).toBeDefined();
+      expect(found(message, "last line")).toBeDefined();
+    }
+  });
+
+  it("#7024: Search never removes punctuation from an attachment name", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    say(record, newTask(record), "See this.");
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE messages SET files_json = ?").run(
+        JSON.stringify([{ name: "_draft_.pdf" }]),
+      );
+    } finally {
+      db.close();
+    }
+    const search = record.readers()["messages.search"]!;
+    expect(search({ text: "draft.pdf" })).toMatchObject({ value: { hits: [] } });
+    expect(search({ text: "_draft_.pdf" })).toMatchObject({
+      value: { hits: [{ excerpt: "See this. _draft_.pdf" }] },
+    });
+  });
+
+  it("#7024: Search crosses one line break but never joins paragraphs", () => {
+    expect(found("final\n \t\ninvoice", "final invoice")).toBeUndefined();
+    expect(found("final\r\ninvoice", "final invoice")).toBeDefined();
+  });
+
+  it("#7024: a late phrase in a long message appears in its excerpt", () => {
+    const message = "Earlier words. ".repeat(2500) + "The **final** invoice is due.";
+    expect(found(message, "final invoice")?.excerpt).toContain("invoice is due");
+  });
+
+  it("#7024: over 64 KiB only the original search runs", () => {
+    const message = "x".repeat(64 * 1024) + "The **final** invoice is due.";
+    expect(found(message, "final invoice")).toBeUndefined();
+    expect(found(message, "**final** invoice")?.excerpt).toContain("invoice is due");
+  });
+
+  it("#7024: a search with no plain words only finds literal marks", () => {
+    for (const term of ["[]()", "**"]) {
+      expect(found("See the invoice", term)).toBeUndefined();
+      expect(found(`See ${term} here`, term)).toBeDefined();
+    }
+  });
+
   it("#3972: a search excerpt keeps code as it is written, and drops its fences and language", () => {
     const fence = "```";
     expect(
@@ -971,6 +1262,46 @@ describe("text cut short", () => {
     expect(found("Is 2 * 3 * 4 in snake_case_name?", "snake")?.excerpt).toBe(
       "Is 2 * 3 * 4 in snake_case_name?",
     );
+  });
+
+  it("#6971: a search excerpt of a bot's reply keeps the tags its chat shows as text", () => {
+    const words = (reply: string) => drawnWords(reply)?.replace(/\s+/g, " ").trim();
+    expect(words('Put <Button kind="x"> beside **Save**<br>now')).toBe(
+      'Put <Button kind="x"> beside Save now',
+    );
+    expect(words("Press <kbd>Enter</kbd> or name a <kbd> there")).toBe(
+      "Press Enter or name a <kbd> there",
+    );
+    expect(words("One\n\n<!-- later -->\n\nTwo")).toBe("One Two");
+    expect(words("One\n\n  <!-- later -->\n\nTwo")).toBe("One Two");
+
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Search");
+    const { events } = say(record, taskId, "Which one?");
+    const turnId = events[0]?.payload.startsTurn;
+    const step = (kind: string, payload: object) =>
+      record.commit({ id: kind, kind, payload: { turnId, ...payload }, at: 2000 });
+    step("turn.begin", {});
+    step("turn.message", { messageId: "answer", text: "The <Heron> one", whole: true });
+    expect(record.readers()["messages.search"]?.({ text: "heron" })).toMatchObject({
+      value: { hits: [{ role: "bot", excerpt: "The <Heron> one", excerptPlain: true }] },
+    });
+  });
+
+  it("#5887: a search excerpt keeps the tags a person typed, as their message shows them", () => {
+    expect(found('Put <Button kind="x"> beside **Save**<br>now', "beside")).toMatchObject({
+      excerpt: 'Put <Button kind="x"> beside Save<br>now',
+      excerptPlain: true,
+    });
+    expect(found("Look for the heron\n\n<!-- by the pond -->", "heron")?.excerpt).toBe(
+      "Look for the heron <!-- by the pond -->",
+    );
+    expect(found("<div>\n  <p>heron</p>\n</div>", "heron")?.excerpt).toBe(
+      "<div> <p>heron</p> </div>",
+    );
+    // A bot's own line break and pair of tags do what they say (#6971).
+    expect(drawnWords("One<br>two <Button>")?.replace(/\s+/g, " ").trim()).toBe("One two <Button>");
+    expect(drawnWords("One<br>two <Button>", true)?.trim()).toBe("One<br>two <Button>");
   });
 
   it("#3972: a search excerpt cut inside a long code block is still read as code", () => {
@@ -1160,6 +1491,19 @@ describe("reads", () => {
     expect(search("ferns")).toMatchObject([{ role: "person" }]);
   });
 
+  it("#7345: checking unsent messages distinguishes deleted chats from settled and open ones", () => {
+    const record = testRecord();
+    const open = newTask(record);
+    const settled = newTask(record);
+    const gone = newTask(record);
+    run(record, "task.archive", { taskId: settled });
+    run(record, "task.delete", { taskId: gone });
+    const check = (taskIds: unknown) => record.readers()["tasks.missing"]!({ taskIds });
+    expect(check([open, settled, gone])).toEqual({ value: { missing: [gone] } });
+    expect(check([gone, null])).toEqual({ refused: "Bad read." });
+    expect(check(Array(101).fill(gone))).toEqual({ refused: "Bad read." });
+  });
+
   it("pages archived tasks by a cursor, so a restore between pages skips none", () => {
     const record = testRecord();
     const read = (payload: Record<string, unknown>) => {
@@ -1242,6 +1586,133 @@ describe("reads", () => {
     expect(rest).toMatchObject({ stoppedEarly: false });
   });
 
+  it.each(["reply", "steps"])(
+    "#5913: a heavy %s leaves whole older runs for the next page",
+    async (what) => {
+      const record = testRecord();
+      const taskId = newTask(record);
+      const long = "ü".repeat(150 * 1024);
+      for (const n of [1, 2, 3]) {
+        say(record, taskId, `Check ${n}`);
+        const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+        run(record, "turn.begin", { turnId });
+        if (what === "steps")
+          run(record, "turn.item", {
+            turnId,
+            itemId: "step",
+            kind: "command",
+            title: "check",
+            status: "completed",
+            detail: long,
+          });
+        run(record, "turn.message", {
+          turnId,
+          messageId: `reply-${n}`,
+          text: what === "reply" ? long : "Done",
+          whole: true,
+        });
+        run(record, "turn.end", { turnId, status: "finished" });
+      }
+      const all = record.snapshot(taskId);
+      const first = record.snapshot(taskId, FOLLOW_PAGE);
+      expect(first.earlier).toBe(true);
+      expect(first.messages).toEqual(all.messages.slice(-2));
+      expect(first.turns).toEqual(all.turns.slice(-1));
+      expect(first.items).toEqual(all.items.slice(-1));
+      const peer = await owner((await serve(record)).port);
+      const read = await ask(peer, "task.history", { taskId, before: first.messages[0]!.id });
+      expect(read.value).toMatchObject({
+        earlier: false,
+        messages: all.messages.slice(0, -2).map(({ id }) => ({ id })),
+        items: all.items.slice(0, -1).map(({ turnId, detail }) => ({ turnId, detail })),
+      });
+    },
+  );
+
+  it("#5913: a short page keeps a pin, waiting messages and a working run with its question", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    say(record, taskId, "Waiting");
+    const { messageId, startsTurn: turnId } = say(record, taskId, "Now").events[0]!.payload;
+    run(record, "queued.send-now", { messageId });
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.request", {
+      turnId,
+      requestId: "question",
+      kind: "question",
+      prompt: "Which?",
+      options: [],
+      status: "open",
+    });
+    say(record, taskId, "Next");
+    const after = record.sequence;
+    run(record, "task.pin", { taskId, pinned: true });
+    for (const itemId of ["one", "two"])
+      run(record, "turn.item", {
+        turnId,
+        itemId,
+        kind: "command",
+        title: "check",
+        status: "completed",
+        detail: "x".repeat(600 * 1024),
+      });
+    expect(record.follow({ taskId, after, limit: FOLLOW_PAGE })).toMatchObject({
+      mode: "snapshot",
+      keepsEarlier: true,
+      snapshot: {
+        task: { pinned: true },
+        earlier: true,
+        messages: [{ text: "Next" }],
+        waits: [{ text: "Waiting" }],
+        requests: [{ turnId, status: "open" }],
+        items: [{ id: "one" }, { id: "two" }],
+      },
+    });
+  });
+
+  it("#8756: the messages that wait in it are found by their turns, not by going through it", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    say(record, taskId, "Waiting");
+    say(record, taskId, "Next");
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    onTestFinished(() => all.mockRestore());
+    expect(record.snapshot(taskId, 1).waits).toMatchObject([{ text: "Waiting" }]);
+    const waits = all.mock.contexts
+      .map((statement) => (statement as StatementSync).sourceSQL)
+      .filter((sql) => /^SELECT \* FROM messages .* status = 'queued'/s.test(sql));
+    all.mockRestore();
+    expect(waits).toHaveLength(1);
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${waits[0]}`).all(taskId, 2);
+    expect(plan.map((step) => step.detail)).toContainEqual(
+      expect.stringMatching(/^SEARCH messages USING INDEX \S+ \(id=\?\)$/),
+    );
+  });
+
+  it("#8756: a notification's words are found in its run's own messages, not by reading them all", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    let ended;
+    for (const n of [1, 2, 3]) {
+      const turnId = String(say(record, taskId, `Check ${n}`).events[0]?.payload.startsTurn);
+      run(record, "turn.begin", { turnId, canSteer: false });
+      run(record, "turn.message", {
+        ...{ turnId, messageId: `reply-${n}` },
+        ...{ text: `Checked ${n}`, whole: true },
+      });
+      const { events } = run(record, "turn.end", { turnId, status: "finished" });
+      ended ??= events.find(({ kind }) => kind === "turn.ended");
+    }
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    onTestFinished(() => all.mockRestore());
+    expect(record.view((state) => briefOf(ended!, state, "finished"))).toBe("Checked 1");
+    const read = all.mock.results.flatMap(({ value }) => value as { id?: unknown }[]);
+    expect(read.map(({ id }) => id)).toEqual(["reply-1"]);
+  });
+
   it("follows a task with its newest messages and reads the page before", async () => {
     const record = testRecord();
     const taskId = newTask(record);
@@ -1263,6 +1734,166 @@ describe("reads", () => {
     expect(page.earlier).toBe(true);
     const last = await ask(peer, "task.history", { taskId, before: page.messages[0]?.id });
     expect(last.value).toMatchObject({ messages: [{ text: "Message 1" }], earlier: false });
+  });
+
+  it.each(["x", "\n"])(
+    "#5913: a history read of 100 gives a smaller page only when the answer is too large (%j)",
+    async (letter) => {
+      const path = recordPath();
+      const record = testRecord(path);
+      const taskId = newTask(record);
+      for (let n = 0; n < 5; n++) say(record, taskId, "Message");
+      const ids = record.snapshot(taskId).messages.map(({ id }) => id);
+      const db = new DatabaseSync(path);
+      onTestFinished(() => db.close());
+      db.prepare("UPDATE messages SET text = ?").run(
+        letter.repeat(letter === "x" ? 1100 * 1024 : 600 * 1024),
+      );
+      const peer = await owner((await serve(record)).port);
+      const read = (limit: number) => ask(peer, "task.history", { taskId, before: ids[4], limit });
+      const partial = await read(100);
+      expect(partial).toMatchObject({ ok: true, value: { earlier: true } });
+      const messages = (partial.value as { messages: { id: string }[] }).messages;
+      expect(messages.length).toBeGreaterThan(0);
+      expect(messages.map(({ id }) => id)).toEqual(ids.slice(4 - messages.length, 4));
+      expect((await read(2)).value).toMatchObject({ messages: [{ id: ids[2] }, { id: ids[3] }] });
+      db.prepare("UPDATE messages SET text = ?").run("x".repeat(200 * 1024));
+      expect((await read(150)).value).toMatchObject({
+        earlier: false,
+        messages: ids.slice(0, 4).map((id) => ({ id })),
+      });
+    },
+  );
+
+  it("#5905: a page too large names the message to read on from, and leaves its runs' steps out when asked", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const does = (kind: string, payload: Record<string, unknown>) =>
+      expect(run(record, kind, payload).receipt.status).toBe("accepted");
+    for (const n of [1, 2, 3]) {
+      say(record, taskId, `Message ${n}`);
+      const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+      does("turn.begin", { turnId });
+      const step = { turnId, kind: "command", title: "ls", status: "completed" };
+      for (let i = 0; n === 2 && i < 5; i += 1)
+        does("turn.item", { ...step, itemId: `step-${i}`, detail: "y".repeat(1024 * 1024) });
+      does("turn.message", { turnId, messageId: `reply-${n}`, text: `Reply ${n}`, whole: true });
+      does("turn.end", { turnId, status: "finished" });
+    }
+    const peer = await owner((await serve(record)).port);
+    const ids = record.snapshot(taskId).messages.map((message) => message.id);
+    const from = { taskId, before: ids[4] };
+
+    const refused = await ask(peer, "task.history", { ...from, limit: 3 });
+    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[3] });
+
+    type Read = { messages: { id: string }[]; turns: Record<string, unknown>[]; items: unknown[] };
+    const bare = await ask(peer, "task.history", { ...from, limit: 3, steps: false });
+    const page = bare.value as Read;
+    expect(page.messages.map(({ id }) => id)).toEqual(ids.slice(1, 4));
+    expect(page.items).toEqual([]);
+    // Only the run that took steps says that they are left out.
+    expect(page.turns.map((turn) => turn.stepsLeftOut)).toEqual([undefined, true]);
+
+    // An app that doesn't ask is sent every step, and no such word.
+    const small = await ask(peer, "task.history", { taskId, before: ids[2] });
+    for (const turn of (small.value as Read).turns) expect(turn).not.toHaveProperty("stepsLeftOut");
+    const bad = await ask(peer, "task.history", { ...from, steps: "no" });
+    expect(bad).toMatchObject({ ok: false, reason: "Bad read." });
+    expect(bad).not.toHaveProperty("oldest");
+  });
+
+  it("#5980: a page too large to put together is refused by its sizes, and the connection stays", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    const does = (kind: string, payload: Record<string, unknown>) =>
+      expect(run(record, kind, payload).receipt.status).toBe("accepted");
+    for (const n of [1, 2, 3]) {
+      say(record, taskId, `Message ${n}`);
+      const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+      does("turn.begin", { turnId });
+      const step = { turnId, kind: "command", title: "ls", status: "completed" };
+      for (let i = 0; n === 2 && i < 5; i += 1)
+        does("turn.item", { ...step, itemId: `step-${i}`, detail: "y" });
+      does("turn.message", { turnId, messageId: `reply-${n}`, text: `Reply ${n}`, whole: true });
+      does("turn.end", { turnId, status: "finished" });
+    }
+    const ids = record.snapshot(taskId).messages.map((message) => message.id);
+    // Steps no answer can be made of, as hundreds of megabytes of them are: reading one fails.
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE items SET detail_json = ?").run("y".repeat(1024 * 1024));
+    const peer = await owner((await serve(record)).port);
+    const from = { taskId, before: ids[4] };
+
+    const refused = await ask(peer, "task.history", { ...from, limit: 3 });
+    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[3] });
+    // Then in smaller parts, as an app asks: on the same connection.
+    const bare = await ask(peer, "task.history", { ...from, limit: 3, steps: false });
+    expect(bare).toMatchObject({ ok: true, value: { items: [] } });
+    const above = await ask(peer, "task.history", { taskId, before: ids[2] });
+    expect(above).toMatchObject({
+      ok: true,
+      value: { messages: [{ id: ids[0] }, { id: ids[1] }] },
+    });
+
+    // Messages too large together fit separately, without their steps too.
+    const words = db.prepare("UPDATE messages SET text = ? WHERE id IN (?, ?)");
+    words.run("ü".repeat(1024 * 1024 + 1), ids[0]!, ids[1]!);
+    const long = await ask(peer, "task.history", { taskId, before: ids[2], steps: false });
+    expect(long).toMatchObject({ ok: true, value: { earlier: true, messages: [{ id: ids[1] }] } });
+    const one = await ask(peer, "task.history", { taskId, before: ids[2], limit: 1 });
+    expect(one).toMatchObject({ ok: true, value: { messages: [{ id: ids[1] }] } });
+  });
+
+  it("#5980: a page that just fits is sent whole", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    for (const n of [1, 2]) say(record, taskId, `Message ${n}`);
+    const [first, second] = record.snapshot(taskId).messages.map((message) => message.id);
+    const peer = await owner((await serve(record)).port);
+    const read = () => ask(peer, "task.history", { taskId, before: second });
+    const db = new DatabaseSync(path);
+    onTestFinished(() => db.close());
+    const words = (length: number) =>
+      db.prepare("UPDATE messages SET text = ? WHERE id = ?").run("x".repeat(length), first!);
+    words(0);
+    const room = 4 * 1024 * 1024 - Buffer.byteLength(JSON.stringify(await read()));
+    // The frame's own id grows by a digit at most between the two reads.
+    words(room - 2);
+    expect(await read()).toMatchObject({ ok: true, value: { messages: [{ id: first }] } });
+    words(room + 2);
+    expect(await read()).toMatchObject({ ok: false, reason: "too large", oldest: first });
+  });
+
+  it("#6643: a page read without its runs' steps has nothing of a command in them", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const does = (kind: string, payload: Record<string, unknown>) =>
+      expect(run(record, kind, payload).receipt.status).toBe("accepted");
+    say(record, taskId, "Go");
+    const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+    does("turn.begin", { turnId });
+    const title = "cat orders/week.txt";
+    does("turn.item", {
+      ...{ turnId, itemId: "step", kind: "command", title, status: "completed", detail: "Six" },
+      input: { command: title, description: "Read the week's orders" },
+    });
+    does("turn.end", { turnId, status: "finished" });
+    say(record, taskId, "And now?");
+    const before = record.snapshot(taskId).messages.at(-1)!.id;
+    const peer = await owner((await serve(record)).port);
+    const read = async (more: object) =>
+      (await ask(peer, "task.history", { taskId, before, ...more })).value as Record<
+        string,
+        unknown
+      >;
+    expect((await read({})).items).toMatchObject([{ title, does: { reads: title } }]);
+    const bare = await read({ steps: false });
+    expect(bare).toMatchObject({ items: [], turns: [{ stepsLeftOut: true }] });
+    expect(JSON.stringify(bare)).not.toMatch(/orders|"does"|"kind":"command"/);
   });
 
   it("refuses a rename to a caller that may only read", async () => {

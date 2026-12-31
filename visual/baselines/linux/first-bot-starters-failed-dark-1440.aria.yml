@@ -33,6 +33,7 @@
   - heading "Juniper" [level=1]
   - heading "Nothing here yet" [level=2]
   - paragraph: Ask Juniper anything. Bigger work can go in its own task.
+  - button "Fill in an example"
   - region "What Juniper is for":
     - paragraph: Juniper has no job yet.
     - button "Set what it's for"
@@ -52,7 +53,7 @@
       - listitem:
         - text: Sol Ask it for a morning brief and regular check-ins Not added
         - alert:
-          - text: Couldn’t add Sol. The engine didn't confirm it.
+          - text: Couldn’t add Sol. Your bots' computer didn't confirm this. Check whether it changed before you try again.
           - button "Try again to add Sol": Try again
       - listitem:
         - text: Keeper Ask it about its computer’s disks, logs and backups

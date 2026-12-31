@@ -1,0 +1,23 @@
+- status
+- main "Apps":
+  - button "Back to bots"
+  - heading "Apps" [level=1]
+  - button "New app"
+  - list "Apps":
+    - listitem:
+      - button "Everything the whole family borrowed, lent or promised to Wo, Pip, New design ready, pinned": Everything the whole family borrowed, lent or promised to Wo Pip · New design ready
+      - button "More for Everything the whole family borrowed, lent or promised to Wo"
+    - listitem:
+      - button "Everything the whole family borrowed, lent or promised to Gr, Marlow, New design ready, pinned": Everything the whole family borrowed, lent or promised to Gr Marlow · New design ready
+      - button "More for Everything the whole family borrowed, lent or promised to Gr"
+    - listitem:
+      - button "Everything the whole family borrowed, lent or promised to Bu, Pip, New design ready": Everything the whole family borrowed, lent or promised to Bu Pip · New design ready
+      - button "More for Everything the whole family borrowed, lent or promised to Bu"
+    - listitem:
+      - button "Everything the whole family borrowed, lent or promised to Tr, Otto, New design ready": Everything the whole family borrowed, lent or promised to Tr Otto · New design ready
+      - button "More for Everything the whole family borrowed, lent or promised to Tr"
+    - listitem:
+      - button "Everything the whole family borrowed, lent or promised to Wa, Marlow, New design ready": Everything the whole family borrowed, lent or promised to Wa Marlow · New design ready
+      - button "More for Everything the whole family borrowed, lent or promised to Wa"
+  - status
+- status

@@ -51,6 +51,9 @@ export interface Heard {
   forwarded?: true;
 }
 
+/** One of those that its person deleted soon after, by its ids. */
+export type Deleted = Pick<Heard, "id" | "user" | "channel" | "server">;
+
 export type Button =
   | {
       press: "stop" | "see" | "new-chat";
@@ -58,7 +61,7 @@ export type Button =
       id: string;
     }
   /** To the service's page that opens Clawtrate. The listener makes its address, from its own. */
-  | { press: "open" };
+  | { press: "open"; linkBot?: true };
 /** Everything the service may ask of Discord through the bot login. */
 export type ListenerCall =
   | { call: "thread"; channel: string; message: string; name: string }
@@ -84,13 +87,14 @@ export type ListenerCall =
 export type FromListener =
   | { t: "listener"; protocol: number; signature: string }
   | { t: "heard"; message: Heard }
+  | { t: "deleted"; message: Deleted }
   | { t: "answer"; id: string; answer: CallAnswer }
   /** One piece of the file has left the listener, so another one may come. */
   | { t: "more"; id: string };
 export type ToListener =
   | { t: "hello"; protocol: number; origin: string; nonce: string }
   | { t: "ready" }
-  /** The message is recorded: it needn't come again. */
+  /** The message is recorded: it needn't come again. Of a deleted one, the id is its `deletedId`. */
   | { t: "taken"; id: string }
   | { t: "call"; id: string; call: ListenerCall }
   /** The rest of the file won't come. */
@@ -120,6 +124,8 @@ export const HEARD_A_MINUTE = 1_200;
 /** One of Discord's ids: a number of its own, never anything a person wrote. */
 export const snowflake = (value: unknown): value is string =>
   typeof value === "string" && /^\d{1,20}$/.test(value);
+/** When it was made, which each of those ids says. */
+export const madeAt = (id: string): number => Number(BigInt(id) >> 22n) + 1_420_070_400_000;
 const text = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.length <= max;
 
@@ -171,6 +177,13 @@ export function heardOf(value: unknown): Heard | null {
   };
 }
 
+export function deletedOf(value: unknown): Deleted | null {
+  const { id, user, channel, server } = record(value) ?? {};
+  if (!snowflake(id) || !snowflake(user) || !snowflake(channel)) return null;
+  return server === null || snowflake(server) ? { id, user, channel, server } : null;
+}
+export const deletedId = ({ id }: Pick<Deleted, "id">): string => `deleted-${id}`;
+
 /** A call on the list, with nothing else in it, or null. */
 export function callOf(value: unknown): ListenerCall | null {
   const given = record(value) ?? {};
@@ -207,8 +220,8 @@ export function callOf(value: unknown): ListenerCall | null {
 const isNonce = (value: unknown): value is string =>
   typeof value === "string" && /^[A-Za-z0-9_-]{1,25}$/.test(value);
 function buttonOf(value: unknown): Button | null {
-  const { press, id } = record(value) ?? {};
-  if (press === "open") return { press };
+  const { press, id, linkBot } = record(value) ?? {};
+  if (press === "open") return linkBot === true ? { press, linkBot: true } : { press };
   return (press === "stop" || press === "see" || press === "new-chat") &&
     typeof id === "string" &&
     /^[A-Za-z0-9_-]{1,64}$/.test(id)

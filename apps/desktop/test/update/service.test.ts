@@ -1,3 +1,4 @@
+import { observeUpdates } from "../../src/main/chat-updates.ts";
 import { spawn, type SpawnOptions } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { fstatSync } from "node:fs";
@@ -21,7 +22,17 @@ import {
   utimesSync,
 } from "node:fs";
 import { basename, join } from "node:path";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest";
 import { UpdateEngine } from "../../src/main/update/engine.ts";
 import { DesktopUpdateService } from "../../src/main/update/service.ts";
 import { windowsInstaller, type RunScript } from "../../src/main/windows-install.ts";
@@ -141,6 +152,28 @@ async function offer(service: DesktopUpdateService) {
   if (state.kind !== "offered") throw Error(JSON.stringify(state));
   return state.offerId;
 }
+it("#5730: from macOS's hidden place nothing downloads by itself and nothing ever goes to the macOS updater", async () => {
+  // Kept from a time when this copy could update itself.
+  writeFileSync(join(dir.path, "preferences.json"), JSON.stringify({ backgroundDownload: "true" }));
+  const launch = vi.fn(async () => "mac-updater-refused" as const);
+  const installer: UpdateInstaller = {
+    unavailable: "mac-translocated",
+    inspect: async () => null,
+    launch,
+  };
+  const service = await start({ installer });
+  const id = await offer(service);
+  expect(feedRequests()).toEqual(["/stable"]);
+  expect(service.get().install).toMatchObject({ reason: "mac-translocated" });
+  // No screen offers either; asked anyway, neither leads to the updater's refusal.
+  await service.download(id);
+  expect((await service.restart(id)).outcome).toBe("invalid");
+  expect(launch).not.toHaveBeenCalled();
+  expect(snapshots.map(({ state }) => state.kind)).not.toContain("handoff-failed");
+  expect(new Set(snapshots.map(({ install }) => install.kind))).toEqual(
+    new Set(["unavailable-in-this-build"]),
+  );
+});
 it("removes old files and makes zero requests at launch, on get, and on choosing a track", async () => {
   mkdirSync(updates);
   writeFileSync(join(updates, "old.partial"), "old");
@@ -1088,6 +1121,19 @@ it("accepts Restart from the first eligible verified snapshot after inspection",
   expect(installer.launch).toHaveBeenCalledTimes(1);
 });
 
+it("#8165: the old way still updates when the new one is broken", async () => {
+  const { draftPlaceFile } = await import("../../src/main/draft-place.ts");
+  const installer = installStandIn();
+  const service = await start({ installer });
+  writeFileSync(join(dir.path, "draft-place"), "{");
+  expect(await draftPlaceFile(dir.path).take()).toBeNull();
+  const id = await offer(service);
+  await service.download(id);
+  expect((await service.restart(id)).outcome).toBe("accepted");
+  expect(installer.launch).toHaveBeenCalledTimes(1);
+  service.shutdown();
+});
+
 it("pins Restart to the displayed verified offer across a new check of the same track", async () => {
   const installer = installStandIn();
   const service = await start({ installer });
@@ -1321,7 +1367,7 @@ it.skipIf(process.platform === "win32").each(["success", "failure", "quit"])(
     // The service keeps handed-to-system whatever the stage throws, so only record here.
     const installer = macInstaller("arm64", inspected, async (address, _signal, handed) => {
       url = address;
-      handed();
+      await handed();
       const state = service.get().state.kind;
       const attempt = await store().get("attempt");
       const feed = (await (await fetch(address)).json()) as Feed;
@@ -1754,6 +1800,60 @@ describe.skipIf(process.platform === "win32")(
       service.shutdown();
     });
 
+    async function ready() {
+      updater.checkForUpdates.mockClear();
+      const service = await start({ installer: macInstaller("arm64", async () => null) });
+      onTestFinished(() => service.shutdown());
+      const id = await offer(service);
+      await service.download(id);
+      return { service, id, seen: service.get().revision };
+    }
+    it("#385: a restart says it was taken before it asks the person", async () => {
+      const { service, id, seen } = await ready();
+      const before = service.get();
+      let told: DesktopUpdateSnapshot | undefined;
+      await service.askRestart(id, seen, () => {
+        told = snapshots.at(-1);
+        return "cancel";
+      });
+      expect(told).toEqual({ ...before, revision: seen + 1 });
+    });
+
+    it("#385: a second request made while the person was asked is the first one, and asks nothing", async () => {
+      const { service, id, seen } = await ready();
+      const asks = vi.fn(() => "cancel" as const);
+      const first = await service.askRestart(id, seen, asks);
+      // Pressed again while the question stood, and read only after its answer.
+      for (const at of [seen, seen + 1])
+        expect(await service.askRestart(id, at, asks)).toEqual(first);
+      expect(asks).toHaveBeenCalledOnce();
+      expect(updater.checkForUpdates).not.toHaveBeenCalled();
+      // Pressed after it, it is a new one.
+      await service.askRestart(id, service.get().revision, asks);
+      expect(asks).toHaveBeenCalledTimes(2);
+    });
+
+    it("#385: a second request made while the first still runs joins it, and one restart begins", async () => {
+      updater.checkForUpdates.mockImplementation(() => updater.emit("update-downloaded"));
+      const { service, id, seen } = await ready();
+      const asks = vi.fn(() => "keep" as const);
+      const both = [service.askRestart(id, seen, asks), service.askRestart(id, seen, asks)];
+      for (const { outcome, snapshot } of await Promise.all(both))
+        expect([outcome, snapshot.state.kind]).toEqual(["accepted", "handed-to-system"]);
+      expect(asks).toHaveBeenCalledOnce();
+      expect(updater.checkForUpdates).toHaveBeenCalledOnce();
+    });
+
+    it("#385: a request that was refused is not joined", async () => {
+      const { service, id, seen } = await ready();
+      const asks = vi.fn(() => "cancel" as const);
+      expect((await service.askRestart(undefined, seen, asks)).outcome).toBe("invalid");
+      expect((await service.askRestart("other", seen, asks)).outcome).toBe("stale");
+      expect((await service.askRestart("other", seen, asks)).outcome).toBe("stale");
+      expect((await service.askRestart(id, seen, asks)).outcome).toBe("accepted");
+      expect(asks).toHaveBeenCalledOnce();
+    });
+
     // The stand-in updater reads what Squirrel would: the feed, then perhaps the archive.
     async function read(feed: string, archive: boolean) {
       const { url } = (await (await fetch(feed)).json()) as { url: string };
@@ -1959,6 +2059,216 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("#8655: with too little room for the update nothing is handed over, and it stays ready for another Restart", async () => {
+  const installer = installStandIn();
+  const quitAfterLaunch = vi.fn();
+  const pauseRuns = vi.fn(async () => {});
+  const hasRoom = vi.fn(async (_file: { path: string; size: number }) => false);
+  const service = await start({ installer, quitAfterLaunch, pauseRuns, hasRoom });
+  const id = await offer(service);
+  await service.download(id);
+  const ready = {
+    state: { kind: "verified", offerId: id },
+    install: { kind: "restart-available", offerId: id },
+  };
+  expect(await service.restart(id, () => undefined)).toMatchObject({
+    outcome: "accepted",
+    snapshot: ready,
+  });
+  // It is the checked download that is looked at.
+  expect(hasRoom.mock.lastCall![0]).toMatchObject({ size: fixture.body.length });
+  expect(installer.launch).not.toHaveBeenCalled();
+  expect(quitAfterLaunch).not.toHaveBeenCalled();
+  expect(await store().get("attempt")).toBeNull();
+  // Room was made.
+  hasRoom.mockResolvedValue(true);
+  await service.restart(id, () => undefined);
+  expect(installer.launch).toHaveBeenCalledOnce();
+  expect(quitAfterLaunch).toHaveBeenCalledOnce();
+});
+
+it("#8655: a look at the room that fails doesn't hold the update", async () => {
+  const installer = installStandIn();
+  const service = await start({
+    installer,
+    hasRoom: () => Promise.reject(new Error("no answer")),
+  });
+  const id = await offer(service);
+  await service.download(id);
+  await service.restart(id);
+  expect(installer.launch).toHaveBeenCalledOnce();
+});
+
+describe("a Windows restart whose question doesn't hold the app", () => {
+  type Answer = "stop" | "cancel" | "again" | undefined;
+  /** A verified update on Windows; the restart's questions are answered by the test, in turn. */
+  async function asked(paused: (startsOnly: boolean) => Promise<boolean> = async () => true) {
+    const installer = installStandIn();
+    const quitAfterLaunch = vi.fn();
+    const log: string[] = [];
+    vi.mocked(installer.launch).mockImplementation(async () => {
+      log.push("launch");
+      return null;
+    });
+    const pauseRuns = vi.fn(async (on: boolean, startsOnly?: boolean, holdsAnswers?: boolean) => {
+      log.push(`pause ${on}${startsOnly ? " starts" : ""}${holdsAnswers ? " and answers" : ""}`);
+      if (on) return paused(startsOnly === true);
+    });
+    const service = await start({ installer, quitAfterLaunch, pauseRuns });
+    onTestFinished(() => service.shutdown());
+    const id = await offer(service);
+    await service.download(id);
+    const questions: ((answer: Answer) => void)[] = [];
+    let fails!: () => void;
+    const restarted = service.askRestart(id, service.get().revision, () => {
+      log.push("ask");
+      return new Promise<Answer>((resolve, reject) => {
+        questions.push(resolve);
+        fails = () => reject(new Error("no dialog"));
+      });
+    });
+    const question = (count: number) =>
+      vi.waitFor(() => expect(questions).toHaveLength(count), { interval: 5 });
+    await question(1);
+    return {
+      ...{ service, id, restarted, installer, quitAfterLaunch, log },
+      fails: () => fails(),
+      async answer(answer: Answer) {
+        const count = questions.length;
+        questions.at(-1)!(answer);
+        return () => question(count + 1);
+      },
+      ready: () =>
+        expect(service.get()).toMatchObject({
+          state: { kind: "verified", offerId: id },
+          install: { kind: "restart-available", offerId: id },
+        }),
+    };
+  }
+
+  it("#8609: nothing else begins behind the question, and Cancel leaves the update ready", async () => {
+    const { service, id, restarted, answer, installer, quitAfterLaunch, ready } = await asked();
+    ready();
+    for (const command of [
+      service.check("stable", service.get().revision),
+      service.chooseTrack("nightly"),
+      service.download(id),
+      service.restart(id),
+    ])
+      expect((await command).outcome).toBe("busy");
+    await answer("cancel");
+    expect((await restarted).outcome).toBe("accepted");
+    ready();
+    expect(installer.launch).not.toHaveBeenCalled();
+    expect(quitAfterLaunch).not.toHaveBeenCalled();
+  });
+
+  it("#8609: what came behind the question is asked about before the installer starts, and Cancel leaves the update ready and lets the runs start", async () => {
+    const { service, restarted, answer, installer, quitAfterLaunch, log, ready } = await asked();
+    await (
+      await answer("stop")
+    )();
+    expect(log).toEqual(["ask", "pause true starts", "ask"]);
+    await answer("cancel");
+    expect((await restarted).outcome).toBe("accepted");
+    ready();
+    expect(log.at(-1)).toBe("pause false");
+    expect(installer.launch).not.toHaveBeenCalled();
+    expect(quitAfterLaunch).not.toHaveBeenCalled();
+    expect(service.handedOff).toBe(false);
+  });
+
+  it("#8609: each later yes renews the pause and looks again, and the app then quits once for the installer", async () => {
+    const { restarted, answer, quitAfterLaunch, log } = await asked();
+    await (
+      await answer("stop")
+    )();
+    await (
+      await answer("again")
+    )();
+    await (
+      await answer(undefined)
+    )();
+    await answer(undefined);
+    expect((await restarted).outcome).toBe("accepted");
+    expect(log).toEqual([
+      ...["ask", "pause true starts", "ask", "pause true starts", "ask"],
+      // #8652: from the last look on, no answer sets a bot to work.
+      ...["pause true and answers", "ask", "launch"],
+    ]);
+    expect(quitAfterLaunch).toHaveBeenCalledOnce();
+  });
+
+  it("#8609: what comes as the last runs are paused is asked about right before the installer, and Cancel leaves no attempt behind", async () => {
+    const { restarted, answer, installer, quitAfterLaunch, log, ready } = await asked();
+    await (
+      await answer("stop")
+    )();
+    await (
+      await answer(undefined)
+    )();
+    expect(log).toEqual(["ask", "pause true starts", "ask", "pause true and answers", "ask"]);
+    expect(await store().get("attempt")).not.toBeNull();
+    await answer("cancel");
+    expect((await restarted).outcome).toBe("accepted");
+    ready();
+    expect(log.at(-1)).toBe("pause false");
+    expect(installer.launch).not.toHaveBeenCalled();
+    expect(quitAfterLaunch).not.toHaveBeenCalled();
+    expect((await start()).get().lastAttempt).toBeNull();
+  });
+
+  it.each([
+    ["the pause of new runs isn't confirmed", async (starts: boolean) => !starts, false],
+    ["the pause of all runs isn't confirmed", async (starts: boolean) => starts, true],
+    ["the pause fails", () => Promise.reject(new Error("no engine")), false],
+  ])(
+    "#8609: when %s nothing is installed, the update stays ready and runs go on",
+    async (_, paused, looks) => {
+      const { restarted, answer, installer, quitAfterLaunch, log, ready } = await asked(paused);
+      const next = await answer("stop");
+      // The look that a confirmed first pause leads to finds nothing new.
+      if (looks) {
+        await next();
+        await answer(undefined);
+      }
+      await vi.waitFor(() => expect(log.at(-1)).toBe("pause false"));
+      expect((await restarted).outcome).toBe("accepted");
+      ready();
+      expect(log.at(-1)).toBe("pause false");
+      expect(installer.launch).not.toHaveBeenCalled();
+      expect(quitAfterLaunch).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#8652: an installer that doesn't start has answers work again at once", async () => {
+    const { restarted, answer, installer, log } = await asked();
+    vi.mocked(installer.launch).mockResolvedValue("installer-failed");
+    await (
+      await answer("stop")
+    )();
+    await (
+      await answer(undefined)
+    )();
+    await answer(undefined);
+    await restarted;
+    expect(log.slice(-3)).toEqual(["pause true and answers", "ask", "pause false"]);
+  });
+
+  it.each([1, 2])(
+    "#8609: when question %i fails the update stays ready and Restart can be pressed again",
+    async (at) => {
+      const { service, id, restarted, answer, fails, installer, ready } = await asked();
+      if (at === 2) await (await answer("stop"))();
+      fails();
+      expect((await restarted).outcome).toBe("accepted");
+      ready();
+      expect(installer.launch).not.toHaveBeenCalled();
+      expect((await service.restart(id, () => "cancel")).outcome).toBe("accepted");
+    },
+  );
+});
+
 it("a Restart whose inspection fails carries the installer's record of why", async () => {
   const failure = {
     stage: "running-signature",
@@ -2046,7 +2356,7 @@ it("records a quit that finished after a handoff, and the next start tells it fr
       completesOnQuit: true,
       inspect: async () => null,
       launch: async (_file, _signal, handed) => {
-        handed();
+        await handed();
         return null;
       },
     };
@@ -2098,6 +2408,42 @@ it("an update the system refused before any handoff reports no quit, finished or
   expect(attempt).not.toHaveProperty("quit");
 });
 
+it("#8654: after an update that didn't go in, the app's own check keeps the attempt until the person tries again", async () => {
+  const attempt = {
+    target: "1.1.0",
+    from: "1.0.0",
+    track: "stable",
+    time: "2026-11-23T00:00:00.000Z",
+    phase: "handoff",
+  };
+  await store().set("attempt", JSON.stringify(attempt));
+  const service = await start({ installer: installStandIn() });
+  const { lastAttempt } = service.get();
+  expect(lastAttempt).toMatchObject({ kind: "old-version-running", target: "1.1.0" });
+  await service.checkQuietly();
+  const { state } = service.get();
+  if (state.kind !== "offered") throw Error(JSON.stringify(state));
+  expect(service.get().revision).toBeGreaterThan(0);
+  expect(service.get().lastAttempt).toEqual(lastAttempt);
+  // A download of the app's own isn't the person trying again.
+  await service.setBackgroundDownload(true);
+  await vi.waitFor(() => expect(service.get().install.kind).toBe("restart-available"));
+  expect(service.get().lastAttempt).toEqual(lastAttempt);
+  await service.restart(state.offerId, () => "cancel");
+  expect(service.get().lastAttempt).toEqual(lastAttempt);
+  await service.restart(state.offerId);
+  expect(service.get().lastAttempt).toEqual({ ...lastAttempt, triedAgain: true });
+  service.shutdown();
+
+  await store().set("attempt", JSON.stringify(attempt));
+  await store().set("backgroundDownload", "false");
+  const next = await start({ installer: installStandIn() });
+  const id = await offer(next);
+  expect(next.get().lastAttempt).toEqual(lastAttempt);
+  await next.download(id);
+  expect(next.get().lastAttempt).toEqual({ ...lastAttempt, triedAgain: true });
+});
+
 it("a quit recorded while the clock moved back is still a finished quit, of no time", async () => {
   rmSync(join(dir.path, "preferences.json.quit"), { force: true });
   const installer: UpdateInstaller = {
@@ -2105,7 +2451,7 @@ it("a quit recorded while the clock moved back is still a finished quit, of no t
     completesOnQuit: true,
     inspect: async () => null,
     launch: async (_file, _signal, handed) => {
-      handed();
+      await handed();
       return null;
     },
   };
@@ -2139,8 +2485,13 @@ it("says nothing about a quit for an attempt written by a build that didn't reco
 });
 
 const HANDOFFS: [string, boolean, "stop" | "keep", UpdateInstaller["launch"]][] = [
-  ["restarted into", true, "stop", async (_file, _signal, handed) => (handed(), null)],
-  ["put off to a later quit", true, "keep", async (_file, _signal, handed) => (handed(), null)],
+  ["restarted into", true, "stop", async (_file, _signal, handed) => (await handed(), null)],
+  [
+    "put off to a later quit",
+    true,
+    "keep",
+    async (_file, _signal, handed) => (await handed(), null),
+  ],
   [
     "sent to macOS with no answer",
     true,
@@ -2394,4 +2745,19 @@ it("F-561: reports the build's own date and commit, for support, and nothing it 
   const service = await start({ commit });
   await service.check(service.get().selectedTrack, service.get().revision);
   expect(service.get().build).toEqual({ releaseDate: null, commit });
+});
+
+it("#8164: check, download and restart still work when the chat update list fails to load", async () => {
+  const installer = installStandIn();
+  const service = await start({ installer });
+  expect(
+    await observeUpdates(true, async () => {
+      throw Error("list unavailable");
+    }),
+  ).toBeUndefined();
+  const id = await offer(service);
+  await service.download(id);
+  expect((await service.restart(id)).outcome).toBe("accepted");
+  expect(installer.launch).toHaveBeenCalledOnce();
+  service.shutdown();
 });

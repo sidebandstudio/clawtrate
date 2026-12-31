@@ -5,6 +5,7 @@ import {
   type AccountsState,
   type Bot,
   type ClawtrateBridge,
+  type ConnectionState,
   type HostInfo,
   type WorkMachine,
 } from "@clawtrate/core";
@@ -63,12 +64,18 @@ const connection = {
 };
 
 /** `element` as drawn, with bots of these names on the machine, and its text alone. */
-function drawn(element: React.ReactElement, names: string[], machines: WorkMachine[] = BOTH) {
+function drawn(
+  element: React.ReactElement,
+  names: string[],
+  machines: WorkMachine[] = BOTH,
+  said: Partial<ConnectionState> = {},
+  info: Partial<HostInfo> = {},
+) {
   const bridge = {
-    info: { kind: "desktop", version: "1.0.0" } as HostInfo,
+    info: { kind: "desktop", version: "1.0.0", ...info } as HostInfo,
     getState: () => ({
       ...initialState,
-      connection,
+      connection: { ...connection, ...said },
       botsElsewhere: true as const,
       workMachines: machines,
       bots: names.map((name) => ({ id: name, name, worksOn: "m-1" }) as Bot),
@@ -104,6 +111,43 @@ describe("a computer two have connected as", () => {
       );
       expect(text).not.toMatch(/\|Connected|Not connected|Last seen/);
     }
+  });
+
+  it("#5661: its page says a Mac was copied in the app on a Mac, and a PC in the app on Windows", () => {
+    const line = (said: Partial<ConnectionState>) => {
+      const page = createElement(WorkPage, {
+        ...{ machine: BOTH[0]!, home: "this Mac", onRemove() {}, onClose() {} },
+      });
+      return /That can happen after [^.]*\./.exec(drawn(page, [], BOTH, said).text)?.[0];
+    };
+    const MAC = "That can happen after a Mac is copied to a new one.";
+    const PC = "That can happen after a PC is copied to a new one.";
+    // On its own engine, with no other computer kept: `computer` is the app's own words.
+    expect(line({ computer: "this Mac" })).toBe(MAC);
+    expect(line({ computer: "this PC" })).toBe(PC);
+    // Another computer kept or in use: its name, whatever it is, says nothing of this one.
+    const other = (here: string, computer: string, current: boolean) =>
+      line({ computer, otherComputer: { name: "Studio", host: "studio", current, here } });
+    expect(other("this PC", "this PC", false)).toBe(PC);
+    expect(other("this PC", "Mac mini", true)).toBe(PC);
+    expect(other("this Mac", "Desk PC", true)).toBe(MAC);
+    expect(other("this Mac", "this PC", true)).toBe(MAC);
+    // Not known yet, or an app that is told only the engine's name.
+    expect(line({ computer: "this computer" })).toBe(MAC);
+    expect(line({ computer: "Desk PC" })).toBe(MAC);
+  });
+
+  it("#5951: with another computer in use and this one not named yet, its page goes by the app's system", () => {
+    const line = (platform: "darwin" | "win32") => {
+      const page = createElement(WorkPage, {
+        ...{ machine: BOTH[0]!, home: "Office", onRemove() {}, onClose() {} },
+      });
+      const other = { name: "Office", host: "office", current: true, here: "this computer" };
+      const setup = { platform } as NonNullable<HostInfo["setup"]>;
+      return drawn(page, [], BOTH, { computer: "Office", otherComputer: other }, { setup }).text;
+    };
+    expect(line("win32")).toContain("That can happen after a PC is copied to a new one.");
+    expect(line("darwin")).toContain("That can happen after a Mac is copied to a new one.");
   });
 
   it("#2531: Remove's question says the working folders are on both computers, for one bot and for several", () => {

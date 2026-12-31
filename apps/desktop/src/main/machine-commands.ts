@@ -74,6 +74,8 @@ export async function answerMachineCommand<C extends MachineCommand>(
       case "machineAdd":
         return machines.add(command.name, command.by, command.trust) as Answer;
       case "machineConnectAgain":
+        if (command.newKey && !command.cancel)
+          return (await machines.makeKey(command.homeId, command.by)) as Answer;
         return (
           command.cancel
             ? machines.cancelConnectAgain(command.homeId)
@@ -86,7 +88,7 @@ export async function answerMachineCommand<C extends MachineCommand>(
       case "machinePhoneRemove":
         return (await machines.phoneRemove(command.deviceId)) as Answer;
       case "machineVerify": {
-        const link = machines.checkLink(command.homeId);
+        const link = machines.checkLink(command.homeId, command);
         if (link !== null && isTailscaleCheckLink(link)) await openExternal(link);
         return undefined as Answer;
       }

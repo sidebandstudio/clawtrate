@@ -8,7 +8,7 @@
 import { scrollOffset, splash } from "./row-gestures.ts";
 import { createStore, type ClawtrateState } from "@clawtrate/core";
 import { impactAsync } from "expo-haptics";
-import { createElement } from "react";
+import { createElement, useEffect, useState, type ComponentProps, type ComponentType } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,6 +20,7 @@ import { machineLabel } from "../src/machine.ts";
 import { LIST_WORDS } from "../src/presentation/summary.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Dot } from "../src/components/ui.tsx";
+import { useFirstBot } from "../src/presentation/first-bot.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { FONTS, S, ThemeContext, themeFor } from "../src/theme/index.ts";
 import { NO_BOTS_WORDS } from "../../../packages/ui/src/whose.ts";
@@ -113,6 +114,9 @@ vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Pa
 vi.mock("expo-clipboard", () => ({
   setStringAsync: async (text: string) => !!native.copied.push(text),
 }));
+vi.mock("../src/screens/FirstBot.tsx", () => ({
+  FirstBot: () => createElement("View", { testID: "first-bot-name" }),
+}));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
@@ -159,6 +163,7 @@ async function home(
   selected = false,
   shape: (state: ClawtrateState) => ClawtrateState = (state) => state,
   recent = true,
+  Screen: ComponentType<ComponentProps<typeof Home>> = Home,
 ): Promise<Drawn> {
   const chat = await engineChat([[{ type: "say", pieces: ["The disk is 91% full."] }]]);
   await chat.session.apply({
@@ -185,7 +190,7 @@ async function home(
     chat,
     (drawnState) => {
       const state = shape(drawnState);
-      return createElement(Home, {
+      return createElement(Screen, {
         state: editable ? { ...state, sidebar: { status: "ok", prefs: null } } : state,
         seen: {},
         selectedKey: selected ? chat.key : null,
@@ -459,6 +464,109 @@ describe("Home on the engine", () => {
     expect(textOf(note!)).toBe(`${LIST_WORDS.emptyTitle}No bots on Garden Mac 2 yet.`);
   });
 
+  it("#4280: beside a Mac's own other engine, a row says in full that its bot works while Clawtrate is open, and its heading's Reconnect and a sentence say it too", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const pair = async (generation: number) => {
+      const chat = await engineChat([]);
+      const runtime = chat.runtime({
+        generation,
+        machines,
+        arrangements: createArrangements(settings()),
+        redactExcerpt: (text) => text,
+        engineSession: {
+          host: `machine-${generation}.example`,
+          computer: "Garden Mac",
+          named: true,
+          withApp: generation === 2,
+          name: "iPhone",
+          forget: vi.fn(),
+        },
+      });
+      return { chat, runtime };
+    };
+    const one = await pair(1);
+    const two = await pair(2);
+    machines.set([one.runtime, two.runtime]);
+    let onMac = false;
+    const usingMac = ({ tasksByBot }: ClawtrateState) =>
+      Object.fromEntries(
+        Object.entries(tasksByBot).map(([id, tasks]) => [
+          id,
+          tasks.map((task) => ({ ...task, usesMac: true as const })),
+        ]),
+      );
+    const home = (bots: boolean, { chat, runtime } = two, change = {}, more = {}) =>
+      drawOver(
+        chat,
+        (state) =>
+          createElement(Home, {
+            state: {
+              ...state,
+              connection: { ...state.connection, ...change },
+              ...(!bots && { bots: [], tasksByBot: {} }),
+              ...(onMac && { tasksByBot: usingMac(state) }),
+            },
+            seen: {},
+            now: Date.now(),
+            kept: null,
+            onOpenBot: () => {},
+            onDuplicate: () => {},
+            onProfile: () => {},
+            onNewTask: () => {},
+            onOpenChat: () => {},
+            onSettings: () => {},
+            onSearch: () => {},
+            ...more,
+          }),
+        { runtime },
+      );
+    // The list's header is drawn on its own, as the test's list leaves it out.
+    const pressed = async (away: typeof one, label: string, more = {}) => {
+      const drawn = await home(true, away, { status: "disconnected" }, more);
+      const [list] = drawn.root.findAll(
+        (node) => String(node.type) === "ScrollView" && node.props.testID === "home",
+      );
+      const [, heading] = list!.props.ListHeaderComponent.props.children;
+      let header!: ReactTestRenderer;
+      await act(async () => {
+        header = create(
+          createElement(
+            RuntimeContext.Provider,
+            { value: away.runtime },
+            createElement(ThemeContext.Provider, { value: themeFor("light") }, heading),
+          ),
+        );
+      });
+      return header.root
+        .findAll((node) => String(node.type) === "Pressable" && textOf(node) === label)
+        .map((node) => node.props.accessibilityLabel);
+    };
+    const found = async (bots: boolean, id: RegExp) =>
+      (await home(bots)).root.findAll(
+        (node) => typeof node.type === "string" && id.test(String(node.props.testID)),
+      )[0]!;
+    const open = "Garden Mac, while Clawtrate is open";
+    const preview = await found(true, /^bot-preview-/);
+    expect(textOf(preview).startsWith(open)).toBe(true);
+    expect(preview.props.numberOfLines).toBe(2);
+    const row = await found(true, /^(bot|pin)-(?!preview)/);
+    expect(row.props.accessibilityLabel).toMatch(new RegExp(`, ${open}$`));
+    const note = await found(false, /^list-note-empty$/);
+    expect(textOf(note)).toBe(
+      `${LIST_WORDS.emptyTitle}No bots on Garden Mac (while Clawtrate is open) yet.`,
+    );
+    expect(await pressed(one, "Reconnect")).toEqual(["Reconnect to Garden Mac"]);
+    expect(await pressed(two, "Reconnect")).toEqual([
+      "Reconnect to Garden Mac (while Clawtrate is open)",
+    ]);
+    expect(await pressed(two, "Options", { onSessionEnded: () => {} })).toEqual([
+      "Session options for Garden Mac (while Clawtrate is open)",
+    ]);
+    onMac = true;
+    const mac = await found(true, /^mac-session$/);
+    expect(mac.props.accessibilityLabel).toContain(" use Garden Mac (while Clawtrate is open), ");
+  });
+
   it("F-707: one pull retries once with one impact, releases even on failure and lets you pull again", async () => {
     const drawn = await home();
     const control = () => one(drawn, "home").props.refreshControl.props;
@@ -494,6 +602,60 @@ describe("Home on the engine", () => {
     await act(async () => native.motion.forEach((change) => change(false)));
     expect(scrollOffset).toHaveBeenLastCalledWith(expect.any(Function));
   });
+
+  it.each(["Edit order", "Make your first bot"])(
+    "#6262: when %s replaces the list as Reduce Motion turns off, Home never starts following the detached list",
+    async (screen) => {
+      native.reduceMotion = true;
+      let drawn: Drawn;
+      let replace: () => void;
+      function Joining(props: ComponentProps<typeof Home>) {
+        const [ready, setReady] = useState(false);
+        replace = () => setReady(true);
+        const state = {
+          ...props.state,
+          bots: [],
+          discovery: { ...props.state.discovery, ...(!ready && { status: "loading" as const }) },
+        };
+        const firstBot = useFirstBot(state, vi.fn());
+        return createElement(Home, { ...props, state, firstBot });
+      }
+      const observed: boolean[] = [];
+      // Reanimated looks up the list's native node in an effect, after refs have detached.
+      await scrollOffset.withImplementation(
+        function useOffset(ref) {
+          useEffect(() => {
+            if (ref) observed.push(has(drawn, "home"));
+          }, [ref]);
+          return { value: 0 };
+        },
+        async () => {
+          drawn =
+            screen === "Edit order"
+              ? await home()
+              : await home([], undefined, false, false, undefined, true, Joining);
+          expect(has(drawn, "home")).toBe(true);
+          if (screen === "Edit order") {
+            await act(async () => one(drawn, "home-sort").props.onPress({ nativeEvent: {} }));
+            const sheet = native.sheets.at(-1)!;
+            replace = () => sheet.choose(sheet.options.options.indexOf("Edit order"));
+          }
+          await act(async () => {
+            replace();
+            native.reduceMotion = false;
+            native.motion.forEach((change) => change(false));
+          });
+          expect(has(drawn, "home")).toBe(false);
+          expect(has(drawn, screen === "Edit order" ? "order-done" : "first-bot-name")).toBe(true);
+          expect(observed).toEqual([]);
+          if (screen === "Edit order") {
+            await act(async () => one(drawn, "order-done").props.onPress({ nativeEvent: {} }));
+            expect(observed).toEqual([true]);
+          }
+        },
+      );
+    },
+  );
 
   it("#5746: the wave stops following a list Edit order took away, and follows the list that comes back", async () => {
     const drawn = await home();

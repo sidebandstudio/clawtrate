@@ -88,6 +88,7 @@ describe("the iOS job lists", () => {
         expect.stringMatching(/^on the engine: F-695 F-696:/),
         expect.stringMatching(/^#4632:/),
         expect.stringMatching(/^#5767:/),
+        expect.stringMatching(/^#5813:/),
       ];
       const sample = expect.stringMatching(/^on the engine: F-675:/);
       const firstRun = expect.stringMatching(/^on the engine: F-684:/);
@@ -101,6 +102,7 @@ describe("the iOS job lists", () => {
         expect.stringMatching(/^on the engine: F-622 F-693:/),
         expect.stringMatching(/^on the engine: F-622 F-665:/),
         expect.stringMatching(/^#3369: on the engine: open Duo/),
+        expect.stringMatching(/^#6634:/),
         sample,
         firstRun,
         nameValue,
@@ -131,6 +133,7 @@ describe("the iOS job lists", () => {
       expect(() => duoPattern(DUO_JOBS.length + 1)).toThrow();
       expect(selected(duoPattern(), phoneTitles)).toEqual([
         expect.stringMatching(/^#3369: on the engine: open Duo/),
+        expect.stringMatching(/^#6634:/),
         sample,
         firstRun,
         nameValue,

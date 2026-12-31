@@ -3,8 +3,9 @@
 // (unsent-here.ts). Only an engine's own whole list says so, never one that isn't connected or whose
 // tasks are still being read. An archived chat leaves that list too and can still be opened, so where
 // a bot has archived ones the engine is asked for them first, once its computer is in use.
-import { MAX_LISTED_TASKS, type ArchivedList, type ClawtrateState } from "@clawtrate/core";
+import type { ArchivedList, ClawtrateState } from "@clawtrate/core";
 import { tasksGone, tasksListed } from "./unsent-here.ts";
+import { allChatsListed, allChatsOf } from "./whole-lists.ts";
 
 type Seen = Pick<ClawtrateState, "connection" | "discovery" | "bots" | "tasksByBot" | "botHomes">;
 
@@ -14,13 +15,8 @@ export function followGoneChats(
   listArchived: (botId: string) => Promise<ArchivedList>,
 ): () => void {
   let open = true;
-  const { status, gatewayId, connectedAt, target } = connection;
-  const last = discovery.tasksRead;
-  const read =
-    status === "connected" &&
-    last?.gatewayId === gatewayId &&
-    last.connectedAt === connectedAt &&
-    last.target === target;
+  const { gatewayId } = connection;
+  const read = allChatsListed({ connection, discovery, tasksByBot });
   const homes = botHomes ?? [
     { current: true, connected: read, tasksRead: read, gatewayId, bots, tasksByBot },
   ];
@@ -28,9 +24,7 @@ export function followGoneChats(
     const engineId = home.gatewayId;
     if (!engineId) continue;
     const keys = Object.values(home.tasksByBot).flatMap((tasks) => tasks.map(({ key }) => key));
-    // A list cut at its bound doesn't say a task past it is gone.
-    const whole = home.connected && home.tasksRead === true && keys.length < MAX_LISTED_TASKS;
-    const missing = tasksListed(engineId, keys, whole);
+    const missing = tasksListed(engineId, keys, allChatsOf(home));
     if (missing.length === 0) continue;
     const archives = home.bots.filter((bot) => bot.archivedTasks);
     if (archives.length === 0) tasksGone(engineId, missing);

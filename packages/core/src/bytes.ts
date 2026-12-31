@@ -174,3 +174,22 @@ export function randomId(): string {
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+/**
+ * A new id for a person's message, in the one form its engine can still close when its answer is
+ * lost (`message.settle`; `isMessageSendId` in the engine).
+ */
+export const newSendId = (): string => `message-send:${randomId().replaceAll("-", "")}`;
+
+/** What every id has in common that the message `messageId` goes again under. */
+export const sendAgainPrefix = (messageId: string): string =>
+  `message-send:${sha256Hex(utf8Bytes(messageId)).slice(0, 24)}`;
+
+/**
+ * The id the message `messageId` goes again under, in `newSendId`'s form: the record then says of
+ * the new message which one it is again, and the same `attempt` goes once, also when two devices
+ * send it. With no `attempt`, one nobody else has.
+ */
+export const sendAgainId = (messageId: string, attempt?: number): string =>
+  sendAgainPrefix(messageId) +
+  (attempt === undefined ? newSendId().slice(-8) : attempt.toString(16).padStart(8, "0"));

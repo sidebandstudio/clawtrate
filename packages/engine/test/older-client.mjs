@@ -240,6 +240,9 @@ for await (const line of createInterface({ input: process.stdin })) {
         hits: found.hits.map(({ messageId, botId, role }) => ({ messageId, botId, role })),
         thrown,
       });
+    } else if (what === "earlier") {
+      await session.apply({ type: "loadEarlier", key: taskId });
+      out({ look: look() });
     } else if (what === "look") out({ look: look() });
     else if (what === "connections") out({ offered, grants });
     else if (what === "limits") out({ windows, providers: client.state.usage?.limits.providers });
@@ -399,6 +402,15 @@ for await (const line of createInterface({ input: process.stdin })) {
         held: JSON.stringify(client.state).includes(words),
         thrown,
       });
+    } else if (what === "approve") {
+      const card = (client.state.transcripts[taskId]?.approvals ?? []).find(
+        (each) => each.status === "pending",
+      );
+      await session.apply({
+        ...{ type: "resolveApproval", key: taskId, approvalId: card.id },
+        ...{ decision: arg, expiresInDays: null },
+      });
+      out({ approved: arg, thrown });
     } else if (what === "choose") {
       const label = line.slice("choose ".length);
       const card = (client.state.transcripts[taskId]?.questions ?? []).find(

@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - paragraph: Your first bot runs on Claude Code. Clawtrate keeps its chats on this Mac.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -34,9 +34,8 @@
       - list:
         - listitem:
           - paragraph: Installing Codex…
-          - paragraph:
-            - text: With OpenAI's own installer. It keeps going if you leave this page.
-            - button "Show command"
+          - paragraph: With OpenAI's own installer. It keeps going if you leave this page.
+          - group: Other ways
         - listitem:
           - paragraph: Sign in
           - paragraph: With your ChatGPT account, in your browser.
@@ -60,6 +59,6 @@
       - paragraph: Claude Code
       - paragraph: Your Claude plan
       - status: Ready
-  - paragraph: You're set. Start makes your first bot.
-  - button "Start"
+  - paragraph: You're set.
+  - button "Set up your first bot"
 - status

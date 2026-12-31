@@ -37,7 +37,8 @@ const leaves = async (engine: StandInEngine) => {
   await world.host.settled();
 };
 const asks = async (engine: StandInEngine, text = "What's next?", more: object = {}) => {
-  await world.post(world.event(world.direct(text, more)));
+  const message = world.direct(text, more);
+  await world.post(world.event(message, { event_id: `Ev.question.${message.ts}` }));
   const delivery = await engine.seen("event", (one) => "text" in one && one.text === text);
   await world.host.settled();
   return delivery;
@@ -90,6 +91,24 @@ describe("an engine that is gone while something runs", () => {
     await send(engine, delivery, ANSWER);
     await send(engine, delivery, DONE);
     expect(texts()).toEqual([AWAY, ANSWER.text, "(gone)"]);
+  });
+
+  it("#5721: a day later that line says that the computer wasn't back in time, once", async () => {
+    const engine = await start();
+    await world.link(engine);
+    await asks(engine);
+    await leaves(engine);
+    await later(AWAY_MS);
+    expect(texts()).toEqual([AWAY]);
+    await later(KEEP_MS + MINUTE);
+    const over = [AWAY, LINES.wasAway(FACE.name)];
+    expect(texts()).toEqual(over);
+    const [posted] = world.slack.of("chat.postMessage").slice(-1);
+    expect(world.slack.of("chat.update").map(({ body }) => body)).toMatchObject([
+      { channel: "D0ANA", ts: posted!.answer!.ts },
+    ]);
+    await later(KEEP_MS);
+    expect(texts()).toEqual(over);
   });
 
   it("#4187: nothing is said of one that is back within two minutes, nor of what ended before it went", async () => {
@@ -190,7 +209,7 @@ describe("an engine that is gone while something runs", () => {
     const said = world.slack.of("respond").map((one) => [one.address, one.body.text]);
     expect(said).toEqual([
       [address, LINES.working(FACE.name)],
-      [address, LINES.awayAlone(FACE.name)],
+      [address, LINES.away(FACE.name)],
       [address, LINES.unlinked()],
     ]);
     expect(signs()).toEqual([]);
@@ -236,6 +255,74 @@ describe("an engine that is gone while something runs", () => {
     expect(texts()).toEqual([AWAY, "(gone)"]);
     await later(5 * MINUTE);
     expect(texts()).toEqual([AWAY, "(gone)"]);
+  });
+});
+
+describe("a question that waits for its computer", () => {
+  const waits = async () => {
+    await world.link(await start());
+    await leaves(await start());
+    await world.post(world.event(world.direct("What's next?")));
+    await world.host.settled();
+    expect(world.waiting()).toHaveLength(1);
+  };
+
+  it("#5721: another engine that takes the place over leaves nothing there that says it waits, and never has it", async () => {
+    await waits();
+    await later(20_000);
+    expect(texts()).toEqual([LINES.held(FACE.name)]);
+    const other = await world.engine();
+    await world.link(other, { linkId: "link-2" });
+    await world.host.settled();
+    expect(world.waiting()).toEqual([]);
+    expect(texts()).toEqual([LINES.held(FACE.name), "(gone)"]);
+    expect((await start()).deliveries).toEqual([]);
+    expect(other.deliveries).toEqual([]);
+    await later(5 * MINUTE);
+    expect(texts()).toHaveLength(2);
+  });
+
+  it("#5721: one that Slack hands over twice is held once and runs once", async () => {
+    await world.link(await start());
+    await leaves(await start());
+    const event = world.event(world.direct("What's next?"));
+    await world.post(event);
+    await world.post(event);
+    await world.host.settled();
+    expect(world.waiting()).toHaveLength(1);
+    const engine = await start();
+    await world.post(event);
+    await world.host.settled();
+    expect(engine.deliveries).toHaveLength(1);
+  });
+
+  it("#5721: a deletion in someone else's conversation, or of another message, changes nothing", async () => {
+    await waits();
+    const deletes = async (channel: string, deleted_ts: string, user = ANA) => {
+      const event = { type: "message", subtype: "message_deleted", channel_type: "im", channel };
+      const previous_message = { user, ts: deleted_ts };
+      await world.post(world.event({ ...event, deleted_ts, previous_message }));
+      await world.host.settled();
+    };
+    const [{ threadId }] = world.waiting() as [{ threadId: string }];
+    await deletes("D0EVE", threadId);
+    await deletes("D0ANA", "1700000001.000100");
+    await deletes("D0ANA", threadId, "U0BOT");
+    expect(world.waiting()).toHaveLength(1);
+    await deletes("D0ANA", threadId);
+    expect(world.waiting()).toEqual([]);
+  });
+
+  it("#5721: one with replies that is deleted at Slack is over too", async () => {
+    await waits();
+    const [{ threadId: ts }] = world.waiting() as [{ threadId: string }];
+    const event = { type: "message", subtype: "message_changed", channel_type: "im" };
+    const message = { subtype: "tombstone", ts };
+    const previous_message = { user: ANA, ts };
+    await world.post(world.event({ ...event, channel: "D0ANA", message, previous_message }));
+    await world.host.settled();
+    expect(world.waiting()).toEqual([]);
+    expect((await start()).deliveries).toEqual([]);
   });
 });
 
@@ -338,7 +425,8 @@ describe("what the watch costs", () => {
   it("#4187: what is open is kept as ids alone, and only once its engine is gone", async () => {
     const engine = await start();
     await world.link(engine);
-    const { eventId } = await asks(engine, "canary question");
+    const marker = "canary.question";
+    const { eventId } = await asks(engine, `${marker} for the bot`);
     const open = () =>
       world.host
         .everything()
@@ -348,7 +436,7 @@ describe("what the watch costs", () => {
     await leaves(engine);
     expect(open()).toHaveLength(1);
     expect(open()[0]).toContain(eventId);
-    expect(world.host.everything()).not.toContain("canary");
+    expect(world.host.everything()).not.toContain(marker);
     const again = await start();
     await again.seen("ready");
     expect(open()).toEqual([]);

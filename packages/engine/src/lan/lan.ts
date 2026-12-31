@@ -160,7 +160,7 @@ export function createLan(options: LanOptions): Lan {
   let epoch = 0;
   /** Withdrawals from Bonjour still going on, which a close waits for. */
   const withdrawing = new Set<Promise<void>>();
-  /** A kept port another program held at the start, tried again on the address timer. */
+  /** A kept port another program holds, tried again on the address timer. */
   let cancelRetry: (() => void) | undefined;
 
   const shell = (full: boolean): ShellLan => {
@@ -360,17 +360,20 @@ export function createLan(options: LanOptions): Lan {
           ...(localName !== undefined && { name: localName }),
         };
 
+  /** Why it doesn't listen with no key to show: `refused`, as the shell says it. */
+  const keyReason = (refused: string): ShellLan["reason"] =>
+    refused === KEY_GONE
+      ? "no-certificate"
+      : refused === KEY_UNREADABLE
+        ? "key-unreadable"
+        : "failed";
+  /** Left on, and stopped by its key alone. */
+  const waitsForKey = (): boolean => reason === "no-certificate" || reason === "key-unreadable";
+
   /** The engine's key, for a start; the shell says when there is none to listen with. */
   const kept = (): LanMaterial | { refused: string } => {
     const material = key.now();
-    if ("refused" in material) {
-      reason =
-        material.refused === KEY_GONE
-          ? "no-certificate"
-          : material.refused === KEY_UNREADABLE
-            ? "key-unreadable"
-            : "failed";
-    }
+    if ("refused" in material) reason = keyReason(material.refused);
     return material;
   };
 
@@ -384,8 +387,9 @@ export function createLan(options: LanOptions): Lan {
   /**
    * One try of the kept port. Asked for while one is under way, it is that one. It never rejects:
    * false when it couldn't be tried, as when the record can't be read, and it is tried again later.
+   * `needed` is asked once its turn comes: an ask before it may have tried the port already.
    */
-  const tryAgain = (): Promise<boolean> => {
+  const tryAgain = (needed = () => true): Promise<boolean> => {
     if (trying !== undefined) return trying;
     cancelRetry?.();
     cancelRetry = undefined;
@@ -393,13 +397,14 @@ export function createLan(options: LanOptions): Lan {
     trying = inTurn(async () => {
       const { on, port } = record.lanKept();
       if (mine !== epoch || !on || listening !== undefined || port === undefined) return;
+      if (!needed()) return;
       const material = kept();
       if ("refused" in material) return changed();
       const opened = await open(material, port);
       // Turned off while it opened: what it opened goes.
       if (mine !== epoch) return void (typeof opened === "string" ? undefined : stop());
+      if (typeof opened === "string") reason = opened === "taken" ? "port-taken" : "failed";
       if (opened === "taken") retryLater();
-      else if (opened === "failed") reason = "failed";
       changed();
     })
       .then(
@@ -412,6 +417,10 @@ export function createLan(options: LanOptions): Lan {
       .finally(() => (trying = undefined));
     return trying;
   };
+  // Whatever needed the key, a code for another way in say: the port waited for it too.
+  key.onRead(() => {
+    if (waitsForKey()) void tryAgain(waitsForKey);
+  });
 
   /** `mine`: the turns off so far when it was asked for; one after it lets go of what it made. */
   const turnOn = async (payload: Record<string, unknown>, mine: number) => {
@@ -419,17 +428,31 @@ export function createLan(options: LanOptions): Lan {
     if (payload.port !== undefined && !validPort(payload.port)) return { refused: LAN_BAD_PORT };
     if (platform === "win32") return { refused: LAN_NOT_ON_WINDOWS };
     if (mine !== epoch) return { refused: LAN_TURNED_OFF };
-    const port = payload.port ?? record.lanKept().port ?? firstPort;
+    const before = record.lanKept();
+    const port = payload.port ?? before.port ?? firstPort;
     if (listening !== undefined) {
       return payload.port === undefined || payload.port === listening.port
         ? { value: shown()! }
         : { refused: lanListensOn(listening.port) };
     }
+    /** Left on before, and still not listening: the shell says why now, not why at the start. */
+    const stillNot = (why: ShellLan["reason"]): void => {
+      if (mine !== epoch || !before.on) return;
+      reason = why;
+      if (why === "port-taken") retryLater();
+      changed();
+    };
     const material = key.now();
-    if ("refused" in material) return material;
+    if ("refused" in material) {
+      stillNot(keyReason(material.refused));
+      return material;
+    }
     const opened = await open(material, port);
-    if (opened === "taken") return { refused: lanPortTaken(port) };
-    if (opened === "failed") return { refused: LAN_FAILED };
+    if (typeof opened === "string") {
+      // Another port than the one it keeps says nothing of that one.
+      if (port === before.port) stillNot(opened === "taken" ? "port-taken" : "failed");
+      return { refused: opened === "taken" ? lanPortTaken(port) : LAN_FAILED };
+    }
     // Turned off while it opened: what it opened goes.
     if (mine !== epoch) {
       void stop();
@@ -496,8 +519,9 @@ export function createLan(options: LanOptions): Lan {
     },
     off,
     async retry() {
-      if (reason !== "port-taken" || !(await tryAgain()) || reason !== "port-taken")
-        return undefined;
+      // One under way is waited for, also when it is the key it waited for till now.
+      if (reason !== "port-taken" && trying === undefined) return undefined;
+      if (!(await tryAgain()) || reason !== "port-taken") return undefined;
       try {
         return record.lanKept().port;
       } catch {

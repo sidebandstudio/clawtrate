@@ -18,7 +18,36 @@
           "NSAllowsLocalNetworking": true
         },
         "NSLocalNetworkUsageDescription": "Clawtrate uses your local network to connect to the computer running your bots when you pair this iPhone.",
-        "NSPhotoLibraryAddUsageDescription": "Clawtrate adds a picture to Photos when you choose Save Image."
+        "NSPhotoLibraryAddUsageDescription": "Clawtrate adds a picture to Photos when you choose Save Image.",
+        "UTExportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "dev.clawtrate.bot",
+            "UTTypeDescription": "Clawtrate bot",
+            "UTTypeConformsTo": ["public.json"],
+            "UTTypeTagSpecification": { "public.filename-extension": ["clawtratebot"] }
+          }
+        ],
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Clawtrate bot",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Owner",
+            "LSItemContentTypes": ["dev.clawtrate.bot"]
+          },
+          {
+            "CFBundleTypeName": "JSON",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": ["public.json"]
+          },
+          {
+            "CFBundleTypeName": "File",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": ["public.image", "com.adobe.pdf", "public.text", "public.data"]
+          }
+        ],
+        "LSSupportsOpeningDocumentsInPlace": false
       },
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
@@ -31,7 +60,10 @@
     },
     "plugins": [
       "./config/with-switcher-privacy.mjs",
+      "./config/with-opened-files.mjs",
+      "./config/with-shortcuts.mjs",
       "./config/with-briefs.mjs",
+      "./config/with-widgets.mjs",
       ["expo-secure-store", { "faceIDPermission": false }],
       "expo-notifications",
       [

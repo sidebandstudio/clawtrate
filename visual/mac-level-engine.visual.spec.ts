@@ -15,6 +15,9 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  pictureOnly,
+  settingsPage,
+  settle,
   SIZES,
   type Theme,
 } from "./fixture.ts";
@@ -87,6 +90,7 @@ const looks: AgentRequest = {
   prompt: "Otto wants to see this Mac",
   action: { kind: "access", computer: "consent", macLevel: "view" },
   options: [
+    { id: "allow_run", label: "Allow for this run" },
     { id: "allow_once", label: "Allow for this task" },
     { id: "always_allow", label: "Always allow" },
   ],
@@ -126,10 +130,15 @@ const mine = (page: Page, otto: Partial<Bot>) =>
     }));
   }, otto);
 
-async function chat(page: Page, held: TaskRecord, theme: Theme) {
+async function chat(
+  page: Page,
+  held: TaskRecord,
+  theme: Theme,
+  macLevel: Bot["macLevel"] = "view",
+) {
   await openFixture(page, OPEN, theme);
   await onEngine(page);
-  await mine(page, { canUseMac: false, macLevel: "view" });
+  await mine(page, { canUseMac: false, ...(macLevel && { macLevel }) });
   await page.evaluate(
     ({ task, folded }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -184,8 +193,89 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         const shown = await chat(page, record("What is on the screen?", looks), theme);
         const card = shown.getByTestId("approval-card");
         await expect(card.getByRole("heading")).toHaveText("Otto wants to see this Mac");
-        await expect(card.getByRole("button", { name: /allow/iu })).toHaveCount(2);
+        await expect(card.getByRole("button", { name: /allow/iu })).toHaveText([
+          "Allow for this run",
+          "Allow for this task",
+          "Always allow",
+          "Don't allow",
+        ]);
+        await expect(card.locator(".request-summary")).toHaveText("See this Mac’s screen");
+        await expect(card.getByRole("button", { name: "View only" })).toHaveCount(0);
         await picture(card, name("card"));
+      });
+
+      test("#6668: its look waits for Accessibility, and the card says why and that it still can't click or type", async ({
+        page,
+      }) => {
+        const waits: AgentRequest = {
+          ...looks,
+          prompt: "Allow Accessibility for Clawtrate",
+          action: { kind: "access", computer: "accessibility" },
+          options: [{ id: "allow_once", label: "Open System Settings" }],
+        };
+        const shown = await chat(page, record("What is on the screen?", waits), theme);
+        const card = shown.getByTestId("approval-card");
+        const why = card.locator(".request-summary");
+        await expect(why).toHaveText(
+          "Clawtrate needs this from macOS before Otto can see this Mac’s screen. " +
+            "Otto stays on View only and can’t click or type.",
+        );
+        await expect(card.getByRole("button")).toHaveText(["Open System Settings"]);
+        await picture(card, name("accessibility-card"));
+        await mine(page, { macLevel: "control" });
+        await expect(why).toHaveCount(0);
+      });
+
+      for (const [scene, installs] of [
+        ["", {}],
+        ["-install", { installClawtrate: true, macAccess: "checking" }],
+      ] as const) {
+        const line = scene === "" ? [] : ["Allow installs Clawtrate on this Mac."];
+
+        test(`#6665: on View and control its card${scene} says, before any press, what it could do and what View only changes`, async ({
+          page,
+        }) => {
+          const uses: AgentRequest = {
+            ...looks,
+            prompt: "Otto wants to use this Mac",
+            action: { kind: "access", computer: "consent", ...installs },
+          };
+          const held = record("What is on the screen?", uses);
+          const shown = await chat(page, held, theme, "control");
+          const card = shown.getByTestId("approval-card");
+          await expect(card.getByRole("note")).toHaveCount(0);
+          await expect(card.locator(".request-summary")).toHaveText([
+            "See this Mac’s screen, click and type",
+            ...line,
+            "View only holds for Otto in every task until you change it. " +
+              "It allows nothing by itself: Otto asks again to see the screen.",
+          ]);
+          await expect(card.locator(".request-actions button")).toHaveText([
+            "Allow for this run",
+            "Allow for this task",
+            "Always allow",
+            "Don't allow",
+            "View only",
+          ]);
+          await picture(card, name(`use-card${scene}`));
+          await card.getByRole("button", { name: "About this access" }).click();
+          await expect(card.getByRole("note")).toContainText("ends when Otto is done.");
+          await picture(card, name(`use-card${scene}-info`));
+        });
+      }
+
+      test("#6665: the card that takes its place on View only still says that a yes installs Clawtrate", async ({
+        page,
+      }) => {
+        const installs = { installClawtrate: true, macAccess: "checking" } as const;
+        const asked = { ...looks, action: { ...looks.action!, ...installs } };
+        const shown = await chat(page, record("What is on the screen?", asked), theme);
+        const card = shown.getByTestId("approval-card");
+        await expect(card.locator(".request-summary")).toHaveText([
+          "See this Mac’s screen",
+          "Allow installs Clawtrate on this Mac.",
+        ]);
+        await picture(card, name("card-install"));
       });
 
       test("#4657: asked for more, it puts up a card with Allow and Don't allow", async ({
@@ -235,4 +325,49 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         });
     });
   }
+}
+
+for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
+  test.describe(`A task with its own yes to the Mac at ${size.name}`, () => {
+    test.use({ ...contextFor(size), reducedMotion: "reduce" });
+
+    test("#7046: the bot's settings say that it asks except in that task, with the way to Computer use's list", async ({
+      page,
+    }) => {
+      const capture = async (scene: string) => {
+        await page.mouse.move(0, 0);
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`mac-task-${scene}-dark-${size.name}.png`);
+      };
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`);
+      await onEngine(page);
+      await mine(page, { canUseMac: false, macLevel: "control" });
+      await page.evaluate((key) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state: ClawtrateState) => ({
+          ...state,
+          connection: { ...state.connection, macTaskAccess: true },
+          tasksByBot: {
+            ...state.tasksByBot,
+            otto: state.tasksByBot.otto!.map((each) =>
+              each.key === key ? { ...each, mayUseMac: true as const } : each,
+            ),
+          },
+        }));
+      }, TASK);
+      const settings = page.getByTestId("bot-settings");
+      const mac = settings.getByTestId("bot-computer");
+      await expect(mac.getByRole("switch", { name: "Can use this Mac" })).not.toBeChecked();
+      await expect(mac.getByTestId("bot-computer-line")).toHaveText("Asks, except in 1 task");
+      const way = settings.getByRole("button", { name: "Tasks allowed without asking" });
+      await way.scrollIntoViewIfNeeded();
+      await capture("bot-settings");
+      await way.click();
+      const list = settingsPage(page).getByTestId("computer-use-tasks");
+      await expect(list).toBeInViewport();
+      await expect(list).toContainText("Otto may use this Mac in this task.");
+      await expect(list.getByRole("button", { name: /^Remove access from / })).toHaveCount(1);
+      await capture("list");
+    });
+  });
 }

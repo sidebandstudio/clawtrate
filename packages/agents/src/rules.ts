@@ -39,13 +39,18 @@ export interface RuleStatuses {
   readonly writeOnly?: RuleStatus;
 }
 
+/** Of a tool a bot asks about first; `unknown` while its program hasn't said whether it asks. */
+export type AskStatus = RuleStatus | "unknown";
+/** By each pattern of the bot's `askFirst` that its rules leave it to use. */
+export type AskStatuses = Readonly<Record<string, AskStatus>>;
+
 const ALL: readonly RuleKind[] = ["shell", "web", "server", "tool", "builtin", "write-only"];
 
 /**
  * What each agent program's adapter enforces. Claude Code: its hook before each tool, which runs
  * in every mode, sub-agents' tools included. Codex: only settings it reads at start, which turn its
- * shell, its web search, a whole tool server or one of its tools off; it has no hook the engine can
- * answer per call.
+ * shell, its web search, a whole tool server or one of its tools off; the hook it calls for a bot that
+ * asks before changes holds no rule.
  * A rule about the engine's own tools is held on every program, listed here or not (`heldByEngine`).
  */
 export const RULES_ENFORCED: Readonly<Record<string, readonly RuleKind[]>> = {
@@ -121,9 +126,9 @@ export type AskKind = "own" | "connected" | "shell" | "web";
 /**
  * Which of them a bot on each agent program can be held to ask about. The engine asks about its own
  * tools as a call comes to it, on a program that waits for the answer. Of the rest only Claude
- * Code's are asked about, by the hook it calls before each tool is used. Codex has no such hook:
- * its approval policy decides by itself which commands and tool calls ask, and its web search never
- * does, so it can only turn them off.
+ * Code's are asked about, by the hook it calls before each tool is used. Codex calls one only for a
+ * bot that asks before changes. Its approval policy decides by itself which commands and tool calls
+ * ask, and its web search never does, so it can only turn them off.
  */
 export const ASKS_HELD: Readonly<Record<string, readonly AskKind[]>> = {
   claude: ["own", "connected", "shell", "web"],
@@ -295,6 +300,14 @@ function isInFolder(path: string): boolean {
 /** Claude Code's tools that write a file, as `rule-check.ts` reads their paths. */
 export const FILE_TOOLS: readonly string[] = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
 
+/** Whether `rules` keep the shell off, and the bot to files it was given, on such a program. */
+const limitsHeld = (rules: BotRules, enforced: readonly RuleKind[]) => ({
+  shellHeld: enforced.includes("shell") && rules.deny.includes("shell"),
+  writesHeld:
+    (enforced.includes("write-only") && rules.writeOnly !== undefined) ||
+    (enforced.includes("builtin") && FILE_TOOLS.every((tool) => rules.deny.includes(tool))),
+});
+
 /**
  * Each rule's status on an agent program that enforces the kinds `enforced`, less the tool servers
  * `unheld` and the tools `unheldTools` (`ToolsEvent`); one the engine holds itself is held on each.
@@ -308,10 +321,7 @@ export function ruleStatuses(
   unheld: readonly string[] = [],
   unheldTools: readonly string[] = [],
 ): RuleStatuses {
-  const shellHeld = enforced.includes("shell") && rules.deny.includes("shell");
-  const writesHeld =
-    (enforced.includes("write-only") && rules.writeOnly !== undefined) ||
-    (enforced.includes("builtin") && FILE_TOOLS.every((tool) => rules.deny.includes(tool)));
+  const { shellHeld, writesHeld } = limitsHeld(rules, enforced);
   const status = (kind: RuleKind, own = false): RuleStatus =>
     !own && !enforced.includes(kind)
       ? "not-enforced"
@@ -333,6 +343,31 @@ export function ruleStatuses(
     ),
     ...(rules.writeOnly === undefined ? {} : { writeOnly: status("write-only") }),
   };
+}
+
+/**
+ * How well asking before each tool of `askFirst` holds, by the measure of `ruleStatuses`: with the
+ * bot's writes held, and the shell denied or asked about too. `asks` says whether each kind is
+ * asked about where the bot works, "unknown" while that hasn't been said.
+ */
+export function askStatuses(
+  askFirst: readonly string[],
+  rules: BotRules | null | undefined,
+  enforced: readonly RuleKind[],
+  asks: (kind: AskKind) => boolean | "unknown",
+): AskStatuses {
+  const { shellHeld, writesHeld } = limitsHeld(rules ?? { deny: [] }, enforced);
+  const left = leftToAsk(askFirst, rules?.deny ?? []);
+  const shell = shellHeld || (left.includes("shell") && asks("shell"));
+  const status = (kind: AskKind): AskStatus => {
+    const asked = asks(kind);
+    if (asked === "unknown") return asked;
+    if (!asked) return "not-enforced";
+    if (!writesHeld) return "bypassable";
+    if (kind === "shell" || shell === true) return "enforced";
+    return shell === "unknown" ? shell : "bypassable";
+  };
+  return Object.fromEntries(left.map((pattern) => [pattern, status(askKindOf(pattern))]));
 }
 
 /** The rules of `rules` an agent program that enforces `enforced` cannot hold, in plain words. */
@@ -649,6 +684,11 @@ export interface Blocked {
 /** The rule of a denied pattern, as a row names it. */
 export const denyRule = (pattern: string): string => `no ${pattern}`;
 
+/** The resolved file or folder on the computer that asked. Separators are always slashes. */
+export type ReadScope =
+  | { readonly kind: "read_file"; readonly path: string }
+  | { readonly kind: "read_folder"; readonly path: string };
+
 /**
  * One action a person answered "Always allow" for, kept by the engine for that bot: a command by
  * its exact text, a change of one file by its exact path, or a built-in tool by name. The engine
@@ -658,6 +698,7 @@ export const denyRule = (pattern: string): string => `no ${pattern}`;
  */
 export type AllowedAction = AllowedCall & { readonly on?: string };
 type AllowedCall =
+  | (ReadScope & { readonly folderId?: string })
   | { readonly kind: "command"; readonly command: string }
   | { readonly kind: "file_change"; readonly path: string }
   | { readonly kind: "tool"; readonly tool: string };
@@ -737,9 +778,9 @@ export function allowedOf(
 export const allowedText = (allowed: NamedAllowed): string =>
   allowed.kind === "command"
     ? allowed.command
-    : allowed.kind === "file_change"
-      ? allowed.path
-      : allowed.tool;
+    : allowed.kind === "tool"
+      ? allowed.tool
+      : allowed.path;
 
 export const sameAllowed = (a: AllowedAction, b: AllowedAction): boolean =>
   a.kind === b.kind && allowedText(a) === allowedText(b) && a.on === b.on;
@@ -770,6 +811,8 @@ export function ruledOut(rules: BotRules | null | undefined, allowed: AllowedAct
   if (rules == null) return false;
   if (allowed.kind === "command") return denyingRule(rules.deny, "Bash") !== undefined;
   if (allowed.kind === "tool") return denyingRule(rules.deny, allowed.tool) !== undefined;
+  if (allowed.kind === "read_file" || allowed.kind === "read_folder")
+    return denyingRule(rules.deny, "Read") !== undefined;
   return rules.writeOnly !== undefined || FILE_TOOLS.some((tool) => rules.deny.includes(tool));
 }
 

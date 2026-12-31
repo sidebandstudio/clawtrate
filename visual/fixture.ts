@@ -7,6 +7,7 @@ import {
 } from "@playwright/test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { shortcutKeys } from "../packages/ui/src/shortcut-keys.ts";
 import { PICTURES, SYSTEM_RECORDS } from "../playwright.visual.config.ts";
 
 /**
@@ -206,6 +207,11 @@ export async function bareButtons(target: Page | Locator, name: string): Promise
   return bare.map((words) => `${name}: the button "${words}" has no fill on its surface (rule 8).`);
 }
 
+// The optional Pictures job reports each text failure but keeps taking the later
+// shots in that case. Required visual checks and local captures still stop on it.
+const picturesJob = PICTURES === "capture" && !!process.env.CI;
+const textExpect = picturesJob ? baseExpect.soft : baseExpect;
+
 // Playwright's own toMatchAriaSnapshot writes numbers, times and addresses as patterns, so a
 // changed duration or count would still match. This keeps the snapshot verbatim.
 async function matchText(region: Locator, name: string): Promise<void> {
@@ -217,14 +223,18 @@ async function matchText(region: Locator, name: string): Promise<void> {
     path = join(dirname(dirname(path)), process.platform, basename(path));
   const actual = `${await region.ariaSnapshot()}\n`;
   const mode = info.config.updateSnapshots;
-  if (!existsSync(path)) {
+  const recorded = existsSync(path);
+  if (!recorded) {
     if (mode === "all" || mode === "changed" || mode === "missing") {
       writeFileSync(path, actual);
       return;
     }
     // Only an update writes a baseline: one written here would let CI's retry pass.
-    await keepActual(path, actual);
-    throw new Error(`No text snapshot at ${path}. \`pnpm visual:update ${spec}\` writes it.`);
+    await keepActual(path, name, actual);
+    const message = `No text snapshot at ${path}. \`pnpm visual:update ${spec}\` writes it.`;
+    if (!picturesJob) throw new Error(message);
+    baseExpect.soft(recorded, message).toBe(true);
+    return;
   }
   const expected = readFileSync(path, "utf8");
   if (actual === expected) return;
@@ -235,22 +245,25 @@ async function matchText(region: Locator, name: string): Promise<void> {
   // Polled, in case the text lags the frame the screenshot settled on.
   let last = actual;
   try {
-    await baseExpect
+    await textExpect
       .poll(async () => (last = `${await region.ariaSnapshot()}\n`), {
         message: `the scene's text matches ${path}`,
       })
       .toBe(expected);
-  } catch (error) {
-    await keepActual(path, last);
-    throw error;
+  } finally {
+    if (last !== expected) await keepActual(path, name, last);
   }
 }
 
-/** The text a failed comparison saw, in the test's output beside Playwright's actual picture. */
-async function keepActual(path: string, actual: string): Promise<void> {
-  const file = test.info().outputPath(basename(path).replace(/\.aria\.yml$/, "-actual.aria.yml"));
+/** Pictures uploads only its own directory. Keep the same subfolders as the PNGs. */
+async function keepActual(path: string, name: string, actual: string): Promise<void> {
+  const info = test.info();
+  const file = picturesJob
+    ? join(info.project.outputDir, "pictures", name.replace(/\.png$/, "") + "-actual.aria.yml")
+    : info.outputPath(basename(path).replace(/\.aria\.yml$/, "-actual.aria.yml"));
+  if (picturesJob) mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, actual);
-  await test.info().attach(basename(file), { path: file, contentType: "text/plain" });
+  await info.attach(basename(file), { path: file, contentType: "text/plain" });
 }
 
 /** Where the fixture is served: 5341 unless `CLAWTRATE_FIXTURE_PORT` names another. */
@@ -326,6 +339,8 @@ async function waitForFixture(page: Page): Promise<void> {
   await expect
     .poll(() => page.evaluate(() => document.fonts.check('15px "Figtree Variable"')))
     .toBe(true);
+  // A decision card in the initial scene takes no press while it arrives (#7286).
+  await expect(page.locator("button[data-arriving]")).toHaveCount(0);
 }
 
 /**
@@ -500,6 +515,12 @@ export async function openRunActions(page: Page): Promise<void> {
  */
 export async function settle(page: Page): Promise<void> {
   await page.waitForFunction((seen) => ++seen.runs > 2, { runs: 0 }, { polling: "raf" });
+}
+
+/** Names a shortcut, written as the Mac has it, as this browser's system does. */
+export async function keysIn(page: Page): Promise<(label: string) => string> {
+  const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+  return (label) => shortcutKeys(label, mac);
 }
 
 /** The page sees a key's repeats and its release, and no first press, as if that went to another app. */

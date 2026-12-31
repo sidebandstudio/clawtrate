@@ -250,7 +250,8 @@ export function stamped(
     return { ...event, payload: { ...event.payload, speaker: who } };
   const message = event.kind === "message.sent" && event.payload.byClient === true;
   const routine =
-    (kind === "checkin.create" && event.kind === "checkin.created") ||
+    ((kind === "checkin.create" || kind === "checkin.team.create") &&
+      event.kind === "checkin.created") ||
     (event.kind === "checkin.changed" && isSender(event.payload.speaker));
   if (!message && !routine) return event;
   const speaker = {
@@ -716,7 +717,7 @@ const saidAsMember = (state: StateView, { id }: Pick<Message, "id">): boolean =>
 /** `asksForWords` of a turn about to begin: the late replies its bot is given with it count too. */
 export const willAskForWords = (state: StateView, turnId: string): boolean =>
   asksForWords(state, turnId) ||
-  state.lateReplies(turnId).some((reply) => saidAsMember(state, reply));
+  (state.team() && state.lateReplies(turnId).some((reply) => saidAsMember(state, reply)));
 
 /**
  * The late replies the turn gives its bot, in a session that asks for such words or not (`asks`).
@@ -853,20 +854,20 @@ export function chatUsesOwners(state: StateView, taskId: string): boolean {
 
 /**
  * Who a bot team's open chat is from, for the note a bot is given of it (`turns/chat-note.ts`), but
- * for the messages `waiting` there: everyone who spoke in it, `SEVERAL` for two or more, and the
- * lowest right any of it was said with, at most `manage`. All of the chat counts, also what the
- * note leaves out for its size, as the bots' answers in it were given with all of that read. A
- * word with no person counts as in `peopleBehind`. Where the chat holds anything not known to be
- * that person's (`allFrom`), or what the note calls it (`called`) isn't, the note says so
+ * for the messages there that no bot was given (`ungiven`): everyone who spoke in it, `SEVERAL` for
+ * two or more, and the lowest right any of it was said with, at most `manage`. All else in the chat
+ * counts, also what the note leaves out for its size, as the bots' answers in it were given with all
+ * of that read. A word with no person counts as in `peopleBehind`. Where the chat holds anything not
+ * known to be that person's (`allFrom`), or what the note calls it (`called`) isn't, the note says so
  * (`unproven`).
  */
 export function chatSpeaker(
   state: StateView,
   taskId: string,
-  waiting: readonly string[],
+  ungiven: readonly string[],
   called: string,
 ): { speaker?: Payload; said: SaidThere } {
-  const words = state.wordsInChat(taskId, waiting);
+  const words = state.wordsInChat(taskId, ungiven);
   const owner = state.ownerPerson();
   const team = state.team();
   const person = personOf(
@@ -877,7 +878,7 @@ export function chatSpeaker(
   const known = words.some((each) => each.allowed !== null);
   const allowed = known ? lowest(words, "manage") : null;
   // As `carriedFrom` says of what a turn hands on: all of it is known to be that person's, or not.
-  // So must the name be: a team renamed since the chat began has it from nobody the record names.
+  // So must the name be: where the chat isn't called as its team is, nobody the record names gave it.
   const named = called === state.task(taskId)?.title;
   const unproven =
     person !== null && !(named && state.namedFrom(taskId, person) && state.allFrom(taskId, person));
@@ -1091,17 +1092,33 @@ const nameOf = (state: StateView, people: readonly (string | null)[], taskId: st
 
 /**
  * Whose words the first of the chats that holds a Member's has; undefined for none. With no team,
- * only those from Slack or Discord are said with less than the owner's rights.
+ * only those from Slack or Discord are said with less than the owner's rights. `butStopped` is as in
+ * `StateView.membersIn`.
  */
-export function memberIn(state: StateView, taskIds: readonly string[]): string | undefined {
+export function memberIn(
+  state: StateView,
+  taskIds: readonly string[],
+  butStopped = false,
+): string | undefined {
   if (!wordsCount(state)) return undefined;
   const team = state.team();
   for (const taskId of taskIds) {
-    const there = state.membersIn(taskId).filter((each) => team || each === SEVERAL);
+    const there = state.membersIn(taskId, butStopped).filter((each) => team || each === SEVERAL);
     if (there.length > 0) return nameOf(state, there, taskId);
   }
   return undefined;
 }
+
+/** Whether the turn's words could use an account now if the bot's settings file could be opened. */
+export const missesAccounts = (state: StateView, botId: string, turnId: string): boolean =>
+  state
+    .connections()
+    .some(
+      ({ id, grants }) =>
+        grants.some(
+          (each) => each.botId === botId && state.grantUse(id, botId, each.capability) === "held",
+        ) && wordsMayUse(state, turnId, state.connector(id)),
+    );
 
 /**
  * What a run of the owner's routine is told in a chat it stays in, once someone else's words there

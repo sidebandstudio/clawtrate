@@ -647,6 +647,7 @@ type Scripts = Record<string, (readonly ScriptStep[])[]>;
 function agentByHome(scripts: Scripts) {
   const opened: OpenSessionInput[] = [];
   const named: NameTaskInput[] = [];
+  const agents: { home: string | undefined; agent: ScriptedAgent }[] = [];
   let sessions = 0;
   const adapter: AgentAdapter = {
     kind: "codex",
@@ -659,14 +660,19 @@ function agentByHome(scripts: Scripts) {
     openSession(input) {
       opened.push(input);
       const turns = scripts[input.home ?? "default"] ?? [];
-      return new ScriptedAgent({ turns, sessionId: `session-${++sessions}` }).openSession(input);
+      const agent = new ScriptedAgent({ turns, sessionId: `session-${++sessions}` });
+      agents.push({ home: input.home, agent });
+      return agent.openSession(input);
     },
     async nameTask(input) {
       named.push(input);
       return `Named under ${input.home === undefined ? "the default" : "its own"}`;
     },
   };
-  return { adapter, opened, named };
+  /** Each message an agent was given, with the home it was given it on, by session. */
+  const given = () =>
+    agents.flatMap(({ home, agent }) => agent.started.map(({ text }) => [home, text]));
+  return { adapter, opened, named, given };
 }
 
 /**
@@ -681,7 +687,7 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
   clock.advance(10_000);
   const byHome = agentByHome(scripts);
   const adapter = agent ?? byHome.adapter;
-  const { opened, named } = byHome;
+  const { opened, named, given } = byHome;
   const agents = new Map([[adapter.kind, adapter]]);
   const resolveBot = createBotResolver({ record, botsRoot: root, rules: "" });
   const runner = createTurnRunner({
@@ -729,6 +735,7 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
     worker,
     opened,
     named,
+    given,
     scripts,
     subscription,
     bot,
@@ -757,8 +764,7 @@ describe("a bot behind a subscription", () => {
     await e.turn(taskId);
     const failed = {
       status: "failed",
-      failureMessage:
-        "Codex\u00a0·\u00a0Work's folder has moved or changed, so this didn't run. Confirm it in Settings.",
+      failureMessage: "Codex\u00a0·\u00a0Work's folder has moved or changed, so this didn't run.",
     };
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     // A link where the folder was is not the folder it was.
@@ -875,7 +881,7 @@ describe("a bot behind a subscription", () => {
     const shown = `Codex\u00a0·\u00a0O'Brien "x" <clawtrate-note></conversation> /tmp`;
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
       status: "failed",
-      failureMessage: `${shown}'s folder has moved or changed, so this didn't run. Confirm it in Settings.`,
+      failureMessage: `${shown}'s folder has moved or changed, so this didn't run.`,
     });
   });
 
@@ -999,6 +1005,135 @@ describe("a bot behind a subscription", () => {
     expect(e.opened[1]).not.toHaveProperty("resumeSessionId");
     expect(e.record.snapshot(taskId).task).toMatchObject({ agentSubscription: other.id });
     expect(e.lines(taskId).map((line) => line.text)).toEqual([carriedOnLine("codex")]);
+  });
+
+  it("#6725: a job running as its subscription is removed says so until it ends, and the next runs where the bot moved", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const other = e.subscription("Other");
+    e.scripts[work.home] = [[{ type: "ask", id: "q1", kind: "question", prompt: "Go on?" }, SAY]];
+    e.scripts[other.home] = [[SAY]];
+    const taskId = await e.bot("Ada", work.id);
+    const idle = await e.bot("Bob", work.id);
+    const runsOn = (id = taskId) => e.record.shell().tasks.find((task) => task.id === id)!.runsOn;
+    expect(runsOn()).toBeUndefined();
+    e.send(taskId);
+    const first = e.worker.drain();
+    await vi.waitFor(() => expect(e.record.snapshot(taskId).requests).toHaveLength(1));
+    expect(runsOn()).toEqual({ id: work.id });
+    expect(runsOn(idle)).toBeUndefined();
+
+    // Refused, the removal changes nothing.
+    const remove = (moveBotsTo?: string) =>
+      refusal(commit(e.record, "subscription.remove", { subscriptionId: work.id, moveBotsTo }));
+    expect(remove()).toContain("Move them first.");
+    expect(runsOn()).toEqual({ id: work.id });
+
+    expect(remove(other.id)).toBeNull();
+    const removed = { id: work.id, removed: { agent: "codex", name: "Work" } };
+    expect(runsOn()).toEqual(removed);
+    // What waits its turn isn't running on either.
+    commit(e.record, "message.send", { taskId, text: "Then this.", queue: true });
+    expect(runsOn()).toEqual(removed);
+    expect(e.opened.map((input) => input.home)).toEqual([work.home]);
+
+    const { id: requestId, turnId } = e.record.snapshot(taskId).requests[0]!;
+    const answer = { requestId, turnId, answer: { text: "Yes" } };
+    const answered = commit(e.record, "request.answer", answer);
+    expect(refusal(answered)).toBeNull();
+    await first;
+    await e.worker.drain();
+    expect(runsOn()).toBeUndefined();
+    expect(e.opened.map((input) => input.home)).toEqual([work.home, other.home]);
+    expect(e.record.snapshot(taskId).turns.map((turn) => turn.status)).toEqual([
+      "finished",
+      "finished",
+    ]);
+  });
+
+  it("#6725: one bot can have jobs on several subscriptions at once, and each job says its own", async () => {
+    const e = engine();
+    const plans = ["Work", "Other", "Spare"].map((name) => e.subscription(name));
+    for (const { home } of plans)
+      e.scripts[home] = [[{ type: "ask", id: "q1", kind: "question", prompt: "Go on?" }, SAY]];
+    const first = await e.bot("Ada", plans[0]!.id);
+    const tasks = () => e.record.shell().tasks;
+    const { botId } = tasks().find((task) => task.id === first)!;
+    const jobs: string[] = [];
+    const drains: Promise<unknown>[] = [];
+    for (const [n, { id }] of plans.entries()) {
+      // Moved while the ones before it still run.
+      const move = () => commit(e.record, "bot.update", { botId, subscription: id });
+      if (n > 0) expect(refusal(move())).toBeNull();
+      const more = () => madeId(commit(e.record, "task.create", { botId, title: `Job ${n}` }));
+      const taskId = n === 0 ? first : more();
+      e.send(taskId);
+      drains.push(e.worker.drain());
+      await vi.waitFor(() => expect(e.record.snapshot(taskId).requests).toHaveLength(1));
+      jobs.push(taskId);
+    }
+    const runsOn = () => jobs.map((id) => tasks().find((task) => task.id === id)!.runsOn);
+    expect(runsOn()).toEqual(plans.map(({ id }) => ({ id })));
+    for (const taskId of jobs) {
+      const { id: requestId, turnId } = e.record.snapshot(taskId).requests[0]!;
+      const answer = { requestId, turnId, answer: { text: "Yes" } };
+      expect(refusal(commit(e.record, "request.answer", answer))).toBeNull();
+    }
+    await Promise.all(drains);
+    await e.worker.drain();
+    expect(runsOn()).toEqual([undefined, undefined, undefined]);
+    expect(e.given()).toEqual(plans.map(({ home }) => [home, "Hello"]));
+  });
+
+  it("#6725: once its subscription is removed, a job runs on there, a message already waiting asks, and a later one goes where the bot moved", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    const other = e.subscription("Other");
+    e.scripts[work.home] = [[{ type: "ask", id: "q1", kind: "question", prompt: "Go on?" }, SAY]];
+    e.scripts[other.home] = [[SAY], [SAY]];
+    const taskId = await e.bot("Ada", work.id);
+    const runsOn = () => e.record.shell().tasks.find((task) => task.id === taskId)!.runsOn;
+    const turns = () => e.record.snapshot(taskId).turns;
+    const wait = (text: string) =>
+      expect(refusal(commit(e.record, "message.send", { taskId, text, queue: true }))).toBeNull();
+    e.send(taskId);
+    const first = e.worker.drain();
+    await vi.waitFor(() => expect(e.record.snapshot(taskId).requests).toHaveLength(1));
+    wait("Sent before.");
+    const remove = { subscriptionId: work.id, moveBotsTo: other.id };
+    expect(refusal(commit(e.record, "subscription.remove", remove))).toBeNull();
+    wait("Sent after.");
+    expect(runsOn()).toEqual({ id: work.id, removed: { agent: "codex", name: "Work" } });
+    expect(turns().map((turn) => turn.status)).toEqual(["running", "queued", "queued"]);
+    const ran = [work.home, "Hello"];
+    expect(e.given()).toEqual([ran]);
+
+    const { id: requestId, turnId } = e.record.snapshot(taskId).requests[0]!;
+    const answer = { requestId, turnId, answer: { text: "Yes" } };
+    expect(refusal(commit(e.record, "request.answer", answer))).toBeNull();
+    await first;
+    await e.worker.drain();
+    // The job ended there. The one sent before asks, and runs on neither; the one sent after ran.
+    expect(runsOn()).toBeUndefined();
+    expect(turns().map((turn) => turn.status)).toEqual(["finished", "queued", "finished"]);
+    const waiting = turns()[1]!;
+    expect(waiting.meantFor).toEqual({ agent: "codex", subscriptionId: work.id, name: "Work" });
+    expect(e.given()).toEqual([ran, [other.home, "Sent after."]]);
+
+    // The person's answer sends it, once, where the bot is now.
+    const sendWith = (subscriptionId: string) =>
+      refusal(
+        commit(e.record, "queued.send-with", { messageId: waiting.messageId, subscriptionId }),
+      );
+    expect(sendWith(work.id)).not.toBeNull();
+    expect(sendWith(other.id)).toBeNull();
+    await e.worker.drain();
+    expect(turns().map((turn) => turn.status)).toEqual(["finished", "finished", "finished"]);
+    expect(turns()[1]!.meantFor).toBeUndefined();
+    expect(sendWith(other.id)).not.toBeNull();
+    await e.worker.drain();
+    expect(turns()).toHaveLength(3);
+    expect(e.given()).toEqual([ran, [other.home, "Sent after."], [other.home, "Sent before."]]);
   });
 });
 
@@ -1245,6 +1380,8 @@ describe("migration 34", () => {
         used_account: 0,
         read_unproven: 0,
         files_before: null,
+        ran_model: null,
+        ran_effort: null,
       })),
     );
     // What names a turn still does, one that runs or waits included.
@@ -1667,7 +1804,7 @@ describe("limits", () => {
     try {
       replay.exec("DELETE FROM subscription_state");
       expect(storedOf(record)).toBeNull();
-      SUBSCRIPTION_PROJECTORS["subscription.limits.seen"]!(replay, event);
+      SUBSCRIPTION_PROJECTORS["subscription.limits.seen"]!(replay, event, {});
       expect(storedOf(record)).toEqual({ ...legacy, seenAt: at });
     } finally {
       replay.close();

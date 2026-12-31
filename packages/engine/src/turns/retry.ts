@@ -23,7 +23,8 @@ import type {
 } from "../types.ts";
 import type { EffectHandler } from "../worker.ts";
 import { MISSED_GRACE_MS } from "../checkins/schedule.ts";
-import type { Message, RetryWhy, TurnRetry } from "../wire/frames.ts";
+import { teamRunRefusal } from "../checkins/team-target.ts";
+import type { Message, RetryWhy, TurnRetry, WeekLimitRefused } from "../wire/frames.ts";
 import {
   ALREADY_READ,
   askedInTeam,
@@ -35,7 +36,8 @@ import {
   whyTaskNotRunnable,
 } from "./commands.ts";
 import { carriedRoutine } from "./speaker.ts";
-import { whyOf } from "./state.ts";
+import { runsOnOf } from "./runs-on.ts";
+import { dropSentFor, keepSentFor, keepTriedAt, sendsFor, whyOf } from "./state.ts";
 
 /** A failed turn's retry, as the record keeps it. */
 export interface Retry {
@@ -72,6 +74,12 @@ export function folderHolds(state: StateView, retry: Retry): boolean {
     subscription.homeIdentity === retry.identity
   );
 }
+
+/**
+ * How long after its reset a message is still sent, when the computer was asleep or the engine not
+ * running then: later than that, what it asked for may be long past.
+ */
+export const LATE_TRY_MS = 12 * 60 * 60_000;
 
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
 const CANCELLED = "turn.retry.cancelled";
@@ -125,6 +133,8 @@ function whyNotRetried(state: StateView, turn: Turn, subscriptionId: string): st
   if (bot.status !== "ready") return `That bot is ${bot.status}.`;
   const unrunnable = whyTaskNotRunnable(state, turn);
   if (unrunnable !== undefined) return unrunnable;
+  const stale = teamRunRefusal(state, turn.id);
+  if (stale !== undefined) return stale;
   const subscription = state.subscription(subscriptionId);
   if (subscription === undefined || subscription.agent !== bot.agent) {
     return "That subscription can't run this bot.";
@@ -269,7 +279,7 @@ function whyNotNow(state: StateView, retry: Retry): RetryWhy | undefined {
 
 /** `message` as `message.send` takes it, to go again: its words, files, quotes, links and reply. */
 function sameAgain(state: StateView, message: Message): Record<string, unknown> {
-  const { taskId, text, files, quotes, replyTo } = message;
+  const { taskId, text, files, quotes, replyTo, app } = message;
   // A link the person took back stays taken back.
   const links = message.links.filter((link) => link.state !== "unlinked");
   return {
@@ -279,6 +289,10 @@ function sameAgain(state: StateView, message: Message): Record<string, unknown> 
     ...(quotes?.length && { quotes }),
     ...(links.length > 0 && { links: links.map((link) => link.taskId) }),
     ...(replyTo && state.message(replyTo.messageId) && { replyTo: replyTo.messageId }),
+    // Keep even a removed app's id so message.send refuses to send its words alone.
+    ...(app !== undefined && { app }),
+    // What else the person said into its run goes along.
+    again: message.id,
   };
 }
 
@@ -309,27 +323,45 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
   },
 
   /**
-   * The engine's own, once that reset has come: the message sent, or why it wasn't. The same grace
-   * as a routine's missed run: an engine that wasn't running then sends no old message later.
+   * The engine's own, once that reset has come: the message sent, or why it wasn't. An engine that
+   * wasn't running then sends it when it is again (`LATE_TRY_MS`), checked as at the reset. Past
+   * the same grace as a routine's run, it says when that was.
    */
   "message.at-reset.send"(state, command, newId) {
     const retry = state.retryOf(String(command.payload.turnId ?? ""));
     if (retry?.state !== "scheduled") return NOTHING;
     const not = (why: RetryWhy) => ({ events: [cancelled(retry, why)], effects: [] });
-    const why = command.at - retry.at > MISSED_GRACE_MS ? "missed" : whyNotNow(state, retry);
+    const late = command.at - retry.at;
+    const why = late > LATE_TRY_MS ? "missed" : whyNotNow(state, retry);
     const message = state.message(retry.messageId);
     if (why !== undefined || message === undefined) return not(why ?? "gone");
     const payload = sameAgain(state, message);
     const sent = TURN_DECIDERS["message.send"]!(state, { ...command, payload }, newId);
-    if ("refused" in sent) return not("not-runnable");
+    if ("refused" in sent) {
+      if (sent.refusedKind !== "week-limit") return not("not-runnable");
+      // Its bot's weekly limit alone stopped it, which a send checks last. The person's Send once
+      // anyway was for the message they sent then, so this one is held as any other.
+      const { tokens, resetsAt } = sent.refusedDetail as unknown as WeekLimitRefused;
+      const event = cancelled(retry, "not-runnable");
+      return {
+        events: [{ ...event, payload: { ...event.payload, week: { tokens, resetsAt } } }],
+        effects: [],
+      };
+    }
     // Whose words it says is as the first one kept it, but never more than a message carried on.
     const speaker = carriedRoutine(state, state.speakerOf(message.id));
+    // It runs on what its bot ran on as the person asked for this, whatever that was changed to since.
+    const waited = state.sentFor(retry.turnId);
+    const as = waited && { waitedAs: retry.turnId, runsOn: runsOnOf(retry.taskId, waited) };
     const events = sent.events
       // This one isn't cancelled by the message it sends itself.
       .filter(({ kind, payload: { turnId } }) => kind !== CANCELLED || turnId !== retry.turnId)
       .map((event) =>
-        event.kind === "message.sent" && speaker !== undefined
-          ? { ...event, payload: { ...event.payload, speaker } }
+        event.kind === "message.sent"
+          ? {
+              ...event,
+              payload: { ...event.payload, ...(speaker && { speaker }), ...as },
+            }
           : event,
       );
     // A message handed to this bot came to nothing where it was handed on, as once Try again is
@@ -337,7 +369,15 @@ export const RETRY_DECIDERS: Record<string, Decider> = {
     const handed = handedAttempt(state, state.turn(retry.turnId)!);
     const told = handed === undefined ? [] : targetEnded(state, handed, "failed");
     return {
-      events: [retryEvent(retry, "turn.retry.queued", {}), ...events, ...told],
+      events: [
+        retryEvent(
+          retry,
+          "turn.retry.queued",
+          late > MISSED_GRACE_MS ? { triedAt: command.at } : {},
+        ),
+        ...events,
+        ...told,
+      ],
       effects: sent.effects,
     };
   },
@@ -489,6 +529,8 @@ export const RETRY_PROJECTORS: Record<string, Projector> = {
       text(event, "subscriptionId"),
       text(event, "turnId"),
     );
+    // What its bot runs on now, for the message that goes at the reset (`message.at-reset.send`).
+    keepSentFor(db, text(event, "turnId"), sendsFor(db, String(event.taskId)));
   },
   "turn.retry.moved"(db, event) {
     changeRetry(
@@ -508,6 +550,9 @@ export const RETRY_PROJECTORS: Record<string, Projector> = {
       [event.payload.retryTurnId ?? null],
       "'scheduled'",
     );
+    if (event.payload.retryTurnId != null) dropSentFor(db, text(event, "turnId"));
+    const { triedAt } = event.payload;
+    if (typeof triedAt === "number") keepTriedAt(db, text(event, "turnId"), triedAt);
   },
   /**
    * Cancelled: one queued loses its own turn, never the message it was of. The table's check knows
@@ -517,10 +562,14 @@ export const RETRY_PROJECTORS: Record<string, Projector> = {
     changeRetry(
       db,
       event,
-      "state = 'cancelled', why = ?",
-      [event.payload.why === "missed" ? null : text(event, "why")],
+      "state = 'cancelled', why = ?, week_json = ?",
+      [
+        event.payload.why === "missed" ? null : text(event, "why"),
+        event.payload.week === undefined ? null : JSON.stringify(event.payload.week),
+      ],
       "'scheduled', 'queued'",
     );
+    dropSentFor(db, text(event, "turnId"));
     const { retryTurnId } = event.payload;
     if (typeof retryTurnId === "string") {
       db.prepare("DELETE FROM turns WHERE id = ? AND status = 'queued'").run(retryTurnId);
@@ -604,19 +653,19 @@ export function retryEffectHandlers(record: EngineRecord): Record<string, Effect
       const turnId = String(effect.payload.turnId);
       const retry = record.view((state) => state.retryOf(turnId));
       if (retry?.state !== "scheduled") return undefined;
-      return { kind: "turn.retry", payload: { turnId } };
+      return { kind: "turn.retry", payload: { turnId }, readsOnly: true };
     },
     /** A message's time to go again: only while the record still holds it waiting. */
     async "message.at-reset"(effect) {
       const turnId = String(effect.payload.turnId);
       if (record.view((state) => state.retryOf(turnId))?.state !== "scheduled") return undefined;
-      return { kind: "message.at-reset.send", payload: { turnId } };
+      return { kind: "message.at-reset.send", payload: { turnId }, readsOnly: true };
     },
     /** A handed message's run failed on a limit whose reset has come: only while none was asked. */
     async "turn.retry.over"(effect) {
       const turnId = String(effect.payload.turnId);
       if (record.view((state) => state.retryOf(turnId)) !== undefined) return undefined;
-      return { kind: "turn.retry.over", payload: { turnId } };
+      return { kind: "turn.retry.over", payload: { turnId }, readsOnly: true };
     },
   };
 }

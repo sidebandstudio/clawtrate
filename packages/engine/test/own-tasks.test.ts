@@ -241,9 +241,9 @@ async function engineWithMac() {
   };
   /**
    * Looks at the Mac and presses a key in the turn running in `taskId`: whether that put up a card first,
-   * which is then answered "Allow for this task". Nothing is pressed before the yes.
+   * which is then answered "Allow for this task", or `optionId`. Nothing is pressed before the yes.
    */
-  const asksToPress = async (taskId: string): Promise<boolean> => {
+  const asksToPress = async (taskId: string, optionId = "allow_once"): Promise<boolean> => {
     const call = await e.callIn(taskId);
     const before = pressed.length;
     const up = until(
@@ -260,7 +260,7 @@ async function engineWithMac() {
       expect(card.payload).toMatchObject({ turnId: e.running(taskId)?.id });
       expect(pressed).toHaveLength(before);
       expect(await atWork(taskId)).toBe(false);
-      e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
+      e.commit("request.answer", { turnId, requestId, answer: { optionId } });
     }
     expect((await said).error).toBe(false);
     expect((await call("computer", { action: "key", keys: "cmd+space" })).error).toBe(false);
@@ -693,7 +693,10 @@ describe("the Mac in a run a bot's own message starts (#4327)", () => {
       const words = { turnId, messageId: randomUUID(), text: "The test one.", whole: true };
       expect(e.commit("turn.message", words).receipt.error).toBeNull();
       expect(e.commit("turn.end", { turnId, status: "finished" }).receipt.error).toBeNull();
-      await e.endTurn(site);
+      // At the time limit: a person's Stop would keep the answer for the next run.
+      const next = e.begins((id) => id === site);
+      e.commit("turn.limit", { turnId: e.running(site)?.id });
+      await next;
       expect(e.record.snapshot(site).messages.at(-1)?.text).toBe("The test one.");
     };
     e.commit("message.send", { taskId: site, text: "Now the front page." });
@@ -725,6 +728,7 @@ describe("#3617: the Mac in a turn that isn't the owner's", () => {
   const SAMS: From = { allowed: "operate", owner: false, person: "sam" };
   const KITS: From = { allowed: "manage", owner: false, person: "kit" };
   const FOR_GOOD = [
+    { id: "allow_run", label: "Allow for this run" },
     { id: "allow_once", label: "Allow for this task" },
     { id: "always_allow", label: "Always allow" },
   ];
@@ -817,6 +821,21 @@ describe("#3617: the Mac in a turn that isn't the owner's", () => {
     expect(await e.asksToPress(taskId)).toBe(false);
   });
 
+  it("#6463: the owner's yes for one run ends once that run reads a chat someone else wrote in", async () => {
+    const e = await shared();
+    const kits = await e.working("ada", "Write the front page.", KITS);
+    const taskId = await e.working("ada", "Test the site.", OWNERS);
+    expect(await e.asksToPress(taskId, "allow_run")).toBe(true);
+    expect(await e.asksToPress(taskId)).toBe(false);
+    const call = await e.callIn(taskId);
+    expect(await call("read_task", { task_id: kits })).toMatchObject({ error: false });
+    expect(await e.asksToPress(taskId)).toBe(true);
+    expect(e.card(taskId).options).toEqual(ONCE);
+    await e.next(taskId, OWNERS);
+    expect(await e.asksToPress(taskId, "allow_run")).toBe(true);
+    expect(e.card(taskId).options).toEqual(FOR_GOOD);
+  });
+
   it("#3617: a yes to it allows nothing in the owner's next turn, and a no uses nothing", async () => {
     const e = await shared();
     const taskId = await e.working("ada", "Test the site.", SAMS);
@@ -838,6 +857,7 @@ describe("#3617: the Mac in a turn that isn't the owner's", () => {
       e.commit("request.answer", { turnId, requestId, answer: { optionId } }).receipt.status;
     // An app from before this still shows Always allow: it isn't an answer here.
     expect(answer("always_allow")).toBe("refused");
+    expect(answer("allow_run")).toBe("refused");
     expect(answer("decline")).toBe("accepted");
     expect(await said).toEqual({ text: "Computer use stopped.", error: true });
   });

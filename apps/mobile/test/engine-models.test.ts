@@ -1,4 +1,4 @@
-// A task's model on the engine: each model by the name its agent's list gives it, never its id;
+// A task's model on the engine: each model by the name the bot's list gives it, never its id;
 // the agent's default first, saying what it runs today; Effort only where the model reports one;
 // the bot's own model by the bot's name.
 import {
@@ -8,21 +8,34 @@ import {
   type BridgeCommand,
   type CatalogModel,
   type Bot,
+  type ClawtrateState,
+  type GatewayAccount,
   type Task,
+  type TaskModelTarget,
+  type WorkMachine,
 } from "@clawtrate/core";
+import type { EngineClient } from "@clawtrate/engine-client";
 import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import * as Haptics from "expo-haptics";
 import { afterEach, expect, it, vi } from "vitest";
 import { BOT_MODEL_NOTE } from "../../../packages/ui/src/bots/words.ts";
-import { modelChanges, taskModelSummary } from "../src/presentation/task-model.ts";
+import { engineProfile } from "../src/engine-profile.ts";
+import { changesHere, modelChanges, taskModelSummary } from "../src/presentation/task-model.ts";
+import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import { BotModel, TaskModel } from "../src/screens/TaskModel.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 
 const { useRuntime } = vi.hoisted(() => ({ useRuntime: vi.fn() }));
-vi.mock("react-native", () => ({
-  AccessibilityInfo: { announceForAccessibilityWithOptions: vi.fn() },
+vi.mock("react-native", async () => ({
+  ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  AccessibilityInfo: {
+    addEventListener: () => ({ remove: () => {} }),
+    isReduceMotionEnabled: async () => true,
+    announceForAccessibilityWithOptions: vi.fn(),
+  },
+  ScrollView: "ScrollView",
   Pressable: "Pressable",
   Switch: "Switch",
   Text: "Text",
@@ -31,6 +44,19 @@ vi.mock("react-native", () => ({
   useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
 }));
 vi.mock("../src/runtime.ts", () => ({ useRuntime }));
+vi.mock("react-native-safe-area-context", () => ({
+  SafeAreaView: "SafeAreaView",
+  SafeAreaListener: "SafeAreaListener",
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}));
+vi.mock("react-native-keyboard-controller", async () =>
+  (await import("./legend-list-native.ts")).keyboardController(),
+);
+vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Path" }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
+vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
+vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
+vi.mock("../src/host/index.ts", () => ({}));
 const bot: Bot = {
   id: "ada",
   name: "Ada",
@@ -97,6 +123,8 @@ async function picker(
   engine = true,
   models = MODELS,
   modelChoice?: BotBinding["modelChoice"],
+  who = bot,
+  subscription?: CatalogModel[],
 ) {
   const store = createStore({
     ...initialState,
@@ -114,12 +142,19 @@ async function picker(
       ...(modelChoice && {
         bindings: [{ botId: bot.id, provider: "codex", modelChoice } as BotBinding],
       }),
+      ...(subscription && {
+        accounts: [{ id: "codex:work", provider: "codex", models: subscription } as GatewayAccount],
+        bindings: [{ botId: who.id, provider: "codex", account: "codex:work" } as BotBinding],
+      }),
     },
-    bots: [bot],
+    bots: [who],
     tasksByBot: { [bot.id]: [task] },
   });
   const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
-    if (command.type === "listTaskModels") return { status: "ready", models };
+    if (command.type === "listTaskFiles")
+      return { key: task.key, files: [], omitted: 0, checkedAt: 5 };
+    if (command.type === "listTaskModels")
+      return { status: "ready", models: subscription ?? models };
     if (command.type === "setTaskModel")
       return { at: 5, patch: command.patch, previousEffort: null };
     throw new Error(`unexpected ${command.type}`);
@@ -134,7 +169,7 @@ async function picker(
     const { connection } = useSyncExternalStore(store.subscribe, store.get);
     return createElement(TaskModel, {
       task,
-      bot,
+      bot: who,
       opened: stamp,
       connection,
       waiting: false,
@@ -199,6 +234,95 @@ it("saves a model alone, by its name, and the bot's own model as the bot's choic
     "Back to Ada's own model · from the next turn",
   );
 });
+
+it.each([
+  { id: "garden-work", name: "Garden Work" },
+  { id: "garden-small", name: "Garden Compact" },
+])("#1383: the chat and Task info use the subscription's name for $id", async (model) => {
+  const listed = [MODELS[0]!, { ...MODELS[2]!, ...model }];
+  const { runtime } = await picker(own, true, MODELS, undefined, bot, listed);
+  expect(choices()[1]).toBe(model.name);
+  await act(async () => byId("task-model-choice")[1]!.props.onPress({ nativeEvent: {} }));
+  const change = modelChanges(runtime).get().at(-1)!;
+  expect(change.text).toBe(`Model changed to ${model.name} · from the next turn`);
+  expect(change.patch.model).toBe(`codex/${model.id}`);
+  const task = { ...own, modelOverride: change.patch.model! };
+  expect(await taskInfoModel(runtime.client.store.get(), task)).toBe(`Model, ${model.name}`);
+});
+
+it("#1383: Task info keeps the picker's name for a chat model the subscription no longer lists", async () => {
+  const { runtime } = await picker(small, true, MODELS, undefined, bot, MODELS.slice(0, 2));
+  expect(label(byId("task-model-current")[0]!)).toBe("Garden Small");
+  expect(await taskInfoModel(runtime.client.store.get(), small)).toBe("Model, Garden Small");
+});
+
+it.each([
+  {
+    change: "a model",
+    press: () => byId("task-model-choice")[2]!,
+    error: new Error("The bot was changed on another device."),
+    said: "Couldn't change the model: The bot was changed on another device.",
+  },
+  {
+    change: "an effort",
+    press: () => byId("task-effort-choice")[2]!,
+    error: Object.assign(new Error("No answer."), { name: "OutcomeUnknownError" }),
+    said: "Couldn't confirm the change to how hard it thinks",
+  },
+])(
+  "#1383: $change change that didn't go through is said in the chat once its page is closed",
+  async ({ press, error, said }) => {
+    const { send, runtime } = await picker(own);
+    const answer = Promise.withResolvers<unknown>();
+    send.mockImplementationOnce(() => answer.promise);
+    await act(async () => press().props.onPress({ nativeEvent: {} }));
+    await act(async () => view!.unmount());
+    expect(modelChanges(runtime).get()).toEqual([]);
+    await act(async () => answer.reject(error));
+    const kept = changesHere(modelChanges(runtime).get(), own as TaskModelTarget, stamp);
+    expect(kept.map((change) => change.text)).toEqual([said]);
+    // In the engine's time, just after the last it said of the task.
+    expect(kept[0]!.at).toBe(own.updatedAt! + 1);
+  },
+);
+
+it("#1383: a refused model change is said on its own page while that is open, and not in the chat too", async () => {
+  const { send, runtime } = await picker(own);
+  send.mockImplementationOnce(() => Promise.reject(new Error("Not this one.")));
+  await act(async () => byId("task-model-choice")[2]!.props.onPress({ nativeEvent: {} }));
+  expect(words()).toContain("Not this one.");
+  expect(modelChanges(runtime).get()).toEqual([]);
+});
+
+it("#1383: a bot's Model page lists the models of the computer the bot works on", async () => {
+  const there = [{ ...MODELS[2]!, id: "garden-shed", name: "Garden Shed" }];
+  await botPage({}, true, MODELS, { ...bot, worksOn: "studio" }, [
+    { id: "studio", models: there } as WorkMachine,
+  ]);
+  expect(choices()).toEqual(["Garden Shed"]);
+});
+
+async function taskInfoModel(state: ClawtrateState, task: Task) {
+  await act(async () => {
+    view!.update(
+      createElement(
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(TaskInfo, {
+          state,
+          task,
+          bot,
+          opened: stamp,
+          transcript: undefined,
+          onClose: () => {},
+          left: 0,
+          onPreviewChat: undefined,
+        }),
+      ),
+    );
+  });
+  return byId("task-model-row")[0]!.props.accessibilityLabel;
+}
 
 it("shows no Effort and no fast switch for a model that reports neither", async () => {
   await picker(small);
@@ -315,7 +439,13 @@ it("#5230: Use Ada's own is gone while the bot needs a model chosen, but for an 
 });
 
 /** A bot's own Model page, on Garden Large with `binding`; `manage` false: who may not change bots. */
-async function botPage(binding: Partial<BotBinding>, manage = true, models = MODELS) {
+async function botPage(
+  binding: Partial<BotBinding>,
+  manage = true,
+  models = MODELS,
+  who = bot,
+  workMachines?: WorkMachine[],
+) {
   const store = createStore({
     ...initialState,
     connection: {
@@ -341,13 +471,14 @@ async function botPage(binding: Partial<BotBinding>, manage = true, models = MOD
       ],
     },
     bots: [bot],
+    ...(workMachines && { workMachines }),
   });
   const send = vi.fn(async (_command: BridgeCommand) => {});
   const onSaved = vi.fn();
   useRuntime.mockReturnValue({ client: { store }, send, redact: (text: string) => text });
   function Screen() {
     const state = useSyncExternalStore(store.subscribe, store.get);
-    return createElement(BotModel, { bot, state, shown: manage ? read : null, onSaved });
+    return createElement(BotModel, { bot: who, state, shown: manage ? read : null, onSaved });
   }
   await act(async () => {
     view = create(
@@ -513,4 +644,48 @@ it("#5406: VoiceOver reads a model's note after its name, in a chat's Model list
   await act(async () => view?.unmount());
   await botPage({}, true, NOTED);
   expect(choices()).toEqual(spoken);
+});
+
+it("#5922: a bot's profile reads its effort and its model's efforts from the subscription it runs on, not its agent's list", async () => {
+  // The subscription's own list has Garden Large with one effort and no fast mode.
+  const listed = { ...MODELS[1]!, levels: ["high"], defaultLevel: "high", supportsFast: false };
+  const engine = {
+    state: {
+      ...initialState,
+      connection: { ...initialState.connection, ...read, status: "connected", engine: true },
+      bots: [bot],
+      accounts: {
+        ...initialState.accounts,
+        models: MODELS,
+        accounts: [{ id: "codex:work", provider: "codex", models: [listed] } as GatewayAccount],
+        bindings: [{ botId: bot.id, provider: "codex", account: "codex:work" } as BotBinding],
+      },
+    },
+    bot: () => ({ id: bot.id, agent: "codex", model: "garden-large", effort: null, fast: false }),
+  } as unknown as EngineClient;
+  const reads = engineProfile(engine);
+  expect((await reads.readProfileSettings(bot.id, stamp)).effort.text).toBe("high");
+  expect(
+    await reads.readProfileModel(bot.id, stamp, {
+      provider: "codex",
+      model: "garden-large",
+      account: null,
+    }),
+  ).toMatchObject({ levels: ["high"], supportsFast: false });
+});
+
+it("#5922: for a bot with Google access, a model it can't use with it is held in its Model list and a chat's, saying why", async () => {
+  const why = "Only bots on some models can use your Google account.";
+  const google = { ...bot, google: { choice: why } };
+  const held = { ...MODELS[2]!, noGoogle: true as const };
+  const models = [MODELS[0]!, MODELS[1]!, held];
+  const off = (node: ReactTestInstance) => modifierOf(node.props, "disabled");
+  const shown = ["Codex picks, Garden Large today", "Garden Large", `Garden Small, ${why}`];
+  await botPage({}, true, models, google);
+  expect(choices()).toEqual(shown);
+  expect(byId("task-model-choice").map(off)).toEqual([false, false, true]);
+  await act(async () => view?.unmount());
+  await picker(own, true, models, undefined, google);
+  expect(choices()).toEqual(shown);
+  expect(byId("task-model-choice").map(off)).toEqual([false, false, true]);
 });

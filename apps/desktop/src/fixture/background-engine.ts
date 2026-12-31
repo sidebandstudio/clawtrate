@@ -2,9 +2,9 @@
 // Mac, and tells the window what it found there. `background` names it: a state (`starting`,
 // `no-answer`, `stopped-both`, `stopped-launcher`, `stopped-service`, `stopped-neither`, `held`,
 // `too-old`, `too-old-by-hand` where the app can't update it, `too-new`, `gone`), its update as it
-// goes on (`updating`, `update-waits`) or didn't go through (`update-failed`), one held closed after an
+// goes on (`updating`, `update-waits`), restarts it (`restarting`, `restarting-long`) or didn't go through (`update-failed`), one held closed after an
 // update that has no way back from here (`held-by-hand`) or whose data couldn't be copied
-// (`held-no-copy`), and its way back as it goes on (`going-back`) or failed (`back-failed`), the app on its bots
+// (`held-no-copy`), lost the copy to put back (`held-copy-gone`) or waits for a file (`held-blocked`), and its way back as it goes on (`going-back`) or failed (`back-failed`), the app on its bots
 // while they load (`loading`) or with them read (`ready`), or an open one with an offer
 // (`device-removed`, `computer-removed`, `opened-without`, `unfinished`, `session-unreadable`,
 // `sharing-off`, `no-secure-storage`, `let-in`), with sharing off too (`…-sharing-off`),
@@ -98,6 +98,11 @@ export function backgroundEngineOf(background: string): BackgroundEngine | null 
   if (state === "too-old") return old;
   if (name === "too-old-by-hand") return { state: "too-old", version: "1.4.0", app };
   if (name === "updating") return { ...old, update: { state: "running" } };
+  if (name === "restarting" || name === "restarting-long") {
+    const long = name === "restarting-long" && { long: true as const };
+    const update = { state: "running", restarting: true, ...long } as const;
+    return { state: "stopped", service: true, launcher: true, update, app };
+  }
   if (name === "update-waits") return { ...old, update: { state: "waiting" } };
   if (name === "update-failed") return { ...old, update: { state: "failed", why: "no-feed" } };
   if (state === "too-new") return { state, version: "1.6.0", app };
@@ -106,6 +111,14 @@ export function backgroundEngineOf(background: string): BackgroundEngine | null 
   if (state === "held") return goesBack;
   if (name === "held-by-hand") return held;
   if (name === "held-no-copy") return { ...goesBack, why: "no-copy" };
+  if (name === "held-copy-gone") return { state: "held", version: "1.5.0", app };
+  if (name === "held-blocked")
+    return {
+      ...held,
+      why: "blocked",
+      retries: true,
+      reason: "Another program is using ~/.clawtrate-engine/engine-start.json.",
+    };
   if (name === "going-back") return { ...goesBack, update: { state: "running", back: true } };
   if (name === "back-failed")
     return { ...goesBack, update: { state: "failed", back: true, why: "rolled-back" } };

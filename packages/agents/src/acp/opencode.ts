@@ -24,6 +24,8 @@ import { TRIED } from "../tried.ts";
 import {
   ASK_LABEL_MAX_CHARS,
   type AskedFor,
+  DECLINE,
+  DECLINE_CHOICE,
   type FormQuestion,
   type QuestionForm,
 } from "./asks.ts";
@@ -68,7 +70,8 @@ function question(
     const value = isRecord(entry) ? text(entry.const) : undefined;
     const label = isRecord(entry) ? nonEmpty(entry.title) : undefined;
     if (value === undefined || label === undefined) return undefined;
-    choices.push({ id: value, label: cleanText(label, ASK_LABEL_MAX_CHARS) || value });
+    const id = value === DECLINE.id ? DECLINE_CHOICE : value;
+    choices.push({ id, label: cleanText(label, ASK_LABEL_MAX_CHARS) || value });
   }
   return { title, prompt, choices };
 }
@@ -118,7 +121,8 @@ export function openCodeQuestions(request: unknown): QuestionForm | undefined {
       for (const [index, asked] of questions.entries()) {
         const answer = answers[index];
         if (answer === undefined) continue;
-        if ("optionId" in answer) content[asked.id] = answer.optionId;
+        if ("optionId" in answer)
+          content[asked.id] = answer.optionId === DECLINE_CHOICE ? DECLINE.id : answer.optionId;
         // The person's own words go to the companion, or to a question with no choices.
         else content[asked.companion ? `${asked.id}${COMPANION}` : asked.id] = answer.text;
       }
@@ -171,32 +175,56 @@ function openCodeReads(asked: Record<string, unknown>, place: unknown, cwd: stri
   return shownPath(file) === file ? `Read ${file}` : undefined;
 }
 
+/** Where OpenCode lists its open questions. */
+const openQuestions = (cwd: string) => `/permission?directory=${encodeURIComponent(cwd)}`;
+
+/** The questions of `list` about the call `callId` in the conversation `id`. */
+const askedAbout = (list: unknown, id: string, callId: string) =>
+  (Array.isArray(list) ? list : []).filter(
+    (each): each is Record<string, unknown> =>
+      isRecord(each) && each.sessionID === id && isRecord(each.tool) && each.tool.callID === callId,
+  );
+
+/** Where `asked`, one of its open questions, is answered. */
+function replyTo(asked: Record<string, unknown> | undefined, cwd: string): string | undefined {
+  const requestId = text(asked?.id);
+  if (!requestId?.trim()) return undefined;
+  return `/permission/${encodeURIComponent(requestId)}/reply?directory=${encodeURIComponent(cwd)}`;
+}
+
 /** OpenCode's question about reading a file names the tool alone; its list has the file. */
 const OPEN_QUESTION: AcpAgent["openQuestion"] = {
   needed: ({ kind }) => kind === "read",
-  paths: (cwd) =>
-    ["/permission", "/path"].map((path) => `${path}?directory=${encodeURIComponent(cwd)}`),
+  paths: (cwd) => [openQuestions(cwd), `/path?directory=${encodeURIComponent(cwd)}`],
   read: ([list, place], cwd, id, callId) => {
-    const asked = (Array.isArray(list) ? list : []).filter(
-      (each): each is Record<string, unknown> =>
-        isRecord(each) &&
-        each.sessionID === id &&
-        isRecord(each.tool) &&
-        each.tool.callID === callId,
-    );
+    const asked = askedAbout(list, id, callId);
     const says = asked.length === 1 ? openCodeReads(asked[0]!, place, cwd) : undefined;
     if (says !== undefined) return { says };
-    const requestId = text(asked[0]?.id);
-    if (requestId === undefined) return {};
-    const directory = encodeURIComponent(cwd);
-    return {
-      refuse: `/permission/${encodeURIComponent(requestId)}/reply?directory=${directory}`,
-    };
+    const refuse = replyTo(asked[0], cwd);
+    return refuse === undefined ? {} : { refuse };
   },
   refusal: {
     reply: "reject",
     message:
       "It couldn't be told which file this is, so it wasn't read. Tell the person which file you need: they can name it in the chat or attach it.",
+  },
+};
+
+/**
+ * OpenCode ends its run on a no, and the protocol has no place for a reason; with one, over its own
+ * port, the bot hears it and goes on. Only the one question about the call is refused there: with
+ * none or several, the ordinary no is all it hears.
+ */
+const SAYS_NO: AcpAgent["saysNo"] = {
+  path: openQuestions,
+  read: (list, cwd, id, callId) => {
+    const asked = askedAbout(list, id, callId);
+    return asked.length === 1 ? replyTo(asked[0], cwd) : undefined;
+  },
+  refusal: {
+    reply: "reject",
+    message:
+      "The person didn't allow this, so it wasn't done. Don't do the same thing another way. Go on without it, or tell the person what you need it for.",
   },
 };
 
@@ -349,6 +377,10 @@ export function openCodeOtherFolder(answer: unknown, cwd: string): boolean | und
   const folder = isRecord(answer) ? text(answer.directory) : undefined;
   return folder === undefined ? undefined : realFolder(folder) !== realFolder(cwd);
 }
+
+/** Whether `answer` is OpenCode's own for a conversation it doesn't have. */
+export const openCodeGone = (answer: unknown): boolean =>
+  isRecord(answer) && answer.name === "NotFoundError";
 
 /**
  * `/agent`, the conversation, `/config` and the tools it lists, read: whether the agent a bot that
@@ -643,19 +675,28 @@ function commandShell(env: Readonly<Record<string, string>>, host: LaunchHost): 
 /** npm's variable for the check of what it installs. */
 const NPM_AUDIT = "npm_config_audit";
 
+/** `text` as one word of a shell. */
+const quoted = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+
 /**
- * The shell of a bot whose commands can ask first: `commandShell`, without what only OpenCode's
- * start is given.
- * It keeps that shell's name, by which OpenCode tells the bot how to write a command.
+ * The shell a bot's commands run in: `commandShell`, without what only OpenCode's start is given.
+ * It keeps that shell's name, by which OpenCode tells the bot how to write a command. With full
+ * access OpenCode gets it as `SHELL`, which the commands get back as the person has it.
  */
 const openCodeShell: NonNullable<AcpAgent["ownFile"]> = ({ env, permissionMode }, host) => {
-  if (permissionMode === "full-access" || host.platform === "win32") return undefined;
+  if (host.platform === "win32") return undefined;
   const shell = commandShell(env, host);
   const audit = setsForNpm(env, NPM_AUDIT) ? "" : ` ${NPM_AUDIT}`;
+  const full = permissionMode === "full-access";
   const words = [
-    "#!/bin/sh",
+    // A `sh` can drop the functions a person exports. With `-p`, bash hands them on unread, and
+    // leaves the file `BASH_ENV` names to the person's own shell.
+    full && host.exists("/bin/bash") ? "#!/bin/bash -p" : "#!/bin/sh",
     `unset OPENCODE_SERVER_USERNAME OPENCODE_SERVER_PASSWORD${audit}`,
-    `exec '${shell.replaceAll("'", "'\\''")}' "$@"`,
+    ...(full
+      ? [env.SHELL === undefined ? "unset SHELL" : `export SHELL=${quoted(env.SHELL)}`]
+      : []),
+    `exec ${quoted(shell)} "$@"`,
   ];
   return { name: posix.basename(shell), words: `${words.join("\n")}\n` };
 };
@@ -674,6 +715,7 @@ function withShell(
 const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
   access: { port, password },
   env,
+  permissionMode,
   file,
 }) => ({
   // Each value is a word of its own, which every version reads the same way.
@@ -684,7 +726,8 @@ const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
     ...(port === undefined ? [] : ["--port", String(port)]),
   ],
   env: {
-    ...withShell(env, file),
+    // With full access, a shell the person chose in OpenCode's own settings goes before this one.
+    ...(permissionMode === "full-access" ? file && { SHELL: file } : withShell(env, file)),
     ...(password === undefined
       ? {}
       : { OPENCODE_SERVER_USERNAME: LOCAL_USER, OPENCODE_SERVER_PASSWORD: password }),
@@ -724,8 +767,9 @@ const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
 
 /**
  * `opencode auth list`, read: whether it lists any provider, a credential it keeps or one its
- * environment gives, each a line marked `●`. Only those marks are counted; nothing of a line is
- * kept. Undefined when the output isn't that list: no credentials heading, or no count of them.
+ * environment gives, each a line marked `●`, or `•` on Windows. Only those marks are counted;
+ * nothing of a line is kept. Undefined when the output isn't that list: no credentials heading, or
+ * no count of them.
  */
 export function openCodeSignedIn(stdout: string): boolean | undefined {
   const lines = stdout
@@ -735,7 +779,7 @@ export function openCodeSignedIn(stdout: string): boolean | undefined {
   const heading = lines.some((line) => /^\S+\s+Credentials(\s|$)/u.test(line));
   const counted = lines.some((line) => /^\S+\s+\d+ credentials?$/u.test(line));
   if (!heading || !counted) return undefined;
-  return lines.some((line) => line.startsWith("●"));
+  return lines.some((line) => /^[●•]/u.test(line));
 }
 
 /** Whether `opencode debug info` says that the person added no plugin. */
@@ -747,6 +791,8 @@ export const OPENCODE: AcpAgent = {
   name: "OpenCode",
   program: "opencode",
   args: ["acp"],
+  // Where 1.19.6 has it.
+  npmProgram: ["opencode-ai", "bin", "opencode.exe"],
   // On its first start OpenCode installs a package of its own, and npm's check of it can keep
   // OpenCode from answering for minutes.
   npmSettings: { [NPM_AUDIT]: "false" },
@@ -764,6 +810,7 @@ export const OPENCODE: AcpAgent = {
   majors: [TRIED.opencode],
   bind: openCodeBinding,
   permissionModes: ["ask", "full-access"],
+  asksNotOn: ["win32"],
   sessionModes: { ask: OPENCODE_ASKING_AGENT },
   rulesInForce: {
     paths: (cwd, id) => [
@@ -775,11 +822,13 @@ export const OPENCODE: AcpAgent = {
     read: openCodeRulesInForce,
   },
   otherFolder: { path: conversationPath, read: openCodeOtherFolder },
+  gone: { path: conversationPath, read: openCodeGone },
   // Its "Always allow" answers later asks until OpenCode ends, and nobody could see or end that
   // here: only the one-time choices are offered.
   permissionKinds: ["allow_once", "reject_once"],
   askedFor: openCodeAskedFor,
   openQuestion: OPEN_QUESTION,
+  saysNo: SAYS_NO,
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
   freeLimit: {

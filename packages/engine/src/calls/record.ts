@@ -71,6 +71,8 @@ export interface CallView {
     messageIds: readonly string[],
     turnIds: readonly string[],
   ): { spoken: boolean; by: string | null | undefined }[];
+  /** Whether the task ever had a call. */
+  hadCall(taskId: string): boolean;
   /** Whether ending this turn will finish a reply that belongs to a call. */
   hasStreamingCallReply(taskId: string, turnId: string): boolean;
 }
@@ -141,31 +143,36 @@ export function callView(db: DatabaseSync): CallView {
       );
     },
     turnCall(turnId) {
+      // Asked at each reply's first words. Only a task that had a call has its messages read.
       const row = db
         .prepare(
           `SELECT call_id FROM messages WHERE call_id IS NOT NULL
-             AND (id = (SELECT message_id FROM turns WHERE id = ?)
-               OR (turn_id = ? AND role = 'person' AND handed_at IS NOT NULL))
+             AND task_id = (SELECT task_id FROM turns WHERE id = ?1
+               AND EXISTS (SELECT 1 FROM calls WHERE calls.task_id = turns.task_id))
+             AND (id = (SELECT message_id FROM turns WHERE id = ?1)
+               OR (turn_id = ?1 AND role = 'person' AND handed_at IS NOT NULL))
            ORDER BY ordinal DESC LIMIT 1`,
         )
-        .get(turnId, turnId);
+        .get(turnId);
       return row === undefined ? undefined : String(row.call_id);
     },
     saidBy(taskId, messageIds, turnIds) {
-      return db
-        .prepare(
-          `SELECT call_id IS NOT NULL AS spoken,
+      return stmt(
+        db,
+        `SELECT call_id IS NOT NULL AS spoken,
              (SELECT json_extract(payload_json, '$.speaker') FROM events
               WHERE events.command_id = messages.command_id AND kind = 'message.sent') AS speaker
            FROM messages WHERE task_id = ? AND (id IN (SELECT value FROM json_each(?))
              OR (role = 'person' AND turn_id IN (SELECT value FROM json_each(?))))`,
-        )
+      )
         .all(taskId, JSON.stringify(messageIds), JSON.stringify(turnIds))
         .map((row) => ({
           spoken: row.spoken === 1,
           by: sentBy(row.speaker == null ? undefined : JSON.parse(String(row.speaker))),
         }));
     },
+    hadCall: (taskId) =>
+      stmt(db, "SELECT 1 FROM calls WHERE task_id = ? LIMIT 1").get(taskId) !== undefined,
   };
 }
 
@@ -311,7 +318,7 @@ export const CALL_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.archivedAt !== null) return { refused: ARCHIVED };
     const bot = state.bot(task.botId);
-    if (bot?.status !== "ready")
+    if (bot?.status !== "ready" || bot.failure === "missing")
       return { refused: missingFolderLine(bot) ?? "That bot is not ready." };
     if (payload.speech !== "local") return { refused: CALL_SPEECH };
     const voice = voiceOf(payload.voice);

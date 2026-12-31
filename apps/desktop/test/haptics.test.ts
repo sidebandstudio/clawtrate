@@ -185,6 +185,25 @@ describe("the preload's haptic call", () => {
       expect(send).not.toHaveBeenCalled();
     }
   });
+
+  it("#8609: on a Mac and on Windows the page says what a quit would lose", async () => {
+    const lost = [true, ["draft"], 1, { pages: 1, files: 2, marks: [] }] as const;
+    for (const system of ["darwin", "win32"]) {
+      const { api, send } = await preloadOn(system);
+      api.setUnsent!(...lost);
+      expect(send).toHaveBeenCalledExactlyOnceWith("clawtrate:unsent", ...lost);
+    }
+    expect((await preloadOn("linux")).api.setUnsent).toBeUndefined();
+  });
+
+  it("#6091: on a Mac and on Windows the page says which chat is on screen", async () => {
+    for (const system of ["darwin", "win32"]) {
+      const { api, send } = await preloadOn(system);
+      api.chatOnScreen!("plan");
+      expect(send).toHaveBeenCalledExactlyOnceWith("clawtrate:chat-on-screen", "plan");
+    }
+    expect((await preloadOn("linux")).api.chatOnScreen).toBeUndefined();
+  });
 });
 
 describe.runIf(process.platform === "darwin")(

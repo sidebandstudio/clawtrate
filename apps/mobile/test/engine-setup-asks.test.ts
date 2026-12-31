@@ -6,7 +6,8 @@
 // through a reconnect is in the main task once and offers no Retry. One refused at the bot's weekly
 // limit keeps the engine's words. An ask is kept by its engine's id and its bot's making: it stays
 // through Disconnect and Reconnect, shows on no other engine, and a bot made again under its id
-// gets none of it. The asks' pages are in new-bot.test.ts. Every name and text is invented.
+// gets none of it. A first message's words stay kept on the iPhone until the engine has them. The
+// asks' pages are in new-bot.test.ts. Every name and text is invented.
 
 import { reviewOf, type ClawtrateState, type Task } from "@clawtrate/core";
 import { createEngineSession, RETRY_FIRST_MS, type EngineClient } from "@clawtrate/engine-client";
@@ -14,8 +15,10 @@ import { describe, expect, it, vi } from "vitest";
 import { bot, engine, peer, stamp, until } from "../../../packages/engine-client/test/engine.ts";
 import { MADE_SETUP_ASK } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { botListStamp } from "../../../packages/ui/src/stamp.ts";
+import { createDrafts, DRAFTS_KEY } from "../src/drafts.ts";
 import { newBotSetup } from "../src/presentation/new-bot.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 
 const JOB = "Keeps my reading list.";
 
@@ -170,31 +173,64 @@ describe("F-627 on the engine: a new bot's setup ask", () => {
         me.hold.onHeld = () => answers() > 0 && resolve();
       });
 
-    // The engine takes it, and its answer and the message's events are lost on two connections.
+    // The engine takes it, and its answer and the message's events are lost with the connection.
     me.hold.when = (frame) => frame.t === "result" || frame.t === "task.events";
-    let held = answered();
+    const held = answered();
     const pressed = offered.ask();
     await held;
     me.hold.frames = [];
-    held = answered();
     me.sockets.at(-1)!.socket.terminate();
     await until(me.client, (state) => state.connection.status === "reconnecting");
-    me.clock.advance(RETRY_FIRST_MS);
-    await held;
-    me.hold.frames = [];
-    me.sockets.at(-1)!.socket.terminate();
-    await pressed;
+    // Still on its way: there is nothing to press.
     expect(asks.forTask(ada, me.client.state)).toBeNull();
 
     me.hold.when = null;
-    me.clock.advance(2 * RETRY_FIRST_MS);
+    me.clock.advance(RETRY_FIRST_MS);
+    await pressed;
     await until(me.client, () => persons().length === 1);
     asks.reconcile();
     expect(asks.forTask(ada, me.client.state)).toBeNull();
     await offered.ask();
-    // One message: sent again only under its own request, which the engine knows.
-    expect(new Set(sends().map((frame) => frame.id)).size).toBe(1);
+    // One message: the engine had taken it, so it is found in the chat and not sent again.
+    expect(sends()).toHaveLength(1);
     expect(persons().map((message) => message.text)).toEqual([MADE_SETUP_ASK]);
+  });
+
+  it("#5927: a first message's words stay kept on the iPhone until the engine has them in the main task", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["On it."] }]]);
+    const me = await peer(address);
+    const first = await bot(me, "Ada");
+    const ada = await listedMain(me.client, first);
+    const session = createEngineSession(me.client);
+    await session.apply({ type: "openSession", key: ada.key });
+    await until(me.client, (state) => state.transcripts[ada.key]?.status === "ready");
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage, me.client.store);
+    await drafts.ready;
+    const asks = createSetupAsks(
+      me.client.store.get,
+      ((command) => session.apply(command)) as Parameters<typeof createSetupAsks>[1],
+      vi.fn(),
+    );
+    me.client.store.subscribe(asks.reconcile);
+    const words = "Sort my inbox.";
+    const box = drafts.place(me.client.state.connection, ada.key).key;
+    const kept = () => storage.data.get(DRAFTS_KEY) ?? "";
+    asks.created(first, {
+      botId: first,
+      stamp: stamp(me.client),
+      text: words,
+      state: "send",
+      firstMessage: true,
+      held: drafts.hold(box, words),
+    });
+    expect(kept()).toContain(words);
+    await asks.forTask(ada, me.client.state)!.ask();
+    const persons = () =>
+      me.client.record(ada.key)?.messages.filter((message) => message.role === "person") ?? [];
+    await until(me.client, () => persons().length === 1);
+    await vi.waitFor(() => expect(kept()).not.toContain(words));
+    expect(drafts.get(box)).toBe("");
   });
 
   it("#1604: a refused ask stays through Disconnect and Reconnect, shows on no other engine, and goes once back on its own", async () => {

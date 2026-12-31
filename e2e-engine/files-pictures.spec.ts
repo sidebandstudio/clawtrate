@@ -4,7 +4,7 @@
 // one folder at a time, and opens each in the viewer for its kind. A picture a person sends goes up
 // to the engine's store, and is read back from there on another viewer and after a reload.
 
-import { chmodSync, readFileSync, unlinkSync } from "node:fs";
+import { chmodSync, readdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { bigPicture } from "../packages/core/test/big-picture-fixture.ts";
@@ -89,7 +89,7 @@ test("F-152 F-319: a file in the bot's folder opens with its content, and Save g
   expect(readFileSync(await download.path())).toEqual(botFileBytes(botId, "notes/scratch.md"));
 });
 
-test("F-449: a file over the reader's limit says so with that limit, and has no Save", async ({
+test("F-449: a file over the reader's limit says so with that limit and where it is, and has no Save in the browser", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Madder");
@@ -98,6 +98,7 @@ test("F-449: a file over the reader's limit says so with that limit, and has no 
   await row(page, "transcode.log").click();
   const reader = files(page).getByTestId("file-reader");
   await expect(reader).toContainText("transcode.log is 5.1 MB. Files up to 5 MB are shown here.");
+  await expect(reader).toContainText("The whole file is in Madder's workspace on ");
   await expect(reader.getByRole("button", { name: /^Save/ })).toHaveCount(0);
 });
 
@@ -208,7 +209,7 @@ test("F-784: a PDF in the bot's folder opens in the PDF viewer, its pages drawn 
   await expect(row(page, "ridge.pdf")).toBeFocused();
 });
 
-test("F-784: a PDF that won't parse, an Office file and a recording in the bot's folder have no preview here, name their type in words and can be saved", async ({
+test("F-784: a PDF and a Word file that won't parse and a recording in the bot's folder have no preview here, name their type in words and can be saved", async ({
   page,
 }) => {
   const botId = await seedBot(URL, "Mallow");
@@ -220,21 +221,28 @@ test("F-784: a PDF that won't parse, an Office file and a recording in the bot's
   });
   await openBotFolder(page, URL, "Mallow");
   const reader = files(page).getByTestId("file-reader");
-  for (const [name, type] of [
-    ["report.pdf", "PDF"],
-    ["plan.docx", "Word document"],
-    ["song.mp3", "Recording"],
+  const cannot = reader.getByTestId("reader-cannot");
+  for (const [name, type, reason] of [
+    [
+      "report.pdf",
+      "PDF",
+      "This PDF can't be shown here. Save it to try in another app, or ask for another copy.",
+    ],
+    [
+      "plan.docx",
+      "Word document",
+      "This Word document can't be shown here. Save gives the file as it is.",
+    ],
+    ["song.mp3", "Recording", "There's no preview for this kind of file."],
   ] as const) {
     await row(page, name).click();
-    await expect(reader.getByRole("heading", { name })).toBeVisible();
-    await expect(reader).toContainText("There's no preview for this kind of file.");
+    await expect(reader.getByRole("heading", { name, exact: true })).toBeVisible();
+    await expect(cannot.getByText(reason, { exact: true })).toBeVisible();
+    await expect(cannot.getByRole("button", { name: "Save", exact: true })).toBeVisible();
     await expect(
-      reader.getByTestId("reader-cannot").getByRole("button", { name: "Save" }),
-    ).toBeVisible();
-    await expect(
-      reader.getByRole("definition").filter({ hasText: new RegExp(`^${type}$`) }),
+      cannot.getByRole("definition").filter({ hasText: new RegExp(`^${type}$`) }),
     ).toHaveCount(1);
-    await expect(reader).not.toContainText("application/");
+    await expect(reader).not.toContainText(/(?:application|audio)\//i);
     await back(page).click();
   }
 });
@@ -318,6 +326,42 @@ test("on a phone the Files tab is the pane's sheet, and a file of the bot's fold
   await expect(row(page, "scratch.md")).toBeVisible();
   await page.getByRole("button", { name: "Close work panel" }).last().click();
   await expect(files(page)).toHaveCount(0);
+});
+
+test("#8423: after a reload, a PDF and text you sent open from your message and Save keeps the bytes", async ({
+  page,
+}) => {
+  await seedBot(URL, "Woodruff");
+  await page.goto(URL);
+  const bot = page.getByTestId("bot-list").getByRole("button", { name: /^Woodruff(,|$)/ });
+  await bot.click();
+  const pdf = twoPagePdf();
+  const notes = "Meet at the north gate.";
+  await page.locator('.composer input[type="file"]').setInputFiles([
+    { name: "Trail map.pdf", mimeType: "application/pdf", buffer: pdf },
+    { name: "Directions.txt", mimeType: "text/plain", buffer: Buffer.from(notes) },
+    { name: "Distances.csv", mimeType: "text/csv", buffer: Buffer.from("Trail,Miles\nLake,3") },
+  ]);
+  await expect(page.locator(".composer .attachments .chip:not([aria-busy=true])")).toHaveCount(3);
+  await page.getByTestId("composer-input").fill("Here are the files for the walk.");
+  await page.getByTestId("composer-input").press("Enter");
+  const sent = page
+    .getByTestId("transcript-turn")
+    .filter({ hasText: "Here are the files for the walk." });
+  await expect(sent.getByTestId("sent-file")).toHaveCount(3);
+  await page.reload();
+  await bot.click();
+  await sent.getByRole("button", { name: /^Trail map\.pdf, .*Open in the Work pane\.$/ }).click();
+  const reader = page.getByTestId("work-panel").getByTestId("artifact-reader");
+  await expect(reader.locator(".pdf-page[data-drawn]")).toHaveCount(2, { timeout: 30_000 });
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    reader.getByRole("button", { name: "Save Trail map.pdf" }).click(),
+  ]);
+  expect(download.suggestedFilename()).toBe("Trail map.pdf");
+  expect(readFileSync(await download.path())).toEqual(pdf);
+  await sent.getByRole("button", { name: /^Directions\.txt, .*Open in the Work pane\.$/ }).click();
+  await expect(reader.locator(".code-line .lc")).toHaveText(notes);
 });
 
 test("F-557 F-117: a picture you send shows on your message, opens larger, and is read back from the engine after a reload and on another viewer", async ({
@@ -453,4 +497,112 @@ test("#3358: a 6.1 MiB picture you send draws on your message from a reduced cop
   } finally {
     await context.close();
   }
+});
+
+test("#8859: a page in the bot's folder is drawn with the styles and pictures in files beside it, and none from elsewhere", async ({
+  page,
+}) => {
+  const elsewhere = watchElsewhere(page, URL);
+  const botId = await seedBot(URL, "Cudweed");
+  writeBotFiles(botId, {
+    "site/pages/index.html":
+      '<!doctype html><html><head><link rel="stylesheet" href="../css/site.css?v=2">' +
+      '<link rel="stylesheet" href="https://trails.example/site.css"></head><body><h1>Cudweed walks</h1>' +
+      '<img src="/../pictures/the%20gate.png" alt="Gate"><img src="../pictures/route.svg" alt="Route"><img src="gone.png" alt="Gone">' +
+      '<img src="https://trails.example/map.png" alt="Map"></body></html>\n',
+    "site/css/site.css": "h1 { color: rgb(10, 120, 60); }\n",
+    "site/pictures/the gate.png": solidPng(48, 32, [40, 160, 90]),
+    // Longer than a page itself may be.
+    "site/pictures/route.svg": `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="40"><!--${"x".repeat(400_000)}--></svg>`,
+  });
+  await openBotFolder(page, URL, "Cudweed");
+  await row(page, "site").click();
+  await row(page, "pages").click();
+  await row(page, "index.html").click();
+  const drawn = files(page).frameLocator('[data-testid="page-frame"]');
+  await expect(drawn.getByRole("heading", { name: "Cudweed walks" })).toHaveCSS(
+    "color",
+    "rgb(10, 120, 60)",
+  );
+  const width = (name: string) =>
+    drawn.getByAltText(name).evaluate((img) => (img as HTMLImageElement).naturalWidth);
+  await expect.poll(() => width("Gate")).toBe(48);
+  await expect.poll(() => width("Route")).toBe(64);
+  expect(elsewhere).toEqual([]);
+});
+
+test("#8861: a long folder read on with Show more is as long, and at the same row, after a file in it is opened and closed", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Silverweed");
+  const name = (n: number) => `day-${String(n).padStart(3, "0")}.md`;
+  writeBotFiles(
+    botId,
+    Object.fromEntries(Array.from({ length: 450 }, (_, n) => [`log/${name(n)}`, `Day ${n}.\n`])),
+  );
+  await openBotFolder(page, URL, "Silverweed");
+  await row(page, "log").click();
+  await files(page).getByRole("button", { name: "Show more" }).click();
+  await row(page, name(390)).click();
+  await expect(files(page).getByTestId("file-reader")).toContainText("Day 390.");
+  await files(page).getByRole("button", { name: "Back to log" }).click();
+  await expect(row(page, name(390))).toBeFocused();
+  await expect(row(page, name(390))).toBeInViewport();
+});
+
+test("#8857: typing a file's name after @ finds it in a folder with many others before it", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Moneywort");
+  writeBotFiles(botId, {
+    ...Object.fromEntries(Array.from({ length: 14 }, (_, n) => [`app/part-${n}/main.ts`, "\n"])),
+    "reports/2026/quarterly.md": "# Quarterly\n",
+  });
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Moneywort(,|$)/ })
+    .click();
+  const field = page.getByTestId("composer-input");
+  const menuRow = (name: string) =>
+    page.getByTestId("composer-menu").locator(`[data-name="${name}"]`);
+  await field.fill("Read @");
+  await expect(menuRow("main.ts").first()).toBeVisible();
+  await field.pressSequentially("quarterly");
+  await menuRow("quarterly.md").click();
+  await expect(field).toHaveValue(/reports\/2026\/quarterly\.md/);
+});
+
+test("#8857: a file's name typed after @ is searched for when the first folders read hold no file, and the menu says when not every file was searched", async ({
+  page,
+}) => {
+  const botId = await seedBot(URL, "Navelwort");
+  // The one row of a bare "@".
+  await seedBot(URL, "Spleenwort");
+  writeBotFiles(botId, {
+    ...Object.fromEntries(Array.from({ length: 12 }, (_, n) => [`part-${n}/in/main.ts`, "\n"])),
+    [`${"deep/".repeat(33)}buried.md`]: "\n",
+  });
+  for (const name of readdirSync(join(botsRoot(), botId)))
+    if (/\.md$/.test(name) && name !== "CLAUDE.md") unlinkSync(join(botsRoot(), botId, name));
+  await page.goto(URL);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Navelwort(,|$)/ })
+    .click();
+  const field = page.getByTestId("composer-input");
+  const menu = page.getByTestId("composer-menu");
+  await field.fill("Read @");
+  await expect(menu.getByRole("option").first()).toBeVisible();
+  await expect(menu.locator('[data-kind="file"]')).toHaveCount(0);
+  await field.pressSequentially("main");
+  await expect(menu.locator('[data-kind="file"]')).toHaveCount(12);
+  const unsearched = "Some of the bot's files weren't searched, so one may be missing.";
+  await expect(menu).toContainText(unsearched);
+  await field.fill("Read @");
+  await field.pressSequentially("buried");
+  await expect(menu).toHaveText(unsearched);
+  // The words go on: the menu closes at the space.
+  await field.pressSequentially(" it is");
+  await expect(menu).toHaveCount(0);
 });

@@ -17,11 +17,11 @@ import {
   type EngineSocket,
 } from "@clawtrate/engine-client";
 import { createHash, createPublicKey } from "node:crypto";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
-import { freePort } from "../../../packages/engine/test/socket.ts";
+import { freePort, heldAfter } from "../../../packages/engine/test/socket.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   addressHost,
@@ -32,7 +32,10 @@ import {
   type ShownView,
 } from "../src/host/phone-wifi.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
-import { answerPhoneWifiCommand } from "../src/main/phone-wifi-commands.ts";
+import {
+  answerPhoneWifiCommand,
+  openTailscaleCertificates,
+} from "../src/main/phone-wifi-commands.ts";
 
 const SECRET = "owner-secret-3b9e-4c1d-8a2f-6e0b-77d4";
 const ADDRESS = [192, 168, 1, 20].join(".");
@@ -1023,37 +1026,43 @@ describe("on a real engine, its local network on loopback alone", () => {
   });
 });
 
+/** Starts an engine on one home, its local network on loopback alone, with its owner's client. */
+async function keyedEngine() {
+  const home = join(tempDir("phone-key-"), "home");
+  const lan: LanSetUp = {
+    bonjour: {
+      publish: async (service) => ({ hostname: () => service.name, end: async () => {} }),
+      close: async () => {},
+    },
+    addresses: () => ["127.0.0.1"],
+    bindHost: "127.0.0.1",
+    // Its next start takes the same one: no other test may be given it in between (#4773).
+    firstPort: await freePort(),
+  };
+  const start = async () => {
+    const engine = await startEngine({
+      home,
+      ownerSecret: SECRET,
+      agents: new Map(),
+      env: {},
+      lan,
+    });
+    onTestFinished(() => engine.close());
+    const owner = createEngineClient({
+      credential: SECRET,
+      open: (url) => new WebSocket(url) as unknown as EngineSocket,
+    });
+    onTestFinished(() => owner.stop());
+    void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
+    await until(owner.store, (state) => state.connection.lan);
+    return { engine, owner };
+  };
+  return { home, start };
+}
+
 describe("#4551: on a real engine that lost its key", () => {
   it("#4551: the Wi-Fi stays off until the person makes a new key, and then listens and makes codes by itself", async () => {
-    const home = join(tempDir("phone-key-"), "home");
-    const lan: LanSetUp = {
-      bonjour: {
-        publish: async (service) => ({ hostname: () => service.name, end: async () => {} }),
-        close: async () => {},
-      },
-      addresses: () => ["127.0.0.1"],
-      bindHost: "127.0.0.1",
-      // Its next start takes the same one: no other test may be given it in between (#4773).
-      firstPort: await freePort(),
-    };
-    const start = async () => {
-      const engine = await startEngine({
-        home,
-        ownerSecret: SECRET,
-        agents: new Map(),
-        env: {},
-        lan,
-      });
-      onTestFinished(() => engine.close());
-      const owner = createEngineClient({
-        credential: SECRET,
-        open: (url) => new WebSocket(url) as unknown as EngineSocket,
-      });
-      onTestFinished(() => owner.stop());
-      void owner.connect({ url: `ws://127.0.0.1:${engine.port}/ws` });
-      await until(owner.store, (state) => state.connection.lan);
-      return { engine, owner };
-    };
+    const { home, start } = await keyedEngine();
     const page = () => true;
     const before = await start();
     const first = await phoneWifiCode(before.owner, page);
@@ -1232,4 +1241,47 @@ describe("#5138: a screen's look at Tailscale, on the desktop host", () => {
     });
     expect(calls).toHaveLength(3);
   });
+});
+
+describe("#5995: on a real engine that couldn't read its key", () => {
+  it("#5995: Try again that finds another program on the port leaves that reason in the app's state, and the Wi-Fi is on once the port is free", async () => {
+    const { home, start } = await keyedEngine();
+    const page = () => true;
+    const { port, free } = await heldAfter(async () => {
+      const { owner, engine } = await start();
+      const code = (await phoneWifiCode(owner, page)) as { link: string };
+      owner.stop();
+      await engine.close();
+      return { port: Number(parseEngineLink(code.link)!.host.split(":")[1]) };
+    });
+    const path = join(home, "lan", "key.pem");
+    const key = readFileSync(path);
+    writeFileSync(path, "not a key");
+    const { owner } = await start();
+    const lan = { on: true, listening: false, port };
+    expect(owner.state.connection.lan).toEqual({ ...lan, reason: "key-unreadable" });
+    const phone = phoneWifiHost(owner);
+    onTestFinished(() => phone.stop());
+    const again = () => answerPhoneWifiCommand({ type: "phoneWifiOn" }, phone, page);
+    expect(await again()).toEqual({ kind: "no-key", why: "unreadable" });
+    writeFileSync(path, key);
+    expect(await again()).toEqual({ kind: "port-taken", port });
+    await until(owner.store, (state) => state.connection.lan?.reason === "port-taken");
+    expect(owner.state.connection.lan).toEqual({ ...lan, reason: "port-taken" });
+    await free();
+    expect(await again()).toEqual({ kind: "on" });
+    await until(owner.store, (state) => state.connection.lan?.listening);
+    expect(owner.state.connection.lan).toEqual({ on: true, listening: true, port });
+    expect(readFileSync(path)).toEqual(key);
+  });
+});
+
+it("#8540: only the app can open Tailscale’s certificate page and a failed launch is reported", async () => {
+  const open = vi.fn(async (_url: string) => {});
+  expect(await openTailscaleCertificates(false, open)).toBe(false);
+  expect(open).not.toHaveBeenCalled();
+  expect(await openTailscaleCertificates(true, open)).toBe(true);
+  expect(open.mock.calls).toEqual([["https://login.tailscale.com/admin/dns"]]);
+  open.mockRejectedValueOnce(new Error("Unavailable"));
+  expect(await openTailscaleCertificates(true, open)).toBe(false);
 });

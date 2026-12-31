@@ -195,6 +195,19 @@ describe("what a bot's program says of itself", () => {
   });
 });
 
+/**
+ * Claude Code's answer to the request the Agent SDK sends at each start. These recordings hold what
+ * the SDK gave its client, which that answer is not part of. It comes before the first message: the
+ * SDK sends none until Claude Code answered, whenever a bot's tool server is in that request.
+ */
+const START_ANSWER = {
+  type: "emit_inbound",
+  label: "initialize.result",
+  frame: { type: "initialize.result", commands: [] },
+} as const;
+
+const isOpening = (frame: unknown) => (frame as { type?: unknown }).type === "query.open";
+
 /** A Claude Code recording of the agents package, each frame Claude Code sends given by `edit`. */
 function claudeRecording(name: string, edit: (frame: Record<string, unknown>) => unknown) {
   const path = new URL(
@@ -202,11 +215,13 @@ function claudeRecording(name: string, edit: (frame: Record<string, unknown>) =>
     import.meta.url,
   );
   const recording = parseRecording(readFileSync(path, "utf8"));
-  const entries = recording.entries.map((entry) =>
-    entry.type === "emit_inbound"
-      ? { ...entry, frame: edit(structuredClone(entry.frame) as Record<string, unknown>) }
-      : entry,
-  );
+  const entries = recording.entries.flatMap((entry): Recording["entries"] => {
+    if (entry.type === "emit_inbound") {
+      return [{ ...entry, frame: edit(structuredClone(entry.frame) as Record<string, unknown>) }];
+    }
+    const opens = entry.type === "expect_outbound" && isOpening(entry.frame);
+    return opens ? [entry, START_ANSWER] : [entry];
+  });
   return { ...recording, entries } as Recording;
 }
 
@@ -270,12 +285,21 @@ describe("Claude Code's first frame and first reply, in the task", () => {
       },
     ]);
     const id = recording.metadata?.nativeSessionId;
+    const givenHash = expect.any(String);
     expect(e.sessions()).toEqual([
       // Each checked against the folder its session was opened in (none: a default subscription).
-      { agentSessionId: id, subscription: "claude", inFolder: true, begun: true, tier: "off" },
       {
         agentSessionId: id,
         subscription: "claude",
+        givenHash,
+        inFolder: true,
+        begun: true,
+        tier: "off",
+      },
+      {
+        agentSessionId: id,
+        subscription: "claude",
+        givenHash,
         inFolder: true,
         model: "claude-sonnet-5-5",
         tier: "off",

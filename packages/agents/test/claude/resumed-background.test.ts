@@ -22,7 +22,7 @@ import type { QueryLike, RunQuery } from "../../src/claude/launch.ts";
 import { AsyncQueue } from "../../src/claude/queue.ts";
 import { ASKS_EVERY_TIME_FROM } from "../../src/claude/version.ts";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import { claude, saysVersion } from "./harness.ts";
+import { claude, OWN, saysVersion, writeInto } from "./harness.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   query: () => {
@@ -109,9 +109,8 @@ async function open(
 ) {
   const { resumeSessionId, ...rest } = { resumeSessionId: SESSION, ...more };
   const session = await p.adapter.openSession({
-    cwd: "/tmp",
+    ...OWN,
     instructions: "",
-    env: { PATH: claude.dir },
     ...(resumeSessionId === undefined ? {} : { resumeSessionId }),
     ...rest,
   });
@@ -276,7 +275,7 @@ describe("resumed Claude Code sessions with unfinished background tasks (#5817)"
     const p = program();
     const { session, heard } = await open(p);
     await session.startTurn({ turnId: "t1", text: "Check tests", files: [] });
-    await session.steerTurn({ text: "And summarize failures" });
+    await writeInto(session, { text: "And summarize failures" });
     await flush();
     const [first, steer] = p.query().prompts.map((m) => m.uuid!);
 

@@ -8,8 +8,15 @@ import type {
   OpenSessionInput,
   PermissionMode,
   ProgramLaunch,
+  TurnFailure,
 } from "../adapter.ts";
-import { isProgram, programOnPath } from "../find.ts";
+import {
+  isProgram,
+  launchedProgram,
+  programOnPath,
+  THESE_FILES,
+  type WindowsFiles,
+} from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { AskedFor, QuestionForm } from "./asks.ts";
 import type { SettingName } from "./config.ts";
@@ -42,6 +49,12 @@ export const readsWords = ({ ownCommands }: AcpAgent): boolean => typeof ownComm
 /** The line before a message to an agent that reads every one as words. */
 export const WORDS_LEAD = "Message:\n";
 
+/** Why a turn can't go on, and the words the program then puts in the reply for it. */
+export interface SaidFailure {
+  readonly failure: TurnFailure;
+  readonly echo?: string;
+}
+
 /** One agent that speaks ACP: its program and what it does differently. */
 export interface AcpAgent {
   /** The adapter's kind. */
@@ -52,6 +65,12 @@ export interface AcpAgent {
   readonly program: string;
   /** What starts the program as an ACP agent on its standard input and output. */
   readonly args: readonly string[];
+  /**
+   * Where the program is below `node_modules`, for one whose npm package is only that program. On
+   * Windows it is then started itself where npm's or pnpm's own launcher leads to it: started
+   * through `cmd.exe`, a stop would end `cmd.exe` alone and leave the program running.
+   */
+  readonly npmProgram?: readonly string[];
   /**
    * npm's own settings for every start of the program, a look's runs too: each variable, unless
    * the environment sets it, in any case, as npm reads its variables.
@@ -107,6 +126,8 @@ export interface AcpAgent {
    * say, and a session given a mode is refused.
    */
   readonly permissionModes?: readonly PermissionMode[];
+  /** The systems where it offers no `ask` yet: there the mode is left out, and refused. */
+  readonly asksNotOn?: readonly NodeJS.Platform[];
   /**
    * For a program that runs each conversation as one of several agents, offered as its session's
    * mode: for a permission mode, the one every prompt goes out in, set and confirmed before it, in
@@ -156,6 +177,15 @@ export interface AcpAgent {
     readonly read: (answer: unknown, cwd: string) => boolean | undefined;
   };
   /**
+   * For a program that answers a conversation it doesn't have as it does any other error: where it
+   * is asked for the conversation `id`, and whether its answer with status 404 says it has none. A
+   * new one takes its place then.
+   */
+  readonly gone?: {
+    readonly path: (cwd: string, id: string) => string;
+    readonly read: (answer: unknown) => boolean;
+  };
+  /**
    * For an agent held to a permission mode by how it starts rather than by a binding: for each mode
    * it offers, the arguments after `args` and the variables over the session's that start it so.
    */
@@ -167,6 +197,18 @@ export interface AcpAgent {
   >;
   /** What becomes of a turn whose text could start with a command of the program's own. */
   readonly ownCommands: OwnCommands;
+  /**
+   * For a program that says in no answer why a turn couldn't go on, with only words in the reply
+   * for it: its own event that says why as data.
+   */
+  readonly failureEvent?: {
+    /** What the handshake asks for the event with, as the client's `_meta`. */
+    readonly subscribe: Readonly<Record<string, unknown>>;
+    /** The notification it comes as. */
+    readonly method: string;
+    /** The failure one event says, for a kind Clawtrate knows. */
+    readonly read: (params: Record<string, unknown>) => SaidFailure | undefined;
+  };
   /**
    * How a look reads the sign-in of a program with no command for it: by loading a conversation
    * that can't exist (`NO_CONVERSATION`). Refused with the protocol's auth-required code, it is
@@ -199,6 +241,12 @@ export interface AcpAgent {
     /** Whether it lists any sign-in; undefined when its output can't be read as such a list. */
     readonly read: (stdout: string) => boolean | undefined;
   };
+  /**
+   * The file its maker's installer puts the program in on Windows, from the session's environment;
+   * undefined when that doesn't say. Looked at only when the PATH has none: an engine that was
+   * running before the install doesn't get the PATH it changed. Not given: only the PATH is looked at.
+   */
+  readonly windowsInstall?: (env: Readonly<Record<string, string>>) => string | undefined;
   /**
    * The arguments of its own sign-in that opens its page in the browser of this computer and ends
    * by itself, with nothing asked in a terminal. Not given: it has none such.
@@ -287,6 +335,17 @@ export interface AcpAgent {
     readonly refusal: object;
   };
   /**
+   * For a program that ends its run on a no with no reason, and takes one on its own port: where
+   * its open questions stand for the folder `cwd`, where the one about the call `callId` in the
+   * conversation `id` is refused by that answer, and what is sent there. Not given: it hears a no
+   * over the protocol alone.
+   */
+  readonly saysNo?: {
+    readonly path: (cwd: string) => string;
+    readonly read: (answer: unknown, cwd: string, id: string, callId: string) => string | undefined;
+    readonly refusal: object;
+  };
+  /**
    * For a program that says when its own free models are used up outside the protocol: what is
    * asked of it while a turn on one of those models is quiet. Not given: nothing is asked.
    */
@@ -305,6 +364,7 @@ export interface AcpAgent {
   readonly ownStart?: (given: {
     readonly access: LocalAccess;
     readonly env: Readonly<Record<string, string>>;
+    readonly permissionMode?: PermissionMode | undefined;
     /** Where this start's `ownFile` is. */
     readonly file?: string;
   }) => {
@@ -378,16 +438,27 @@ export interface FreeLimit {
   readonly until?: number;
 }
 
-/** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */
+/**
+ * The agent's program: `programPath` alone when it is given, or the first on the session's PATH,
+ * then, on Windows, where its installer puts it (`windowsInstall`); undefined when none. On
+ * Windows, a launcher that only starts the program is followed to it (`npmProgram`). Any other is
+ * started as it is: it can set something up first, or start another program.
+ */
 export async function findAcpProgram(
   agent: AcpAgent,
   env: Readonly<Record<string, string>>,
   programPath?: string,
   host: LaunchHost = THIS_HOST,
+  files: WindowsFiles = THESE_FILES,
 ): Promise<string | undefined> {
   if (host.platform === "win32") {
     const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
-    return host.exists(resolved) ? resolved : undefined;
+    if (host.exists(resolved)) {
+      const { npmProgram } = agent;
+      return (npmProgram && (await launchedProgram(resolved, npmProgram, files))) ?? resolved;
+    }
+    const installed = programPath === undefined ? agent.windowsInstall?.(env) : undefined;
+    return installed !== undefined && host.exists(installed) ? installed : undefined;
   }
   if (programPath !== undefined) return (await isProgram(programPath)) ? programPath : undefined;
   return programOnPath(agent.program, env);
