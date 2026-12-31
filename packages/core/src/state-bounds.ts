@@ -2439,6 +2439,7 @@ const account = object<GatewayAccount>()({
   programNeeds: ENUM,
   asksNotYet: FLAG,
   programUntried: NUMBER,
+  launcherRefused: FLAG,
   ownSigningIn: FLAG,
   ownLastSignIn: ENUM,
   ownLastSignInId: ID,
@@ -2834,6 +2835,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       installSlow: FLAG,
       installUnfinished: FLAG,
       signedOutBecause: ENUM,
+      launcherRefused: FLAG,
       version: text(100),
       programNeeds: ENUM,
       programUntried: NUMBER,
@@ -3037,6 +3039,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
     messages: object<EngineImport["messages"]>()({ done: NUMBER }),
   }),
   people: NUMBER,
+  hasTeam: FLAG,
   joining: object<Joining>()({
     letIn: FLAG,
     requests: list(

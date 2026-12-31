@@ -1776,6 +1776,11 @@ export type EngineAgent = {
   /** Signed out where this session can't reach the program's sign-in: it goes by code. */
   signedOutBecause?: "unreachable";
   /**
+   * With `not-found`: a launcher of its name is on that Windows computer, and Clawtrate can't start
+   * it. Absent from an engine from before it.
+   */
+  launcherRefused?: true;
+  /**
    * With `unknown`: not signed in, and all it can run are its own models, which the person has
    * `chosen` to use here or not yet (`offered`).
    */
@@ -2886,6 +2891,8 @@ export type ClawtrateState = {
    * read otherwise now. Absent anywhere else, and Settings then has no People.
    */
   people?: number;
+  /** Whether the engine had a team when it sent the current bot list. Unknown before that read. */
+  hasTeam?: boolean;
   /** On the desktop app: a bot on another computer asks for a change to its computers. */
   computerAsks?: ComputerAsks;
   /** On the engine, to its owner alone: the Google accounts and what each bot may do on them. */

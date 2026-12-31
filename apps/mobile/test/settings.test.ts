@@ -4482,7 +4482,17 @@ describe("iPhone Settings on the engine", () => {
         ] as ClawtrateState["bots"],
         accounts: {
           ...initialState.accounts,
-          accounts: [own("codex"), own("claude"), own("gemini", "expired")],
+          accounts: [
+            own("codex"),
+            own("claude"),
+            own("gemini", "expired"),
+            {
+              ...own("gemini", "not-found"),
+              id: "gemini:work",
+              label: "Work",
+              launcherRefused: true,
+            },
+          ],
         },
       });
       await screen.button("usage-open");
@@ -4495,6 +4505,10 @@ describe("iPhone Settings on the engine", () => {
       expect(textOf(screen.byId("usage-plan-gemini:gemini"))).not.toMatch(/%/u);
       expect(textOf(screen.byId("usage-plan-gemini:gemini"))).toMatch(
         /Signed out of .+, so its limits can't be read\.$/u,
+      );
+      // #5684: a launcher of its program is there, and can't be started.
+      expect(textOf(screen.byId("usage-plan-gemini:work"))).toMatch(
+        /Clawtrate can't start .+ on Garden Mac, so its limits can't be read\.$/u,
       );
       // The runs are read only once the person opens them, and are never a share of a plan.
       expect(counts).not.toHaveBeenCalled();

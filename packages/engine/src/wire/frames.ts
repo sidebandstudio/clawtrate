@@ -3911,6 +3911,12 @@ export interface ShellAgent {
    */
   signedOutBecause?: "unreachable";
   /**
+   * With `not-found`, and while a look after it runs: on Windows, a launcher of the program's name
+   * (`.cmd`) is on the PATH and is none the engine starts. Never where it is: that is a path of the
+   * person's.
+   */
+  launcherRefused?: true;
+  /**
    * With `unknown` only: the program isn't signed in, and all it can run are its own models.
    * `chosen` once the person said to use them (`settings.freeModels`); until then `offered`.
    */
@@ -4620,6 +4626,8 @@ export interface HelpProgram {
   agent: BotAgent;
   /** For a bot, its subscription's own sign-in; `unknown` where the engine looks at no programs. */
   state: AgentState;
+  /** With `not-found` (`ShellAgent.launcherRefused`); absent from an engine before it. */
+  launcherRefused?: true;
   version?: string;
   /** The command a person runs to sign in, where it is the program's own; null otherwise. */
   signInCommand: string | null;

@@ -727,7 +727,7 @@ for (const size of [WIDE, PHONE])
         );
         const line = page.getByTestId("voice-key-line");
         await expect(line.getByRole("status")).toHaveText(
-          "In Voice settings, paste your OpenAI API key and press Use OpenAI.",
+          "Dictate needs a key for OpenAI on this device.",
         );
         await line.scrollIntoViewIfNeeded();
         await settle(page);
@@ -762,7 +762,7 @@ for (const size of [WIDE, PHONE])
           (window as unknown as { clawtrateSpeech: { saveKey(): void } }).clawtrateSpeech.saveKey(),
         );
         await expect(line.getByRole("status")).toHaveText(
-          "Your OpenAI key is saved. In Voice settings, press Use OpenAI.",
+          "Your OpenAI key is saved, but Dictate isn't using it.",
         );
         await line.getByRole("button", { name: "Close" }).click();
         await expect(line).toHaveCount(0);

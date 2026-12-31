@@ -317,6 +317,23 @@ export function HelpSheet({
       return;
     }
     if (botId === null) return;
+    if (fix === "model" && check.id === "attempt" && helpCause(state) === "free-models") {
+      const now = bridge.getState();
+      const bot = state.bots.find((each) => each.id === botId);
+      if (
+        !bot ||
+        now.connection.gatewayId !== state.connection.gatewayId ||
+        now.connection.target !== state.connection.target ||
+        !now.connection.canManage ||
+        now.connection.onlyReads ||
+        now.connection.status !== "connected" ||
+        !now.bots.some((each) => each.id === bot.id && each.createdAt === bot.createdAt)
+      )
+        return;
+      onClose();
+      requestRunModel(now, botId, help?.subject?.run?.key);
+      return;
+    }
     onClose();
     if (fix === "model") requestRunModel(state, botId, help?.subject?.run?.key);
     else requestBotSettings(botId, fix === "subscription" ? "runs-on" : fix);
@@ -347,8 +364,9 @@ export function HelpSheet({
     : undefined;
   const taker = onOpenTask ? helpAsk(state, cause) : null;
   // On an engine the panel has one main button: the first problem's own repair, else the bot to ask.
+  const checks = help?.checks.map((check) => withReason(check, state)) ?? [];
   const main = onEngine
-    ? (help?.checks.findIndex((each) => each.outcome === "problem" && offersFix(each, botId)) ?? -1)
+    ? checks.findIndex((each) => each.outcome === "problem" && offersFix(each, botId))
     : -1;
   const shown = useRef(true);
   useEffect(() => {
@@ -426,13 +444,13 @@ export function HelpSheet({
               ? "These checks look at this device and your gateway. They use no bot and no account, and send nothing anywhere else."
               : "These checks look at this device, your gateway and this bot's settings. They send nothing to the bot's provider, and nothing anywhere else."}
         </p>
-        {help && help.checks.length > 0 && (
+        {checks.length > 0 && (
           <ul className="help-checks" data-testid="help-checks">
-            {help.checks.map((check, index) => (
+            {checks.map((check, index) => (
               <CheckRow
                 // An engine checks each of its programs under one id.
                 key={`${check.id}:${index}`}
-                check={withReason(check, state)}
+                check={check}
                 openRules={
                   check.id === "attempt" && check.outcome === "problem" ? openRules : undefined
                 }
@@ -478,7 +496,7 @@ export function HelpSheet({
         )}
         {taker === "none" && (
           <p className="help-none" data-testid="help-ask-none">
-            {HELP_ASK_WORDS.none(help?.checks.some((each) => offersFix(each, botId)) ?? false)}
+            {HELP_ASK_WORDS.none(checks.some((each) => offersFix(each, botId)))}
           </p>
         )}
         <p className="help-status" role="status" aria-live="polite" data-testid="help-status">
