@@ -988,7 +988,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           accounts: {
             ...state.accounts,
             accounts: state.accounts.accounts.map((each) =>
-              each.id === "codex:side" ? { ...each, ownSigningIn: true as const } : each,
+              each.id === "codex:side"
+                ? { ...each, ownSigningIn: true as const, ownSigningInId: "side-1" }
+                : each,
             ),
           },
         }));
@@ -1041,7 +1043,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.getByRole("button")).toHaveText(["Check again", "Cancel"]);
       expect(await commands(page)).toEqual([
         { type: "signInAgent", agent: "codex", profileId: "codex:side" },
-        { type: "stopAgentSignIn", agent: "codex", profileId: "codex:side" },
+        { type: "stopAgentSignIn", agent: "codex", profileId: "codex:side", attempt: "side-1" },
       ]);
       await pictureOnly(page).toHaveScreenshot(`providers-named-stop-dark-${size.name}.png`);
     });
