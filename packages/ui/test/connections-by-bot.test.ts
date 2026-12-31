@@ -108,6 +108,27 @@ describe("Connections by bot", () => {
     ).toEqual({ text: "Gmail and Calendar", google: true, amber: false });
   });
 
+  it("#7379: By bot lists only the Google services offered here, keeping saved access removable", () => {
+    const calendar = { groups: ["calendar" as const], disconnect: true };
+    const mail = { groups: ["mail" as const], disconnect: true };
+    const both = account("desk", holding("read", "calendar-read"));
+    expect(botLine([both], "pip", calendar)?.text).toBe("Calendar");
+    expect(botLine([both], "pip", mail)?.text).toBe("Gmail");
+    const desk = account("desk", {
+      bots: [{ botId: "pip", allowed: ["read"], renew: [], send: "ask", stored: true }],
+    });
+    expect(botLine([desk], "pip", calendar)?.text).toBe("Gmail is unavailable here.");
+    expect(botLine([desk], "pip", calendar, ["slack"])?.text).toBe("Slack");
+    expect(heldAccounts([desk], "pip")).toEqual([desk]);
+    expect(botLine([desk], "pip", mail)?.text).toBe("Gmail");
+    // Paused is said of what it can use here.
+    const paused = account("desk", {
+      bots: [{ botId: "pip", allowed: ["read"], renew: [], stored: true, paused: true }],
+    });
+    expect(botLine([paused], "pip", calendar)?.text).toBe("Gmail is unavailable here.");
+    expect(botLine([paused], "pip", mail)?.text).toBe("Access paused");
+  });
+
   it("#4249: an Ask to send is access to Gmail, and one from before the bot changed is not", () => {
     const asking = (send: "ask" | "stale") =>
       account("desk", { bots: [{ botId: "pip", allowed: [], renew: [], send, stored: true }] });

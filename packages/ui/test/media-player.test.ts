@@ -167,10 +167,23 @@ it("#1623: changing recordings cancels the old wait and late events cannot seek 
   expect(vi.getTimerCount()).toBe(0);
 });
 
+it("#1623: reopening near the end shows the start as soon as the duration is known", () => {
+  const player = reopen(89);
+  expect(player.controls().style?.visibility).toBe("hidden");
+  // With one second left, the player opens at zero. No seek event will follow.
+  act(() => player.controls().onLoadedMetadata());
+  expect(player.media().currentTime).toBe(0);
+  expect(player.controls().style?.visibility).not.toBe("hidden");
+  expect(vi.getTimerCount()).toBe(0);
+  player.close();
+  expect(player.keep).toHaveBeenCalledWith(0);
+});
+
 it("#1623: an error cancels the wait without saving the start", () => {
   const player = reopen(25);
   act(() => player.controls().onError());
   expect(player.error).toHaveBeenCalledOnce();
+  expect(player.controls().style?.visibility).not.toBe("hidden");
   expect(vi.getTimerCount()).toBe(0);
   player.close();
   expect(player.keep).not.toHaveBeenCalled();

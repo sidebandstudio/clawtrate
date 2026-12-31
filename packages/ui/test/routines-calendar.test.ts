@@ -26,6 +26,8 @@ import { act, create, setUpRailWorld, type Renderer } from "./rail-harness.ts";
 // decides when to read again.
 const reads = vi.hoisted(() => ({
   calendar: undefined as unknown,
+  /** History's page, and a routine's own runs. */
+  runs: undefined as unknown,
   bot: undefined as unknown,
   sent: [] as BridgeCommand[],
   keyed: false,
@@ -38,7 +40,9 @@ vi.mock("../src/routines/read.ts", async (actual) => {
       if (key === null) return [{ status: "loading" }, () => {}];
       const before = reads.sent.length;
       void read();
-      const value = reads.sent[before]?.type === "readCalendarRuns" ? reads.calendar : undefined;
+      const type = reads.sent[before]?.type;
+      const listed = type === "readRoutineHistory" || type === "readRoutineRuns";
+      const value = type === "readCalendarRuns" ? reads.calendar : listed ? reads.runs : undefined;
       if (value instanceof Error) return [{ status: "error", error: value.message }, () => {}];
       return [value === undefined ? { status: "loading" } : { status: "ready", value }, () => {}];
     },
@@ -196,12 +200,89 @@ const week = (calendar: unknown, routines = [figs], nav = WEEK, bots?: Bot[]) =>
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
   reads.sent = [];
+  reads.runs = undefined;
   reads.keyed = false;
   reads.bot = undefined;
   return () => {
     vi.useRealTimers();
     vi.unstubAllEnvs();
   };
+});
+
+it("#7190: three runs and the rest of the day's schedule count as one routine", () => {
+  const often = {
+    ...figs,
+    schedule: { ...figs.schedule, everyMs: HOUR / 2 },
+    nextRunAt: at(17, 12, 30),
+  };
+  const runs = [0, 1, 2].map((n) =>
+    run({ runId: `run-${n}`, runAt: at(17, 10, 30 * n), turn: "done" }),
+  );
+  const html = week({ runs, partial: false, ids: ["r1"] }, [often]);
+  expect(html.match(/data-past="true"/gu)).toHaveLength(3);
+  expect(html).toContain('aria-label="Every 30 minutes · Water the figs, Thu Dec 17"');
+  expect(html).toContain('aria-label="Thursday, December 17, 2026, 1 routine"');
+  expect(html).toContain('<strong>17</strong><small aria-hidden="true"><i></i></small>');
+});
+
+it("#7190: two routines with the same name count separately even when each runs twice", () => {
+  const routines = [figs, { ...figs, id: "r2" }];
+  const html = week({ runs: [], partial: false, ids: ["r1", "r2"] }, routines);
+  expect(html).toContain('aria-label="Friday, December 18, 2026, 2 routines"');
+});
+
+describe("#6703: a computer off for three mornings", () => {
+  // All three decided when it was back, Wednesday evening, with another routine's run after them.
+  const missed = [16, 15, 14].map((day) =>
+    run({
+      ...{ runId: `missed-${day}`, runAt: at(16, 18), dueAt: at(day, 8, 15) },
+      ...{ status: "skipped", skip: "missed" },
+      error: "Its time was missed.",
+    }),
+  );
+  const WORDS = "Didn't run: this Mac was asleep or Clawtrate was closed";
+
+  it("#6703: Calendar has each morning on its own day, History has all three, and both say why", () => {
+    const html = week({ runs: missed, partial: false, ids: ["r1"] });
+    for (const day of ["Mon Dec 14", "Tue Dec 15", "Wed Dec 16"])
+      expect(html).toContain(`aria-label="Water the figs, Otto, ${day} 8:15 AM, ${WORDS}"`);
+    const later = run({ runId: "later", runAt: at(16, 19), dueAt: at(16, 19), turn: "done" });
+    const named = [later, ...missed].map((each) => ({
+      ...{ ...each, name: "Water the figs", botId: "otto" },
+    }));
+    reads.runs = { runs: named, nextOffset: null };
+    const history = week(undefined, [figs], { ...ROUTINES_HOME, mode: "history" });
+    const rows = [...history.matchAll(/data-testid="history-row" aria-label="([^"]*)"/gu)];
+    expect(rows.map(([, label]) => label)).toEqual([
+      "Water the figs, Otto, Yesterday 7:00 PM, Done",
+      `Water the figs, Otto, Yesterday Due 8:15 AM, ${WORDS}`,
+      `Water the figs, Otto, Due Dec 15 8:15 AM, ${WORDS}`,
+      `Water the figs, Otto, Due Dec 14 8:15 AM, ${WORDS}`,
+    ]);
+  });
+
+  it("#6703: the routine's own runs name each morning, and one opened says it didn't run", () => {
+    reads.runs = { runs: missed, nextOffset: null };
+    const list = week(undefined, [figs], { ...ROUTINES_HOME, routine: "r1" });
+    for (const when of ["due yesterday 8:15 AM", "due Dec 15 8:15 AM", "due Dec 14 8:15 AM"])
+      expect(list).toContain(`aria-label="${when}, ${WORDS}"`);
+    const one = week(undefined, [figs], { ...ROUTINES_HOME, routine: "r1", run: missed[1]! });
+    expect(one).toContain("Otto · Due Dec 15 8:15 AM");
+    expect(one).toContain("<strong>Didn't run</strong>");
+    expect(one).toContain(
+      '<p data-testid="run-summary">This Mac was asleep or Clawtrate was closed.</p>',
+    );
+  });
+
+  it("#6703: a missed run says asleep, or Clawtrate closed, and names the machine the bots live on", () => {
+    const words = (over: Partial<RoutineRun>) => {
+      const html = week({ runs: [run({ ...missed[0]!, ...over })], partial: false, ids: ["r1"] });
+      return /<small>(Didn't run[^<]*)<\/small>/u.exec(html)?.[1];
+    };
+    expect(words({ missed: "asleep" })).toBe("Didn't run: this Mac was asleep");
+    expect(words({ missed: "closed" })).toBe("Didn't run: Clawtrate was closed");
+    expect(words({})).toBe("Didn't run: this Mac was asleep or Clawtrate was closed");
+  });
 });
 
 describe("#7168: New routine on this day", () => {
@@ -440,7 +521,9 @@ describe("#6385: Calendar's past runs", () => {
       });
       expect(visits).toBeGreaterThanOrEqual(runs.length);
       visits = 0;
-      state = { ...state, transcripts: { ...state.transcripts } };
+      // The app gives the connection anew with it while bots run in the background or elsewhere.
+      const connection = { ...state.connection };
+      state = { ...state, connection, transcripts: { ...state.transcripts } };
       await update();
       expect(visits).toBe(0);
 
@@ -634,6 +717,38 @@ it("#6386: Calendar drops the previous computer's rows even with the same bot, r
   await calendar.show({ ...state, connection: { ...state.connection, gatewayId: "other" } });
   expect(calendar.rows()).not.toContain(SKIPPED_NAME);
   expect(calendarReads()).toHaveLength(4);
+});
+
+it("#6703: after a switch to another computer, Calendar says of that one why nothing ran", async () => {
+  const calendar = openCalendar();
+  const why = [{ missed: "asleep" }, { missed: "closed" }, {}] as const;
+  const runs = why.map((each, index) =>
+    run({
+      ...{ ...each, runId: `missed-${index}`, status: "skipped", skip: "missed" },
+      ...{ runAt: at(16, 18), dueAt: at(14 + index, 8, 15) },
+    }),
+  );
+  const said = () => calendar.rows().flatMap((row) => row.split(", Didn't run: ")[1] ?? []);
+  const state = stateOf([figs]);
+  reads.calendar = recorded(...runs);
+  await calendar.show(state);
+  expect(said()).toEqual([
+    "this Mac was asleep",
+    "Clawtrate was closed",
+    "this Mac was asleep or Clawtrate was closed",
+  ]);
+  const next = Promise.withResolvers<unknown>();
+  reads.calendar = next.promise;
+  const there = { gatewayId: "other", computer: "Studio", scopes: [], canManage: false };
+  await calendar.show({ ...state, connection: { ...state.connection, ...there } });
+  // Nothing of the first computer is said of the second.
+  expect(said()).toEqual([]);
+  await act(async () => next.resolve(recorded(...runs)));
+  expect(said()).toEqual([
+    "Studio was asleep",
+    "Clawtrate wasn't running on Studio",
+    "Studio was away",
+  ]);
 });
 
 it.each(["hidden", "disconnected"])(

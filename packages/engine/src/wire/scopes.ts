@@ -171,6 +171,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "task.item": "read",
   // They read another product's folder on this computer.
   "import.homes": "manage",
+  "bot.folder.preview": "manage",
   "import.preview": "manage",
   "import.result": "manage",
   // What became of an import.start, by its command's exact id: started, refused, settled or none yet.

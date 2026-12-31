@@ -336,3 +336,74 @@ it.each(["working", "waiting for Screen Recording", "paused for the person"])(
     expect(task()?.macNeeds).toBeUndefined();
   },
 );
+
+it("#8704: Stop from a paired device ends the scripted run before its Mac answers and both chats get the count on the same action", async () => {
+  const typing = Promise.withResolvers<void>();
+  const count = Promise.withResolvers<void>();
+  const { address } = await engine(
+    [
+      [
+        { type: "tool", id: "look", tool: "computer", input: { action: "screenshot" } },
+        {
+          type: "tool",
+          id: "field",
+          tool: "computer",
+          input: { action: "type", text: "abcdefghijklmnop and more" },
+          tell: true,
+        },
+      ],
+    ],
+    {
+      control: { platform: "darwin" },
+      computerHost: {
+        async perform(action) {
+          if (action.action === "screenshot")
+            return { status: "picture", width: 160, height: 90, png: "AAAA" };
+          if (action.action !== "type") return { status: "ready" };
+          typing.resolve();
+          await count.promise;
+          return { status: "failed", typed: { count: 16, unsure: true } };
+        },
+        close() {},
+      },
+    },
+  );
+  const owner = await peer(address);
+  const botId = await bot(owner);
+  await owner.apply({ type: "setBotComputer", botId, on: true, stamp: stamp(owner.client) });
+  const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+  const phone = await peer(address, { pair: { code, name: "Phone" } });
+  const { key } = await owner.apply({
+    type: "createTask",
+    botId,
+    text: "Type in the field",
+    label: null,
+  });
+  await typing.promise;
+  const both = [owner, phone];
+  for (const me of both) me.client.follow(key, true);
+  const runId = await until(phone.client, (state) => state.transcripts[key]?.runs[0]?.id);
+  await phone.apply({ type: "stopRun", key, runId });
+  for (const me of both) {
+    const run = await until(me.client, (state) =>
+      state.transcripts[key]?.runs.find((run) => run.id === runId && run.state === "stopped"),
+    );
+    expect(run.steps.find((step) => step.toolCallId === "field")?.status).toBe("unknown");
+  }
+  count.resolve();
+  for (const me of both) {
+    const run = await until(me.client, (state) =>
+      state.transcripts[key]?.runs.find(
+        (run) =>
+          run.id === runId &&
+          run.steps.some((step) => step.toolCallId === "field" && step.status === "failed"),
+      ),
+    );
+    expect(run.state).toBe("stopped");
+    expect(run.steps.filter((step) => step.toolCallId === "field")).toMatchObject([
+      { engineTool: "computer", result: { text: "Typing stopped after at least 16 characters." } },
+    ]);
+    expect(me.client.state.transcripts[key]?.outbox).toEqual([]);
+    me.client.unfollow(key, true);
+  }
+});

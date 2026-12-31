@@ -1,0 +1,7 @@
+- heading "New routine" [level=2]
+- status: Clawtrate closed while this was being saved. Your draft is still here.
+- textbox "Routine name": Weekly reading list
+- textbox "Instructions": Collect the articles I saved this week and list the three worth reading first.
+- button "Check again"
+- button "Close"
+- button "Discard"

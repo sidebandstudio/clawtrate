@@ -205,4 +205,176 @@ describe("#5845: selectable bot reply alignment", () => {
     expect(cut.text).toHaveLength(1_000);
     expect(engineAccepts(long, [{ messageId: "m-1", comment: "", ...cut }])).toHaveLength(1);
   });
+
+  /** Each paragraph as it stands: how far in it begins, how far in it wraps, and its words. */
+  const laidOut = (text: string) => {
+    const lines: [number, number, string][] = [];
+    let begins = true;
+    for (const segment of buildSelectableDoc(text, null, OPTS).segments) {
+      if (segment.kind !== "selectable") throw new Error("not one selectable text");
+      for (const run of segment.runs) {
+        if (run.text === "\n") begins = true;
+        else if (begins) {
+          lines.push([run.firstLineHeadIndent, run.headIndent, run.text]);
+          begins = false;
+        } else lines.at(-1)![2] += run.text;
+      }
+    }
+    return lines;
+  };
+
+  it("#8939: a list inside a list stands under its item, and so does an item's next paragraph", () => {
+    expect(
+      laidOut(
+        [
+          "- Backend",
+          "  - API",
+          "    1. sign in",
+          "  - storage",
+          "- Frontend",
+          "",
+          "  Waits for the API.",
+          "",
+          "After the list.",
+        ].join("\n"),
+      ),
+    ).toEqual([
+      [0, 13, "• Backend"],
+      [13, 26, "• API"],
+      [26, 46, "1. sign in"],
+      [13, 26, "• storage"],
+      [0, 13, "• Frontend"],
+      [13, 13, "Waits for the API."],
+      [0, 0, "After the list."],
+    ]);
+  });
+
+  it("#8940: a task list shows which items are done, and a quote from it still sends", () => {
+    const text = "- [x] Back up the disk\n- [ ] Test the restore\n- plain";
+    const doc = buildSelectableDoc(text, null, OPTS);
+    const [segment] = doc.segments;
+    if (segment?.kind !== "selectable") throw new Error("not one selectable text");
+    expect(segment.plain).toBe(
+      "\u2611\ufe0e Back up the disk\n\u2610\ufe0e Test the restore\n• plain",
+    );
+    const passage = passageFromSelection(doc.words, segment.wordOffsets, {
+      start: 0,
+      end: segment.plain.length,
+    })!;
+    expect(passage.text).toBe("Back up the disk\nTest the restore\nplain");
+    expect(engineAccepts(text, [{ messageId: "m-1", ...passage, comment: "" }])).toHaveLength(1);
+  });
+
+  it("#8941: a quote across an address shown beside a link is the bot's own words", () => {
+    const text =
+      "See [the sign-in check](/srv/ada/app/auth.ts:42) and [Ada](mailto:ada@example.com) on Friday.";
+    const doc = buildSelectableDoc(text, null, OPTS);
+    const [segment] = doc.segments;
+    if (segment?.kind !== "selectable") throw new Error("not one selectable text");
+    expect(segment.plain).toBe(
+      "See the sign-in check (/srv/ada/app/auth.ts:42) and Ada (ada@example.com) on Friday.",
+    );
+    const passage = passageFromSelection(doc.words, segment.wordOffsets, {
+      start: 0,
+      end: segment.plain.length,
+    })!;
+    expect(passage.text).toBe("See the sign-in check and Ada on Friday.");
+    expect(engineAccepts(text, [{ messageId: "m-1", ...passage, comment: "" }])).toHaveLength(1);
+  });
+
+  it("#8948: a quote from a reply with wrapped sentences, fields and tags is one the engine takes", () => {
+    const text = [
+      "The backup ran last night and copied every folder to the new disk, which",
+      "now has 1.2 TB free on it.",
+      "",
+      "Disk: north",
+      "State: full",
+      "",
+      "Press <kbd>Cmd</kbd>, or use <Button> once.<br>Then wait.",
+      "",
+      "<details>",
+      "<summary>Then wait</summary>",
+      "",
+      "| Do |",
+      "| --- |",
+      "| Stop.<br>Then wait. |",
+      "",
+      "The end, then wait.",
+    ].join("\n");
+    const doc = buildSelectableDoc(text, null, OPTS);
+    const shown = doc.segments.flatMap((each) => (each.kind === "selectable" ? [each] : []));
+    expect(shown.map((each) => each.plain)).toEqual([
+      "The backup ran last night and copied every folder to the new disk, which now has 1.2 TB free on it.\nDisk: north\nState: full\nPress Cmd, or use <Button> once.\nThen wait.",
+      "The end, then wait.",
+    ]);
+    for (const [segment, words] of [
+      [shown[0]!, "disk, which now has"],
+      [shown[0]!, "north\nState"],
+      [shown[0]!, "once.\nThen wait"],
+      [shown[1]!, "then wait"],
+    ] as const) {
+      const passage = passageFromSelection(
+        doc.words,
+        segment.wordOffsets,
+        rangeOf(segment.plain, words),
+      )!;
+      // The engine counts a single line break as a space; an explicit one as a line.
+      expect(passage.text).toBe(words === "north\nState" ? "north State" : words);
+      expect(engineAccepts(text, [{ messageId: "m-1", ...passage, comment: "" }])).toHaveLength(1);
+      expect(passageRange(text, passage)).not.toBeNull();
+    }
+  });
+
+  const oneText = (text: string, redact = OPTS.redact) => {
+    const doc = buildSelectableDoc(text, null, { ...OPTS, redact });
+    const [segment] = doc.segments;
+    if (segment?.kind !== "selectable" || doc.segments.length > 1)
+      throw new Error("not one selectable text");
+    const quote = (words: string, from = 0) =>
+      passageFromSelection(doc.words, segment.wordOffsets, rangeOf(segment.plain, words, from));
+    return { ...segment, quote };
+  };
+
+  it("#8941: VoiceOver never reads a key the screen hides in a link's path", () => {
+    const { plain, spoken } = oneText(
+      "[file](/tmp/key%2D1234.txt)\n\n[site](https://example.com)",
+      (text) => text.replaceAll("key-1234", "[hidden]"),
+    );
+    expect(plain).toBe("file (/tmp/[hidden].txt)\nsite");
+    expect(spoken).toBe("file (/tmp/[hidden].txt)\nsite (example.com)");
+  });
+
+  it("#8942: a picture's words and a footnote's are never taken for the bot's same words after them", () => {
+    for (const text of [
+      "![Echo][pic] Echo\n\n[pic]: https://example.com/image.png",
+      "![Echo](https://example.com/image.png) Echo",
+      "See[^1].\n\n[^1]: Echo\n\nEcho",
+      "See[^1].\n\n> [^1]: - Echo\n\nEcho",
+    ]) {
+      const { plain, quote } = oneText(text);
+      expect.soft(quote("Echo"), text).toBeNull();
+      const real = quote("Echo", plain.lastIndexOf("Echo"));
+      expect.soft(real, text).toMatchObject({ text: "Echo" });
+      if (!real) continue;
+      expect(engineAccepts(text, [{ messageId: "m-1", ...real, comment: "" }])).toHaveLength(1);
+      expect(passageRange(text, real)?.start, text).toBe(
+        text.startsWith("!") ? text.indexOf(" Echo") + 1 : text.lastIndexOf("Echo"),
+      );
+    }
+  });
+
+  it("#8942: a link whose words are a picture still opens", () => {
+    const { runs, links } = oneText("[![Build](https://a.example/b.png)](https://a.example/ci)");
+    expect(links).toEqual([{ kind: "url", url: "https://a.example/ci" }]);
+    expect(runs).toMatchObject([{ text: "Build", linkIndex: 0, underline: true }]);
+  });
+
+  it("#8947: a quote across an exponent is the bot's own words", () => {
+    const text = "It holds 10<sup>3</sup> files.";
+    const { plain, quote } = oneText(text);
+    expect(plain).toBe("It holds 10^3 files.");
+    const passage = quote("10^3 files")!;
+    expect(passage.text).toBe("103 files");
+    expect(engineAccepts(text, [{ messageId: "m-1", ...passage, comment: "" }])).toHaveLength(1);
+  });
 });

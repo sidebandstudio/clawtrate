@@ -961,6 +961,16 @@ describe("a bot's chats under it on Home", () => {
       )
       .map((node) => (node.props.testID as string).slice("home-chat-".length));
 
+  it("#8955: a bot's chevron says it is collapsed while closed, as React Native on iOS says only expanded", async () => {
+    const made = await phone({ errands: 4 });
+    const drawn = await draw(made);
+    const toggle = () => one(drawn, `chats-toggle-${made.otto}`);
+    expect(toggle().props.accessibilityValue).toEqual({ text: "collapsed" });
+    await press(toggle());
+    expect(toggle().props.accessibilityState).toEqual({ expanded: true });
+    expect(toggle().props.accessibilityValue).toBeUndefined();
+  });
+
   it("F-793: a bot's chevron shows its chats under its row without leaving Home, and this phone keeps it", async () => {
     const made = await phone({ errands: 4 });
     const drawn = await draw(made);

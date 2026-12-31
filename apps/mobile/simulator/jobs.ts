@@ -162,6 +162,7 @@ export const ENGINE_JOBS: readonly (readonly string[])[] = [
     "on the engine: #4531:", // not timed
     "on the engine: #4647:", // 7
     "#4280: on the engine:", // not timed
+    "#6407: on the engine:", // not timed
     "on the engine: #5740:", // 7
     "#5516 #5645: on the engine:", // 6
   ],

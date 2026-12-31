@@ -45,6 +45,7 @@ vi.mock("react-native", () => ({
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => false,
+    announceForAccessibilityWithOptions: () => {},
   },
   View: "View",
   Text: "Text",

@@ -20,7 +20,7 @@ function dayRoom(now: () => number, requests = DAY_REQUESTS) {
     full: () => ((asked += 1), room.full()),
   };
   const today = () => values.get("today") as { worker: number; rooms: number };
-  return { room, port, today, asked: () => asked };
+  return { room, port, today, values, asked: () => asked };
 }
 /** The same numbers each time. */
 function numbers() {
@@ -29,6 +29,14 @@ function numbers() {
 }
 
 describe("the count of a day", () => {
+  it("#6381: a missing daily count starts at zero and the others keep their totals", async () => {
+    const { room, today, values } = dayRoom(() => 0);
+    values.set("today", { day: 0, worker: 7, written: Number.NaN });
+    expect(await room.full()).toBe(false);
+    expect(await room.report({ awake: NEARLY })).toBe(true);
+    expect(today()).toEqual({ day: 0, worker: 7, rooms: 0, awake: NEARLY, written: 0, read: 0 });
+  });
+
   it("#4187: is about right, however soon each instance goes, and costs little itself", async () => {
     for (const life of [1, 7, 90, 5_000]) {
       const { port, today, asked } = dayRoom(() => 0);

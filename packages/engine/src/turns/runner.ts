@@ -4,12 +4,22 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
-import { atStart, mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
+import {
+  atStart,
+  mayGoAgain,
+  pastLimit,
+  PROGRAM_ENDED_WAIT_MS,
+  ranFor,
+  startsLater,
+  waitedToStart,
+} from "./recovery.ts";
+import { awakeTime } from "./awake.ts";
 import { runsFast } from "./runs-fast.ts";
 import { isAbsolute, join, sep } from "node:path";
 import {
   asksHeld,
   cleanText,
+  ProgramEndedError,
   ProgramNotFoundError,
   notHeldLine,
   notAsked,
@@ -129,6 +139,7 @@ import {
   LINE_WARNING_CHARS,
   MODEL_TEXT_MAX_CHARS,
   FREE_MODELS_CHOICE,
+  isModelLimitChoice,
   RULES_CHOICE,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
@@ -137,7 +148,8 @@ import {
   type ContextPart,
   type FilesRefused,
 } from "../wire/frames.ts";
-import type { LimitReads } from "../subscriptions/limit-reads.ts";
+import { LIMITS_KEEP_MS, type LimitReads } from "../subscriptions/limit-reads.ts";
+import { onlyModelLimited } from "../subscriptions/record.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
 import { APP_GONE } from "../apps/apps.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
@@ -177,7 +189,7 @@ import type { ReplyFiles } from "../tools/reply-files.ts";
 import type { TaskFiles } from "./files.ts";
 import type { UsageReading } from "./usage.ts";
 import { chatNoteText, taskHistory } from "./chat-note.ts";
-import { briefHandoff, lateRepliesHandoff } from "./handoff.ts";
+import { briefHandoff, fitLateReplies } from "./handoff.ts";
 import { requestFilesText } from "./request-files.ts";
 import { TaskAnswer } from "./task-result.ts";
 import type { ChatReadOf } from "@clawtrate/core/chat-service";
@@ -213,11 +225,10 @@ export const SESSION_IDLE_MS = 10 * 60_000;
  * after the close began is closed at once and its turn is not started.
  */
 export const SESSION_OPEN_WAIT_MS = 10_000;
-/**
- * While a turn runs, its age by the clock is checked against the engine's limit this often: a
- * timer does not count time the computer slept, the clock does.
- */
+/** While a turn runs, how long it has worked is checked against the engine's limit this often. */
 export const TURN_LIMIT_CHECK_MS = 5000;
+/** A check later than this has the computer asked whether it slept: a busy one is late as well. */
+const LATE_CHECK_MS = 1000;
 /** While a reply or a thought streams, the record is written at most this often. */
 export const STREAM_WRITE_MS = 2000;
 /** What the record refused to write is tried again this often. */
@@ -488,18 +499,14 @@ export interface TurnClock {
   now(): number;
   /** Time that cannot go backwards when the wall clock changes. It may pause during sleep. */
   elapsed?(): number;
+  /** How long this computer was awake since it started; undefined when it can't be read. */
+  awake?(): Promise<number | undefined>;
+  /** How long ago it started, asleep or awake. */
+  up?(): number;
   /** Calls `fn` after `ms`; what it returns cancels that. */
   after(ms: number, fn: () => void): () => void;
   /** The time zone, by its name; the system's when unset. */
   readonly timeZone?: string;
-}
-
-/** Count sleep by the wall clock, but never lose working time to a clock set back. Both run from
- * the start, never from the last look: a clock put right again would count as sleep. */
-function turnAge(clock: TurnClock, startedAt: number) {
-  const elapsed = () => clock.elapsed?.() ?? 0;
-  const before = Math.max(0, clock.now() - startedAt) - elapsed();
-  return () => Math.max(clock.now() - startedAt, before + elapsed());
 }
 
 export interface TurnRunnerOptions {
@@ -1423,12 +1430,10 @@ interface Running {
   stirred: boolean;
   /** The requests its calls of the engine's tools wait on an answer to, each with the call's item. */
   readonly waits: Map<string, AskedCall>;
-  /** Age at the start of its current wait for a person. */
+  /** When its current wait for a person began, by the time awake. */
   waitingSince?: number | undefined;
   /** How long it waited on a person before that: its time limit doesn't count it. */
   waited: number;
-  /** Its age as last looked at, which tells how long the computer slept since. */
-  agedAt: number;
   /** Tells the worker its lane waits on a person, or no longer does. */
   rest?: ((resting: boolean) => void) | undefined;
   /** The lines about the bot's skills said so far this turn. */
@@ -1476,9 +1481,9 @@ interface Running {
   replyBack?: true;
   /** The model it asked its agent for, once known: a refusal of it names it. */
   model?: string | undefined;
-  /** Wall time of its first start, and elapsed time since that start for the limit. */
+  /** Its first start by the wall clock, and by the time awake for the limit. */
   startedAt?: number;
-  age?: () => number;
+  from?: number;
   /**
    * Which attempt of the turn this is: 1 for its first, one more for each a restart put back. The
    * commands it reports under are its own: `prefix`, the turn's id for the first, a fresh one after.
@@ -1526,7 +1531,6 @@ function newRunning(id: string, taskId: string): Running {
     stirred: false,
     waits: new Map(),
     waited: 0,
-    agedAt: 0,
     skillLines: 0,
     beside: new Set(),
     warnings: { said: 0, more: 0 },
@@ -1591,6 +1595,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     near,
   } = options;
   const elapsed = () => clock.elapsed?.() ?? clock.now();
+  const awake = (record.awake ??= awakeTime(clock));
   const sessions = new Map<string, Held>();
   const active = new Map<string, Running>();
   /** The zone a handoff's times are told in, the situation's. */
@@ -2203,6 +2208,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             : saysWhatToDo
               ? (line ?? null)
               : null;
+    const { session } = turn;
+    const here = session !== undefined && session.machine === undefined;
+    const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
+    const window = failure?.kind === "usage_limit" && !failure.free ? failure.choice : undefined;
+    const limitedModel =
+      isModelLimitChoice(window) &&
+      here &&
+      sameAccount &&
+      session.agent === "claude" &&
+      record.view((state) =>
+        onlyModelLimited(
+          state.subscriptionState(session.subscription)?.limits,
+          window,
+          resetsAt,
+          clock.now(),
+          LIMITS_KEEP_MS,
+        ),
+      )
+        ? window
+        : null;
     // The model choice an authentication is asked for, or the one refused, one line; for a rule
     // its agent can't be held to, the bot's rules; for its agent's free models used up, those.
     const choice =
@@ -2214,7 +2239,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? RULES_CHOICE
             : failure?.kind === "usage_limit" && failure.free
               ? FREE_MODELS_CHOICE
-              : null;
+              : limitedModel;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -2236,7 +2261,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     markProgress(turn, turn.answer.end(), false);
     // ACP applies its settings after opening. Its startup model is never a prompt report,
     // including on an older machine that sends no turn settings.
-    const { session } = turn;
     const { model: ranModel, effort: ranEffort } = turn.settings ?? session?.report ?? {};
     // Its open items and requests are settled in the same commit.
     report(turn, "turn.end", {
@@ -2259,7 +2283,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           requestId,
         });
     // A skill the agent wrote in one program's place gets its link in the other's.
-    const here = session !== undefined && session.machine === undefined;
     if (here && session.ownFolder === undefined) void linkFor(turn, session.botId);
     sayLearned(turn);
     keepChanged(turn);
@@ -2272,12 +2295,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (worksOn === undefined && subscriptionId !== undefined)
         void options.signIns?.lookAtUnpaid?.(subscriptionId).catch(() => {});
     }
-    const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
     const refused = failure?.kind === "not_signed_in";
     const { startedAt } = turn;
     if (here && sameAccount && startedAt !== undefined && (refused || status === "finished"))
       options.signIns?.ran?.(session.subscription, { startedAt, refused });
-    const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
+    const all =
+      failure?.kind === "usage_limit" &&
+      !limitedModel &&
+      (!failure.free || hasOnlyFree(session?.agent));
     if (all && here && sameAccount) {
       commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
         subscriptionId: session.subscription,
@@ -2715,19 +2740,24 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const asks = turn.asking.size + turn.waits.size > 0;
     const waits = asks && !turn.stirred && others <= unknown.length;
     const since = turn.waitingSince;
-    if (turn.age && waits !== (since !== undefined)) {
-      const age = ageOf(turn, turn.age);
-      if (since === undefined) turn.waitingSince = age;
+    if (turn.from !== undefined && waits !== (since !== undefined)) {
+      if (since === undefined) turn.waitingSince = awake.now();
       else {
-        turn.waited += age - since;
+        const now = awake.now();
+        turn.waited += now - since;
         turn.waitingSince = undefined;
         if (near && !turn.ended && !turn.limitReached)
           showLimit(
             turn,
             record.view((state) => state.settings().turnLimitMinutes) * 60_000 -
-              (age - turn.waited),
+              (now - turn.from - turn.waited),
           );
       }
+      // A sleep nobody has read of yet is in that time, and belongs to no wait.
+      if (mayHaveSlept())
+        lookAwake(false, (slept) => {
+          turn.waited += since === undefined ? slept : -slept;
+        });
     }
     // Clear the warning as soon as a question opens, before the next timer tick.
     if (waits) near?.set(turn.taskId, undefined);
@@ -2750,35 +2780,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return blocked;
     });
 
-  /**
-   * The turn's age now. Two looks much further apart than the checks are of a computer that slept,
-   * when nobody worked: that goes with what it waited, unless it waits, which leaves it out already.
-   */
-  const ageOf = (turn: Running, read: () => number): number => {
-    const age = read();
-    const since = age - turn.agedAt;
-    if (turn.waitingSince === undefined && since >= 2 * TURN_LIMIT_CHECK_MS)
-      turn.waited += since - TURN_LIMIT_CHECK_MS;
-    turn.agedAt = age;
-    return age;
-  };
-
   const showLimit = (turn: Running, left: number) => {
     const says = turn.waitingSince === undefined && !turn.stopRequested;
     const soon = says && left > 0 && left <= LIMIT_SAID_FROM_MS;
     near?.set(turn.taskId, soon ? Math.ceil(left / 60_000) : undefined);
   };
   /**
-   * Stops each running turn whose age by the clock is past the engine's limit as it is now: the
-   * whole run from when it began, but for the time it waited on a person's answer and the time the
-   * computer slept.
+   * Stops each running turn whose age is past the engine's limit as it is now: the whole run from
+   * when it began, but for the time the computer slept and the time it waited on a person's answer.
    */
   const checkLimits = (): void => {
+    // Whether it slept is being read: the check comes right after.
+    if (awake.looking()) return;
     const limit = record.view((state) => state.settings().turnLimitMinutes) * 60_000;
     for (const turn of [...active.values()]) {
-      if (turn.ended || turn.limitReached || !turn.age) continue;
-      const age = ageOf(turn, turn.age);
-      const left = limit - ((turn.waitingSince ?? age) - turn.waited);
+      if (turn.ended || turn.limitReached || turn.from === undefined) continue;
+      const left = limit - ((turn.waitingSince ?? awake.now()) - turn.from - turn.waited);
       showLimit(turn, left);
       if (left > 0) continue;
       turn.limitReached = true;
@@ -2788,6 +2805,24 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
   };
+  /** Reads whether the computer slept, then checks: what it slept is out of every turn's age. */
+  const lookAwake = (anew?: boolean, fix?: (slept: number) => void): boolean => {
+    const late = elapsed() - checkDue;
+    const looked = awake.look(anew, fix, late < TURN_LIMIT_CHECK_MS ? 0 : late);
+    void looked?.then(() => {
+      // What was late until here is read: the check that comes next is late from here only.
+      checkDue = Math.max(checkDue, elapsed());
+      if (!closing && record.isOpen) checkLimits();
+    });
+    return looked !== undefined;
+  };
+  /** When the next check is due. */
+  let checkDue = Number.POSITIVE_INFINITY;
+  /** Whether the computer may have slept since the last check, with that not read yet. */
+  const mayHaveSlept = (): boolean => awake.looking() || elapsed() - checkDue > LATE_CHECK_MS;
+  const checkAwake = (): void => {
+    if (!mayHaveSlept() || !lookAwake()) checkLimits();
+  };
   /**
    * The check, every `TURN_LIMIT_CHECK_MS` while a turn runs, as the check-in scheduler ticks. It
    * stops with the last turn and lives only in this process.
@@ -2795,15 +2830,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   let cancelLimitCheck: (() => void) | undefined;
   const watchLimits = (): void => {
     if (cancelLimitCheck !== undefined || closing) return;
+    checkDue = elapsed() + TURN_LIMIT_CHECK_MS;
     cancelLimitCheck = clock.after(TURN_LIMIT_CHECK_MS, () => {
       cancelLimitCheck = undefined;
-      checkLimits();
+      checkAwake();
       if (active.size > 0) watchLimits();
     });
   };
   const stopLimitCheck = (): void => {
     cancelLimitCheck?.();
     cancelLimitCheck = undefined;
+    checkDue = Number.POSITIVE_INFINITY;
   };
 
   /**
@@ -3011,7 +3048,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         // Given its input there, it may have run on: how it ended is never taken as known.
         if (!turn.sending) waitsAgain(turn);
         else {
-          const line = cutOffLine(options.machineName?.(held.machine));
+          const line = cutOffLine(botName(held.botId), options.machineName?.(held.machine));
           finish(turn, "failed", { kind: "machine_away" }, line);
         }
       } else if (turn.carrying !== undefined && !carriedAgain.has(turn.id)) {
@@ -3468,6 +3505,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
           ...(event.secret === true ? { secret: true } : {}),
           ...(event.optionsOnly === true ? { optionsOnly: true } : {}),
+          ...(event.several === true ? { several: true } : {}),
           ...(event.unanswered === true ? { unanswered: true } : {}),
         });
         return;
@@ -4034,6 +4072,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const appGone = (message: Message) =>
     message.app !== undefined && record.view((state) => state.app(message.app) === undefined);
 
+  /**
+   * Until how long this computer was awake is read, or its reading given up. Sooner once anything of
+   * the turn's task changes, such as a Stop.
+   */
+  const untilAwakeRead = async (turn: Running): Promise<void> => {
+    const changed = Promise.withResolvers<void>();
+    const forget = record.subscribe(({ taskId }) => {
+      if (taskId === turn.taskId) changed.resolve();
+    });
+    await Promise.race([awake.look(), changed.promise, closed.promise]);
+    forget();
+    if (closing) throw new EngineClosingError();
+  };
+
   const run = async (
     turn: Running,
     deferIfPaused?: () => void,
@@ -4051,6 +4103,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const message = queued && record.view((state) => state.message(queued.messageId));
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;
+    // By the wall clock its time is up, and how much of that the computer slept isn't read yet: it
+    // alone waits for that, so a sleep never ends it.
+    if (
+      resuming &&
+      queued !== undefined &&
+      record.view(
+        (state) =>
+          mayGoAgain(state, queued, clock.now()) &&
+          pastLimit(state, turn.id, clock.now()) === undefined,
+      )
+    ) {
+      await untilAwakeRead(turn);
+      return run(turn, deferIfPaused, waitedForModels);
+    }
     if (appGone(message)) return finish(turn, "failed", { kind: "other" }, APP_GONE);
     // Sent for a machine bots work on: it runs there or nowhere, on the subscription it was sent
     // for, never one chosen here. While that machine isn't linked, the turn waits queued, holding
@@ -4340,8 +4406,32 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     // Its time limit counts from when it first began, whatever restarts came between.
     turn.startedAt = record.view((state) => state.firstAttempt(turn.id)?.startedAt) ?? clock.now();
-    turn.age = turnAge(clock, turn.startedAt);
-    turn.agedAt = turn.age();
+    const counted = () => awake.now() - record.view((state) => ranFor(state, turn.id, clock.now()));
+    let from = counted();
+    turn.from = from;
+    // Put back before it is read how long the computer was awake: a sleep is still in that time.
+    const unread = resuming && awake.sinceStart() === undefined;
+    // Kept with it, for a restart.
+    const keep = () => {
+      const since = awake.sinceStart();
+      if (since === undefined || turn.ended) return;
+      try {
+        record.keepAwakeAt(turn.id, since.awake - (awake.now() - from));
+      } catch {
+        // Not written: a restart then goes by the wall clock.
+      }
+    };
+    // Beside another turn whose check isn't late, what was read last still holds. The first turn to
+    // run looks anew: nothing looked since the last.
+    if (cancelLimitCheck !== undefined && !mayHaveSlept() && awake.sinceStart() !== undefined)
+      keep();
+    else
+      lookAwake(cancelLimitCheck === undefined, (slept) => {
+        const known = unread && record.isOpen && awake.sinceStart() !== undefined;
+        from = known ? counted() : from - slept;
+        turn.from = from;
+        keep();
+      });
     watchLimits();
     // A brief routine's run: what it may read is frozen as its turn begins, before its session
     // opens, so nothing that happens while it opens can widen it.
@@ -4550,12 +4640,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Written before the program is given the input, so a message it may have is never deleted.
       const told = (note?.unlinked ?? []).map(({ messageId, taskId }) => ({ messageId, taskId }));
       // Replies that came back after a wait ended, with no turn of their own: an ordinary turn
-      // gives them, and they count as given from then on.
+      // gives the oldest that fit, and only they count as given. The rest wait for the next.
       const late =
         command || message.via !== undefined
           ? []
           : record.view((state) => repliesGiven(state, turn.id, held.forWords));
-      const replies = late.map((each) => each.id);
+      // What was said in the bot team's open chat it was asked from goes first, on its own.
+      const chatNote = late.find((each) => each.chatGiven !== undefined);
+      const cameBack = late.filter((each) => each !== chatNote);
+      const lateHandoff = fitLateReplies(record, {
+        replies: cameBack,
+        timeZone: zone(),
+        readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
+      });
+      const leftOut = cameBack.slice(lateHandoff?.kept ?? 0).map((each) => each.id);
+      const replies = late.map((each) => each.id).filter((id) => !leftOut.includes(id));
       const givenBefore = late.some((each) => record.view((state) => state.given(each.id)));
       // Its files are there before that commit: a restart half-way through them runs it again, and
       // one that can't be put there leaves the message not given.
@@ -4581,6 +4680,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           turnId: turn.id,
           told,
           ...(replies.length === 0 ? {} : { replies }),
+          ...(leftOut.length === 0 ? {} : { leftOut }),
           ...(later && { lines: true }),
         });
       } catch (error) {
@@ -4612,8 +4712,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             })
           : held.history;
       const owing = history !== undefined && held.resumedOwing;
-      // What was said in the bot team's open chat it was asked from goes first, on its own.
-      const chatNote = late.find((each) => each.chatGiven !== undefined);
       const chatText =
         chatNote &&
         record.view((state) =>
@@ -4632,15 +4730,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // A new request, not an answer that came back nor news of a T3 Code thread.
       const asksAnew =
         brief !== undefined && message.fromTask === undefined && message.t3Code === undefined;
-      const cameBack = late.filter((each) => each !== chatNote);
-      const lateHandoff =
-        cameBack.length === 0
-          ? undefined
-          : lateRepliesHandoff(record, {
-              replies: cameBack,
-              timeZone: zone(),
-              readRepliesFrom: held.revoke !== undefined ? held.machine : undefined,
-            });
       // And told, as its input goes, what the record holds now of what was frozen: never more.
       const briefRoutine = message.checkInId === null ? undefined : handedBrief(record, briefIds);
       const started =
@@ -4678,7 +4767,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         chatText,
         brief?.handoff,
         asksAnew ? requestFilesText(message) : undefined,
-        lateHandoff,
+        lateHandoff?.text,
         briefRoutine && briefRunText(briefRoutine),
         note?.context,
         later && !isNew ? broughtLaterNote(task.id) : undefined,
@@ -4758,6 +4847,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         endsLater !== undefined || record.view((state) => startsLater(state, turn, now));
       if (!cut && notStarted && waits)
         return waitsAgain(turn, failureText(failure.message) ?? "", now + PROGRAM_ENDED_WAIT_MS);
+      // Its program ended as it opened, or its time to start is over: the next one waiting has its
+      // own. A refusal with a mark of its own says more than that no program started.
+      const isPlain = Object.keys(failure).every((key) => key === "kind" || key === "message");
+      if (
+        !cut &&
+        notStarted &&
+        isPlain &&
+        (error instanceof ProgramEndedError || record.view((state) => waitedToStart(state, turn)))
+      )
+        return finish(turn, "failed", { ...failure, kind: "process_ended" });
       if (!cut && !(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).
@@ -5151,7 +5250,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return;
     }
     if (event.kind === "settings.changed") {
-      checkLimits();
+      checkAwake();
       return;
     }
     // Its bot may be back on what it was sent for: read once this is written.

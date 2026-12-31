@@ -689,6 +689,22 @@ describe("apps, against an engine", () => {
     expect(collections[0]!.fields).toContainEqual({ ...SETS.fields.at(-1), label: "Weight unit" });
   });
 
+  it("#7139: only a real update confirms its revision and a wrong collection cannot delete it", async () => {
+    const { me, appId } = await setUp();
+    const write = (writeId: string, op: object) =>
+      me.apply({ type: "writeApp", ...on(me, appId), writeId, ops: [op] as never });
+    await write("first", add("a"));
+    const edit = { op: "update", id: "a", set: { reps: 6 }, was: { reps: 5 } };
+    expect(await write("edit", edit)).toEqual({ outcome: "taken", revision: 2 });
+    expect(await write("same", edit)).toEqual({ outcome: "taken" });
+    expect(
+      await write("wrong", { op: "remove", id: "a", revision: 2, collection: "notes" }),
+    ).toMatchObject({ outcome: "refused" });
+    expect(
+      await write("right", { op: "remove", id: "a", revision: 2, collection: "sets" }),
+    ).toEqual({ outcome: "taken" });
+  });
+
   it("the client checks an app entry’s pairing at dispatch", async () => {
     const { me, appId } = await setUp();
     const before = app(me, appId)?.changed;
@@ -713,7 +729,7 @@ describe("apps, against an engine", () => {
     expect(app(me, appId)).toMatchObject({ changed: 1 });
     // `was` is what a page reads, a default among it.
     const done = { op: "update", id: "a", set: { done: true }, was: { done: false } };
-    expect(await write("write-2", [done])).toEqual({ outcome: "taken" });
+    expect(await write("write-2", [done])).toEqual({ outcome: "taken", revision: 2 });
     const late = { op: "update", id: "a", set: { lift: "Row" }, was: { lift: "Bench" } };
     expect(await write("write-3", [late])).toEqual({
       ...{ outcome: "refused", why: expect.any(String) },

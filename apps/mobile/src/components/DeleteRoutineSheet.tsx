@@ -26,7 +26,7 @@ import { useRuntime } from "../runtime.ts";
 import { S, stacked, useTheme } from "../theme/index.ts";
 import { useSheetAnimation } from "./motion.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, say, SHEET_TURNS, Txt } from "./ui.tsx";
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -206,13 +206,32 @@ function DeleteRoutineSheet({
   const { redact } = useRuntime();
   const [now] = useState(openedNow);
   const cancelButton = useRef<ComponentRef<typeof Pressable>>(null);
+  // Whether iOS has it up: VoiceOver moving into the sheet would cut off anything said before.
+  const [open, setOpen] = useState(false);
   useEffect(() => {
-    if (askedAgain && cancelButton.current)
+    if (open && askedAgain && cancelButton.current)
       AccessibilityInfo.sendAccessibilityEvent(cancelButton.current, "focus");
-  }, [askedAgain, asked]);
+  }, [open, askedAgain, asked]);
 
   const needsCheck = status === "unknown" || status === "checking";
   const last = deleteLastRunLine(asked, now);
+  const unsure =
+    needsCheck || status === "present"
+      ? (needsCheck
+          ? unanswered(who)
+          : `${who} still lists this routine. The delete may still arrive.`) +
+        (error ? ` Couldn't check: ${error}` : "")
+      : null;
+  // Deleting at once, the sheet opens only to tell this, so it is said then too. Quiet while a
+  // press is under way, so the same answer again is said again.
+  const told =
+    status === "deleting" || status === "checking"
+      ? null
+      : (unsure ?? (error ? `${couldntDelete} ${error}` : askedAgain ? DELETE_CHANGED : null));
+  // After the focus above, which a queued announcement waits for.
+  useEffect(() => {
+    if (open && told) say(told);
+  }, [open, told]);
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
@@ -220,6 +239,7 @@ function DeleteRoutineSheet({
       presentationStyle="pageSheet"
       animationType={sheet}
       onRequestClose={close}
+      onShow={() => setOpen(true)}
     >
       <ScreenFrame
         testID="routine-delete-sheet"
@@ -264,7 +284,7 @@ function DeleteRoutineSheet({
                   </Txt>
                 </ClockRow>
               )}
-              {askedAgain && !needsCheck && status !== "present" && (
+              {askedAgain && unsure === null && (
                 <View
                   testID="routine-delete-changed"
                   style={{
@@ -282,7 +302,7 @@ function DeleteRoutineSheet({
                   : `It won't run again, and Clawtrate can't show its runs afterwards. ${last}`}
               </Txt>
 
-              {needsCheck || status === "present" ? (
+              {unsure !== null ? (
                 <View
                   testID="routine-delete-check"
                   style={{
@@ -291,12 +311,7 @@ function DeleteRoutineSheet({
                     padding: S["space-3"],
                   }}
                 >
-                  <Txt accessibilityRole="alert">
-                    {needsCheck
-                      ? unanswered(who)
-                      : `${who} still lists this routine. The delete may still arrive.`}
-                    {error ? ` Couldn't check: ${error}` : ""}
-                  </Txt>
+                  <Txt accessibilityRole="alert">{unsure}</Txt>
                 </View>
               ) : (
                 error && (
