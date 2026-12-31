@@ -2,7 +2,8 @@ import { MAX_BOT_JOB_CHARS } from "@clawtrate/core";
 import type { ComponentRef, Ref } from "react";
 import { TextInput } from "react-native";
 import { JOB_EXAMPLE } from "../../../../packages/ui/src/bots/setup-ask.ts";
-import { FONTS, S, useTheme } from "../theme/index.ts";
+import { useTheme } from "../theme/index.ts";
+import { fieldStyle } from "./ui.tsx";
 
 export function BotJobInput({
   inputRef,
@@ -46,12 +47,7 @@ export function BotJobInput({
       onContentSizeChange={onContentSizeChange}
       style={{
         minHeight: 76,
-        borderRadius: S["radius-md"],
-        backgroundColor: c["bg-inset"],
-        color: c.text,
-        fontFamily: FONTS.regular,
-        fontSize: S["text-base"],
-        padding: S["space-3"],
+        ...fieldStyle(c),
         textAlignVertical: "top",
       }}
     />

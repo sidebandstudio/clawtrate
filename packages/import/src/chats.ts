@@ -55,6 +55,9 @@ export const messages = (count: number) => `${count} ${count === 1 ? "message" :
 
 const events = (count: number) => `${count} ${count === 1 ? "event" : "events"}`;
 
+/** The same branch for copying now and reporting what a later copy can pick up. */
+export const activePath = (records: TreeRecord[]) => [...new Set(activeIndexes(scanTree(records)))];
+
 /** The indexes of the records OpenClaw shows, in order; the messages off that path are counted in `skipped`. */
 export function shownPath(
   records: TreeRecord[],
@@ -62,7 +65,7 @@ export function shownPath(
   skipped: Skipped[],
   where: string,
 ): number[] {
-  const selected = [...new Set(activeIndexes(scanTree(records)))];
+  const selected = activePath(records);
   const shown = new Set(selected);
   const abandoned = isMessage.filter((message, index) => message && !shown.has(index)).length;
   if (abandoned > 0)
@@ -412,6 +415,7 @@ type Step = {
   seq: number;
   record: TreeRecord;
   isMessage: boolean;
+  unreadable?: string;
   /** Its body is in the archive. */
   archived: boolean;
 };
@@ -474,8 +478,6 @@ async function navigate(
   const seen = new Map<number, number>();
   let after = Number.MIN_SAFE_INTEGER;
   const add = (seq: number, decoded: Decoded, inArchive: boolean) => {
-    if ("why" in decoded)
-      reading.skipped.push({ what: "message", where: `${where} #${seq}`, why: decoded.why });
     if (inArchive) {
       const part = archive?.parts.find((each) => seq >= each.firstSeq && seq <= each.lastSeq);
       if (part) seen.set(part.index, (seen.get(part.index) ?? 0) + 1);
@@ -483,6 +485,7 @@ async function navigate(
     const event = "event" in decoded ? decoded.event : undefined;
     kept.push({
       seq,
+      ...("why" in decoded && { unreadable: decoded.why }),
       record: event ? treeRecordOf(event) : {},
       isMessage: event?.type === "message",
       archived: inArchive,
@@ -524,6 +527,15 @@ async function navigate(
     await source?.return(undefined);
   }
   const steps = kept.close();
+  // Older entries outside the budget are already counted under eventsOverLimit.
+  for (const { seq, unreadable } of steps)
+    if (unreadable !== undefined)
+      reading.skipped.push({
+        what: "message",
+        where: `${where} #${seq}`,
+        why: unreadable,
+        left: "unreadableEvents",
+      });
   return {
     seqs: steps.map((step) => step.seq),
     records: steps.map((step) => step.record),

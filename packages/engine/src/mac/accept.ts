@@ -8,8 +8,10 @@ import {
   type ComputerSession,
 } from "../computer.ts";
 import {
+  KNOWS_BEHIND_FROM,
   KNOWS_OLD_FROM,
   KNOWS_PERSON_FROM,
+  KNOWS_STOP_FROM,
   lane,
   readChannel,
   request,
@@ -22,18 +24,27 @@ import { windowlessComputer } from "./session.ts";
 
 const failed = { status: "failed" } as const;
 
-/** Which copy is in the way, or that there is none, is the engine's own answer. The app never sends it. */
+/**
+ * Which copy is in the way, or that there is none, is the engine's own answer. The app never sends it.
+ * Only the app's own engine hears that System Settings is slow.
+ */
 const sendable = (result: ComputerPreview | ComputerResult) =>
   result.status === "copies" ||
   result.status === "outside" ||
   result.status === "absent" ||
-  result.status === "unopened"
+  result.status === "unopened" ||
+  result.status === "slow"
     ? failed
     : result;
 
-/** The answer in words the engine that asked knows. Without `person` its bot has to look again. */
+/**
+ * The answer in words the engine that asked knows. Without `person` its bot has to look again. Without
+ * `elsewhere` it hears that it was sent and to check it, and the next input waits for a look.
+ */
 function known(result: ReturnType<typeof sendable>, id: number) {
   if (result.status === "old" && id < KNOWS_OLD_FROM) return failed;
+  if (result.status === "behind" && id < KNOWS_BEHIND_FROM) return failed;
+  if (result.status === "elsewhere" && id < KNOWS_BEHIND_FROM) return { status: "sent" as const };
   return result.status === "person" && id < KNOWS_PERSON_FROM
     ? { ...result, status: "stale" as const }
     : result;
@@ -52,6 +63,8 @@ export function acceptComputer(
   let actor: "bot" | "controlling" | "watching" | undefined;
   let last = 0;
   let closed = false;
+  let typing: AbortController | undefined;
+  let stopping: NodeJS.Timeout | undefined;
   const timer = setTimeout(stop, 10000).unref();
 
   function cancel(key: Lane) {
@@ -63,6 +76,7 @@ export function acceptComputer(
   function stop() {
     if (closed) return;
     closed = true;
+    clearTimeout(stopping);
     clearTimeout(timer);
     // Invalidate the local driver and menu before the engine sees the disconnect.
     try {
@@ -112,12 +126,21 @@ export function acceptComputer(
     }
   }
 
+  function menuStop() {
+    if (!typing || typing !== busy.get("bot")) return stop();
+    // The Mac has already stopped the driver. Reject all further activity,
+    // but let the engine know to wait for this one answer before disconnecting.
+    stopping = setTimeout(stop, 250);
+    cancel("bot");
+    send(socket, { stopped: true });
+  }
+
   function receive(message: Request) {
-    if (closed) return;
+    if (closed || stopping) return;
     if (message.op === "show") {
       clearTimeout(timer);
       actor = message.actor.kind;
-      host.activity!({ ...message.actor, stop });
+      host.activity!({ ...message.actor, stop: menuStop });
       return;
     }
     if (!actor) return stop();
@@ -141,10 +164,15 @@ export function acceptComputer(
     last = message.id;
     const active = new AbortController();
     busy.set(key, active);
+    if (message.id >= KNOWS_STOP_FROM && message.op === "bot" && message.action.action === "type")
+      typing = active;
     void perform(message, active.signal)
       .then((result) => {
-        if (closed || busy.get(key) !== active) return;
-        busy.delete(key);
+        if (closed || (stopping && active !== typing)) return;
+        if (busy.get(key) === active) busy.delete(key);
+        else if (active === typing)
+          result = "typed" in result ? { ...failed, typed: result.typed } : failed;
+        else return;
         send(socket, { id: message.id, result: known(sendable(result), message.id) });
       })
       .catch(stop);

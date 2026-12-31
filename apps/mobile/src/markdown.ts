@@ -499,6 +499,51 @@ function markdownTree(text: string) {
   return fromMarkdown(text, { extensions: GFM_EXTENSIONS, mdastExtensions: GFM_MDAST_EXTENSIONS });
 }
 
+/** Keep complete lines of fenced code out of the next parse of this reply. */
+export function createStreamingMarkdown() {
+  let last: { text: string; source: string; code: string[] } | undefined;
+  return (text: string): Block[] => {
+    // Compare the scrubbed reply. A correction, including a newly hidden credential,
+    // can invalidate even the first line of a block.
+    const previous = last && text.slice(0, last.text.length) === last.text ? last : undefined;
+    last = undefined;
+    if (!previous && !text.includes("```") && !text.includes("~~~")) return parseMarkdown(text);
+    const source = previous ? previous.source + text.slice(previous.text.length) : text;
+    const tree = markdownTree(source);
+    const code: string[] = [];
+    let short = "";
+    let from = 0;
+    const visit = (node: Nodes) => {
+      if ("children" in node) {
+        for (const child of node.children) visit(child);
+        return;
+      }
+      if (node.type !== "code") return;
+      const start = node.position?.start.offset;
+      if (start === undefined || !/^(?:```|~~~)/.test(source.slice(start, start + 3))) return;
+      const kept = previous?.code[code.length] ?? "";
+      // mdast removes container prefixes and indentation, but preserves line breaks.
+      // Leave a complete line before the moving tail: a partial closing fence can
+      // still become code, and mdast drops the newline just before a closing fence.
+      const lines = node.value.split("\n");
+      let prefix = "";
+      if (lines.length > 2 && !/\r(?!\n)/.test(source.slice(start, node.position?.end.offset))) {
+        const body = source.indexOf("\n", start) + 1;
+        let end = body;
+        for (let i = 0; i < lines.length - 2; i++) end = source.indexOf("\n", end) + 1;
+        short += source.slice(from, body);
+        from = end;
+        prefix = lines.slice(0, -2).join("\n") + "\n";
+      }
+      code.push(kept + prefix);
+      node.value = kept + node.value;
+    };
+    visit(tree);
+    if (from || previous) last = { text, source: short + source.slice(from), code };
+    return blocks(tree.children, source);
+  };
+}
+
 /** In sent text, replace thread links alone. All surrounding words keep their original spelling. */
 export function sentThreadLinks(text: string): Inline[] | null {
   if (!text.includes(THREAD_LINK_PREFIX)) return null;

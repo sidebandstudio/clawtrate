@@ -7,6 +7,7 @@ import {
   scriptedSpeech,
   type BridgeCommand,
   type ClawtrateBridge,
+  type ClawtrateState,
   type SpeechServices,
   type SpeechStep,
   type SpeechWith,
@@ -20,9 +21,11 @@ import { ChatCovered } from "../src/settings-close.ts";
 import type { CallScope } from "../src/Call.tsx";
 import { Composer, keepTakenBack, recordingIn } from "../src/Composer.tsx";
 import { DICTATION_WORDS } from "../src/dictation.ts";
-import { writeEntry } from "../src/kept-drafts.ts";
+import { readDraftApp, writeEntry } from "../src/kept-drafts.ts";
 import { deleteQuestion } from "../src/task-menu.ts";
-import { followUnsent, tasksGone, tasksListed } from "../src/unsent-here.ts";
+import { UpdateButton } from "../src/TitleBar.tsx";
+import { followUnsent, tasksGone, tasksListed, useUnsentHere } from "../src/unsent-here.ts";
+import { restartWaitingMessages } from "../src/update-restart.ts";
 import { SECRET_WORDS } from "../src/secret-draft.ts";
 import { act, create, setUpRailWorld, storage, textOf, type Renderer } from "./rail-harness.ts";
 
@@ -144,11 +147,12 @@ function world({
   let tree: Renderer;
   const focusRef = { current: null as unknown };
   const scope = `engine:${number}`;
-  const composer = (task: string) =>
+  const composer = (task: string, appId?: string) =>
     createElement(BridgeProvider, {
       bridge,
       children: createElement(Composer, {
         key: task,
+        appId,
         bot: { id: "ada", name: "Ada" },
         // Drafts outlive a composer too: each world has its own.
         gateway: `engine:${number}`,
@@ -169,8 +173,8 @@ function world({
         canAnswer: true,
       } as unknown as ComponentProps<typeof Composer>),
     });
-  const draw = (task: string, covered = false) =>
-    createElement(ChatCovered.Provider, { value: covered }, composer(task));
+  const draw = (task: string, covered = false, appId?: string) =>
+    createElement(ChatCovered.Provider, { value: covered }, composer(task, appId));
   const found = (testId: string) =>
     tree.root.findAll(
       (node) => typeof node.type === "string" && node.props["data-testid"] === testId,
@@ -188,6 +192,8 @@ function world({
   return {
     engine: String(number),
     source,
+    bridge,
+    number,
     heard,
     found,
     run,
@@ -211,7 +217,13 @@ function world({
       act(() => {
         tree = create(draw(task));
       }),
-    go: (task: string) => act(() => tree.update(draw(task))),
+    go: (task: string, appId?: string) => act(() => tree.update(draw(task, false, appId))),
+    removeApp: () =>
+      act(() => {
+        const [button] = tree.root.findAllByProps({ "aria-label": "Remove app" });
+        (button!.props.onClick as () => void)();
+      }),
+    app: () => readDraftApp(`engine:${number}|beds`),
     sent,
     /** What is in the chat is `now` from here on. */
     async tell(now: Chat) {
@@ -277,6 +289,52 @@ function world({
 
 const FOR = (name: string) =>
   `Dictation stopped. This recording is for ${name}. To transcribe it, choose ${name} in Settings › Voice. Discard`;
+
+/** The title bar reads what the real composer holds. No update is installed. */
+async function ready(at: ReturnType<typeof world>) {
+  const state = {
+    ...initialState,
+    connection: { ...initialState.connection, gatewayId: String(at.number) },
+    bots: [{ id: "ada", name: "Ada" }],
+    tasksByBot: { ada: [{ key: "beds" }] },
+  } as unknown as ClawtrateState;
+  const restart = vi.fn(async () => {});
+  const reading = {
+    restart,
+    pending: null,
+    snapshot: {
+      runningVersion: "1.0.0",
+      selectedTrack: "stable",
+      tracks: [{ track: "stable", source: "stable.example" }],
+      state: { kind: "verified", version: "1.1.0", offerId: "A", size: 100 },
+      install: { kind: "restart-available", offerId: "A" },
+    },
+  } as unknown as ComponentProps<typeof UpdateButton>["reading"];
+  function Button() {
+    return createElement(UpdateButton, {
+      reading,
+      waitingMessages: restartWaitingMessages(state, useUnsentHere()),
+      onOpenUpdates: () => {},
+    });
+  }
+  let bar!: Renderer;
+  await act(() => {
+    bar = create(
+      createElement(BridgeProvider, { bridge: at.bridge, children: createElement(Button) }),
+    );
+  });
+  const press = (name: string) =>
+    act(() => {
+      const button = bar.root.findAll(
+        (node) => node.type === "button" && textOf(node) === name,
+      )[0]!;
+      (button.props.onClick as (event: unknown) => void)({
+        currentTarget: { closest: () => null },
+      });
+    });
+  const questions = () => bar.root.findAll((node) => node.type === "dialog").map(textOf);
+  return { restart, press, questions, close: () => act(() => bar.unmount()) };
+}
 
 describe("a recording that waits", () => {
   it("#7380: a late transcription replaces only the selection below messages returned while settling", async () => {
@@ -366,6 +424,131 @@ describe("a recording that waits", () => {
     await at.close();
   });
 
+  it.each(["beds", "roses"])(
+    "#7096: Restart asks about the recording in beds with %s open, and Cancel leaves Try again working",
+    async (task) => {
+      const at = world();
+      await at.open();
+      const bar = await ready(at);
+      let lost: readonly string[] = [];
+      const stop = followUnsent((_, keys) => {
+        lost = keys;
+      });
+      try {
+        await at.fail();
+        if (task !== "beds") await at.go(task);
+        await bar.press("Restart");
+        expect(bar.restart).not.toHaveBeenCalled();
+        expect(bar.questions()).toEqual([
+          expect.stringContaining("A recording is waiting in Ada's chat. Restart and lose it?"),
+        ]);
+        expect(lost).toEqual([`recording engine:${at.number}|beds`]);
+        await bar.press("Cancel");
+        expect(bar.questions()).toEqual([]);
+        expect(bar.restart).not.toHaveBeenCalled();
+        if (task !== "beds") await at.go("beds");
+        await at.press("dictate-again");
+        expect(at.text()).toBe("Water bed 3.");
+        expect(lost).toEqual([]);
+        await bar.press("Restart");
+        expect(bar.restart).toHaveBeenCalledOnce();
+      } finally {
+        stop();
+        await bar.close();
+        await at.go("beds");
+        await at.close();
+      }
+    },
+  );
+
+  it("#7096: no extra question with no recording or after Discard in another chat", async () => {
+    const at = world();
+    await at.open();
+    const bar = await ready(at);
+    await bar.press("Restart");
+    expect(bar.restart).toHaveBeenCalledOnce();
+    await at.fail();
+    await at.go("roses");
+    await at.press("dictate");
+    await at.press("dictate-discard");
+    await bar.press("Restart");
+    expect(bar.restart).toHaveBeenCalledTimes(2);
+    expect(bar.questions()).toEqual([]);
+    await bar.close();
+    await at.close();
+  });
+
+  it("#7096: a recording still being made counts for deleting its chat, and Restart doesn't call it waiting", async () => {
+    const at = world();
+    await at.open();
+    const bar = await ready(at);
+    await at.press("dictate");
+    expect(recordingIn(at.engine, "beds")).toBeTruthy();
+    await bar.press("Restart");
+    expect(bar.questions()).toEqual([]);
+    expect(bar.restart).toHaveBeenCalledOnce();
+    await bar.close();
+    await at.close();
+  });
+
+  it("#7096: a recording in a deleted chat stops holding Restart and Quit until the chat returns", async () => {
+    const at = world();
+    await at.open();
+    const bar = await ready(at);
+    const id = String(at.number);
+    const lost: (readonly string[])[] = [];
+    const stop = followUnsent((_, keys) => lost.push(keys));
+    try {
+      await at.fail();
+      await at.go("roses");
+      await act(() => tasksGone(id, ["beds"]));
+      expect(lost.at(-1)).toEqual([]);
+      await bar.press("Restart");
+      expect(bar.restart).toHaveBeenCalledOnce();
+      await act(() => {
+        tasksListed(id, ["beds"], true);
+      });
+      await bar.press("Restart");
+      expect(bar.restart).toHaveBeenCalledOnce();
+      expect(lost.at(-1)).toEqual([`recording engine:${id}|beds`]);
+      expect(bar.questions()).toHaveLength(1);
+    } finally {
+      stop();
+      await bar.close();
+      await at.go("beds");
+      await at.close();
+    }
+  });
+
+  it("#7376: taking the app off while speaking keeps Dictate going and leaves it off the message", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.go("beds", "garden");
+    await at.press("dictate");
+    await at.run(2_000);
+    await at.removeApp();
+    expect(at.source.microphoneOn).toBe(true);
+    await at.press("dictation-done");
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.app()).toBe("");
+    expect(at.source.listens).toBe(1);
+    await at.close();
+  });
+
+  it("#7376: adding the app while the Mac listens keeps the same dictation and tags its words", async () => {
+    const at = world({ finish: WORDS });
+    await at.open();
+    await at.choose("device");
+    await at.press("dictate");
+    await at.go("beds", "garden");
+    expect(at.source.microphoneOn).toBe(true);
+    await at.press("dictation-done");
+    expect(at.text()).toBe("Water bed 3.");
+    expect(at.app()).toBe("garden");
+    expect(at.source.listens).toBe(1);
+    await at.close();
+  });
+
   it("#4658: the line under a failure says how long it waits, once, and one that kept none doesn't", async () => {
     const at = world();
     await at.open();
@@ -408,9 +591,10 @@ describe("a recording that waits", () => {
     await at.choose("off");
     await at.choose("openai");
     await at.go("beds");
-    expect(told).toEqual([false, true]);
+    // Quit also learns where the recording waits, with the idle hold still in place.
+    expect(told).toEqual([false, true, true]);
     await at.press("dictate-discard");
-    expect(told).toEqual([false, true, false]);
+    expect(told).toEqual([false, true, true, false]);
     stop();
     await at.close();
   });

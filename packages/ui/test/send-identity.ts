@@ -272,6 +272,18 @@ export async function chat(at: World, who: Peer, open?: string) {
       const line = byTestId("next-run");
       return line === undefined ? "" : textOf(line);
     },
+    /** What Send does with what is typed: the word beside it, "" where there is none, and its name. */
+    sends() {
+      const [word] = tree.root.findAll(
+        ({ type, props }) => type === "button" && props.className === "send-mode",
+      );
+      return [word ? textOf(word) : "", byTestId("send")!.props["aria-label"] as string];
+    },
+    /** Whether a waiting message's row has Tell it now. */
+    offersNow: () =>
+      tree.root
+        .findAll(({ type, props }) => type === "button" && props.className === "button")
+        .some((each) => textOf(each) === "Tell it now"),
     press: () =>
       act(async () => (byTestId("send")!.props.onClick as (e: object) => void)({ detail: 0 })),
     async button(name: string) {

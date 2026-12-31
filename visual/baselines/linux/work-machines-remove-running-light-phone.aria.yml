@@ -1,0 +1,18 @@
+- status
+- region "MacBook Pro":
+  - button "Back to Computers": Computers
+  - heading "MacBook Pro" [level=3]
+  - text: Connected
+  - heading "Bots that work here" [level=4]
+  - button "Marlow Works without asking"
+  - button "Pip Asks before changes · 2 routines on"
+  - button "Remove MacBook Pro from this Mac…"
+  - alertdialog "Remove MacBook Pro from this Mac?":
+    - heading "Remove MacBook Pro from this Mac?" [level=2]
+    - paragraph: Pip has a run in progress on MacBook Pro. Removing that computer can interrupt it.
+    - paragraph: Marlow and Pip need a subscription on this Mac before they can work there. Their working folders stay on MacBook Pro.
+    - text: Marlow No subscription chosen Pip No subscription chosen
+    - button "Cancel"
+    - button "Remove"
+  - status
+- status

@@ -254,7 +254,8 @@ function setting({
       const result = await tool.run(input as never, context());
       return typeof result === "string" ? result : result.text;
     } catch (error) {
-      if (error instanceof ToolRefusal) return { refused: error.message };
+      if (error instanceof ToolRefusal)
+        return { refused: error.message, forPerson: error.forPerson };
       throw error;
     }
   };
@@ -444,6 +445,26 @@ describe("#3873: a bot changes a setting from its chat", () => {
     );
     expect(s.lines()).toEqual([]);
     expect(s.startsOn()).toBe("codex");
+  });
+
+  it("#7307: an accepted change that reads differently afterwards doesn't say that nothing was changed", async () => {
+    const s = setting();
+    s.asked();
+    const entry = SETTINGS["new-bots-start"]!;
+    const { read } = entry;
+    // Once it is on Work, it reads as Home.
+    const reads = vi.spyOn(entry, "read").mockImplementation((state, of) => {
+      const now = read(state, of);
+      return now === s.work ? s.home : now;
+    });
+    onTestFinished(() => reads.mockRestore());
+    const accepted = "The change was accepted, but the setting reads differently now.";
+    expect(await s.run(s.work)).toEqual({
+      refused: `${accepted} Read it again before you tell the person or change it again.`,
+      forPerson: accepted,
+    });
+    expect(s.startsOn()).toBe(s.work);
+    expect(s.lines()).toHaveLength(1);
   });
 
   it("#3873: in a routine's run the change asks with one card, and Allow makes exactly that", async () => {
@@ -1366,7 +1387,7 @@ describe("#3873: a bot changes its own access", () => {
       }
     });
 
-    it("#5129: asked to take one off, or for another bot's list, it says where the person does that", async () => {
+    it("#5129: only the person can remove a rule or change another bot's list", async () => {
       const s = setting();
       const askFirst = [own("message_bot")];
       for (const botId of ["ada", "kit"]) s.ok("bot.update", { botId, askFirst });
@@ -1374,14 +1395,13 @@ describe("#3873: a bot changes its own access", () => {
       const asks = (more: Record<string, unknown>, name = "message_bot") =>
         s.call(askBeforeEachUse, { name, ...more });
       const off = {
-        refused: `You can only add to this list. The person can take one off in Bot settings, then Rules.${NOTHING}`,
+        refused: `You can only add to this list. Only the person can take one off.${NOTHING}`,
       };
       expect(await asks({ on: false })).toEqual(off);
       expect(await asks({ on: false, bot: "Ada" }, "send_file")).toEqual(off);
       for (const on of [true, false, undefined])
         expect(await asks({ on, bot: "Kit" }, "send_file")).toEqual({
-          refused:
-            "You can only add to your own list. For Kit, the person opens Kit's Bot settings, then Rules.",
+          refused: "You can only add to your own list. Only the person can change Kit's list.",
         });
       expect(await asks({ bot: "Nobody" })).toEqual({
         refused: `No bot of the person's has that name.${NOTHING}`,
