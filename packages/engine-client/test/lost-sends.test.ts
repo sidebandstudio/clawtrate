@@ -998,6 +998,7 @@ describe("a file that goes again in a chat that is almost full", () => {
     await until(me.client, (state) => state.transcripts[key]?.status === "ready");
     /** Once the engine has closed: its files but the big one, each with whether a message has it. */
     const kept = async () => {
+      for (const { socket } of me.sockets) socket.terminate();
       await running.close();
       const db = record();
       const rows = db
@@ -1026,6 +1027,7 @@ describe("a file that goes again in a chat that is almost full", () => {
     const { socket } = me.sockets.at(-1)!;
     const closed = socket.onclose!;
     socket.close = () => {};
+    onTestFinished(() => socket.terminate());
     return { end: () => closed({} as never) };
   };
 
@@ -1057,7 +1059,8 @@ describe("a file that goes again in a chat that is almost full", () => {
     const { me } = made;
     const disk = step === "end" ? await slowDisk() : undefined;
     lost.on = true;
-    if (step === "begin") me.hold.when = (frame) => frame.t === "answer";
+    if (step === "begin")
+      me.hold.when = (frame) => (frame.value as Frame | undefined)?.uploadId !== undefined;
     const ended = made.pressed();
     if (step === "begin") await expect.poll(() => me.hold.frames.length).toBe(1);
     else if (step === "end") await expect.poll(disk!.begun).toBe(true);
@@ -1153,9 +1156,24 @@ describe("a file that goes again in a chat that is almost full", () => {
     expect(takenBackSend(await ended)).toBe(true);
     disk!.go();
     await expect.poll(() => calls(me)).toEqual(["file.put.end lost", "file.drop"]);
-    await me.client.idle();
+    // Answered after the drop, so an upload that followed it would be out by now.
+    await me.client.read("task.file", { taskId: key, fileId: "none", offset: 0 }).catch(() => {});
     expect(calls(me)).toEqual(["file.put.end lost", "file.drop"]);
     expect(await kept()).toEqual([]);
+  });
+
+  it("#8761: a routine's file waits for it too", async () => {
+    const { me, key, disk, ended, store, session, connection } = await lostAt("end", "chat");
+    connection.end();
+    await ended;
+    await back(me);
+    const { id } = store.add({ fileName: "b.txt", mimeType: "text/plain" }, 2, () => "aGk=");
+    const { gatewayId, target } = me.client.state.connection;
+    const command = { type: "addRoutineFile", key, attachmentId: id } as const;
+    const added = session.apply({ ...command, stamp: { gatewayId, target } });
+    await expect.poll(() => calls(me)).toEqual(["file.put.end lost"]);
+    disk!.go();
+    expect(await added).toMatchObject({ name: "b.txt", size: 2 });
   });
 
   it("#8761: when the connection ends while it waits, it comes back at once, and its first try goes on the next", async () => {
