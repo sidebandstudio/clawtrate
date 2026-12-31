@@ -1409,6 +1409,7 @@ export function RoutinesView({
         mode: "new",
         botId,
         from: templateDraft(template, botId, store.routines, now, complete),
+        template,
       });
   };
   /** A copy, for the person to change and create: nothing is made until they press Create. */

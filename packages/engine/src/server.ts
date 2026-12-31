@@ -1602,7 +1602,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           viewer,
         ),
         ...(managing && doesOwners(viewer.standing) && lastEndedImportId && { lastEndedImportId }),
-        ...(seesAccounts(connection) && accounts && { connections: accounts }),
+        ...(sees && accounts && { connections: accounts }),
+        // No account yet to carry readsAsk. A team may have just its owner left.
+        ...(sees &&
+          accounts?.length === 0 &&
+          you && {
+            connectionReadsAsk: record.view((state) => state.severalPeople()),
+          }),
         ...(connection.apps &&
           apps && {
             apps: connection.appsStay ? apps : apps.filter((app) => app.botId),
@@ -3750,7 +3756,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   // An app of the owner's on this computer that follows the shell and can't carry requests: an
   // older one, said apart from none open. A device can't be told apart from a phone, so only this one.
-  computerRequests?.olderApp(() => {
+  computerRequests?.unavailableApp((from) => {
+    if (from !== THIS_COMPUTER) return { mac: devices.name(from) };
     for (const connection of connections) {
       const { scopes, deviceId } = connection;
       if (
@@ -3760,9 +3767,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         !connection.refused &&
         isLocalOwner(connection, scopes, deviceId)
       )
-        return { mac: names.own() };
+        return { mac: names.own(), older: true };
     }
-    return undefined;
+    return { mac: names.own() };
   });
   /** Makes `connection` one the engine may ask, once, until it closes; asked only while `isCarrier`. */
   const carries = (connection: Connection): void => {

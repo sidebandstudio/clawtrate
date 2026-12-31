@@ -78,6 +78,9 @@
         - button "More for Inbox tidy-up, Pip"
   - region "Start from a template":
     - heading "Start from a template" [level=2]
+    - button "Use the Morning brief template":
+      - strong: Morning brief
+      - text: What's worth your time today.
     - button "Use the Reading roundup template":
       - strong: Reading roundup
       - text: This week's best writing on your work.
@@ -121,7 +124,7 @@
       - 'button "Time zone: New York"': New York
       - group: More
     - paragraph:
-      - text: The next answer will be in a new task under Otto. The run may wait for approval.
+      - text: The run may wait for approval.
       - button "Bot settings"
     - text: Creating it doesn't run it.
     - button "Cancel"

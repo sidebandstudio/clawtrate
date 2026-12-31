@@ -79,7 +79,7 @@ import { accessibilitySize, FONTS, S, TOUCH, useTheme } from "../theme/index.ts"
 import { Access } from "./Access.tsx";
 import { ArrowUpIcon, CheckIcon, CloseIcon } from "./icons.tsx";
 import { QuestionText } from "./Markdown.tsx";
-import { Button, RoundButton, Txt } from "./ui.tsx";
+import { Button, RoundButton, Txt, useSpoken } from "./ui.tsx";
 
 /** Option rows and the own-answer field at touch size (section 13, Phone). */
 const OPTION_ROW = 52;
@@ -179,6 +179,7 @@ export function LateQuestionCard({
   ...props
 }: CardProps & { card: LateQuestion; sessionId: string | null }) {
   const { redact, drafts, questions } = useRuntime();
+  const large = accessibilitySize(useWindowDimensions().fontScale);
   const place = drafts.place(props.connection, props.taskKey).key;
   const key = questionKey(place, JSON.stringify([sessionId, card.id]));
   const name = redact(botName);
@@ -193,7 +194,7 @@ export function LateQuestionCard({
     const words = wordsShown(redact(question));
     return (
       <RequestFrame testID="late-question-folded" folded label={`${who} · ${words}`}>
-        <Txt numberOfLines={1} size={S["text-md"]} color="text-muted">
+        <Txt numberOfLines={large ? undefined : 1} size={S["text-md"]} color="text-muted">
           <Txt size={S["text-md"]} weight="medium">
             {who}
           </Txt>
@@ -632,6 +633,7 @@ function Pending({
   // the card's by `redactCard`, a refusal by `refusalWords`.
   const failure =
     entry.attempt && !busy && !entry.waiting ? (entry.refused ?? live?.error ?? null) : null;
+  useSpoken(failure !== null && (late ? failure : `${W.couldNotSend} ${failure}`));
 
   return (
     <RequestFrame testID={late ? "late-question-card" : "question-card"}>

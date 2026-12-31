@@ -20,7 +20,7 @@ import { S, TOUCH, useTheme } from "../theme/index.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { DraftReaction } from "./MessageActions.tsx";
 import { useReduceMotion } from "./motion.ts";
-import { Button, Dot, Txt } from "./ui.tsx";
+import { Button, Dot, Txt, foldState } from "./ui.tsx";
 
 const wrap: ViewStyle = {
   flexDirection: "row",
@@ -99,7 +99,7 @@ export function DraftCard({ draft }: { draft: Draft }) {
           testID="draft-folded"
           accessibilityRole="button"
           accessibilityLabel={`${W.folded}, ${name}`}
-          accessibilityState={{ expanded: false }}
+          {...foldState(false)}
           onPress={() => setReading(true)}
           style={{ flexGrow: 1, flexShrink: 1, minHeight: TOUCH.taskRow, justifyContent: "center" }}
         >
