@@ -235,6 +235,13 @@ export interface StateView
   /** The bot's tasks with a model or an effort of their own, archived ones too. */
   tasksOnTheirOwn(botId: string): string[];
   messages(taskId: string): Message[];
+  /** The task's messages of this turn alone (`Message.turnId`), oldest first. */
+  saidIn(turn: Pick<Turn, "id" | "taskId">): Message[];
+  /**
+   * What was said in the task's last `most` finished turns, `except` left out, oldest first, and
+   * whether more finished before them.
+   */
+  lastSaid(taskId: string, except: string, most: number): { messages: Message[]; earlier: boolean };
   branchMessages(
     taskId: string,
     through: number,
@@ -281,6 +288,8 @@ export interface StateView
   sentByClient(id: string): boolean;
   /** Whether the task is its bot's main one or began with a person's words: no routine's, no other bot's. */
   begunByPerson(taskId: string): boolean;
+  /** The routine whose message the task began with; null for a task that began with anything else. */
+  beganWith(taskId: string): string | null;
   /** What the bot works without while it asks first, as its program said last (`turn.asks-without`). */
   saidWithout(botId: string): string | undefined;
   /**
@@ -438,6 +447,8 @@ export interface StateView
   >;
   /** The message that sent `messageId` again, while it is there. */
   sentAgain(messageId: string): string | undefined;
+  /** The message a command that names none sends again, by its own id (`turns/again-kept.ts`). */
+  againById(taskId: string, commandId: string): string | undefined;
   /** Those of these messages that a person sent again and that repeat an answer (`turns/repeats-answer.ts`). */
   repeatsAnswer(messageIds: readonly string[]): ReadonlySet<string>;
   /**
@@ -448,6 +459,11 @@ export interface StateView
   broughtFrom(taskId: string): { product: "openclaw" | "hermes"; goesOn: boolean } | undefined;
   /** The place of the last message before the new conversation a chat brought over began (`import/anew.ts`). */
   anewFrom(taskId: string): number | undefined;
+  /**
+   * What the line of a new conversation that begins with this message goes by (`Held`): `noLine`,
+   * that it gets none, and `anew`, that it is the first since its chat began anew.
+   */
+  lineFor(taskId: string, messageId: string): { noLine: boolean; anew: boolean };
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
   membersIn(taskId: string): (string | null)[];
   /**

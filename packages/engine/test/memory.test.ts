@@ -38,7 +38,7 @@ import {
   watchMemory,
   writtenByPerson,
 } from "../src/memory/index.ts";
-import type { MemorySource } from "../src/wire/frames.ts";
+import { BOT_FILE_MAX_BYTES, type MemorySource } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { checkEditedNotes } from "./memory-home.ts";
 
@@ -80,7 +80,12 @@ function setUp() {
   let ids = 0;
   // The first new id is the task's.
   const record = testRecord(path, { newId: () => (ids++ === 0 ? TASK : `id-${ids}`) });
-  const { id } = createBot(botsRoot, { name: "Planner", job: "Plans the week.", agent: "codex" });
+  const { id } = createBot(botsRoot, {
+    name: "Planner",
+    job: "Plans the week.",
+    agent: "codex",
+    at: 0,
+  });
   const db = new DatabaseSync(path);
   db.prepare(
     `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
@@ -123,6 +128,21 @@ describe("memory provenance", () => {
     expect(rows.kept("bot/a/MEMORY.md").get("Runs on Fridays.")?.updatedAt).toBe(6000);
     rows.forget("bot/a/");
     expect(rows.kept("bot/a/MEMORY.md").size).toBe(0);
+  });
+
+  it("#8563: a note with a § line of its own in a fenced block stays one, and is no change on each look", () => {
+    const { record } = setUp();
+    const rows = record.memoryRows();
+    const note = "```\nfirst\n§\nsecond\n```\n";
+    rows.seen("bot/a/MEMORY.md", note, 1000);
+    const kept = [...rows.kept("bot/a/MEMORY.md")];
+    expect(kept).toHaveLength(1);
+    let changes = 0;
+    record.onFilesChanged(() => changes++);
+    rows.seen("bot/a/MEMORY.md", note, 1000);
+    rows.seen("bot/a/MEMORY.md", note, 1000);
+    expect(changes).toBe(0);
+    expect([...rows.kept("bot/a/MEMORY.md")]).toEqual(kept);
   });
 
   it("#3546: saves to each scope's file, takes a bot's own edit at its turn's end as that turn's, and loses nothing", () => {
@@ -1416,6 +1436,31 @@ describe("an item a bot replaces in place", () => {
     addItem(place, id, "personal", THURSDAY, undefined, 4000);
     expect(items(place, id).map((item) => item.text)).toEqual([FRIDAY, THURSDAY]);
   });
+
+  it.each(["bot", "personal"] as const)(
+    "#8759: a note in %s memory can be corrected and forgotten after a year of corrections",
+    (scope) => {
+      const { place, botsRoot, id } = setUp();
+      const bot = { ...PLANNER, botId: id };
+      remember(place, id, TASK, scope, "Nothing yet.", bot, 1000);
+      replace(place, id, TASK, scope, "Nothing yet.", THURSDAY, bot, 2000);
+      const archive =
+        scope === "bot"
+          ? join(botsRoot, id, "archive/memory.md")
+          : join(place.profile, "archive.md");
+      const line = `${readFileSync(archive, "utf8").trimEnd().split("\n").at(-1)}\n`;
+      const years = line.repeat(Math.ceil(BOT_FILE_MAX_BYTES / line.length));
+      writeFileSync(archive, years);
+
+      expect(replace(place, id, TASK, scope, THURSDAY, FRIDAY, bot, 3000)?.text).toBe(FRIDAY);
+      expect(turnText(botsRoot, id, { profile: place.profile })).not.toContain(THURSDAY);
+      const { id: change } = forget(place, id, TASK, scope, FRIDAY, bot, 4000)!;
+      expect(items(place, id)).toEqual([]);
+      const kept = readFileSync(archive, "utf8");
+      expect(kept.startsWith(years)).toBe(true);
+      expect(kept).toContain(change);
+    },
+  );
 
   it("#7310: a bot cannot save a fact the person corrected in its USER.md while it worked", () => {
     const { place, botsRoot, id } = setUp();

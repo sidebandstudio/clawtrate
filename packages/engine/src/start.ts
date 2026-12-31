@@ -20,7 +20,7 @@ import {
   type AgentWork,
 } from "./agents/setup.ts";
 import { diskNames, linkBotSkills, removeHalfMade, skillLinksEnded } from "./bots/index.ts";
-import { prepareFolderReads } from "./bots/hold-windows.ts";
+import { openingWait, prepareFolderReads } from "./bots/hold-windows.ts";
 import { keepBefore, keepCutOff, keepRun, lookBefore, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
@@ -289,10 +289,12 @@ export interface StartEngineOptions {
   /**
    * This computer's `work` home (`work.ts`), for an engine started for the person at this
    * computer: once it has joined another engine there, this engine moves its own bots there when a
-   * person asks, on a link it holds only while the move runs (`bots.move`, `keep-work.ts`). Without
+   * person asks, on the link it holds for work or the move (`bots.move`, `keep-work.ts`). Without
    * it, the shell has no `work` and `bots.move` is refused.
    */
   workHome?: string;
+  /** Accept and maintain work invitations from the local desktop process only. */
+  desktopWork?: boolean;
   /**
    * Starts `clawtrate-engine update` outside the engine's service, for `engine.update.check` and
    * `engine.update`: given by the program a release package runs. Without it, both answer
@@ -349,6 +351,8 @@ export interface Engine {
    * the link there (`startWork`'s `own`); none while it holds its record closed.
    */
   own?: OwnBots;
+  localWork?: KeptWork["localWork"];
+  joinWork?: KeptWork["join"];
   /**
    * With `true`, starts no run until `false` or for `RUNS_PAUSED_MS`: for what is about to end this
    * engine, an update or the end of the Windows session. A run going on goes on, one whose agent
@@ -655,7 +659,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   /** A port only suggested, given way to a free one when a closed start found it taken. */
   let suggested = options.port;
   const folderReads = new Map<AbortSignal, Promise<unknown>>();
-  let closeFolderReads: Awaited<ReturnType<typeof prepareFolderReads>> | undefined;
+  let closeFolderReads: ReturnType<typeof prepareFolderReads> | undefined;
 
   const folderChecks = new AbortController();
   const shutDown = async (): Promise<void> => {
@@ -726,7 +730,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   try {
     const { botsRoot } = prepareHome(folder);
-    if (process.platform === "win32") closeFolderReads = await prepareFolderReads();
+    if (process.platform === "win32") closeFolderReads = prepareFolderReads();
     const checkFolders = (record: EngineRecord) => {
       const checks = checkBots({ record, botsRoot, at: clock.now(), signal: folderChecks.signal });
       void checks?.catch(() => log?.("Some bot folders could not be checked at startup."));
@@ -815,6 +819,9 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         const { why, failures, detail, room, copyGone } = opened;
         throw new EngineHeldError(why, failures, detail, room, copyGone);
       }
+      // It reads no folder: its helper ends here, also one that still starts.
+      await closeFolderReads?.();
+      closeFolderReads = undefined;
       return await holdClosed(folder, opened, version, options, clock);
     }
     record = new EngineHomeRecord(opened.db, { deciders, botsRoot, holdsAccess: true });
@@ -1102,6 +1109,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (options.workHome !== undefined) {
       ownWork = keepWork({
         home: options.workHome,
+        ...(options.desktopWork && { desktopEngineId: record.engineId }),
         agents,
         env,
         own,
@@ -1362,6 +1370,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         { clock, platform, ...(terminal && { terminal }) },
       );
     }
+    // Before an update or a person decides on this start: that wait can outlast it.
+    const folderWait = openingWait();
     // Last, once nothing else can fail, and only on the engine an update ends on: what changes the
     // record and starts agents, a restart's turns put back first (`activation.ts`).
     const made = { record, namer, tools, shared: library.copies };
@@ -1434,6 +1444,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           lookAtUnpaid: async (id) => programs?.lookAtUnpaid(id),
         },
         resolveBot,
+        folderWait,
         live,
         loading,
         near,
@@ -1450,7 +1461,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         }),
         skills: {
           link: (botId, signal, incomplete) =>
-            linkBotSkills(botsRoot, botId, { incomplete }, signal, () => shared.waiting(botId)),
+            linkBotSkills(
+              botsRoot,
+              botId,
+              { incomplete },
+              signal,
+              () => shared.waiting(botId),
+              record.view((state) => state.bot(botId)?.createdAt),
+            ),
           ended: (botId, signal) => skillLinksEnded(botsRoot, botId, signal),
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
@@ -1626,6 +1644,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     engineId: record.engineId,
     ...(from !== undefined && { copiedFrom: from }),
     ...(own && { own }),
+    ...(options.desktopWork && ownWork && { joinWork: ownWork.join, localWork: ownWork.localWork }),
     pauseRuns(on, startsOnly, holdsAnswers) {
       const pause = (now: boolean) => {
         answersHeld = now && holdsAnswers === true;

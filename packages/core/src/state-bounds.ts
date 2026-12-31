@@ -764,6 +764,7 @@ export const RUN: Bound = flagged<Run>()({
   stopErrorAt: NUMBER,
   stopUnconfirmed: FLAG,
   sentAgain: FLAG,
+  sendsAgain: NUMBER,
   failedOn: ID,
   lastSeq: NUMBER,
   ending: runEnding,
@@ -1591,6 +1592,7 @@ const item = flagged<TranscriptItem>()({
   settingChange: object<NonNullable<TranscriptItem["settingChange"]>>()({
     changeId: ID,
     setting: ENUM,
+    installAgent: ENUM,
     undone: FLAG,
     replaced: FLAG,
     yours: FLAG,
@@ -1773,6 +1775,7 @@ const connection = object<ConnectionState>()({
   botTeamOpen: FLAG,
   routineRestore: FLAG,
   sendsAtReset: FLAG,
+  sendsRunAgain: FLAG,
   routineGuards: FLAG,
   routineFiles: FLAG,
   teamRoutines: FLAG,

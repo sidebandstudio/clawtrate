@@ -4608,8 +4608,9 @@ describe("the iOS app", () => {
           still,
           tap({ id: "send" }),
           waitFor(lit("Noted: And the logs"), 120_000),
-          waitFor({ id: "reply-quote" }, 60_000),
-          tap({ id: "reply-quote" }),
+          // Not the quote: on the folded Duo, with the keyboard up, it is under the header.
+          waitFor({ id: "bot-reply-thread" }, 60_000),
+          tap({ id: "bot-reply-thread" }),
           waitFor({ id: "thread-close" }, 10_000),
           waitFor({ id: "thread-reply", text: lit("And the logs") }, 10_000),
           still,
@@ -9785,14 +9786,10 @@ describe("the iOS app", () => {
         tap({ id: "bot-job-change" }),
       ]);
       await aboveKeyboard("Change");
-      await steps("engine-new-bot-job-draft", [
-        typeInto("bot-job-field", draft),
-        { pressKey: "Enter" },
-        still,
-      ]);
+      await steps("engine-new-bot-job-draft", [typeInto("bot-job-field", draft), still]);
       // The connection drops while the draft is open, and the bot gets a label the phone can't
-      // hear of then. The field comes back with the draft and the keyboard; once the profile shows
-      // the label, the phone has read the engine again, and the draft is still there, unsaved.
+      // hear of then. The field stays with the draft and the keyboard; once the profile shows the
+      // label, the phone has read the engine again, and the draft is still there, unsaved.
       const label = "Bookshelf";
       await link.cut();
       try {
@@ -9814,9 +9811,8 @@ describe("the iOS app", () => {
         see({ id: "bot-job-field", text: lit(draft) }),
       ]);
       expect((await engineBotNamed(url, credential, name)).job).toBe(job);
-      // Maestro aims a tap from the screen as it read it before waiting for it to stop moving. On a
-      // hosted Mac the profile moved after that read, and the tap meant for the field opened How it
-      // works below it, which closes the field. Waiting first aims from the profile at rest.
+      // Maestro aims a tap from the screen as it read it before waiting for it to stop moving.
+      // Waiting first aims from the profile at rest.
       await steps("engine-new-bot-job-typed", [still, typeInto("bot-job-field", changed), still]);
       await aboveKeyboard("typing");
       // One press, with the keyboard up.

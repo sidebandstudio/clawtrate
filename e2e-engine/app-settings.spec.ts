@@ -280,8 +280,17 @@ test("#3873: a bot sets this app's updates to Beta and back and downloads one wh
     await expect(
       page.getByText("Pip started downloading Clawtrate 1.4.0 on studio.", { exact: true }).first(),
     ).toBeVisible();
-    await expect(page.getByText(/only the person can restart to update/).first()).toBeVisible();
+    // The bot started a download. Only the person can restart, if the app offers it later.
+    await expect(
+      page
+        .getByText("The person can check Settings › Updates there and restart if offered.")
+        .first(),
+    ).toBeVisible();
     expect(at.state.kind).toBe("downloading");
+    expect(at.install).toEqual({
+      kind: "unavailable-in-this-build",
+      reason: "no-verified-download",
+    });
     // It is only told: there is nothing to undo.
     await expect(page.getByRole("button", { name: /^Undo/ })).toHaveCount(0);
   } finally {

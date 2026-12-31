@@ -25,7 +25,7 @@ import {
 } from "../src/index.ts";
 import { lastRun, nextRun } from "../src/checkins/schedule.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { moveTo } from "./moved.ts";
+import { moveTo, removeUnfinished } from "./moved.ts";
 import { BEFORE_BRIEFS, BEFORE_SUBSCRIPTIONS, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, SECRET } from "./socket.ts";
 
@@ -1279,6 +1279,39 @@ describe("check-ins", () => {
     expect(ran.receipt.status).toBe("accepted");
     expect(sent(e.record, id)).toHaveLength(1);
     expect(checkIn(e.record, id)).toMatchObject({ nextRunAt: T0 + HOUR, enabled: true });
+  });
+
+  it("#7249: purging an unfinished bot releases only its own expired routine deletion", () => {
+    const path = recordPath();
+    const e = engine(path);
+    const botId = "bot-1";
+    const landing = "machine:office:wren:1";
+    const source = `${landing}:routine:morning`;
+    const older = `${landing}:routine:evening`;
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare("UPDATE bots SET source = ? WHERE id = ?").run(landing, botId);
+      db.prepare("INSERT INTO removed_check_in_sources (source_id) VALUES (?)").run(older);
+    } finally {
+      db.close();
+    }
+    const schedule = { kind: "every", ms: HOUR, anchor: T0 };
+    const made = e.record.commit({
+      id: "effect:move:morning",
+      kind: "checkin.create",
+      payload: { botId, name: "Morning", text: "Plan.", schedule, target: "new-task", source },
+      at: T0,
+    });
+    const checkInId = (made.events[0]?.payload.checkIn as CheckIn).id;
+    e.command("checkin.remove", { checkInId });
+    e.clock.set(T0 + HOUR + 1);
+    e.scheduler.tick();
+    expect(e.record.view((state) => state.removedCheckIn(checkInId))).toBeUndefined();
+    expect(e.record.view((state) => state.checkInSourceRemoved(source))).toBe(true);
+    e.bot("remove");
+    e.bot("purge");
+    expect(e.record.view((state) => state.checkInSourceRemoved(source))).toBe(false);
+    expect(e.record.view((state) => state.checkInSourceRemoved(older))).toBe(true);
   });
 
   it("a removed bot's check-ins stop and come back on restore with a run from then; purged, they go", () => {
@@ -2622,6 +2655,7 @@ describe("skipping one run of a repeating routine", () => {
         await expect(move()).rejects.toThrow(/Undo the skip/);
         stop();
         expect(list(home.record)).toMatchObject([{ enabled: false }]);
+        await removeUnfinished(home.record, home.clock.now());
       }
       const due = slot + count * five;
       for (let at = slot; at < due; at += five) {
@@ -2669,6 +2703,7 @@ describe("skipping one run of a repeating routine", () => {
         await expect(move()).rejects.toThrow();
         stop();
         expect(list(home.record)).toMatchObject([{ enabled: false }]);
+        await removeUnfinished(home.record, home.clock.now());
       }
       const cron = (expression: string) => ({ kind: "cron", expression, timeZone: "UTC" });
       if (after === "edit" || after === "edit to other times") {

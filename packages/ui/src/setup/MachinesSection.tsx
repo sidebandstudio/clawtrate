@@ -1214,7 +1214,9 @@ export function MachinePage({
       )}
       {live && lets && (
         <>
-          <h4 className="b-group">{OTHER_WORDS.phones}</h4>
+          <h4 className="b-group" data-testid="connect-device" tabIndex={-1}>
+            {OTHER_WORDS.phones}
+          </h4>
           {letIn !== null && connection.backgroundEngine ? (
             <LetPhonesIn
               engine={connection.backgroundEngine}
@@ -1743,6 +1745,7 @@ export function useEngineMachines({
   initialMachine = null,
   initialOwnMark = false,
   initialDevices = false,
+  initialComputer = null,
   ownMarkBack = null,
   phoneAsk,
   onPhone,
@@ -1762,6 +1765,7 @@ export function useEngineMachines({
   initialOwnMark?: boolean;
   /** Or on that same page, at the devices paired there. */
   initialDevices?: boolean;
+  initialComputer?: { current: true } | { id: string } | null;
   /** Where Back leads from that row, when Connections opened it. */
   ownMarkBack?: (() => void) | null;
   /** Your iPhone's presses, counted: each opens the bots' machine's page and its code. */
@@ -1832,16 +1836,21 @@ export function useEngineMachines({
     if (at.page === "add") setAt({ page: "list", added: true });
     setRemovingWork(false);
   }
-  const [toRow, setToRow] = useState(initialOwnMark || initialDevices);
+  const [toRow, setToRow] = useState(initialOwnMark || initialDevices || initialComputer !== null);
   if (toRow) {
     setToRow(false);
-    const { kind, homeId } = machines.find((each) => each.current)!;
-    setAt({
-      page: "machine",
-      kind,
-      homeId,
-      ...(initialOwnMark ? { ownMark: true } : { devices: true }),
-    });
+    const machine = machines.find((each) =>
+      initialComputer && "id" in initialComputer
+        ? each.homeId === initialComputer.id
+        : each.current,
+    );
+    if (machine)
+      setAt({
+        page: "machine",
+        kind: machine.kind,
+        homeId: machine.homeId,
+        ...(initialOwnMark ? { ownMark: true } : initialDevices ? { devices: true } : {}),
+      });
   }
   const [phoneAsked, setPhoneAsked] = useState(phoneAsk);
   if (phoneAsked !== phoneAsk) {
