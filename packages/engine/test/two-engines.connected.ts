@@ -509,16 +509,20 @@ describe.each(PAIRS)("two engines, $name", { timeout: 300_000 }, ({ sides }) => 
     await longRun(at);
     at.road.close();
     const cut = await at.run(0, ["failed", "finished", "stopped"]);
-    expect(cut).toMatchObject({ status: "failed", failureMessage: cutOffLine(COMPUTER) });
+    // The line is the home's: a release's own may not say yet to check first what the bot did.
+    const failureMessage = sides.home
+      ? expect.stringMatching(
+          /^Spare laptop disconnected\. We couldn't confirm how this run ended\./,
+        )
+      : cutOffLine("Pip", COMPUTER);
+    expect(cut).toMatchObject({ status: "failed", failureMessage });
     await at.until("the run to end on the other computer", () => endings(at, LONG)[0]);
     await at.send(HELLO);
     await at.run(1, ["queued"]);
     expect(starts(at)).toEqual([LONG]);
     at.road.open();
     await goesOn(at);
-    expect(await at.run(0, ["failed"])).toMatchObject({
-      failureMessage: cutOffLine(COMPUTER),
-    });
+    expect(await at.run(0, ["failed"])).toMatchObject({ failureMessage });
   });
 
   it("#2531: a Stop pressed while nothing passes ends the run there once the connection is back", async () => {
@@ -545,7 +549,7 @@ describe("two engines, both on this version", { timeout: 300_000 }, () => {
     const ended = await at.run(0, ["failed", "finished", "stopped"], QUIET_MS);
     // Whichever the home's record has first: its wait for the Stop, or the connection's end.
     expect(ended.status).toBe("failed");
-    expect([STOP_UNCONFIRMED, cutOffLine(COMPUTER)]).toContain(ended.failureMessage);
+    expect([STOP_UNCONFIRMED, cutOffLine("Pip", COMPUTER)]).toContain(ended.failureMessage);
     await at.until("the run to end there by itself", () => endings(at, LONG)[0], QUIET_MS);
     // It was never told of the Stop.
     expect(at.there().map(({ did }) => did)).toEqual(["started", "ended"]);
@@ -592,7 +596,7 @@ describe("the other computer asleep for more than a minute", { timeout: 300_000 
         },
         QUIET_MS,
       );
-      expect(cut).toMatchObject({ status: "failed", failureMessage: cutOffLine(COMPUTER) });
+      expect(cut).toMatchObject({ status: "failed", failureMessage: cutOffLine("Pip", COMPUTER) });
     }
     const asked = await approval.shown();
     expect(asked.requests).toMatchObject([{ status: "closed" }]);
@@ -703,7 +707,7 @@ describe("a file a bot on the other computer sends", { timeout: 300_000 }, () =>
     at.road.close();
     expect(await at.run(0, ["failed", "finished", "stopped"])).toMatchObject({
       status: "failed",
-      failureMessage: cutOffLine(COMPUTER),
+      failureMessage: cutOffLine("Pip", COMPUTER),
     });
     await at.until("the run to end on the other computer", () => endings(at, SEND)[0]);
     expect(await at.sent()).toEqual([]);
@@ -784,7 +788,7 @@ describe("the other computer removed at home", { timeout: 300_000 }, () => {
     expect(await at.run(0, ["failed", "finished", "stopped"])).toMatchObject({
       status: "failed",
       // Its name went with it.
-      failureMessage: cutOffLine(),
+      failureMessage: cutOffLine("Pip"),
     });
     at.road.open();
     await at.until("the run to end there", () => endings(at, LONG)[0]);

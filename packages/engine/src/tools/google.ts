@@ -9,6 +9,7 @@
 // no run saves again one Gmail never confirmed in it or in those, until the person has spoken since.
 import { zoneCity } from "@clawtrate/agents/schedule-words";
 import { z } from "zod";
+import { folderHeldNow } from "../bots/look-at-folder.ts";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
 import { googleDay, MAX_CALENDAR_READS } from "../connections/log.ts";
 import { RUNS_ELSEWHERE, runsMayUseGoogle } from "../connections/google-models.ts";
@@ -25,22 +26,24 @@ import { ACCOUNT_TOOLS } from "../devices/accounts.ts";
 import type { EngineRecord } from "../record.ts";
 import type { StateView } from "../types.ts";
 import type { ConnectionCapability, DraftSave } from "../wire/frames.ts";
-import { ownZone } from "../turns/run-limit.ts";
+import { ownZone } from "../situation.ts";
 import { allFromConnector } from "../turns/speaker.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
 import { zonedTime } from "./schedule-check-in.ts";
 import {
   askable,
+  showGoogleAccess,
   elsewhere,
+  ACCOUNTS_HELD,
   hasAccess,
   heldFor,
   modelRefused,
   modelRefuses,
   notTheirs,
   openFor,
+  ranWithout,
   readRefused,
   sendGmail,
-  WHERE,
   within,
   wordsMay,
   written,
@@ -95,6 +98,7 @@ type Why =
   | "runs-elsewhere"
   | "changed"
   | "changed-after-draft"
+  | "held-after-draft"
   | "asks"
   | "connected-again"
   | "several-people"
@@ -127,17 +131,21 @@ function refusal(why: Exclude<Why, "off" | "model">, ability: Ability, address: 
       return `The owner set ${address} to ask before you ${what}. Clawtrate can't ask yet, so this was refused.`;
     case "stale":
       return `Your permission to ${what} on ${address} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can allow it again.`;
+    case "held":
+      return ACCOUNTS_HELD;
     case "unconfirmed":
       return `The identity of ${address} is not confirmed, so it can't be used. The owner can only disconnect it.`;
     case "disconnected":
-      return `${address} is not connected. The owner needs to reconnect it.`;
+      return `${address} is not connected.`;
     case "missing-scope":
-      return `${address} was connected without permission to ${what}. The owner needs to reconnect it and allow that.`;
+      return `${address} was connected without permission to ${what}.`;
     case "changed":
       return `The owner changed your permission to ${what} on ${address} while this ran, so Clawtrate held back the result. Try again.`;
     // Only once a draft's request was sent: it may have landed, so a second try could save another.
     case "changed-after-draft":
       return `The owner changed your permission to ${what} on ${address} while this ran. A draft may already be saved there, so the owner should check Gmail before you try again.`;
+    case "held-after-draft":
+      return `Clawtrate couldn't open your settings file while this ran, so this run can't use your connected accounts now. A draft may already be saved on ${address}, so the owner should check Gmail before you try again.`;
     case "asks":
       return `A message came while this ran, so the person decides whether you ${what} here. Clawtrate held back the result. Try again, and it asks them.`;
     case "several-people":
@@ -160,7 +168,7 @@ const usable = (context: ToolContext, ability: Ability): string =>
     ABILITY[ability],
     (addresses) =>
       `Name the Google account by its address. You may ${ABILITY[ability]} on: ${addresses}.`,
-    `No Google account lets you ${ABILITY[ability]}. The owner can turn it on in ${WHERE}.`,
+    `No Google account lets you ${ABILITY[ability]}. Only the owner can give this bot access.`,
   );
 
 /**
@@ -175,6 +183,8 @@ const told = (
   began = false,
 ): string => {
   if (why === "model") return modelRefused(context);
+  if (why === "stale" || why === "missing-scope" || why === "disconnected")
+    showGoogleAccess(context);
   return why === "off" || (why === "someone-else" && !began)
     ? usable(context, ability)
     : refusal(why, ability, named);
@@ -196,6 +206,9 @@ function blockedNow(
   if (!began && (context.noAccess || !hasAccess(context, connectionId, ability))) return "off";
   // The words before the grant.
   if (!wordsMay(context, connectionId)) return "someone-else";
+  if (ranWithout(context)) return "held";
+  // What the record says of the bot's folder can be from before a card or a request to Google.
+  folderHeldNow(context.record, context.botsRoot, context.botId);
   // A confirmed disconnect under way stops the account here, as its record does.
   if (use.stopping(connectionId)) return "disconnected";
   const why = context.record.view((s) => s.grantUse(connectionId, context.botId, ability, began));
@@ -361,7 +374,11 @@ async function using(
     const drafted = ability === "draft" && sent !== undefined;
     if (error instanceof Blocked && error.why !== "model" && drafted)
       error = new Blocked(
-        error.why === "someone-else" ? "someone-else-after-draft" : "changed-after-draft",
+        error.why === "someone-else"
+          ? "someone-else-after-draft"
+          : error.why === "held"
+            ? "held-after-draft"
+            : "changed-after-draft",
       );
     const blocked = error instanceof Blocked;
     finish(
@@ -372,6 +389,7 @@ async function using(
     if (error instanceof Blocked) {
       const maybe =
         error.why === "changed-after-draft" ||
+        error.why === "held-after-draft" ||
         error.why === "someone-else-after-draft" ||
         (error.why === "model" && drafted);
       throw new ToolRefusal(
@@ -380,9 +398,7 @@ async function using(
       );
     }
     if (error instanceof KeychainUnavailable)
-      return refuse(
-        `Clawtrate can't read the sign-in for ${named} from the Keychain right now. Try again later, and tell the owner if it keeps failing.`,
-      );
+      return refuse(`Clawtrate can't read the sign-in for ${named} from the Keychain right now.`);
     if (error instanceof ReadsUsedUp)
       return refuse(
         `Your bots have asked for this calendar ${MAX_CALENDAR_READS} times today, the most Clawtrate allows. They can ask again at ${nextGoogleDay()}.`,
@@ -406,13 +422,15 @@ async function using(
       if (!wordsMay(context, connectionId)) return refuse(refusal("someone-else", ability, named));
     }
     const lost = record.view((state) => state.grantUse(connectionId, botId, ability, true));
-    if ((status === -1 || status === 401) && lost === "disconnected")
-      return refuse(`${named} needs the owner to reconnect it before you can use it.`);
+    if ((status === -1 || status === 401) && lost === "disconnected") {
+      showGoogleAccess(context);
+      return refuse(`${named} is not connected.`);
+    }
     if (status === 404) return refuse(`Nothing with that ID is on ${named}.`);
     if (status === 429 && ability === "calendar-read")
-      return refuse("Google is limiting calendar requests right now. Try again later.");
+      return refuse("Google is limiting calendar requests right now.");
     if (status === 401 || status === 403) return refuse(`Google refused the request on ${named}.`);
-    return refuse(`Google could not be reached for ${named}. Try again later.`);
+    return refuse(`Google could not be reached for ${named}.`);
   }
 }
 

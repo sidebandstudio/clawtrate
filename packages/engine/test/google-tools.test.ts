@@ -25,7 +25,7 @@ import { ownerOnly, SEVERAL, type From } from "../src/turns/speaker.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { GoogleGroup } from "../src/wire/frames.ts";
 import { googleServer, subjectRead } from "./google-server.ts";
-import { addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { addPerson, botFolders, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { owner, SECRET, serve, type Frame } from "./socket.ts";
 
 const DESK = "desk@example.com";
@@ -95,8 +95,10 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
     });
   };
   const tools = Object.fromEntries(googleTools(accounts.use).map((tool) => [tool.name, tool]));
+  const botsRoot = botFolders(["bot-1", "bot-2"]);
   const call = async (botId: string, name: string, input: Frame) => {
-    const context = { botId, taskId: "task", record, signal: new AbortController().signal };
+    const { signal } = new AbortController();
+    const context = { botId, taskId: "task", record, botsRoot, signal };
     try {
       const result = await tools[name]!.run(input as never, context as unknown as ToolContext);
       return { text: typeof result === "string" ? result : result.text, refused: false };
@@ -128,6 +130,7 @@ async function setup(groups: readonly GoogleGroup[] = ["mail", "calendar"]) {
   return {
     ...remote,
     record,
+    botsRoot,
     accounts,
     engine,
     disconnect,
@@ -173,7 +176,7 @@ it("#3634: one connected account, two bots: only the granted bot reads its Calen
   const before = await s.call("bot-1", "read_calendar", calendar);
   expect(before).toEqual({
     refused: true,
-    text: "No Google account lets you read Calendar. The owner can turn it on in Settings › Connections.",
+    text: "No Google account lets you read Calendar. Only the owner can give this bot access.",
   });
   expect(s.fake.api).toEqual([]);
 
@@ -192,12 +195,12 @@ it("#3634: one connected account, two bots: only the granted bot reads its Calen
   expect(await s.call("bot-2", "read_calendar", calendar)).toMatchObject({ refused: true });
   expect(await s.call("bot-1", "read_gmail", { account: DESK, query: "" })).toEqual({
     refused: true,
-    text: "No Google account lets you read Gmail. The owner can turn it on in Settings › Connections.",
+    text: "No Google account lets you read Gmail. Only the owner can give this bot access.",
   });
   const draft = { account: DESK, to: ["ferry@example.com"], subject: "Hi", body: "lighthouse-key" };
   expect(await s.call("bot-1", "save_gmail_draft", draft)).toEqual({
     refused: true,
-    text: "No Google account lets you save Gmail drafts. The owner can turn it on in Settings › Connections.",
+    text: "No Google account lets you save Gmail drafts. Only the owner can give this bot access.",
   });
   expect(await s.call("bot-1", "read_calendar", { account: CLUB })).toEqual({
     refused: true,
@@ -210,7 +213,7 @@ it("#3634: one connected account, two bots: only the granted bot reads its Calen
   });
   expect(await s.call("bot-2", "read_calendar", { account: "else@example.com" })).toEqual({
     refused: true,
-    text: "No Google account lets you read Calendar. The owner can turn it on in Settings › Connections.",
+    text: "No Google account lets you read Calendar. Only the owner can give this bot access.",
   });
 
   expect(s.grant(desk, "bot-1", "calendar-read", "off")).toBe("accepted");
@@ -1222,7 +1225,7 @@ it("#3826 review: a draft saved while the owner turns the grant off says to chec
     }),
   ).toEqual({
     refused: true,
-    text: "No Google account lets you save Gmail drafts. The owner can turn it on in Settings › Connections.",
+    text: "No Google account lets you save Gmail drafts. Only the owner can give this bot access.",
   });
   expect(s.fake.drafts).toHaveLength(1);
   expect(s.history(desk)).toEqual([
@@ -1262,7 +1265,7 @@ it("#3826 review: a grant replaced while Google answers a lookup with 404 says t
   // Off before the call began: the plain refusal, since nothing changed while it ran.
   expect(await s.call("bot-1", "read_gmail", { account: DESK, message_id: "gone" })).toEqual({
     refused: true,
-    text: "No Google account lets you read Gmail. The owner can turn it on in Settings › Connections.",
+    text: "No Google account lets you read Gmail. Only the owner can give this bot access.",
   });
   expect(s.history(desk)).toEqual([
     { botId: "bot-1", capability: "read", outcome: "blocked", count: 0 },
@@ -1479,7 +1482,7 @@ it("#3634: Google's refusal fails the attempt with plain words and none of its r
   s.fake.apiStatus = 500;
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
     refused: true,
-    text: `Google could not be reached for ${DESK}. Try again later.`,
+    text: `Google could not be reached for ${DESK}.`,
   });
   s.fake.apiStatus = 200;
   expect(await s.call("bot-1", "read_calendar", { account: DESK, event_id: "../send" })).toEqual({
@@ -1513,7 +1516,7 @@ it("#3634: the tools are offered only while sign-in is configured, for its group
     const home = tempDir("google-tools-");
     const endpoint = createToolEndpoint({
       record: s.record,
-      botsRoot: home,
+      botsRoot: s.botsRoot,
       home,
       ...(google && s.accounts.use && { google: s.accounts.use }),
     });
@@ -1564,7 +1567,7 @@ it("#3668: a grant removed or an account disconnected while Google answers gives
   };
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
     refused: true,
-    text: `${DESK} is not connected. The owner needs to reconnect it.`,
+    text: `${DESK} is not connected.`,
   });
   expect(s.fake.api).toHaveLength(2);
   expect(s.history(desk)).toEqual([
@@ -1617,14 +1620,14 @@ it("#3668: when Google revokes access, the owner is asked to reconnect and the a
   s.fake.refreshStatus = 400;
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
-    text: `${DESK} needs the owner to reconnect it before you can use it.`,
+    text: `${DESK} is not connected.`,
   });
   expect(s.fake.refreshes).toBe(1);
   expect(s.record.shell().connections![0]).toMatchObject({ state: "needs-reconnect", grants: [] });
   // Its access went with the sign-in, so a new call hears nothing of the account.
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
-    text: "No Google account lets you read Gmail. The owner can turn it on in Settings › Connections.",
+    text: "No Google account lets you read Gmail. Only the owner can give this bot access.",
   });
   expect(s.fake.api).toHaveLength(1);
   expect(s.history(desk).map((entry) => entry.outcome)).toEqual(["failed", "blocked"]);
@@ -1639,7 +1642,7 @@ it("#3668: a network failure while refreshing leaves the account usable for the 
   s.fake.refreshStatus = 0;
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual({
     refused: true,
-    text: `Google could not be reached for ${DESK}. Try again later.`,
+    text: `Google could not be reached for ${DESK}.`,
   });
   expect(s.record.shell().connections![0]!.state).toBe("connected");
   s.fake.refreshStatus = 200;
@@ -1693,7 +1696,7 @@ it("#3668: an unavailable Keychain is refused plainly, with nothing sent to Goog
   };
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
     refused: true,
-    text: `Clawtrate can't read the sign-in for ${DESK} from the Keychain right now. Try again later, and tell the owner if it keeps failing.`,
+    text: `Clawtrate can't read the sign-in for ${DESK} from the Keychain right now.`,
   });
   expect(s.fake.api).toEqual([]);
   expect(s.fake.refreshes).toBe(0);
@@ -1711,7 +1714,7 @@ it("#5940: a sign-in that goes missing while the engine runs ends that account's
   await s.google.keychain.delete(desk);
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual({
     refused: true,
-    text: `${DESK} needs the owner to reconnect it before you can use it.`,
+    text: `${DESK} is not connected.`,
   });
   expect([s.fake.api, s.fake.refreshes]).toEqual([[], 0]);
   expect(s.history(desk)).toMatchObject([{ outcome: "failed", count: 0 }]);
@@ -1759,7 +1762,7 @@ it("#5940: a sign-in found missing just before the owner signs in again doesn't 
   expect(await s.accounts.use!.access(desk, signal)).toBe("access-newer");
 });
 
-it("#3683: when a build no longer offers a group the account holds, renewal is refused and the bot is told the owner must reconnect it", async () => {
+it("#3683: when a build no longer offers a group the account holds, renewal is refused and the bot hears that the account disconnected", async () => {
   const s = await setup();
   s.fake.expires = 1;
   const desk = await s.connect(DESK);
@@ -1773,6 +1776,7 @@ it("#3683: when a build no longer offers a group the account holds, renewal is r
     botId: "bot-1",
     taskId: "task",
     record: s.record,
+    botsRoot: s.botsRoot,
     signal: new AbortController().signal,
   };
   let refused: unknown;
@@ -1782,9 +1786,7 @@ it("#3683: when a build no longer offers a group the account holds, renewal is r
     refused = error;
   }
   expect(refused).toBeInstanceOf(ToolRefusal);
-  expect((refused as ToolRefusal).message).toBe(
-    `${DESK} needs the owner to reconnect it before you can use it.`,
-  );
+  expect((refused as ToolRefusal).message).toBe(`${DESK} is not connected.`);
   expect(s.fake.refreshes).toBe(0);
   expect(s.fake.api).toHaveLength(0);
   expect(s.record.shell().connections!.find((c) => c.id === desk)).toMatchObject({
@@ -1847,6 +1849,7 @@ function words(s: Awaited<ReturnType<typeof setup>>) {
       taskId,
       ...(turnId !== undefined && { turnId }),
       record: s.record,
+      botsRoot: s.botsRoot,
       signal: new AbortController().signal,
     };
     try {
@@ -2277,7 +2280,9 @@ it("#4471: a bot whose draft got no answer is told it may be saved and not to sa
   s.fake.beforeApi = async () => {
     expect(s.grant(desk, "bot-1", "draft", "off")).toBe("accepted");
   };
-  const context = { botId: "bot-1", taskId: "task", record: s.record, signal: AbortSignal.any([]) };
+  const { record, botsRoot } = s;
+  const signal = AbortSignal.any([]);
+  const context = { botId: "bot-1", taskId: "task", record, botsRoot, signal };
   const run = async () =>
     s.tools.save_gmail_draft!.run(draft as never, context as unknown as ToolContext);
   await expect(run()).rejects.toMatchObject({ title: "ferry@example.com" });
@@ -2434,11 +2439,11 @@ async function calendars() {
 }
 const NOT_REACHED = {
   refused: true,
-  text: `Google could not be reached for ${DESK}. Try again later.`,
+  text: `Google could not be reached for ${DESK}.`,
 };
 const LIMITED = {
   refused: true,
-  text: "Google is limiting calendar requests right now. Try again later.",
+  text: "Google is limiting calendar requests right now.",
 };
 /** Sets the clock alone: timers and the network go on. */
 const clockAt = (time: string) => {
@@ -2855,7 +2860,10 @@ it("#5392: an account's bots together get 100 calendar reads a day, also over a 
   const again = (account: string) =>
     tool!.run(
       { account } as never,
-      { botId: "bot-1", taskId: "task", record, signal: AbortSignal.any([]) } as never,
+      {
+        ...{ botId: "bot-1", taskId: "task", record, botsRoot: s.botsRoot },
+        signal: AbortSignal.any([]),
+      } as never,
     );
   const requests = s.fake.api.length;
   await expect(again(DESK)).rejects.toThrow(CALENDAR_LIMIT.text);

@@ -390,6 +390,8 @@ export function engineLineWords(
       return plain(suggestedBotWords(line));
     case "skills-left":
       return plain(`${line.count} more couldn't be set up.`);
+    case "google-access":
+      return plain(`${bot} can't use a Google account yet.`);
     case "tools-shadowed": {
       const program = SHADOWING_PROGRAMS[line.agent];
       if (program === undefined) return null;

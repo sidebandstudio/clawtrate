@@ -381,6 +381,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...routineRunOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
     ...(task.loadsTools === true && { loadsTools: true as const }),
+    ...(task.checkingApp === true && { checkingApp: true as const }),
     ...(task.limitIn !== undefined && { limitIn: task.limitIn }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.sawMac === true && { sawMac: true as const }),
@@ -444,6 +445,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.installSlow === true && { installSlow: true }),
   installUnfinished: agent.installUnfinished,
   ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
+  ...(agent.launcherRefused === true && { launcherRefused: true }),
   ...(agent.version === undefined ? {} : { version: agent.version }),
   ...(agent.programNeeds === undefined ? {} : { programNeeds: agent.programNeeds }),
   ...(agent.programUntried === undefined ? {} : { programUntried: agent.programUntried }),
@@ -455,6 +457,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.updateCommand === undefined ? {} : { updateCommand: agent.updateCommand }),
   ...(agent.homebrewAhead === true && { homebrewAhead: true }),
   ...(agent.updateTo === undefined ? {} : { updateTo: agent.updateTo }),
+  ...(agent.updateFrom === undefined ? {} : { updateFrom: agent.updateFrom }),
   signingIn: agent.signingIn,
   lastSignIn: agent.lastSignIn,
   // Absent from an engine that gives no mark: the page then keeps to what it saw running.
@@ -527,7 +530,7 @@ function jobsOf(tasks: readonly ShellTask[]): Map<string, JobsOn[]> {
 
 export function foldShell(
   state: ClawtrateState,
-  shell: Shell & { changed?: ShellChanges },
+  shell: Shell & { changed?: ShellChanges; more?: boolean },
   read: ReadStamp,
   pictureOf: (bot: ShellBot) => string | null = () => null,
   /** The app shows what waits from Slack and Discord (`EngineClientOptions.showsServiceWaits`). */
@@ -596,11 +599,12 @@ export function foldShell(
     Object.keys(tasksByBot).length === Object.keys(state.tasksByBot).length &&
     Object.entries(tasksByBot).every(([botId, tasks]) => state.tasksByBot[botId] === tasks);
   const discovery: DiscoveryState = {
-    status: "ready",
+    // Not read until all of it came: a chat that isn't listed yet is no chat that is gone.
+    status: shell.more ? "loading" : "ready",
     error: null,
     detail: null,
-    partial: false,
-    tasksRead: read,
+    partial: shell.more === true,
+    tasksRead: shell.more ? null : read,
     botsRead: read,
   };
   const held = state.discovery;

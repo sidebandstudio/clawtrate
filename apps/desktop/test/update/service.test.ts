@@ -4,6 +4,7 @@ import { PassThrough } from "node:stream";
 import { fstatSync } from "node:fs";
 import { EventEmitter } from "node:events";
 import { createHash } from "node:crypto";
+import type { ServerResponse } from "node:http";
 import { linkSync, lstatSync, watch } from "node:fs";
 import { macInstaller } from "../../src/main/mac-install.ts";
 import type { UpdateInstaller } from "../../src/main/update/install.ts";
@@ -13,6 +14,7 @@ import { updateDefines } from "../../packaging/update-defines.ts";
 import { checkFeedAddress } from "../../src/main/update/address.ts";
 import { symlinkSync, statSync, readFileSync } from "node:fs";
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   writeFileSync,
@@ -490,6 +492,104 @@ it("gives same-version offers separate private destinations and removes the olde
   const fresh = join(updates, second);
   expect(readFileSync(join(fresh, readdirSync(fresh)[0]!))).toEqual(other.body);
 });
+
+/** Downloads until a quarter of the file is in its part file, and leaves the rest unsent. */
+async function startDownload(service: DesktopUpdateService) {
+  const sent = Promise.withResolvers<ServerResponse>();
+  const first = fixture.body.subarray(0, 1000);
+  server.route("/files/app.zip", (_req, res) => {
+    res.writeHead(200, { "content-length": fixture.body.length });
+    res.write(first);
+    sent.resolve(res);
+  });
+  const id = await offer(service);
+  const download = service.download(id);
+  const response = await sent.promise;
+  const folder = join(updates, id);
+  await vi.waitFor(
+    () => {
+      expect(readdirSync(folder)).toEqual([expect.stringMatching(/\.partial$/)]);
+      expect(readFileSync(join(folder, readdirSync(folder)[0]!))).toEqual(first);
+    },
+    { timeout: 5000 },
+  );
+  server.route("/files/app.zip", bytes(fixture.body));
+  return { id, download, response };
+}
+
+/** Checks and downloads again: the whole file, alone in the folder, inspected and with Restart. */
+async function downloadsAgain(
+  service: DesktopUpdateService,
+  installer: UpdateInstaller,
+  name: string,
+) {
+  const id = await offer(service);
+  expect((await service.download(id)).snapshot).toMatchObject({
+    state: { kind: "verified", offerId: id, version: "1.1.0", size: fixture.body.length },
+    install: { kind: "restart-available", offerId: id },
+  });
+  expect(readdirSync(updates)).toEqual([id]);
+  expect(readdirSync(join(updates, id))).toEqual([name]);
+  expect(readFileSync(join(updates, id, name))).toEqual(fixture.body);
+  expect(installer.inspect).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ path: join(updates, id, name), sha512: fixture.sha512 }),
+  );
+  expect(feedRequests()).toEqual(["/stable", "/files/app.zip", "/stable", "/files/app.zip"]);
+}
+
+it("#8512: a download whose connection breaks off leaves nothing behind, and the next one is whole and offers Restart", async () => {
+  const installer = installStandIn();
+  const service = await start({ installer });
+  const { id, download, response } = await startDownload(service);
+  response.destroy();
+  expect((await download).snapshot).toMatchObject({
+    state: { kind: "failed", stage: "download", reason: "unreachable", retry: "check" },
+    install: { kind: "unavailable-in-this-build" },
+  });
+  expect(readdirSync(join(updates, id))).toEqual([]);
+  expect(installer.inspect).not.toHaveBeenCalled();
+  await downloadsAgain(service, installer, "Clawtrate-1.1.0-mac-arm64.zip");
+});
+
+// A Mac clears the folder as it starts. Windows leaves it until it knows which copy of the app
+// this is, and clears it for the next download.
+it.each([
+  ["a Mac", "mac-arm64", "Clawtrate-1.1.0-mac-arm64.zip", {}],
+  [
+    "Windows",
+    "win-x64",
+    "Clawtrate-1.1.0-win-x64.exe",
+    { platform: "win32", arch: "x64", windowsRegistration: async () => "absent" as const },
+  ],
+] as const)(
+  "#8512: after the app ended in the middle of a download on %s, the next one is whole and offers Restart",
+  async (_system, key, name, system) => {
+    const file = {
+      url: server.origin + "/files/app.zip",
+      size: fixture.body.length,
+      sha512: fixture.sha512,
+    };
+    server.route(
+      "/stable",
+      json(feedFor(server.origin, "1.1.0", file, { files: { [key]: file } })),
+    );
+    const ended = await start({ ...system, installer: installStandIn() });
+    const { id, download } = await startDownload(ended);
+    // An app that ends removes nothing. This one still runs and would, so its folder is put back
+    // as it was in the middle of the download.
+    const left = join(dir.path, "left");
+    cpSync(updates, left, { recursive: true });
+    ended.shutdown();
+    await download;
+    rmSync(updates, { recursive: true, force: true });
+    cpSync(left, updates, { recursive: true });
+    const [part] = readdirSync(join(updates, id));
+    expect(part).toMatch(/\.partial$/);
+    expect(statSync(join(updates, id, part!)).size).toBe(1000);
+    const installer = installStandIn();
+    await downloadsAgain(await start({ ...system, installer }), installer, name);
+  },
+);
 
 it("accepts a download as soon as an observer sees the offer", async () => {
   const prefs = store();
@@ -2059,6 +2159,46 @@ it.skipIf(process.platform === "win32")(
   },
 );
 
+it("#8655: with too little room for the update nothing is handed over, and it stays ready for another Restart", async () => {
+  const installer = installStandIn();
+  const quitAfterLaunch = vi.fn();
+  const pauseRuns = vi.fn(async () => {});
+  const hasRoom = vi.fn(async (_file: { path: string; size: number }) => false);
+  const service = await start({ installer, quitAfterLaunch, pauseRuns, hasRoom });
+  const id = await offer(service);
+  await service.download(id);
+  const ready = {
+    state: { kind: "verified", offerId: id },
+    install: { kind: "restart-available", offerId: id },
+  };
+  expect(await service.restart(id, () => undefined)).toMatchObject({
+    outcome: "accepted",
+    snapshot: ready,
+  });
+  // It is the checked download that is looked at.
+  expect(hasRoom.mock.lastCall![0]).toMatchObject({ size: fixture.body.length });
+  expect(installer.launch).not.toHaveBeenCalled();
+  expect(quitAfterLaunch).not.toHaveBeenCalled();
+  expect(await store().get("attempt")).toBeNull();
+  // Room was made.
+  hasRoom.mockResolvedValue(true);
+  await service.restart(id, () => undefined);
+  expect(installer.launch).toHaveBeenCalledOnce();
+  expect(quitAfterLaunch).toHaveBeenCalledOnce();
+});
+
+it("#8655: a look at the room that fails doesn't hold the update", async () => {
+  const installer = installStandIn();
+  const service = await start({
+    installer,
+    hasRoom: () => Promise.reject(new Error("no answer")),
+  });
+  const id = await offer(service);
+  await service.download(id);
+  await service.restart(id);
+  expect(installer.launch).toHaveBeenCalledOnce();
+});
+
 describe("a Windows restart whose question doesn't hold the app", () => {
   type Answer = "stop" | "cancel" | "again" | undefined;
   /** A verified update on Windows; the restart's questions are answered by the test, in turn. */
@@ -2070,8 +2210,8 @@ describe("a Windows restart whose question doesn't hold the app", () => {
       log.push("launch");
       return null;
     });
-    const pauseRuns = vi.fn(async (on: boolean, startsOnly?: boolean) => {
-      log.push(`pause ${on}${startsOnly ? " starts" : ""}`);
+    const pauseRuns = vi.fn(async (on: boolean, startsOnly?: boolean, holdsAnswers?: boolean) => {
+      log.push(`pause ${on}${startsOnly ? " starts" : ""}${holdsAnswers ? " and answers" : ""}`);
       if (on) return paused(startsOnly === true);
     });
     const service = await start({ installer, quitAfterLaunch, pauseRuns });
@@ -2153,7 +2293,8 @@ describe("a Windows restart whose question doesn't hold the app", () => {
     expect((await restarted).outcome).toBe("accepted");
     expect(log).toEqual([
       ...["ask", "pause true starts", "ask", "pause true starts", "ask"],
-      ...["pause true", "ask", "launch"],
+      // #8652: from the last look on, no answer sets a bot to work.
+      ...["pause true and answers", "ask", "launch"],
     ]);
     expect(quitAfterLaunch).toHaveBeenCalledOnce();
   });
@@ -2166,7 +2307,7 @@ describe("a Windows restart whose question doesn't hold the app", () => {
     await (
       await answer(undefined)
     )();
-    expect(log).toEqual(["ask", "pause true starts", "ask", "pause true", "ask"]);
+    expect(log).toEqual(["ask", "pause true starts", "ask", "pause true and answers", "ask"]);
     expect(await store().get("attempt")).not.toBeNull();
     await answer("cancel");
     expect((await restarted).outcome).toBe("accepted");
@@ -2199,6 +2340,20 @@ describe("a Windows restart whose question doesn't hold the app", () => {
       expect(quitAfterLaunch).not.toHaveBeenCalled();
     },
   );
+
+  it("#8652: an installer that doesn't start has answers work again at once", async () => {
+    const { restarted, answer, installer, log } = await asked();
+    vi.mocked(installer.launch).mockResolvedValue("installer-failed");
+    await (
+      await answer("stop")
+    )();
+    await (
+      await answer(undefined)
+    )();
+    await answer(undefined);
+    await restarted;
+    expect(log.slice(-3)).toEqual(["pause true and answers", "ask", "pause false"]);
+  });
 
   it.each([1, 2])(
     "#8609: when question %i fails the update stays ready and Restart can be pressed again",

@@ -60,7 +60,12 @@ function phone(briefs: Briefs | null = null) {
       taken.push(payload);
       return null;
     };
-    const push = createPush(host, { call, store, onShell: () => () => {} }, kept, engineId);
+    const push = createPush(
+      host,
+      { bot: () => undefined, call, store, onShell: () => () => {} },
+      kept,
+      engineId,
+    );
     return {
       push,
       taken,
@@ -316,7 +321,7 @@ function widgetPhone(showWords = vi.fn((_on: boolean) => true)) {
   };
   const push = createPush(
     host,
-    { call, store, onShell: () => () => {} },
+    { bot: () => undefined, call, store, onShell: () => () => {} },
     { get: () => "on", set: () => {} },
     "garden",
   );
@@ -332,7 +337,7 @@ it("#7457: unreadable widget settings retry on another computer and foreground u
   const { push, host, store, call } = widgetPhone(show);
   const other = createPush(
     host,
-    { call, store, onShell: () => () => {} },
+    { bot: () => undefined, call, store, onShell: () => () => {} },
     { get: () => null, set: () => {} },
     "office",
   );
@@ -528,7 +533,7 @@ it("#108: a computer paired after the start token arrived gets its current addre
   Object.assign(store.get().connection, { gatewayId: "second", pushActivities: true });
   const other = createPush(
     host,
-    { call, store, onShell: () => () => {} },
+    { bot: () => undefined, call, store, onShell: () => () => {} },
     { get: () => "on", set: () => {} },
     "second",
   );

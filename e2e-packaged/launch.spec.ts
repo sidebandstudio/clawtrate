@@ -29,12 +29,13 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { appScripts, appsProblem, holdsLiteral } from "../apps/desktop/packaging/app-scripts.ts";
+import { PUSH_SENDER_URL } from "../apps/desktop/packaging/beta-files.ts";
 import { fuseMismatches } from "../apps/desktop/packaging/fuse-check.ts";
 import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
-import { SLOW_START_MS, STARTING_TITLE } from "../apps/desktop/src/main/starting-window.ts";
+import { SLOW_START_MS } from "../apps/desktop/src/main/starting-window.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
@@ -264,7 +265,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // folder, by its task or bot and its path, with the engine it was opened on: the main process
   // checks those again, reads the file from that engine alone and asks the person where to save it,
   // so the page gives no bytes and no place to write, `openPicture` hands it a PNG the
-  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
+  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link or work invitation and
   // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
   // shown, `setBadge` gives it the number of
@@ -299,6 +300,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
+    "joinWork",
+    "localWork",
     ...(process.platform === "darwin" ? ["macPermissions"] : []),
     "notifications",
     "onAppSetting",
@@ -1025,6 +1028,13 @@ test("#6292: the Mac app's own engine carries the sender its build was given, an
   expect(scripts.filter((text) => text.includes("push.clawtrate.dev"))).toEqual([]);
 });
 
+test("#8605: a package made outside a release doesn't hold the address a release notifies through", () => {
+  const resources = WINDOWS ? "resources" : "Contents/Resources";
+  const scripts = appScripts(join(realpathSync(APP), resources, "app.asar"));
+  expect(scripts).not.toEqual([]);
+  expect(scripts.filter((text) => text.includes(PUSH_SENDER_URL))).toEqual([]);
+});
+
 test("a package made with CLAWTRATE_APPS=off has an engine without apps, and its window shows none", async () => {
   test.skip(!appsAskedOff(process.env.CLAWTRATE_APPS), "Only for a package made with apps off");
   const resources = WINDOWS ? "resources" : "Contents/Resources";
@@ -1361,7 +1371,7 @@ test("#311: denying the first edit on Windows leaves the file unchanged and tell
   await withCopy(task.dir, [], () => {}, task.send);
 });
 
-test("#5901: a long start shows the small window first, then a chat with every reply in it", async () => {
+test("#5901: a long start keeps to the app's one window, then has a chat with every reply in it", async () => {
   test.setTimeout(150_000);
   // An engine that changes its record keeps closed for a while, longer than a start may take unsaid.
   expect(CLOSED_MS).toBeGreaterThan(SLOW_START_MS);
@@ -1400,8 +1410,8 @@ test("#5901: a long start shows the small window first, then a chat with every r
       } finally {
         record.close();
       }
-      // On a busy Mac the small window can come and go between two looks at Chromium.
-      // Hold this copy at its read of the previous migration attempt until we see the window.
+      // Hold this copy at its read of the previous migration attempt for longer than a start may take
+      // unsaid.
       // Removing the pipe and closing the writer leaves it with no previous attempt.
       if (!WINDOWS) {
         const path = join(home, ATTEMPT_FILE);
@@ -1432,7 +1442,10 @@ test("#5901: a long start shows the small window first, then a chat with every r
     async (opened) => {
       port = opened;
       try {
-        await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+        await expect.poll(titles, { timeout: 20_000 }).toEqual(["Clawtrate"]);
+        // The logo comes up in that window. It is no page, and neither is there one beside it.
+        await sleep(SLOW_START_MS + 1_000);
+        expect(await titles()).toEqual(["Clawtrate"]);
       } finally {
         releaseMigration();
       }
@@ -1457,6 +1470,8 @@ test("#6134: a message's words and files are there after a quit and after a forc
     { name: "image.png", mimeType: "image/png", buffer: picture },
     { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("Rows one to four") },
   ];
+  // Each says its size once it is saved. Until then it says "Saving…", and a close asks (#8763).
+  const SAVED = [/image\.png\s*68 B/, /plan\.txt\s*16 B/];
   const open = async (shown: Page) => {
     await shown
       .getByTestId("bot-list")
@@ -1486,7 +1501,7 @@ test("#6134: a message's words and files are there after a quit and after a forc
     await open(shown);
     try {
       await expect(shown.getByTestId("composer-input")).toHaveValue(words);
-      await expect(chips(shown)).toHaveText([/image\.png/, /plan\.txt/]);
+      await expect(chips(shown)).toHaveText(SAVED, { timeout: STEP_MS });
       await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
       expect(onDisk()).toBe(2);
     } catch (error) {
@@ -1584,7 +1599,8 @@ test("#6853: a message's words and file outlive the browser's storage, and a sen
       await createBot(name, shown);
       await open(shown);
       await shown.locator('.composer input[type="file"]').setInputFiles([plan]);
-      await expect(chips(shown)).toHaveText([/plan\.txt/]);
+      // Its size takes the place of "Saving…" once it is saved. Until then a close asks (#8763).
+      await expect(chips(shown)).toHaveText([/plan\.txt\s*16 B/], { timeout: STEP_MS });
       await shown.getByTestId("composer-input").fill(words);
     },
   );

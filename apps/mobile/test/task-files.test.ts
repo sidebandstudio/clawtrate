@@ -271,3 +271,11 @@ it("F-242: a workspace file from the bot profile needs no task", async () => {
     { type: "readWorkspaceFile", botId: "otto", key: null, path: file.path, size: file.size },
   ]);
 });
+
+it("#8858: an open file is read again once a run that ran a command is over, as it may have changed it", () => {
+  const command = { kind: "tool", toolName: "exec", status: "done" };
+  const during = (state: string, steps: unknown[]) =>
+    previewVersion({ items: [], runs: [{ state, steps }] } as never, null, file);
+  expect(during("done", [command])).not.toBe(during("running", [command]));
+  expect(during("done", [])).toBe(during("running", []));
+});

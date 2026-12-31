@@ -15,9 +15,9 @@ import type * as Promises from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type * as Threads from "node:worker_threads";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import type * as HoldWindows from "../src/bots/hold-windows.ts";
+import * as holdWindows from "../src/bots/hold-windows.ts";
 import { changeNamer, LINK_LOOKUPS, NAME_LOOKUPS, type NamedReport } from "../src/turns/changes.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 
@@ -131,7 +131,7 @@ function useFolderHelper(script: string): void {
 }
 
 /** As an engine opens, once its helper is ready. */
-async function readyReads(helper: typeof HoldWindows) {
+async function readyReads(helper: typeof holdWindows) {
   const close = helper.prepareFolderReads();
   await helper.afterFolderRequests(() => undefined);
   return close;
@@ -574,7 +574,9 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     const wait = vi.spyOn(Atomics, "wait");
     try {
       const facts = () => botPathFacts(root, botId, [path]);
-      const unchecked = [{ size: null, linked: false, unsure: true, unchecked: true }];
+      const { dev, ino } = lstatSync(join(folder, path), { bigint: true });
+      const id = `${dev}:${ino}`;
+      const unchecked = [{ size: null, linked: false, unsure: true, unchecked: true, id }];
       expect(facts()).toEqual(unchecked);
       const { changes } = changeNamer(folder, []).report(
         [
@@ -584,7 +586,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
         "item",
       );
       expect(changes).toEqual([
-        { path, kind: "changed" },
+        { path, kind: "changed", unchecked: id },
         { path: "secret.txt", kind: "changed", outside: true },
       ]);
       expect(wait).not.toHaveBeenCalled();
@@ -597,7 +599,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
       const [preview, list] = await reads;
       expect(preview).toMatchObject({ value: { bytes: "b25l" } });
       expect(list.entries).toContainEqual(expect.objectContaining({ path, size: 3 }));
-      expect(facts()).toEqual([{ size: 3, linked: false }]);
+      expect(facts()).toEqual([{ size: 3, linked: false, id }]);
     } finally {
       wait.mockRestore();
       release();
@@ -634,6 +636,18 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
 });
 
 describe.runIf(process.platform === "win32")("a reported path on Windows", () => {
+  // As while a run reports: the helper answers each check, so a path in the folder has no
+  // `unchecked`. The tests above closed this same helper, and a closed one answers nothing.
+  beforeAll(async () => {
+    const close = await readyReads(holdWindows);
+    const release = await holdWindows.prepareReports();
+    expect(await holdWindows.onceHelperAnswers(() => true), "the helper gave no answer").toBe(true);
+    return async () => {
+      release();
+      await close();
+    };
+  }, 40_000);
+
   it("#2111: names the bot's folder by its short name, and with each folder above it in another case", () => {
     const { folder, name } = place();
     const short = shortOf(folder);

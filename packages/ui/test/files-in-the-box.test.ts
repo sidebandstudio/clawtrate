@@ -717,6 +717,23 @@ it("#6052: a file stays while Undo brings its bot back, and is let go 15 minutes
   await back.close();
 });
 
+it("#6206: a bot deleted again right after Undo keeps its chat's file 15 minutes from then", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  const at = await box(engine, host);
+  onTestFinished(followHeldFiles(at.bridge));
+  await at.add("plan.txt");
+  await at.close();
+  taskDeleted(engine, "t1", "ada");
+  await minutes(14);
+  // Back and gone again before the page looks after its files once more.
+  botRestored(engine, "ada");
+  taskDeleted(engine, "t1", "ada");
+  await minutes(14);
+  expect(host.holds()).toHaveLength(1);
+  await minutes(3);
+  expect(host.holds()).toEqual([]);
+});
+
 it.each([
   ["before the host has it", false],
   ["before the host has it, and its chat is opened again", true],

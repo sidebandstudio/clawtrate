@@ -15,6 +15,15 @@ import {
   type Transcript,
   type WeekLimit,
 } from "@clawtrate/core";
+import {
+  earlierFrom,
+  fromSnapshot,
+  withEarlier,
+  type EarlierPage,
+} from "../../engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
+import { createTask, taskIdOf, testRecord } from "../../engine/test/helpers.ts";
+import { randomUUID } from "node:crypto";
 import { createElement } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -68,6 +77,8 @@ type Given = {
   week?: Partial<BotWeek> | null;
   /** On OpenCode, its free models used up: the model its bot has now, and the chat's own if any. */
   openCode?: { model: string; chats?: string };
+  /** The chat as the engine client made it, in place of the one here: its run `runId` is drawn. */
+  chat?: { transcript: Transcript; runId: string };
 };
 
 /** How the run ended, as the chat draws it, at `now`. */
@@ -85,19 +96,23 @@ async function drawn(given: Given = {}) {
     waiting = [],
     week = null,
     openCode,
+    chat,
   } = given;
   vi.useFakeTimers({ now });
   onTestFinished(() => void vi.useRealTimers());
   const free = openCode && { error: { ...error, subscription: "opencode", free: true as const } };
-  const run = { ...failed, ...free, ...more } as Run;
+  const run =
+    chat?.transcript.runs.find(({ id }) => id === chat.runId) ??
+    ({ ...failed, ...free, ...more } as Run);
   const mine = limit === undefined ? bot : { ...bot, weekLimit: limit };
   const here = { ...connection, ...on };
-  const transcript = {
+  const made = {
     ...emptyActivity,
     sessionKey: "chat-1",
     items: [{ id: "m1", role: "user", timestamp: 9, blocks: [], model: null, ...item }],
     ...{ runs: [run, ...later], outbox: [], status: "ready" },
   } as unknown as Transcript;
+  const transcript = chat?.transcript ?? made;
   const agent = openCode ? "opencode" : "claude";
   const account = { id: `${agent}:${agent}`, subscription: agent, provider: agent, label: null };
   const work = {
@@ -162,7 +177,7 @@ async function drawn(given: Given = {}) {
         value: env as unknown as CardEnv,
         children: createElement(RunEnding, {
           ...{ run, bot: mine, taskKey: "chat-1" },
-          transcript: { ...transcript, runs: [run, ...later] },
+          transcript: chat ? transcript : { ...transcript, runs: [run, ...later] },
         }),
       }),
     });
@@ -171,6 +186,11 @@ async function drawn(given: Given = {}) {
   const createNodeMock = ({ props }: { props: Record<string, unknown> }) => ({
     focus: () => void focused.push(props["data-testid"]),
     querySelector: () => null,
+    hasAttribute: () => false,
+    dataset: {},
+    getClientRects: () => [],
+    showModal: () => {},
+    close: () => {},
   });
   let tree!: Renderer;
   await act(async () => {
@@ -222,6 +242,53 @@ const TRY = "Try again at 7:20 PM, if this Mac is awake";
 const TRYING = "Trying again at 7:20 PM, if this Mac is awake";
 const CLOSE = "Dismiss this error";
 
+/**
+ * A chat of two messages in the engine's record, the last run of which stopped on its plan's limit,
+ * as the app has it with its newest message alone and then with the one before.
+ */
+function paged(how: "sent-ahead" | "clock-back", withOrder = true) {
+  const record = testRecord(undefined, { newId: randomUUID });
+  const taskId = taskIdOf(createTask(record));
+  let at = NOW - 60_000;
+  const commit = (kind: string, payload: Record<string, unknown>) => {
+    at += 1;
+    const { receipt, events } = record.commit({ id: randomUUID(), kind, payload, at });
+    expect(receipt.status, `${kind}: ${receipt.error}`).toBe("accepted");
+    return events;
+  };
+  const send = (text: string) => {
+    const { payload } = commit("message.send", { taskId, text })[0]!;
+    return { messageId: String(payload.messageId), turnId: String(payload.startsTurn) };
+  };
+  const begin = (turnId: string) =>
+    commit("turn.begin", { turnId, canSteer: false, subscriptionId: "claude" });
+  const first = send("One");
+  let runId = first.turnId;
+  if (how === "sent-ahead") {
+    const ahead = send("Two");
+    commit("queued.send-now", { messageId: ahead.messageId });
+    const why = { failureMessage: "It can't start." };
+    commit("turn.end", { turnId: ahead.turnId, status: "failed", ...why });
+  } else {
+    begin(first.turnId);
+    commit("turn.end", { turnId: first.turnId, status: "finished" });
+    at -= 1000;
+    runId = send("Two").turnId;
+  }
+  begin(runId);
+  const failure = { failureKind: "usage-limit", failureMessage: "Used up.", resetsAt: RESET };
+  commit("turn.end", { turnId: runId, status: "failed", ...failure });
+
+  const { task, ...snapshot } = record.snapshot(taskId, 1);
+  const newest = fromSnapshot({ t: "task.snapshot", taskId, ...snapshot, task: task ?? null });
+  const read = { taskId, before: earlierFrom(newest), limit: 1 };
+  const { value } = record.readers()["task.history"]!(read) as { value: EarlierPage };
+  if (!withOrder) delete value.order;
+  const all = withEarlier(newest, value);
+  expect([newest.messages.length, all.messages.length]).toEqual([1, 2]);
+  return { transcript: transcriptOf(taskId, all, NOW, undefined, [], {}), runId };
+}
+
 describe("how many messages Try again sends", () => {
   const on = { sendsRunAgain: true };
   const broke = { message: "It broke.", kind: "process-ended" as const };
@@ -256,6 +323,20 @@ describe("how many messages Try again sends", () => {
 });
 
 describe("a message sent again at its plan's reset", () => {
+  it.each([
+    ["was sent behind one that never began", () => paged("sent-ahead")],
+    ["came after the clock was set back", () => paged("clock-back")],
+    ["came after the clock was set back, on an older engine", () => paged("clock-back", false)],
+  ])(
+    "#6412: the card still offers it once earlier messages load, when its run %s",
+    async (_, of) => {
+      const card = await drawn({ chat: of() });
+      expect(card.names()).toContain(TRY);
+      await card.press(TRY);
+      expect(card.sent).toMatchObject([{ type: "sendAtReset" }]);
+    },
+  );
+
   it("#5276: the used-up card offers it, and a press sends no message now", async () => {
     const card = await drawn();
     expect(card.names()).toEqual([TRY, "View in Providers"]);
@@ -629,6 +710,46 @@ describe("#6472: a message to go again at the reset, for a bot paused for the we
     expect(card.names()).toEqual(["Change limit", "Try again", TRY, "View in Providers"]);
     await card.press("Try again");
     expect(card.names()).toEqual(["Change limit", "Send once anyway", TRY, "View in Providers"]);
+  });
+
+  describe.each([
+    ["stopped before its bot had it", "Send again", { notGiven: true as const }],
+    ["a restart stopped", "Try again", { restarted: true as const }],
+  ])("#8692: a message %s, refused at the limit", (_, again, how) => {
+    const refuse = Object.assign(new Error("Ada has used its tokens this week."), {
+      weekLimit: { botId: "ada", botName: "Ada", tokens: 1000, resetsAt: MONDAY, mayChange: true },
+    });
+    const refused = async () => {
+      const run = { state: "stopped" as const, error: null, ...how };
+      const card = await drawn({ limit, week, run, refuse });
+      expect(card.names()).toEqual([again]);
+      await card.press(again);
+      return card;
+    };
+
+    it("#8692: offers Send once anyway only until another device sent it", async () => {
+      const card = await refused();
+      for (const presses of [2, 3]) {
+        expect(card.names()).toEqual(["Change limit", "Send once anyway"]);
+        await card.press("Send once anyway");
+        expect(card.sent).toHaveLength(presses);
+        expect(card.sent.at(-1)).toMatchObject({ messageId: "m1", pastWeekLimit: true });
+      }
+      expect(card.ofWeek()).toHaveLength(1);
+      await card.becomes({ sentAgain: true });
+      expect(card.names()).toEqual([]);
+      expect(card.ofWeek()).toEqual([]);
+    });
+
+    it("#8692: a limit being changed stays open as another device sends it", async () => {
+      const card = await refused();
+      await card.press("Change limit");
+      const open = card.names().filter((name) => name !== "Send once anyway");
+      expect(open.length).toBeGreaterThan(1);
+      await card.becomes({ sentAgain: true });
+      expect(card.names()).toEqual(open.filter((name) => name !== "Change limit"));
+      expect(card.ofWeek()).toEqual([]);
+    });
   });
 
   it("#6472: another reason is said as before, at the limit too", async () => {

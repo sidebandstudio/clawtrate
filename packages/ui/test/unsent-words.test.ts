@@ -676,7 +676,8 @@ it("#6940: a full queue of large escaped entries fits the copy beside a chat dra
   const prefix = "clawtrate.app-writes.e1.gym:";
   for (let n = 0; n < MAX_APP_WRITES; n++) {
     const id = String(n);
-    const ops = [1, 2, 3].map((i) => ({ op: "add", id: `${n}-${i}`, collection: "sets", values }));
+    // `app.records` sends an entry a write.
+    const ops = [{ op: "add", id: `${n}-1`, collection: "sets", values }];
     store.setItem(prefix + id, JSON.stringify({ id, change: { ops } }));
   }
   store.setItem(WORDS, "Water the beds");

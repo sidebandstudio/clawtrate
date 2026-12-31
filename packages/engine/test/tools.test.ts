@@ -2872,6 +2872,26 @@ if (process.argv[2] === "serve") {
     },
   );
 
+  it("#7300: the bot that has the Mac is one to answer only while it waits for an answer", async () => {
+    const e = await engine({ computerHost: standInMac(PNG.toString("base64")).host });
+    for (const botId of ["ada", "bo"]) e.commit("computer.permission", { botId, on: true });
+    const ada = await e.working();
+    const shot = { action: "screenshot" };
+    expect((await (await e.client(ada.token)).call("computer", shot)).error).toBe(false);
+    const bo = await e.client((await e.working("bo")).token);
+    const told = async () => (await bo.call("computer", shot)).text;
+    expect(await told()).toMatch(/^Ada is using .+\. Stop Ada first\.$/);
+    const request = { turnId: e.record.snapshot(ada.taskId).turns[0]!.id, requestId: "question" };
+    const options = [{ id: "yes", label: "Yes" }];
+    e.commit("turn.request", {
+      ...{ ...request, kind: "question", prompt: "Which one?", options },
+      status: "open",
+    });
+    expect(await told()).toMatch(/^Ada is using .+\. Answer or stop Ada first\.$/);
+    e.commit("request.answer", { ...request, answer: { optionId: "yes" } });
+    expect(await told()).toMatch(/^Ada is using .+\. Stop Ada first\.$/);
+  });
+
   /** An approval and a bot's access, both answered by any input that lands in Clawtrate. */
   async function clawtrateOnScreen(sendLabel: string) {
     const pressed = vi.fn(() => {
@@ -4005,7 +4025,7 @@ if (process.argv[2] === "serve") {
     const mine = await e.working("ada");
     const { mcp } = await e.client(mine.token);
     // Bo's run starts later than Ada's, so the limit that stops Ada's leaves Bo working.
-    e.clock.advance(2 * 60_000);
+    e.clock.work(2 * 60_000);
     const stop = new AbortController();
     const sent = mcp
       .callTool(
@@ -4020,7 +4040,7 @@ if (process.argv[2] === "serve") {
       expect(e.record.snapshot(String(boTask())).turns[0]?.status).toBe("running"),
     );
     const late = until(e.record, (event) => event.kind === "handoff.late");
-    if (how.includes("limit")) e.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
+    if (how.includes("limit")) e.clock.work(60_000 + TURN_LIMIT_CHECK_MS);
     if (how.includes("closes")) await e.runner.closeBot("ada");
     if (how.includes("gives")) stop.abort();
     const ended = await sent;
@@ -4047,7 +4067,7 @@ if (process.argv[2] === "serve") {
     const asked = until(e.record, (event) => event.kind === "request.changed");
     const reply = call("ask_question", { question: "Which day?", options: ["Monday"] });
     const { payload } = await asked;
-    e.clock.advance(10 * 60_000);
+    e.clock.work(10 * 60_000);
     expect(e.record.snapshot(taskId).turns).toMatchObject([
       { status: "running", stopRequested: false },
     ]);
@@ -4058,7 +4078,7 @@ if (process.argv[2] === "serve") {
     });
     expect(await reply).toEqual({ text: "Monday", error: false });
     // The time it works still counts.
-    e.clock.advance(3 * 60_000 + TURN_LIMIT_CHECK_MS);
+    e.clock.work(3 * 60_000 + TURN_LIMIT_CHECK_MS);
     await vi.waitFor(() =>
       expect(e.record.snapshot(taskId).turns).toMatchObject([
         { status: "stopped", stopReason: "limit" },
@@ -4086,14 +4106,14 @@ if (process.argv[2] === "serve") {
         ({ type: "work_item", turnId, id, kind: "tool_call", title, status: "running" }) as const;
       // The call's own item is under way while it waits: the run still waits.
       report(item("item-ask", "clawtrate: ask_question"));
-      e.clock.advance(10 * 60_000);
+      e.clock.work(10 * 60_000);
       expect(e.record.snapshot(taskId).turns).toMatchObject([
         { status: "running", stopRequested: false },
       ]);
       if (words)
         report({ type: "message", turnId, id: "m-1", text: "Meanwhile.", streaming: false });
       else report(item("item-make", "make"));
-      e.clock.advance(3 * 60_000 + TURN_LIMIT_CHECK_MS);
+      e.clock.work(3 * 60_000 + TURN_LIMIT_CHECK_MS);
       await vi.waitFor(() =>
         expect(e.record.snapshot(taskId).turns).toMatchObject([
           { status: "stopped", stopReason: "limit" },
@@ -5315,7 +5335,7 @@ if (process.argv[2] === "serve") {
     e.commit("settings.set", { turnLimitMinutes: 3 });
     const mine = await e.working("ada");
     // The call waits, and the run limit stops its run while Bo's turn, begun later, still runs.
-    e.clock.advance(2 * 60_000);
+    e.clock.work(2 * 60_000);
     const cut = new AbortController();
     const call = fetch(`http://127.0.0.1:${e.server.port}/mcp`, {
       method: "POST",
@@ -5342,7 +5362,7 @@ if (process.argv[2] === "serve") {
     );
     const boTask = started()!.id;
     const late = until(e.record, (event) => event.kind === "handoff.late");
-    e.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
+    e.clock.work(60_000 + TURN_LIMIT_CHECK_MS);
     cut.abort();
     await call;
     await late;
@@ -5528,6 +5548,17 @@ if (process.argv[2] === "serve") {
       expect(e.record.snapshot(taskId).task?.startedBy?.depth).toBe(depth);
       token = await e.sessionOf(taskId);
     }
+  });
+
+  it("#8786: a wait for a bot whose run ends with no words says so", async () => {
+    const e = await engine({ says: " " });
+    const { call } = await e.client((await e.working("ada")).token);
+    const reply = call("message_bot", { bot: "Bo", message: "Look", wait: true });
+    await vi.waitFor(() => expect(e.held).toHaveLength(2));
+    e.release();
+    expect((await reply).text).toMatch(
+      /^Started task \S+ of Bo\. Its turn finished without a reply\.$/,
+    );
   });
 
   it("waits on at most a few replies across the engine; past them returns the new task at once", async () => {
@@ -6251,6 +6282,44 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
     await e.worker.drain();
   });
 
+  it("#8787: reaches the bots a stopped bot asked in turn, which would set it going again", async () => {
+    const e = await engine();
+    e.commit("bot.create", { name: "Cy", job: "", agent: "codex", permissions: "full" });
+    await e.worker.drain();
+    const ada = await adaWorking(e);
+    const toBo = startedIn((await ada.call("message_bot", { bot: "Bo", message: "Look" })).text);
+    const bo = await e.client(await e.sessionOf(toBo));
+    const toCy = startedIn((await bo.call("message_bot", { bot: "Cy", message: "Look" })).text);
+    await e.sessionOf(toCy);
+    const boTurn = String(firstTurn(e, toBo)?.id);
+
+    e.commit("turn.stop", { turnId: ada.turnId });
+    await vi.waitFor(() => expect(firstTurn(e, toCy)?.status).toBe("stopped"));
+    await e.worker.drain();
+    expect(reached(e, ada.taskId, ada.turnId)).toEqual([
+      { taskId: toBo, botId: "bo", stop: "stopped" },
+    ]);
+    expect(reached(e, toBo, boTurn)).toEqual([{ taskId: toCy, botId: "cy", stop: "stopped" }]);
+    expect(e.record.snapshot(toBo).turns).toHaveLength(1);
+  });
+
+  it("#8788: a call waiting for a bot whose chat is deleted returns, saying so", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    const said = ada.call("message_bot", { bot: "Bo", message: "Look", wait: true });
+    said.catch(() => undefined);
+    const started = () =>
+      e.record.shell().tasks.find(({ botId, isMain }) => botId === "bo" && !isMain);
+    await vi.waitFor(() => expect(started()).toBeDefined());
+    const toBo = started()!.id;
+    await e.sessionOf(toBo);
+    e.commit("task.delete", { taskId: toBo });
+    expect(await said).toEqual({
+      text: `Started task ${toBo} of Bo. That task was deleted before it answered, so there is no reply.`,
+      error: false,
+    });
+  });
+
   it("F-296: a second Stop, a Stop of a turn already ended and a time limit's stop reach nothing more", async () => {
     const e = await engine();
     const ada = await adaWorking(e);
@@ -6307,7 +6376,7 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
   async function sentNearLimit(e: Engine, wait = true, routine = true) {
     e.commit("settings.set", { turnLimitMinutes: 3 });
     const ada = routine ? await morning(e) : await adaWorking(e);
-    e.clock.advance(2 * 60_000);
+    e.clock.work(2 * 60_000);
     const before = new Set(e.record.shell().tasks.map((task) => task.id));
     const said = ada.call("message_bot", { bot: "Bo", message: "Check the shelves", wait });
     // A test that fails first closes the client under the call.
@@ -6334,7 +6403,7 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
         status: "open",
       });
     };
-    const over = () => e.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
+    const over = () => e.clock.work(60_000 + TURN_LIMIT_CHECK_MS);
     const cards = () => e.record.snapshot(toBo).requests.map(({ status }) => status);
     return { ada, said, toBo, token, turnId, says, asks, over, cards };
   }
@@ -6457,7 +6526,7 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
     at.over();
     expect((await at.said).text).toMatch(/did not come in time/);
     at.asks("shelf");
-    e.clock.advance(10 * TURN_LIMIT_CHECK_MS);
+    e.clock.work(10 * TURN_LIMIT_CHECK_MS);
     expect(at.cards()).toEqual(["open"]);
     expect(firstTurn(e, at.toBo)).toMatchObject({ status: "running", stopRequested: false });
     e.commit("request.answer", { turnId: at.turnId, requestId: "shelf", answer: yes });
@@ -7039,10 +7108,10 @@ describe("proof that a call is the engine's own", () => {
       void mcp.callTool({ name: "ask_question", arguments: given }).catch(() => undefined);
       await asked;
       const turn = () => e.record.snapshot(taskId).turns[0];
-      e.clock.advance(10 * 60_000);
+      e.clock.work(10 * 60_000);
       expect(turn()).toMatchObject({ status: "running", stopRequested: false });
       report({ id: "other", status: "running", title: "Agent" });
-      e.clock.advance(3 * 60_000 + TURN_LIMIT_CHECK_MS);
+      e.clock.work(3 * 60_000 + TURN_LIMIT_CHECK_MS);
       await vi.waitFor(() => expect(turn()).toMatchObject({ stopReason: "limit" }));
     },
   );

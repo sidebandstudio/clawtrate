@@ -101,6 +101,7 @@ async function otherComputer(
   port?: number,
   turns?: ScriptStep[][],
   update?: StartEngineOptions["update"],
+  people?: boolean,
 ) {
   const engine = await startEngine({
     home,
@@ -110,6 +111,7 @@ async function otherComputer(
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
     ...(port === undefined ? {} : { port }),
     ...(update === undefined ? {} : { update }),
+    ...(people === undefined ? {} : { people }),
   });
   onTestFinished(() => engine.close());
   const owner = createEngineClient({
@@ -1939,13 +1941,15 @@ it("#6129: a chat that was open, closed and is then only previewed is left unrea
  * This Mac with the garden computer in use, its chat open in a window. `silence` makes the
  * connection it uses now one that is gone and not yet shown so: it reads open, and what is sent on
  * it from then on goes to `lost`, with nothing coming back; `deliver` first lets a frame through.
+ * With a `key`, it was joined by a link with that key, at its name on Tailscale.
  */
-async function silentlyGone() {
-  const other = await otherComputer(undefined, undefined, [
+async function silentlyGone({ people, key: shows }: { people?: boolean; key?: string } = {}) {
+  const turns: ScriptStep[][] = [
     [{ type: "say", pieces: ["Done"] }],
     [{ type: "say", pieces: ["Done"] }],
     [{ type: "say", pieces: ["Done"] }],
-  ]);
+  ];
+  const other = await otherComputer(undefined, undefined, turns, undefined, people);
   await seedOther(other.owner);
   const sealed = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
   /** The next write waits for `go`, once `asked`. */
@@ -1961,12 +1965,15 @@ async function silentlyGone() {
     },
   };
   const lost: Record<string, unknown>[] = [];
+  /** What went out on a connection that isn't gone. */
+  const went: string[] = [];
   let heard = () => {};
   let latest = { silent: false };
   const held: { hello: boolean; go: (() => void)[] } = { hello: false, go: [] };
   let deliver = (_frame: Record<string, unknown>) => false;
   const { runtime } = await app(await thisMac(), store, undefined, (url) => {
-    const socket = new WebSocket(url);
+    // Its names on Tailscale lead to it.
+    const socket = new WebSocket(url.includes(".ts.net") ? `ws://${other.host}/ws` : url);
     const state = { silent: false };
     latest = state;
     const send = socket.send.bind(socket);
@@ -1980,6 +1987,7 @@ async function silentlyGone() {
       // A new session's hello waits for the test; a code's goes.
       if (held.hello && frame.t === "hello" && !("pair" in frame))
         return void held.go.push(() => send(data));
+      went.push(data);
       send(data);
     }) as typeof socket.send;
     return new Proxy(socket, {
@@ -1999,7 +2007,13 @@ async function silentlyGone() {
   });
   const window = runtime.session({});
   onTestFinished(() => window.dispose());
-  expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+  /** A new code there, as a link with a `key` at a name on Tailscale. */
+  const keyed = async (key: string, name = "studio") => {
+    const { code } = (await other.owner.call("device.code.create", {})) as { code: string };
+    return engineLink(`${name}.example.ts.net`, code, undefined, key);
+  };
+  const first = shows === undefined ? await other.link() : await keyed(shows);
+  expect(await runtime.connect(first)).toEqual({ kind: "connected" });
   const key = await until(
     runtime.client.store,
     (state) =>
@@ -2016,6 +2030,8 @@ async function silentlyGone() {
     window,
     key,
     lost,
+    went,
+    keyed,
     held,
     holdWrite() {
       const asked = Promise.withResolvers<void>();
@@ -2177,5 +2193,179 @@ describe("a computer added again while its connection was already gone", () => {
     for (const go of at.held.go) go();
     expect(await removing).toEqual({ state: "removed" });
     await expect.poll(async () => (await at.other.devices()).length).toBe(0);
+  });
+});
+
+/** What `outcome` is, unless it takes longer than a few seconds. */
+const soon = (outcome: Promise<string>) =>
+  Promise.race([
+    outcome,
+    new Promise<string>((resolve) => setTimeout(() => resolve("still waiting"), 4_000)),
+  ]);
+
+const KEYS = ["k".repeat(43), "s".repeat(43)] as const;
+
+/**
+ * "Prune the hedge" is on its way there as the connection goes, and that engine then ends the
+ * sign-in. `came`: the engine got it, and only its answer was lost.
+ */
+async function endedThere(came: boolean, how?: Parameters<typeof silentlyGone>[0]) {
+  const at = await silentlyGone(how);
+  const id = at.runtime.client.state.botHomeId!;
+  at.silence((frame) => came && frame.kind === "message.send");
+  const { outcome } = await at.send("Prune the hedge");
+  if (came) await expect.poll(() => at.holds("Prune the hedge")).toBe(1);
+  // The window leaves the chat: from then on only a question about the message names it.
+  await at.window.apply({ type: "closeSession", key: at.key });
+  let said = false;
+  void outcome.then(() => (said = true));
+  const end = async () => {
+    await at.other.owner.call("device.revoke", { deviceId: at.runtime.pairings().get(id)! });
+    await until(
+      at.runtime.client.store,
+      (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+    );
+  };
+  /** Whether anything that went out since then names the message or its chat. */
+  const asked = () => at.went.some((data) => data.includes(at.key) || data.includes("Prune"));
+  return { ...at, id, outcome, end, asked, said: () => said };
+}
+
+describe("a computer added again after its engine ended the sign-in", () => {
+  it.each([
+    ["that never reached it comes back as one that couldn't be sent", false, BACK.lost, 0],
+    ["it did get stays in the chat, not given back", true, "unanswered", 1],
+  ] as const)("#8754: a message %s", async (_, came, becomes, held) => {
+    const at = await endedThere(came);
+    await at.end();
+    expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
+    expect(await at.outcome).toBe(becomes);
+    expect(await at.holds("Prune the hedge")).toBe(held);
+    expect(at.went.join("\n")).not.toContain("Prune the hedge");
+  });
+
+  it("#8754: another person's code there asks nothing about the message, which may have arrived", async () => {
+    const at = await endedThere(true, { people: true });
+    await at.end();
+    at.went.length = 0;
+    // Another Owner could read the chat, and end any device there.
+    const invite = { name: "Sam", role: "owner" };
+    const { code } = (await at.other.owner.call("person.invite", invite)) as { code: string };
+    expect(await at.runtime.connect(engineLink(at.other.host, code))).toEqual({
+      kind: "connected",
+    });
+    expect(await at.outcome).toBe(BACK.unsure);
+    expect(at.runtime.client.state.connection.ownersAlone).toBe(true);
+    expect(at.asked()).toBe(false);
+  });
+
+  it("#8754: at another address, the same engine by its key says that the message never came", async () => {
+    const at = await endedThere(false, { key: KEYS[0] });
+    await at.end();
+    expect(await at.runtime.connect(await at.keyed(KEYS[0], "attic"))).toEqual({
+      kind: "connected",
+    });
+    expect(await at.outcome).toBe(BACK.lost);
+    expect(at.asked()).toBe(true);
+  });
+
+  it("#8754: an engine with another key is asked nothing about the message, whatever id it says", async () => {
+    const at = await endedThere(true, { key: KEYS[0] });
+    await at.end();
+    at.went.length = 0;
+    expect(await at.runtime.connect(await at.keyed(KEYS[1]))).toEqual({ kind: "connected" });
+    expect(await at.outcome).toBe(BACK.unsure);
+    await until(at.runtime.client.store, ({ bots }) => bots.length > 0);
+    expect(at.asked()).toBe(false);
+  });
+
+  it("#8754: another Clawtrate at its address is asked nothing about the message", async () => {
+    const at = await endedThere(true);
+    await at.other.engine.close();
+    const next = await otherComputer(undefined, at.other.engine.port);
+    await until(
+      at.runtime.client.store,
+      (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+    );
+    at.went.length = 0;
+    expect((await at.runtime.connect(await next.link())).kind).not.toBe("failed");
+    expect(await at.runtime.forget(at.id)).toEqual({ state: "removed" });
+    expect(await at.outcome).toBe(BACK.unsure);
+    expect(at.asked()).toBe(false);
+  });
+
+  it("#8754: with no key kept, the engine at another address is asked nothing about the message", async () => {
+    const at = await endedThere(true);
+    await at.end();
+    at.went.length = 0;
+    const { code } = (await at.other.owner.call("device.code.create", {})) as { code: string };
+    expect(await at.runtime.connect(engineLink("attic.example.ts.net", code))).toEqual({
+      kind: "connected",
+    });
+    expect(await at.outcome).toBe(BACK.unsure);
+    expect(at.asked()).toBe(false);
+  });
+
+  it("#8754: a first message that makes its own chat may have arrived, said as soon as the sign-in ends", async () => {
+    const at = await endedThere(false);
+    const [bot] = at.runtime.client.state.bots;
+    const making = at.window
+      .apply({
+        type: "createTask",
+        botId: bot!.id,
+        text: "Order seeds",
+        label: null,
+        pastWeekLimit: true,
+      })
+      .then(
+        () => "made",
+        (error: Error) => error.message,
+      );
+    await expect.poll(() => JSON.stringify(at.lost)).toContain("Order seeds");
+    await at.end();
+    expect(await soon(making)).toBe(BACK.unsure);
+    // The one in a chat still waits for a new code.
+    expect(at.said()).toBe(false);
+  });
+
+  it("#8754: removed before its new session is in, the message may have arrived, said at once", async () => {
+    const at = await endedThere(false);
+    await at.end();
+    at.held.hello = true;
+    expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
+    await expect.poll(() => at.held.go.length).toBeGreaterThan(0);
+    const removing = at.runtime.forget(at.id);
+    expect(await soon(at.outcome)).toBe(BACK.unsure);
+    at.held.hello = false;
+    for (const go of at.held.go) go();
+    expect(await removing).toEqual({ state: "removed" });
+  });
+
+  it("#8754: a sign-in only another Clawtrate refused is ended on its own engine before the message is said to be unsent", async () => {
+    const at = await endedThere(false);
+    const { port } = at.other.engine;
+    await at.other.engine.close();
+    const between = await otherComputer(undefined, port);
+    await until(
+      at.runtime.client.store,
+      (state) => state.connection.error?.code === DEVICE_SESSION_ENDED,
+    );
+    await between.engine.close();
+    const back = await otherComputer(at.other.home, port);
+    expect(await back.devices()).toHaveLength(1);
+    expect(await at.runtime.connect(await back.link())).toEqual({ kind: "connected" });
+    expect(await at.outcome).toBe(BACK.lost);
+    expect((await back.devices()).map(({ id }) => id)).toEqual([at.runtime.pairings().get(at.id)]);
+  });
+
+  it("#8754: where the app quits before the new session is in, the message may have arrived", async () => {
+    const at = await endedThere(false);
+    await at.end();
+    at.held.hello = true;
+    void at.runtime.connect(await at.other.link());
+    await expect.poll(() => at.held.go.length).toBeGreaterThan(0);
+    expect(at.said()).toBe(false);
+    at.runtime.client.stop();
+    expect(await at.outcome).toBe(BACK.unsure);
   });
 });

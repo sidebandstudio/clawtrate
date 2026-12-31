@@ -12,6 +12,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_MENU_QUERY_CHARS,
   MAX_MENU_ROWS,
+  menuRowsOf,
   MAX_SHOWN,
   parseThreadLinkMarkdown,
   UNTITLED_THREAD,
@@ -41,6 +42,7 @@ import {
   type ClawtrateBridge,
   type LinkedThread,
   type Bot,
+  type ClawtrateState,
   type MenuRow,
   type MeantFor,
   type OutgoingMessage,
@@ -253,6 +255,7 @@ import {
   folderExplains,
   folderWords,
   openQuestion,
+  ON_ITS_WAY_WORDS,
   mustChoose,
   secretAsked,
   sendName,
@@ -307,6 +310,7 @@ import {
   storeQuotes,
   takeQuotes,
   useQuotes,
+  type HeldQuote,
   type QuotePlace,
 } from "./quotes.ts";
 import { OpenTaskContext } from "./cards/context.tsx";
@@ -647,14 +651,32 @@ export function followDraft(
   return text === drawn;
 }
 
+/** Whether a question is open in the chat of the draft `home`, as its engine lists that. */
+const asksIn = ({ botHomes, connection, tasksByBot }: ClawtrateState, home: string): boolean =>
+  (botHomes ?? [{ gatewayId: connection.gatewayId, tasksByBot }]).some((on) =>
+    Object.values(on.tasksByBot)
+      .flat()
+      .some(
+        (task) => task.waitingFor === "question" && home === `engine:${on.gatewayId}|${task.key}`,
+      ),
+  );
+
+/** A question the list alone tells of: which one it is, and whether it asks for a secret, isn't said. */
+const LISTED_ASK = { question: null, secret: false };
+
 /** What Edit gives back of a waiting message. */
 type TakenBack = Pick<
   BridgeResultByType["takeBackMessage"],
   "text" | "app" | "attachments" | "links" | "sendId"
 >;
 /** The copy of one that is on its way out of its chat, and the id it goes out under. */
-export type KeptEdit = Pick<ReturnType<typeof keepSend>, "kept" | "gone" | "leaves" | "settled"> & {
+export type KeptEdit = Pick<
+  ReturnType<typeof keepSend>,
+  "kept" | "gone" | "leaves" | "settled" | "goesInto"
+> & {
   id: string;
+  /** Its passages, as they go back: known again by their ids where the app ends meanwhile (#6623). */
+  quotes: readonly HeldQuote[];
   /** Asked for before under this id, and it isn't known yet what became of it. */
   again: boolean;
   /** Has it wait beside the box, taken back, until the box is free for it. False with none kept. */
@@ -676,7 +698,8 @@ export function keepEdit(
   how: { id?: string; at?: number; left?: number; paragraph?: true } = {},
 ): KeptEdit | null {
   if (!keepsFilesAway(scope)) return null;
-  const { words, quotes } = recalled(back.text);
+  const taken = recalled(back.text);
+  const quotes = heldAgain(taken.quotes, message.quotes);
   const { id = randomId(), at = Date.now(), left } = how;
   const home = draftHome(`${scope}|${taskKey}`);
   const files = filesBack(home, message.id, back).map(({ besideSecret, ...info }) => ({
@@ -687,7 +710,7 @@ export function keepEdit(
     ...(besideSecret && { besideSecret }),
   }));
   const kept = keepSend(home, {
-    ...{ id, at, edit: message.id, emptied: true, text: words, handTo: null },
+    ...{ id, at, edit: message.id, emptied: true, text: taken.words, handTo: null },
     ...(back.app && { app: back.app }),
     ...(queueFor !== null && { queueFor }),
     ...(left !== undefined && { left }),
@@ -695,7 +718,7 @@ export function keepEdit(
     chips: [],
     tasks: back.links ?? [],
     files,
-    quotes: heldAgain(quotes, message.quotes),
+    quotes,
   });
   // With no room to say why it is back, it stays kept, and its chat asks for it.
   const beside = () => {
@@ -703,8 +726,9 @@ export function keepEdit(
     endPrivate(home, message.id);
     return true;
   };
-  const { gone, leaves, settled } = kept;
-  return { id, again: how.id !== undefined, kept: kept.kept, gone, beside, leaves, settled };
+  const { gone, leaves, settled, goesInto } = kept;
+  const again = how.id !== undefined;
+  return { id, again, kept: kept.kept, gone, beside, leaves, settled, goesInto, quotes };
 }
 
 /**
@@ -716,10 +740,11 @@ export function keepTakenBack(
   place: QuotePlace,
   message: Pick<OutgoingMessage, "id" | "quotes">,
   back: TakenBack,
+  copy: Pick<KeptEdit, "goesInto" | "quotes"> | null = null,
 ): void {
   const home = draftHome(`${scope ?? ""}|${place.taskKey}`);
   const taken = recalled(back.text);
-  bringBack(place, taken.quotes, message.quotes);
+  putQuotesBack(place, copy?.quotes ?? heldAgain(taken.quotes, message.quotes));
   draftAnew(home);
   if (!typedHere(home) && !readDraft(home)) takeOver(home);
   const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
@@ -729,11 +754,13 @@ export function keepTakenBack(
   if (secretAnswerTo(home) !== null) kept.typed = typed.text;
   else if (kept.typed !== typed.text) writeWords(home, kept.typed, { answers: null });
   const front = kept.typed.trim() ? `${kept.refused}\n\n` : kept.refused;
+  // Finish addressing it before marking the text write. A later choice belongs to the person.
+  writeDraftHandTo(home, kept.handTo);
+  copy?.goesInto(home);
   writeWords(home, kept.typed.trim() ? front + kept.typed : front, {
     ...{ answers: null, message: true, meant: null },
     at: { from: 0, to: front.length },
   });
-  writeDraftHandTo(home, kept.handTo);
   writeDraftTasks(home, [...new Set([...(back.links ?? []), ...readDraftTasks(home)])]);
   const task = home.slice(home.indexOf("|") + 1);
   const ids = back.attachments.map(({ id }) => id);
@@ -1135,6 +1162,8 @@ type MenuState = {
   rows: MenuRow[] | null;
   /** Whether the gateway's answer held every matching row (fewer than `MAX_MENU_ROWS`). */
   complete: boolean;
+  /** Whether more of the bot's files may match than the answer holds (`MenuAnswer`). */
+  partial: boolean;
   error: string | null;
   /** The failed read's error itself, for the engine's "not available yet" (NotAvailable.tsx). */
   failure?: unknown;
@@ -1160,7 +1189,7 @@ function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string)
     return false;
   const loaded = state.query.toLowerCase();
   const typed = query.toLowerCase();
-  return state.complete ? typed.includes(loaded) : typed === loaded;
+  return state.complete && !state.partial ? typed.includes(loaded) : typed === loaded;
 }
 
 /**
@@ -1974,6 +2003,7 @@ export function Composer({
       from: Parameters<typeof restoreWords>[1],
       answers: string | null = null,
       question: string | null = null,
+      copy: KeptEdit | null = null,
     ) => {
       const home = draftHome(draftNow.current);
       const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
@@ -1982,13 +2012,14 @@ export function Composer({
       const begun = typed.text.trim() !== "" && !held;
       // A secret answer goes to no bot: no name goes in front of it.
       if (!held && back.typed !== typed.text) setText(back.typed, { answers: null });
+      setHandTo(back.handTo);
+      copy?.goesInto(home);
       if (answers !== null && begun) {
         // Never into a message: that one stays kept, and is back once the answer went.
         const { length } = back.refused;
         dictatedAt.current = { ...dictatedAt.current, start: length, end: length };
         setText(back.refused, { answers, at: { from: 0, to: length } });
       } else restoreWords(back.refused, from, answers, question);
-      setHandTo(back.handTo);
     },
     [restoreWords, setText, setHandTo],
   );
@@ -2045,7 +2076,7 @@ export function Composer({
     const listed = async ({ name, insert }: MenuRow) => {
       const query = name.slice(0, MAX_MENU_QUERY_CHARS);
       const read = { type: "readComposerMenu", key: taskKey, trigger: "/", query } as const;
-      return (await bridge.invoke(read)).some((row) => row.insert === insert);
+      return menuRowsOf(await bridge.invoke(read)).some((row) => row.insert === insert);
     };
     const settle = (still: boolean[]) => {
       // Sent before the answer came: its message goes as it was pressed.
@@ -2072,23 +2103,30 @@ export function Composer({
   );
   /**
    * Whether a message put in the box would be the answer to a question there. One that was queued
-   * behind that question goes in as that again, where the box has no answer yet.
+   * behind that question goes in as that again, where the box has no answer yet. One the person took
+   * out themselves (`edited`) goes ahead of an answer whose question has gone, as Edit puts it there.
    */
-  const boxAnswers = useCallback((queuedOn: string | null) => {
-    const home = draftHome(draftNow.current);
-    const words = readDraft(home).trim() !== "";
-    if (words && isSecretDraft(home)) return true;
-    const asks = asksNow.current;
-    if (asks === null) return false;
-    return words || asks.secret || queuedOn === null || asks.question !== queuedOn;
-  }, []);
+  const boxAnswers = useCallback(
+    (queuedOn: string | null, edited = false) => {
+      const home = draftHome(draftNow.current);
+      const words = readDraft(home).trim() !== "";
+      if (words && isSecretDraft(home)) return true;
+      // Once this box is gone it no longer hears of a question: the engine's list says.
+      const listed = !here.current && asksIn(bridge.getState(), home);
+      const asks = here.current ? asksNow.current : listed ? LISTED_ASK : null;
+      // An answer that was begun is one still with its question gone, or begun in another box.
+      if (asks === null) return words && !edited && draftAnswers(home) !== null;
+      return words || asks.secret || queuedOn === null || asks.question !== queuedOn;
+    },
+    [bridge],
+  );
   /**
    * Whether the box holds what a message for `to` can't go in with: an answer, or anything for
    * another bot, as either would then go where the other does.
    */
   const boxTaken = useCallback(
-    (to: HandTo | null, queuedOn: string | null) => {
-      if (boxAnswers(queuedOn)) return true;
+    (to: HandTo | null, queuedOn: string | null, apart = false, edited = false) => {
+      if (boxAnswers(queuedOn, edited)) return true;
       const home = draftHome(draftNow.current);
       // A send empties this window's box. Another window may since have filled it for a
       // different bot or a question. Leave the return beside that draft, also on a later retry.
@@ -2101,7 +2139,7 @@ export function Composer({
       if (kept.words.trim() && (otherAnswer || otherBot)) return true;
       const words = readDraft(home).trim() !== "";
       const goes = readDraftHandTo(home);
-      if (goes?.botId === to?.botId) return false;
+      if (!apart && goes?.botId === to?.botId) return false;
       const at = home.indexOf("|");
       return (
         words ||
@@ -2152,13 +2190,20 @@ export function Composer({
   );
   /** Null once it is in its chat or back in the box, else why it is back while it waits for that. */
   const comeBack = useCallback(
-    (send: KeptSend, became: Became, behind: boolean, mark: MarkReturn) => {
+    (
+      send: KeptSend,
+      became: Became,
+      behind: boolean,
+      mark: MarkReturn,
+      goesInto: (home: string) => void,
+    ) => {
       const home = draftHome(draftNow.current);
       // The app can end before the box is emptied, or while putting the message back.
       const returned = alreadyBack(send, readDraft(home));
       const there =
-        ((!send.emptied && stillHolds(home, send.text)) || returned) &&
-        readDraftHandTo(home)?.botId === send.handTo?.botId;
+        send.into === true ||
+        (((!send.emptied && stillHolds(home, send.text)) || returned) &&
+          readDraftHandTo(home)?.botId === send.handTo?.botId);
       if (became.found === "sent") {
         letGoIds(heldOf(send.files), bridge);
         if (!there || returned) return null;
@@ -2182,12 +2227,16 @@ export function Composer({
         keptOut.current = true;
         return why;
       }
-      if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
+      const edited = send.edit !== undefined;
+      if (!there && (behind || boxTaken(send.handTo, queuedOn, send.checking, edited))) return why;
+      // A completed write already had its recipient. Another window may have chosen one since.
       if (!there) {
         returnDraftApp(home, send.app);
         setHandTo(send.handTo);
-        if (send.text !== "")
+        if (send.text !== "") {
+          goesInto(home);
           restoreSent(send.at, send.text, (draft) => mark(draft, why), send.paragraph);
+        }
       }
       if (queuedOn !== null) queueAgain(queuedOn);
       const files = send.files.map(
@@ -2605,7 +2654,7 @@ export function Composer({
     const unread = boxOf.current !== draftKey && readDraft(draftKey) !== "";
     boxOf.current = draftKey;
     if (boxEmpty && !unread) {
-      boxEmptied(draftKey, boxAsks);
+      boxEmptied(draftKey, boxAsks, text);
       // The menu's choice was for the words that are gone. One in place of a secret stays.
       if (boxAsks !== null) setQueueFor((current) => (current === boxAsks ? null : current));
     } else boxBegun(draftKey, text);
@@ -2731,14 +2780,21 @@ export function Composer({
   // While a secret is asked for, whatever else keeps the box from answering now.
   const asks = secret !== null || (view.answers !== null && view.mode === "hold");
   const { queueQuestion } = view;
+  // Until the chat is read on this connection, the engine's list says whether a question is open.
+  const notRead = transcript?.status !== "ready" || transcript.behind === true;
+  const listAsks = useClawtrateSelector(
+    (state) => engine && notRead && asksIn(state, draftHome(draftKey)),
+  );
   useLayoutEffect(() => {
-    asksNow.current = asks ? { question: queueQuestion, secret: secret !== null } : null;
-  }, [asks, queueQuestion, secret]);
+    if (asks) asksNow.current = { question: queueQuestion, secret: secret !== null };
+    else asksNow.current = listAsks ? LISTED_ASK : null;
+  }, [asks, listAsks, queueQuestion, secret]);
   // What came back and waits for the box goes in once that is free. Also with no connection: the
   // host may have it on its way still, or have seen its end.
   const boxFree =
     !answering &&
     !asks &&
+    !listAsks &&
     handTo === null &&
     !holdsContent({ text, files, tokens, quotes, linked: taskKeys });
   const cameToWait = useSyncExternalStore(onKeptSends, sendsBack, sendsBack);
@@ -3249,7 +3305,7 @@ export function Composer({
       ) {
         const read = { type: "readComposerMenu", key: taskKey, trigger: "/" } as const;
         endLookups(draftKey);
-        rows = await look(bridge.invoke(read).catch(() => null));
+        rows = await look(bridge.invoke(read).then(menuRowsOf, () => null));
         // A page's edits may have gone meanwhile.
         if (!sameCommand() || goes()) return;
         const refusal =
@@ -3611,6 +3667,15 @@ export function Composer({
         // The browser lost its host, which may have it: it is asked for once that is back.
         const cut = error instanceof HostReplyLost;
         if (cut && keptSend?.leaves()) return;
+        // Take back after a lost reply can end the call before the engine settles the
+        // original send id. Keep its files with it, outside the next draft.
+        if (unsureSend(error) && goingTo === null && how !== "new-task" && keptSend) {
+          const pending =
+            asking && asked
+              ? [...taken, { ...attachedAs(asked), reading: { key: asking.file.key, page } }]
+              : taken;
+          if (keptSend.leaves(true, pending.map(asKept))) return;
+        }
         if (!cut && !unsureSend(error)) neverWent();
         const week = refusedWeekLimit(error);
         const reader =
@@ -3794,6 +3859,7 @@ export function Composer({
         rows:
           keepRows && current?.trigger === trigger && current.error === null ? current.rows : null,
         complete: false,
+        partial: keepRows && current?.trigger === trigger && current.partial,
         error: null,
         loading: true,
       }));
@@ -3825,8 +3891,9 @@ export function Composer({
         }),
         linkable,
       ]).then(
-        ([gatewayRows, links]) => {
+        ([answer, links]) => {
           if (asked !== menuRead.current) return;
+          const gatewayRows = menuRowsOf(answer);
           const keys = new Set(links.map(({ link }) => link.key));
           const rows = atMenuRows(
             gatewayRows,
@@ -3841,6 +3908,7 @@ export function Composer({
             query,
             rows,
             complete: gatewayRows.length < MAX_MENU_ROWS,
+            partial: gatewayRows !== answer,
             error: null,
             loading: false,
           };
@@ -3862,6 +3930,7 @@ export function Composer({
             query,
             rows: [],
             complete: false,
+            partial: false,
             error: error instanceof Error ? error.message : String(error),
             failure: error,
             loading: false,
@@ -3938,6 +4007,13 @@ export function Composer({
   // "@" typed: the closest matches first, before the menu is cut; it says when more matched.
   const atShown = picker?.trigger === "@" ? shownAt(matchedRows, picker.query) : null;
   const shownRows = atShown?.rows ?? matchedRows.slice(0, MAX_SHOWN);
+  const menuPartial =
+    atShown !== null &&
+    !atShown.more &&
+    picker!.query !== "" &&
+    menuRows?.trigger === "@" &&
+    menuRows.partial &&
+    (shownRows.length > 0 || !menuRows.loading);
   const menuLoading =
     picker !== null &&
     (menuRows === null ||
@@ -3954,14 +4030,18 @@ export function Composer({
     privateAnswer === null &&
     picker !== null &&
     !queryTooLong &&
-    (menuLoading || (menuRows !== null && menuRows.error !== null) || shownRows.length > 0);
+    (menuLoading ||
+      (menuRows !== null && menuRows.error !== null) ||
+      menuPartial ||
+      shownRows.length > 0);
   const watchCaret = (value: string, caret: number) => {
     // A menu query goes to the engine. Undo may just have put a secret back, before the next render.
     if (privateAnswer !== null || isSecretDraft(draftHome(draftNow.current)))
       return setPicker(null);
     // An "@" query goes on past a space only while it continues the open "@" menu and the list may
     // still hold a match: before it is read, while it may hold more than was read, or while a row
-    // read matches. A read that completed with nothing matching closes the menu, the words kept. A
+    // read matches; past the files searched, while the words before matched one. A read that
+    // completed with nothing matching closes the menu, the words kept. A
     // read of these words that failed keeps saying so, as no title can be told missing from it;
     // typing on closes it, the words kept.
     const continues = (phrase: string, start: number) =>
@@ -3972,6 +4052,9 @@ export function Composer({
         ? menuRows.query === phrase
         : menuRows.rows === null ||
           !menuRows.complete ||
+          (menuRows.partial &&
+            menuRows.query !== "" &&
+            menuRows.rows.some((row) => matches(row, menuRows.query))) ||
           menuRows.rows.some((row) => matches(row, phrase)));
     // "/" only at the start, and only while no skill or command is chosen (`menuAt`).
     const at = menuAt(value.slice(0, caret), tokens.length > 0 || handTo !== null, continues);
@@ -4700,16 +4783,19 @@ export function Composer({
           };
           return { ...kept, settled };
         }}
-        onTakenBack={(back) => {
+        onTakenBack={(back, copy) => {
           // Its passages come back as chips, ahead of any added since.
           returnDraftApp(draftHome(draftNow.current), back.app);
           const taken = recalled(back.text);
-          bringBack(place, taken.quotes, message.quotes);
+          putQuotesBack(place, copy?.quotes ?? heldAgain(taken.quotes, message.quotes));
           // Unsent words are never lost: an existing draft keeps its place, below them on the
           // engine, a blank line between, and the caret goes after them there.
           restoreMeant(
             { text: taken.words, handTo: null },
             engine ? "engine edit" : "gateway edit",
+            null,
+            null,
+            copy,
           );
           if (engine) {
             // It was a message, and stays one: the question isn't answered by it.
@@ -5332,7 +5418,7 @@ export function Composer({
                 </p>
               ) : menuRows.error ? (
                 <MenuFailed error={menuRows.error} failure={menuRows.failure} />
-              ) : (
+              ) : shownRows.length === 0 ? null : (
                 <ul
                   id="composer-menu"
                   role="listbox"
@@ -5386,6 +5472,11 @@ export function Composer({
                   data-testid="composer-menu-more"
                 >
                   {AT_MENU_WORDS.more(MAX_SHOWN)}
+                </p>
+              )}
+              {menuPartial && (
+                <p className="composer-menu-note" role="status" data-testid="composer-menu-partial">
+                  {AT_MENU_WORDS.partial}
                 </p>
               )}
             </div>
@@ -6186,7 +6277,7 @@ export function ShelfRow({
   /** On the engine, keeps a copy of what Edit takes out of the chat, before it does (`keepEdit`). */
   keep?: (back: TakenBack) => KeptEdit | null;
   /** Edit: the held message's words and files, held again, back where it was written. */
-  onTakenBack: (back: TakenBack) => void;
+  onTakenBack: (back: TakenBack, copy: KeptEdit | null) => void;
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
@@ -6308,7 +6399,7 @@ export function ShelfRow({
         reason: error instanceof Error ? error.message : String(error),
       });
     }
-    onTakenBack(back);
+    onTakenBack(back, kept);
     // On the disk in the draft before it goes from beside it.
     kept?.settled();
   };
@@ -6317,11 +6408,11 @@ export function ShelfRow({
   const going = message.onItsWay === true;
   const label = going
     ? message.unanswered
-      ? "Send unconfirmed"
+      ? ON_ITS_WAY_WORDS.unconfirmed
       : message.takingBack
         ? "Taking it back…"
         : message.carried === "waiting"
-          ? "Sends when reconnected"
+          ? ON_ITS_WAY_WORDS.unconfirmed
           : message.carried === "again"
             ? "Sending again…"
             : "Sending"

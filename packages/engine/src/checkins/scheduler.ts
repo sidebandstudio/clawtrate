@@ -60,12 +60,16 @@ export function createCheckInScheduler(options: {
   mayEnd?: (turnId: string) => boolean;
   /** The ids of the routine's files whose bytes are gone, of those not known to be. */
   lostFiles?: CheckFiles;
+  /** When the computer started: Clawtrate was closed for a run due since then, before `start()`. */
+  bootedAt?: number;
 }): CheckInScheduler {
-  const { record, clock, recheckBot, away, mayEnd, lostFiles } = options;
+  const { record, clock, recheckBot, away, mayEnd, lostFiles, bootedAt } = options;
   let cancel: (() => void) | undefined;
   let lastError: unknown;
   /** The last time the computer slept: two ticks came much further apart than `TICK_MS`. */
   let lastSleep: { from: number; to: number } | undefined;
+  /** When this began to look: nothing of Clawtrate's ran a routine due before it. */
+  let startedAt: number | undefined;
 
   const checking = new Map<string, AbortController>();
   const retry = new Map<string, number>();
@@ -141,7 +145,9 @@ export function createCheckInScheduler(options: {
         ...(checked && { scanAt: checked.startedAt }),
         ...away?.(botId),
         ...(last !== undefined && mayEnd?.(last) && { ends: last }),
-        ...(slept && slot > slept.from && slot <= slept.to && { asleep: true }),
+        ...(slept && { slept }),
+        ...(startedAt !== undefined &&
+          bootedAt !== undefined && { began: { bootedAt, startedAt } }),
         ...(lost.length > 0 && { lost }),
       },
       at: now,
@@ -153,7 +159,8 @@ export function createCheckInScheduler(options: {
       record.commit({ id: advance, kind: "checkin.advance", payload, at: now });
       return 0;
     }
-    const ran = fired.events.find((event) => event.kind === "checkin.ran");
+    // The missed runs it records come before the one it fires.
+    const ran = fired.events.findLast((event) => event.kind === "checkin.ran");
     return (ran?.payload.run as { status?: string } | undefined)?.status === "sent" ? 1 : 0;
   };
 
@@ -240,7 +247,9 @@ export function createCheckInScheduler(options: {
   return {
     tick,
     start() {
-      if (cancel === undefined) loop();
+      if (cancel !== undefined) return;
+      startedAt = clock.now();
+      loop();
     },
     stop() {
       cancel?.();

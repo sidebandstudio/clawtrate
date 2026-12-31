@@ -96,17 +96,29 @@ const QUIET = { items, runs: [], outbox: [], questions: [], pendingCards: [] } a
 async function box(
   engine: string,
   take: (command: BridgeCommand) => unknown,
-  transcript = QUIET,
+  transcript: object | null = QUIET,
   connected = true,
   appId?: string,
   subscriptions?: Promise<unknown>,
+  listedAsking = false,
 ) {
   const sent: BridgeCommand[] = [];
   const said: Omit<Notice, "id">[] = [];
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, gatewayId: engine, ...may };
   const apps = [{ id: "garden", name: "Garden", icon: "leaf", tint: "green" }];
-  const state = { ...initialState, connection, apps } as unknown as ClawtrateState;
+  /** As the engine lists the chat, with a question open there or none. */
+  const listed = (asks: boolean) => {
+    const waits = asks && { waitingFor: "question" };
+    return { ada: [{ key: "t1", botId: "ada", title: "Garden", ...waits }] };
+  };
+  const tasksByBot = listedAsking ? listed(true) : initialState.tasksByBot;
+  let state = { ...initialState, connection, apps, tasksByBot } as unknown as ClawtrateState;
+  const readers = new Set<() => void>();
+  const subscribe = (reader: () => void) => {
+    readers.add(reader);
+    return () => void readers.delete(reader);
+  };
   const invoke = async (command: BridgeCommand) => {
     if (command.type === "listArchived") return { tasks: [], more: false };
     if (command.type === "listAskableSubscriptions") return subscriptions;
@@ -122,7 +134,7 @@ async function box(
     return take(command);
   };
   const bridge = {
-    ...{ getState: () => state, subscribe: () => none },
+    ...{ getState: () => state, subscribe },
     info: { kind: "desktop", engine: !!subscriptions },
     ...{ invoke, send: invoke },
   } as unknown as ClawtrateBridge;
@@ -138,8 +150,12 @@ async function box(
         value: { ...value, bot: none } as never,
         children: createElement(Composer, {
           ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
-          ...{ gatewayId: engine, taskKey: "t1", transcript, canAnswer: true },
-          recordedQuestions: online && "questions" in transcript ? transcript.questions : undefined,
+          ...{ gatewayId: engine, taskKey: "t1", canAnswer: true },
+          transcript: transcript ?? undefined,
+          recordedQuestions:
+            online && transcript !== null && "questions" in transcript
+              ? transcript.questions
+              : undefined,
           appId,
           ...{ connected: online, newTasks: true, notesHost: {}, quoteWrap: {}, notices },
           ...{ limits: null, focusRef: { current: null }, onAnnounce: none, onReview: none },
@@ -218,11 +234,30 @@ async function box(
     goesTo: () => readDraftHandTo(`engine:${engine}|t1`)?.name ?? null,
     placeholder: () => (field() as unknown as { placeholder: string }).placeholder,
     close: () => act(() => tree.unmount()),
+    /** The engine lists the chat with a question open there, or with none any more. */
+    async asked(asks = true) {
+      state = { ...state, tasksByBot: listed(asks) } as unknown as ClawtrateState;
+      await act(() => readers.forEach((reader) => reader()));
+      await looked();
+    },
+    /** The chat is read, or has changed. */
+    async chat(now: object) {
+      transcript = now;
+      await act(() => tree.update(drawn(connected)));
+      await looked();
+    },
   };
 }
 const JUNIPER = { botId: "juniper", name: "Juniper", insert: "@Juniper" };
 const sends = (sent: BridgeCommand[]) =>
   sent.flatMap((command) => (command.type === "sendMessage" ? [command] : []));
+/** Right as the first message is out, before React draws again. No timer could end a wait for it. */
+async function out(sent: BridgeCommand[]) {
+  for (let turn = 0; sends(sent).length === 0; turn += 1) {
+    if (turn === 1_000) throw new Error("The message never went out.");
+    await null;
+  }
+}
 
 it("#5864: a message is kept with all it holds before its box is empty, and until its engine has it", async () => {
   const engine = engineId();
@@ -317,9 +352,11 @@ it("#5864: words that are a secret's answer are never kept", async () => {
   expect(sendings()).toEqual([]);
   // Nor once it was refused and goes again.
   await at.close();
-  const again = await box(engine, () => Promise.reject(new Error("Not now.")));
   writeDraft(`engine:${engine}|t1`, "hunter2", true);
+  const again = await box(engine, () => Promise.reject(new Error("Not now.")));
   await again.press();
+  await again.press();
+  expect(sends(again.sent)).toHaveLength(2);
   expect(writes.filter((each) => each.includes(SENDING))).toEqual([]);
   await again.close();
 });
@@ -700,6 +737,118 @@ it.each([
     await later.close();
   },
 );
+
+it.each([
+  ["refused", "its box is still empty"],
+  ["refused", "its answer is begun"],
+  ["asked for", "its box is still empty"],
+  ["asked for", "its answer is begun"],
+])(
+  "#6206: a message %s once its chat was left waits beside a question that came meanwhile, while %s",
+  async (how, then) => {
+    const engine = engineId();
+    if (how === "asked for") left(engine, { emptied: true });
+    const answer = Promise.withResolvers<unknown>();
+    const at = await box(engine, () => answer.promise);
+    if (how === "refused") {
+      await at.type("Water the beds");
+      await at.press();
+    }
+    await at.close();
+    await at.asked();
+    const comesBack = async () => {
+      await act(async () =>
+        how === "refused"
+          ? answer.reject(new Error("Not now."))
+          : answer.resolve({ found: "not-sent" }),
+      );
+      await looked();
+    };
+    const begun = then === "its answer is begun" ? "The north one" : "";
+    if (begun === "") await comesBack();
+    const open = await box(engine, none, asking());
+    if (begun !== "") {
+      await open.type(begun);
+      await comesBack();
+    }
+    expect(open.words()).toBe(begun);
+    expect(sendings()).toMatchObject([{ text: "Water the beds", said: {} }]);
+    await open.type("The south one");
+    await open.press();
+    expect(open.sent).toMatchObject([{ type: "answerQuestion" }]);
+    await open.close();
+    // The question is over.
+    const later = await box(engine, none);
+    expect(later.words()).toBe("Water the beds");
+    expect(sendings()).toEqual([]);
+    await later.close();
+  },
+);
+
+/** A refused message that waits beside a question, and the answer begun to that, in a chat left since. */
+const leftAsking = async (engine: string, begun: string) => {
+  left(engine, {
+    emptied: true,
+    said: { title: "Couldn't send this message.", reason: "Not now." },
+  });
+  const at = await box(engine, none, asking());
+  if (begun !== "") await at.type(begun);
+  expect(at.words()).toBe(begun);
+  expect(sendings()).toHaveLength(1);
+  await at.close();
+};
+const BEHIND = { ...QUIET, status: "ready", behind: true };
+
+it.each([
+  ["isn't read yet", "its box is empty", null],
+  ["isn't read yet", "its answer is begun", null],
+  ["is from before the connection came back", "its box is empty", BEHIND],
+  ["is from before the connection came back", "its answer is begun", BEHIND],
+])(
+  "#6206: a waiting message stays beside an open question in a chat opened again that %s, while %s",
+  async (_how, then, unread) => {
+    const engine = engineId();
+    const begun = then === "its answer is begun" ? "The north one" : "";
+    await leftAsking(engine, begun);
+    const again = await box(engine, none, unread, true, undefined, undefined, true);
+    expect(again.words()).toBe(begun);
+    expect(sendings()).toHaveLength(1);
+    await again.chat(asking());
+    expect(again.words()).toBe(begun);
+    expect(sendings()).toHaveLength(1);
+    await again.type("The south one");
+    await again.press();
+    expect(again.sent).toMatchObject([{ type: "answerQuestion" }]);
+    await again.asked(false);
+    await again.chat(QUIET);
+    expect(again.words()).toBe("Water the beds");
+    expect(sendings()).toEqual([]);
+    await again.close();
+  },
+);
+
+it("#6206: a waiting message is in its box once the engine lists no question, before the chat is read", async () => {
+  const engine = engineId();
+  await leftAsking(engine, "");
+  const again = await box(engine, none, null, true, undefined, undefined, true);
+  expect(again.words()).toBe("");
+  await again.asked(false);
+  expect(again.words()).toBe("Water the beds");
+  expect(sendings()).toEqual([]);
+  await again.close();
+});
+
+it("#6206: a waiting message stays apart from a begun answer whose question has gone, until the box is empty", async () => {
+  const engine = engineId();
+  await leftAsking(engine, "The north one");
+  const again = await box(engine, none);
+  expect(again.words()).toBe("The north one");
+  expect(sendings()).toMatchObject([{ text: "Water the beds" }]);
+  await again.type("");
+  expect(again.words()).toBe("Water the beds");
+  expect(sendings()).toEqual([]);
+  await again.close();
+});
 
 it.each(["refused", "asked for"])(
   "#5864: one that is %s is on the disk as a draft before it is kept no more",
@@ -1268,7 +1417,7 @@ it("#5864: a second Enter before the emptied box is drawn sends nothing again", 
   await act(async () => {
     first();
     // Right as the first is out, before React draws the box without its words.
-    while (sends(at.sent).length === 0) await null;
+    await out(at.sent);
     second();
   });
   expect(sends(at.sent)).toHaveLength(1);
@@ -1394,7 +1543,7 @@ it("#5864: the same words typed behind a message before it is out are the next o
   const early = at.enter();
   await act(async () => {
     read.resolve();
-    while (sends(at.sent).length === 0) await null;
+    await out(at.sent);
     early();
   });
   expect(sends(at.sent)).toHaveLength(1);
@@ -2345,6 +2494,72 @@ const drafted = (engine: string) => ({
   to: readDraftHandTo(`engine:${engine}|t1`),
   files: keptFilesOf(`engine:${engine}`, "t1").map(({ info }) => info?.id),
 });
+it.each(["sent", "not-sent"] as const)(
+  "#6470: Take back after a lost answer keeps the file and newer draft separate across restart until %s",
+  async (found) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    ordinary(engine);
+    const other = `engine:${engine}|t2`;
+    writeDraft(other, "Another task");
+    const at = await box(engine, (command) => {
+      if (command.type === "sendMessage") throw unanswered();
+      if (command.type === "findSent") return { found: "unsure" };
+    });
+    await at.press();
+    const [command] = sends(at.sent);
+    expect(command).toMatchObject({ text: "Still typing", attachmentIds: ["mine"] });
+    const sendId = command!.sendId;
+    expect(sendId).toBeTruthy();
+    expect(waitingSends([home])).toMatchObject([
+      { asked: true, send: { id: sendId, files: [{ info: { id: "mine" } }] } },
+    ]);
+    expect(at.value()).toBe("");
+    await at.online(false);
+    await at.type("A new draft");
+    await at.close();
+    const again = await box(engine, () => ({ found }));
+    expect(again.sent).toContainEqual({ type: "findSent", key: "t1", sendId });
+    expect(sends(again.sent)).toEqual([]);
+    expect(drafted(engine)).toEqual({ words: "A new draft", to: null, files: [] });
+    await again.type("");
+    expect(drafted(engine)).toEqual(
+      found === "sent"
+        ? { words: "", to: null, files: [] }
+        : { words: "Still typing", to: null, files: ["mine"] },
+    );
+    expect(readDraft(other)).toBe("Another task");
+    expect(sendings()).toEqual([]);
+    await again.close();
+  },
+);
+
+it.each(["typed", "returned", "returned at quota"])(
+  "#6470: a checked send with identical words in the draft stays separate only when %s",
+  async (how) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    const words = "Water the beds";
+    left(engine, {
+      checking: true,
+      ...(how !== "returned at quota" && { emptied: true as const }),
+      ...(how !== "typed" && { back: words.length }),
+      ...(how === "returned" && { said: CAME_BACK["not-sent"] }),
+    });
+    kept.set(ENTRY + home, entryValue(words, null));
+    const at = await box(engine, () => ({ found: how === "typed" ? "not-sent" : "unsure" }));
+    expect(at.words()).toBe(words);
+    if (how === "typed") {
+      expect(sendings()).toMatchObject([{ checking: true, said: {} }]);
+      await at.type("");
+      expect(at.words()).toBe(words);
+    }
+    expect(sendings()).toEqual([]);
+    expect(sends(at.sent)).toEqual([]);
+    await at.close();
+  },
+);
+
 const lostReply = () => new HostReplyLost();
 /** Loses the answer to each take-back named here, counted from the first, once it is done. */
 const losing = (...which: number[]) => {

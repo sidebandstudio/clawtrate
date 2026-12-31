@@ -55,13 +55,19 @@ const on = (state: ClawtrateState) =>
     info: { kind: "desktop" },
     speech: { choice: {}, services: { now: () => ({ offered: ["openai"] }) } },
   }) as unknown as ClawtrateBridge;
-function pressed(link: PlaceLink, shown: ClawtrateState, now = shown) {
+function pressed(link: PlaceLink, shown: ClawtrateState, now = shown, appUpdate = true) {
   const opened: string[] = [];
-  openPlace(link, shown, on(now), {
-    settings: (section, _, row) => opened.push(row ? section + "/" + row : section),
-    account: (id) => opened.push("account/" + id),
-    agent: (id) => opened.push("agent/" + id),
-  });
+  openPlace(
+    link,
+    shown,
+    on(now),
+    {
+      settings: (section, _, row) => opened.push(row ? section + "/" + row : section),
+      account: (id) => opened.push("account/" + id),
+      agent: (id) => opened.push("agent/" + id),
+    },
+    appUpdate,
+  );
   return opened;
 }
 
@@ -71,7 +77,7 @@ it("#8570: every app link opens its page or control without starting the action"
     [{ place: "current-computer" }, "gateway/machine-page"],
     [{ place: "computer", app, id: "there" }, "gateway/saved-computer-there"],
     [{ place: "paired-devices" }, "gateway/paired-devices"],
-    [{ place: "add-computer" }, "gateway/add-computer-button"],
+    [{ place: "add-computer", app }, "gateway/add-computer-button"],
     [{ place: "subscription", id: "work" }, "account/codex:work"],
     [{ place: "confirm-folder", id: "second" }, "account/codex:second"],
     [{ place: "agent", id: "claude" }, "agent/claude"],
@@ -79,7 +85,7 @@ it("#8570: every app link opens its page or control without starting the action"
     [{ place: "add-subscription" }, "accounts/add-subscription-button"],
     [{ place: "speech-key", app, id: "openai" }, "voice/speech-service-openai"],
     [{ place: "usage" }, "usage"],
-    [{ place: "appearance" }, "appearance"],
+    [{ place: "appearance", app }, "appearance"],
     [{ place: "updates", app }, "updates"],
   ];
   expect(places.map(([target]) => target.place).sort()).toEqual(Object.keys(PLACE_LABELS).sort());
@@ -123,7 +129,7 @@ it("#8570: a foreign or removed item, a new connection and lost rights all stop 
     expect(pressed(link, state)).toEqual([]);
   const now = here();
   now.connection.hello++;
-  expect(pressed({ engine, place: "appearance" }, state, now)).toEqual([]);
+  expect(pressed({ engine, place: "appearance", app }, state, now)).toEqual([]);
   const lost = here();
   lost.connection.onlyReads = true;
   for (const target of [
@@ -139,6 +145,43 @@ it("#8570: a foreign or removed item, a new connection and lost rights all stop 
   expect(pressed({ engine, place: "confirm-folder", id: "second" }, state, changed)).toEqual([]);
   changed.botHomes![1]!.replaced = true;
   expect(pressed({ engine, place: "computer", app, id: "there" }, state, changed)).toEqual([]);
+});
+
+it("#8805: owner access on another computer never substitutes for the desktop app that was asked", () => {
+  const state = here();
+  delete state.connection.pairingId;
+  const targets = [
+    { place: "computer", id: "there" },
+    { place: "speech-key", id: "openai" },
+    { place: "updates" },
+    { place: "appearance" },
+    { place: "add-computer" },
+  ] as const;
+  for (const target of targets) {
+    expect(pressed({ engine, app: "local", ...target }, state)).toEqual([]);
+    expect(pressed({ engine, app, ...target }, here(), state)).toEqual([]);
+  }
+  state.connection.bundledEngine = true;
+  state.botHomes![0]!.kind = "here";
+  expect(pressed({ engine, app: "local", place: "speech-key", id: "openai" }, state)).toEqual([
+    "voice/speech-service-openai",
+  ]);
+  expect(pressed({ engine, place: "appearance" }, state)).toEqual([]);
+  expect(pressed({ engine, place: "add-computer" }, state)).toEqual([]);
+});
+
+it("#8805: an app update needs that app's action and an engine update needs that engine's action", () => {
+  const state = here();
+  const update = { engine, place: "updates" } as const;
+  expect(pressed(update, state)).toEqual([]);
+  expect(pressed({ ...update, app }, state, state, false)).toEqual([]);
+  expect(pressed({ ...update, app: "another" }, state)).toEqual([]);
+  state.connection.serverVersion = "1.0.0";
+  state.engineUpdate = { phase: "available", current: "1.0.0", newest: "1.0.1" };
+  expect(pressed(update, state)).toEqual(["updates"]);
+  expect(pressed({ ...update, app }, state, state, false)).toEqual([]);
+  state.connection.onlyReads = true;
+  expect(pressed(update, state)).toEqual([]);
 });
 
 it("#8570: a reply shows the app's label and gives no button to a device without access", () => {

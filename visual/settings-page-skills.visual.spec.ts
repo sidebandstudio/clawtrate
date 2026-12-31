@@ -2,6 +2,8 @@
 // page with its bots and its text, the question about a bot that has its own of that name, what a
 // bot changed for itself, and a new skill. The skills are made up (apps/desktop/src/fixture/skills.ts); the fixture shares, turns on
 // and refuses as the engine does.
+import { SKILL_NEEDS_CHECK } from "../packages/core/src/index.ts";
+import { olderEngine } from "./feature-update-helpers.ts";
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -10,6 +12,7 @@ import {
   OTTO_DISK,
   picture,
   settingsPage,
+  settle,
   SIZES,
   THEMES,
   type Theme,
@@ -97,6 +100,28 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
 for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
   test.describe(`failed skill removals in Settings at ${size.name}`, () => {
     test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#8666: a checked deletion of a shared skill can lead the owner to Updates without deleting it", async ({
+      page,
+    }) => {
+      const skills = await openSkills(page, "dark");
+      await olderEngine(page, "deleteSharedSkill", SKILL_NEEDS_CHECK);
+      await skills
+        .getByRole("group", { name: "Shared" })
+        .getByRole("button", { name: /^trip-costs/u })
+        .click();
+      await skills.getByRole("button", { name: "Delete skill" }).click();
+      const ask = page.getByRole("alertdialog", { name: "Delete trip-costs?" });
+      await ask.getByRole("button", { name: "Delete" }).click();
+      const alert = ask.getByRole("alert");
+      const view = alert.getByRole("button", { name: "View engine updates" });
+      await expect(view).toBeVisible();
+      await settle(page);
+      await expect(alert).toHaveScreenshot(`shared-skill-remove-needed-dark-${size.name}.png`);
+      await view.click();
+      await expect(ask).toBeHidden();
+      await expect(settingsPage(page).getByTestId("updates-computers")).toContainText("9.1.0");
+    });
 
     test("#2112: Skills names the bot that kept a copy after Off and Delete", async ({ page }) => {
       const skills = await openSkills(page, "dark", "removal");

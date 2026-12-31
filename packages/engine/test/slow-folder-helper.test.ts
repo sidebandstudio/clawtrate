@@ -455,6 +455,42 @@ describe("the Windows folder helper, when PowerShell starts slowly", () => {
     release();
   });
 
+  it("#8703: a look nobody waits for starts a helper that failed once more, after its rest, and reads only once it answers", async () => {
+    const lost = async () => {
+      const turn = helper.prepareReports();
+      Helper.all.at(-1)!.ready();
+      const release = await turn;
+      Helper.answer = -1;
+      expect(helper.verifyPaths(top.path, top.whole!)!(["plan.md"], [entry])).toBeUndefined();
+      expect(Helper.all.at(-1)!.stopped).toBe(true);
+      release();
+    };
+    await lost();
+    const read = vi.fn(() => "read");
+    let look = helper.onceHelperAnswers(read);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(Helper.all).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Helper.all).toHaveLength(2);
+    expect(await settled(look)).toBe(false);
+    // Asked something it refuses before anything is read.
+    Helper.answer = 1;
+    Helper.all[1]!.ready();
+    expect(await look).toBe("read");
+    expect(Helper.all[1]!.asked).toEqual(["check"]);
+    // One that answers is asked again without another start; one that doesn't is left.
+    expect(await helper.onceHelperAnswers(read)).toBe("read");
+    expect(Helper.all).toHaveLength(2);
+    Helper.answer = -1;
+    expect(await helper.onceHelperAnswers(read)).toBeUndefined();
+    look = helper.onceHelperAnswers(read);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(await look).toBeUndefined();
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(Helper.all).toHaveLength(3);
+  });
+
   it("#6068: a refusal, or a path that is never one in the folder, is not taken for a missing answer", async () => {
     const turn = helper.prepareReports();
     Helper.all[0]!.ready();

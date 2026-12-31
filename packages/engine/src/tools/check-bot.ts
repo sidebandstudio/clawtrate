@@ -10,7 +10,7 @@ import { clockTime } from "../checkins/commands.ts";
 import { readHelp, type HelpSources } from "../help.ts";
 import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
-import { needsSubscription, whyNotRunnable } from "../turns/commands.ts";
+import { needsSubscription, NOT_SAVED_LINE, whyNotRunnable } from "../turns/commands.ts";
 import { wordsMayManage } from "../turns/speaker.ts";
 import type { StateView, Turn } from "../types.ts";
 import {
@@ -24,7 +24,7 @@ import {
 import { botInstalls } from "./install-agent.ts";
 import { botNamed } from "./message-bot.ts";
 import type { SettingTarget } from "../setting-refusal.ts";
-import { agentRow, opensSignIn, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
+import { agentRow, opensSignIn, refusedCopy, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
 import { defineTool, NO_TURN, refuse, type ToolContext, type ToolPrograms } from "./tool.ts";
 
 /** What the engine's own look has besides the programs, once its server listens (`readHelp`). */
@@ -53,6 +53,33 @@ export const CHECK_BOT_WORDS = {
     "This is still wrong after your repair. Don't try another one: tell the person what you found " +
     "and what you did, and stop.",
 } as const;
+
+/** Said with any of those when the card of the bot's newest failed run says it. */
+export const CHECK_FIRST =
+  "Tell the person to check what the bot did before they send it again. Don't send it yourself.";
+/** Said ahead of that when the bot may not have got the message at all. */
+export const MAYBE_GIVEN = "It isn't known whether the bot got that message.";
+
+/** What stands for the words above that end in Try again, beside `CHECK_FIRST`. */
+const UNTRIED: Readonly<Record<string, string>> = {
+  [CHECK_BOT_WORDS.unclear]:
+    "Tell the person what you found. check_for_update says whether a newer Clawtrate is out.",
+  [CHECK_BOT_WORDS.worked]: "The repair worked. Tell the person what you did.",
+};
+
+/**
+ * What is said where the card of the failed `turn` says to check what the bot did before it is sent
+ * again. The rest of the run couldn't be saved, or its computer disconnected during it, or its program
+ * ended before it showed that it had the message, or it is the turn of a message or an answer that
+ * was given to a run and that nothing more was heard of, so it never began.
+ */
+function checkFirst(turn: Turn | undefined): string | undefined {
+  if (turn?.failureMessage === NOT_SAVED_LINE || turn?.failureKind === "machine-away")
+    return CHECK_FIRST;
+  if (turn?.failureDetail === undefined || !turn.handed) return undefined;
+  const maybe = turn.failureKind === "process-ended" || turn.startedAt === null;
+  return maybe ? `${MAYBE_GIVEN} ${CHECK_FIRST}` : undefined;
+}
 
 /** What a look found: what is wrong, each with what can be done, and what isn't known. */
 interface Found {
@@ -90,9 +117,10 @@ const ENDED: Readonly<Record<FailureKind, (program: string) => string>> = {
 };
 
 /** A free-text reason stays in the chat. It may contain the program's own words. */
-function endOf(turn: Turn, program: string): string {
+function endOf(turn: Turn, program: string, refused = false): string {
   if (turn.stopReason === "limit") return "Clawtrate stopped it at its time limit";
   const kind = turn.failureKind ?? "other";
+  if (kind === "not-found" && refused) return `Clawtrate found no ${program} it could start`;
   if (kind === "other" && turn.failureMessage?.trim()) return "the chat it ran in shows the reason";
   return ENDED[kind](program);
 }
@@ -127,7 +155,7 @@ function cantStart(state: StateView, bot: BotRow): { line: string; choose?: true
 
 /** The program, on the engine's computer. */
 function program(
-  { agent, state }: HelpAnswer["agents"][number],
+  { agent, state, launcherRefused }: HelpAnswer["agents"][number],
   context: ToolContext,
   programs: ToolPrograms,
   answer: HelpAnswer,
@@ -141,10 +169,12 @@ function program(
     "needs-plan": () => found.wrong.push(`${name} is signed in ${on} but needs a paid plan.`),
     "not-found": () =>
       found.wrong.push(
-        `${name} isn't installed ${on}. ` +
-          (botInstalls(agent) && agentRow(programs, agent)?.canInstall === true
-            ? `install_agent, agent ${agent}, installs it.`
-            : "Only the person can install it."),
+        launcherRefused
+          ? `${refusedCopy(agent)}. Only the person can install one it can start.`
+          : `${name} isn't installed ${on}. ` +
+              (botInstalls(agent) && agentRow(programs, agent)?.canInstall === true
+                ? `install_agent, agent ${agent}, installs it.`
+                : "Only the person can install it."),
       ),
     "not-signed-in": () =>
       found.wrong.push(
@@ -348,6 +378,7 @@ export const checkBot = defineTool({
         : well && turn === undefined
           ? CHECK_BOT_WORDS.well
           : CHECK_BOT_WORDS.unclear;
+    const first = checkFirst(turn);
     const subscription = record.view((state) => state.subscription(now.subscription));
     const section = (title: string, lines: readonly string[]) =>
       lines.length === 0 ? [] : [title, ...lines.map((line) => `- ${line}`)];
@@ -368,14 +399,16 @@ export const checkBot = defineTool({
       ...(turn
         ? [
             `Its newest run that ${limit ? "was cut short" : "failed"}, ` +
-              `${at(turn.endedAt ?? turn.createdAt)}: ${endOf(turn, AGENT_NAMES[row.agent])}.` +
+              `${at(turn.endedAt ?? turn.createdAt)}: ${endOf(turn, AGENT_NAMES[row.agent], answer.agents[0]?.launcherRefused)}.` +
               (failed.since ? " A later run of it finished." : ""),
           ]
         : []),
       // A time limit is a stop. There is no failed message to try again.
       limit && (next === CHECK_BOT_WORDS.unclear || next === CHECK_BOT_WORDS.worked)
         ? "Tell the person what you found."
-        : next,
+        : first === undefined
+          ? next
+          : `${first} ${UNTRIED[next] ?? next}`,
     ].join("\n");
     return found.setting ? { text, setting: found.setting } : text;
   },

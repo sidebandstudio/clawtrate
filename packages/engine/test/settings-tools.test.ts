@@ -541,6 +541,24 @@ describe("a bot's tools for Settings › Providers", () => {
     );
   });
 
+  it("#5684: set_bot_model and add_subscription say that Codex is there and can't be started, never that it is missing", async () => {
+    const s = await settings();
+    s.asked();
+    const context = s.context();
+    const programs = context.programs!;
+    const refused = { state: "not-found", launcherRefused: true } as const;
+    const list = () =>
+      programs.list().map((row) => (row.agent === "codex" ? { ...row, ...refused } : row));
+    const there = { ...context, programs: { ...programs, list } };
+    const cant = "Codex is on the bot's computer, but Clawtrate can't start that copy";
+    expect(await s.run(setBotModel, { subscription: "codex", model: "default" }, there)).toBe(
+      `Ada now runs on Codex, with the model Codex picks. Ada can't answer. ${cant}.`,
+    );
+    expect(await s.run(addSubscription, { agent: "codex", name: "Side" }, there)).toEqual({
+      refused: `${cant}, so a subscription can't be added for it.`,
+    });
+  });
+
   it("#5402: list_subscriptions says what to know of a free model before it is chosen", async () => {
     const s = await settings({ claude: true, codex: true, kiro: true }, { kiro: true });
     s.models.kiro = [
@@ -568,6 +586,29 @@ describe("a bot's tools for Settings › Providers", () => {
     expect(s.record.view((state) => state.task(s.taskId))).toMatchObject({
       ...{ model: null, effort: null },
     });
+  });
+
+  it("#8890: set_bot_model says when the chat it was asked in keeps a model of its own", async () => {
+    const s = await settings({ claude: true, codex: true });
+    await s.run(listSubscriptions, {});
+    s.commit("task.model.set", { taskId: s.taskId, model: "sonnet", effort: "low" });
+    const kept =
+      " This task has its own model, sonnet (Sonnet), and its own effort, low, which it keeps: Ada's holds in its other tasks and new ones.";
+    const opus = { subscription: "claude", model: "opus" };
+    const changed = await s.run(setBotModel, opus);
+    expect(changed).toContain(kept);
+    expect(await s.run(setBotModel, opus)).toBe(
+      `Ada already runs on that: nothing changed.${kept}`,
+    );
+    s.commit("task.model.set", { taskId: s.taskId, model: null, effort: "low" });
+    expect(await s.run(setBotModel, { subscription: "claude", model: "sonnet" })).toContain(
+      " This task has its own effort, low, which it keeps:",
+    );
+    s.commit("task.model.set", { taskId: s.taskId, model: "sonnet", effort: null });
+    expect(await s.run(setBotModel, { ...opus, bot: "bo" })).not.toContain("This task");
+    expect(await s.run(setBotModel, { subscription: "codex", model: "gpt-b" })).not.toContain(
+      "This task",
+    );
   });
 
   it("#4093: set_bot_model takes default only where a turn runs with no model chosen", async () => {

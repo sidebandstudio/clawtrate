@@ -773,6 +773,26 @@ describe("a bot's question card in a chat on the engine", () => {
     expect(drafts.aside(place)).toBe("Keep this message");
   });
 
+  it("#6256: in a helper's card, an option chosen after typing is marked, and Send sends the options and not the words", async () => {
+    const { chat, renderer, runtime, target } = await helperChat([
+      { ...ASKING[0]!, several: true } as ScriptStep,
+    ]);
+    await waitForScreen(() => all(renderer, "question-own").length === 1);
+    const place = runtime.drafts.place(chat.me.client.state.connection, target.key).key;
+    await act(async () => one(renderer, "question-own").props.onChangeText("Old bridge"));
+    await press(one(renderer, "question-option-A"));
+    expect(one(renderer, "question-own").props.value).toBe("");
+    expect(runtime.drafts.questionId(place)).toBeNull();
+    expect(textOf(one(renderer, "question-progress"))).toBe("1 chosen");
+    await press(one(renderer, "question-option-B"));
+    expect(textOf(one(renderer, "question-progress"))).toBe("2 chosen");
+    await press(one(renderer, "question-send"));
+    await waitForScreen(() => chat.sent("request.answer").length > 0);
+    expect(chat.sent("request.answer")).toMatchObject([
+      { answer: { optionIds: ["lake", "ridge"] } },
+    ]);
+  });
+
   it("#8202: a private answer survives folding but is never saved for another launch", async () => {
     const { renderer, runtime, target, chat, storage } = await helperChat([
       { ...ASKING[0]!, secret: true } as ScriptStep,
@@ -2314,9 +2334,16 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     await settle(() => transcript().outbox.length === 0);
     await settle(() => all(renderer, "composer-notice").length === 1);
     expect(noticed(renderer)).toEqual(["Message taken back.", AFTER_ANSWER]);
-    expect(native.announced).toContain(`Message taken back. ${AFTER_ANSWER}`);
+    const taken = () =>
+      native.announced.filter((said) => said === `Message taken back. ${AFTER_ANSWER}`).length;
+    expect(taken()).toBe(1);
     expect(one(renderer, "composer-field").props.value).toBe("");
     expect(runtime.drafts.aside(draftOf(drawn))).toBe(`Bring the map\n${EARLIER}`);
+    // #8954: another one says the same words, so it is said again.
+    await waiting(drawn);
+    await press(one(renderer, "outgoing-takeBackMessage"));
+    await settle(() => transcript().outbox.length === 0);
+    await settle(() => taken() === 2);
   });
 
   it("#6526: Edit that puts the message in the box says nothing, also when the task it links turns an emptied answer to a message", async () => {
@@ -2779,6 +2806,24 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     // Empty once, the box answers the question again.
     await settle(() => all(renderer, "as-message").length === 0);
     expect(one(renderer, "composer-field").props.placeholder).toBe("Your answer");
+  });
+
+  it("#8743: at the largest text sizes the buttons beside the lines over the message box stand under them", async () => {
+    native.fontScale = 3.1;
+    const direction = (node: ReactTestInstance) =>
+      Object.assign({}, ...[node.props.style].flat(4)).flexDirection;
+    const plain = await asked();
+    await written(plain, EARLIER);
+    let row = one(plain.renderer, "as-message").parent!;
+    while ((row.type as unknown) !== "View") row = row.parent!;
+    expect(direction(row)).toBe("column");
+
+    const { renderer } = await asked(SECRET);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "question-option-A"));
+    await settle(() => all(renderer, "secret-closed").length === 1);
+    expect(direction(one(renderer, "secret-closed"))).toBe("column");
   });
 
   it("#5923: Send as the answer sends the words written before the question as its answer", async () => {

@@ -11,6 +11,7 @@ import type { BotTeamChatView } from "./bots/team-chat.ts";
 import type { BotTeamView } from "./bots/teams.ts";
 import type { BriefView } from "./briefs/state.ts";
 import type { Outside } from "./chat/tables.ts";
+import type { AwakeTime } from "./turns/awake.ts";
 import type { RunLimitView } from "./turns/run-limit.ts";
 import type { WeekLimitView } from "./turns/week-limit.ts";
 import type { CallView } from "./calls/record.ts";
@@ -223,6 +224,8 @@ export interface StateView
   readonly engineId: string;
   modelsThere: ModelsThere;
   movingBots: ReadonlySet<string>;
+  /** How long this computer was awake, once the engine runs turns. */
+  awake?: AwakeTime | undefined;
   firstSuggestions(): { taskId: string; messageId: string } | undefined;
   task(id: string): Task | undefined;
   /**
@@ -415,6 +418,8 @@ export interface StateView
   newsAfter(taskId: string, sequence: number): boolean;
   /** Oldest live Slack or Discord choice by task, when the engine offers those services. */
   serviceChoices?: () => ReadonlyMap<string, "start" | "post">;
+  /** Whether messages of the task are still on their way here in a move (`MachineHub`). */
+  chatArriving?: (taskId: string) => boolean;
   /** Those of these tasks that may be archived many at once at `now` (`tasks/at-rest.ts`), in order. */
   atRest(taskIds: readonly string[], now: number): string[];
   /** Whether a person or a bot said something there after `sequence` (`tasks/said-after.ts`). */
@@ -464,13 +469,21 @@ export interface StateView
    * that it gets none, and `anew`, that it is the first since its chat began anew.
    */
   lineFor(taskId: string, messageId: string): { noLine: boolean; anew: boolean };
-  /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
-  membersIn(taskId: string): (string | null)[];
+  /**
+   * The people of `peopleIn` whose words there were said with less than `manage`, a Member's.
+   * `butStopped`: but for messages stopped before any bot had them (`stoppedUngiven`).
+   */
+  membersIn(taskId: string, butStopped?: boolean): (string | null)[];
   /**
    * Who allowed or declined an approval in these turns, once each; null for nobody's device, but for
    * an answer from before the team began.
    */
   decidedBy(turnIds: readonly string[]): (string | null)[];
+  /**
+   * Set while the bot's settings file can't be opened (`bots/folder-held.ts`), and then the same for
+   * as long as that lasts: its accounts and its Slack and Discord links give it nothing meanwhile.
+   */
+  folderHeld(botId: string): string | undefined;
   /** Whether the bot may use an account the original owner connected, in some way, as it is now. */
   usesOwnersAccounts(botId: string): boolean;
   /**
@@ -538,6 +551,8 @@ export interface StateView
    * computer too. One that ended before its agent had its message keeps it. Undefined for any other.
    */
   heldTo(turnId: string): string | undefined;
+  /** Whether the turn began while its bot's settings file couldn't be opened: it gets no accounts. */
+  beganHeld(turnId: string): boolean;
   /** What a person's message was sent for, on a turn that waits or runs (`SentFor`). */
   sentFor(turnId: string): SentFor | undefined;
   /** What a message a person sends to the task now is sent for; `botId`: to a new task of that bot. */
@@ -558,8 +573,8 @@ export interface StateView
    */
   agentHome(taskId: string): string | null;
   /**
-   * The hashes of the bot's own text as the task's saved conversation on Codex was last given it
-   * (`givenText`); null for any other.
+   * The hashes of the bot's own text as the task's saved conversation on Codex or Claude Code
+   * was last given it (`givenText`); null for any other.
    */
   agentGiven(taskId: string): string | null;
   /**
@@ -706,6 +721,8 @@ export interface StateView
   privateAtStop(): { taskId: string; turnId: string; requestId: string; maybe: boolean }[];
   /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
   firstAttempt(turnId: string): TurnAttempt | undefined;
+  /** How long this computer had been awake since it started as the running turn first began. */
+  awakeAt(turnId: string): number | undefined;
   /**
    * The attempts a restart put back for the turn at `since` or later, counted after its last one
    * the agent answered on: restarts with nothing to show between them.
@@ -731,6 +748,11 @@ export interface StateView
    * said it took them, which gives them a run of their own when it doesn't.
    */
   waitingMessages(taskId: string): Set<string>;
+  /**
+   * The task's messages, but for the replies of other bots, whose every run was stopped before a
+   * program was given them. They stay in the chat, and no bot has them.
+   */
+  stoppedUngiven(taskId: string): Set<string>;
   /**
    * Messages waiting behind a remote turn, with no turn of their own yet for unhanded steers. `now`:
    * sent with Send now.
@@ -823,6 +845,12 @@ export interface ChatNote {
   /** The person was asked first, so it stops at what their card listed. */
   asked?: true;
   said: SaidThere;
+  /**
+   * The chat's message whose run had begun when the line was written, and whose program hadn't been
+   * given it. Once that run is stopped so, the line is from who spoke but for it: `speaker` and
+   * `said`, or `alone` when nobody else had.
+   */
+  ifStopped?: { id: string; speaker?: Payload; alone?: true; said: SaidThere };
 }
 
 /** A line that says a bot is given an open chat, with the task it is in and the chat's. */

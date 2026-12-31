@@ -17,7 +17,7 @@ import { ChevronIcon } from "./icons.tsx";
 import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
 import { lineSaid, StatusLine } from "./StatusLine.tsx";
-import { Txt } from "./ui.tsx";
+import { Txt, foldState } from "./ui.tsx";
 
 const DISCLOSE = { duration: 140, easing: Easing.out(Easing.quad) };
 
@@ -100,8 +100,7 @@ export function RunActivity({
       // A run line with nothing to unfold is its words alone, still held for Copy run id.
       accessibilityRole={hasDetails ? "button" : "text"}
       accessibilityLabel={label}
-      accessibilityState={hasDetails ? { expanded: open } : undefined}
-      accessibilityValue={hasDetails && !open ? { text: "collapsed" } : undefined}
+      {...(hasDetails && foldState(open))}
       accessibilityActions={copyRunId ? [{ name: "copy", label: ENDING_WORDS.copyRunId }] : []}
       onAccessibilityAction={({ nativeEvent }: AccessibilityActionEvent) => {
         if (nativeEvent.actionName === "copy") copyRunId?.();

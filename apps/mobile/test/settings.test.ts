@@ -30,6 +30,7 @@ import {
   type UsageHistory,
 } from "@clawtrate/core";
 import { USAGE_REFUSED } from "../../../packages/ui/src/settings/usage-chart.ts";
+import { TURN_LIMIT } from "../../../packages/ui/src/settings/turn-limit.ts";
 import {
   EngineRefusal,
   NotAvailable,
@@ -62,6 +63,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   DEVICE_SWITCHES,
+  MACHINE_WORDS,
   SETTINGS_WORDS,
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
@@ -675,7 +677,12 @@ describe("Settings' device switches on iPhone", () => {
 function pairedSettings(
   connected: boolean,
   layout?: Panes,
-  { push, bots, atOwnMark }: { push?: Push; bots?: Bot[]; atOwnMark?: boolean } = {},
+  {
+    push,
+    bots,
+    atOwnMark,
+    withApp = false,
+  }: { push?: Push; bots?: Bot[]; atOwnMark?: boolean; withApp?: boolean } = {},
 ) {
   const machines = createStore<readonly Runtime[]>([]);
   const add = vi.fn();
@@ -707,7 +714,7 @@ function pairedSettings(
       generation,
       ...(generation === 1 && push && { push }),
       engine: true,
-      engineSession: session,
+      engineSession: { ...session, withApp: withApp && generation === 2 },
       machines,
       client: {
         store,
@@ -1017,6 +1024,137 @@ it("#3721: Machines reconnects only the chosen computer and can add another pair
   press(renderer, "add-machine");
   expect(add).toHaveBeenCalledOnce();
   act(() => renderer.unmount());
+});
+
+it("#4280: the page of a Mac's engine that runs while Clawtrate is open says so in full under its title, and the two engines' Forget questions differ", () => {
+  const { renderer } = pairedSettings(true, undefined, { withApp: true });
+  press(renderer, "gateway-details-open");
+  const page = (generation: number) => {
+    press(renderer, `machine-open-${generation}`);
+    const line = renderer.root.findAllByProps({ testID: "machine-full-name" });
+    const { computer } = renderer.root.findByType("ForgetComputer" as never).props;
+    const shown = [
+      titles(renderer),
+      line.slice(0, 1).map(textOf),
+      MACHINE_WORDS.forgetTitle(computer),
+    ];
+    back(renderer);
+    return shown;
+  };
+  const open = "Garden Mac, while Clawtrate is open";
+  expect(page(1)).toEqual([["Garden Mac"], [], "Forget Garden Mac?"]);
+  expect(page(2)).toEqual([[open], [open], "Forget Garden Mac (while Clawtrate is open)?"]);
+  act(() => renderer.unmount());
+});
+
+describe("#6407: the engine that the Clawtrate app on a Mac runs", () => {
+  const byApp = "The Clawtrate app on Garden Mac updates it.";
+  const check = { type: "checkEngineUpdate" };
+  const shown = (renderer: ReactTestRenderer, id: string) =>
+    renderer.root
+      .findAll((node) => typeof node.type === "string" && node.props.testID === id && !hidden(node))
+      .map(textOf);
+  const refused = { engineUpdate: { phase: "failed", reason: "not-packaged" } } as const;
+
+  it("says that the app there updates it, with nothing to press, and is never asked for an update", () => {
+    const { renderer, one, two, second } = pairedSettings(true, undefined, { withApp: true });
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    const says = () => {
+      expect(shown(renderer, "engine-update-row-line")).toEqual([byApp]);
+      expect(shown(renderer, "engine-update-open")).toEqual([]);
+      expect(shown(renderer, "engine-check")).toEqual([]);
+      expect(shownText(renderer.root)).not.toContain("Couldn't check for updates");
+    };
+    says();
+    // Also over what a check answered before the phone knew that the app runs it.
+    act(() => second.update((state) => ({ ...state, ...refused })));
+    says();
+    expect(two.send).not.toHaveBeenCalled();
+    // The Mac's other engine, which runs in the background, is still asked.
+    expect(one.send).toHaveBeenCalledExactlyOnceWith(check);
+    act(() => renderer.unmount());
+  });
+
+  it("names the computer by its number beside another Mac of that name", () => {
+    const { renderer, one, two, machines } = pairedSettings(true, undefined, { withApp: true });
+    Object.assign(one.engineSession!, { withApp: true });
+    act(() => machines.set([one, two]));
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(shown(renderer, "engine-update-row-line")).toEqual([
+      "The Clawtrate app on Garden Mac 2 updates it.",
+    ]);
+    act(() => renderer.unmount());
+  });
+
+  it("while it is away, also after a fresh start of the iPhone app, its page has the same row, and promises no check once it is back", () => {
+    const { renderer, second } = pairedSettings(false, undefined, { withApp: true });
+    // The iPhone doesn't keep the version between launches.
+    act(() =>
+      second.update((state) => ({
+        ...state,
+        connection: { ...state.connection, serverVersion: null },
+      })),
+    );
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(shown(renderer, "engine-update-row-line")).toEqual([byApp]);
+    expect(shownText(renderer.root)).toContain("Software update");
+    expect(shown(renderer, "engine-update-access")).toEqual([]);
+    back(renderer);
+    press(renderer, "machine-open-1");
+    expect(shown(renderer, "engine-update-row-line")).toEqual([]);
+    expect(shown(renderer, "engine-update-access")).toEqual(["Reconnect to check for updates."]);
+    act(() => renderer.unmount());
+  });
+
+  it("says so to a person without permission to update, and to one who can't run the computer that only its owner updates", () => {
+    const { renderer, second } = pairedSettings(true, undefined, { withApp: true });
+    const may = (change: Partial<ConnectionState>) =>
+      act(() =>
+        second.update((state) => ({ ...state, connection: { ...state.connection, ...change } })),
+      );
+    may({ canManage: false });
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(shown(renderer, "engine-update-row-line")).toEqual([byApp]);
+    expect(shown(renderer, "engine-update-access")).toEqual([]);
+    may({ cantRunComputer: true });
+    expect(shown(renderer, "engine-update-row-line")).toEqual([]);
+    expect(shown(renderer, "engine-update-access")).toEqual([
+      "Only the owner can install updates.",
+    ]);
+    act(() => renderer.unmount());
+  });
+
+  it("is asked once as soon as it says that the app no longer runs it", () => {
+    const { renderer, one, two, machines } = pairedSettings(true, undefined, { withApp: true });
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(two.send).not.toHaveBeenCalled();
+    Object.assign(two.engineSession!, { withApp: false });
+    act(() => machines.set([one, two]));
+    expect(two.send).toHaveBeenCalledExactlyOnceWith(check);
+    expect(shown(renderer, "engine-update-row-line")).toEqual([]);
+    act(() => renderer.unmount());
+  });
+
+  it("one that runs in the background, or is too old to say, is asked and keeps today's words", () => {
+    const { renderer, two, second } = pairedSettings(true);
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open-2");
+    expect(two.send).toHaveBeenCalledExactlyOnceWith(check);
+    act(() => second.update((state) => ({ ...state, ...refused })));
+    expect(shown(renderer, "engine-update-row-line")).toEqual([
+      "Couldn't check for updates on Garden Mac 2.",
+    ]);
+    press(renderer, "engine-update-open");
+    expect(shown(renderer, "engine-update-line")).toEqual([
+      "Clawtrate on Garden Mac 2 wasn't installed from a release, so update it the way it was installed.",
+    ]);
+    act(() => renderer.unmount());
+  });
 });
 
 it("#5753: Computers says Add computer, the Mac's word, to pair another", () => {
@@ -1535,6 +1673,7 @@ async function usageSettings(
       engineAgents?: EngineAgent[];
       accounts?: ClawtrateState["accounts"];
       usage?: ClawtrateState["usage"];
+      engineUpdate?: EngineUpdateState | undefined;
     }) {
       if (next.layout) layout = next.layout;
       if (next.shape) shape = next.shape;
@@ -1549,7 +1688,8 @@ async function usageSettings(
         ...(next.engineAgents && { engineAgents: next.engineAgents }),
         ...(next.accounts && { accounts: next.accounts }),
         ...(next.usage && { usage: next.usage }),
-      };
+        ...("engineUpdate" in next && { engineUpdate: next.engineUpdate }),
+      } as ClawtrateState;
       await act(async () => renderer.update(tree()));
     },
     dispose: () => act(() => renderer.unmount()),
@@ -2871,6 +3011,7 @@ describe("Limits on iPhone", () => {
           case "readUsageHistory":
             return null;
           case "checkEngineUpdate":
+          case "dismissEngineUpdate":
             return;
           default:
             throw new Error(command.type);
@@ -2955,6 +3096,38 @@ describe("Limits on iPhone", () => {
     expect(screen.text()).toContain("to change this limit.");
     await screen.button("engine-update-here");
     expect(screen.byId("engine-update-sheet")).toBeDefined();
+  });
+
+  it("#8746: a weekly limit an older computer can't take still says which limit it is", async () => {
+    const screen = await open();
+    await screen.render({ bots: [{ id: "fern", name: "Fern" } as Bot] });
+    await screen.weekly();
+    expect(screen.text()).toMatch(
+      /Weekly limit\s*Update Clawtrate on Orchard to change this limit\./,
+    );
+  });
+
+  it("#8875: Cancel on an update that waits for a bot looks again, so the open sheet offers it again", async () => {
+    const screen = await open();
+    const title = () => screen.byId("engine-update-title").props.children;
+    const checks = () =>
+      screen.send.mock.calls.filter(([c]) => c.type === "checkEngineUpdate").length;
+    await screen.button("turn-limit-open");
+    screen.send.mockClear();
+    await screen.button("engine-update-here");
+    await screen.render({ engineUpdate: { phase: "checking" } });
+    await screen.render({ engineUpdate: { phase: "waiting" } });
+    expect(checks()).toBe(1);
+    await screen.button("engine-update-cancel");
+    expect(screen.send).toHaveBeenLastCalledWith({ type: "dismissEngineUpdate" });
+    await screen.render({ engineUpdate: undefined });
+    expect(title()).toBe("Checking for updates on Orchard…");
+    expect(checks()).toBe(2);
+    await screen.render({
+      engineUpdate: { phase: "available", current: "1.0.0", newest: "1.2.0" },
+    });
+    expect(title()).toBe("Clawtrate 1.2.0 is available for Orchard");
+    expect(checks()).toBe(2);
   });
 
   it("#8203: a finished run leaves the same weekly field focused and blocks Save until the new count arrives", async () => {
@@ -3427,6 +3600,21 @@ describe("Limits on iPhone", () => {
     select(1);
     await act(async () => reply.reject(new Error("Other computer.")));
     expect(shownText(renderer.root)).not.toContain("Other computer.");
+  });
+
+  it("#4280: the run limit's page says which of a Mac's two engines it is for", () => {
+    const { renderer, second } = pairedSettings(true, openDuo("horizontal").layout, {
+      withApp: true,
+    });
+    act(() => second.update((state) => ({ ...state, turnLimitMinutes: 25 })));
+    act(() =>
+      renderer.root.findByProps({ testID: "settings-computer" }).props.onSelectionChange(2),
+    );
+    press(renderer, "turn-limit-open");
+    expect(shownText(renderer.root)).toContain(
+      TURN_LIMIT.note("Garden Mac (while Clawtrate is open)"),
+    );
+    act(() => renderer.unmount());
   });
 });
 
@@ -4294,7 +4482,17 @@ describe("iPhone Settings on the engine", () => {
         ] as ClawtrateState["bots"],
         accounts: {
           ...initialState.accounts,
-          accounts: [own("codex"), own("claude"), own("gemini", "expired")],
+          accounts: [
+            own("codex"),
+            own("claude"),
+            own("gemini", "expired"),
+            {
+              ...own("gemini", "not-found"),
+              id: "gemini:work",
+              label: "Work",
+              launcherRefused: true,
+            },
+          ],
         },
       });
       await screen.button("usage-open");
@@ -4307,6 +4505,10 @@ describe("iPhone Settings on the engine", () => {
       expect(textOf(screen.byId("usage-plan-gemini:gemini"))).not.toMatch(/%/u);
       expect(textOf(screen.byId("usage-plan-gemini:gemini"))).toMatch(
         /Signed out of .+, so its limits can't be read\.$/u,
+      );
+      // #5684: a launcher of its program is there, and can't be started.
+      expect(textOf(screen.byId("usage-plan-gemini:work"))).toMatch(
+        /Clawtrate can't start .+ on Garden Mac, so its limits can't be read\.$/u,
       );
       // The runs are read only once the person opens them, and are never a share of a plan.
       expect(counts).not.toHaveBeenCalled();
@@ -4431,6 +4633,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     await act(async () => end.resolve({ result: "failed", reason: "installer-failed" }));
     expect(screen.text()).toContain("Claude Code didn't update.");
     expect(textOf(screen.byId("update-claude"))).toBe("Try again");
+    await screen.button("update-other-ways-claude");
     const copy = screen.byId("update-copy-claude");
     expect(copy.props.style({ pressed: false })).toContainEqual(
       expect.objectContaining({ alignSelf: "stretch" }),
@@ -4493,6 +4696,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(screen.text()).not.toContain(ENGINE_UNCONFIRMED);
     await screen.render({ engineAgents: [old] });
     expect(screen.text()).toContain(ENGINE_UNCONFIRMED);
+    await screen.button("update-other-ways-claude");
     expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
     await screen.button("update-claude");
     expect(screen.text()).toContain("Claude Code didn't update.");
@@ -4516,12 +4720,45 @@ describe("Providers in iPhone Settings on the engine", () => {
     const { canUpdate: _canUpdate, ...manual } = old;
     await screen.render({ engineAgents: [manual] });
     expect(() => screen.byId("update-claude")).toThrow();
+    await screen.button("update-other-ways-claude");
     expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
     await screen.render({ engineAgents: [{ ...manual, updateTo: "3.1" }] });
     expect(screen.text()).toContain("Update it to version 3.1");
     expect(() => screen.byId("update-copy-claude")).toThrow();
     await screen.render({ engineAgents: [{ ...old, updateBroke: true }] });
     expect(screen.text()).toContain("Claude Code didn't update, and now it doesn't start.");
+  });
+
+  it("#8714: an agent too old on iPhone leads with Update, then Try again, and its command stands only under Other ways, closed", async () => {
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "updateAgent"
+          ? { result: "failed", reason: "installer-failed" }
+          : undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    onTestFinished(() => void screen.dispose());
+    await screen.render({ accounts, connection: updatingOn, engineAgents: [old] });
+    await screen.button("providers-open");
+    expect(textOf(screen.byId("update-claude"))).toBe("Update");
+    expect(() => screen.byId("update-other-ways-claude")).toThrow();
+    await screen.button("update-claude");
+    expect(textOf(screen.byId("update-claude"))).toBe("Try again");
+    const { canUpdate: _canUpdate, ...manual } = old;
+    for (const row of [old, manual]) {
+      await screen.render({ engineAgents: [row] });
+      expect(screen.byId("update-other-ways-claude").props.accessibilityState).toEqual({
+        expanded: false,
+      });
+      expect(textOf(screen.byId("update-check-claude"))).toBe("Check again");
+      expect(() => screen.byId("update-copy-claude")).toThrow();
+      expect(screen.text()).not.toContain(FIRST_RUN_WORDS.updateByHand);
+    }
+    await screen.button("update-other-ways-claude");
+    expect(screen.text()).toContain(FIRST_RUN_WORDS.updateByHand);
+    expect(screen.byId("update-copy-claude").props.accessibilityLabel).toContain(old.updateCommand);
   });
 
   it("F-476 F-477: lists each agent's subscriptions with their state and the bots on each, and a bot opens", () => {
@@ -4557,7 +4794,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
   });
 
-  it("#3064: a signed-out agent that signs in only in its own terminal shows the engine's command to copy", () => {
+  it("#8714: a signed-out agent that signs in only in its own terminal says so on iPhone, with the engine's command to copy under Other ways, closed", () => {
     const signedOut = {
       ...extra,
       accounts: {
@@ -4585,14 +4822,56 @@ describe("Providers in iPhone Settings on the engine", () => {
       signedOut,
     );
     press(renderer, "providers-open");
-    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-opencode" }))).toBe(
-      "To sign in to OpenCode, run this on Garden Mac.opencode auth loginCopy",
+    const block = () => textOf(renderer.root.findByProps({ testID: "providers-sign-in-opencode" }));
+    expect(block()).toBe("OpenCode isn't signed in on Garden Mac.Other ways");
+    press(renderer, "providers-other-ways-opencode");
+    expect(block()).toBe(
+      "OpenCode isn't signed in on Garden Mac.Other waysTo sign in to OpenCode, run this on Garden Mac.opencode auth loginCopy",
     );
     expect(byRole(renderer, "button", "Copy opencode auth login")).toHaveLength(1);
     expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in")).toEqual([]);
     expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in-kiro")).toEqual(
       [],
     );
+  });
+
+  it("#8657: Windows' long sign-in line wraps in full above Copy at the iPhone's largest text, and Copy takes it as one line", () => {
+    const command = 'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& opencode auth login"';
+    onTestFinished(() => void (native.window.fontScale = 1));
+    native.window.fontScale = 3.1;
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        ...extra,
+        accounts: {
+          ...accounts,
+          accounts: [account("opencode:opencode", { status: "missing" })],
+          bindings: [],
+        },
+        engineAgents: [
+          { agent: "opencode", state: "not-signed-in", signInCommand: command },
+        ] as EngineAgent[],
+      },
+    );
+    press(renderer, "providers-open");
+    press(renderer, "providers-other-ways-opencode");
+    const drawn = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.children === command,
+    );
+    for (const cut of ["numberOfLines", "ellipsizeMode", "maxFontSizeMultiplier"])
+      expect(drawn.props[cut], cut).toBeUndefined();
+    expect(drawn.parent!.parent!.props.style).toMatchObject({
+      flexDirection: "column",
+      alignItems: "stretch",
+    });
+    press(renderer, "providers-copy-opencode");
+    expect(native.copy).toHaveBeenLastCalledWith(command, expect.anything());
   });
 
   describe("OpenCode's free models", () => {
@@ -4760,7 +5039,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
     press(old.renderer, "providers-open");
     expect(textOf(old.renderer.root.findByProps({ testID: "providers-sign-in-kiro" }))).toBe(
-      "To sign in to Kiro, run this on Garden Mac.kiro-cli loginCopy",
+      "Kiro isn't signed in on Garden Mac.Other ways",
     );
     expect(
       old.renderer.root.findAll((node) => node.props.testID === "providers-sign-in-start-kiro"),
@@ -4794,6 +5073,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
     press(renderer, "providers-open");
     for (const agent of agents) press(renderer, `providers-sign-in-start-${agent}`);
+    await act(async () => native.alert.mock.lastCall![2][1]!.onPress!());
     const answer = {
       result: "started",
       way: "device",
@@ -4930,6 +5210,7 @@ describe("Providers in iPhone Settings on the engine", () => {
         signedOut,
       );
       press(renderer, "providers-open");
+      press(renderer, "providers-other-ways-opencode");
       const command = renderer.root.find(
         (node) => (node.type as unknown) === "Text" && textOf(node) === "opencode auth login",
       );
@@ -5069,12 +5350,104 @@ describe("Providers in iPhone Settings on the engine", () => {
       code: "pasted",
     });
     press(renderer, "providers-sign-in-start-codex");
-    await act(async () => {});
+    await act(async () => native.alert.mock.lastCall![2][1]!.onPress!());
     expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-code-codex" }))).toBe(
       "CODE-1357",
     );
     // Codex has no Cancel beside its code on the Mac either.
     expect(drawnIds(renderer)).not.toContain("providers-sign-in-cancel-codex");
+    act(() => renderer.unmount());
+  });
+
+  it("#8745: starting another sign-in asks before the page or code shown is dropped, and Keep signing in keeps it", async () => {
+    const started = (agent: string) => ({
+      ...{ result: "started", id: agent, url: "https://sign-in.example.invalid/start" },
+      ...{ expiresAt: Date.now() + 600_000, way: "device", code: `CODE-${agent}` },
+    });
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
+      command.type === "signInAgent" ? started(command.agent) : undefined,
+    );
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOutHere,
+    );
+    press(renderer, "providers-open");
+    native.alert.mockClear();
+    press(renderer, "providers-sign-in-start-codex");
+    await act(async () => {});
+    expect(native.alert).not.toHaveBeenCalled();
+    const code = "providers-sign-in-code-codex";
+    expect(drawnIds(renderer)).toContain(code);
+    send.mockClear();
+
+    press(renderer, "providers-sign-in-start-claude:work");
+    await act(async () => {});
+    const [title, line, choices] = native.alert.mock.lastCall!;
+    expect([title, line, choices.map(({ text }) => text)]).toEqual([
+      "Stop signing in to Codex?",
+      "Its code stops working, and the other sign-in starts.",
+      ["Keep signing in", "Stop and start the other"],
+    ]);
+    expect(choices[0]!.onPress).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+    expect(drawnIds(renderer)).toContain(code);
+
+    await act(async () => choices[1]!.onPress!());
+    expect(send.mock.calls.map(([command]) => command)).toEqual([
+      expect.objectContaining({ type: "stopAgentSignIn", agent: "codex" }),
+      expect.objectContaining({ type: "signInAgent", agent: "claude" }),
+    ]);
+    expect(drawnIds(renderer)).not.toContain(code);
+    act(() => renderer.unmount());
+  });
+
+  it("#8745: starting another sign-in asks while the first one's page is still on its way, and not once it was cancelled", async () => {
+    const page = Promise.withResolvers<unknown>();
+    const stopped = Promise.withResolvers<void>();
+    const send = vi.fn((command: BridgeCommand): Promise<unknown> => {
+      if (command.type === "signInAgent" && command.agent === "codex") return page.promise;
+      if (command.type === "stopAgentSignIn") return stopped.promise;
+      return new Promise(() => {});
+    });
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        ...signedOutHere,
+        engineAgents: signedOutHere.engineAgents.map((row) =>
+          row.agent === "codex" ? { ...row, signsInBy: "device" } : row,
+        ) as EngineAgent[],
+      },
+    );
+    press(renderer, "providers-open");
+    native.alert.mockClear();
+    press(renderer, "providers-sign-in-start-codex");
+    press(renderer, "providers-sign-in-start-claude:work");
+    expect(native.alert).toHaveBeenCalledOnce();
+    expect(send.mock.calls.map(([command]) => command.type)).not.toContain("stopAgentSignIn");
+    await act(async () =>
+      page.resolve({
+        ...{ result: "started", id: "s-1", url: "https://sign-in.example.invalid/start" },
+        ...{ expiresAt: Date.now() + 600_000, way: "device", code: "CODE-1357" },
+      }),
+    );
+    expect(drawnIds(renderer)).toContain("providers-sign-in-code-codex");
+
+    native.alert.mockClear();
+    press(renderer, "providers-sign-in-cancel-codex");
+    press(renderer, "providers-sign-in-start-claude:work");
+    expect(native.alert).not.toHaveBeenCalled();
     act(() => renderer.unmount());
   });
 
@@ -5445,6 +5818,85 @@ describe("F-206: Notifications in iPhone Settings", () => {
     expect(ids(renderer)).toContain("device-notifications-pause");
     change({}, { pushOffUntil: false, canManage: false });
     expect(host(renderer, "alerts-update-2")).toEqual([]);
+    act(() => renderer.unmount());
+  });
+
+  it("#4280: alerts and their update say which of a Mac's two engines they mean", () => {
+    const where = "Garden Mac (while Clawtrate is open)";
+    const device = createStore<boolean | number>(true);
+    const push = {
+      device,
+      setDevice: device.set,
+      waiting: createStore(false),
+      permission: createStore<Permission | null>("granted"),
+      choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
+      showWords: null,
+    } as unknown as Push;
+    const { renderer, machines, one, two, second } = pairedSettings(true, undefined, {
+      push,
+      withApp: true,
+    });
+    const other = { ...two, push: { ...push, waiting: createStore(true) } };
+    const change = (connection: Partial<ConnectionState>, next: Partial<ClawtrateState> = {}) =>
+      act(() => {
+        second.update((state) => ({
+          ...state,
+          ...next,
+          connection: { ...state.connection, ...connection },
+        }));
+        machines.set([one, other]);
+      });
+    change({ pushOffUntil: false });
+    press(renderer, "notifications");
+    const line = () => textOf(host(renderer, "device-notifications-line")[0]!);
+    expect(line()).toBe(`Update Clawtrate on ${where} to pause alerts.`);
+    const button = host(renderer, "alerts-update-2")[0]!;
+    expect(modifierOf(button.props, "accessibilityLabel")).toBe(`Update Clawtrate on ${where}`);
+    press(renderer, "alerts-update-2");
+    change(
+      {},
+      { engineUpdate: { phase: "available", current: "1.2.0", newest: "2.0.0" } as never },
+    );
+    expect(textOf(host(renderer, "engine-update-heading")[0]!)).toBe(
+      `Update Clawtrate on ${where}`,
+    );
+    press(renderer, "engine-update-close");
+    change({ pushOffUntil: true, status: "disconnected" });
+    press(renderer, "device-notifications-hour");
+    expect(line()).toContain(`${where} will pause alerts when it reconnects.`);
+    act(() => renderer.unmount());
+  });
+
+  it("#6407: Update beside the alerts of an engine that the Clawtrate app on a Mac runs says that the app updates it, and asks for no check", () => {
+    const push = {
+      device: createStore<boolean | number>(true),
+      waiting: createStore(false),
+      permission: createStore<Permission | null>("granted"),
+      choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
+      showWords: null,
+    } as unknown as Push;
+    const { renderer, machines, one, two, second } = pairedSettings(true, undefined, {
+      push,
+      withApp: true,
+    });
+    act(() => {
+      second.update((state) => ({
+        ...state,
+        connection: { ...state.connection, pushOffUntil: false },
+      }));
+      machines.set([one, two]);
+    });
+    press(renderer, "notifications");
+    press(renderer, "alerts-update-2");
+    const said = ["heading", "title", "line"].map((part) =>
+      textOf(host(renderer, `engine-update-${part}`)[0]!),
+    );
+    expect(said).toEqual([
+      "Software update",
+      "The Clawtrate app on Garden Mac updates it.",
+      "Update the app there.",
+    ]);
+    expect(two.send).not.toHaveBeenCalled();
     act(() => renderer.unmount());
   });
 
@@ -5962,6 +6414,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
     state?: Partial<ClawtrateState>;
     title: string;
     line?: string;
+    otherWays?: true;
     buttons: [string, BridgeCommand][];
   };
   const again: [string, BridgeCommand] = ["Try again", { type: "updateEngine" }];
@@ -6029,7 +6482,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "updating, the bots finishing first",
       update: { phase: "updating", waitsForBots: true },
       title: "Updating Clawtrate on Garden Mac…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress. Update now stops them immediately.",
       buttons: [now],
     },
     {
@@ -6037,7 +6490,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: { phase: "updating", waitsForBots: true },
       state: { connection: { ...managing, status: "reconnecting" } },
       title: "Updating Clawtrate on Garden Mac…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress.",
       buttons: [],
     },
     {
@@ -6092,14 +6545,23 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "failed: an engine from before updates from the app",
       update: { phase: "failed", reason: "not-available", asked: true },
       title: "Couldn't update Clawtrate on Garden Mac.",
-      line: "Clawtrate on Garden Mac is too old to update from the app, so run clawtrate-engine update there once.",
+      line: "Clawtrate on Garden Mac is too old to update from the app.",
+      otherWays: true,
       buttons: [],
     },
     {
       name: "failed: a computer that can't run the update outside the engine",
       update: { phase: "failed", reason: "not-supported", asked: true },
       title: "Couldn't update Clawtrate on Garden Mac.",
-      line: "Garden Mac can't update Clawtrate from the app, so run clawtrate-engine update there.",
+      line: "Garden Mac can't update Clawtrate from the app.",
+      otherWays: true,
+      buttons: [],
+    },
+    {
+      name: "failed: the Clawtrate app there runs it",
+      update: { phase: "failed", reason: "not-packaged", detail: "in-app", asked: true },
+      title: "Couldn't update Clawtrate on Garden Mac.",
+      line: "Open Clawtrate on Garden Mac: it offers its own updates.",
       buttons: [],
     },
     {
@@ -6125,6 +6587,25 @@ describe("F-791: Update engine in iPhone Settings", () => {
       buttons: [again],
     },
   ];
+  it("#8743: at the largest text sizes the update sheet's title has lines of its own, under Close", () => {
+    onTestFinished(() => void (native.window.fontScale = 1));
+    for (const [fontScale, direction, title] of [
+      [1, "row", { flex: 1 }],
+      [3.1, "column-reverse", { alignSelf: "stretch" }],
+    ] as const) {
+      native.window.fontScale = fontScale;
+      const view = open(available);
+      press(view.renderer, "engine-update-open");
+      let at = view.renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "engine-update-heading",
+      );
+      expect(Object.assign({}, ...[at.props.style].flat(9))).toMatchObject(title);
+      do at = at.parent!;
+      while (typeof at.type !== "string");
+      expect(Object.assign({}, ...[at.props.style].flat(9)).flexDirection).toBe(direction);
+      act(() => view.renderer.unmount());
+    }
+  });
   for (const each of cases)
     it(`the sheet, ${each.name}: its words and buttons, and what each button sends`, () => {
       // Opened from the offer, then followed to the case's state, as an update the person asked.
@@ -6136,10 +6617,11 @@ describe("F-791: Update engine in iPhone Settings", () => {
       if (each.update !== available) press(view.renderer, "engine-update-start");
       view.set({ ...each.state, engineUpdate: each.update });
       expect(said(view.renderer, "engine-update-title")).toEqual([each.title]);
-      expect(
-        visible(view.renderer, "engine-update-line").map((node) => node.props.accessibilityLabel),
-      ).toEqual(each.line ? [each.line] : []);
-      expect(buttons(view.renderer)).toEqual(each.buttons.map(([label]) => label));
+      expect(said(view.renderer, "engine-update-line")).toEqual(each.line ? [each.line] : []);
+      expect(buttons(view.renderer)).toEqual([
+        ...(each.otherWays ? ["Other ways"] : []),
+        ...each.buttons.map(([label]) => label),
+      ]);
       expect(visible(view.renderer, "engine-update-title")[0]!.props.accessibilityState).toEqual({
         busy: each.update.phase === "updating" || each.update.phase === "restarting",
       });
@@ -6181,18 +6663,42 @@ describe("F-791: Update engine in iPhone Settings", () => {
     act(() => view.renderer.unmount());
   });
 
-  it("a command in the sentence keeps its hyphen whole on screen, and is read as typed", () => {
+  it("#8715: where only the command updates Clawtrate on a computer, it stands under Other ways, closed, and Copy takes it as typed", async () => {
+    const command = "~/.local/bin/clawtrate-engine update";
+    for (const asked of [true, undefined])
+      for (const reason of ["not-supported", "not-available"] as const) {
+        const view = open(available);
+        press(view.renderer, "engine-update-open");
+        view.set({ engineUpdate: { phase: "failed", reason, ...(asked && { asked }) } });
+        expect(shownText(view.renderer.root)).not.toContain("clawtrate");
+        press(view.renderer, "engine-update-other-ways");
+        expect(shownText(view.renderer.root)).toContain("Run this in Terminal on Garden Mac.");
+        const shown = visible(view.renderer, "engine-update-copy")[0]!;
+        expect(shown.props.accessibilityLabel).toBe(`Copy ${command}`);
+        native.copy.mockClear();
+        press(view.renderer, "engine-update-copy");
+        expect(native.copy).toHaveBeenCalledWith(command, "Copied command");
+        act(() => view.renderer.unmount());
+      }
+  });
+
+  it("#8715: where the Clawtrate app on a computer runs its bots, iPhone says to open it there, and offers no command", () => {
     const view = open(available);
     press(view.renderer, "engine-update-open");
-    press(view.renderer, "engine-update-start");
-    view.set({ engineUpdate: { phase: "failed", reason: "not-supported", asked: true } });
-    const line = visible(view.renderer, "engine-update-line")[0]!;
-    expect(textOf(line)).toBe(
-      "Garden Mac can't update Clawtrate from the app, so run clawtrate\u2011engine update there.",
-    );
-    expect(line.props.accessibilityLabel).toBe(
-      "Garden Mac can't update Clawtrate from the app, so run clawtrate-engine update there.",
-    );
+    for (const asked of [true, undefined]) {
+      view.set({
+        engineUpdate: {
+          phase: "failed",
+          reason: "not-packaged",
+          detail: "in-app",
+          ...(asked && { asked }),
+        },
+      });
+      expect(said(view.renderer, "engine-update-line")).toEqual([
+        "Open Clawtrate on Garden Mac: it offers its own updates.",
+      ]);
+      expect(buttons(view.renderer)).toEqual([]);
+    }
     act(() => view.renderer.unmount());
   });
 
