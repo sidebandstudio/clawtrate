@@ -1566,18 +1566,19 @@ it("#3293: sliding previews a time, cancel restores the exact minute and VoiceOv
   );
 });
 
+const foldedDuo: WindowShape = {
+  width: 382,
+  height: 644,
+  hasHinge: true,
+  sizeClass: "compact",
+  verticalBarEdge: "none",
+  safeArea: { top: 24, bottom: 20, left: 0, right: 0 },
+  regions: [],
+};
+
 it("#3473: on the folded Duo only, the sheet gets a new stack when the keyboard hides, on the same page", async () => {
   send.mockResolvedValue(EMPTY_RUNS);
-  const folded: WindowShape = {
-    width: 382,
-    height: 644,
-    hasHinge: true,
-    sizeClass: "compact",
-    verticalBarEdge: "none",
-    safeArea: { top: 24, bottom: 20, left: 0, right: 0 },
-    regions: [],
-  };
-  for (const shape of [undefined, folded]) {
+  for (const shape of [undefined, foldedDuo]) {
     if (view) await act(async () => view!.unmount());
     view = undefined;
     await render(fixture({ admin: true }), null, shape);
@@ -1588,6 +1589,22 @@ it("#3473: on the folded Duo only, the sheet gets a new stack when the keyboard 
     expect(stack() === before).toBe(shape === undefined);
     expect(stack().props.path).toEqual(["zones"]);
   }
+});
+
+it("#8997: Return in a new routine’s Name goes to Instruction, and the folded Duo’s new stack waits until its keyboard hides", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ admin: true }), null, foldedDuo);
+  await press("new-routine");
+  const focus = vi.fn(async () => {});
+  byId("routine-instruction").props.ref.current = { focus };
+  const before = stack();
+  await act(async () => (modifierOf(byId("routine-name").props, "onSubmit") as () => void)());
+  expect(focus).toHaveBeenCalledOnce();
+  await keyboardEvent("keyboardDidHide");
+  expect(stack()).toBe(before);
+  await keyboardEvent("keyboardDidShow");
+  await keyboardEvent("keyboardDidHide");
+  expect(stack()).not.toBe(before);
 });
 
 it("#3473: a failed save shows its banner, and the sheet can't be closed while saving", async () => {
