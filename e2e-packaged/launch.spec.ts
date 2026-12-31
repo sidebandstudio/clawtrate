@@ -51,6 +51,7 @@ import { firstTask } from "./first-task.ts";
 import { computerLinkIdle } from "./first-run/computer.ts";
 import { hostCheck, hostCheckProblem, type Answer } from "./computer-host.ts";
 import { quitWithin } from "./quit.ts";
+import { runsEnded } from "./runs-ended.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
   CHECKOUT,
@@ -63,6 +64,7 @@ import {
   askToClose,
   integrityLevels,
   mainWindowTitle,
+  openQuestion,
   taskbarOverlayDescription,
   windowsProcesses,
 } from "./windows.ts";
@@ -1532,6 +1534,10 @@ test("#6134: a message's words and files are there after a quit and after a forc
       await expect(transcript.getByText("plan.txt").first()).toBeVisible();
       await expect(chips(shown)).toHaveCount(0);
       await expect.poll(onDisk).toBe(0);
+      // The chat shows the words before the engine has them. The reply says that their run began.
+      await expect(
+        transcript.getByText("Hello from the scripted bot.", { exact: true }),
+      ).toHaveCount(1, { timeout: 30_000 });
     },
   );
 });
@@ -1768,6 +1774,7 @@ async function withCopy(
     await check(shown, copy.pid!);
     // With `forced` it is ended below, as a person's Force Quit does.
     if (!forced) {
+      if (WINDOWS) await runsEnded(async () => (await hello(shown)).state);
       const quit = await quitWithin(
         () => {
           if (WINDOWS) expect(askToClose(copy.pid!), "asking the copy to close").toBeNull();
@@ -1777,7 +1784,8 @@ async function withCopy(
         async () => view?.close(),
         15_000,
       );
-      expect(quit, "the copy quits within 15 seconds").toBe(true);
+      const why = quit || !WINDOWS ? "" : `: ${openQuestion(copy.pid!)}`;
+      expect(quit, `the copy quits within 15 seconds${why}`).toBe(true);
       expect(copy.exitCode, "the copy's exit code").toBe(0);
     }
   } finally {
