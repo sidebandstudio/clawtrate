@@ -11,6 +11,8 @@ import type {
   Bot,
   BridgeCommand,
   ClawtrateState,
+  LocalWorkRequest,
+  LocalWorkResult,
   WorkMachine,
 } from "../packages/core/src/index.ts";
 import {
@@ -27,6 +29,7 @@ import {
 
 type Host = {
   clawtrateFixture: {
+    localWork?(request: LocalWorkRequest): Promise<LocalWorkResult>;
     invoke(command: BridgeCommand): Promise<unknown>;
     setState(change: (state: ClawtrateState) => ClawtrateState): void;
   };
@@ -74,7 +77,7 @@ const CODE = {
   expiresAt: NOW.getTime() + 5 * 60_000,
   host: "mac-mini.example.invalid",
   key: "PicturesOnlyPicturesOnlyPicturesOnlyPicturE",
-  engineId: "engine-pictures-only",
+  engineId: "12345678-1234-4567-8901-123456789abc",
 };
 
 /**
@@ -82,7 +85,14 @@ const CODE = {
  * commands answered here; Settings opens on Computers. Without `owner`, the
  * engine is another computer's, which the app joined with a code. `pc`: the Windows app, on its PC.
  */
-async function open(page: Page, theme: Theme, code: object = CODE, owner = true, pc = false) {
+async function open(
+  page: Page,
+  theme: Theme,
+  code: object = CODE,
+  owner = true,
+  pc = false,
+  joined = false,
+) {
   const host = pc ? "&host=windows" : "";
   await openFixture(
     page,
@@ -90,10 +100,23 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true,
     theme,
   );
   await page.evaluate(
-    ({ machines, code, on, has, owner, pc }) => {
+    ({ machines, code, on, has, owner, pc, joined }) => {
       const host = window as unknown as Host;
       const fixture = host.clawtrateFixture;
       host.workCalls = [];
+      if (joined) {
+        const home = { id: "studio", name: "Studio" };
+        let left = false;
+        fixture.localWork = async (request) => {
+          if (
+            request.kind === "leave" &&
+            request.home.id === home.id &&
+            request.home.name === home.name
+          )
+            left = true;
+          return left ? null : home;
+        };
+      }
       const { invoke } = fixture;
       fixture.invoke = async (command) => {
         // One its SSH settings name, so Add computer goes to that name first (#5715).
@@ -131,7 +154,7 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true,
         ),
       }));
     },
-    { machines: pc ? PCS : MACHINES, code, on: WORKS_ON, has: HAS, owner, pc },
+    { machines: pc ? PCS : MACHINES, code, on: WORKS_ON, has: HAS, owner, pc, joined },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -182,6 +205,32 @@ for (const theme of ["dark", "light"] as const) {
     test.describe(`Settings › Computers, the computers that run your bots, ${theme}, at ${size.name}`, () => {
       test.use(contextFor(size, theme));
 
+      if (theme === "dark")
+        test("#8679: on the Mac that joined, Leave names the computer and Stop ends its access", async ({
+          page,
+        }) => {
+          const settings = await open(page, theme, CODE, true, false, true);
+          const leave = settings.getByRole("button", { name: "Leave", exact: true });
+          await expect(leave).toBeVisible();
+          await picture(page, name("joined"));
+          await leave.click();
+          const question = page.getByRole("alertdialog", {
+            name: "Stop letting bots from Studio work on this Mac?",
+          });
+          await expect(question).toBeVisible();
+          await picture(page, name("leave"));
+          await question.getByRole("button", { name: "Cancel" }).click();
+          await expect(leave).toBeFocused();
+          await leave.click();
+          await question.getByRole("button", { name: "Stop", exact: true }).click();
+          await expect(leave).toHaveCount(0);
+          await expect(question).toHaveCount(0);
+          await expect(
+            settings.getByRole("heading", { name: "Computers", exact: true }),
+          ).toBeFocused();
+          expect(await page.evaluate(() => (window as unknown as Host).workCalls)).toEqual([]);
+        });
+
       test("F-710 the list: where your bots live, then each computer that runs them, with its bots and its state", async ({
         page,
       }) => {
@@ -200,7 +249,7 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("list"));
       });
 
-      test("F-710 Add a computer: a work code, good once, and the command that joins with it", async ({
+      test("F-710 Add a computer: copy a work invitation, good once, without a command", async ({
         page,
       }) => {
         const settings = await open(page, theme);
@@ -209,16 +258,31 @@ for (const theme of ["dark", "light"] as const) {
         await expect(add).toContainText("Run your bots on another computer");
         await expect(add.getByRole("button", { name: /^Set up over SSH/ })).toBeVisible();
         await add.getByRole("button", { name: "Make a code" }).click();
-        await expect(add.getByTestId("work-code-text")).toHaveText("PICTURESONLYABCDEFGH");
+        await expect(add.getByRole("button", { name: "Copy code" })).toBeVisible();
         await expect(add).toContainText("Good once, until 5:45 PM.");
-        // Read before the command that joins.
         await expect(add).toContainText(
-          /Whoever controls this Mac can then do anything on the other computer that you can\.\s*On the other computer, run this/,
+          "Whoever controls this Mac can then do anything on the other computer that you can.",
         );
-        await expect(add).toContainText(
-          "~/.local/bin/clawtrate-engine work on && ~/.local/bin/clawtrate-engine work join --address 'wss://mac-mini.example.invalid#key=PicturesOnlyPicturesOnlyPicturesOnlyPicturE' --engine engine-pictures-only",
-        );
+        await expect(add).toContainText("Setup code field");
+        await expect(add).not.toContainText(CODE.code);
+        await expect(add.locator("code")).toHaveCount(0);
         await picture(page, name("add"));
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, "clipboard", {
+            configurable: true,
+            value: {
+              writeText: async (value: string) => {
+                (window as unknown as { copiedWork: string }).copiedWork = value;
+              },
+            },
+          });
+        });
+        await add.getByRole("button", { name: "Copy code" }).click();
+        expect(
+          await page.evaluate(() => (window as unknown as { copiedWork: string }).copiedWork),
+        ).toBe(
+          ["Clawtrate-work-1", CODE.host, CODE.engineId, "key", CODE.key, CODE.code].join("|"),
+        );
       });
 
       test("F-272 a computer's page, connected: the bots that work there, and Remove", async ({

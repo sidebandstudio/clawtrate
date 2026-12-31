@@ -34,7 +34,6 @@ import { holdWords } from "../unsent-here.ts";
 import {
   blank,
   fileReplacement,
-  firstLine,
   giveProblem,
   giveReference,
   knowledgeItems,
@@ -48,6 +47,7 @@ import {
   stepsNameOf,
   STEPS_WHEN_MAX,
   typed,
+  whenOf,
   type Confirm,
   type Draft,
   type ListedFile,
@@ -331,7 +331,7 @@ export function KnowledgePage({
 
   const stamp = () => screenStamp(bridge, shownStamp(connection));
   const shownStepsName = stepsName ?? stepsNameOf(file);
-  const shownWhen = stepsWhen ?? firstLine(text);
+  const shownWhen = stepsWhen ?? whenOf(text);
   // What the chosen way can't do. A word, not a hook, but named like one: the lint's rules of
   // hooks want it called on every render, not only when the give form is drawn.
   const limit = useLimit(use, name);

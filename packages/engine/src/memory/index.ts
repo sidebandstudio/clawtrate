@@ -21,9 +21,11 @@ import {
 } from "./items.ts";
 import type { KeptItem, NotesRemoval, RememberCall } from "./rows.ts";
 import { BOT_FOLDER } from "../bots/bot.ts";
+import { notOwnFolder } from "../bots/own-folder.ts";
 import {
   folderIdentity,
   MEMORY_ARCHIVE_FILE,
+  MEMORY_ARCHIVE_MAX_BYTES,
   PROFILE_FILE,
   readBotFile,
   readBotFileBytes,
@@ -31,6 +33,7 @@ import {
   taskNotesFile,
   turnParts,
   writeBotFile,
+  type OwnFolder,
 } from "../bots/index.ts";
 import {
   asMessage,
@@ -44,6 +47,7 @@ import {
   PLAIN_NAME,
   readBytes,
   readFile,
+  SETTINGS_UNVERIFIED,
   walk,
   writeFile,
 } from "../bots/files.ts";
@@ -73,6 +77,8 @@ export interface MemoryPlace {
   readonly record: EngineRecord;
   readonly botsRoot: string;
   readonly profile?: string;
+  /** The bot's own folder as it was checked for a save of its memory: written in that one alone. */
+  readonly own?: OwnFolder | undefined;
   /**
    * The profile's folder in place of `profile`, for a device that may neither see nor change it: a
    * change of something there is refused saying so, not as one that is gone.
@@ -114,9 +120,6 @@ export function withSaveCheck<T>(record: EngineRecord, check: SaveCheck, call: (
   }
 }
 
-export const SETTINGS_UNVERIFIED =
-  "Clawtrate couldn't verify this bot's settings. Close any program using them and try again.";
-
 /** A later attempt needs both the original bot record and the same, still identifiable folder. */
 export function sameSaveBot({ record, botsRoot }: MemoryPlace, id: string): () => boolean {
   const row = record.view((state) => state.bot(id));
@@ -133,7 +136,7 @@ export function sameSaveBot({ record, botsRoot }: MemoryPlace, id: string): () =
     if (now?.botSequence !== botSequence || now.createdAt !== createdAt) return false;
     // folderIdentity compares the original device and file number before reading the settings.
     const identity = folderIdentity(botsRoot, { id, createdAt }, id, folder);
-    if (identity === "unverified")
+    if (identity === "unverified" || identity === "held")
       throw new BotError("unavailable", asMessage(SETTINGS_UNVERIFIED));
     return identity === "own";
   };
@@ -177,6 +180,9 @@ const PERSON: MemorySource = { by: "person" };
 const PROFILE: MemoryFile = { scope: "personal", path: PROFILE_FILE };
 /** What a bot forgot from the profile, beside it in the engine's home, outside every bot's folder. */
 const PROFILE_ARCHIVE: MemoryFile = { scope: "personal", path: "archive.md" };
+/** The most a file beside the profile holds, or the profile itself. */
+const profileMaxBytes = (file: MemoryFile): number =>
+  file === PROFILE_ARCHIVE ? MEMORY_ARCHIVE_MAX_BYTES : BOT_FILE_MAX_BYTES;
 const BOT_ARCHIVE: MemoryFile = { scope: "bot", path: MEMORY_ARCHIVE_FILE };
 const BOT_FILES: readonly MemoryFile[] = [
   { scope: "bot", path: "USER.md" },
@@ -303,7 +309,7 @@ function read(
     if (codeOf(error) === "not-found") return { text: "", hash: null, time: 0 };
     throw error;
   }
-  const found = readFile(folders, file.path, BOT_FILE_MAX_BYTES);
+  const found = readFile(folders, file.path, profileMaxBytes(file));
   return {
     text: found?.text ?? "",
     hash: found === undefined ? null : hashText(found.text),
@@ -323,7 +329,7 @@ function profileOf(place: MemoryPlace): string {
 function holdsExactly(place: MemoryPlace, botId: string, file: MemoryFile, text: string): boolean {
   const bytes =
     file.scope === "personal"
-      ? readBytes(walk(profileOf(place), [], false)!, file.path, BOT_FILE_MAX_BYTES)?.bytes
+      ? readBytes(walk(profileOf(place), [], false)!, file.path, profileMaxBytes(file))?.bytes
       : readBotFileBytes(place.botsRoot, botId, file.path).bytes;
   return Buffer.from(text).equals(bytes ?? new Uint8Array());
 }
@@ -362,10 +368,10 @@ function write(
     last?.();
   };
   if (file.scope !== "personal") {
-    writeBotFile(place.botsRoot, botId, file.path, text, hash, check);
+    writeBotFile(place.botsRoot, botId, file.path, text, hash, check, place.own);
     return;
   }
-  if (Buffer.byteLength(text) > BOT_FILE_MAX_BYTES) {
+  if (Buffer.byteLength(text) > profileMaxBytes(file)) {
     throw new BotError("too-large", "the file is too large");
   }
   const profile = profileOf(place);
@@ -2827,6 +2833,9 @@ export function watchMemory(
   const dropNotes = (botId: string, taskId: string, notes: MemoryFile, step?: NotesRemoval) => {
     const key = keyOf(botId, notes);
     try {
+      // Kept for a later start, when the bot's own folder may be back.
+      const elsewhere = notOwnFolder(record, place.botsRoot, botId);
+      if (elsewhere !== undefined) throw new BotError("not-found", asMessage(elsewhere));
       const pending = dropNotesFile(place, botId, taskId, notes, step);
       if (pending !== undefined) {
         rows.keepForRemoval(key, botId, pending);

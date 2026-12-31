@@ -795,6 +795,47 @@ describe("Task details", () => {
     },
   );
 
+  it("#8698: a PDF in the bot's folder offers Preview, Share and Save to Files, and isn't called one that can't be shown", async () => {
+    const facts = { name: "report.pdf", path: "report.pdf", size: 3, updatedAt: 1 };
+    taskFileRead = async () => ({
+      status: "cannot-show",
+      facts: { ...facts, mimeType: "application/pdf" },
+      limit: { code: "not-text-or-media", mimeType: null },
+      file: { bytes: 3, transfer: { id: null, chunks: 1, data: "AQID" } },
+    });
+    const renderer = await draw(TASK, listed([{ name: "report.pdf", updatedAt: 1 }]), true);
+    const [row] = byId(renderer, "task-file-row");
+    await act(async () => row!.props.onPress({ nativeEvent: {} }));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(buttons(renderer)).toEqual(expect.arrayContaining(["Share", "Save to Files"]));
+    expect(texts(renderer)).toContain("PDF");
+    expect(texts(renderer).filter((text) => /can't (be shown|preview)/.test(text))).toEqual([]);
+    await act(async () => preview(renderer).props.onPress({ nativeEvent: {} }));
+    expect(renderer.open).toHaveBeenCalledWith(
+      "report.pdf",
+      Uint8Array.of(1, 2, 3),
+      expect.anything(),
+      `Modified ${stampTime(1)}`,
+    );
+  });
+
+  it("#8699: a folder with more to show names no total, as the engine gives none before its last page", async () => {
+    const row = { kind: "file", size: 1, updatedAt: 1 };
+    const files = Array.from({ length: 200 }, (_, n) => ({ ...row, name: `${n}`, path: `${n}` }));
+    const page = { path: "", entries: files, missing: false, nextOffset: 200, totalEntries: 201 };
+    const renderer = await draw(TASK, () => Promise.reject(new NotAvailable()), true);
+    renderer.send.mockImplementation(async () => ({ ...page, checkedAt: 2 }));
+    const root = renderer.root.find(
+      (node) =>
+        String(node.type) === "Pressable" &&
+        String(node.props.accessibilityLabel).startsWith("Ada's workspace"),
+    );
+    await act(async () => root.props.onPress({ nativeEvent: {} }));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    expect(buttons(renderer)).toContain("Show more");
+    expect(texts(renderer).filter((text) => /\bitems$/.test(text))).toEqual([]);
+  });
+
   it("#2531: two files called report.md, one changed on another computer, keep their own rows, marks and words", async () => {
     const row = { path: "report.md", name: "report.md", kind: "modified", missing: false };
     const files = () =>

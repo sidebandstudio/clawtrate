@@ -4,7 +4,7 @@
 // cron/jobs.py. The job belongs to the profile whose folder holds the file.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { WHY, findInside, isFile, skipUnlessMissing } from "../files.ts";
+import { WHY, findInside, isFile } from "../files.ts";
 import type { OpenClawSchedule, OpenClawScheduleWhen, Skipped } from "../types.ts";
 import { HERMES_WHY, record, text } from "./why.ts";
 
@@ -39,43 +39,54 @@ function when(schedule: unknown, tz: string | undefined): OpenClawScheduleWhen |
 export function readHermesSchedules(
   profile: string,
   owner: { home: string; agent: string },
+  zone: string | undefined,
   skipped: Skipped[],
 ): OpenClawSchedule[] {
   const where = join(profile, "cron", "jobs.json");
   const found = findInside(profile, "cron/jobs.json");
-  if (!isFile(found)) {
-    skipUnlessMissing(skipped, "schedules", where, found);
+  const unread = (why: string) => {
+    skipped.push({ what: "schedules", where, why, left: "unreadableSchedules", count: 1 });
     return [];
+  };
+  if (!isFile(found)) {
+    const why = "why" in found ? found.why : WHY.notFile;
+    return why === WHY.missing ? [] : unread(why);
   }
   let data: unknown;
   try {
     if (found.stat.size > MAX_JOBS_BYTES) throw new Error("too large");
     data = JSON.parse(readFileSync(found.path, "utf8"));
   } catch {
-    skipped.push({ what: "schedules", where, why: WHY.unreadable });
-    return [];
+    return unread(WHY.unreadable);
   }
   const schedules: OpenClawSchedule[] = [];
   for (const job of jobsOf(data)) {
-    const read = scheduleOf(job, owner);
+    const read = scheduleOf(job, owner, zone);
     if (typeof read === "string") {
       const name = text(job.name) ?? text(job.id) ?? "a job with no id";
-      skipped.push({ what: "schedule", where: `${where} (${name})`, why: read });
+      skipped.push({
+        what: "schedule",
+        where: `${where} (${name})`,
+        why: read,
+        // One with no id isn't a job Hermes runs.
+        ...(read === WHY.unreadable ? {} : { left: "scheduleKinds", count: 1 }),
+      });
     } else schedules.push(read);
   }
   return schedules;
 }
 
-/** One job as a schedule, or why it does not come over. */
+/** One job as a schedule, or why it does not come over; a cron runs in its own time zone, else `zone`. */
 function scheduleOf(
   job: Record<string, unknown>,
   owner: { home: string; agent: string },
+  zone: string | undefined,
 ): OpenClawSchedule | string {
   const id = text(job.id);
   if (id === undefined) return WHY.unreadable;
   const kind = OTHER_KINDS.find((field) => Boolean(job[field]));
   if (kind) return `job kind ${kind}`;
-  const schedule = when(job.schedule, text(job.timezone));
+  const schedule = when(job.schedule, text(job.timezone) ?? zone);
   if (typeof schedule === "string") return schedule;
   if (typeof job.prompt !== "string" || !job.prompt.trim()) return HERMES_WHY.noPrompt;
   // Hermes runs a job when `enabled` (on unless set) is truthy and the job is not paused.

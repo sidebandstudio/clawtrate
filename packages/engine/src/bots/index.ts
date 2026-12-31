@@ -164,6 +164,13 @@ export const TURN_PROFILE_MAX_BYTES = TURN_MEMORY_MAX_BYTES / 4;
 export const PROFILE_FILE = "USER.md";
 /** What the bot forgot, in its folder: never part of a turn, nor listed as memory. */
 export const MEMORY_ARCHIVE_FILE = "archive/memory.md";
+/**
+ * The most a memory archive holds, a bot's or the profile's. Every note forgotten or corrected adds
+ * to it for good, and none can be once it is full.
+ */
+export const MEMORY_ARCHIVE_MAX_BYTES = 16 * BOT_FILE_MAX_BYTES;
+const maxBytesOf = (name: string): number =>
+  name === MEMORY_ARCHIVE_FILE ? MEMORY_ARCHIVE_MAX_BYTES : BOT_FILE_MAX_BYTES;
 /** A task's notes, in its bot's folder. */
 export const taskNotesFile = (taskId: string): string => `memory/tasks/${taskId}.md`;
 /** A file in a bot's folder past this many bytes is described, never read. */
@@ -856,6 +863,26 @@ function openOwn(root: string, id: string, how: "read" | "write", own?: OwnFolde
 }
 
 /**
+ * The folder at the bot's path, checked for a save: "missing" when it is gone or not the bot's, and
+ * "held" when it or its `bot.json` can't be looked at now, which says neither. One whose `bot.json`
+ * is gone or damaged is given too: the save, held to this very folder, decides.
+ */
+export function folderForSave(
+  root: string,
+  bot: Pick<Bot, "id" | "createdAt">,
+): OwnFolder | "held" | "missing" {
+  try {
+    return guard(label(bot.id), () => {
+      const { folders } = botFolder(root, bot.id);
+      ownBotJson(folders, bot);
+      return { seen: folders[0]!.whole!, createdAt: bot.createdAt };
+    });
+  } catch (error) {
+    return isUnavailable(error) ? "held" : "missing";
+  }
+}
+
+/**
  * The bot's folder, by its id, without reading its `bot.json`; with `whole`, the one with those
  * ids, held to them (see `walk`).
  */
@@ -976,7 +1003,8 @@ function ownBotJson(
 ): boolean {
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES, true);
   confirmFolders(folders);
-  const found = read && parseBotSettings(read.text, KNOWN_AGENTS);
+  // Of one too large only a part was read, and that says nothing of the rest.
+  const found = read && !read.cut ? parseBotSettings(read.text, KNOWN_AGENTS) : undefined;
   if (found ? found.id !== bot.id || found.createdAt !== bot.createdAt : ownOnly) {
     throw new BotError("not-found", "no such bot");
   }
@@ -985,19 +1013,21 @@ function ownBotJson(
 
 /**
  * Whether `folder` in `root` is the bot's: the one of its id, unless named. A damaged settings file
- * can be rewritten, but cannot establish the bot's identity.
+ * can be rewritten, but cannot establish the bot's identity. A folder that can't be looked at now, or
+ * a settings file that can't be opened (`held`), says nothing yet.
  */
 export function folderIdentity(
   root: string,
   bot: Pick<Bot, "id" | "createdAt">,
   folder: string = bot.id,
   whole?: FoundBot["seen"],
-) {
+): "own" | "held" | "unverified" | "missing" {
   try {
-    const { folders } = botFolder(root, folder, whole);
-    return guard(label(bot.id), () => ownBotJson(folders, bot)) ? "own" : "unverified";
+    return guard(label(bot.id), () =>
+      ownBotJson(botFolder(root, folder, whole).folders, bot) ? "own" : "unverified",
+    );
   } catch (error) {
-    return isUnavailable(error) ? "unverified" : "missing";
+    return isUnavailable(error) ? "held" : "missing";
   }
 }
 
@@ -1098,7 +1128,7 @@ export function readBotFile(
     if (createdAt !== undefined && bot.createdAt !== createdAt) {
       throw new BotError("not-found", "no such bot");
     }
-    const read = readOwn(folder, name, BOT_FILE_MAX_BYTES, false, whole);
+    const read = readOwn(folder, name, maxBytesOf(name), false, whole);
     // From the folder whose `bot.json` was read, not one put at its path since.
     confirmFolders(folders);
     return { text: read?.text ?? "", hash: hashOf(read) };
@@ -1122,7 +1152,7 @@ export function readBotFileBytes(
     const read =
       folders === undefined
         ? undefined
-        : readBytes(folders, parts.at(-1) as string, BOT_FILE_MAX_BYTES);
+        : readBytes(folders, parts.at(-1) as string, maxBytesOf(name));
     if (read === undefined) return { bytes: null, hash: null };
     return { bytes: read.bytes, hash: hashText(new TextDecoder().decode(read.bytes)) };
   });
@@ -1150,11 +1180,11 @@ export function writeBotFile(
     const { folder } = openOwn(root, id, "write", own);
     const parts = ownFile(name);
     const size = typeof text === "string" ? Buffer.byteLength(text) : text.byteLength;
-    if (size > BOT_FILE_MAX_BYTES) {
+    if (size > maxBytesOf(name)) {
       throw new BotError("too-large", "the file is too large");
     }
     const unchanged = () => {
-      if (hashOf(readOwn(folder, name, BOT_FILE_MAX_BYTES, false, own?.seen)) !== hash) {
+      if (hashOf(readOwn(folder, name, maxBytesOf(name), false, own?.seen)) !== hash) {
         throw new BotError("changed", "the file changed since it was read");
       }
     };
@@ -1367,7 +1397,8 @@ const LINK_RETRY_MS = 10 * 60_000;
  * and links only. Answers what was left as it was. On Windows it waits for the program that makes
  * the links, which `signal` stops. It works only in the folder found to be the bot's: the one at
  * its path, by its ids, before and after its `bot.json` is read. `noLinkAt` answers where none goes
- * (`LibraryCopies.waiting`).
+ * (`LibraryCopies.waiting`). With `createdAt`, only a bot made then: another folder can be put at its
+ * path during the wait.
  */
 export async function linkBotSkills(
   root: string,
@@ -1375,6 +1406,7 @@ export async function linkBotSkills(
   calls?: Partial<SkillCalls>,
   signal?: AbortSignal,
   noLinkAt?: () => readonly string[],
+  createdAt?: number,
 ): Promise<LeftSkill[]> {
   // A settings or library edit may already be making these links. A turn waits for
   // its helper before listing the skills, up to the helper's normal time limit.
@@ -1406,7 +1438,7 @@ export async function linkBotSkills(
     }
   }
   try {
-    return await linkNow(root, id, calls, signal, noLinkAt);
+    return await linkNow(root, id, calls, signal, noLinkAt, createdAt);
   } catch (error) {
     return guard(label(id), () => {
       throw error;
@@ -1431,9 +1463,13 @@ function linkNow(
   calls?: Partial<SkillCalls>,
   signal?: AbortSignal,
   noLinkAt?: () => readonly string[],
+  createdAt?: number,
 ) {
   const before = SYSTEM_CALLS.stat(join(root, id));
-  const { folder } = openBot(root, id);
+  const { folder, bot } = openBot(root, id);
+  if (createdAt !== undefined && bot.createdAt !== createdAt) {
+    throw new BotError("not-found", "no such bot");
+  }
   if (before === undefined || !sameIds(SYSTEM_CALLS.stat(folder), before)) {
     throw new BotError("invalid", "a folder changed while it was in use");
   }

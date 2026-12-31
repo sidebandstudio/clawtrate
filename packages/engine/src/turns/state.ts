@@ -40,7 +40,7 @@ import { keepRunUse } from "./use.ts";
 import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { STILL_ASKS } from "./still-asks.ts";
-import { forgetAgain } from "./again-kept.ts";
+import { forgetAgain, passAgain } from "./again-kept.ts";
 import { runsOnOf } from "./runs-on.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
@@ -589,7 +589,9 @@ export function turnView(db: DatabaseSync): TurnView {
         `SELECT 1 FROM turns WHERE task_id = ? AND works_on IS NOT NULL AND NOT EXISTS (
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) LIMIT 1`,
       ).get(taskId) !== undefined,
-    lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
+    // Found first: ordered, every turn of a long chat is built to keep one.
+    lastTurn: (taskId) =>
+      turn(`${TURNS} WHERE rowid = (SELECT MAX(rowid) FROM turns WHERE task_id = ?)`, taskId),
     turnBefore: (turnId) =>
       turn(
         `${TURNS} WHERE task_id = (SELECT task_id FROM turns WHERE id = ?)
@@ -1069,6 +1071,7 @@ function keepRecovery(db: DatabaseSync, turnId: string, given: unknown): void {
  */
 function beginAttempt(db: DatabaseSync, event: StoredEvent): void {
   const turnId = value(event, "turnId");
+  if (event.payload.folderHeld === true) writeMeta(db, FOLDER_HELD_TURN + turnId, 1);
   const on = [
     typeof event.payload.subscriptionId === "string" ? event.payload.subscriptionId : null,
     typeof event.payload.model === "string" ? event.payload.model : null,
@@ -1207,6 +1210,13 @@ export const dropSentFor = (db: DatabaseSync, turnId: string): void => {
   asksNoMore(db, turnId);
   db.prepare("DELETE FROM meta WHERE key IN (?, ?)").run(SENT_TURN + turnId, BEGAN_TURN + turnId);
 };
+/**
+ * Kept of a turn an attempt of which began while its bot's settings file couldn't be opened
+ * (`bots/folder-held.ts`): no attempt or call of it, however late, gets the bot's accounts.
+ */
+const FOLDER_HELD_TURN = "folder-held-turn:";
+export const beganHeld = (db: DatabaseSync, turnId: string): boolean =>
+  readMeta(db, FOLDER_HELD_TURN + turnId) !== undefined;
 /** When the message of a turn a limit stopped went again, where that was late (`TurnRetry.triedAt`). */
 const TRIED_TURN = "tried-turn:";
 export const keepTriedAt = (db: DatabaseSync, turnId: string, at: number): void =>
@@ -1288,7 +1298,7 @@ export const dropHeldIn = (db: DatabaseSync, taskId: string): void => {
   const drop = db.prepare(
     "DELETE FROM meta WHERE key IN (SELECT ? || id FROM turns WHERE task_id = ?)",
   );
-  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN])
+  for (const kept of [HELD_TURN, SENT_TURN, ASKS_TURN, BEGAN_TURN, TRIED_TURN, FOLDER_HELD_TURN])
     drop.run(kept, taskId);
 };
 
@@ -1586,6 +1596,7 @@ const projectors: Record<string, Projector> = {
          (SELECT json_extract(answers_json, '$.turnId'), json_extract(answers_json, '$.requestId')
           FROM messages WHERE id = ?)`,
     ).run(messageId);
+    passAgain(db, messageId);
     forgetAgain(db, "SELECT ? AS id", messageId);
     db.prepare("DELETE FROM messages WHERE id = ?").run(messageId);
     // Its files go with it.

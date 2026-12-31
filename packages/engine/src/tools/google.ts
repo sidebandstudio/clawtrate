@@ -9,6 +9,7 @@
 // no run saves again one Gmail never confirmed in it or in those, until the person has spoken since.
 import { zoneCity } from "@clawtrate/agents/schedule-words";
 import { z } from "zod";
+import { folderHeldNow } from "../bots/look-at-folder.ts";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
 import { googleDay, MAX_CALENDAR_READS } from "../connections/log.ts";
 import { RUNS_ELSEWHERE, runsMayUseGoogle } from "../connections/google-models.ts";
@@ -32,12 +33,14 @@ import { zonedTime } from "./schedule-check-in.ts";
 import {
   askable,
   elsewhere,
+  ACCOUNTS_HELD,
   hasAccess,
   heldFor,
   modelRefused,
   modelRefuses,
   notTheirs,
   openFor,
+  ranWithout,
   readRefused,
   sendGmail,
   WHERE,
@@ -95,6 +98,7 @@ type Why =
   | "runs-elsewhere"
   | "changed"
   | "changed-after-draft"
+  | "held-after-draft"
   | "asks"
   | "connected-again"
   | "several-people"
@@ -127,6 +131,8 @@ function refusal(why: Exclude<Why, "off" | "model">, ability: Ability, address: 
       return `The owner set ${address} to ask before you ${what}. Clawtrate can't ask yet, so this was refused.`;
     case "stale":
       return `Your permission to ${what} on ${address} was given before your agent changed or you were set up again, so it no longer applies. Only the owner can allow it again.`;
+    case "held":
+      return ACCOUNTS_HELD;
     case "unconfirmed":
       return `The identity of ${address} is not confirmed, so it can't be used. The owner can only disconnect it.`;
     case "disconnected":
@@ -138,6 +144,8 @@ function refusal(why: Exclude<Why, "off" | "model">, ability: Ability, address: 
     // Only once a draft's request was sent: it may have landed, so a second try could save another.
     case "changed-after-draft":
       return `The owner changed your permission to ${what} on ${address} while this ran. A draft may already be saved there, so the owner should check Gmail before you try again.`;
+    case "held-after-draft":
+      return `Clawtrate couldn't open your settings file while this ran, so this run can't use your connected accounts now. A draft may already be saved on ${address}, so the owner should check Gmail before you try again.`;
     case "asks":
       return `A message came while this ran, so the person decides whether you ${what} here. Clawtrate held back the result. Try again, and it asks them.`;
     case "several-people":
@@ -196,6 +204,9 @@ function blockedNow(
   if (!began && (context.noAccess || !hasAccess(context, connectionId, ability))) return "off";
   // The words before the grant.
   if (!wordsMay(context, connectionId)) return "someone-else";
+  if (ranWithout(context)) return "held";
+  // What the record says of the bot's folder can be from before a card or a request to Google.
+  folderHeldNow(context.record, context.botsRoot, context.botId);
   // A confirmed disconnect under way stops the account here, as its record does.
   if (use.stopping(connectionId)) return "disconnected";
   const why = context.record.view((s) => s.grantUse(connectionId, context.botId, ability, began));
@@ -361,7 +372,11 @@ async function using(
     const drafted = ability === "draft" && sent !== undefined;
     if (error instanceof Blocked && error.why !== "model" && drafted)
       error = new Blocked(
-        error.why === "someone-else" ? "someone-else-after-draft" : "changed-after-draft",
+        error.why === "someone-else"
+          ? "someone-else-after-draft"
+          : error.why === "held"
+            ? "held-after-draft"
+            : "changed-after-draft",
       );
     const blocked = error instanceof Blocked;
     finish(
@@ -372,6 +387,7 @@ async function using(
     if (error instanceof Blocked) {
       const maybe =
         error.why === "changed-after-draft" ||
+        error.why === "held-after-draft" ||
         error.why === "someone-else-after-draft" ||
         (error.why === "model" && drafted);
       throw new ToolRefusal(
@@ -539,7 +555,9 @@ const readCalendar = (use: GoogleUse) =>
       "location, description, attendees, attendees_left_out, how many of the guest entries found " +
       "aren't in attendees, and attendees_hidden, true when this account may not see the other " +
       "guests. If that is true or some are left out, someone missing from attendees may still be " +
-      "invited. Without event_id, lists events between from and to " +
+      "invited. An all-day event has dates, and its end is the day after its last. An event also " +
+      "says declined, free or cancelled: true when this account declined it, when it doesn't block " +
+      "the time and when it is off. Without event_id, lists events between from and to " +
       "(ISO 8601 times with Z or an offset from UTC, so give a day as its midnight and the next " +
       "one in the person's time zone, each with its own offset; by default the next 7 days), at " +
       `most ${MAX_EVENTS}, as JSON: id, title, ` +
@@ -595,9 +613,15 @@ const readGmail = (use: GoogleUse) =>
     description:
       "Reads mail in a connected Google account, if the owner allowed you to read Gmail on it. " +
       "With message_id, returns that message as JSON: id, from, to, subject, date and its text " +
-      "body. Otherwise searches with query, written as in Gmail's search box, and returns at " +
+      "body, with cc and reply_to where it has them, and files, the names of the files sent with " +
+      "it, which you can't open. A number such as [1] after words in the body is a link, whose " +
+      "address stands under the text. An answer to a message with reply_to goes " +
+      "there and not to from. Otherwise searches with query, written as in Gmail's search box, " +
+      "with a day as after:2026/12/24, and returns at " +
       `most ${MAX_MESSAGES} messages, newest first, as JSON: id, from, to, subject, date and ` +
-      "snippet for each, and left_out. Long text is cut. " +
+      "snippet for each, with left_out, how many of the messages found aren't listed, and " +
+      "more_possible, true when others match too: then never give the number listed as the " +
+      "total. Long text is cut. " +
       UNTRUSTED,
     input: {
       account,
@@ -626,9 +650,9 @@ const readGmail = (use: GoogleUse) =>
           return { text: JSON.stringify({ account: named, message }), count: 1 };
         }
         const search = { query: query ?? "", max: max ?? MAX_MESSAGES };
-        const messages = await use.api.search(access, search, signal);
+        const { messages, more } = await use.api.search(access, search, signal);
         return {
-          text: fitted({ account: named }, "messages", messages),
+          text: fitted({ account: named, more_possible: more }, "messages", messages),
           count: messages.length,
         };
       });

@@ -452,7 +452,7 @@ for (const away of [true, false]) {
       pages.push(page);
       await page.open();
       await page.press(W.signIn);
-      const words = "Work's folder has moved or changed. Confirm it in Settings.";
+      const words = "Work's folder has moved or changed.";
       await page.refuse(0, words);
       expect(page.seen()).toEqual({ code: false, waiting: false, failed: true, retry: true });
       expect(page.failedLine()).toBe(words);

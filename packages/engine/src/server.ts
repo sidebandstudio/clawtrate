@@ -37,8 +37,14 @@ import { type CantAskYet, forOthers, notYetLine } from "./bots/ask-words.ts";
 import { askedOnce } from "./bots/can-ask.ts";
 import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import { deletedBots } from "./bots/deleted.ts";
-import { asMessage, BotError, FILE_HELD, FILE_MAY_BE_HELD } from "./bots/files.ts";
-import { sameSaveBot, type SaveCheck, SETTINGS_UNVERIFIED, withSaveCheck } from "./memory/index.ts";
+import {
+  asMessage,
+  BotError,
+  FILE_HELD,
+  FILE_MAY_BE_HELD,
+  SETTINGS_UNVERIFIED,
+} from "./bots/files.ts";
+import { sameSaveBot, type SaveCheck, withSaveCheck } from "./memory/index.ts";
 import type { DiskNames } from "./bots/index.ts";
 import { nameInLine } from "./bots/make.ts";
 import type { OwnSkills } from "./bots/own-skills.ts";
@@ -72,6 +78,7 @@ import {
   answersFor,
   hitsFor,
   movedFor,
+  isAccountsOff,
   isToldApart,
   lineFor,
   failureFor,
@@ -264,6 +271,7 @@ import {
   FOLLOW_SCOPE,
   readScope,
 } from "./wire/scopes.ts";
+import { markOf, sinceHeld } from "./shell-marks.ts";
 import type { MachineHub, MachineLink } from "./remote.ts";
 import { isComputerName, type NotPutBack, putNameBack, renameOf } from "./computer-renames.ts";
 import { cardSetting, settingCommand } from "./setting-changes.ts";
@@ -283,6 +291,9 @@ export const MAX_BUFFERED_BYTES = 8 * 1024 * 1024;
 /** Above the stream's high water mark, so a blocked follow always gets a drain (#5913). */
 const FOLLOW_BELOW_BYTES = 1024 * 1024;
 const MAX_PENDING_PER_TASK = 3;
+/** Why a yes to an email or a draft isn't taken while the bot's settings file can't be opened. */
+const cardHeld = (email: boolean): string =>
+  `Clawtrate couldn't open this bot's settings file, so ${email ? "the email was not sent" : "no draft was saved"}. Close any program using it, then try again.`;
 /** Events that change only the message or run they name. */
 const CHANGES_ONE: ReadonlySet<string> = new Set([
   "bot.message",
@@ -449,6 +460,8 @@ export interface EngineServerOptions {
   port?: number;
   /** The computer the engine runs on, said in every `welcome`; left out when unknown. */
   computer?: { host: string; os: string; arch: string };
+  /** The desktop app runs this engine, so it stops as Clawtrate closes; said with `computer`. */
+  withApp?: boolean;
   /** An installed app can accept a bot grant without sharing a viewer. */
   macComputer?: true | "access";
   virtualScreen?: true;
@@ -748,6 +761,8 @@ interface Connection {
   changes: boolean;
   /** Each task it holds as text, while it is sent only what changed; none before the first shell. */
   rows: ReadonlyMap<string, string> | undefined;
+  /** The marks of the tasks it holds from before, until its first shell; undefined when it takes none. */
+  holds: string | undefined;
   /** How many shells it was sent since the whole one (`ShellChanges`). */
   nth: number;
   /** The tasks in which a run ended or a request opened since the last of them. */
@@ -2198,6 +2213,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const viewer = viewerOf(to);
     return record.view((state) => accountsClosedTo(state, viewer));
   };
+  /**
+   * Whether the connection is sent a message with this line: one for the owner only if it is theirs,
+   * and that a run went without its bot's accounts only if those aren't closed to it.
+   */
+  const readsLine = (line: unknown, to: Connection, viewer = viewerOf(to)): boolean =>
+    isAccountsOff(line) ? !accountsClosed(to) : viewer.owner || !isOwnersLine(line);
   /** A snapshot or a page of history as the connection is sent it. */
   const heldFor = <T extends Parameters<typeof callsFor>[0] & { items?: WorkItem[] }>(
     given: T,
@@ -2221,9 +2242,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ),
         }
       : called;
-    const lines = viewer.owner
-      ? all.messages
-      : all.messages.filter(({ line }) => !isOwnersLine(line));
+    const lines = all.messages.filter(({ line }) => readsLine(line, to, viewer));
     const sees = seesMachines(to);
     const said = lines.filter(({ role }) => role === "person").map(({ id }) => id);
     const finished = to.briefOutcomes
@@ -2373,7 +2392,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ? viewerOf(to)
       : undefined;
   /**
-   * Whether the connection is sent the event at all: a line for the owner only if it is theirs, and
+   * Whether the connection is sent the event at all: a line only some read as `readsLine` says, and
    * with a team a mark only if it is its own person's, and an email's file as the email is.
    */
   const isSent = (event: StoredEvent, to: Connection): boolean =>
@@ -2381,7 +2400,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ? isTheirMark(event.payload, viewerOf(to))
       : cardFile(event)
         ? !accountsClosed(to)
-        : !isOwnersLine(event.payload.line) || viewerOf(to).owner;
+        : readsLine(event.payload.line, to);
   /** A step's event with what its command does, where it is one (`WorkItem.does`). */
   const stepFor = ({ taskId }: StoredEvent, payload: Payload): Payload => {
     const { itemId, turnId, kind, title } = payload;
@@ -2643,6 +2662,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       seesPeople(connection),
       whoseLinks(connection),
       connection.needsPlan,
+      connection.holds !== undefined,
       apart,
       [...connection.kinds].sort(),
     ]
@@ -2745,17 +2765,35 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.rows = view.rows ??= new Map(
         frame.tasks.map((task) => [task.id, JSON.stringify(task)]),
       );
-    const { rows } = connection;
-    if (held === undefined || rows === undefined) return (view.whole ??= JSON.stringify(frame));
+    const { rows, holds } = connection;
+    const marked = (tasks: readonly { id: string }[]) =>
+      holds === undefined ? [] : tasks.map(({ id }) => markOf(rows?.get(id) ?? ""));
+    const back = held === undefined && holds ? sinceHeld(marked(frame.tasks), holds) : undefined;
+    if (holds) connection.holds = "";
+    if (rows === undefined || (held === undefined && back === undefined))
+      return (view.whole ??= JSON.stringify({
+        ...frame,
+        ...(holds !== undefined && { marks: marked(frame.tasks).join("") }),
+      }));
     const nth = (connection.nth += 1);
-    const at = [...frame.tasks.keys()].filter(
-      (place) => rows.get(frame.tasks[place]!.id) !== held.get(frame.tasks[place]!.id),
-    );
-    const gone = [...held.keys()].filter((id) => !rows.has(id));
+    const at =
+      back?.at ??
+      [...frame.tasks.keys()].filter(
+        (place) => rows.get(frame.tasks[place]!.id) !== held?.get(frame.tasks[place]!.id),
+      );
+    const gone = [...(held?.keys() ?? [])].filter((id) => !rows.has(id));
     const tasks = at.map((place) => frame.tasks[place]!);
     const news = told.filter((id) => rows.has(id));
-    const changed = { nth, at, gone, of: rows.size, ...(news.length > 0 && { news }) };
-    return JSON.stringify({ ...frame, tasks, changed, ...(lostWidgets && { widgets: [] }) });
+    const changed = {
+      ...{ nth, at, gone, of: rows.size },
+      ...(back && { lost: back.lost }),
+      ...(news.length > 0 && { news }),
+    };
+    return JSON.stringify({
+      ...{ ...frame, tasks, changed },
+      ...(holds !== undefined && { marks: marked(tasks).join("") }),
+      ...(lostWidgets && { widgets: [] }),
+    });
   };
   const sendShell = (connection: Connection, text = nextShell(connection)): void => {
     connection.shellOut = "out";
@@ -3173,6 +3211,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               ? tools?.macInUse?.(request.turnId)
               : undefined;
           if (inUse !== undefined) return { t: "result", id, ok: false, reason: inUse };
+          // Its card stays as it is while the bot's settings file can't be opened, to be pressed again.
+          const mail = request.action?.mail;
+          const waits = mail ? pendingOf(request) : record.pendingDrafts.get(request.id);
+          if (request.status === "open" && !declines && waits?.held?.())
+            return { t: "result", id, ok: false, reason: cardHeld(mail !== undefined) };
         }
       }
       // A call is started by the device that sends it, or the owner's own app: the server says
@@ -4173,6 +4216,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.appsStay = frame.appsStay === true;
       connection.changes = frame.changes === true;
       connection.rows = undefined;
+      connection.holds = frame.holds;
       connection.nth = 0;
       shellViews.clear();
       if (takesShell(connection)) sendShell(connection);
@@ -4760,6 +4804,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(screens && { pushWidgets: true as const, pushActivities: true as const }),
       routineRestore: true,
       sendsAtReset: true,
+      sendsRunAgain: true,
       ...(callsOn && { calls: true as const }),
       briefs: true,
       briefRoutines: true,
@@ -4791,6 +4836,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       }),
       widgets: true as const,
       shellChanges: true,
+      shellMarks: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.
       ...(scopes.includes("work") && {
@@ -4821,7 +4867,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...welcomed,
       scopes: [...given],
       ...session,
-      ...(computer && { computer: { host: computer.host, os: computer.os, arch: computer.arch } }),
+      ...(computer && {
+        computer: {
+          ...{ host: computer.host, os: computer.os, arch: computer.arch },
+          ...(options.withApp && { withApp: true as const }),
+        },
+      }),
       ...(lanShown && { lan: lanShown }),
       ...(key && !("refused" in key) && { key: key.pin }),
     });
@@ -5253,6 +5304,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       widgetVersion: undefined,
       changes: false,
       rows: undefined,
+      holds: undefined,
       nth: 0,
       news: new Set(),
       tasks: new Map(),

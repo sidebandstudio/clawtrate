@@ -252,6 +252,25 @@ describe("Get help on the engine", () => {
     ]);
   });
 
+  it("#8570: Help offers the owner confirmation for the named subscription whose folder changed", () => {
+    const answer = {
+      agents: [{ agent: "codex" as const, state: "ready" as const, signInCommand: null }],
+      bot: {
+        id: "bot-1",
+        folderMissing: false,
+        subscription: { id: "work", name: "Work", homeChanged: true, out: null },
+      },
+    };
+    const check = (viewer: HelpViewer) =>
+      engineHelpChecks(answer, viewer).find(({ id }) => id === "subscription");
+    expect(check(OWNER)).toMatchObject({
+      fix: "confirm-folder",
+      account: "codex:work",
+      reason: "Only the owner can confirm that the folder still belongs to this subscription.",
+    });
+    expect(check({ ...OWNER, owner: false })).not.toHaveProperty("fix");
+  });
+
   it("#1649: each repair is offered to someone who may make it, and who can or where is said in its place", () => {
     const subscription = { id: "codex", name: "Codex", homeChanged: false, out: null };
     const bot = { id: "bot-1", folderMissing: false, subscription };

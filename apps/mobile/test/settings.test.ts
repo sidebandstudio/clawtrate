@@ -30,6 +30,7 @@ import {
   type UsageHistory,
 } from "@clawtrate/core";
 import { USAGE_REFUSED } from "../../../packages/ui/src/settings/usage-chart.ts";
+import { TURN_LIMIT } from "../../../packages/ui/src/settings/turn-limit.ts";
 import {
   EngineRefusal,
   NotAvailable,
@@ -62,6 +63,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   DEVICE_SWITCHES,
+  MACHINE_WORDS,
   SETTINGS_WORDS,
   type DeviceSwitch,
 } from "../src/presentation/gateway-state.ts";
@@ -675,7 +677,12 @@ describe("Settings' device switches on iPhone", () => {
 function pairedSettings(
   connected: boolean,
   layout?: Panes,
-  { push, bots, atOwnMark }: { push?: Push; bots?: Bot[]; atOwnMark?: boolean } = {},
+  {
+    push,
+    bots,
+    atOwnMark,
+    withApp = false,
+  }: { push?: Push; bots?: Bot[]; atOwnMark?: boolean; withApp?: boolean } = {},
 ) {
   const machines = createStore<readonly Runtime[]>([]);
   const add = vi.fn();
@@ -707,7 +714,7 @@ function pairedSettings(
       generation,
       ...(generation === 1 && push && { push }),
       engine: true,
-      engineSession: session,
+      engineSession: { ...session, withApp: withApp && generation === 2 },
       machines,
       client: {
         store,
@@ -1016,6 +1023,27 @@ it("#3721: Machines reconnects only the chosen computer and can add another pair
   back(renderer);
   press(renderer, "add-machine");
   expect(add).toHaveBeenCalledOnce();
+  act(() => renderer.unmount());
+});
+
+it("#4280: the page of a Mac's engine that runs while Clawtrate is open says so in full under its title, and the two engines' Forget questions differ", () => {
+  const { renderer } = pairedSettings(true, undefined, { withApp: true });
+  press(renderer, "gateway-details-open");
+  const page = (generation: number) => {
+    press(renderer, `machine-open-${generation}`);
+    const line = renderer.root.findAllByProps({ testID: "machine-full-name" });
+    const { computer } = renderer.root.findByType("ForgetComputer" as never).props;
+    const shown = [
+      titles(renderer),
+      line.slice(0, 1).map(textOf),
+      MACHINE_WORDS.forgetTitle(computer),
+    ];
+    back(renderer);
+    return shown;
+  };
+  const open = "Garden Mac, while Clawtrate is open";
+  expect(page(1)).toEqual([["Garden Mac"], [], "Forget Garden Mac?"]);
+  expect(page(2)).toEqual([[open], [open], "Forget Garden Mac (while Clawtrate is open)?"]);
   act(() => renderer.unmount());
 });
 
@@ -3437,6 +3465,21 @@ describe("Limits on iPhone", () => {
     await act(async () => reply.reject(new Error("Other computer.")));
     expect(shownText(renderer.root)).not.toContain("Other computer.");
   });
+
+  it("#4280: the run limit's page says which of a Mac's two engines it is for", () => {
+    const { renderer, second } = pairedSettings(true, openDuo("horizontal").layout, {
+      withApp: true,
+    });
+    act(() => second.update((state) => ({ ...state, turnLimitMinutes: 25 })));
+    act(() =>
+      renderer.root.findByProps({ testID: "settings-computer" }).props.onSelectionChange(2),
+    );
+    press(renderer, "turn-limit-open");
+    expect(shownText(renderer.root)).toContain(
+      TURN_LIMIT.note("Garden Mac (while Clawtrate is open)"),
+    );
+    act(() => renderer.unmount());
+  });
 });
 
 describe("iPhone Settings on the engine", () => {
@@ -5586,6 +5629,52 @@ describe("F-206: Notifications in iPhone Settings", () => {
     expect(ids(renderer)).toContain("device-notifications-pause");
     change({}, { pushOffUntil: false, canManage: false });
     expect(host(renderer, "alerts-update-2")).toEqual([]);
+    act(() => renderer.unmount());
+  });
+
+  it("#4280: alerts and their update say which of a Mac's two engines they mean", () => {
+    const where = "Garden Mac (while Clawtrate is open)";
+    const device = createStore<boolean | number>(true);
+    const push = {
+      device,
+      setDevice: device.set,
+      waiting: createStore(false),
+      permission: createStore<Permission | null>("granted"),
+      choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
+      showWords: null,
+    } as unknown as Push;
+    const { renderer, machines, one, two, second } = pairedSettings(true, undefined, {
+      push,
+      withApp: true,
+    });
+    const other = { ...two, push: { ...push, waiting: createStore(true) } };
+    const change = (connection: Partial<ConnectionState>, next: Partial<ClawtrateState> = {}) =>
+      act(() => {
+        second.update((state) => ({
+          ...state,
+          ...next,
+          connection: { ...state.connection, ...connection },
+        }));
+        machines.set([one, other]);
+      });
+    change({ pushOffUntil: false });
+    press(renderer, "notifications");
+    const line = () => textOf(host(renderer, "device-notifications-line")[0]!);
+    expect(line()).toBe(`Update Clawtrate on ${where} to pause alerts.`);
+    const button = host(renderer, "alerts-update-2")[0]!;
+    expect(modifierOf(button.props, "accessibilityLabel")).toBe(`Update Clawtrate on ${where}`);
+    press(renderer, "alerts-update-2");
+    change(
+      {},
+      { engineUpdate: { phase: "available", current: "1.2.0", newest: "2.0.0" } as never },
+    );
+    expect(textOf(host(renderer, "engine-update-heading")[0]!)).toBe(
+      `Update Clawtrate on ${where}`,
+    );
+    press(renderer, "engine-update-close");
+    change({ pushOffUntil: true, status: "disconnected" });
+    press(renderer, "device-notifications-hour");
+    expect(line()).toContain(`${where} will pause alerts when it reconnects.`);
     act(() => renderer.unmount());
   });
 

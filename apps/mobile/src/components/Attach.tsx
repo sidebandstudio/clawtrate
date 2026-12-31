@@ -37,7 +37,7 @@ import {
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { botListStamp, sameShown } from "../../../../packages/ui/src/stamp.ts";
 import { draftKey } from "../drafts.ts";
-import { machineLabel, sharedMachineLabel } from "../machine.ts";
+import { machineInside, sharedMachineLabel } from "../machine.ts";
 import { shortcutId, tappedRoute, type Route } from "../navigation.ts";
 import { chatHere } from "../presentation/composer.ts";
 import type { MenuActions } from "../presentation/chat-menu.ts";
@@ -327,7 +327,7 @@ function FileBots({ machine, choose }: { machine: Runtime; choose: ChooseChat })
   const { connection, bots, discovery } = state;
   const listed = botListStamp(connection, discovery);
   const engineId = engineSession?.engineId ?? connection.gatewayId;
-  const computer = engineSession ? machineLabel(machine) : connection.computer;
+  const computer = engineSession ? machineInside(machine) : connection.computer;
   // A cached list can belong to an earlier connection, with different permissions or chat keys.
   if (
     !restored ||
