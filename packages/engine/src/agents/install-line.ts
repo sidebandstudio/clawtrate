@@ -44,6 +44,15 @@ export const INSTALL_WORDS = {
       `The installer finished, but ${program} still isn't on the bot's computer.`,
     unchecked: (program) =>
       `The installer finished, but Clawtrate couldn't tell whether ${program} was installed.`,
+    "not-genuine": (program) =>
+      `Clawtrate couldn't confirm that the download is really ${program}, so it didn't run it.`,
+    "blocked-by-policy": () =>
+      "A security setting on this PC doesn't allow the installer. Whoever manages this PC can " +
+      "change that.",
+    "as-administrator": () =>
+      "Clawtrate doesn't run an installer as administrator. Quit Clawtrate and open it normally.",
+    "too-long": (program) =>
+      `${program} didn't finish installing. It took too long, so Clawtrate stopped it.`,
     "timed-out": (program) =>
       `Installing ${program} is taking longer than usual. It may still finish by itself.`,
   } satisfies Record<Failure, (program: string) => string>,
