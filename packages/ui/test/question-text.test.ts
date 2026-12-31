@@ -59,6 +59,7 @@ const env = {
     canOperate: true,
   },
   connected: true,
+  transcript: { runs: [] },
   runOf: () => undefined,
 } as unknown as CardEnv;
 
@@ -191,6 +192,8 @@ describe("a question's text on its card", () => {
     for (const html of [again, at("waiting"), at(undefined)]) {
       expect(html).toContain("textarea");
       expect(html).not.toContain(over);
+      // A private answer never goes as a message, also where its run isn't known here.
+      expect(html).not.toContain("new message");
     }
     // Any other question takes its answer after the run too.
     const plain = card({ prompt: "Which word?", options: [] });

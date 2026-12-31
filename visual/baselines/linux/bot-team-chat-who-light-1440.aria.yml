@@ -60,7 +60,7 @@
   - dialog "Who can see this?":
     - heading "Who can see this?" [level=2]
     - button "Close"
-    - paragraph: Your messages go to Otto, or to the bot you name with @. Each other bot sees only what it's asked, the goal and its own part. Joining shares no logins, accounts, memory or other chats.
+    - paragraph: Your messages go to Otto, or to the bot you name with @. From this chat, each other bot sees only what it's asked, the goal and its own part. Joining shares no logins, accounts or other chats. Bots here also get the notes shared with this team.
     - list "Bots in Real estate":
       - listitem: Otto Lead
       - listitem: Marlow Compares prices with nearby sales

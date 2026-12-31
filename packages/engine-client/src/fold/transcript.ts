@@ -26,6 +26,7 @@ import {
   type LimitLowered,
   type MissedRun,
   type RoutineMade,
+  MISSED_WHYS,
   MAX_HISTORY_ITEMS,
   MAX_REACTION_NAMES,
   MAX_REACTIONS_PER_MESSAGE,
@@ -73,7 +74,14 @@ import {
   settingId,
 } from "./cards.ts";
 import { filesRefusedLine } from "./files-refused.ts";
-import { earlierFrom, onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
+import {
+  earlierFrom,
+  newestPart,
+  olderPart,
+  onAttempt,
+  type ShownMessage,
+  type TaskRecord,
+} from "./record.ts";
 import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
@@ -227,6 +235,8 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
       return { kind: line.kind, count: line.count };
+    case "google-access":
+      return { kind: line.kind, botId: line.botId, botSequence: line.botSequence };
     case "tools-shadowed":
       return { kind: line.kind, agent: line.agent };
     case "folder-tools-off":
@@ -725,6 +735,7 @@ const toldWords = ({ text, change, line }: Message): string =>
 
 /** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
 const settingChangeOf = ({
+  botId,
   changeId,
   setting,
   undone,
@@ -734,6 +745,10 @@ const settingChangeOf = ({
   settingChange: {
     changeId,
     setting: settingId(setting),
+    // ask_again changes only the calling bot. Discard an inconsistent or incomplete key.
+    ...(isId(botId) &&
+      setting.slice(0, setting.lastIndexOf(":")) === `asks-again:${botId}` &&
+      setting.length > setting.lastIndexOf(":") + 1 && { rulesBotId: botId }),
     ...(setting.startsWith("agent-install:") && {
       installAgent: setting.slice("agent-install:".length),
     }),
@@ -746,7 +761,7 @@ const settingChangeOf = ({
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
   if (role !== "system" || !isId(checkInId) || missedRun === undefined) return null;
-  const { kind, name, dueAt, timeZone, wallAt, plan } = missedRun;
+  const { kind, name, dueAt, timeZone, wallAt, plan, sinceWallAt, days, why } = missedRun;
   const out =
     kind === "routine-plan-out" && plan !== undefined && isId(plan.id) && isId(plan.name)
       ? { id: plan.id, name: plan.name, until: plan.until }
@@ -761,6 +776,10 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
     dueAt: dueAt >= 0 ? date(dueAt) : null,
     timeZone: words(timeZone),
     wallAt: date(wallAt),
+    ...(isCount(sinceWallAt) &&
+      date(sinceWallAt) !== null &&
+      isCount(days) && { sinceWallAt, days }),
+    ...(why !== undefined && MISSED_WHYS.includes(why) && { why }),
     ...(out && { plan: out }),
   };
 }
@@ -1460,6 +1479,8 @@ type StaticFold = {
   task: TaskRecord["task"];
   earlier: boolean;
   skipped: TaskRecord["skipped"];
+  gap: TaskRecord["gap"];
+  gapBefore: string | undefined;
   begun: TaskRecord["begun"];
   bots: readonly Named[];
   tasks: Listed;
@@ -1558,6 +1579,7 @@ function staticFoldOf(
     cached.task === held.task &&
     cached.earlier === held.earlier &&
     cached.skipped === held.skipped &&
+    cached.gap === held.gap &&
     cached.begun === held.begun &&
     cached.bots === bots &&
     cached.tasks === tasks &&
@@ -1566,7 +1588,16 @@ function staticFoldOf(
     return cached;
   }
 
-  const record = inTurnOrder(held);
+  // Each part in its own order: a run may have its messages in both.
+  const record =
+    held.gap === undefined
+      ? inTurnOrder(held)
+      : {
+          ...held,
+          messages: [olderPart(held), newestPart(held)].flatMap(
+            (messages) => inTurnOrder({ ...held, messages }).messages,
+          ),
+        };
   const turnIndexes = buildTurnIndexes(record.items, record.requests);
   const botNames = botNameMap(bots);
   const listedIndex = listedIndexOf(tasks);
@@ -1623,8 +1654,11 @@ function staticFoldOf(
   const brief = briefOf(record);
   const running = record.turns.find((turn) => turn.status === "running");
   const handed = handedAnswers(record.messages);
+  // The first item below the gap: none while there is no gap.
+  let belowGap = -1;
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
+    if (belowGap < 0 && record.gap && message.ordinal >= record.gap.before) belowGap = shown.length;
     if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
     if (message.commandId) sentUnder.add(message.commandId.slice(0, SEND_AGAIN_PREFIX_CHARS));
     const passed = passedOver.get(message.id);
@@ -1728,6 +1762,8 @@ function staticFoldOf(
   const sendsWith = (messageId: string): number | undefined => {
     const attempts = startedBy.get(messageId) ?? [];
     const first = record.messages[messageFirstIndex.get(messageId) ?? -1];
+    // What was let go below it may hold more of them, or one that has gone again since.
+    if (first && record.gap && first.ordinal < record.gap.before) return 0;
     if (first === undefined || !attempts.some((id) => saidMore.has(id))) return undefined;
     const went = (id: string) => sentUnder.has(sendAgainPrefix(id));
     const { length } = saidInto(first, new Set(attempts), record.messages, went);
@@ -1809,6 +1845,7 @@ function staticFoldOf(
   }
   const unkept = unkeptAnswers(record);
   const finalItems = unkept.length === 0 ? shown : inTime(shown, unkept);
+  if (unkept.length > 0 && belowGap >= 0) belowGap = finalItems.indexOf(shown[belowGap]!);
   const reactions = reactionsOf(record);
 
   const result: StaticFold = {
@@ -1818,6 +1855,8 @@ function staticFoldOf(
     task: held.task,
     earlier: held.earlier,
     skipped: held.skipped,
+    gap: held.gap,
+    gapBefore: held.gap && (finalItems[belowGap]?.id ?? ""),
     begun: held.begun,
     bots,
     tasks,
@@ -1946,13 +1985,15 @@ export function transcriptOf(
     status: record.task === null ? "error" : "ready",
     items: sf.finalItems,
     error: record.task === null ? NO_SUCH_TASK : null,
-    hasMore: record.earlier,
+    hasMore: record.earlier || held.gap !== undefined,
     // Older messages there are, but no room to keep them, or no way to them: the screen stops
     // asking and says so.
-    ...(record.earlier &&
-    (record.messages.length >= MAX_HISTORY_ITEMS || earlierFrom(record) === null)
+    ...(held.gap !== undefined ||
+    (record.earlier &&
+      (record.messages.length >= MAX_HISTORY_ITEMS || earlierFrom(record) === null))
       ? { earlierLimit: true as const }
       : {}),
+    ...(sf.gapBefore === undefined ? {} : { gapBefore: sf.gapBefore }),
     live: active === undefined ? null : { runId: active.id, text: active.text },
     ...runningOn(record.turns),
     linkedRuns: {},

@@ -3,7 +3,14 @@
 // through a fetch stand-in. Nothing is fetched from anywhere; the service's programs and
 // `codesign` are stand-ins; only `tar` is the system's own.
 import { execFileSync, spawn } from "node:child_process";
-import { createHash, generateKeyPairSync, sign, type KeyObject } from "node:crypto";
+import {
+  createHash,
+  createPublicKey,
+  generateKeyPairSync,
+  sign,
+  type KeyObject,
+} from "node:crypto";
+import { once } from "node:events";
 import fs, {
   chmodSync,
   cpSync,
@@ -110,6 +117,7 @@ const keyPair = () => {
 };
 const KEY = keyPair();
 const OTHER = keyPair();
+const SPARE = keyPair();
 
 const signature = (bytes: Buffer, key: KeyObject = KEY.privateKey): Buffer =>
   Buffer.from(`${sign(null, bytes, key).toString("base64")}\n`);
@@ -884,6 +892,196 @@ describe("a look that fails during an update", () => {
       expect(readSwitch(s.home)).toBeUndefined();
     });
   }
+});
+
+describe("#8908: a start while the engine goes back", () => {
+  /**
+   * 2.0.0 in use, its update's change of the record not made yet, and 1.0.0, which reads only the
+   * record as it is, kept from before. 2.0.0 isn't running, or holds the record closed.
+   */
+  async function unchanged(held: boolean) {
+    const s = stand(["2.0.0", "1.0.0"]);
+    symlinkSync("1.0.0", join(s.root, "previous"));
+    s.reads.set("1.0.0", BEFORE);
+    s.reads.set("2.0.0", SCHEMA_VERSION);
+    writeFileSync(join(s.root, "1.0.0", "lib", "node"), standInNode("1.0.0", BEFORE));
+    await installService(s);
+    const path = seedRecord(s.home);
+    const before = rowsAt(path);
+    s.engine = undefined;
+    onTestFinished(() => stopEngine(s));
+    if (held) {
+      s.lock = takeHomeLock(s.home);
+      s.heldOn = { version: "2.0.0", schema: BEFORE };
+    }
+    return { s, path, before };
+  }
+  /** The service manager starts 2.0.0 again, the one before it ended. */
+  const startsAgain = (s: Stand) => void (s.engine = engineOn(s, "2.0.0"));
+  /** `update --back` with 2.0.0 started again right before the links move, or before the restart. */
+  const goingBack = (
+    s: Stand,
+    when: "links" | "restart",
+    start: () => void = () => startsAgain(s),
+  ) => {
+    let met = false;
+    const startOnce = () => {
+      if (!met) start();
+      met = true;
+    };
+    return s.update(["--back", "--json"], {
+      critical: (on) => void (on && when === "links" && startOnce()),
+      service: {
+        unitFolder: s.unitFolder,
+        uid: 501,
+        starter: (command) => {
+          if (command.includes("restart") && when === "restart") startOnce();
+          return s.starter(command);
+        },
+      },
+    });
+  };
+
+  for (const held of [false, true])
+    for (const when of ["links", "restart"] as const)
+      it(`#8908: it never changes the record, and the engine goes back: ${held ? "held closed" : "not running"}, right before the ${when === "links" ? "links move" : "restart"}`, async () => {
+        const { s, path, before } = await unchanged(held);
+        expect(await goingBack(s, when)).toBeUndefined();
+        expect(s.engine).toBe("1.0.0");
+        expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+        expect(restarts(s)).toBe(1);
+        expect(readSwitch(s.home)).toBeUndefined();
+        stopEngine(s);
+        expect(rowsAt(path)).toEqual(before);
+        // Nothing holds a later start off.
+        expect(await s.update(["--back", "--json"], { version: "1.0.0" })).toBeUndefined();
+        expect(s.engine).toBe("2.0.0");
+      });
+
+  for (const comesUp of [true, false])
+    it(`#8908: a record changed right after the engine said it holds it closed refuses, and nothing is switched: 2.0.0 then ${comesUp ? "runs" : "ends"}`, async () => {
+      const { s, path } = await unchanged(true);
+      s.up = (version) => comesUp || version !== "2.0.0";
+      const { ask } = s.options();
+      let asked = 0;
+      const changedSince = async (home: string) => {
+        const said = await ask(home);
+        if ((asked += 1) === 1) startsAgain(s);
+        return said;
+      };
+      expect(await s.update(["--back", "--json"], { ask: changedSince })).toBe("record-newer");
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      expect(restarts(s)).toBe(0);
+      expect(readSwitch(s.home)).toBeUndefined();
+      expect(s.engine).toBe(comesUp ? "2.0.0" : undefined);
+      stopEngine(s);
+      expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    });
+
+  it("#8908: an engine that holds the record closed and is then too busy to say so: the refusal claims no change, and the next try goes back", async () => {
+    const { s, path, before } = await unchanged(true);
+    const { ask } = s.options();
+    let asked = 0;
+    const busy = (home: string): Promise<ControlAnswer> =>
+      (asked += 1) === 1 ? ask(home) : Promise.resolve({ ok: false, reason: "busy" });
+    await expect(runUpdate(s.options(["--back", "--json"], { ask: busy }))).rejects.toThrow(
+      new Refusal(
+        "The engine's record couldn't be checked, so nothing is changed. Try again in a minute.",
+        "failed",
+      ),
+    );
+    expect(asked).toBe(2);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(restarts(s)).toBe(0);
+    expect(readSwitch(s.home)).toBeUndefined();
+    expect(await s.update(["--back", "--json"])).toBeUndefined();
+    expect(s.engine).toBe("1.0.0");
+    stopEngine(s);
+    expect(rowsAt(path)).toEqual(before);
+  });
+
+  it("#8908: an engine that has changed the record by the second question, and still starts, says so", async () => {
+    const { s } = await unchanged(true);
+    const { ask } = s.options();
+    let asked = 0;
+    const settling = (home: string): Promise<ControlAnswer> =>
+      (asked += 1) === 1 ? ask(home) : Promise.resolve({ ok: false, reason: "settling" });
+    expect(await s.update(["--back", "--json"], { ask: settling })).toBe("record-newer");
+    expect(asked).toBe(2);
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    expect(restarts(s)).toBe(0);
+  });
+
+  for (const held of [false, true])
+    it(`#8908: a refusal lets the next start in: ${held ? "held closed" : "not running"}`, async () => {
+      const { s, path } = await unchanged(held);
+      // An install begins right after the record was looked at.
+      const install = () => mkdirSync(join(s.root, ".install-lock"));
+      expect(await goingBack(s, "links", install)).toBe("busy");
+      expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+      stopEngine(s);
+      startsAgain(s);
+      expect(s.engine).toBe("2.0.0");
+      stopEngine(s);
+      expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    });
+
+  for (const [when, current] of [
+    ["before the links move", "2.0.0"],
+    ["once they have moved", "1.0.0"],
+  ] as const)
+    it(`#8908: a run killed ${when} leaves no lock, and the version in use starts`, async () => {
+      const { s, path, before } = await unchanged(false);
+      const child = spawn(
+        process.execPath,
+        [
+          ...["--input-type=module", "--eval"],
+          `const { takeHomeLock, RETURN_LOCK } = await import(process.argv[1]);
+const locks = [takeHomeLock(process.argv[2], RETURN_LOCK), takeHomeLock(process.argv[2])];
+process.stdout.write("held");
+setInterval(() => locks, 1000);`,
+          ...[new URL("../src/record-switch.ts", import.meta.url).href, s.home],
+        ],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      onTestFinished(() => void child.kill("SIGKILL"));
+      await once(child.stdout, "data");
+      // As that run left it: its switch written, and `current` at either version.
+      const pending = { from: "2.0.0", to: "1.0.0", kept: "1.0.0", home: s.home };
+      writeSwitch({ ...pending, schema: SCHEMA_VERSION, migrates: false });
+      swapLink(s.root, "current", current);
+      startsAgain(s);
+      expect(s.engine).toBeUndefined();
+      expect(rowsAt(path)).toEqual(before);
+      const closed = once(child, "close");
+      child.kill("SIGKILL");
+      await closed;
+      s.engine = engineOn(s, current);
+      expect(s.engine).toBe(current);
+      stopEngine(s);
+      expect(schemaAt(path)).toBe(current === "2.0.0" ? SCHEMA_VERSION : BEFORE);
+    });
+
+  it("#8908: a start that has nothing left to change in the record isn't ended", async () => {
+    const { s, path } = await unchanged(false);
+    startsAgain(s);
+    stopEngine(s);
+    expect(schemaAt(path)).toBe(SCHEMA_VERSION);
+    const pending = { from: "2.0.0", to: "1.0.0", kept: "1.0.0", home: s.home };
+    writeSwitch({ ...pending, schema: SCHEMA_VERSION, migrates: false });
+    swapLink(s.root, "current", "1.0.0");
+    startsAgain(s);
+    expect(s.engine).toBe("2.0.0");
+  });
+
+  it("#8908: an engine that knows neither lock can still change the record, and 2.0.0 then runs on it", async () => {
+    const { s, path, before } = await unchanged(false);
+    expect(await goingBack(s, "links", () => openDatabase(path).close())).toBe("rolled-back");
+    expect(s.engine).toBe("2.0.0");
+    expect(readlinkSync(join(s.root, "current"))).toBe("2.0.0");
+    stopEngine(s);
+    expect(rowsAt(path).bots).toEqual(before.bots);
+  });
 });
 
 describe("update", () => {
@@ -1996,13 +2194,38 @@ describe("update", () => {
 });
 
 describe("the keys", () => {
-  it("are exactly the release's one key, in a module of its own", async () => {
+  it("are exactly the release's key and its spare, in that order, in a module of their own", async () => {
     expect(UPDATE_KEYS).toEqual([
       "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAI0uuwTIWBmSsmnOkEr2n29q10RrY+6lIOAnZJ27TqSM=\n-----END PUBLIC KEY-----\n",
+      "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA/fa1k3czkiu2V5u0Wyr+N0u9uvOa97Z8OYRMaErDxI0=\n-----END PUBLIC KEY-----\n",
     ]);
+    for (const pem of UPDATE_KEYS) {
+      expect(createPublicKey(pem).asymmetricKeyType).toBe("ed25519");
+    }
     expect(Object.keys(await import("../src/update-keys.ts"))).toEqual(["UPDATE_KEYS"]);
     expect(UPDATE_KEYS).not.toContain(KEY.pem);
     expect(UPDATE_FEED).toBe("https://clawtrate.dev/updates/engine/feed.json");
+  });
+
+  const keys = [KEY.pem, SPARE.pem];
+
+  it.each([
+    ["first", KEY],
+    ["second", SPARE],
+  ])("#9003: with two listed, a feed signed by the %s is taken", async (_which, by) => {
+    const s = stand();
+    const feed = serve(s, systemPackage("2.0.0"));
+    s.bodies.set(`${FEED}.sig`, signature(feed, by.privateKey));
+    expect(await s.update(["--json"], { keys })).toBeUndefined();
+    expect(JSON.parse(s.printed())).toEqual({ updated: true, from: "1.0.0", to: "2.0.0" });
+  });
+
+  it("#9003: with two listed, a feed signed by a key not on the list is refused", async () => {
+    const s = stand();
+    const feed = serve(s, systemPackage("2.0.0"));
+    s.bodies.set(`${FEED}.sig`, signature(feed, OTHER.privateKey));
+    expect(await s.update(["--json"], { keys })).toBe("bad-signature");
+    expect(s.fetched).not.toContain(PACKAGE);
   });
 });
 

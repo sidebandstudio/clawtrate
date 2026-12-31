@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The published beta to build, such as v0.2.160
+        description: The published beta to build, such as v0.2.257
         type: string
         required: true
 
@@ -39,6 +39,7 @@ jobs:
       commit: ${{ steps.select.outputs.commit }}
       epoch: ${{ steps.select.outputs.epoch }}
       team: ${{ steps.select.outputs.team }}
+      push: ${{ steps.select.outputs.push }}
       apps: ${{ steps.apps.outputs.apps }}
       attempt: ${{ steps.select.outputs.version && github.run_attempt }}
     steps:
@@ -124,6 +125,8 @@ jobs:
       CLAWTRATE_NIGHTLY_UPDATE_FEED_URL: https://clawtrate.dev/updates/channel/beta/windows/feed.json
       CLAWTRATE_ENGINE_VERSION: ${{ needs.select.outputs.version }}
       CLAWTRATE_ENGINE_TEAM_ID: ${{ needs.select.outputs.team }}
+      # Where the app's own engine sends its notifications, as in the Mac beta.
+      CLAWTRATE_ENGINE_PUSH_URL: ${{ needs.select.outputs.push }}
       CLAWTRATE_APPS: ${{ needs.select.outputs.apps }}
     steps:
       - run: git config --global core.autocrlf false
@@ -161,6 +164,11 @@ jobs:
         with:
           path: .workflow
           persist-credentials: false
+      # A beta whose code doesn't take the address (before 0.2.254) stops here, before its installer
+      # is uploaded.
+      - name: Check the packaged engine can send notifications
+        shell: bash
+        run: node .workflow/apps/desktop/packaging/windows-beta.ts sender "$VERSION" apps/desktop/dist/win-unpacked/resources/app.asar
       - id: installer
         shell: bash
         run: node .workflow/apps/desktop/packaging/windows-beta.ts installer candidate "$VERSION" "$COMMIT"

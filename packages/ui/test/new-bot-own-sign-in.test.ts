@@ -146,6 +146,7 @@ async function open(
     setUp = null,
     kept = false,
     app = { BridgeProvider, NewBot },
+    chooseFolder,
     answer = () => new Promise(() => {}),
   }: {
     first?: boolean;
@@ -155,12 +156,14 @@ async function open(
     app?: { BridgeProvider: typeof BridgeProvider; NewBot: typeof NewBot };
     /** What the engine answers a command with; without it, nothing yet. */
     answer?: (command: BridgeCommand) => Promise<unknown>;
+    chooseFolder?: ClawtrateBridge["chooseFolder"];
   } = {},
 ) {
   let state = start;
   const sent: BridgeCommand[] = [];
   const onClose = vi.fn();
   const bridge = {
+    chooseFolder,
     getState: () => state,
     subscribe: () => () => {},
     send: (command: BridgeCommand) => {
@@ -471,6 +474,61 @@ describe("New bot reads each added subscription again", () => {
       remember("new-bot", null);
       attemptDone(keptAttempt("gw")!);
     }
+  });
+});
+
+describe("the subscription shown with a folder preview", () => {
+  const onMac = (accounts: GatewayAccount[]): ClawtrateState => {
+    const state = stateOf(accounts, { homes: true });
+    return {
+      ...state,
+      projectFolders: true,
+      connection: { ...state.connection, scopes: ["owner"] },
+    };
+  };
+
+  async function preview(first: boolean) {
+    const dialog = await open(onMac(both("ok", "ready", { startsHere: true })), {
+      first,
+      kept: true,
+      chooseFolder: async () => "Garden",
+      answer: async (command) =>
+        command.type === "previewBotFolder"
+          ? {
+              path: command.path,
+              name: "Garden",
+              job: "Plan what to plant.",
+              instructions: "Check the forecast.",
+              sources: ["AGENTS.md", "README.md"],
+              left: [],
+            }
+          : undefined,
+    });
+    await dialog.press(dialog.button("From a folder")!);
+    expect(dialog.value("b-job")).toBe("Plan what to plant.");
+    await dialog.type("b-project-instructions", "Check the soil.");
+    if (!first) await dialog.press(dialog.button("Next")!);
+    expect(dialog.chosen()).toEqual([WORK]);
+    expect(dialog.create().props.disabled).toBe(false);
+    return dialog;
+  }
+
+  it("#8115: first setup keeps the folder's subscription when it signs out", async () => {
+    const dialog = await preview(true);
+    await dialog.now(onMac(both("ok", "not-signed-in", { startsHere: true })));
+    expect(dialog.chosen()).toEqual([WORK]);
+    expect(dialog.create().props.disabled).toBe(true);
+    expect(dialog.value("b-project-instructions")).toBe("Check the soil.");
+  });
+
+  it("#8115: New bot waits for a choice when the folder's suggested subscription disappears", async () => {
+    const dialog = await preview(false);
+    await dialog.now(onMac([row(DEFAULT)]));
+    expect(dialog.chosen()).toEqual([]);
+    expect(dialog.create().props.disabled).toBe(true);
+    expect(dialog.text()).toContain(gone("Codex · Work"));
+    await dialog.choose(DEFAULT);
+    expect(dialog.create().props.disabled).toBe(false);
   });
 });
 

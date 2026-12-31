@@ -81,6 +81,34 @@ it("#3612: the day of a missed run follows the routine's calendar across the clo
   );
 });
 
+it("#6703: the line for several missed days says from which to which, and how many", () => {
+  const line = {
+    kind: "routine-missed",
+    ...{ routineId: "shelf", name: "Shelf count", timeZone: "UTC" },
+    ...{ dueAt: Date.parse("2026-12-10T08:15Z"), wallAt: Date.parse("2026-12-10T08:15Z") },
+  } as const;
+  const words = (since: string, days: number, now = "2026-12-10T18:00Z") =>
+    missedRunWords(
+      { ...line, sinceWallAt: Date.parse(since), days },
+      Date.parse(now),
+      "this Mac was asleep",
+    );
+  expect(words("2026-12-08T08:15Z", 3)).toBe(
+    "“Shelf count” didn't run Tue to Thu (3 days): this Mac was asleep.",
+  );
+  // A week back or more, a weekday alone would be another day's.
+  expect(words("2026-12-02T08:15Z", 7)).toBe(
+    "“Shelf count” didn't run Dec 2 to Dec 10 (7 days): this Mac was asleep.",
+  );
+  expect(words("2026-12-08T08:15Z", 3, "2026-12-20T18:00Z")).toBe(
+    "“Shelf count” didn't run Dec 8 to Dec 10 (3 days): this Mac was asleep.",
+  );
+  // Twice on one day: no one time of it.
+  expect(words("2026-12-10T06:15Z", 1)).toBe(
+    "“Shelf count” didn't run today: this Mac was asleep.",
+  );
+});
+
 describe("F-191: a schedule in words", () => {
   it("names the common cron schedules and shows any other as written", () => {
     expect(scheduleWords(schedule({ expr: "0 8 * * 1-5", tz: NY }))).toEqual({

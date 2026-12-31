@@ -25,6 +25,11 @@ const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const awake = (here: string, inApp: boolean) =>
   `${inApp ? "Clawtrate is open and " : ""}${here} is awake`;
 
+// The app asking for a code can't tell whether the other computer has a team.
+export const whereToMakeCode = (here: string) =>
+  `On that computer, click Clawtrate in the ${here === "this PC" ? "tray" : "menu bar"}, then Connect a device. ` +
+  "For a team, an Owner can choose that computer in Settings › Computers and click Make a code.";
+
 export const MACHINE_WORDS = {
   welcome: "Welcome to Clawtrate",
   lead: "Your bots work on a computer you choose, with your own plan or free models.",
@@ -214,11 +219,11 @@ export const keyByHand = (name: string) => ({
 export const KEY_FOUND = {
   list: { other: "Key changed", none: "No key" },
   /** `atStart`: the name as listed, for the head of a sentence. */
-  words: (found: KeyFound, name: string, ssh: boolean, atStart = name) =>
+  words: (found: KeyFound, name: string, ssh: boolean, atStart = name, here = "this Mac") =>
     found === "other"
       ? {
           title: `${atStart} shows a new key`,
-          line: `Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on ${name}, ${ssh ? "press Connect again" : "make a setup code there and paste it here"}. If not, another computer may be answering at its address, so don't connect.`,
+          line: `Clawtrate checks a computer's key before it signs in, and this isn't the one it knows. If a new key was made on ${name}, ${ssh ? "press Connect again." : `get a new setup code. ${whereToMakeCode(here)}`} ${ssh ? "If not" : "If no new key was made"}, another computer may be answering at its address, so don't connect.`,
         }
       : {
           title: `${atStart} has no key to show`,
@@ -236,14 +241,13 @@ export const KEY_FOUND = {
   adding: (name: string) =>
     `Clawtrate checks a computer's key before it signs in. Update and restart Clawtrate on ${name} first. If that doesn't help, open ${name} in Settings › Computers and press Make a new key.`,
   sheet: {
-    other: (host: string) => ({
+    other: (host: string, here: string) => ({
       line: `${host} shows another key than the one in this code.`,
-      reason: "The code wasn't sent. Make a new one on that computer and paste it here.",
+      reason: `The code wasn't sent. ${whereToMakeCode(here)}`,
     }),
-    none: (host: string) => ({
+    none: (host: string, here: string) => ({
       line: `${host} has no key to show.`,
-      reason:
-        "The code wasn't sent. Update and restart Clawtrate on that computer, then make a new code there.",
+      reason: `The code wasn't sent. Update and restart Clawtrate there first. ${whereToMakeCode(here)}`,
     }),
   },
 } as const;

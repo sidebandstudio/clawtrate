@@ -68,6 +68,17 @@ function pip() {
 }
 const NONE = { model: null, effort: null };
 
+it("#7346: Move alone keeps the bot's effort even when the new subscription doesn't offer it", () => {
+  const e = pip();
+  expect(e.commit("bot.update", { effort: "high" }).receipt.error).toBeNull();
+  e.lists("spare", "gpt-x");
+  expect(e.commit("bot.update", { subscription: "spare", effort: "high" }).receipt.error).toBe(
+    "The bot's model doesn't offer that effort.",
+  );
+  expect(e.commit("bot.update", { subscription: "spare" }).receipt.error).toBeNull();
+  expect(e.bot()).toMatchObject({ subscription: "spare", model: "gpt-x", effort: "high" });
+});
+
 describe("#5968: a program that needs a model and has listed none", () => {
   it.each([
     ["OpenCode", { agent: "opencode", subscription: "opencode" }],

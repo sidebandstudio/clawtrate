@@ -11,7 +11,7 @@ import type { EngineRecord } from "../record.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
 import type { StateView } from "../types.ts";
 import { AGENT_NAMES, isOffered, type BotAgent } from "../wire/frames.ts";
-import { ownListed, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
+import { agentRow, ownListed, refusedCopy, SUBSCRIPTION_REFUSALS } from "./subscriptions.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 /** Every sentence of this tool, `name` and `signIn` as `signInFor` gives them: none holds anything else. */
@@ -238,7 +238,9 @@ export const signInAgent = defineTool({
     if (outcome !== "signed-in")
       return refuse(
         settingRefusal(
-          FAILED[outcome](signIn, program),
+          outcome === "not-found" && agentRow(programs, agent as BotAgent)?.launcherRefused
+            ? `${refusedCopy(agent as BotAgent)}.`
+            : FAILED[outcome](signIn, program),
           outcome === "not-found" || subscription === agent
             ? { place: "agent", id: agent }
             : { place: "subscription", id: subscription },

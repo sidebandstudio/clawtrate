@@ -10,16 +10,28 @@ const gap = (part: Part) => (part.paragraph ? "\n\n" : "\n");
 const whole = (parts: readonly Part[], followed = false) =>
   parts.map((part, i) => part.text + (followed || i + 1 < parts.length ? gap(part) : "")).join("");
 
-/**
- * The words `box` of the draft `key` with the message pressed `at` back in them, and `from` where it
- * goes in. One whose words were changed since counts as typed.
- */
-export function cameBack(key: string, back: Part, box: string): { text: string; from: number } {
+/** The returned messages still at the front, and any words typed after them. */
+function splitBox(key: string, box: string) {
   const stood = front.get(key) ?? [];
   const words = whole(stood);
   const prefix = whole(stood, true);
   const there = words !== "" && (box === words || box.startsWith(prefix)) ? stood : [];
   const typed = there.length > 0 ? box.slice(prefix.length) : box;
+  return { there, typed };
+}
+
+/** Where a return goes after earlier messages, ahead of any later typing. */
+export function earlierReturns(key: string, at: number, box: string): number {
+  const { there } = splitBox(key, box);
+  return whole(there.filter((part) => part.at <= at)).length;
+}
+
+/**
+ * The words `box` of the draft `key` with the message pressed `at` back in them, and `from` where it
+ * goes in. One whose words were changed since counts as typed.
+ */
+export function cameBack(key: string, back: Part, box: string): { text: string; from: number } {
+  const { there, typed } = splitBox(key, box);
   const before = there.filter(({ at }) => at <= back.at);
   const parts = [...before, back, ...there.slice(before.length)];
   front.set(key, parts);
@@ -30,8 +42,8 @@ export function cameBack(key: string, back: Part, box: string): { text: string; 
 }
 
 /** The draft `key` is as it was at the press `at`, with what was typed into it since. */
-export function asPressed(key: string, at: number, text: string): void {
-  front.set(key, [{ at, text }]);
+export function asPressed(key: string, at: number, text: string, paragraph = false): void {
+  front.set(key, [{ at, text, paragraph }]);
 }
 
 /** By draft key, when each file, link, chip or quote that came back to it was pressed. */

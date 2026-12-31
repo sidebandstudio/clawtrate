@@ -224,6 +224,30 @@ describe("open requests", () => {
     expect(run(record, "request.skip", asked).receipt.status).toBe("accepted");
   });
 
+  it("#6447: an answer meant for a waiting run is refused once that run is stopping or over, and its question stays open", () => {
+    const record = testRecord();
+    const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));
+    const turnId = started(record, taskId);
+    ask(record, turnId, "first");
+    ask(record, turnId, "second");
+    const send = (requestId: string, more: object = {}) =>
+      run(record, "request.answer", { turnId, requestId, answer: { optionId: "yes" }, ...more });
+    expect(send("first", { liveOnly: true }).receipt.status).toBe("accepted");
+    const over = "The run that asked is over. You can still send your answer as a new message.";
+    run(record, "turn.stop", { turnId });
+    expect(send("second", { liveOnly: true }).receipt.error).toBe(over);
+    run(record, "turn.end", { turnId, status: "stopped" });
+    expect(send("second", { liveOnly: true }).receipt.error).toBe(over);
+    expect(record.snapshot(taskId).turns).toHaveLength(1);
+    expect(listed(record, taskId)).toMatchObject({ asking: { turnId, requestId: "second" } });
+    // Sent as a new message, it starts a run, as before.
+    expect(send("second").receipt.status).toBe("accepted");
+    expect(record.snapshot(taskId).turns).toHaveLength(2);
+    expect(send("second", { liveOnly: true }).receipt.error).toBe(
+      "That question is no longer open.",
+    );
+  });
+
   it("#4317: a waiting task's request is live while its turn runs, and not once that turn has ended", () => {
     const record = testRecord();
     const taskId = taskIdOf(run(record, "task.create", { botId: "bot-1" }));

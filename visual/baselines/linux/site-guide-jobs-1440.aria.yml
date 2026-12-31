@@ -6,6 +6,13 @@
       - text: "#"
   - paragraph: Choose Set up your first bot and give it a name. If Clawtrate found bots to bring over, the button is Make a new bot. Open the Write my own menu beside What is it for? Choose a job to try. Pick Inbox triage, Meeting prep, Research or Daily brief.
   - paragraph: Edit the suggested job to fit your work. Switch between jobs to compare them. Clawtrate keeps your edits to each one while you choose. Select Write my own to return to your own words. You can leave the job blank for your first bot.
+  - paragraph: If you see From a folder, choose a project on the bot’s computer. For another computer, enter the folder’s full path there and choose Read folder. Check the name, job and Instructions before you create the bot. You can edit all three. What was read lists the files used and anything left out. Clear brings back what you typed before choosing the folder. You can close New bot and return to the review in the same window. Quitting the app clears the review.
+  - paragraph:
+    - text: Clawtrate leaves the project in place. It suggests words from
+    - code: AGENTS.md
+    - text: ","
+    - code: CLAUDE.md
+    - text: and the README. The instructions include the folder’s path and the names and descriptions of its skills. The skills stay in the project.
   - paragraph: Choose a subscription. Under Ask before changes, a new bot starts on Let it work without asking, so it can change or delete files and run commands on its computer without checking with you. Choose Ask me first if you want it to ask before changes. Bots you already had keep their setting, and you can change a bot later with Ask before changes in Bot settings.
   - paragraph: You can also type a First request for the bot to start on, or choose Fill in an example and edit it. Create and ask makes the bot and sends that request once. Create only makes the bot and leaves your request in the message box, unsent. If you don’t type a request, the button is Create bot. Under Add starter bots too, you can check Scout, Sol, Patch or Keeper to create them on the same subscription and Ask before changes setting; only your first bot gets the First request. The bot gets only the job you selected. Choosing a job doesn’t connect your email or calendar, and doesn’t schedule a routine.
   - paragraph:

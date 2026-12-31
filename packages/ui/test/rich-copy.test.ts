@@ -81,7 +81,7 @@ describe("a Markdown file's clean form", () => {
         "<h1>Disk report</h1>",
         "<p>The volume is <strong>82% full</strong>, <em>mostly</em> <del>logs</del> and <code>cache/</code>.</p>",
         "<p>A picture  inline.</p>",
-        '<p>run and <a href="https://example.com/a?b=1&amp;c=2">site</a> and mail and who</p>',
+        '<p>run and <a href="https://example.com/a?b=1&amp;c=2">site</a> and mail (a@example.org) and who</p>',
         "<p>chart remote</p>",
         "<p>Paid ⟨U+202E⟩321⟨U+202C⟩ in full</p>",
         "<ul><li>[x] done</li><li>[ ] not</li></ul>",
@@ -136,6 +136,21 @@ describe("a Markdown file's clean form", () => {
     ).toBe(
       '<p><a href="https://example.com/a">site</a>, run, <a href="https://example.org/one">same</a> and chart</p>',
     );
+  });
+
+  it("#8941: a link to a file or an email address keeps where it goes after its words, as in the chat", () => {
+    expect(
+      htmlOfMarkdown(
+        "[auth.ts](/srv/ada/app/auth.ts:42), [the plan][p] and [Ada](mailto:ada@example.com)\n\n[p]: <docs/the plan.md>",
+      ),
+    ).toBe(
+      "<p>auth.ts (<code>/srv/ada/app/auth.ts:42</code>), the plan (<code>docs/the plan.md</code>) and Ada (ada@example.com)</p>",
+    );
+    expect(
+      htmlOfMarkdown(
+        "[`src/auth.ts:42`](src/auth.ts#L42), ada@example.com, [plan](clawtrate://file/e/t/f)",
+      ),
+    ).toBe("<p><code>src/auth.ts:42</code>, ada@example.com, plan</p>");
   });
 
   it("F-641: a link keeps only a whole http or https address, with no user name or password", () => {

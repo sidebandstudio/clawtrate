@@ -9,6 +9,7 @@
 import { useContext, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../cards/context.tsx";
+import { BriefShellContext } from "./shell.ts";
 import { OnLine, pausedLine, RepeatCard } from "./Repeat.tsx";
 import { proposalSummary, QUIET_WORDS, useProposal, type Proposed } from "./proposals.ts";
 import "./brief.css";
@@ -72,17 +73,38 @@ function ProposalHere({
 }) {
   const state = useClawtrateState();
   const bridge = useBridge();
+  const shell = useContext(BriefShellContext);
 
   const { routines, revision } = state.routines;
-  const card = useProposal(env, bridge, revision, line, name, messageId);
+  const card = useProposal(
+    env,
+    bridge,
+    revision,
+    line,
+    name,
+    messageId,
+    "This version of the engine can't turn this on from chat.",
+  );
   if (!card) return null;
-  if ("id" in card)
+  if ("id" in card) {
+    const { open } = card;
     return (
       <Wrap>
         <Said id={card.id}>{card.text}</Said>
         {card.update && <Said id="proposal-update">{card.update}</Said>}
+        {shell && open && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            onClick={() => shell.openRoutine(open)}
+          >
+            Open in Routines
+          </button>
+        )}
       </Wrap>
     );
+  }
   const { now, routine, busy, note } = card;
   const rows = (
     <>

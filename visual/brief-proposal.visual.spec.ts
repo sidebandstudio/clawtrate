@@ -73,6 +73,9 @@ async function open(page: Page, theme: Theme, state: State) {
     await page.getByTestId("proposal").getByRole("button", { name: "Turn on" }).click();
     await run(page, 400);
     await expect(page.getByTestId("proposal-taken")).toBeVisible();
+    await expect(
+      page.getByTestId("proposal").getByRole("button", { name: "Open in Routines" }),
+    ).toBeVisible();
   }
 }
 
@@ -89,13 +92,13 @@ async function arrived(page: Page) {
 }
 
 /** The person's ask and the bot's proposal, after the chat's last brief, as `state` has them. */
-async function put(page: Page, state: State) {
+async function put(page: Page, state: State | "custom") {
   await page.evaluate(
     ({ state, now, NY, ALIAS }) => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       const chat = "agent:marlow:main";
       const MINUTE = 60_000;
-      const change = ["change", "changed", "paused", "alias"].includes(state);
+      const change = ["change", "changed", "paused", "alias", "custom"].includes(state);
       // What a press on the card wrote, as the engine keeps it on the card's line.
       const receipt =
         state === "changed"
@@ -206,6 +209,10 @@ async function put(page: Page, state: State) {
           if (each.id !== "routine-brief") return [each];
           if (state === "preview" || state === "editing" || state === "update") return [];
           const at = { ...each, schedule: { ...each.schedule, expr: "0 8 * * 1-5" } };
+          if (state === "custom")
+            return [
+              { ...each, change: each.id, schedule: { ...each.schedule, expr: "0 8 1 * *" } },
+            ];
           if (state === "change") return [{ ...each, change: "routine-brief" }];
           if (state === "earlier") return [{ ...at, change: "routine-brief" }];
           // Paused from under its brief: a change proposed to it says so.
@@ -333,6 +340,59 @@ async function still(page: Page, name: string) {
   await page.screenshot({ path: join(OUT, `${name}.png`), animations: "disabled" });
 }
 
+for (const size of SIZES)
+  test("#8662: a bot reply opens only its named routine at " + size.name, async ({ page }) => {
+    await page.setViewportSize(size);
+    await load(page, "dark");
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const key = "agent:marlow:main";
+        const chat = state.transcripts[key]!;
+        const reply: TranscriptItem = {
+          id: "routine-answer",
+          messageId: "routine-answer",
+          role: "assistant",
+          timestamp: Date.now(),
+          model: null,
+          runId: "routine-answer",
+          blocks: [
+            {
+              kind: "text",
+              messageId: "routine-answer",
+              text:
+                "The routine is still paused. [Open in Routines](clawtrate-setting:routine/" +
+                state.connection.gatewayId +
+                "/marlow/routine-brief)",
+            },
+          ],
+        };
+        return {
+          ...state,
+          routines: {
+            ...state.routines,
+            routines: state.routines.routines.map((one) =>
+              one.id === "routine-brief"
+                ? { ...one, enabled: false, nextRunAt: null, pausedReason: "imported" as const }
+                : one,
+            ),
+          },
+          transcripts: { ...state.transcripts, [key]: { ...chat, items: [...chat.items, reply] } },
+        };
+      });
+    });
+    await run(page, 400);
+    await arrived(page);
+    const open = page.getByRole("button", { name: "Open in Routines for Marlow" });
+    await expect(open).toBeVisible();
+    await picture(open, "routine-answer-dark-" + size.name + ".png");
+    await open.click();
+    await run(page, 800);
+    await expect(
+      page.getByTestId("routines-view").getByRole("heading", { name: "Morning brief" }),
+    ).toBeVisible();
+  });
+
 test.describe("#3807: a brief proposed in chat", () => {
   test("#3890: the preview shows the bot, the days, the time, what it reads, a quiet day and where it goes, and names no first brief", async ({
     page,
@@ -440,6 +500,19 @@ test.describe("#3807: a brief proposed in chat", () => {
     await expect(card.getByTestId("repeat-first")).toHaveText(
       "From Marlow to this chat and your phone.",
     );
+  });
+
+  test("#8616: a proposal for a custom schedule opens its routine without saving a change", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 1100 });
+    await load(page, "dark");
+    await put(page, "custom");
+    const card = page.getByTestId("proposal");
+    await expect(card.getByRole("button", { name: "Save change" })).toHaveCount(0);
+    await card.getByRole("button", { name: "Open in Routines" }).click();
+    await run(page, 400);
+    await expect(page.getByTestId("routine-facts")).toBeVisible();
   });
 
   for (const state of STATES)

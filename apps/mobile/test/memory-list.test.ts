@@ -492,3 +492,20 @@ it("#8198: replacing a memory with a person's revision stops the original lookup
   expect(m.onChat).not.toHaveBeenCalled();
   expect(m.work.unfollow).toHaveBeenCalledWith(chat.key, true);
 });
+
+it("#8962: editing a memory opens with the cursor after its last word, and only once", async () => {
+  const { root } = await memories();
+  const edit = buttons(root).find((node) => node.props.label === "Edit")!;
+  await act(async () => edit.props.onPress({ nativeEvent: {} }));
+  const { props } = root.find((node) => node.type === ("TextField" as never));
+  const appear = modifierOf(props, "onAppear") as () => void;
+  appear();
+  // The native field cuts a place past the end to the end.
+  const { start, end } = props.selection.value;
+  expect(start).toBeGreaterThanOrEqual(props.text.value.length);
+  expect(end).toBe(start);
+  // Scrolled away and back, the field appears again, and the person's own place stays.
+  props.selection.value = { start: 2, end: 2 };
+  appear();
+  expect(props.selection.value).toEqual({ start: 2, end: 2 });
+});

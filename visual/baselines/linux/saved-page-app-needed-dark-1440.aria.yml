@@ -1,0 +1,6 @@
+- heading "Garden club budget" [level=1]
+- iframe
+- group "1 entry not saved":
+  - status: 1 entry not saved Try again replaces the saved values shown here with yours. deposit · on → off The Clawtrate app on this device needs an update to save changes to this page.
+  - button "Discard"
+  - button "Try again"

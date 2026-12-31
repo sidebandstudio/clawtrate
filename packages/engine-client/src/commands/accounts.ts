@@ -5,7 +5,13 @@
 // nowhere named. New bots of an agent start on the subscription the person chose. A folder that
 // moved or changed is confirmed as still the person's. A named one is added in a folder the engine
 // makes.
-import { asRecord, type FolderRemoval, type GatewayStamp } from "@clawtrate/core";
+import {
+  asRecord,
+  CONNECTION_CHANGED,
+  randomId,
+  type FolderRemoval,
+  type GatewayStamp,
+} from "@clawtrate/core";
 import { renamedMeanwhile } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import type { Handlers } from "../session.ts";
@@ -229,13 +235,15 @@ export const ACCOUNT_COMMANDS = {
     return { folder: await folderAfter(client, subscriptionId) };
   },
   async setNewBotsStart(command, { client }) {
+    heldToHello(client, command.stamp, CONNECTION_CHANGED);
     const subscription = subscriptionOf(client, command.profileId);
     const agent = command.profileId.slice(0, -subscription.length - 1);
-    await client.command("subscription.default.set", { agent, subscription });
+    await client.commandOnce("subscription.default.set", { agent, subscription }, randomId());
   },
   async confirmAccountHome(command, { client }) {
+    heldToHello(client, command.stamp, CONNECTION_CHANGED);
     const subscriptionId = subscriptionOf(client, command.profileId);
-    await client.command("subscription.home.confirm", { subscriptionId });
+    await client.commandOnce("subscription.home.confirm", { subscriptionId }, randomId());
   },
   // With no home, the engine makes the new subscription's own folder: the id it made is the one
   // the commit answers with.

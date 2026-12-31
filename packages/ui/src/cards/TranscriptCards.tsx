@@ -363,6 +363,13 @@ export function focusPending(ref: CardRef): void {
     element.querySelector<HTMLElement>(
       ref.kind === "question" ? '.option[tabindex="0"], textarea' : "summary, button:enabled",
     );
+  // Under a question longer than the chat the answers would stay out of view.
+  const chat = ref.kind === "question" ? element.closest(".transcript") : null;
+  if (first && chat) {
+    const room = Number.parseFloat(getComputedStyle(chat).scrollPaddingBottom) || 0;
+    if (first.getBoundingClientRect().bottom > chat.getBoundingClientRect().bottom - room)
+      scrollToMessage(first, "center");
+  }
   (first ?? element).focus({ preventScroll: true });
 }
 

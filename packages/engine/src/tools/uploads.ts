@@ -5,7 +5,8 @@
 // time, its task or the engine. Once its end is said, that may be said again, by any caller who
 // may operate its task and from any connection, and answers the same file while that file is put
 // and not sent: an answer lost on the way leaves no file the client cannot name. A client whose
-// connection was lost says so with its next end (`lost`), and what had not all come is removed.
+// connection was lost, or that gives the upload up, says so with its next end (`lost`), and what had
+// not all come is removed.
 import { createHash, randomUUID, type Hash } from "node:crypto";
 import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { open as openFile } from "node:fs/promises";
@@ -340,7 +341,8 @@ export function createUploads(options: UploadsOptions): Uploads {
       return "refused" in first ? first : end(payload, owner, caller);
     }
     if (payload.lost === true) {
-      // Its client is on another connection by now, and sends no more of it: it takes no room.
+      // Its client is on another connection by now, or gave it up, and sends no more of it: it takes
+      // no room.
       const left = open.get(String(payload.uploadId));
       if (left !== undefined && left.device === caller?.deviceId) remove(left);
       return { refused: NOT_OPEN };

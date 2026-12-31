@@ -15,7 +15,7 @@ import {
   type DiscoveryState,
   type GatewayStamp,
 } from "@clawtrate/core";
-import { recall, remember } from "./memory.ts";
+import { projectKey, recall, remember } from "./memory.ts";
 import { modelsOf, newBotState } from "./words.ts";
 import { keepRequest, requestIdOf, requestKept } from "./request-kept.ts";
 import { endForm, freeForm, isBlank, saveForm, takeForm, type FormDraft } from "./bot-forms.ts";
@@ -580,6 +580,7 @@ export function formMade(
   bot: MadeBot,
   ...words: (SetupAsk | UnsentDraft | undefined)[]
 ): void {
+  if (form !== undefined) remember(projectKey(form), null);
   for (const each of words) keepRequest(bot, each);
   if (words.every((each) => each === undefined || requestKept(each.id))) endForm(on, form);
 }

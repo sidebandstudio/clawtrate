@@ -378,13 +378,31 @@ function settled(request: AgentRequest): AgentRequest {
 const deliveryIn = ({ payload }: StoredEvent) =>
   payload.delivery as NonNullable<AgentRequest["delivery"]>;
 
-/** The record without the message. What was passed over above it now stands above the one after it. */
+/**
+ * The record without the message. What was passed over above it now stands above the one after it,
+ * or at the gap when it was the last above that.
+ */
 function withoutMessage(record: TaskRecord, messageId: string): TaskRecord {
   const at = record.messages.findIndex(({ id }) => id === messageId);
   if (at === -1) return record;
   const messages = record.messages.filter(({ id }) => id !== messageId);
   const above = record.skipped?.find(({ below }) => below === messageId);
   const next = messages[at]?.id;
+  const { gap } = record;
+  if (
+    above !== undefined &&
+    gap !== undefined &&
+    record.messages[at]!.ordinal <= gap.after &&
+    (messages[at]?.ordinal ?? Infinity) > gap.after
+  ) {
+    const passed = above.tooLarge && above.from;
+    return {
+      ...record,
+      messages,
+      skipped: record.skipped!.filter((each) => each !== above),
+      ...(passed && { gap: { ...gap, passed } }),
+    };
+  }
   if (above === undefined || next === undefined) return { ...record, messages };
   // With something passed over above that one too, the two are one place, from the older on.
   const tooLarge = record.skipped!.some(
@@ -1297,6 +1315,7 @@ export const PROJECT: Record<string, Projector> = {
         ...(payload.textCut === true ? { textCut: true as const } : {}),
         ...(payload.secret === true ? { secret: true as const } : {}),
         ...(payload.optionsOnly === true ? { optionsOnly: true as const } : {}),
+        ...(payload.several === true ? { several: true as const } : {}),
         ...(payload.stopAsking === "asked" ? { stopAsking: "asked" as const } : {}),
         ...(payload.byOwner === true ? { byOwner: true as const } : {}),
         ...(typeof payload.settledPrompt === "string" && { settledPrompt: payload.settledPrompt }),

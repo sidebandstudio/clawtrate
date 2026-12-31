@@ -48,6 +48,7 @@ import {
   inspectionFailureLine,
   cleanupLine,
   misplacedLines,
+  opensItselfLine,
 } from "./update-restart.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
@@ -106,6 +107,11 @@ function capabilityLine(s: DesktopUpdateSnapshot) {
     ? capabilities[state.reason as keyof typeof capabilities]
     : null;
 }
+/** The same switch is also a reason to offer Updates while a check is in progress. */
+export function offersBackgroundDownload(s: DesktopUpdateSnapshot | null): boolean {
+  return !!s && !!sourceFor(s) && !downloadBlocked(s.install);
+}
+
 function sourceFor(s: DesktopUpdateSnapshot) {
   if (capabilityLine(s)) return;
   return s.tracks.find((t) => t.track === s.selectedTrack)?.source;
@@ -698,6 +704,29 @@ export function EngineUpdatedNotice() {
   );
 }
 
+/**
+ * Before a restart that would lose something unsent, from the title bar and from this page.
+ * `version`: as the place that asks names it.
+ */
+export function ConfirmRestart({
+  version,
+  completesOnQuit,
+  ...props
+}: { version: string; completesOnQuit: true | undefined } & Pick<
+  ComponentProps<typeof Confirm>,
+  "fallbackFocus" | "details" | "onCancel" | "onAction"
+>) {
+  const opensItself = opensItselfLine(useBridge().info.setup?.platform);
+  return (
+    <Confirm
+      title="Restart to update?"
+      action="Restart"
+      text={`Clawtrate closes, installs version ${version} and opens again.${completesOnQuit ? " If that doesn't finish, it may install the next time you quit." : ""}${opensItself ? ` ${opensItself}` : ""}`}
+      {...props}
+    />
+  );
+}
+
 /** Before a move to Applications that would lose something unsent, as before a restart. */
 export function ConfirmMove({
   install,
@@ -923,7 +952,7 @@ export function Updates({
       : null;
   const tracks = source && s.tracks.length === 2;
   // The background-download switch: wherever Download shows, so does it.
-  const backgroundSwitch = !!source && !downloadBlocked(s.install);
+  const backgroundSwitch = offersBackgroundDownload(s);
   const shownAction = action && s.selectedTrack ? action : null;
   // Beside the installer's row, its link is the filled one.
   const filled = !installer && filledUpdate(shownAction) === "app";
@@ -1207,11 +1236,10 @@ export function Updates({
       </div>
       {installNotice && plainNotice && <p className="updates-plain-note">{installNotice}</p>}
       {confirm && state.kind === "verified" && (
-        <Confirm
+        <ConfirmRestart
           fallbackFocus={result}
-          title="Restart to update?"
-          action="Restart"
-          text={`Clawtrate closes, installs version ${versionLabel(state.version, s.selectedTrack)} and opens again.${capability.completesOnQuit ? " If that doesn't finish, it may install the next time you quit." : ""}`}
+          version={versionLabel(state.version, s.selectedTrack)}
+          completesOnQuit={capability.completesOnQuit}
           details={waitingMessages}
           onCancel={() => setConfirmId(null)}
           onAction={() => {

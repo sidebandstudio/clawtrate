@@ -20,7 +20,11 @@ const MEMORY: Readonly<Record<string, string>> = {
   "USER.md": "USER.md",
   "MEMORY.md": "MEMORY.md",
   task: "this task's notes",
+  "team-notes": "notes shared with the team",
 };
+
+/** Added after the line of what was left out had a hash, so its own is kept after that one. */
+const TEAM_NOTES = "team-notes";
 
 /** The line that says what of its memory was left out to fit: the engine's own, no file. */
 const LEFT_OUT = "left-out";
@@ -29,7 +33,13 @@ const LEFT_OUT = "left-out";
  * The parts of the bot's own text hashed apart, in the order their hashes are kept. A new one goes
  * last: a conversation from before it has no hash of it, and keeps the others.
  */
-const PARTS = ["instructions", "job", ...Object.keys(MEMORY), LEFT_OUT];
+const PARTS = [
+  "instructions",
+  "job",
+  ...Object.keys(MEMORY).filter((name) => name !== TEAM_NOTES),
+  LEFT_OUT,
+  TEAM_NOTES,
+];
 
 /** Which of `MEMORY` a memory file is, by its name and scope. */
 export const memoryPart = (file: string, scope: MemoryScope): string =>
@@ -68,9 +78,9 @@ const hashesOf = (given: string | undefined): string[] =>
 /**
  * The bot's instructions, job and memory as a conversation on Codex or Claude Code has them;
  * undefined for every other program, which takes the start text again each time its session opens.
- * These two take it only as a conversation begins, and Claude Code once it is compacted, so what
- * changed since goes with the next turn's note (`changedText`). So does the bot's `AGENTS.md` that
- * Codex loads itself. Claude Code reads that file again each time it starts. The engine gives the
+ * These two take it only as a conversation begins and once it is compacted, so what changed since
+ * goes with the next turn's note (`changedText`). So does the bot's `AGENTS.md` that Codex loads
+ * itself. Claude Code reads that file again each time it starts. The engine gives the
  * `AGENTS.md` on another machine, and here where its program runs with the person's own settings
  * alone (`ownSettingsOnly`); neither kind of conversation goes on as the other.
  */

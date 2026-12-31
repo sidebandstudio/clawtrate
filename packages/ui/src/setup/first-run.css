@@ -363,6 +363,10 @@
   padding-bottom: 13px;
 }
 
+:is(.fr-by-hand, .fr-update) > .fr-acts + .fr-line {
+  margin-top: 8px;
+}
+
 .fr-other > .b-disclosure-body {
   padding-left: 6px;
 }

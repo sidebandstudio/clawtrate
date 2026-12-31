@@ -25,16 +25,37 @@ export const waitsUntil = (turn: Turn | undefined): number | undefined =>
     : undefined;
 
 /**
- * Whether `turn`, whose program couldn't be started at `at`, waits to go again rather than fails:
- * its task's run before it ended with its program a short while ago, so what ended that one may
- * still keep any from starting. Only for a turn whose input was never given. A run stopped before
- * it was given anything says nothing of that, so the one before it counts.
+ * The time `turn` has to start: `from` when the program of its task's run before it ended by itself,
+ * and `sent` when `turn` was queued. Undefined when it has none. A run stopped before it was given
+ * anything says nothing of that, so the one before it counts. A run that failed before it was given
+ * anything leaves that time only to what waited behind it then: a message sent since fails at once.
  */
-export function startsLater(state: StateView, turn: Pick<Turn, "id">, at: number): boolean {
+function timeToStart(state: StateView, turn: Pick<Turn, "id">) {
   let before = state.turnBefore(turn.id);
   while (before?.status === "stopped" && !before.handed) before = state.turnBefore(before.id);
-  if (before?.failureKind !== "process-ended" || before.endedAt === null) return false;
-  return at - before.endedAt < PROGRAM_STARTS_WITHIN_MS;
+  const sent = state.turn(turn.id)?.createdAt;
+  if (before?.failureKind !== "process-ended" || before.endedAt === null || sent === undefined)
+    return undefined;
+  return before.handed || sent <= before.endedAt ? { from: before.endedAt, sent } : undefined;
+}
+
+/**
+ * Whether `turn`, whose program couldn't be started at `at`, waits to go again rather than fails:
+ * its task's run before it ended with its program a short while ago, so what ended that one may
+ * still keep any from starting. Only for a turn whose input was never given.
+ */
+export function startsLater(state: StateView, turn: Pick<Turn, "id">, at: number): boolean {
+  const time = timeToStart(state, turn);
+  return time !== undefined && at - time.from < PROGRAM_STARTS_WITHIN_MS;
+}
+
+/**
+ * Whether `turn`, which `startsLater` lets wait no more, was there in its time to start. It then ends
+ * as one whose program ended, so that the next one waiting has a time of its own.
+ */
+export function waitedToStart(state: StateView, turn: Pick<Turn, "id">): boolean {
+  const time = timeToStart(state, turn);
+  return time !== undefined && time.sent - time.from < PROGRAM_STARTS_WITHIN_MS;
 }
 
 /** Restarts that put the same turn back with nothing to show between them, at most, in... */
@@ -70,17 +91,40 @@ export function recoverable(state: StateView, turn: Turn, at: number): boolean {
 }
 
 /**
+ * How long the turn `turnId` has worked by `at`, from when it first began: the time this computer
+ * was awake since. By the wall clock where that isn't known, or the computer started again since.
+ */
+export function ranFor(state: StateView, turnId: string, at: number): number {
+  const first = state.firstAttempt(turnId)?.startedAt;
+  if (first === null || first === undefined) return 0;
+  const byClock = Math.max(0, at - first);
+  const then = state.awakeAt(turnId);
+  const now = state.awake?.sinceStart();
+  if (then === undefined || now === undefined) return byClock;
+  return now.up < byClock || now.awake < then ? byClock : now.awake - then;
+}
+
+/**
+ * Whether the turn `turnId` has worked for its time limit by `at` (`ranFor`). Undefined while only
+ * the wall clock says so and how long this computer was awake is still being read.
+ */
+export function pastLimit(state: StateView, turnId: string, at: number): boolean | undefined {
+  if (ranFor(state, turnId, at) < state.settings().turnLimitMinutes * 60_000) return false;
+  const { awake } = state;
+  const unread = awake?.sinceStart() === undefined && awake?.looking() === true;
+  return unread && state.awakeAt(turnId) !== undefined ? undefined : true;
+}
+
+/**
  * Whether `turn` may still go at `at`, checked when a restart puts it back and again whenever it
  * is about to go: not asked to stop, its task there and not archived, within its time limit from
- * when it first began.
+ * when it first began, as far as that is known (`pastLimit`).
  */
 export function mayGoAgain(state: StateView, turn: Turn, at: number): boolean {
   if (turn.stopRequested) return false;
   const task = state.task(turn.taskId);
   if (task === undefined || task.archivedAt !== null) return false;
-  const first = state.firstAttempt(turn.id)?.startedAt;
-  const limit = state.settings().turnLimitMinutes * 60_000;
-  return first === null || first === undefined || at - first < limit;
+  return pastLimit(state, turn.id, at) !== true;
 }
 
 /** What a turn's attempt runs on. */
@@ -157,10 +201,7 @@ export function restartReasons(state: StateView, turn: Turn, at: number): Recove
       reasons.push("account");
     }
   }
-  const started = first?.startedAt;
-  const limit = state.settings().turnLimitMinutes * 60_000;
-  if (started !== null && started !== undefined && at - started >= limit)
-    reasons.push("time-limit");
+  if (pastLimit(state, turn.id, at) === true) reasons.push("time-limit");
   if (
     state.attempt(turn.id)?.phase !== undefined &&
     state.recoveriesSince(turn.id, at - RECOVERY_WINDOW_MS) >= MAX_RECOVERIES

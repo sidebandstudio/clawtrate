@@ -21,6 +21,7 @@ import { briefOf } from "../fold/transcript.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
+import { inTask } from "./task-list.ts";
 import { botOf, checkedLinks } from "./links.ts";
 
 /** A message to send again that is no longer in the task, or whose turn did start. */
@@ -45,6 +46,10 @@ type Retried = { messageId: string; kept?: EngineRefusal; failed?: unknown };
  */
 const COUNTED_ATTEMPTS = 4;
 
+/** Said when nothing was sent, as an earlier copy may be among the messages let go. */
+export const COPY_NOT_LOOKED_FOR =
+  "Couldn't check whether this message was already sent again. Try again.";
+
 /** The engine took a copy under this id before, and that one is no longer in the chat. */
 class CopyGone extends Error {}
 
@@ -56,10 +61,11 @@ const copyOf = (
   client: EngineClient,
   key: string,
   message: Pick<Message, "id">,
-): Message | undefined =>
-  client
-    .record(key)
-    ?.messages.find(({ commandId }) => commandId?.startsWith(sendAgainPrefix(message.id)));
+): Message | undefined => client.record(key)?.messages.find(isCopyOf(message));
+const isCopyOf =
+  (message: Pick<Message, "id">) =>
+  ({ commandId }: Message): boolean =>
+    commandId?.startsWith(sendAgainPrefix(message.id)) === true;
 
 /** A press while the one before it is still out, or may have gone out, is that one. */
 function once(
@@ -166,7 +172,11 @@ function sendCopy(
       const { made, committed } = await client.command("message.send", payload, outgoing);
       // Its event comes before its answer: a chat that lacks it by now has lost it.
       const chat = committed === false ? client.record(key) : undefined;
-      if (chat && !chat.messages.some((each) => each.id === made[0])) throw new CopyGone();
+      if (chat && !chat.messages.some((each) => each.id === made[0])) {
+        // Let go while older messages are read isn't lost: the engine says.
+        if (!chat.gap || !(await inTask(client, key, made[0]!))) throw new CopyGone();
+        client.landed(key, outgoing.id);
+      }
       return made[0]!;
     },
     id,
@@ -188,6 +198,17 @@ async function sentAgain(
     } catch (error) {
       if (!(error instanceof CopyGone || error instanceof EngineRefusal)) throw error;
     }
+  }
+  // One that went under an id of its own may stand in what was let go below the message, or have
+  // come while that was looked through.
+  const gap = client.record(key)?.gap;
+  if (gap && message.ordinal < gap.before) {
+    const copy = await client.findLetGo(key, isCopyOf(message)).catch(() => {
+      // Nothing was sent: the next press looks again.
+      throw new Error(COPY_NOT_LOOKED_FOR);
+    });
+    const now = copy ?? copyOf(client, key, message)?.id;
+    if (now !== undefined) return now;
   }
   return sendCopy(client, key, message, how, sendAgainId(message.id));
 }

@@ -133,6 +133,7 @@
 }
 
 /* Opened, the detail is whole: Readable leaves out a command the line shows (rule 16). */
+.app-retry .action-detail,
 .action[open] > summary .action-detail,
 .step[open] > summary > .step-detail {
   white-space: normal;
@@ -380,6 +381,10 @@
 
 .action-help {
   margin: 0 0 10px;
+}
+
+.app-retry > .action-help {
+  margin: 8px 0 0;
 }
 
 .memory-row-actions {

@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { moves, MOVES, pageEdge } from "./read-back.ts";
 import { createPortal } from "react-dom";
 import { addQuote, keepQuoteComment, quoteComment, type QuotePlace } from "./quotes.ts";
 import { DRAWN_BRIEF, quotedInBrief, selectedInBrief, storedWordsOf } from "./brief/quote.ts";
@@ -418,9 +419,6 @@ const Jump = createContext<{
   status: { anchor: string; words: string } | null;
 } | null>(null);
 
-/** Keys that scroll the transcript from inside it: the reader's own move, as a wheel's is. */
-const SCROLL_KEYS = new Set(["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End"]);
-
 export function QuoteNavigation({
   children,
   transcript,
@@ -463,20 +461,17 @@ export function QuoteNavigation({
     if (!pending) return;
     const { scroll } = pending;
     const moved = (event: Event) => {
-      if (event.type === "keydown" && !SCROLL_KEYS.has((event as KeyboardEvent).key)) return;
-      // Pressed on the scroller itself, not on what it holds: its scroll bar.
-      if (event.type === "pointerdown" && event.target !== scroll) return;
+      if (!moves(event, scroll)) return;
       setPending(null);
       setStatus(null);
     };
-    const kinds = ["wheel", "touchmove", "keydown", "pointerdown"];
-    for (const kind of kinds) scroll.addEventListener(kind, moved, { passive: true });
+    for (const kind of MOVES) scroll.addEventListener(kind, moved, { passive: true });
     return () => {
-      for (const kind of kinds) scroll.removeEventListener(kind, moved);
+      for (const kind of MOVES) scroll.removeEventListener(kind, moved);
     };
   }, [pending]);
 
-  const first = transcript.items[0]?.id;
+  const first = pageEdge(transcript.items, transcript.gapBefore);
   // The read can finish before the desktop delivers its batched snapshot. Wait for
   // a new first message, but don't request the same page twice if nothing changed.
   const waiting = pending?.before !== undefined && pending.before === first && transcript.hasMore;

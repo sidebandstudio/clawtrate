@@ -6,7 +6,17 @@
 // confirmation and the row's menu. The read-only list and page are in routines.visual.spec.ts. The
 // fixture's routines are made up (apps/desktop/src/fixture/routines.ts).
 import { test, type Locator, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, pictureOnly, settle, SIZES, THEMES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  picture,
+  pictureOnly,
+  reloadFixture,
+  settle,
+  SIZES,
+  THEMES,
+} from "./fixture.ts";
 import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/index.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 import { onEngine } from "./routines-helpers.ts";
@@ -348,6 +358,57 @@ const SCENES: Scene[] = [
     },
   },
 ];
+
+for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
+  test.describe("a save interrupted on " + size.name, () => {
+    test.use(contextFor(size, "dark"));
+    test("#8662: a restart keeps the draft through Check again until its receipt arrives", async ({
+      page,
+    }) => {
+      await openFixture(page, ADMIN + "&save=noanswer");
+      await onEngine(page);
+      await newRoutine(page, !!size.phone);
+      await fill(page);
+      await save(page);
+      await expect(editor(page).getByTestId("editor-unknown")).toBeVisible();
+      await reloadFixture(page);
+      await onEngine(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: Fixture & ClawtrateBridge;
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        let checked = false;
+        fixture.invoke = (async (command: BridgeCommand) => {
+          if (command.type === "readRoutineCreate") {
+            if (checked) return "created-earlier";
+            checked = true;
+            return null;
+          }
+          if (command.type === "readRoutine" && command.id === "created-earlier")
+            return {
+              ...fixture.getState().routines.routines[0],
+              botId: "otto",
+              id: command.id,
+              name: "Weekly reading list",
+            };
+          return invoke(command);
+        }) as ClawtrateBridge["invoke"];
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, routineGuards: true, engine: true },
+        }));
+      });
+      await newRoutine(page, !!size.phone);
+      const sheet = editor(page).locator(".b-sheet");
+      const again = sheet.getByRole("button", { name: "Check again" });
+      await expect(again).toBeEnabled();
+      await picture(sheet, "routine-interrupted-dark-" + size.name + ".png");
+      await again.click();
+      await expect(sheet.getByRole("button", { name: "Open in Routines" })).toBeVisible();
+      await picture(sheet, "routine-confirmed-dark-" + size.name + ".png");
+    });
+  });
 
 for (const size of SIZES) {
   for (const theme of THEMES) {

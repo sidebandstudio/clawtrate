@@ -405,7 +405,8 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(comment(page)).toHaveValue("Try slower");
       await page.keyboard.press("Enter");
       await expect(draft(page)).toContainText("Try slower");
-      expect(await fromEnd()).toBeLessThan(1);
+      // The draft makes the chat shorter, and its end is followed as that is laid out, before it is drawn.
+      await expect.poll(fromEnd).toBeLessThan(1);
     });
 
     test("F-779: Escape in Find leaves the comment open", async ({ page }) => {
@@ -413,7 +414,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await select(page);
       await quote(page).click();
       await comment(page).fill("Keep this");
-      await comment(page).press("Control+f");
+      await comment(page).press("ControlOrMeta+f");
       const find = page.getByPlaceholder("Find in conversation");
       await expect(find).toBeFocused();
       await page.keyboard.press("Escape");

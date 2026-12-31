@@ -177,6 +177,7 @@ function RailHarness(props: RailProps) {
     onOpen: () => {},
     onShowList: () => {},
     onShowWaiting: () => false,
+    onShowCard: () => {},
     onOpenSettings: () => {},
     onNewBot: () => {},
     inert: false,

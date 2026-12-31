@@ -1,6 +1,8 @@
 import { test } from "@playwright/test";
 import { contextFor, expect, SIZES } from "./fixture.ts";
-import { agentRow, agents, answers, calls, firstRun, row } from "./first-run-helpers.ts";
+import { agentRow, agents, answers, calls, firstRun, picture, row } from "./first-run-helpers.ts";
+
+const stamp = expect.objectContaining({ target: expect.any(Number), hello: expect.any(Number) });
 
 test.use(contextFor(SIZES[0]!));
 
@@ -48,7 +50,7 @@ test("#8546: an unsupported install offers the download instead of retrying the 
   await expect(codex.locator("code")).toBeHidden();
   await codex.getByText("Other ways").click();
   await expect(codex.locator("code")).toBeVisible();
-  expect(await calls(page)).toEqual([{ type: "installAgent", agent: "codex" }]);
+  expect(await calls(page)).toEqual([{ type: "installAgent", agent: "codex", stamp }]);
 });
 
 test("#8546: an old package manager copy offers Get OpenCode with its command folded", async ({
@@ -79,5 +81,127 @@ test("#8546: a second failed install keeps the reason and opens Get help without
   await expect(codex.locator("code")).toBeHidden();
   await codex.getByRole("button", { name: "Get help" }).click();
   await expect(page.getByTestId("get-help-panel")).toBeVisible();
-  expect(await calls(page)).toEqual(Array(2).fill({ type: "installAgent", agent: "codex" }));
+  expect(await calls(page)).toEqual(Array(2).fill({ type: "installAgent", agent: "codex", stamp }));
 });
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`on Windows at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#8657: OpenCode's row leads with npm's command and copies it, and a Check again that finds nothing says to open Clawtrate again", async ({
+      page,
+    }) => {
+      const byHand = { canInstall: false, canSignIn: false };
+      const command = "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1";
+      const rows = [
+        row("claude", "not-found", { installCommand: "irm https://claude.ai/install.ps1 | iex" }),
+        row("opencode", "not-found", { ...byHand, installCommand: command }),
+        row("copilot", "not-found", {
+          ...byHand,
+          installCommand: "npm.cmd install -g @github/copilot@1",
+        }),
+      ];
+      const shown = await firstRun(page, rows, "this PC");
+      await page.evaluate(() => {
+        Object.assign(window, { copied: [] });
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: async (text: string) => {
+              (window as unknown as { copied: string[] }).copied.push(text);
+            },
+          },
+        });
+      });
+      await shown.getByRole("button", { name: "More agents" }).click();
+      const openCode = agentRow(page, "opencode");
+      await expect(openCode).toContainText("Install OpenCode");
+      await expect(openCode.getByRole("button")).toHaveText(["Copy", "Check again"]);
+      await expect(openCode.getByRole("link", { name: "nodejs.org" })).toHaveAttribute(
+        "href",
+        "https://nodejs.org",
+      );
+      await openCode.getByRole("button", { name: "Copy" }).click();
+      const copied = () => page.evaluate(() => (window as unknown as { copied: string[] }).copied);
+      expect(await copied()).toEqual([command]);
+      await expect(openCode.getByRole("button", { name: "Copy" })).toBeVisible();
+      const copilot = agentRow(page, "copilot");
+      await expect(copilot.getByRole("button")).toHaveText(["Get GitHub Copilot", "Check again"]);
+      await copilot.getByText("Other ways").click();
+      const again = "If you just installed it, quit Clawtrate and open it again.";
+      await expect(page.getByText(again)).toHaveCount(0);
+      await openCode.getByRole("button", { name: "Check again" }).click();
+      await expect(openCode.getByText(again)).toBeVisible();
+      await expect(copilot.getByText(again)).toHaveCount(0);
+      expect(await calls(page)).toEqual([{ type: "refreshAccounts", fresh: true }]);
+      await openCode.scrollIntoViewIfNeeded();
+      await picture(page, "npm-on-windows", size.name);
+    });
+  });
+}
+
+const LONG = [
+  ["opencode", 'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& opencode auth login"'],
+  ["copilot", 'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& copilot login"'],
+] as const;
+
+// The smallest window the desktop app lets a person make (`windowBounds` in the main process).
+const SMALLEST = { name: "smallest", width: 900, height: 560 };
+for (const size of [SMALLEST, SIZES.find(({ name }) => name === "phone")!]) {
+  test.describe(`Windows' sign-in line at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#8657: the long sign-in line wraps inside its box, all of it in view, and Copy takes it as one line", async ({
+      page,
+    }) => {
+      const signedOut = { canInstall: false, canSignIn: false } as const;
+      await firstRun(
+        page,
+        LONG.map(([agent, signInCommand]) =>
+          row(agent, "not-signed-in", { ...signedOut, signInCommand }),
+        ),
+        "this PC",
+      );
+      await page.evaluate(() => {
+        Object.assign(window, { copied: [] });
+        Object.defineProperty(navigator, "clipboard", {
+          value: {
+            writeText: async (text: string) => {
+              (window as unknown as { copied: string[] }).copied.push(text);
+            },
+          },
+        });
+      });
+      for (const [agent, line] of LONG) {
+        const shown = agentRow(page, agent);
+        await shown.getByText("Other ways").click();
+        const code = shown.locator("code");
+        await code.scrollIntoViewIfNeeded();
+        expect(await code.textContent()).toBe(line);
+        await expect(code).toBeInViewport({ ratio: 1 });
+        const drawn = await code.evaluate((element) => {
+          const range = document.createRange();
+          range.selectNodeContents(element);
+          const box = element.parentElement!.getBoundingClientRect();
+          const lines = [...range.getClientRects()];
+          return {
+            lines: new Set(lines.map(({ top }) => Math.round(top))).size,
+            inside: lines.every(
+              ({ left, right, top, bottom }) =>
+                left >= box.left && right <= box.right && top >= box.top && bottom <= box.bottom,
+            ),
+            cut: element.scrollWidth > element.clientWidth,
+          };
+        });
+        expect(drawn).toMatchObject({ inside: true, cut: false });
+        if (size.name === "phone") expect(drawn.lines).toBeGreaterThan(1);
+        await shown.getByRole("button", { name: "Copy" }).click();
+        const copied = await page.evaluate(
+          () => (window as unknown as { copied: string[] }).copied,
+        );
+        expect(copied.at(-1)).toBe(line);
+      }
+      await agentRow(page, "copilot").scrollIntoViewIfNeeded();
+      await picture(page, "windows-sign-in-line", size.name);
+    });
+  });
+}

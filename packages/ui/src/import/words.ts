@@ -141,6 +141,7 @@ export const BRING_WORDS = {
     `A bot's instructions, picture, memory and skills with their files come with it. Its other files, such as a CSV or PDF, stay where they are. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agents on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
+  bringNewAnd: (n: number) => `Bring over what's new and add ${many(n, "bot")}`,
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
   here: "Here",
   next: "Next",

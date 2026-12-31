@@ -5,6 +5,7 @@
 // or dismissal goes stamped with where the card was drawn (question-press.ts).
 
 import {
+  isActive,
   isTerminal,
   questionKind,
   trimTyped,
@@ -54,7 +55,7 @@ import {
   type Drafts,
 } from "./question-draft.ts";
 import { failureWords, pressQuestion, type QuestionPress, type Refusal } from "./question-press.ts";
-import { secretOver } from "./placement.ts";
+import { runOver, secretOver } from "./placement.ts";
 import { settlingRaw } from "./raw.ts";
 import { cardStands } from "./still.ts";
 import { useAnswerMask } from "../answer-mask.tsx";
@@ -265,8 +266,9 @@ export function QuestionCardView({
   card: Question;
   domId: string;
   /**
-   * Drawn away from its task, where it is only answered (a brief): no ×, Esc is left to what holds
-   * it, and it is not one of the conversation's own waiting cards.
+   * Drawn away from its task, where it is only answered (a brief): Esc is left to what holds it, and
+   * it is not one of the conversation's own waiting cards. It has a × only where a question takes
+   * several answers: with one answer, Decline is among the choices.
    */
   answerOnly?: boolean;
 }) {
@@ -451,7 +453,6 @@ function PendingQuestion({
   const items = card.questions;
   const several = items.length > 1;
   const plain = asksApproval(card);
-  const instant = answersAtOnce(items);
   // Only the run that asked takes a private answer: once it is over, the card takes none.
   const run = env.runOf(card.runId);
   const draftKey = draftKeyOf(env, card.id);
@@ -460,6 +461,9 @@ function PendingQuestion({
   const marked = items.some((item) => item.secret);
   const stillPrivate = privateDraft && !marked;
   const over = secretOver(card, run) || (stillPrivate && !!run && isTerminal(run.state));
+  // A choice for an earlier run needs a separate press to send a new message.
+  const late = !over && !answerOnly && runOver(card, run);
+  const instant = !late && answersAtOnce(items);
   const shared = several && !marked && !privateDraft;
   const [drafts, setDraftsState] = useState<Drafts>(() => keptDrafts.get(draftKey, shared) ?? {});
   const setDrafts = (id: string, next: Drafts) => {
@@ -513,6 +517,7 @@ function PendingQuestion({
       key: env.taskKey,
       questionId: card.id,
       answers: answersOf(items, next),
+      ...(run && !isTerminal(run.state) && { liveOnly: true as const }),
     });
 
   const dismiss = () => press(dismissPress(card, env.taskKey));
@@ -624,7 +629,7 @@ function PendingQuestion({
       className="card request"
       data-kind="question"
       data-state="pending"
-      data-pending={answerOnly ? undefined : "true"}
+      data-pending={answerOnly ? undefined : late ? "late" : "true"}
       id={domId}
       tabIndex={-1}
       role="region"
@@ -645,7 +650,7 @@ function PendingQuestion({
             <QuestionText text={pendingTitle(items, name)} plain={plain} />
           )}
         </h2>
-        {!readOnly && !answerOnly && (
+        {!readOnly && (!answerOnly || items.some((item) => item.multiSelect)) && (
           <DecideButton
             type="button"
             className="icon-button"
@@ -669,6 +674,11 @@ function PendingQuestion({
       {over && !readOnly && (
         <p className="request-ended">
           {QUESTION_WORDS.asksAgain(name, card.delivery === "not-given")}
+        </p>
+      )}
+      {late && !readOnly && (
+        <p className="request-ended">
+          {QUESTION_WORDS.runOver(env.transcript.runs.some((run) => isActive(run.state)))}
         </p>
       )}
       {card.delivery === "not-given" && !over && !readOnly && (
@@ -794,7 +804,7 @@ function PendingQuestion({
             aria-disabled={busy || undefined}
             onClick={() => submit()}
           >
-            {sendWords(busy, several)}
+            {late && !busy ? QUESTION_WORDS.sendNew : sendWords(busy, several)}
           </DecideButton>
           <span className="request-foot question-count">{progressWords(items, drafts)}</span>
         </div>

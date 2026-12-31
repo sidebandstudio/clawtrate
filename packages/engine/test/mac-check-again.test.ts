@@ -130,7 +130,14 @@ async function studio(
     expect((snapshot.turns as Frame[]).some((turn) => turn.status === "running")).toBe(false);
     return (snapshot.messages as Frame[]).filter((each) => each.role === "bot").at(-1)?.text;
   };
+  const shellTask = async (of = taskId) => {
+    const peer = await owner(engine.port);
+    peer.send({ t: "follow", stream: "shell" });
+    const { tasks } = await until(peer, (frame) => frame.t === "shell");
+    return (tasks as Frame[]).find(({ id }) => id === of)!;
+  };
   return {
+    shellTask,
     ...{ me, desk, welcome, join: join_, botId, taskId, record, requests, waiting, press, said },
     begin: (of = taskId) =>
       made(me, "message.send", { taskId: of, text: "Write a note in TextEdit" }),
@@ -140,14 +147,43 @@ async function studio(
       send(await owner(engine.port), "call", "computer.control", { take }),
     /** What a device that connects now is told of the task's use of the Mac. */
     row: async (of = taskId) => {
-      const peer = await owner(engine.port);
-      peer.send({ t: "follow", stream: "shell" });
-      const { tasks } = await until(peer, (frame) => frame.t === "shell");
-      const { usesMac, macPaused, macWaits } = (tasks as Frame[]).find(({ id }) => id === of)!;
+      const { usesMac, macPaused, macWaits } = await shellTask(of);
       return { usesMac, macPaused, macWaits };
     },
   };
 }
+
+it.each([false, true])(
+  "#8694: an unanswered Mac check with saved access %s tells the bot to try again and creates no approval to notify about",
+  async (always) => {
+    const perform = vi.fn<ComputerHost["perform"]>(async () => ({ status: "check-timeout" }));
+    const s = await studio({ perform, close: vi.fn() }, always);
+    await s.begin();
+    expect(await s.said()).toBe("This Mac didn't answer in time. Try again.");
+    expect(perform.mock.calls.map(([call]) => call.action)).toEqual([
+      always ? "screenshot" : "check",
+    ]);
+    expect(await s.requests()).toEqual([]);
+    expect(await s.shellTask()).not.toHaveProperty("asking");
+  },
+);
+
+it("#8694: a timeout while checking an earlier denial dismisses the old request and never repeats the screenshot", async () => {
+  const answer = Promise.withResolvers<ComputerResult>();
+  const perform = vi
+    .fn<ComputerHost["perform"]>()
+    .mockResolvedValueOnce({ status: "recording" })
+    .mockImplementation(() => answer.promise);
+  const s = await studio({ perform, close: vi.fn() }, true);
+  await s.begin();
+  const card = await s.waiting(1);
+  expect(card.action).toMatchObject({ computer: "recording" });
+  answer.resolve({ status: "check-timeout" });
+  expect(await s.said()).toBe("This Mac didn't answer in time. Try again.");
+  expect(perform.mock.calls.map(([call]) => call.action)).toEqual(["screenshot", "check"]);
+  expect(await s.requests()).toMatchObject([{ id: card.id, status: "closed" }]);
+  expect(await s.shellTask()).not.toHaveProperty("asking");
+});
 
 const AGAIN = { optionId: "check_again" };
 const ALLOW = { optionId: "allow_once" };
