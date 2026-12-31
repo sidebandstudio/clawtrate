@@ -916,7 +916,10 @@ describe("#6218: Stop never removes a person's message", () => {
     }
   });
 
-  it("#6218: in a long chat, only a message with a stopped run is looked up among all its runs", () => {
+  it.each([
+    ["one stopped run", false],
+    ["many stopped runs, half of them given to the bot", true],
+  ])("#8884: in a long chat with %s, its runs aren't gone through for each message", (_, many) => {
     const path = recordPath();
     const e = turnsRecord(path);
     const db = new DatabaseSync(path);
@@ -925,18 +928,24 @@ describe("#6218: Stop never removes a person's message", () => {
     const n = `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${runs})`;
     db.prepare(
       `${n} INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_at, allowed)
-       SELECT 'm-' || i, ?, 'person', 'Words', 'whole', i, i, i, 'operate' FROM n`,
+       SELECT 'm-' || i, ?, 'person', 'Words', 'whole', i, i, iif(i % 4 OR NOT ${many}, i, NULL), 'operate' FROM n`,
     ).run(e.taskId);
     db.prepare(
       `${n} INSERT INTO turns (id, task_id, message_id, status, created_at)
-       SELECT 't-' || i, ?, 'm-' || i, 'finished', i FROM n`,
+       SELECT 't-' || i, ?, 'm-' || i, iif(i % 2 OR NOT ${many}, 'finished', 'stopped'), i FROM n`,
     ).run(e.taskId);
+    // The first one stopped before its bot had it went again since, and failed.
+    db.prepare(
+      `INSERT INTO turns (id, task_id, message_id, status, created_at)
+       SELECT 'again', task_id, id, 'failed', 5 FROM messages WHERE id = 'm-4' AND ${many}`,
+    ).run();
     const { messageId, turnId } = e.send("And this", e.taskId, { links: [e.other] });
     e.commit("turn.stop", { turnId });
 
     // Each query as the engine asks it, asked again with every run it looks at counted.
     let seen = 0;
-    db.function("seen", (id) => (seen++, id));
+    db.function("seen", () => ++seen);
+    db.exec("CREATE TEMP VIEW counted AS SELECT * FROM turns WHERE seen()");
     const runsSeen = (read: (state: StateView) => unknown) => {
       const all = vi.spyOn(StatementSync.prototype, "all");
       onTestFinished(() => all.mockRestore());
@@ -944,7 +953,7 @@ describe("#6218: Stop never removes a person's message", () => {
       const { sourceSQL } = all.mock.contexts[0] as StatementSync;
       const values = all.mock.calls[0] as unknown as string[];
       all.mockRestore();
-      const counted = sourceSQL.replaceAll("turns.message_id =", "seen(turns.message_id) =");
+      const counted = sourceSQL.replaceAll("FROM turns", "FROM counted AS turns");
       expect(counted).not.toBe(sourceSQL);
       seen = 0;
       db.prepare(counted).all(...values);
@@ -955,8 +964,8 @@ describe("#6218: Stop never removes a person's message", () => {
     const stopped = runsSeen((state) => state.stoppedUngiven(e.taskId));
     expect(link.found).toBeUndefined();
     expect(members.found).toEqual([null]);
-    expect(stopped.found).toEqual(new Set([messageId]));
-    // The one stopped run for each message, and every run once for the stopped message.
+    const ungiven = Array.from({ length: many ? runs / 4 - 1 : 0 }, (_, k) => `m-${4 * (k + 2)}`);
+    expect(stopped.found).toEqual(new Set([...ungiven, messageId]));
     for (const each of [link, members, stopped]) {
       expect(each.seen).toBeGreaterThan(0);
       expect(each.seen).toBeLessThan(3 * runs);

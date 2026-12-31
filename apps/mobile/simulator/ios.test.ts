@@ -5444,7 +5444,7 @@ describe("the iOS app", () => {
         ]);
         await at.drop();
         await picturedSteps("engine-works-on-away", [
-          waitFor({ id: "stop-note", text: lit(cutOffLine(ENGINE_MACHINE)) }, 120_000),
+          waitFor({ id: "stop-note", text: lit(cutOffLine("Pip", ENGINE_MACHINE)) }, 120_000),
           notSee({ id: "stop" }),
           waitFor(
             {
