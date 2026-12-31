@@ -175,13 +175,13 @@ it("#4970: the installer looks for a running copy only when Windows says its pro
   );
   // An update gives the app that started it time to close by itself.
   expect(macro(nsh, "customCheckAppRunning")).toMatch(
-    /^ {2}\$\{if\} \$\{isUpdated\}\s+!insertmacro CLAWTRATE_WAIT_CLOSED \$R0\s+\$\{else\}\s+!insertmacro CLAWTRATE_IN_USE \$R0\s+\$\{endIf\}\s+StrCmp \$R0 0 clawtrateClosed\n/,
+    /^ {2}\$\{if\} \$\{isUpdated\}\s+; The app's own quit can take twelve seconds\.\s+!insertmacro CLAWTRATE_WAIT_CLOSED 30 \$R0\s+\$\{else\}\s+!insertmacro CLAWTRATE_IN_USE \$R0\s+\$\{endIf\}\s+StrCmp \$R0 0 clawtrateClosed\n/,
   );
 });
 
 it("#4970: the installer's PowerShell finds its own modules when PowerShell 7 started the update", () => {
   expect(macro(include(), "customCheckAppRunning")).toMatch(
-    /SetEnvironmentVariable\(t "PSModulePath", p 0\)'\s+!insertmacro IS_POWERSHELL_AVAILABLE\s+StrCmp \$IsPowerShellAvailable 0 \+2\s+Goto clawtrateAsk\n/,
+    /SetEnvironmentVariable\(t "PSModulePath", p 0\)'\n[\s\S]*!insertmacro CLAWTRATE_FIND_PROCESS /,
   );
 });
 
@@ -195,12 +195,16 @@ it("#4970: an installer that can't tell asks for a manual quit, and a silent one
   );
   expect(macro(nsh, "CLAWTRATE_KILL_PROCESS")).toContain("StrCmp $R0 0 +2\n    Goto clawtrateAsk");
   expect(nsh).not.toMatch(/!insertmacro (?:FIND|KILL)_PROCESS|taskkill|tasklist/i);
+  // Nor does the template's own look for PowerShell run, which has no time limit.
+  expect(nsh).not.toContain("IS_POWERSHELL_AVAILABLE");
+  for (const line of nsh.split("\n").filter((l) => l.includes("nsExec::")))
+    expect(line).toContain("nsExec::Exec /TIMEOUT=60000 ");
   // Once the search finds nothing, a program still in use asks too. Retry waits for the quit.
   expect(check).toMatch(
-    /\n {2}!insertmacro CLAWTRATE_WAIT_CLOSED \$R0\s+StrCmp \$R0 1 0 clawtrateClosed\s+clawtrateAsk:\s+MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION "\$\(appCannotBeClosed\)" \/SD IDCANCEL IDRETRY clawtrateRetry\s+clawtrateCancel:\s+!insertmacro CLAWTRATE_SAY_STOPPED\s+SetErrorLevel 2\s+Quit\s+clawtrateRetry:\s+!insertmacro CLAWTRATE_WAIT_CLOSED \$R0\s+StrCmp \$R0 0 0 clawtrateAsk\s+clawtrateClosed:\n$/,
+    /\n {2}!insertmacro CLAWTRATE_WAIT_CLOSED 10 \$R0\s+StrCmp \$R0 1 0 clawtrateClosed\s+clawtrateAsk:\s+MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION "\$\(appCannotBeClosed\)" \/SD IDCANCEL IDRETRY clawtrateRetry\s+clawtrateCancel:\s+!insertmacro CLAWTRATE_STOP "Clawtrate may still be open, so nothing was changed\. Quit Clawtrate, then try again\."\s+clawtrateRetry:\s+!insertmacro CLAWTRATE_WAIT_CLOSED 10 \$R0\s+StrCmp \$R0 0 0 clawtrateAsk\s+clawtrateClosed:\n$/,
   );
-  expect(macro(nsh, "CLAWTRATE_SAY_STOPPED")).toMatch(
-    /\$\{if\} \$\{Silent\}\s+System::Call 'kernel32::GetStdHandle\(i -12\) p\.r0'\s+FileWrite \$0 "Clawtrate may still be open, so nothing was changed\. Quit Clawtrate, then try again\./,
+  expect(macro(nsh, "CLAWTRATE_STOP")).toMatch(
+    /\$\{if\} \$\{Silent\}\s+System::Call 'kernel32::GetStdHandle\(i -12\) p\.r0'\s+FileWrite \$0 "\$\{_WHY\}[\s\S]*\n {2}SetErrorLevel 2\s+Quit\n$/,
   );
   expect(nsis("installSection.nsh")).toMatch(
     /!insertmacro CHECK_APP_RUNNING[\s\S]*!insertmacro uninstallOldVersion SHELL_CONTEXT[\s\S]*!insertmacro installApplicationFiles/,
@@ -215,14 +219,33 @@ it("#4970: a silent update that can't remove the old version ends instead of wai
   );
   expect(template).toContain('MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0"\n');
   const nsh = include();
-  for (const hook of ["customUnInstallCheck", "customUnInstallCheckCurrentUser"])
-    expect(macro(nsh, hook)).toBe("  !insertmacro CLAWTRATE_UNINSTALL_RESULT\n");
+  for (const [hook, root] of [
+    ["customUnInstallCheck", "SHELL_CONTEXT"],
+    ["customUnInstallCheckCurrentUser", "HKCU"],
+  ] as const)
+    expect(macro(nsh, hook)).toBe(`  !insertmacro CLAWTRATE_UNINSTALL_RESULT ${root}\n`);
   expect(macro(nsh, "CLAWTRATE_UNINSTALL_RESULT")).toMatch(
-    /\$\{ifNot\} \$\{Errors\}\s+\$\{andIf\} \$R0 != 0\s+MessageBox MB_OK\|MB_ICONEXCLAMATION "\$\(uninstallFailed\): \$R0" \/SD IDOK\s+!insertmacro CLAWTRATE_SAY_STOPPED\s+SetErrorLevel 2\s+Quit/,
+    /\n {2}\$\{if\} \$R0 != 0\s+MessageBox MB_OK\|MB_ICONEXCLAMATION "\$\(uninstallFailed\): \$R0" \/SD IDOK\s+!insertmacro CLAWTRATE_STOP "The old version of Clawtrate couldn't be removed/,
   );
   // No message of this file waits in a silent run.
   for (const line of nsh.split("\n").filter((l) => /^\s*MessageBox/.test(l)))
     expect(line).toContain(" /SD ");
+});
+
+it("#4970: an old uninstaller that is there but doesn't start stops the install, and a missing one doesn't", () => {
+  // The template sets the error flag for both, and goes on.
+  expect(nsis("include/installUtil.nsh")).toMatch(/DoesNotExist:\s+SetErrors\s+FunctionEnd/);
+  expect(macro(include(), "CLAWTRATE_UNINSTALL_RESULT")).toMatch(
+    /^ {2}\$\{if\} \$\{Errors\}\s+StrCpy \$R0 0\s+ReadRegStr \$R1 \$\{_ROOT\} "\$\{UNINSTALL_REGISTRY_KEY\}" UninstallString\s+!insertmacro GetInQuotes \$R1 "\$R1"\s+\$\{if\} \$R1 != ""\s+\$\{andIf\} \$\{FileExists\} "\$R1"\s+StrCpy \$R0 "\$R1"/,
+  );
+});
+
+it("#4970: a stopped update opens the old version again only when nothing holds it and its main files are there", () => {
+  expect(macro(include(), "CLAWTRATE_STOP")).toMatch(
+    /!insertmacro CLAWTRATE_IN_USE \$R0\s+\$\{if\} \$\{isForceRun\}\s+\$\{andIf\} \$R0 == 0\s+\$\{andIf\} \$\{FileExists\} "\$INSTDIR\\\$\{APP_EXECUTABLE_FILENAME\}"\s+\$\{andIf\} \$\{FileExists\} "\$INSTDIR\\\$\{UNINSTALL_FILENAME\}"\s+\$\{andIf\} \$\{FileExists\} "\$INSTDIR\\resources\\app\.asar"\s+\$\{StdUtils\.ExecShellAsUser\}/,
+  );
+  // Only the app's own update asks for that, and it alone closed the app.
+  expect(WINDOWS_INSTALLER_ARGUMENTS).toContain("--force-run");
 });
 
 it("#4970 #4998: the installer hands PowerShell its folder in a variable, so no name can change the command", () => {
@@ -231,7 +254,7 @@ it("#4970 #4998: the installer hands PowerShell its folder in a variable, so no 
   const shell = macro(nsh, "CLAWTRATE_POWERSHELL")!;
   // The folder goes from a register into the environment: the System plugin never parses it.
   expect(shell).toMatch(
-    /StrCpy \$0 \$INSTDIR\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", t r0\) i.r0'\s+\$\{if\} \$0 == 0\s+Pop \$0\s+Push 2\s+\$\{else\}\s+Pop \$0\s+nsExec::Exec \/TIMEOUT=60000 `"\$PowerShellPath" -NoProfile -NonInteractive -C "try \{ \$\{CLAWTRATE_RUNNING\}; \$\{COMMAND\} \} catch \{ exit 2 \}"`\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", p 0\)'/,
+    /StrCpy \$0 \$INSTDIR\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", t r0\) i.r0'\s+\$\{if\} \$0 == 0\s+Pop \$0\s+Push 2\s+\$\{else\}\s+Pop \$0\s+nsExec::Exec \/TIMEOUT=60000 `"\$PowerShellPath" -NoProfile -NonInteractive -C "try \{ if \(\(Get-ExecutionPolicy -Scope Process\) -eq 'Restricted'\) \{ exit 2 \}; \$\{CLAWTRATE_RUNNING\}; \$\{COMMAND\} \} catch \{ exit 2 \}"`\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", p 0\)'/,
   );
   const commands = [...nsh.matchAll(/!insertmacro CLAWTRATE_POWERSHELL "(.*)"/g)].map((m) => m[1]!);
   expect(commands).toEqual([
@@ -255,6 +278,7 @@ it("#4970 #4998: the installer hands PowerShell its folder in a variable, so no 
       "if ($$p) { try { if (-not $$p.Handle) { throw }; " +
       "$$c = Get-CimInstance -InputObject $$i -ErrorAction Stop; " +
       "if ([string]::Equals($$c.ExecutablePath, $$d, 'OrdinalIgnoreCase')) { " +
+      "if (-not [string]::Equals($$c.ExecutablePath, $$d, 'Ordinal')) { exit 4 }; " +
       "$$o = Invoke-CimMethod -InputObject $$c -MethodName GetOwnerSid -ErrorAction Stop; " +
       "if ($$o.ReturnValue -ne 0 -or $$o.Sid -ne $$me) { throw }; $$p } " +
       "} catch { if (-not $$p.HasExited) { throw } } } })",

@@ -1,14 +1,16 @@
 // The windows-package job already has a running installation and checks its uninstall afterwards.
 // Give this installer its own registration, link scheme and cache. It never creates shortcuts.
-import { expect, test } from "@playwright/test";
+import { chromium, expect, test } from "@playwright/test";
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import {
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -93,8 +95,9 @@ async function makeInstaller(root: string, guid: string) {
 }
 
 /**
- * Waits for the Retry/Cancel dialog of this installer. With `press`, selects Retry and waits for
- * that dialog to go.
+ * Waits for the Retry/Cancel dialog of this installer. With `press`, presses Retry as a person's
+ * click does and waits for that same dialog to go. The dialog is Windows' own message box: its
+ * Retry button is 4 and its Cancel button 2.
  */
 function retryDialog(installer: ChildProcess, press: boolean) {
   expect(installer.exitCode).toBeNull();
@@ -106,35 +109,76 @@ function retryDialog(installer: ChildProcess, press: boolean) {
       "-Command",
       `
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-$ae = [Windows.Automation.AutomationElement]
-$owner = New-Object Windows.Automation.PropertyCondition($ae::ProcessIdProperty, [int]${installer.pid})
-$children = [Windows.Automation.TreeScope]::Children
-$all = [Windows.Automation.TreeScope]::Descendants
-$retry = New-Object Windows.Automation.PropertyCondition($ae::AutomationIdProperty, '4')
-$cancel = New-Object Windows.Automation.PropertyCondition($ae::AutomationIdProperty, '2')
-function Find-Retry {
-  foreach ($window in $ae::RootElement.FindAll($children, $owner)) {
-    $button = $window.FindFirst($all, $retry)
-    if ($button -and $window.FindFirst($all, $cancel)) { return $button }
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class Dialog {
+  delegate bool Each(IntPtr window, IntPtr data);
+  [DllImport("user32")] static extern bool EnumWindows(Each each, IntPtr data);
+  [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window, out int id);
+  [DllImport("user32")] static extern IntPtr GetDlgItem(IntPtr window, int id);
+  [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32")] static extern bool IsWindowEnabled(IntPtr window);
+  [DllImport("user32", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr window, StringBuilder name, int size);
+  [DllImport("user32")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
+  [DllImport("user32")] public static extern bool IsWindow(IntPtr window);
+  static bool Button(IntPtr window, int id) {
+    var button = GetDlgItem(window, id);
+    var name = new StringBuilder(64);
+    return button != IntPtr.Zero && GetClassNameW(button, name, 64) > 0 && name.ToString() == "Button"
+      && IsWindowVisible(button) && IsWindowEnabled(button);
   }
+  public static IntPtr Find(int process) {
+    var found = IntPtr.Zero;
+    EnumWindows((window, data) => {
+      int id;
+      GetWindowThreadProcessId(window, out id);
+      if (id == process && IsWindowVisible(window) && Button(window, 4) && Button(window, 2)) found = window;
+      return found == IntPtr.Zero;
+    }, IntPtr.Zero);
+    return found;
+  }
+  public static void Retry(IntPtr window) { PostMessageW(GetDlgItem(window, 4), 0x00F5, IntPtr.Zero, IntPtr.Zero); }
 }
+'@
 $until = [DateTime]::UtcNow.AddSeconds(60)
-do {
-  $button = Find-Retry
-  if ($button) {
-    if (-not $${press}) { exit 0 }
-    $button.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-    while ((Find-Retry) -and [DateTime]::UtcNow -lt $until) { Start-Sleep -Milliseconds 100 }
-    exit 0
-  }
+while (($dialog = [Dialog]::Find(${installer.pid})) -eq [IntPtr]::Zero) {
+  if ([DateTime]::UtcNow -gt $until) { throw 'The installer did not offer Retry and Cancel' }
   Start-Sleep -Milliseconds 100
-} while ([DateTime]::UtcNow -lt $until)
-throw 'The installer did not offer Retry and Cancel'
+}
+if (-not $${press}) { exit 0 }
+[Dialog]::Retry($dialog)
+while ([Dialog]::IsWindow($dialog)) {
+  if ([DateTime]::UtcNow -gt $until) { throw 'The dialog stayed after Retry was pressed' }
+  Start-Sleep -Milliseconds 100
+}
 `,
     ],
     { timeout: 90_000 },
   );
+}
+
+/** What a running copy shows and says, for the report of one that opened no window. */
+async function describe(app: ChildProcess, port: number, log: string): Promise<string> {
+  let pages = "its debugging connection didn't open";
+  try {
+    const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { timeout: 10_000 });
+    const open = browser.contexts().flatMap((context) => context.pages());
+    pages = `its pages are ${
+      (
+        await Promise.all(
+          open.map(
+            async (page) =>
+              `${page.url().split(":")[0] || "blank"} "${await page.title().catch(() => "?")}"`,
+          ),
+        )
+      ).join(", ") || "none"
+    }`;
+    await browser.close();
+  } catch {}
+  const ended = app.exitCode ?? app.signalCode;
+  return `the copy ${ended === null ? "still runs" : `ended with ${ended}`}, ${pages}, and it said:\n${readFileSync(log, "utf8").slice(-8000)}`;
 }
 
 /** This environment without a variable, whatever the case of its name. */
@@ -146,6 +190,8 @@ const without = (name: string) =>
 /** What a silent installer says on standard error when it stops. */
 const STOPPED =
   "Clawtrate may still be open, so nothing was changed. Quit Clawtrate, then try again.";
+const NOT_REMOVED =
+  "The old version of Clawtrate couldn't be removed, so the new one wasn't installed.";
 
 async function stop(child: ChildProcess) {
   if (child.pid && child.exitCode === null && child.signalCode === null) {
@@ -195,22 +241,26 @@ if (canInstall) {
     if (root) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   });
 
-  test("#4970: an update in a folder with apostrophes and symbols closes only that copy, also from PowerShell 7", async () => {
-    // A trailing separator, as a folder typed by hand can have.
-    await withRunningCopy("Clawtrate '‘’‚‛ $x `y [1] ; %TEMP% test", "\\", async (copy) => {
-      // PowerShell 7 puts its own modules first for what it starts. The installer must not then
-      // take PowerShell as missing.
-      const modules = Object.entries(process.env).find(([key]) => /^psmodulepath$/i.test(key));
-      const env = {
-        ...without("PSModulePath"),
-        PSModulePath: `C:\\Program Files\\PowerShell\\7\\Modules;${modules?.[1] ?? ""}`,
-      };
-      const update = spawnSync(installer, ["--updated", "/S"], { env, timeout: 120_000 });
-      expect(update.status, String(update.stderr)).toBe(0);
-      expect(await exitedWithin(copy.app, 15_000)).toBe(true);
-      updated(copy);
+  for (const [what, folder] of [
+    ["every apostrophe", "Clawtrate '‘’‚‛ test"],
+    ["other symbols", "Clawtrate $x `y [1] ; %TEMP% test"],
+  ] as const)
+    test(`#4970: an update in a folder with ${what} closes only that copy, also from PowerShell 7`, async () => {
+      // A trailing separator, as a folder typed by hand can have.
+      await withRunningCopy(folder, "\\", async (copy) => {
+        // PowerShell 7 puts its own modules first for what it starts. The installer must not then
+        // take PowerShell as missing.
+        const modules = Object.entries(process.env).find(([key]) => /^psmodulepath$/i.test(key));
+        const env = {
+          ...without("PSModulePath"),
+          PSModulePath: `C:\\Program Files\\PowerShell\\7\\Modules;${modules?.[1] ?? ""}`,
+        };
+        const update = spawnSync(installer, ["--updated", "/S"], { env, timeout: 120_000 });
+        expect(update.status, String(update.stderr)).toBe(0);
+        expect(await exitedWithin(copy.app, 15_000)).toBe(true);
+        updated(copy);
+      });
     });
-  });
 
   test("#4970: without PowerShell a silent update stops and says why, and Retry waits for a quit", async () => {
     await withRunningCopy("Clawtrate restricted test", "", async (copy) => {
@@ -242,30 +292,68 @@ if (canInstall) {
     });
   });
 
-  test("#4970: a silent update ends by itself and keeps the old version when one of its files is in use", async () => {
+  test("#4970: a silent update that can't remove the old version ends by itself, keeps it and opens it again", async () => {
     await withRunningCopy("Clawtrate file test", "", async (copy) => {
       expect(askToClose(copy.pid)).toBeNull();
       expect(await exitedWithin(copy.app, 15_000)).toBe(true);
+      // The installer starts the app as Windows' own shell does, without this check's sandbox. So
+      // a stand-in takes its place, which only says that it was opened.
+      const opened = join(root, "opened.txt");
+      standIn(packagedExecutable(copy.dir));
+      const files = ["Clawtrate.exe", "chrome_100_percent.pak", "resources/app.asar"];
+      const read = () => files.map((file) => readFileSync(join(copy.dir, file)));
+      const before = read();
+      const kept = () => {
+        expect(readFileSync(copy.marker, "utf8")).toBe("old");
+        expect(read().map((bytes, at) => bytes.equals(before[at]!))).toEqual(files.map(() => true));
+      };
+
       const holder = holdFile(join(copy.dir, "chrome_100_percent.pak"));
       try {
         await once(holder.stdout!, "data");
-        const update = spawnSync(installer, ["--updated", "/S"], { timeout: 180_000 });
+        const update = spawnSync(installer, ["--updated", "/S", "--force-run"], {
+          timeout: 180_000,
+        });
         expect(update.status).toBe(2);
-        expect(String(update.stderr)).toContain(STOPPED);
+        expect(String(update.stderr)).toContain(NOT_REMOVED);
       } finally {
         await stop(holder);
       }
-      expect(readFileSync(copy.marker, "utf8")).toBe("old");
-      for (const file of ["Clawtrate.exe", "chrome_100_percent.pak", "resources/app.asar"])
-        expect(existsSync(join(copy.dir, file)), file).toBe(true);
+      kept();
+      await expect.poll(() => existsSync(opened), { timeout: 30_000 }).toBe(true);
+
+      // An old uninstaller that is there but doesn't start, as a company's policy can have it.
+      const uninstaller = join(copy.dir, "Uninstall Clawtrate.exe");
+      const good = readFileSync(uninstaller);
+      writeFileSync(uninstaller, "not a program");
+      try {
+        const update = spawnSync(installer, ["--updated", "/S"], { timeout: 180_000 });
+        expect(update.status).toBe(2);
+        expect(String(update.stderr)).toContain(NOT_REMOVED);
+        kept();
+      } finally {
+        writeFileSync(uninstaller, good);
+      }
     });
   });
+
+  /** Puts a program at `file` that writes opened.txt beside its folder and ends. */
+  function standIn(file: string) {
+    rmSync(file);
+    const source =
+      'public static class StandIn { public static void Main() { System.IO.File.WriteAllText(System.IO.Path.Combine(System.AppDomain.CurrentDomain.BaseDirectory, "..", "opened.txt"), "opened"); } }';
+    const make = `$ErrorActionPreference = 'Stop'; Add-Type -OutputAssembly $env:STAND_IN -OutputType ConsoleApplication -TypeDefinition $env:STAND_IN_SOURCE`;
+    execFileSync("powershell", ["-NoProfile", "-NonInteractive", "-Command", make], {
+      env: { ...process.env, STAND_IN: file, STAND_IN_SOURCE: source },
+      timeout: 60_000,
+    });
+  }
 
   type Copy = { dir: string; marker: string; app: ChildProcess; pid: number };
 
   /** The new version took the old one's place, and the job's first copy never closed. */
   function updated({ dir, marker }: Copy) {
-    expect(existsSync(marker)).toBe(false);
+    expect(readFileSync(marker, "utf8")).not.toBe("old");
     expect(existsSync(packagedExecutable(dir))).toBe(true);
     expect(existsSync(join(dir, "resources/app.asar"))).toBe(true);
     expect(mainWindowTitle(original)).toBe("Clawtrate");
@@ -280,10 +368,12 @@ if (canInstall) {
     test.setTimeout(420_000);
     const dir = join(root, folder);
     const uninstaller = join(dir, "Uninstall Clawtrate.exe");
-    const marker = join(dir, "old-install.txt");
+    // One of the installed files, changed: the new version brings its own.
+    const marker = join(dir, "LICENSE.electron.txt");
     const profile = mkdtempSync(join(root, "profile-"));
     const sandbox = writeSandbox({ instance: "e2e-installer", parent: profile });
     const place = launchPlace(profile);
+    const log = join(profile, "app.log");
     let app: ChildProcess | undefined;
     try {
       // NSIS takes /D last, without quotes even when the folder contains a space.
@@ -293,18 +383,25 @@ if (canInstall) {
       });
       expect(installed.status, String(installed.stderr)).toBe(0);
       expect(existsSync(uninstaller)).toBe(true);
+      expect(existsSync(marker)).toBe(true);
       writeFileSync(marker, "old");
+      const output = openSync(log, "w");
       app = recordExit(
         spawn(packagedExecutable(dir), launchArgs(sandbox.appData, sandbox.file, CHECKOUT), {
           cwd: place.cwd,
           env: place.env,
-          stdio: "ignore",
+          stdio: ["ignore", output, output],
         }),
       );
+      closeSync(output);
       await once(app, "spawn");
-      await debuggingPort(sandbox.appData, app);
+      const port = await debuggingPort(sandbox.appData, app);
       const pid = app.pid!;
-      await expect.poll(() => mainWindowTitle(pid), { timeout: 30_000 }).toBe("Clawtrate");
+      try {
+        await expect.poll(() => mainWindowTitle(pid), { timeout: 30_000 }).toBe("Clawtrate");
+      } catch (error) {
+        throw new Error(await describe(app, port, log), { cause: error });
+      }
       expect(mainWindowTitle(original)).toBe("Clawtrate");
       await check({ dir, marker, app, pid });
     } finally {

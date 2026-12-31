@@ -75,8 +75,11 @@ type Case = {
    * both to be found exactly when the guard lets the update start, unless `found` says otherwise.
    */
   launch?: (at: Folders) => string;
-  /** Whether the installer's check finds the launched app, where it differs from the guard. */
-  found?: boolean;
+  /**
+   * Whether the installer's check finds the launched app, where it differs from the guard, or
+   * "ask" when it can't be sure of the copy and asks the person to quit it.
+   */
+  found?: boolean | "ask";
   /** A refusal that names the quote, the one a person can act on by running the installer. */
   quoted?: true;
   /** Why the case can't show anything on this computer, or null. It then fails with that reason. */
@@ -264,10 +267,11 @@ const cases: Case[] = [
     allowed: true,
   },
   {
-    name: "an app started from its folder in other case is found by the installer",
+    name: "an app started from its folder in other case passes, and the installer asks for a quit",
     machine: null,
     user: mine,
     launch: program((at) => at.app.toUpperCase()),
+    found: "ask",
     allowed: true,
   },
   {
@@ -457,6 +461,7 @@ function Test-Found($check, $folder) {
   $asked.WaitForExit()
   if ($asked.ExitCode -eq 0) { return $true }
   if ($asked.ExitCode -eq 3) { return $false }
+  if ($asked.ExitCode -eq 4) { return 'ask' }
   throw "The installer's search failed with exit code $($asked.ExitCode)"
 }
 function Put($root, $key, $value) {
@@ -569,9 +574,9 @@ type Seen = {
   /** The guard's reason at the first look: null when it lets the update start. */
   why: "elsewhere" | "quoted" | null;
   /** The installer's answer with one stand-in running. */
-  alone: boolean | null;
+  alone: boolean | "ask" | null;
   /** Its answer with two. */
-  found: boolean | null;
+  found: boolean | "ask" | null;
   module: string | null;
   failed: string | null;
 };

@@ -78,10 +78,12 @@ Var pid
 ; The folder is data in a variable, never part of the command. PowerShell holds each process open
 ; while it checks the path and the owner and stops it, so a reused ID can't select another one. One
 ; that ends meanwhile is left out. Anything else it can't read fails the search. Windows PowerShell
-; 5.1 counts a single match only in an array.
-!define CLAWTRATE_RUNNING "$$d = $$env:CLAWTRATE_INSTALL_DIR.TrimEnd('\') + '\Clawtrate.exe'; $$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $$found = @(Get-CimInstance Win32_Process -ErrorAction Stop | ? { [string]::Equals($$_.ExecutablePath, $$d, 'OrdinalIgnoreCase') } | % { $$i = $$_; $$p = Get-Process -Id $$i.ProcessId -ErrorAction SilentlyContinue; if ($$p) { try { if (-not $$p.Handle) { throw }; $$c = Get-CimInstance -InputObject $$i -ErrorAction Stop; if ([string]::Equals($$c.ExecutablePath, $$d, 'OrdinalIgnoreCase')) { $$o = Invoke-CimMethod -InputObject $$c -MethodName GetOwnerSid -ErrorAction Stop; if ($$o.ReturnValue -ne 0 -or $$o.Sid -ne $$me) { throw }; $$p } } catch { if (-not $$p.HasExited) { throw } } } })"
+; 5.1 counts a single match only in an array. A folder can tell capitals from small letters, so a
+; program whose path differs only in them may be another copy: 4, and the person is asked.
+!define CLAWTRATE_RUNNING "$$d = $$env:CLAWTRATE_INSTALL_DIR.TrimEnd('\') + '\Clawtrate.exe'; $$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $$found = @(Get-CimInstance Win32_Process -ErrorAction Stop | ? { [string]::Equals($$_.ExecutablePath, $$d, 'OrdinalIgnoreCase') } | % { $$i = $$_; $$p = Get-Process -Id $$i.ProcessId -ErrorAction SilentlyContinue; if ($$p) { try { if (-not $$p.Handle) { throw }; $$c = Get-CimInstance -InputObject $$i -ErrorAction Stop; if ([string]::Equals($$c.ExecutablePath, $$d, 'OrdinalIgnoreCase')) { if (-not [string]::Equals($$c.ExecutablePath, $$d, 'Ordinal')) { exit 4 }; $$o = Invoke-CimMethod -InputObject $$c -MethodName GetOwnerSid -ErrorAction Stop; if ($$o.ReturnValue -ne 0 -or $$o.Sid -ne $$me) { throw }; $$p } } catch { if (-not $$p.HasExited) { throw } } } })"
 
-; Leaves the exit code on the stack: 2 or a word when the search or the stop failed or took a minute.
+; Leaves the exit code on the stack: 2 or a word when PowerShell didn't start, a policy restricts it,
+; or the search or the stop failed. A minute is all it gets, its own start included.
 !macro CLAWTRATE_POWERSHELL COMMAND
   Push $0
   StrCpy $0 $INSTDIR
@@ -91,7 +93,7 @@ Var pid
     Push 2
   ${else}
     Pop $0
-    nsExec::Exec /TIMEOUT=60000 `"$PowerShellPath" -NoProfile -NonInteractive -C "try { ${CLAWTRATE_RUNNING}; ${COMMAND} } catch { exit 2 }"`
+    nsExec::Exec /TIMEOUT=60000 `"$PowerShellPath" -NoProfile -NonInteractive -C "try { if ((Get-ExecutionPolicy -Scope Process) -eq 'Restricted') { exit 2 }; ${CLAWTRATE_RUNNING}; ${COMMAND} } catch { exit 2 }"`
     System::Call 'kernel32::SetEnvironmentVariable(t "CLAWTRATE_INSTALL_DIR", p 0)'
   ${endIf}
 !macroend
@@ -140,9 +142,9 @@ Var pid
   ${endIf}
 !macroend
 
-; The same, giving an app that is closing five seconds to end.
-!macro CLAWTRATE_WAIT_CLOSED _RETURN
-  ${for} $R1 1 10
+; The same, giving an app that is closing up to _TIMES half seconds to end.
+!macro CLAWTRATE_WAIT_CLOSED _TIMES _RETURN
+  ${for} $R1 1 ${_TIMES}
     !insertmacro CLAWTRATE_IN_USE ${_RETURN}
     ${if} ${_RETURN} != 1
       ${exitFor}
@@ -151,18 +153,32 @@ Var pid
   ${next}
 !macroend
 
-; A silent run has no window, so it says why on standard error.
-!macro CLAWTRATE_SAY_STOPPED
+; A silent run has no window, so it says why on standard error. The app started its own update and
+; closed for it, so it opens again when nothing holds it and its main files are there.
+!macro CLAWTRATE_STOP _WHY
   ${if} ${Silent}
     System::Call 'kernel32::GetStdHandle(i -12) p.r0'
-    FileWrite $0 "Clawtrate may still be open, so nothing was changed. Quit Clawtrate, then try again.$\r$\n"
+    FileWrite $0 "${_WHY}$\r$\n"
+    !ifndef BUILD_UNINSTALLER
+      !insertmacro CLAWTRATE_IN_USE $R0
+      ${if} ${isForceRun}
+      ${andIf} $R0 == 0
+      ${andIf} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+      ${andIf} ${FileExists} "$INSTDIR\${UNINSTALL_FILENAME}"
+      ${andIf} ${FileExists} "$INSTDIR\resources\app.asar"
+        ${StdUtils.ExecShellAsUser} $0 "$INSTDIR\${APP_EXECUTABLE_FILENAME}" "open" ""
+      ${endIf}
+    !endif
   ${endIf}
+  SetErrorLevel 2
+  Quit
 !macroend
 
 ; The middle is the template's _CHECK_APP_RUNNING, with the two steps above in place of its own.
 !macro customCheckAppRunning
   ${if} ${isUpdated}
-    !insertmacro CLAWTRATE_WAIT_CLOSED $R0
+    ; The app's own quit can take twelve seconds.
+    !insertmacro CLAWTRATE_WAIT_CLOSED 30 $R0
   ${else}
     !insertmacro CLAWTRATE_IN_USE $R0
   ${endIf}
@@ -171,9 +187,6 @@ Var pid
   ; PowerShell 7 hands its module path to what it starts, which hides Windows PowerShell's own
   ; modules from it. Without one it finds them.
   System::Call 'kernel32::SetEnvironmentVariable(t "PSModulePath", p 0)'
-  !insertmacro IS_POWERSHELL_AVAILABLE
-  StrCmp $IsPowerShellAvailable 0 +2
-    Goto clawtrateAsk
   ${GetProcessInfo} 0 $pid $1 $2 $3 $4
   ${if} $3 != "${APP_EXECUTABLE_FILENAME}"
     ${if} ${isUpdated}
@@ -233,36 +246,43 @@ Var pid
     ${endIf}
   ${endIf}
 
-  !insertmacro CLAWTRATE_WAIT_CLOSED $R0
+  !insertmacro CLAWTRATE_WAIT_CLOSED 10 $R0
   StrCmp $R0 1 0 clawtrateClosed
   clawtrateAsk:
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY clawtrateRetry
   clawtrateCancel:
-    !insertmacro CLAWTRATE_SAY_STOPPED
-    SetErrorLevel 2
-    Quit
+    !insertmacro CLAWTRATE_STOP "Clawtrate may still be open, so nothing was changed. Quit Clawtrate, then try again."
   clawtrateRetry:
-    !insertmacro CLAWTRATE_WAIT_CLOSED $R0
+    !insertmacro CLAWTRATE_WAIT_CLOSED 10 $R0
     StrCmp $R0 0 0 clawtrateAsk
   clawtrateClosed:
 !macroend
 
 ; The template's answer to a previous version it couldn't remove, for one because a file is in use.
-; Its message has no answer for a silent run, which would wait for one forever.
-!macro CLAWTRATE_UNINSTALL_RESULT
-  ${ifNot} ${Errors}
-  ${andIf} $R0 != 0
+; Its message has no answer for a silent run, which would wait for one forever. And it goes on when
+; the old uninstaller didn't start, which can leave files of both versions. That is right only when
+; the uninstaller is gone: then installing again is what repairs the copy.
+!macro CLAWTRATE_UNINSTALL_RESULT _ROOT
+  ${if} ${Errors}
+    StrCpy $R0 0
+    ReadRegStr $R1 ${_ROOT} "${UNINSTALL_REGISTRY_KEY}" UninstallString
+    !insertmacro GetInQuotes $R1 "$R1"
+    ${if} $R1 != ""
+    ${andIf} ${FileExists} "$R1"
+      StrCpy $R0 "$R1"
+    ${endIf}
+    ClearErrors
+  ${endIf}
+  ${if} $R0 != 0
     MessageBox MB_OK|MB_ICONEXCLAMATION "$(uninstallFailed): $R0" /SD IDOK
-    !insertmacro CLAWTRATE_SAY_STOPPED
-    SetErrorLevel 2
-    Quit
+    !insertmacro CLAWTRATE_STOP "The old version of Clawtrate couldn't be removed, so the new one wasn't installed. Quit Clawtrate and anything that uses its files, then try again."
   ${endIf}
 !macroend
 !macro customUnInstallCheck
-  !insertmacro CLAWTRATE_UNINSTALL_RESULT
+  !insertmacro CLAWTRATE_UNINSTALL_RESULT SHELL_CONTEXT
 !macroend
 !macro customUnInstallCheckCurrentUser
-  !insertmacro CLAWTRATE_UNINSTALL_RESULT
+  !insertmacro CLAWTRATE_UNINSTALL_RESULT HKCU
 !macroend
 
 ; Distinguish the signed setup container from the app and its uninstaller.
