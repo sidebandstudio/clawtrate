@@ -2646,6 +2646,148 @@ describe("files and the end of the app, on the engine", () => {
     ).toBe("Won't be kept if Clawtrate closes. This iPad is full.");
   });
 
+  /** What the phone stores while a message with `names` is on its way, those in `full` not kept. */
+  async function endedSending(
+    names: readonly string[],
+    full: readonly string[],
+    { text = "", own = null as string | null, later = null as string | null } = {},
+  ) {
+    const storage = memoryStorage();
+    const { drafts, attached, pickers } = await launch(storage);
+    const keep = pickers.keep;
+    pickers.keep = (uri, folder) => {
+      if (full.some((name) => uri.endsWith(name))) throw new DeviceFull();
+      return keep(uri, folder);
+    };
+    if (own !== null) drafts.set(ada, own);
+    if (text) drafts.set(pip, text);
+    attached.add(
+      pip,
+      names.map((name) => chosen(pickers, name, "text/plain", NOTES)),
+    );
+    // Moved to a bot with a draft of its own, New task's field stays apart from it.
+    const field = `engine-test|${drafts.moveNew(pip, ada)}`;
+    expect(field === ada).toBe(own === null);
+    drafts.hold(field, text, "ada", names.length);
+    let onItsWay = false;
+    void attached.send(field, () => {
+      onItsWay = true;
+      return new Promise(() => {});
+    });
+    await until(() => onItsWay);
+    if (later) attached.add(field, [chosen(pickers, later, "text/plain", NOTES)]);
+    await drafts.saveBeforePairing();
+    return storage;
+  }
+  /** What the bot's box holds and says at the next start, and at the one after it. */
+  async function nextStarts(storage: ReturnType<typeof memoryStorage>) {
+    const said = [];
+    for (let start = 0; start < 2; start += 1) {
+      const { drafts, attached } = await launch(storage);
+      said.push({
+        text: drafts.get(ada),
+        files: attached.get(ada).map((chip) => chip.name),
+        lost: drafts.lostFiles(ada),
+        returned: drafts.returned(ada),
+      });
+      await drafts.saveBeforePairing();
+    }
+    expect(said[1]).toEqual(said[0]);
+    return said[0];
+  }
+
+  it("#8644: a file a full iPhone couldn't keep, sent without words as iOS ends the app, is said to be lost at the next start, also beside the bot's own draft", async () => {
+    const lost = { files: [], lost: true, returned: false };
+    expect(await nextStarts(await endedSending(["a.txt"], ["a.txt"]))).toEqual({
+      ...lost,
+      text: "",
+    });
+    expect(await nextStarts(await endedSending(["a.txt"], ["a.txt"], { own: "Saved" }))).toEqual({
+      ...lost,
+      text: "Saved",
+    });
+    // A file chosen after it went was never sent, and isn't said to have been.
+    expect(await nextStarts(await endedSending(["a.txt"], ["a.txt"], { later: "b.txt" }))).toEqual({
+      ...lost,
+      text: "",
+      files: ["b.txt"],
+    });
+  });
+
+  it("#8644: with words, or beside a file that was kept, the lost file is said too, and what came back may already have been sent", async () => {
+    const both = { lost: true, returned: true };
+    expect(await nextStarts(await endedSending(["a.txt"], ["a.txt"], { text: "Look" }))).toEqual({
+      ...both,
+      text: "Look",
+      files: [],
+    });
+    expect(await nextStarts(await endedSending(["a.txt", "b.txt"], ["a.txt"]))).toEqual({
+      ...both,
+      text: "",
+      files: ["b.txt"],
+    });
+    // Every file kept, none is said to be lost.
+    expect(await nextStarts(await endedSending(["a.txt"], []))).toEqual({
+      lost: false,
+      returned: true,
+      text: "",
+      files: ["a.txt"],
+    });
+  });
+
+  it("#8644: files that wait in the box as words alone are sent aren't said to be lost with them", async () => {
+    const storage = memoryStorage();
+    const { drafts, attached, pickers } = await launch(storage);
+    pickers.keep = () => {
+      throw new DeviceFull();
+    };
+    attached.add(A, [chosen(pickers, "a.txt", "text/plain", NOTES)]);
+    drafts.hold(A, "Only words");
+    await drafts.saveBeforePairing();
+    const again = await launch(storage);
+    expect([again.drafts.get(A), again.drafts.lostFiles(A)]).toEqual(["Only words", false]);
+  });
+
+  it("#8644: the box of a full iPhone says so after Send was pressed with a file alone and iOS ended the app", async () => {
+    const storage = memoryStorage();
+    const keeping = async (chat: EngineChat, kept: ReturnType<typeof memoryStorage>) => {
+      const drafts = createDrafts(kept, chat.me.client.store);
+      await drafts.ready;
+      return drafts;
+    };
+    const { chat, drawn, mine } = await onEngine(
+      {},
+      { drafts: (chat) => keeping(chat, storage), keep: true },
+    );
+    drawn.pickers.keep = () => {
+      throw new DeviceFull();
+    };
+    await choose(drawn, "photos", files(chosen(drawn.pickers, "shelf.png", "image/png", SHOT)));
+    chat.held.hold();
+    await press(one(drawn, "send"));
+    await settle(() => drawn.pickers.reads.length === 1);
+    await act(() => sleep(10));
+    const stored = storage.data.get(DRAFTS_KEY)!;
+    const key = mine();
+    await act(() => chat.held.release());
+
+    const again = await onEngine(
+      {},
+      {
+        drafts: (chat) => {
+          const here = draftKey(chat.me.client.state.connection, chat.key);
+          return keeping(chat, memoryStorage({ [DRAFTS_KEY]: stored.replaceAll(key, here) }));
+        },
+        keep: true,
+      },
+    );
+    expect(texts(again.drawn, "composer-files-lost")).toEqual([
+      "Files sent just before the app closed weren't kept. Look in the task before you add them again.",
+    ]);
+    // Nothing goes again by itself.
+    expect(again.sent()).toEqual([]);
+  });
+
   it("#6052: a file whose copy can't be kept for another reason than a full device says only that it won't be kept if Clawtrate closes", async () => {
     const { attached, pickers } = await launch(memoryStorage());
     pickers.keep = () => {
