@@ -18,6 +18,9 @@ type State = Awaited<ReturnType<Inspect>>;
 const PICTURE = { status: "picture", width: 160, height: 90, png: "AAAA" } as const;
 let ids = 0;
 
+// Host calls, a new viewer's shell and the run list aren't part of the task stream.
+const waitFor = <T>(check: () => T) => vi.waitFor(check, { timeout: 5_000 });
+
 async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
   for (;;) {
     const frame = await peer.next();
@@ -26,9 +29,12 @@ async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Fram
 }
 
 async function send(peer: Peer, t: "call" | "command", kind: string, payload: Frame) {
+  // The stand-in changes the bot's level while the test reads a task. Keep the call's answer
+  // separate so neither reader takes the other's frame.
+  if (t === "call") return peer.call(kind, payload);
   const id = `sent-${++ids}`;
   peer.send({ t, id, kind, payload });
-  return until(peer, (each) => (each.t === "answer" || each.t === "result") && each.id === id);
+  return until(peer, (each) => each.t === "result" && each.id === id);
 }
 
 async function made(peer: Peer, kind: string, payload: Frame): Promise<string> {
@@ -94,22 +100,31 @@ async function studio(
     return until(me, (frame) => frame.t === "task.snapshot" && frame.taskId === of);
   };
   const requests = async (of = taskId) => (await record(of)).requests as Frame[];
-  // Following the task gives us the snapshot and every change after it, even on a slow machine.
-  const changed = (of: string, kind: string) =>
-    until(
-      me,
-      (frame) =>
-        frame.t === "task.events" &&
-        frame.taskId === of &&
-        (frame.events as Frame[]).some((event) => event.kind === kind),
-    );
+  /** Follow from the first snapshot. A turn that ends without its card fails the check at once. */
+  const untilRequestOrEnd = async (of: string, count?: number) => {
+    for (;;) {
+      const snapshot = await record(of);
+      if (count !== undefined && (snapshot.requests as Frame[]).length >= count) return snapshot;
+      const active = (snapshot.turns as Frame[]).some(
+        ({ status }) => status === "queued" || status === "running",
+      );
+      if (!active) return snapshot;
+      await until(me, (frame) => {
+        if (frame.taskId !== of) return false;
+        if (frame.t === "task.snapshot") return true;
+        return (
+          frame.t === "task.events" &&
+          (frame.events as Frame[]).some(
+            ({ kind }) =>
+              kind === "turn.ended" || (count !== undefined && kind === "request.changed"),
+          )
+        );
+      });
+    }
+  };
   /** The request that waits, once `count` were made. */
   const waiting = async (count: number, of = taskId) => {
-    let all = await requests(of);
-    while (all.length < count) {
-      await changed(of, "request.changed");
-      all = await requests(of);
-    }
+    const all = (await untilRequestOrEnd(of, count)).requests as Frame[];
     expect(all).toHaveLength(count);
     expect(all.at(-1)).toMatchObject({ status: "open" });
     return all.at(-1)!;
@@ -122,13 +137,8 @@ async function studio(
     });
   /** What the bot said once its turn ended. */
   const said = async (of = taskId) => {
-    let snapshot = await record(of);
-    if ((snapshot.turns as Frame[]).some((turn) => turn.status === "running")) {
-      await changed(of, "turn.ended");
-      snapshot = await record(of);
-    }
-    expect((snapshot.turns as Frame[]).some((turn) => turn.status === "running")).toBe(false);
-    return (snapshot.messages as Frame[]).filter((each) => each.role === "bot").at(-1)?.text;
+    const { messages } = await untilRequestOrEnd(of);
+    return (messages as Frame[]).filter((each) => each.role === "bot").at(-1)?.text;
   };
   return {
     ...{ me, desk, welcome, join: join_, botId, taskId, record, requests, waiting, press, said },
@@ -487,7 +497,7 @@ async function busyMac(found: "app" | "picture" | "unopened", asks = false) {
     hold();
     await s.press(s.me, consent, allow);
   }
-  await vi.waitFor(() => expect(did("screenshot")).toHaveLength(before + 1));
+  await waitFor(() => expect(did("screenshot")).toHaveLength(before + 1));
   const asked = perform.mock.calls.length;
   return {
     ...{ s, first, did },
@@ -587,19 +597,23 @@ it("#6630: a click planned on a picture from before another task had the Mac is 
   const other = await s.another();
   // The screenshot changes the level while waiting() reads task snapshots on this same socket.
   const level = (to: string) => s.me.call("computer.level", { botId: s.botId, level: to });
-  await level("view");
+  expect(await level("view")).toMatchObject({ ok: true });
   // Its level goes up as it looks, so the click asks again, and finds the Mac locked.
   perform.mockImplementationOnce(async () => {
-    await level("control");
+    expect(await level("control")).toMatchObject({ ok: true });
     return PICTURE;
   });
   perform.mockImplementationOnce(async () => ({ status: "locked" }));
   await s.begin();
   const blocked = await s.waiting(1);
   expect(blocked.action).toEqual({ kind: "access", macBlocked: "locked" });
-  await send(s.me, "call", "computer.set", { botId: s.botId, on: true });
+  expect(did("click")).toHaveLength(0);
+  expect(await send(s.me, "call", "computer.set", { botId: s.botId, on: true })).toMatchObject({
+    ok: true,
+  });
   await s.begin(other);
   await s.said(other);
+  expect(await s.requests(other)).toEqual([]);
   expect(did("click")).toHaveLength(1);
   expect(await s.press(s.me, blocked, AGAIN)).toMatchObject({ ok: true });
   expect(await s.said()).toBe("Take a fresh screenshot before continuing.");
@@ -631,7 +645,7 @@ it("#6630: a task that takes the Mac back while someone has control is paused, a
   expect(await s.row()).toEqual(OFF_THE_MAC);
   const pictures = did("screenshot").length;
   expect(await s.press(s.me, first, lookAgain(first))).toMatchObject({ ok: true });
-  await vi.waitFor(async () => expect(await s.row()).toEqual(PAUSED));
+  await waitFor(async () => expect(await s.row()).toEqual(PAUSED));
   expect(did("screenshot")).toHaveLength(pictures);
   await s.control(false);
   expect(await s.said()).toBe(SAW);
@@ -650,7 +664,7 @@ it.each(["Stop", "access turned off"] as const)(
     mac.locked = false;
     await s.control(true);
     await s.press(s.me, first, lookAgain(first));
-    await vi.waitFor(async () => expect(await s.row()).toEqual(PAUSED));
+    await waitFor(async () => expect(await s.row()).toEqual(PAUSED));
     const pictures = did("screenshot").length;
     const access = (on: boolean) => send(s.me, "call", "computer.set", { botId: s.botId, on });
     if (how === "Stop") await send(s.me, "command", "turn.stop", { turnId: first.turnId });
@@ -660,7 +674,7 @@ it.each(["Stop", "access turned off"] as const)(
     if (how === "access turned off") await access(true);
     // Whoever is next waits for the same control.
     await s.begin(other);
-    await vi.waitFor(async () => expect(await s.row(other)).toEqual(PAUSED));
+    await waitFor(async () => expect(await s.row(other)).toEqual(PAUSED));
     expect(did("screenshot")).toHaveLength(pictures);
     await s.control(false);
     expect(await s.said(other)).toBe(SAW);
@@ -690,11 +704,11 @@ it.each(["Stop", "Not now"] as const)(
       );
     });
     await s.begin(other);
-    await vi.waitFor(() => expect(did("type")).toHaveLength(1));
+    await waitFor(() => expect(did("type")).toHaveLength(1));
     const closed = vi.mocked(host.close).mock.calls.length;
     let answer: Frame | undefined;
     const taking = s.control(true).then((frame) => (answer = frame));
-    await vi.waitFor(() => expect(did("check")).toHaveLength(1));
+    await waitFor(() => expect(did("check")).toHaveLength(1));
     // The typing was told to end and the Mac hasn't said so. The waiting task changes none of it.
     expect(await s.press(s.me, first, lookAgain(first))).toMatchObject(IN_USE);
     if (how === "Stop") await send(s.me, "command", "turn.stop", { turnId: first.turnId });
@@ -735,8 +749,8 @@ it("#6456: a routine's run on a locked Mac is told so at once and leaves no card
     schedule: { kind: "every", ms: 86_400_000, anchor: 0 },
   });
   expect(await send(s.me, "command", "checkin.run", { checkInId })).toMatchObject({ ok: true });
-  await vi.waitFor(() => expect(inspect).toHaveBeenCalledOnce());
-  const taskId = await vi.waitFor(async () => {
+  await waitFor(() => expect(inspect).toHaveBeenCalledOnce());
+  const taskId = await waitFor(async () => {
     s.me.send({ t: "read", id: `runs-${++ids}`, kind: "checkin.runs", payload: { checkInId } });
     const read = await until(s.me, (frame) => frame.id === `runs-${ids}`);
     const ran = (read.value as { runs: Frame[] }).runs[0]!;
@@ -764,7 +778,7 @@ it("#6456: a Mac that is unlocked while the person has control gets nothing from
   locked = false;
   perform.mockClear();
   expect(await s.press(s.me, first, AGAIN)).toMatchObject({ ok: true });
-  await vi.waitFor(() => expect(perform).toHaveBeenCalledOnce());
+  await waitFor(() => expect(perform).toHaveBeenCalledOnce());
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(perform.mock.calls.map(([{ action }]) => action)).toEqual(["check"]);
   await control(false);
