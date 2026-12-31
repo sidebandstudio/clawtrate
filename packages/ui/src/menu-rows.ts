@@ -134,10 +134,10 @@ export function menuAt(
  * only by its title: its link holds a session key no one sees. A file only by its name.
  */
 export function matches(row: MenuRow, query: string): boolean {
-  const typed = query.toLowerCase();
+  const typed = query.normalize("NFC").toLowerCase();
   return (
     !typed ||
-    row.name.toLowerCase().includes(typed) ||
+    row.name.normalize("NFC").toLowerCase().includes(typed) ||
     (row.kind !== "thread" && row.kind !== "file" && row.insert.toLowerCase().includes(typed))
   );
 }

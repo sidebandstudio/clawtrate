@@ -89,6 +89,24 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
     expect(await atMenu(me, key, "notes")).toEqual([]);
   });
 
+  it("#8857: finds a file in a folder with many others before it, and one whose accents a Mac wrote apart", async () => {
+    const { me, folder, key } = await rosemary();
+    const put = (path: string) => {
+      mkdirSync(join(folder, path, ".."), { recursive: true });
+      writeFileSync(join(folder, path), "");
+    };
+    for (let n = 0; n < 30; n += 1) put(`node_modules/kit-${n}/lib/main.js`);
+    for (let n = 0; n < 12; n += 1) put(`app/part-${n}/main.ts`);
+    put("reports/2026/quarterly.md");
+    put(".cache/quarterly.md");
+    put("reports/re\u0301sume\u0301.md");
+
+    expect(await atMenu(me, key, "quarter")).toEqual([file("reports/2026/quarterly.md")]);
+    expect(await atMenu(me, key, "r\u00e9sum\u00e9")).toEqual([
+      file("reports/re\u0301sume\u0301.md"),
+    ]);
+  });
+
   it("puts the file's path in the bot's folder into the message, and the turn has it", async () => {
     const { me, key, agent, folder } = await rosemary([[SAY]]);
     const rows = await atMenu(me, key, "plan");
@@ -118,7 +136,7 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
     const send = me.sockets[0]!.socket.send.bind(me.sockets[0]!.socket);
     me.sockets[0]!.socket.send = ((data: string) => {
       send(data);
-      if (moved || !data.includes('"bot.workspace"')) return;
+      if (moved || !data.includes('"bot.workspace.search"')) return;
       moved = true;
       // The folder's first read is on its way: the client goes to another engine before it answers.
       queueMicrotask(() => void me.client.connect({ url: second.address }));
@@ -164,7 +182,9 @@ describe('files in the composer\'s "@" menu, on the engine', () => {
     await expect(tab).rejects.toThrow();
     await until(me.client, ({ connection }) => connection.status === "connected");
     await new Promise((resolve) => setImmediate(resolve));
-    expect(me.sockets[1]!.sent.filter((frame) => frame.kind === "bot.workspace")).toEqual([]);
+    expect(
+      me.sockets[1]!.sent.filter((frame) => String(frame.kind).startsWith("bot.workspace")),
+    ).toEqual([]);
   });
 
   it.each([new NotAvailable(), new OutcomeUnknownError()])(

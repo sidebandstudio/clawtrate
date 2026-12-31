@@ -677,7 +677,14 @@ export function Composer({
       ? menuAt(text.slice(0, caret), visibleChip !== null)
       : null;
   const at = typed && (typed.trigger === "@" || taskKey !== null) ? typed : null;
-  const menu = useMenuRead(taskKey, draftKey, at?.trigger ?? null, skill.hello, skill.writes);
+  const menu = useMenuRead(
+    taskKey,
+    draftKey,
+    at?.trigger ?? null,
+    skill.hello,
+    skill.writes,
+    at?.query ?? "",
+  );
   const slashRows = at?.trigger === "/" ? menu.rows : null;
   const rows =
     bot && menu.rows && at?.trigger === "@" && links && links.gatewayId === connection.gatewayId

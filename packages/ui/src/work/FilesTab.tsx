@@ -4,7 +4,9 @@
 
 import {
   commandsSince,
+  endedCommandRuns,
   fileMarks,
+  finishedChanges,
   type Bot,
   type ClawtrateBridge,
   type FileMark,
@@ -56,7 +58,7 @@ import {
   steppedRequest,
   type ReaderPlace,
 } from "./reader-steps.ts";
-import { comparisonKind } from "./artifact.ts";
+import { comparisonKind, kindOf } from "./artifact.ts";
 import { isGone, useGoneChanges } from "./cited-place.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
@@ -82,7 +84,7 @@ import {
 import { entryKey, sameDay, SentEntryRow, SentInChat } from "./SentInChat.tsx";
 import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
-import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
+import { folded, narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
 import { LIBRARY_SEARCH_SCOPE, LibrarySearch } from "./LibrarySearch.tsx";
 import { mayMoveFocus, openedByKey, openedFocus } from "./open-focus.ts";
 import { sentFilePin, taskFilePin, useLibraryPins, type LibraryPins } from "./library-pins.ts";
@@ -291,6 +293,8 @@ export function FilesTab({
     [rawStack, artifactRequest, reopened, connection, taskKey],
   );
   const scrolls = useRef<Record<string, number>>((known && places.get(taskKey)?.scroll) || {});
+  /** How many entries of each folder were on screen, by its path (`useWorkspaceFolder`). */
+  const loaded = useRef<Record<string, number>>({});
   const level = stack.at(-1)!;
   const rootRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -593,6 +597,13 @@ export function FilesTab({
     () => (transcript ? fileMarks(transcript) : new Map<string, FileMark>()),
     [transcript],
   );
+  // What may have changed the open file with no word of it here: a command, whose run is over; and
+  // for a file opened from the workspace, or a page and the files beside it, any change.
+  const mayHaveChanged = useMemo(() => {
+    if (!transcript || level.kind !== "file") return 0;
+    const any = level.source === "workspace" || kindOf(level.path, null) === "html";
+    return endedCommandRuns(transcript) + (any ? finishedChanges(transcript) : 0);
+  }, [transcript, level]);
   // The Library's search, kind and order: kept while the task's Library is open, a file opened
   // from it and closed again included.
   const [libraryFilter, setLibraryFilter] = useState<LibraryFilter>(NO_FILTER);
@@ -709,6 +720,7 @@ export function FilesTab({
           botId={botId}
           bot={bot}
           path={level.path}
+          loaded={loaded}
           name={level.shown?.split("/").pop()}
           engine={connection.engine === true}
           online={online}
@@ -778,6 +790,7 @@ export function FilesTab({
             level.source === "task" && level.worksOn === undefined ? transcript : undefined
           }
           list={level.source === "task" ? files.list : null}
+          mayHaveChanged={mayHaveChanged}
           now={now}
           initialView={level.open?.view ?? null}
           focusStep={level.open?.step ?? null}
@@ -1426,6 +1439,7 @@ function FolderLevel({
   botId,
   bot,
   path,
+  loaded,
   name,
   engine,
   online,
@@ -1441,6 +1455,7 @@ function FolderLevel({
   botId: string;
   bot: string;
   path: string;
+  loaded: React.RefObject<Record<string, number>>;
   /** On the engine, the folder's name as it gave it. */
   name: string | undefined;
   engine: boolean;
@@ -1454,7 +1469,7 @@ function FolderLevel({
   onBack: () => void;
   onOpen: (entry: WorkspaceEntry) => void;
 }) {
-  const folder = useWorkspaceFolder(bridge, botId, path, online);
+  const folder = useWorkspaceFolder(bridge, botId, path, online, loaded);
   const rowsAt = folder.checkedAt;
   useEffect(() => {
     if (rowsAt !== null) onRows();
@@ -1469,14 +1484,14 @@ function FolderLevel({
   const [menu, setMenu] = useState<HTMLElement | null>(null);
   const title = path ? (name ?? path.split("/").pop()!) : `${bot}'s workspace`;
   const [filter, setFilter] = useState("");
-  const query = filter.trim().toLowerCase();
+  const query = folded(filter.trim());
   const sorted = [...folder.entries].sort((a, b) => {
     if (a.kind !== b.kind) return a.kind === "directory" ? -1 : 1;
     if (sort === "modified")
       return (b.updatedAt ?? 0) - (a.updatedAt ?? 0) || a.name.localeCompare(b.name);
     return a.name.localeCompare(b.name);
   });
-  const shown = query ? sorted.filter((entry) => entry.name.toLowerCase().includes(query)) : sorted;
+  const shown = query ? sorted.filter((entry) => folded(entry.name).includes(query)) : sorted;
   const partial = folder.entries.length < folder.totalEntries;
   const moreRef = useRef<HTMLButtonElement>(null);
   return (

@@ -1818,13 +1818,16 @@ export const WORKSPACE_SEARCH_QUERY_MAX_CHARS = 1024;
  */
 export const WORKSPACE_SEARCH_MAX_DEPTH = 32;
 /** The folders a search never goes into, at any depth: kept here alone. */
-export const WORKSPACE_SEARCH_SKIPPED = [".git", "node_modules"] as const;
+export const WORKSPACE_SEARCH_SKIPPED = [".git", "node_modules", ".venv", "venv"] as const;
 const SKIPPED = new Set<string>(WORKSPACE_SEARCH_SKIPPED);
 
-/** Lower case one character at a time, so a match in the fold is one between whole characters. */
+/**
+ * Lower case one character at a time, so a match in the fold is one between whole characters. An
+ * accent is one with its letter: a Mac's own apps save "\u00e9" in a name as two characters.
+ */
 const fold = (text: string): string => {
   let folded = "";
-  for (const char of text) folded += char.toLowerCase();
+  for (const char of text.normalize("NFC")) folded += char.toLowerCase();
   return folded;
 };
 

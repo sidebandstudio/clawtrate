@@ -10,8 +10,8 @@
 // row chosen is the scrubbed one. The chip is one element, read with its tag, with Remove as its
 // action.
 
-import type { MenuRow } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentRef } from "react";
+import { MAX_MENU_QUERY_CHARS, type MenuRow } from "@clawtrate/core";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
   Keyboard,
@@ -87,12 +87,16 @@ export function useOutside(): Outside {
   return outside;
 }
 
+/** How long typing rests before what was typed after "@" is searched for. */
+const SEARCH_AFTER_MS = 200;
+
 type Read = { draft: string; trigger: "/" | "@"; rows: MenuRow[] | null; error: string | null };
 
 /**
  * The open menu's rows, read from core each time it opens or its trigger changes, for the task
  * (`taskKey`, null for a new task) and the draft's gateway (`draft`): an answer for an earlier
- * read, a menu since closed, another task or another gateway is dropped.
+ * read, a menu since closed, another task or another gateway is dropped. An "@" list holds only the
+ * start of a big bot's folder, so its files are searched for what is typed (`query`) too.
  */
 export function useMenuRead(
   taskKey: string | null,
@@ -100,9 +104,11 @@ export function useMenuRead(
   trigger: "/" | "@" | null,
   hello: number | null,
   skillWrites: readonly MenuRow[],
+  query: string,
 ) {
   const { send, redact } = useRuntime();
   const [read, setRead] = useState<Read | null>(null);
+  const [found, setFound] = useState<MenuRow[]>([]);
   // Each opening, trigger and draft reads anew, shown loading until it answers; so does Try again.
   const changing = trigger === "/" ? skillWrites : null;
   const [asked, setAsked] = useState({ trigger, draft, hello, changing });
@@ -114,7 +120,26 @@ export function useMenuRead(
   ) {
     setAsked({ trigger, draft, hello, changing });
     setRead(null);
+    setFound([]);
   }
+  useEffect(() => {
+    if (trigger !== "@" || taskKey === null || !query || query.length > MAX_MENU_QUERY_CHARS)
+      return;
+    let waited = true;
+    const timer = setTimeout(() => {
+      send({ type: "readComposerMenu", key: taskKey, trigger, query }).then(
+        (rows) => {
+          if (waited) setFound(rows.filter((row) => row.kind === "file"));
+        },
+        // The rows the menu opened with stay.
+        () => {},
+      );
+    }, SEARCH_AFTER_MS);
+    return () => {
+      waited = false;
+      clearTimeout(timer);
+    };
+  }, [send, taskKey, draft, trigger, query, hello]);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     if (trigger === null) return;
@@ -139,8 +164,14 @@ export function useMenuRead(
     };
   }, [send, redact, taskKey, draft, trigger, attempt, hello, changing]);
   const current = read && read.draft === draft && read.trigger === trigger ? read : null;
+  const opened = current?.rows ?? null;
+  const rows = useMemo(() => {
+    if (opened === null || found.length === 0) return opened;
+    const listed = new Set(opened.map((row) => row.insert));
+    return [...opened, ...found.filter((row) => !listed.has(row.insert))];
+  }, [opened, found]);
   return {
-    rows: current?.rows ?? null,
+    rows,
     error: current?.error ?? null,
     retry: () => {
       setRead(null);

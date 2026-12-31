@@ -551,7 +551,7 @@ export const WORK_FILE_COMMANDS = {
   },
 } satisfies Handlers;
 
-/** The most pages one "@" answer reads of each list: the task's changed files, and the bot's folder. */
+/** The most pages one "@" answer reads of the task's changed files, and of the bot's folder with nothing typed. */
 export const MENTION_READS = 10;
 
 /**
@@ -568,9 +568,10 @@ const insertable = (path: string) =>
 /**
  * The files "@" offers in a task, at most `room`: first the task's changed files inside the bot's
  * folder that are there now, newest change first, in at most `MENTION_READS` reads, then the files
- * of the bot's folder, a folder at a time from the top, in at most `MENTION_READS` reads more
- * (folders whose name starts with "." are not opened). Each whose name holds `query`. A row shows the file's name, with the folder it
- * is in as its detail, and inserts its path in the bot's folder.
+ * of the bot's folder, a folder at a time from the top: with nothing typed, in at most
+ * `MENTION_READS` reads more, and else as the engine's search finds them, however many folders there
+ * are. None in a folder whose name starts with ".". Each whose name holds `query`. A row shows the
+ * file's name, with the folder it is in as its detail, and inserts its path in the bot's folder.
  */
 export async function fileMentionRows(
   client: EngineClient,
@@ -580,14 +581,15 @@ export async function fileMentionRows(
   room: number,
 ): Promise<MenuRow[]> {
   const hold = holdHere(client);
-  const needle = query.toLowerCase();
+  const folded = (text: string) => text.normalize("NFC").toLowerCase();
+  const needle = folded(query);
   const rows: MenuRow[] = [];
   const offered = new Set<string>();
   const offer = (path: string) => {
     if (rows.length >= room || offered.has(path) || !insertable(path)) return;
     const at = path.lastIndexOf("/");
     const name = path.slice(at + 1);
-    if (!name.toLowerCase().includes(needle)) return;
+    if (!folded(name).includes(needle)) return;
     offered.add(path);
     rows.push({ kind: "file", name, description: at < 0 ? null : path.slice(0, at), insert: path });
   };
@@ -597,6 +599,13 @@ export async function fileMentionRows(
     for (const file of page.files) if (!file.outside && file.present) offer(file.path);
     if (page.next === null) break;
     after = page.next;
+  }
+  if (query !== "") {
+    const { hits } = (await folderRead(client, hold, "bot.workspace.search", { botId, query })) as {
+      hits: { path: string }[];
+    };
+    for (const { path } of hits) if (!/(?:^|\/)\.[^/]*\//.test(path)) offer(path);
+    return rows;
   }
   const folders = [""];
   let reads = 0;

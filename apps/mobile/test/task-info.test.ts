@@ -836,6 +836,44 @@ describe("Task details", () => {
     expect(texts(renderer).filter((text) => /\bitems$/.test(text))).toEqual([]);
   });
 
+  it("#8861: a folder read on with Show more is as long after a file in it is opened and closed", async () => {
+    const at = (n: number) => ({
+      kind: "file",
+      size: 1,
+      updatedAt: 1,
+      name: `${n}.md`,
+      path: `${n}.md`,
+    });
+    const all = Array.from({ length: 450 }, (_, n) => at(n));
+    const renderer = await draw(TASK, () => Promise.reject(new NotAvailable()), true);
+    renderer.send.mockImplementation(async (command: BridgeCommand) => {
+      if (command.type !== "listWorkspace") return new Promise(() => {});
+      const nextOffset = Math.min(command.offset + 200, 450);
+      return {
+        path: "",
+        entries: all.slice(command.offset, nextOffset),
+        missing: false,
+        nextOffset,
+        totalEntries: 450,
+        checkedAt: 2,
+      };
+    });
+    const press = async (label: string) => {
+      const target = renderer.root.find(
+        (node) =>
+          String(node.type) === "Pressable" &&
+          String(node.props.accessibilityLabel).startsWith(label),
+      );
+      await act(async () => target.props.onPress({ nativeEvent: {} }));
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+    };
+    await press("Ada's workspace");
+    await press("Show more");
+    await press("390.md");
+    await press("Back");
+    expect(buttons(renderer).some((label) => label?.startsWith("390.md"))).toBe(true);
+  });
+
   it("#2531: two files called report.md, one changed on another computer, keep their own rows, marks and words", async () => {
     const row = { path: "report.md", name: "report.md", kind: "modified", missing: false };
     const files = () =>

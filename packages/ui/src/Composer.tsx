@@ -1161,7 +1161,9 @@ function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string)
     return false;
   const loaded = state.query.toLowerCase();
   const typed = query.toLowerCase();
-  return state.complete ? typed.includes(loaded) : typed === loaded;
+  // An "@" answer that lists files lists only some of the bot's folder: more typed is searched anew.
+  const some = trigger === "@" && state.rows.some((row) => row.kind === "file");
+  return state.complete && !some ? typed.includes(loaded) : typed === loaded;
 }
 
 /**

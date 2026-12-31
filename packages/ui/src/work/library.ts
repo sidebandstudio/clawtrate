@@ -41,6 +41,9 @@ export const NO_FILTER: LibraryFilter = { query: "", kind: "all", sort: "newest"
 export const narrowing = (filter: LibraryFilter) =>
   filter.query.trim() !== "" || filter.kind !== "all";
 
+/** A name as it is searched: case aside, and an accent one with its letter, as a Mac may not save it. */
+export const folded = (name: string) => name.normalize("NFC").toLowerCase();
+
 /**
  * The files that hold the query (in `searched`, case aside) and are of the kind, in the order
  * chosen: as given (newest first) or by name.
@@ -51,10 +54,10 @@ export function shownFiles<T>(
   nameOf: (file: T) => string,
   searched: (file: T) => string = nameOf,
 ): T[] {
-  const query = filter.query.trim().toLowerCase();
+  const query = folded(filter.query.trim());
   const kept = files.filter(
     (file) =>
-      (!query || searched(file).toLowerCase().includes(query)) && isKind(nameOf(file), filter.kind),
+      (!query || folded(searched(file)).includes(query)) && isKind(nameOf(file), filter.kind),
   );
   return filter.sort === "name"
     ? kept.sort((a, b) => nameOf(a).localeCompare(nameOf(b), undefined, { numeric: true }))
