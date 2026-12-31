@@ -5,6 +5,7 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { dropDrafts } from "../src/kept-drafts.ts";
 import {
   attachedAs,
+  catchUp,
   isUnsure,
   keepFiles,
   keepsFilesAway,
@@ -13,6 +14,7 @@ import {
   stuckFilesOf,
   sureOfFiles,
   takesOff,
+  unsureFilesOf,
 } from "../src/kept-files.ts";
 
 const TASK = "agent:otto:disk";
@@ -309,6 +311,36 @@ describe("#8608: a draft's list the storage has no room to make longer", () => {
     expect(isUnsure(here)).toBe(false);
   });
 
+  it("is caught up on ahead of a send with what another window did to it since", async () => {
+    storageWith("[]");
+    const here = `${SCOPE}|${TASK}`;
+    const order = `clawtrate.draft-file-order.${here}`;
+    keepFiles(SCOPE, TASK, onEngine(PLAN, BEDS));
+    expect(catchUp(here)).toBe(false);
+    // One added there is nothing to ask of here, and isn't this window's to show or to drop.
+    localStorage.setItem(order, JSON.stringify([PLAN.id, BEDS.id, POND.id]));
+    localStorage.setItem(LIST, JSON.stringify([PLAN, BEDS, POND]));
+    expect(catchUp(here)).toBe(false);
+    // One taken off there where only the question could be written.
+    localStorage.setItem(order, "[]");
+    expect(catchUp(here)).toBe(true);
+    expect([...unsureFilesOf(here)]).toEqual([
+      [PLAN.id, true],
+      [BEDS.id, true],
+    ]);
+    sureOfFiles(here);
+    expect(catchUp(here)).toBe(false);
+    // And one whose removal was written.
+    localStorage.setItem(LIST, JSON.stringify([BEDS, POND]));
+    expect(catchUp(here)).toBe(true);
+    expect([...unsureFilesOf(here)]).toEqual([[PLAN.id, false]]);
+    keepFiles(SCOPE, TASK, onEngine(PLAN, BEDS));
+    expect(JSON.parse(localStorage.getItem(LIST)!)).toEqual([POND, BEDS]);
+    // Back there, as with a message that didn't go: nothing is left to ask of it.
+    localStorage.setItem(LIST, JSON.stringify([POND, BEDS, PLAN]));
+    expect(catchUp(here)).toBe(false);
+  });
+
   it("still asks of a file that is gone for now while the storage names it", () => {
     storageWith("[]");
     const here = `${SCOPE}|other`;
@@ -329,8 +361,10 @@ describe("#8608: a draft's list the storage has no room to make longer", () => {
     expect([isUnsure(here), localStorage.getItem(order)]).toEqual([true, "[]"]);
     localStorage.removeItem = removeItem;
     keepFiles(SCOPE, "other", [{ ...plan!, missing: "gone" }]);
-    expect([isUnsure(here), localStorage.getItem(order)]).toEqual([false, null]);
+    // The next start has nothing to ask. Here the file still shows, so its question does too.
+    expect([isUnsure(here), localStorage.getItem(order)]).toEqual([true, null]);
     expect(localStorage.getItem(held)).toBeNull();
     keepFiles(SCOPE, "other", []);
+    expect(isUnsure(here)).toBe(false);
   });
 });

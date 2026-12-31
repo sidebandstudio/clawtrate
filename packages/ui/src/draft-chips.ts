@@ -56,6 +56,9 @@ const keptOf = (chips: readonly MenuRow[]): string | null => {
     .map(({ kind, name, insert }) => ({ kind, name, insert }));
   return kept.length > 0 ? JSON.stringify(kept) : null;
 };
+/** Where the draft's `chips` are kept, and as what. */
+export const chipsPart = (key: string, chips: readonly MenuRow[]) =>
+  [keptAt(key), keptOf(chips)] as const;
 /** Lets go of the chips read here. Another window's stay, where storage had no room for these. */
 export function letGoChips(key: string): void {
   if (keptOf(parsed(stored(key))) === keptOf(readDraftChips(key))) writeDraftChips(key, []);

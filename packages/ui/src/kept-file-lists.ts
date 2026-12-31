@@ -34,8 +34,6 @@ export type Attached = {
   unkept?: "full" | "other" | undefined;
   /** Nothing is left of it to send: gone from where it was kept, or sent with another message. */
   missing?: "gone" | "sent";
-  /** It came back where the app can't tell whether the person had removed it, until they say. */
-  mayBeRemoved?: true;
   /** Up left a place for this sent file. Only its own message can supply a private name again. */
   recalled?: { message: string; index: number };
   /** It could not be read, so the host never got it: only the person can choose it again. */

@@ -202,10 +202,11 @@ const without = <T extends AttachmentInfo>(files: readonly T[], gone: readonly A
  */
 const stuck = new Map<string, readonly AttachmentInfo[]>();
 /**
- * The drafts that came back so, until the person says that their files are the ones to send. The
- * storage says it with an order that names none (`mark`).
+ * The files of each draft that may have left it before, by id, until the person says that they are
+ * the ones to send. True for one the storage still names, which says it with an order that names none
+ * (`mark`). False for one that another window took off: nothing here names it for a start again.
  */
-const unsure = new Set<string>();
+const unsure = new Map<string, ReadonlyMap<string, boolean>>();
 /** What the person took off a draft that could be neither saved nor marked: it is on it still. */
 const refused = new Map<string, readonly AttachmentInfo[]>();
 const NONE: readonly AttachmentInfo[] = [];
@@ -233,8 +234,22 @@ export function keepRefused(key: string, files: readonly AttachmentInfo[]): void
   setRefused(key, without(refusedFilesOf(key), files));
   setKept(key, kept.get(key) ?? []);
 }
+const SURE: ReadonlyMap<string, boolean> = new Map();
+/** Those files of the draft `key` that may have left it before, by id. */
+export const unsureFilesOf = (key: string): ReadonlyMap<string, boolean> => unsure.get(key) ?? SURE;
 /** Whether the files of the draft `key` may include one that had left it. */
 export const isUnsure = (key: string): boolean => unsure.has(key);
+/** Whether the storage is to ask of one of `files`. */
+const asksOf = (key: string, files: readonly AttachmentInfo[]): boolean =>
+  files.some(({ id }) => unsureFilesOf(key).get(id) === true);
+function setUnsure(key: string, ids: ReadonlyMap<string, boolean>): void {
+  const was = unsureFilesOf(key);
+  if (ids.size === was.size && [...ids].every(([id, named]) => was.get(id) === named)) return;
+  if (ids.size > 0) unsure.set(key, ids);
+  else unsure.delete(key);
+  // Once what called this is through: a box may be being drawn.
+  void Promise.resolve().then(tellStuck);
+}
 function setStuck(key: string, files: readonly AttachmentInfo[]): void {
   if (files.length === 0 && !stuck.has(key)) return;
   if (files.length > 0) stuck.set(key, files);
@@ -246,16 +261,17 @@ function setStuck(key: string, files: readonly AttachmentInfo[]): void {
  * another window put there is asked of once it shows.
  */
 export function sureOfFiles(key: string): void {
-  if (!unsure.delete(key)) return;
-  changeKept(key, (all) => all.map(({ mayBeRemoved: _, ...file }) => file));
-  tellStuck();
+  if (!isUnsure(key)) return;
+  setUnsure(key, SURE);
+  setKept(key, kept.get(key) ?? []);
 }
 /**
  * Ahead of the files themselves, as the draft `from` goes on under `to`. An order kept there gives
  * way to the mark as they are written (`setKept`).
  */
 export function moveStuck(from: string, to: string): void {
-  if (unsure.delete(from)) unsure.add(to);
+  setUnsure(to, new Map([...unsureFilesOf(to), ...unsureFilesOf(from)]));
+  setUnsure(from, SURE);
   const gone = stuckFilesOf(from);
   if (gone.length > 0) setStuck(to, [...stuckFilesOf(to), ...gone]);
   setRefused(to, [...refusedFilesOf(to), ...refusedFilesOf(from)]);
@@ -301,6 +317,46 @@ const hidesMarked = (
 ) =>
   without(listed, know).some(({ id }) => !gaveWay.get(key)?.includes(id)) && isMarked(key, listed);
 
+const namesOf = (key: string) => LASTING.map(({ start }) => start + key);
+/** Whether the browser lets this page read what it keeps of the draft's files. Not that it keeps any. */
+function canRead(key: string): boolean {
+  try {
+    for (const name of [...namesOf(key), ORDER + key]) localStorage.getItem(name);
+    return true;
+  } catch {
+    return false;
+  }
+}
+/** What the storage named of each draft as this window last read or wrote it, and whether it asked. */
+const seen = new Map<string, { ids: readonly string[]; asks: boolean }>();
+function remember(key: string): void {
+  if (!canRead(key)) return;
+  const listed = namesOf(key).flatMap(storedAt);
+  seen.set(key, { ids: listed.map(({ id }) => id), asks: isMarked(key, listed) });
+}
+/**
+ * What another window did to the files that show here since, ahead of anything this one writes or
+ * sends of them: one that was named and isn't any more was taken off there, and where the storage
+ * asks now, it asks of these too (#8608). Its own new files aren't touched. Whether the draft waits.
+ */
+export function catchUp(key: string): boolean {
+  const last = seen.get(key);
+  if (last && canRead(key)) {
+    const listed = namesOf(key).flatMap(storedAt);
+    const asks = !last.asks && isMarked(key, listed);
+    const ids = new Map(unsureFilesOf(key));
+    for (const { id } of infosOf(kept.get(key) ?? [])) {
+      const isNamedStill = listed.some((each) => each.id === id);
+      if (isNamedStill && asks) ids.set(id, true);
+      else if (isNamedStill && ids.get(id) === false) ids.delete(id);
+      else if (!isNamedStill && last.ids.includes(id)) ids.set(id, false);
+    }
+    setUnsure(key, ids);
+  }
+  remember(key);
+  return isUnsure(key);
+}
+
 /**
  * Writes down that the person takes `file` off the draft `key`, before anything else goes of it. A
  * start then has it off, or asks. False where neither can be written: then it must stay on the
@@ -309,7 +365,8 @@ const hidesMarked = (
 export function takesOff(key: string, file: Attached): boolean {
   const info = entryOf(file);
   if (!info || !keepsFilesAway(key.slice(0, key.indexOf("|")))) return true;
-  const names = LASTING.map(({ start }) => start + key);
+  catchUp(key);
+  const names = namesOf(key);
   const gone = [...without(stuckFilesOf(key), [info]), info];
   const others = without(refusedFilesOf(key), [info]);
   // What the next start is to ask is no less a question with fewer files.
@@ -318,7 +375,7 @@ export function takesOff(key: string, file: Attached): boolean {
     for (const name of names) localStorage.getItem(name);
     const were = names.flatMap(storedAt);
     const known = [...infosOf(kept.get(key) ?? []), ...gone];
-    const asks = unsure.has(key) || others.length > 0 || hidesMarked(key, were, known);
+    const asks = asksOf(key, were) || others.length > 0 || hidesMarked(key, were, known);
     const rest = without(were, gone);
     if (!were.some(({ id }) => id === info.id)) done = true;
     else {
@@ -343,6 +400,7 @@ export function takesOff(key: string, file: Attached): boolean {
   } catch {
     done = !hasRead;
   }
+  remember(key);
   setRefused(key, done ? others : [...others, info]);
   // What was written for it before the refusal is as it was again.
   if (!done) setKept(key, kept.get(key) ?? []);
@@ -353,9 +411,10 @@ export function takesOff(key: string, file: Attached): boolean {
 export function keptFilesOf(scope: string | null | undefined, taskKey: string): Attached[] {
   if (!keepsFilesAway(scope)) return [];
   const key = `${scope}|${taskKey}`;
+  catchUp(key);
   const here = kept.get(key) ?? [];
   const known = [...infosOf(here), ...stuckFilesOf(key)];
-  const listed = LASTING.flatMap(({ start }) => storedAt(start + key));
+  const listed = namesOf(key).flatMap(storedAt);
   const asks = hidesMarked(key, listed, known);
   const stored = LASTING.flatMap(({ start, as }) =>
     without(storedAt(start + key), known).map(
@@ -369,7 +428,6 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
             ? { missing: missing ?? ("gone" as const) }
             : as),
         ...(missing && { missing }),
-        ...(asks && { mayBeRemoved: true as const }),
       }),
     ),
   );
@@ -377,11 +435,13 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
   // Known here from now on, so a change this window makes (taken off, sent, moved) counts for them.
   const order = storedOrder(key);
   if (asks) {
-    unsure.add(key);
+    const asked = infosOf(stored).map(({ id }) => [id, true] as const);
+    const asksThem = () => setUnsure(key, new Map([...unsureFilesOf(key), ...asked]));
+    asksThem();
     // Once what called this is through: a box is being drawn with them. One open already shows them
-    // too, as what it asks is of the files in it.
+    // too, as what it asks is of the files in it. It may have written its own without them meanwhile.
     void Promise.resolve().then(() => {
-      tellStuck();
+      asksThem();
       const missing = (files: readonly Attached[]) =>
         stored.filter((file) => without(infosOf([file]), infosOf(files)).length > 0);
       for (const tell of [...readers]) tell(key, (files) => [...files, ...missing(files)]);
@@ -408,6 +468,23 @@ export function keepFiles(
     keepsFilesAway(scope) ? limitPreviews(scope, taskKey, files) : [],
   );
 }
+/**
+ * Keeps `files` for the draft `to`, with those of the draft `from` among them and what is asked of
+ * them. False, with `to` as it was, where the storage didn't take all that it has at `from`.
+ */
+export function joinFiles(from: string, to: string, files: readonly Attached[]): boolean {
+  if (!canRead(to)) return !hasRead;
+  const [there, asked] = [kept.get(to) ?? [], unsureFilesOf(to)];
+  setUnsure(to, new Map([...asked, ...unsureFilesOf(from)]));
+  setKept(to, files);
+  const listed = namesOf(to).flatMap(storedAt);
+  const named = without(namesOf(from).flatMap(storedAt), stuckFilesOf(from));
+  if (without(named, listed).length === 0 && (!asksOf(from, named) || isMarked(to, listed)))
+    return true;
+  setKept(to, there);
+  setUnsure(to, asked);
+  return false;
+}
 /** Writes a list the browser keeps, where it changed; none when it is empty. False if it couldn't. */
 const put = (name: string, list: readonly unknown[]): boolean =>
   putAs(name, list.length > 0 ? JSON.stringify(list) : null);
@@ -433,12 +510,36 @@ function inPlace(order: readonly string[], listed: readonly string[], mine: read
   return [...placed, ...next];
 }
 function setKept(key: string, files: readonly Attached[]): void {
+  catchUp(key);
   const were = kept.get(key) ?? [];
   if (files.length > 0) kept.set(key, files);
   else kept.delete(key);
   const had = [...infosOf(were), ...stuckFilesOf(key)];
+  const off = without(had, infosOf(files));
+  const ids = infosOf(files).map(({ id }) => id);
+  setRefused(
+    key,
+    refusedFilesOf(key).filter(({ id }) => ids.includes(id)),
+  );
+  // It ends with the last file it is about, and with no other: a list that is empty, or that can't
+  // be read, is no answer.
+  setUnsure(key, new Map([...unsureFilesOf(key)].filter(([id]) => ids.includes(id))));
+  if (hasRead && !canRead(key)) {
+    // Nothing is known of what is kept there, so nothing is written over it. A later write has it.
+    const named = seen.get(key)?.ids ?? [];
+    setStuck(
+      key,
+      off.filter(({ id }) => named.includes(id)),
+    );
+    markUnread(key, files);
+    storeFiles();
+    return;
+  }
+  // What another window took off stays off there, unless the person keeps it.
+  const isOwn = ({ id }: AttachmentInfo) => unsureFilesOf(key).get(id) !== false;
+  const own = files.filter((file) => infosOf([file]).every(isOwn));
   const lists = LASTING.map(({ start, lasts }) => {
-    const now = savedOf(files.filter(lasts));
+    const now = savedOf(own.filter(lasts));
     const was = storedAt(start + key);
     // Only this window's own change: a file another window put in the same draft stays there.
     return { name: start + key, was, now: [...without(without(was, had), now), ...now] };
@@ -446,29 +547,25 @@ function setKept(key: string, files: readonly Attached[]): void {
   // A draft can get a file before a box has read it, and another window can add one: the mark stays.
   const listed = lists.flatMap(({ was }) => was);
   const hides = hidesMarked(key, listed, had);
-  const last = infosOf(files.filter((file) => LASTING.some(({ lasts }) => lasts(file))));
+  const last = infosOf(own.filter((file) => LASTING.some(({ lasts }) => lasts(file))));
   const order = inPlace(
     storedOrder(key),
     listed.map(({ id }) => id),
     last.map(({ id }) => id),
   );
   const waits = stuck.has(key);
-  const ids = infosOf(files).map(({ id }) => id);
-  setRefused(
-    key,
-    refusedFilesOf(key).filter(({ id }) => ids.includes(id)),
-  );
-  const asks = () => hides || unsure.has(key) || refused.has(key);
+  const asksWith = (named: readonly AttachmentInfo[]) =>
+    hides || refused.has(key) || asksOf(key, named);
+  const asks = asksWith([...listed, ...last]);
   const isAny = lists.some(({ now }) => now.length > 0);
   // Ahead of the lists: where the app ends in between, each file named by then has its place, or is
   // asked of.
-  const asked = isAny && asks() && putAsk(key);
-  if (isAny && asks() && !asked) put(ORDER + key, []);
-  if (order.length > 1 && !waits && !asks()) put(ORDER + key, order);
+  const asked = isAny && asks && putAsk(key);
+  if (isAny && asks && !asked) put(ORDER + key, []);
+  if (order.length > 1 && !waits && !asks) put(ORDER + key, order);
   const back: AttachmentInfo[] = [];
-  const off = without(had, infosOf(files));
   // Of one file alone a start asks only where the storage took that.
-  const holds = asks() && !asked && lists.reduce((count, { now }) => count + now.length, 0) === 1;
+  const holds = asks && !asked && lists.reduce((count, { now }) => count + now.length, 0) === 1;
   for (const { name, was, now } of lists) {
     const others = holds ? without(was, now) : [];
     if (others.length > 0) {
@@ -483,14 +580,15 @@ function setKept(key: string, files: readonly Attached[]): void {
     if (left.length < was.length && !put(name, left)) back.push(...without(was, left));
   }
   setStuck(key, back);
-  const count = LASTING.flatMap(({ start }) => storedAt(start + key)).length;
-  if ((files.length === 0 || count === 0) && unsure.delete(key)) tellStuck();
-  if (count > 0 && (asks() || back.length > 0)) mark(key, count);
+  const after = namesOf(key).flatMap(storedAt);
+  const count = after.length;
+  if (count > 0 && (asksWith(after) || back.length > 0)) mark(key, count);
   else if (count === 0) put(ORDER + key, []);
   // Settled: it is an order again, or none where that isn't taken.
   else if (waits || isAsked(key))
     if (!put(ORDER + key, order.length > 1 ? order : [])) put(ORDER + key, []);
-  if (!asks() && back.length === 0) gaveWay.delete(key);
+  if (!asksWith(after) && back.length === 0) gaveWay.delete(key);
+  remember(key);
   markUnread(key, files);
   storeFiles();
   // One that is new here may have come back with its message: whether it is there still.
@@ -576,7 +674,8 @@ onDropped((which, dropped) => {
     }
   for (const key of [...stuck.keys()]) if (which(key)) setStuck(key, []);
   for (const key of [...refused.keys()]) if (which(key)) setRefused(key, []);
-  for (const key of [...unsure]) if (which(key)) unsure.delete(key);
+  for (const key of [...unsure.keys()]) if (which(key)) setUnsure(key, SURE);
+  for (const key of [...seen.keys()]) if (which(key)) seen.delete(key);
   for (const [key, files] of [...kept]) {
     if (!which(key)) continue;
     letGoFiles(files);
@@ -694,7 +793,7 @@ export function followHeldFiles(bridge: Host): () => void {
     for (const [key, files] of [...kept])
       if (files.some((file) => isHere(file) && (file.unkept || !file.onDisk))) setKept(key, files);
     // Nor what waits to be asked of at the next start.
-    for (const key of new Set([...stuck.keys(), ...unsure, ...refused.keys()]))
+    for (const key of new Set([...stuck.keys(), ...unsure.keys(), ...refused.keys()]))
       setKept(key, kept.get(key) ?? []);
     storeFiles();
     // Past what a host holds at most, the first are ones it lost: the next look asks for the rest.
