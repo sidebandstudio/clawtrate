@@ -2305,17 +2305,29 @@ it.each(["before the yes", "as it goes out"])(
   },
 );
 
-it("#8612: a draft that waits for a yes is closed when the settings file can't be opened", async () => {
+it("#8612: a draft that waits for a yes stays while the settings file can't be opened, and a yes then saves nothing", async () => {
   const s = await setup();
   s.grant("draft");
-  const { call, card, cards } = await s.chat();
-  const opened = card();
-  const reply = call("save_gmail_draft", DRAFT);
-  await opened;
-  hold(s, true);
-  expect((await reply).refused).toBe(true);
-  expect(cards()).not.toContainEqual(expect.objectContaining({ status: "open" }));
+  const { call, card, cards, answer } = await s.chat();
+  const asked = async () => {
+    const opened = card();
+    const reply = call("save_gmail_draft", DRAFT);
+    const requestId = await opened;
+    hold(s, true);
+    expect(cards().at(-1)).toMatchObject({ id: requestId, status: "open" });
+    return { reply, yes: () => answer(requestId, "allow_once") };
+  };
+  const first = await asked();
+  first.yes();
+  expect(await first.reply).toEqual({ refused: true, text: HELD });
   expect(s.fake.drafts).toHaveLength(0);
+  hold(s, false);
+  // One answered once the file can be opened again is saved.
+  const second = await asked();
+  hold(s, false);
+  second.yes();
+  expect(await second.reply).toMatchObject({ refused: false });
+  expect(s.fake.drafts).toHaveLength(1);
 });
 
 it("#8612: what a read got is held back when the settings file couldn't be opened meanwhile", async () => {

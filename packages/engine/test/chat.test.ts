@@ -2469,3 +2469,32 @@ it("#8612: while a bot's settings file can't be opened no answer is put up for P
   expect(f.chat.asking()).toMatchObject([{ seq: later }]);
   expect(await f.chat.again(SAM, waits)).toBe("posted");
 });
+
+it("#8612: a run its person stopped isn't said to have ended because the settings file couldn't be opened", async () => {
+  const f = await open();
+  const link = f.link();
+  f.opening = async () => {
+    f.commit("turn.stop", { turnId: f.record.snapshot(f.taskOf(link)).turns[0]!.id });
+    f.commit("bot.folder", { botId: "maple", held: true });
+  };
+  const seq = await f.take(f.message(link));
+  expect(f.turns(f.taskOf(link))).toEqual(["stopped"]);
+  expect(f.chat.unanswered(seq)).toBeUndefined();
+  const { messages } = f.record.snapshot(f.taskOf(link));
+  expect(messages.map(({ text }) => text).join()).not.toContain("settings file");
+});
+
+it("#8612: an answer that was ready as the engine closed goes out once the settings file can be opened", async () => {
+  const f = await open();
+  const seq = await f.take(f.message(f.link()));
+  expect(f.posts).toHaveLength(1);
+  // As the record is when the process ends between the end of the run and its post.
+  f.db.exec("UPDATE chat_events SET state = 'running', outcome = NULL");
+  f.commit("bot.folder", { botId: "maple", held: true });
+  const next = await restart(f);
+  await next.idle();
+  expect([next.posts.length, next.chat.outcome(seq)]).toEqual([0, undefined]);
+  next.commit("bot.folder", { botId: "maple", held: false });
+  await next.idle();
+  expect([next.posts.length, next.chat.outcome(seq)]).toEqual([1, "posted"]);
+});

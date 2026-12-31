@@ -43,6 +43,7 @@ import {
   canAskFor,
   FILE_NOT_SENT,
   fileHeldBack,
+  notOpenedLine,
   workLine,
 } from "./work.ts";
 
@@ -79,6 +80,8 @@ const OPEN = `${UNSETTLED} AND state <> 'claimed'`;
 const LINE = "chat:line:";
 /** The id of the command that ends a message because its link changed, by its number. */
 const CHANGED = "chat:changed:";
+/** The same of one ended because its bot's settings file couldn't be opened (`bots/folder-held.ts`). */
+const HELD = "chat:held:";
 /** What `chat_offers` has as the line of a press that settled a card: the button's own name. */
 const PRESS = "line IN ('post', 'dont')";
 /** The same of a no in Clawtrate, by the message's number. */
@@ -1500,18 +1503,21 @@ export class Chat {
   /**
    * Why the person of a settled message reads no answer there, while its link is the one it came by.
    * `kept`: some of the answer is in Clawtrate alone. `changed`: its person changed the link while
-   * it ran or waited, also when that gave the place another bot. Else its run ended without one, and
-   * not by a Stop. Undefined for every other end.
+   * it ran or waited, also when that gave the place another bot. `again`: its run was ended as the
+   * bot's settings file couldn't be opened. Else its run ended without one, and not by a Stop.
+   * Undefined for every other end.
    */
-  unanswered(seq: number): "kept" | "changed" | Turn | undefined {
-    const changed = this.#db
-      .prepare(
-        `SELECT 1 FROM chat_events e JOIN chat_links l ON l.id = e.link_id
-           JOIN receipts ON command_id = ?
-         WHERE e.seq = ?`,
-      )
-      .get(`${CHANGED}${seq}`, seq);
-    if (changed !== undefined) return "changed";
+  unanswered(seq: number): "kept" | "changed" | "again" | Turn | undefined {
+    const endedBy = (why: string): boolean =>
+      this.#db
+        .prepare(
+          `SELECT 1 FROM chat_events e JOIN chat_links l ON l.id = e.link_id
+             JOIN receipts ON command_id = ?
+           WHERE e.seq = ?`,
+        )
+        .get(`${why}${seq}`, seq) !== undefined;
+    if (endedBy(CHANGED)) return "changed";
+    if (endedBy(HELD)) return "again";
     const row = this.#db
       .prepare(
         `SELECT e.outcome, e.turn_id, ifnull(e.audience, l.audience) AS heard_as
@@ -1549,7 +1555,9 @@ export class Chat {
       const live = this.#live(seq);
       const turnNow = live?.turnId == null ? undefined : this.#state.turn(live.turnId);
       // What waits, waits on while its bot is held. A turn still to begin looks for itself.
-      if (live === undefined || (live.held && turnNow?.status === "running")) this.#end(seq);
+      if (live === undefined) this.#end(seq);
+      else if (live.held && turnNow?.status === "running")
+        this.#stopHeld(turnNow, () => this.#end(seq, false, HELD));
       else if (this.#expired(live)) {
         if (live.state === "asking") this.#settle(seq, "expired");
         // Its time ran out between the end of its turn and its post.
@@ -1558,9 +1566,12 @@ export class Chat {
           this.#tell("here", live.messageId);
         }
       }
+      // An answer that was ready while the file couldn't be opened goes once it can be.
+      else if (!live.held && live.state === "running" && turnNow?.status === "finished")
+        this.#ended(turnNow.id);
     }
     // Every run of real work that may not go on, whatever became of its message: a retry's too.
-    for (const { id } of this.#db
+    for (const { id, bot_id: botId } of this.#db
       .prepare(
         `SELECT turns.id, turns.status, turns.message_id, tasks.bot_id FROM turns
            JOIN messages ON messages.id = turns.message_id JOIN tasks ON tasks.id = turns.task_id
@@ -1572,8 +1583,22 @@ export class Chat {
         (row) =>
           this.#state.workOf(String(row.message_id))?.holds !== true &&
           (row.status === "running" || this.#state.folderHeld(String(row.bot_id)) === undefined),
-      ))
-      this.#commit("turn.stop", { turnId: String(id) });
+      )) {
+      const turn = this.#state.turn(String(id))!;
+      const stop = () => void this.#commit("turn.stop", { turnId: turn.id });
+      if (this.#state.folderHeld(String(botId)) === undefined) stop();
+      else this.#stopHeld(turn, stop);
+    }
+  }
+
+  /** Stops a run whose bot's settings file was found closed, and says so in its chat, once. */
+  #stopHeld({ id, taskId, stopRequested }: Turn, stop: () => void): void {
+    stop();
+    // One that was stopped already ended by that.
+    if (stopRequested) return;
+    const bot = this.#state.bot(this.#state.task(taskId)!.botId)!;
+    const payload = { taskId, text: notOpenedLine(bot.name) };
+    this.#commit("turn.line", payload, undefined, `${HELD}line:${id}`);
   }
 
   /**
@@ -1844,16 +1869,16 @@ export class Chat {
 
   /**
    * Ends open work: a message its bot never had goes, and a turn is stopped, in the same write.
-   * `changed`: by a change of its link, which that write then says, but for one already stopped and
-   * one whose bot has answered.
+   * `why`: what ended it, which that write then says, but for one already stopped and one whose bot
+   * has answered.
    */
-  #end(seq: number, alone = false, changed = false): void {
+  #end(seq: number, alone = false, why?: typeof CHANGED | typeof HELD): void {
     const row = this.#db
       .prepare(`SELECT state, message_id, turn_id FROM chat_events WHERE seq = ? AND ${OPEN}`)
       .get(seq);
     if (row === undefined) return;
     const settle = () => this.#settle(seq, "ended");
-    const id = changed ? `${CHANGED}${seq}` : undefined;
+    const id = why && `${why}${seq}`;
     if (row.state === "waiting")
       this.#commit("chat.dismiss", { messageId: String(row.message_id), alone }, settle, id);
     else if (row.state === "running") {
@@ -1868,7 +1893,7 @@ export class Chat {
     for (const row of this.#db
       .prepare(`SELECT seq FROM chat_events WHERE link_id = ? AND ${OPEN} ${which} ORDER BY seq`)
       .all(linkId))
-      this.#end(Number(row.seq), false, true);
+      this.#end(Number(row.seq), false, CHANGED);
   }
 
   /** What became of a reply that was claimed. */

@@ -1087,7 +1087,8 @@ export function stateView(
         const request = turns.request(turnId, id);
         if (request?.status !== "open") return [];
         const use = connectionView(db).grantUse(connectionId, botId, "draft", true);
-        return use === "allow" ? [] : [request];
+        // One whose bot's settings file can't be opened keeps its access: a yes meanwhile saves nothing.
+        return use === "allow" || use === "held" ? [] : [request];
       }),
     unansweredMail: () =>
       db

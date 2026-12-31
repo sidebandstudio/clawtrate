@@ -303,20 +303,36 @@ for (const work of [false, true])
     expect(f.engine.links()!.links[0]!.use).toBe(work ? "on" : "off");
   });
 
-it("#8612: a run from Slack ends when another run can't open bot.json, and posts nothing", async () => {
-  const f = await setup();
-  const first = gate();
-  f.turns.push(first.then([say("The light is on.")]));
-  f.service.deliver(f.linkId, { threadId: "100.1" });
-  await soon(() => expect([f.turns.length, f.engine.tasks().length]).toEqual([0, 1]));
-  const { id } = f.engine.tasks()[0]!;
-  f.hold();
-  await f.run();
-  first.open();
-  expect((await f.ended(id)).turns[0]!.status).toBe("stopped");
-  expect(f.service.texts()).toEqual([]);
-  expect(f.given()).toEqual(kept(f.linkId));
-});
+for (const work of [false, true])
+  it(`#8612: a run from Slack${work ? " that does real work" : ""} ends when another run can't open bot.json, and its chat and Slack say why`, async () => {
+    const f = await setup();
+    if (work) await f.engine.call("use", { linkId: f.linkId, on: true });
+    const first = gate();
+    f.turns.push(first.then([say("The light is on.")]));
+    f.service.deliver(f.linkId, { threadId: "100.1" });
+    await soon(() => expect([f.turns.length, f.engine.tasks().length]).toEqual([0, 1]));
+    const { id } = f.engine.tasks()[0]!;
+    f.hold();
+    await f.run();
+    first.open();
+    const ended = await f.ended(id);
+    expect(ended.turns[0]!.status).toBe("stopped");
+    await soon(() =>
+      expect(f.service.posted.at(-1)?.what).toEqual({
+        as: "status",
+        status: "failed",
+        why: "again",
+      }),
+    );
+    expect(f.service.texts()).toEqual([]);
+    expect(f.given()).toEqual(kept(f.linkId));
+    // Once, whatever other runs find after it.
+    await f.run();
+    expect(lines(await f.ended(id)).filter((line) => line === NOT_ANSWERED)).toHaveLength(1);
+    f.release();
+    f.service.deliver(f.linkId, { threadId: "100.1" });
+    await soon(() => expect(f.service.texts()).toEqual(["Done."]));
+  });
 
 it("#8612: the files of a Slack message aren't fetched while bot.json can't be opened", async () => {
   const f = await setup();

@@ -1541,8 +1541,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           }),
           look: (botId) => {
             const row = record.view((state) => state.bot(botId));
-            if (row?.status === "ready" && row.failure !== "missing")
-              lookAtFolder(record, botsRoot, row);
+            if (row !== undefined) lookAtFolder(record, botsRoot, row);
           },
           uploads: uploads!,
           bytes: fileBytes,
