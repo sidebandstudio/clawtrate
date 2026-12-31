@@ -3,6 +3,7 @@
 // text block's place in it, which the streamed pieces and the whole message share.
 
 import type {
+  SDKAPIRetryMessage,
   SDKMessage,
   SDKRateLimitInfo,
   SDKResultMessage,
@@ -11,6 +12,7 @@ import type {
   AgentEvent,
   ChangedFile,
   LimitWindow,
+  TryingAgain,
   TurnFailure,
   WorkItemEvent,
   WorkItemKind,
@@ -56,6 +58,13 @@ export class Translator {
   /** Whether the call `id` shows as under way. */
   underWay(id: string): boolean {
     return this.#tools.has(id);
+  }
+
+  /** Whether a call the turn itself made is under way, so that its model isn't asked meanwhile. */
+  ownCallRuns(turnId: string): boolean {
+    return [...this.#tools.values()].some(
+      (item) => item.turnId === turnId && item.within === undefined,
+    );
   }
 
   events(message: SDKMessage, turnId: string): AgentEvent[] {
@@ -257,6 +266,20 @@ export function limitWindow(info: SDKRateLimitInfo): LimitWindow | undefined {
   };
 }
 
+/**
+ * A retry of Claude Code's own as the engine may say it: its two numbers and one of the engine's
+ * words, nothing else of the frame. Undefined for numbers that say no attempt. With no status there
+ * was no answer at all.
+ */
+export function tryingAgain(message: SDKAPIRetryMessage): TryingAgain | undefined {
+  const { attempt, max_retries: of, error, error_status: status } = message;
+  if (!Number.isSafeInteger(attempt) || !Number.isSafeInteger(of) || attempt < 1 || attempt > of)
+    return undefined;
+  if (status === 429 || error === "rate_limit") return { attempt, of, reason: "rate_limit" };
+  if (status === 529 || error === "overloaded") return { attempt, of, reason: "busy" };
+  return status === null ? { attempt, of, reason: "connection" } : { attempt, of };
+}
+
 /** Why a turn's result failed it. */
 export function failureOf(
   result: SDKResultMessage,
@@ -267,8 +290,11 @@ export function failureOf(
   const message = text.trim() === "" ? {} : { message: text };
   const status = result.subtype === "success" ? result.api_error_status : undefined;
   if (status === 529 || lastError === "overloaded") return { kind: "busy", ...message };
-  if (status === 429 || lastError === "rate_limit" || limit?.status === "rejected") {
-    // A limit told of while it still allowed says when it resets, not when this refusal ends.
+  const tooMany = status === 429 || lastError === "rate_limit";
+  // Too many requests at once, while the plan's limit was last said to allow more.
+  if (tooMany && (limit?.status === "allowed" || limit?.status === "allowed_warning"))
+    return { kind: "busy", ...message };
+  if (tooMany || limit?.status === "rejected") {
     const resetsAt = limit?.status === "rejected" ? isoFromSeconds(limit.resetsAt) : undefined;
     const window = limit?.status === "rejected" ? limitWindow(limit)?.id : undefined;
     return {

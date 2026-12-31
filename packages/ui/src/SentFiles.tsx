@@ -4,9 +4,10 @@
 // on screen. A caption keeps its place while it loads. A file row shows
 // only when it truly can't be shown: this connection can't load it back, the
 // gateway no longer keeps it, or the read failed, with Try again. A picture
-// over 5 MB is drawn from a copy this device makes (`drawPieces`). Any other
-// file, a picture of a type not drawn, one over `MAX_REDUCED_PICTURE_BYTES`, or
+// over 5 MB is drawn from a copy this device makes (`drawPieces`).
+// A picture of a type not drawn, one over `MAX_REDUCED_PICTURE_BYTES`, or
 // one whose bytes aren't the picture it is named as, is its name and size.
+// A sent document opens in the Work pane.
 
 import {
   isDrawnPictureSize,
@@ -15,6 +16,7 @@ import {
   type SentAttachment,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { BotFile } from "./BotFiles.tsx";
 import { useBridge, useEngineMachine } from "./bridge.tsx";
 import { messageFileDetail, messageFilePlaces } from "./same-name-files.ts";
 import { FileIcon } from "./icons.tsx";
@@ -23,6 +25,7 @@ import type { OriginalPicture } from "./original-picture.ts";
 import { OpenablePicture } from "./PictureViewer.tsx";
 import { drawPieces, keptPicture, pictureSource } from "./reduced-picture.ts";
 import { screenStamp } from "./stamp.ts";
+import { sentDocument } from "./work/file-kind.ts";
 import { collectBytes } from "./work/content.ts";
 import { atStart } from "./format.ts";
 
@@ -266,11 +269,13 @@ export function SentFiles({
   taskKey,
   messageKey,
   files,
+  sentAt = null,
   children,
 }: {
   taskKey: string;
   messageKey: string | null;
   files: readonly SentAttachment[];
+  sentAt?: number | null;
   /** The person's words, when the message has them. */
   children?: ReactNode;
 }) {
@@ -280,21 +285,33 @@ export function SentFiles({
       {files.length > 0 && (
         // A new message's pictures start over rather than keep another message's states.
         <div key={messageKey} className="sent-files" data-testid="sent-files">
-          {files.map((file, index) => (
-            <MessageBoundary key={index} shows={file}>
-              {isDrawnPictureSize(file.mimeType, file.sizeBytes) ? (
-                <SentPicture
-                  taskKey={taskKey}
-                  messageKey={messageKey}
-                  index={index}
-                  file={file}
-                  place={places[index]}
-                />
-              ) : (
-                <SentFile file={file} place={places[index]} />
-              )}
-            </MessageBoundary>
-          ))}
+          {files.map((file, index) => {
+            const document = sentDocument(file, messageKey);
+            return (
+              <MessageBoundary key={index} shows={file}>
+                {isDrawnPictureSize(file.mimeType, file.sizeBytes) ? (
+                  <SentPicture
+                    taskKey={taskKey}
+                    messageKey={messageKey}
+                    index={index}
+                    file={file}
+                    place={places[index]}
+                  />
+                ) : document ? (
+                  <BotFile
+                    taskKey={taskKey}
+                    openTask={taskKey}
+                    file={document}
+                    sender={null}
+                    sentAt={sentAt}
+                    sent={{ place: places[index] }}
+                  />
+                ) : (
+                  <SentFile file={file} place={places[index]} />
+                )}
+              </MessageBoundary>
+            );
+          })}
         </div>
       )}
       {children}

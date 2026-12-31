@@ -11,6 +11,7 @@ import {
   pictureDigest,
   PictureSaveRefused,
   randomId,
+  sameApps,
   sameStamp,
   type BotDeleteOutcome,
   type BotDeleteRead,
@@ -106,11 +107,13 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
 /** The same, with the bot teams it leads and who waits for it, which the engine is asked for. */
 async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<BotDeleteRead> {
   if (!read.listed || client.state.connection.botTeams !== true) return read;
-  const { teams, waiting, appCount } = (await client.read("bot.teams", {
+  // Asked also of an engine with apps off, whose record still has them.
+  const { teams, waiting, appCount, appIds } = (await client.read("bot.teams", {
     botId: read.botId,
-    ...(client.state.connection.apps && { deleting: true }),
+    deleting: true,
   })) as {
     appCount?: number;
+    appIds?: string[];
     teams: BotTeamLeft[];
     /** Absent from an engine before it. */
     waiting?: BotWaitedFor[];
@@ -118,7 +121,7 @@ async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<Bot
   const leads = teams.filter((team) => team.leads);
   return {
     ...read,
-    ...(appCount && { unsavedApps: appCount }),
+    ...(appCount && { unsavedApps: appCount, ...(appIds && { unsavedAppIds: appIds }) }),
     leads: leads.map(({ name, chats }) => ({ team: name, chats })),
     ...(waiting && {
       waiting: waiting.flatMap(({ botId, by, team }) => {
@@ -190,18 +193,23 @@ const answered = (
   listed: false,
 });
 
+/** A refused purge whose bot the engine puts back on the list. */
+type Kept = { kind: "not-sent"; message: string; kept: true };
+/** How long the app waits for that. */
+const KEPT_WAIT_MS = 5_000;
+
 /**
  * Sends a removal command; a refusal sent nothing, anything else leaves the outcome open. With
  * `seen`, the engine removes no bot with messages after it; one from before that ignores it.
- * `reviewedApps`: how many apps the dialog said go with the bot, where its folder goes too.
+ * `reviewed`: the apps the dialog said go with the bot, where its folder goes too.
  */
 async function removal(
   client: EngineClient,
   kind: "bot.remove" | "bot.purge",
   botId: string,
   seen?: number,
-  reviewedApps?: number,
-): Promise<"done" | "new-messages" | BotDeleteOutcome> {
+  reviewed?: { reviewedApps: number; reviewedAppIds?: string[] },
+): Promise<"done" | "new-messages" | BotDeleteOutcome | Kept> {
   try {
     // The engine stops the bot's own turns, then removes it; one before `stopWork` refuses a bot
     // at work instead, so nothing of another bot's is ever stopped.
@@ -209,14 +217,20 @@ async function removal(
     await client.command(
       kind,
       kind === "bot.remove"
-        ? { botId, stopWork: true, ...upTo, ...(reviewedApps !== undefined && { reviewedApps }) }
-        : { botId, ...(reviewedApps && { reviewedApps }) },
+        ? { botId, stopWork: true, ...upTo, ...reviewed }
+        : { botId, ...(reviewed?.reviewedApps && reviewed) },
     );
     return "done";
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof EngineRefusal)
-      return error.kind === "new-messages" ? error.kind : { kind: "not-sent", message };
+    if (error instanceof EngineRefusal) {
+      if (error.kind === "new-messages") return error.kind;
+      return {
+        kind: "not-sent",
+        message,
+        ...(error.kind === "bot-kept" && { kept: true as const }),
+      };
+    }
     return { kind: "unconfirmed", message, deleteFiles: kind === "bot.purge", listed: null };
   }
 }
@@ -238,8 +252,18 @@ export const BOT_ADMIN_COMMANDS = {
       return { kind: "not-sent", message: NOT_CONFIRMED };
 
     const before = client.bot(botId)?.failure ?? null;
-    // The engine holds the number of apps to this before anything of the bot goes.
-    const apps = reviewed.reviewedApps ?? 0;
+    // The engine holds the apps to these before anything of the bot goes.
+    const { reviewedApps = 0, reviewedAppIds } = reviewed;
+    const apps = { reviewedApps, ...(reviewedAppIds && { reviewedAppIds }) };
+    // Refused for other apps than these, the question comes again with those that go now.
+    const othersNow = async () => {
+      const now = await changed(client, "apps", deleteRead(client, botId));
+      const said = {
+        unsavedApps: reviewedApps,
+        ...(reviewedAppIds && { unsavedAppIds: reviewedAppIds }),
+      };
+      return now.kind === "changed" && now.read.listed && !sameApps(said, now.read) ? now : null;
+    };
     const removed = await removal(
       client,
       "bot.remove",
@@ -250,8 +274,7 @@ export const BOT_ADMIN_COMMANDS = {
     if (removed === "new-messages") return changed(client, "messages", deleteRead(client, botId));
     if (removed !== "done") {
       if (!deleteFiles || removed.kind !== "not-sent") return removed;
-      const now = await changed(client, "apps", read);
-      return now.kind === "changed" && (now.read.unsavedApps ?? 0) !== apps ? now : removed;
+      return (await othersNow()) ?? removed;
     }
     const left = await untilBot(
       client,
@@ -270,7 +293,17 @@ export const BOT_ADMIN_COMMANDS = {
     });
     try {
       const purged = await removal(client, "bot.purge", botId, undefined, apps);
-      if (purged !== "done" && purged !== "new-messages") return purged;
+      if (purged !== "done" && purged !== "new-messages") {
+        if (!("kept" in purged)) return purged;
+        // One whose folder couldn't be put back stays removed, and says why.
+        const back = (bot?: ShellBot) => bot?.status !== "removed" || bot.failure !== null;
+        await untilBot(client, botId, back, true, KEPT_WAIT_MS).catch(() => undefined);
+        if (!deleteRead(client, botId).listed) {
+          const message = "Its unsaved apps have changed, and it isn't back on the list.";
+          return { kind: "unconfirmed", message, deleteFiles, listed: false };
+        }
+        return (await othersNow()) ?? { kind: "not-sent", message: purged.message };
+      }
       const gone = await untilBot(
         client,
         botId,
@@ -332,12 +365,16 @@ export const BOT_ADMIN_COMMANDS = {
       heldTo(client, command.stamp);
       const picture = pictureOf(command.avatar);
       if (picture === null) throw new Error("That isn't a picture.");
-      // Saved only while the engine has the picture Edit picture opened on.
-      if (command.read !== undefined && (await pictureNow(client, botId)) !== command.read) {
+      // Take the revision before the read: a newer shell can arrive while its answer is on the way.
+      const was = command.read === undefined ? undefined : client.bot(botId)?.pictureRev;
+      if (
+        command.read !== undefined &&
+        (command.read !== command.expected || (await pictureNow(client, botId)) !== command.read)
+      ) {
         throw new Error(PICTURE_REFUSED["picture-changed"]);
       }
       const sent = pictureDigest(command.avatar);
-      await client.command("bot.picture", { botId, picture });
+      await client.command("bot.picture", { botId, picture, was });
       // Read back after each change the shell shows, until the file is the one sent or failed.
       for (;;) {
         if ((await pictureNow(client, botId)) === sent) return { confirmed: true };

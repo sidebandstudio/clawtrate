@@ -211,6 +211,34 @@ describe("a bot team's chat", () => {
     expect(rename("Homes").map(({ kind }) => kind)).toEqual(["botTeam.changed"]);
   });
 
+  it("#7390: Undo adds the team's number to matching chats and keeps a chosen title", () => {
+    const e = homes();
+    const { teamId } = e;
+    const [first, settled, mine] = [e.chat(), e.chat(), e.chat()];
+    e.commit("task.archive", { taskId: settled });
+    e.commit("task.rename", { taskId: mine, title: "Friday visits" });
+    e.commit("botTeam.remove", { teamId });
+    const other = e.commit("botTeam.create", {
+      name: "Homes",
+      leadBotId: "pip",
+      members: ["pip", "june"].map((botId) => ({ botId, role: "" })),
+    }).receipt.made[0]!;
+    const theirs = e.commit("botTeam.chat", { teamId: other }).receipt.made[0]!;
+    const titles = () =>
+      [first, settled, mine, theirs].map((id) => e.record().snapshot(id).task!.title);
+
+    const restored = e.commit("botTeam.restore", { teamId });
+    expect(titles()).toEqual(["Homes 2", "Homes 2", "Friday visits", "Homes"]);
+    expect(restored.events.map(({ kind, taskId }) => [kind, taskId ?? null])).toEqual([
+      ["botTeam.restored", null],
+      ["task.titled", first],
+      ["task.titled", settled],
+    ]);
+    e.restart();
+    e.commit("botTeam.update", { teamId, revision: 2, name: "Flats" });
+    expect(titles()).toEqual(["Flats", "Flats", "Friday visits", "Homes"]);
+  });
+
   it("#6796: a refused rename leaves the team and its chats as they were", () => {
     const e = homes();
     const chat = e.chat();
@@ -761,6 +789,21 @@ describe("a helper's run that didn't finish", () => {
       .messages(chat)
       .filter(({ fromTask }) => fromTask !== undefined)
       .map(said);
+
+  it("#8155: a preview names the bot that answered and leaves an engine notice in the engine’s words", () => {
+    const e = homes();
+    const { chat, june } = asked(e);
+    const task = () =>
+      e
+        .record()
+        .shell()
+        .tasks.find(({ id }) => id === chat)!;
+    e.ends(june, "failed", LIMIT);
+    expect(task().preview).toBe(LIMIT_LINE);
+    expect(task().teamPreviewBy).toBeUndefined();
+    e.answers(e.begin("pip", chat), "One flat so far");
+    expect(task().teamPreviewBy).toEqual({ botId: "pip" });
+  });
 
   it("#4322: tells the lead, who finishes with what it has, and a late answer after a plan's limit comes back", () => {
     const e = homes();

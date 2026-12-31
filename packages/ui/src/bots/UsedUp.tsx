@@ -15,7 +15,7 @@ import {
   type ConnectionState,
   type GatewayAccount,
 } from "@clawtrate/core";
-import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
@@ -39,65 +39,13 @@ import {
 } from "./runs-on-words.ts";
 import { EFFORT_LABEL, levelWord } from "./words.ts";
 
-/** The longest a timer can wait: past it, it fires at once. */
-export const MAX_WAIT_MS = 2 ** 31 - 1;
-
-/** The earliest of `resets` still after `now`; null with none, a limit given no time "for now". */
-export function nextReset(
-  resets: readonly (number | null | undefined)[],
-  now: number,
-): number | null {
-  const ahead = resets.filter((at): at is number => typeof at === "number" && at > now);
-  return ahead.length === 0 ? null : Math.min(...ahead);
-}
-
-/** A clock as `wakeAt` reads it: the time, and a wait that can be stopped. */
-export type WakeClock = { now(): number; after(ms: number, fn: () => void): () => void };
-
-const timers: WakeClock = {
-  now: () => Date.now(),
-  after: (ms, fn) => {
-    const timer = setTimeout(fn, ms);
-    return () => clearTimeout(timer);
-  },
-};
-
-/**
- * Calls `wake` once `at` has come, never before: each wait no longer than a timer can hold, and
- * the time read again whenever one ends, so a far reset or a timer that fires early waits on.
- * Returns the way to stop it.
- */
-export function wakeAt(at: number, wake: () => void, clock: WakeClock = timers): () => void {
-  let stop = () => {};
-  let stopped = false;
-  const arm = () => {
-    if (stopped) return;
-    const wait = at - clock.now();
-    if (wait <= 0) return wake();
-    stop = clock.after(Math.min(wait, MAX_WAIT_MS), arm);
-  };
-  arm();
-  return () => {
-    stopped = true;
-    stop();
-  };
-}
-
-/**
- * Now, every 30 seconds and again the moment the earliest of `resets` still ahead comes, so a
- * used-up card ends at its reset rather than at the next tick. A changed reset waits for the new
- * one; with none, nothing waits. Nothing is written when it wakes.
- */
-export function useNowUntil(resets: readonly (number | null | undefined)[]): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(timer);
-  }, []);
-  const next = nextReset(resets, now);
-  useEffect(() => (next === null ? undefined : wakeAt(next, () => setNow(Date.now()))), [next]);
-  return now;
-}
+export {
+  MAX_WAIT_MS,
+  nextReset,
+  useNowUntil,
+  wakeAt,
+  type WakeClock,
+} from "../usage/limit-clock.ts";
 
 /** The not-run card's Try again, as the card holds it: null where it has none. */
 export type Retry = {
@@ -180,8 +128,10 @@ export function UsedUp({
   accounts,
   connection,
   help,
+  askThere,
   retry,
   retryAfterMove,
+  retryUpdate,
   atReset = null,
   notTried = null,
   runNow,
@@ -199,8 +149,10 @@ export function UsedUp({
   connection: ConnectionState;
   /** The card's Get help, while the subscription it names is still the bot's. */
   help?: ReactNode;
+  askThere?: string | undefined;
   retry: Retry | null;
   retryAfterMove?: MoveRetry | undefined;
+  retryUpdate?: ReactNode;
   atReset?: AtReset | null;
   /** The try promised for the reset that didn't happen, and why; null for none. */
   notTried?: string | null;
@@ -274,7 +226,12 @@ export function UsedUp({
   // The selector caches by state. Use the same current destination as the button on each render.
   const transcripts = useClawtrateSelector((state) => state.transcripts);
   const here = other
-    ? nextHereLine({ transcripts, connection }, chat, providerName(other, accounts.accounts))
+    ? nextHereLine(
+        { transcripts, connection },
+        chat,
+        providerName(other, accounts.accounts),
+        "offer",
+      )
     : null;
   const hereId = useId();
   const tasksByBot = useClawtrateSelector((state) => state.tasksByBot);
@@ -284,7 +241,7 @@ export function UsedUp({
   // One write: the Runs on sheet's move, the bot's model kept.
   const move = async () => {
     if (other === undefined || moving) return;
-    if (leftOut(accounts, other, binding) === "ask") return setAsking(other);
+    if (leftOut(accounts, other, binding) !== undefined) return setAsking(other);
     setMoving(true);
     setError(null);
     const state = bridge.getState();
@@ -352,6 +309,7 @@ export function UsedUp({
   return (
     <div className="card fr-notice" data-testid="used-up" data-run={runId}>
       <p className="fr-name">{line}</p>
+      {askThere && <p className="fr-line">{askThere}</p>}
       {refused && (
         <p className="fr-line" role="alert">
           {refused}
@@ -386,6 +344,9 @@ export function UsedUp({
         <p className="fr-line" id={endsId} data-testid="move-ends-tries">
           {ends}
         </p>
+      )}
+      {retryUpdate && (movedTo !== undefined || offFree) && (
+        <p className="fr-line">{retryUpdate}</p>
       )}
       {canRetry && retry.atLimit}
       {runNow?.under}

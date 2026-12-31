@@ -6,7 +6,7 @@
     <!-- connect-src 'none': the fixture mode makes no requests of its own. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'none'; script-src 'self' 'sha256-QvgwsbC6h9ar0rXjrWBxucKZ+QNR1RZWnw7ojoD05hM=' 'sha256-2+bnXymGVtYdHESeAYbQI16HJk5mMwkQVUcNLrxtG6c='; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'"
+      content="default-src 'self'; img-src 'self' data: blob:; media-src 'self' data: blob:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'none'; script-src 'self' 'sha256-aZR7XwM+YjbMj54qOFDo6UScXj1B0G8RnHk8hNe5Loo=' 'sha256-m2FP+2WpbyvH2EYR/826/s29rTqWfNIN8XUDXVQWE+o='; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'"
     />
     <!-- Dark unless the script below finds a chosen theme. It sets the theme before the
          stylesheet and the bundle load, so the first frame is already the chosen one. -->
@@ -17,8 +17,17 @@
         let choice = new URLSearchParams(location.search).get("theme");
         let paint = null;
         try {
-          choice ??= localStorage.getItem("clawtrate.theme");
-          paint = JSON.parse(localStorage.getItem("clawtrate.paint") ?? "null");
+          const kept = (key) => localStorage.getItem(`clawtrate.${key}`);
+          const id = kept("draft-copy-id");
+          let from = { theme: kept("theme"), paint: kept("paint") };
+          // Another storage than the app's second copy is of, as when the browser emptied it: the
+          // page takes the copy's theme before it reads one (packages/ui/src/draft-copy.ts).
+          const copy = globalThis.clawtrateHost?.copiedTheme?.();
+          if (copy && copy.id !== id && (id !== null || (from.theme ?? from.paint) === null)) {
+            from = copy;
+          }
+          choice ??= from.theme;
+          paint = JSON.parse(from.paint ?? "null");
         } catch {
           // Storage can be unavailable, or hold something unreadable.
         }

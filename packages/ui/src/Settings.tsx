@@ -27,6 +27,7 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { focusUnmoved } from "./chat-focus.ts";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
+import { parseSettingAddress } from "@clawtrate/engine/wire";
 import { useUsageSection } from "./usage/UsageSection.tsx";
 import { backgroundFoot, backgroundUpdating, notYetOf } from "./background-engine.ts";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
@@ -546,6 +547,7 @@ export function Settings({
   }, []);
 
   const dot = connectionDot(connection, useWait(connection).stage);
+  const botsPaused = connection.status === "connected" && known.engineCopied?.state !== undefined;
   const toNav = (
     <BackTo name="Settings" label="Back to settings" data-b="to-nav" onClick={backToList} />
   );
@@ -638,6 +640,7 @@ export function Settings({
     toNav,
     announce,
     shown: sectionShown && section === "skills",
+    initial: initialSection === "skills" && initialRow ? parseSettingAddress(initialRow) : null,
     onClose,
   });
   const [aboutYou, holdAboutYou] = useAboutYou(connection, section === "general" && page === null);
@@ -659,8 +662,8 @@ export function Settings({
     connection,
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
-        <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {hereWords(connection, dot)}
+        <span className="status-dot" data-status={botsPaused ? "idle" : dot} aria-hidden="true" />
+        {botsPaused ? "Paused" : hereWords(connection, dot)}
       </span>
     ),
     toNav,

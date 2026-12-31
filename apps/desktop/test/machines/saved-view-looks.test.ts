@@ -4,7 +4,7 @@ import { initialState, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { existsSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import type * as FsPromises from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
@@ -14,6 +14,7 @@ import {
   savedTranscript,
   savedViews,
   type Pairing,
+  type SavedViews,
 } from "../../src/host/saved-view.ts";
 
 /** What was asked of the disk; while `held` is set, a write waits for it. */
@@ -104,6 +105,8 @@ const kept = (dir: string, pairing = HERE) =>
         return [record.task, { path, said: JSON.stringify(record.items) }] as const;
       }),
   );
+/** Whether it is the folder's own version, written once and holding no record. */
+const isVersion = (path: string) => basename(path) === "version";
 const chats = (count: number) => Array.from({ length: count }, (_, at) => `t${at}`);
 
 it("#7208: with 200 chats kept, answering in one looks at them once, then never again within the limit", async () => {
@@ -187,8 +190,33 @@ it("#7208: while the disk is slow one write waits, with the newest words, and a 
   free();
   await quit;
   expect(kept(dir).get("t0")!.said).toContain("The end.");
-  // The one under way and the one that waited.
-  expect(disk.writes.filter((path) => !path.includes("sidebar"))).toHaveLength(2);
+  // The one under way and the one that waited. The first of a folder also writes its version.
+  expect(disk.writes.filter((path) => !path.includes("sidebar") && !isVersion(path))).toHaveLength(
+    2,
+  );
+});
+
+it("#6447: ten saves write the folder's version once, before any record, and a second start writes it never", async () => {
+  const dir = tempDir("looks-");
+  const say = async (views: SavedViews, pairing: Pairing, from: number) => {
+    for (let second = from; second < from + 10; second++) {
+      views.keep(pairing, live(["t0"], { t0: `Second ${second}.` }), "t0");
+      await views.flush();
+    }
+  };
+  const views = savedViews(dir, box);
+  await say(views, HERE, 0);
+  expect(disk.writes.map(isVersion).indexOf(true)).toBe(0);
+  expect(disk.writes.filter(isVersion)).toHaveLength(1);
+  // A removed computer doesn't take it along.
+  await views.clear(HERE);
+  await say(views, OTHER, 10);
+  expect(disk.writes.filter(isVersion)).toHaveLength(1);
+  disk.writes = [];
+  await say(savedViews(dir, box), OTHER, 20);
+  expect(disk.writes.length).toBeGreaterThan(0);
+  expect(disk.writes.filter(isVersion)).toEqual([]);
+  expect(kept(dir, OTHER).get("t0")!.said).toContain("Second 29.");
 });
 
 it("#7208: files removed by somebody else make no other chat go", async () => {

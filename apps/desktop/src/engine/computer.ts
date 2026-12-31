@@ -35,10 +35,11 @@ export function computerOnPort(port: Port<ComputerRequest>, useActivity = false)
   const retired = new WeakSet<() => void>();
   const stamp = () => (current ? { session: current.session } : {});
   let reading: ((frame: ComputerPreview) => void) | undefined;
-  let pending: ((result: ComputerResult) => void) | undefined;
-  const cancel = () => {
+  let pending: ((result: ComputerResult, stopped?: boolean) => void) | undefined;
+  const counts = new Map<number, (result: ComputerResult) => void>();
+  const cancel = (stopped = false) => {
     reading?.({ status: "failed" });
-    pending?.({ status: "failed" });
+    pending?.({ status: "failed" }, stopped);
   };
   const close = () => {
     cancel();
@@ -48,7 +49,7 @@ export function computerOnPort(port: Port<ComputerRequest>, useActivity = false)
     const old = current!;
     current = undefined;
     retired.add(old.stop);
-    cancel();
+    cancel(true);
     return old;
   }
   function activity(actor: ComputerActivity | null) {
@@ -65,7 +66,10 @@ export function computerOnPort(port: Port<ComputerRequest>, useActivity = false)
     if (reply?.type === "computer-stopped" && current && reply.session === current.session)
       retire().stop();
     if (reply?.type === "computer-frame" && reply.id === view) reading?.(reply.frame);
-    if (reply?.type === "computer-result" && reply.id === next) pending?.(reply.result);
+    if (reply?.type === "computer-result") {
+      counts.get(reply.id)?.(reply.result);
+      if (reply.id === next) pending?.(reply.result);
+    }
   });
   return {
     close,
@@ -87,14 +91,23 @@ export function computerOnPort(port: Port<ComputerRequest>, useActivity = false)
         return Promise.resolve({ status: "failed" });
       return new Promise((resolve) => {
         const timer = setTimeout(close, 30000);
-        pending = (result) => {
+        const id = ++next;
+        pending = (result, stopped) => {
           clearTimeout(timer);
           signal.removeEventListener("abort", close);
           pending = undefined;
-          resolve(result);
+          if (!stopped || action.action !== "type") return resolve(result);
+          // Release the port now. Only this call can still receive its count.
+          const deadline = setTimeout(() => finish(result), 250);
+          function finish({ typed }: ComputerResult) {
+            clearTimeout(deadline);
+            counts.delete(id);
+            resolve({ status: "failed", ...(typed && { typed }) });
+          }
+          counts.set(id, finish);
         };
         signal.addEventListener("abort", close, { once: true });
-        port.postMessage({ type: "computer", id: ++next, action, ...stamp() });
+        port.postMessage({ type: "computer", id, action, ...stamp() });
       });
     },
   };
@@ -163,8 +176,9 @@ export function serveComputer(port: Port<ComputerReply>, host: ComputerHost): ()
     if (request?.type !== "computer" || active) return;
     const call = (active = new AbortController());
     const reply = (result: ComputerResult) => {
-      if (active !== call) return;
-      active = undefined;
+      if (active === call) active = undefined;
+      else if (stopped || request.action.action !== "type") return;
+      else result = { status: "failed", typed: result.typed };
       port.postMessage({ type: "computer-result", id: request.id, result });
     };
     void host.perform(request.action, call.signal).then(reply, () => reply({ status: "failed" }));

@@ -8,17 +8,20 @@
 import {
   DRAFT_DISCARD_EMOJI,
   drawsDraftCard,
+  gatewayStamp,
   HostReplyLost,
   MAX_OUTBOX,
   namesOutgoing,
   newSendId,
   refusedWeekLimit,
   saidErrorRows,
+  sameStamp,
   takenBackSend,
   unansweredSend,
   unsureSend,
   type MessageReaction,
   type OutgoingMessage,
+  type Task,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
@@ -40,7 +43,8 @@ import {
 } from "react";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
 import { haptic } from "./haptics.ts";
-import { newDraft } from "./routines/draft.ts";
+import { composing } from "./held-keys.ts";
+import { newDraft, type Draft } from "./routines/draft.ts";
 import { Editor, type EditorTarget } from "./routines/Editor.tsx";
 import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { pressPlace } from "./press-place.ts";
@@ -63,12 +67,18 @@ import {
 } from "./Composer.tsx";
 import { endWhy, sayWhy, type Why } from "./draft-why.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
+import { savedViewer } from "./saved-answers.ts";
+import { withoutSent } from "./secret-draft.ts";
 import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
+import { SentLinkActionsContext } from "./ThreadLink.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
 import { MessageWords } from "./MessageBoundary.tsx";
+import { sentText } from "./menu-rows.ts";
 import { NewerNote } from "./search/found.tsx";
+import { ChatOrigin } from "./chat-origin.ts";
+import { OpenTaskContext } from "./cards/context.tsx";
 import { useMessageFiles } from "./MessageFiles.tsx";
 import { WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { saveFilesWord } from "./message-files.ts";
@@ -94,6 +104,8 @@ import {
   replyQuoteWords,
   userCut,
   type CutRef,
+  BRANCH_TASK,
+  branchReplies,
   type MessageRef,
 } from "./message-words.ts";
 
@@ -107,6 +119,7 @@ const LONG_PRESS_SLOP = 10;
 
 type MessageEnv = {
   taskKey: string;
+  branchBot?: string | undefined;
   transcript: Transcript;
   botName: string;
   /** This person may write in the chat: reacting and replying are offered. */
@@ -122,15 +135,24 @@ type MessageEnv = {
   announce: (text: string) => void;
   /** The bot a routine made from this person's message is for, where they may (`routineBotOf`). */
   routineBot?: string | null | undefined;
+  /** The engine keeps the files a routine is given. */
+  keepsFiles?: boolean | undefined;
+  /** The chat it is, also while no list has it: whose files such a routine's words may name. */
+  task?: Task | undefined;
 };
 
 const MessageContext = createContext<MessageEnv | null>(null);
 // The toolbar and the speaker's name do not depend on the stream of text in this chat.
 // Only quotes and the open thread need the whole transcript.
-type MessageControls = Omit<MessageEnv, "transcript" | "connected" | "routineBot"> & {
+type MessageControls = Omit<MessageEnv, "transcript" | "connected" | "routineBot" | "task"> & {
   reactions: Transcript["reactions"];
-  /** Opens the routine editor with these words (#5961); absent where no routine can be made. */
-  makeRoutine?: ((words: string) => void) | undefined;
+  branch?: ((messageId: string) => Promise<void>) | undefined;
+  replies: ReadonlySet<string> | undefined;
+  /**
+   * Opens the routine editor with these words and the files of the message `filesOf` (#5961); absent
+   * where no routine can be made.
+   */
+  makeRoutine?: ((words: string, filesOf?: string) => void) | undefined;
 };
 const ControlsContext = createContext<MessageControls | null>(null);
 const RepliesContext = createContext<ReadonlyMap<string, Replies> | null>(null);
@@ -144,31 +166,85 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
     openThread,
     announce,
     routineBot,
+    keepsFiles,
     transcript: { reactions },
   } = env;
   const bridge = useBridge();
   const [routine, setRoutine] = useState<EditorTarget | null>(null);
+  const press = useRef(0);
+  const notice = useContext(SentLinkActionsContext)?.notice;
   const makeRoutine = useMemo(
     () =>
       routineBot
-        ? (text: string) => {
-            const { routines } = bridge.getState();
+        ? (text: string, filesOf?: string) => {
+            const { routines, connection } = bridge.getState();
+            const stamp = gatewayStamp(connection);
             const blank = newDraft(
               routineBot,
               routines.routines,
               Date.now(),
               routines.omitted === 0,
             );
-            setRoutine({
-              mode: "new",
-              botId: routineBot,
-              from: { ...blank, text },
-              source: { chat: taskKey },
-            });
+            const mine = ++press.current;
+            const open = (more: Pick<Draft, "files"> = {}) =>
+              setRoutine({
+                mode: "new",
+                botId: routineBot,
+                from: { ...blank, text, ...more },
+                source: { chat: taskKey },
+              });
+            if (filesOf === undefined) return open();
+            const failed = (reason: string) => {
+              const title = "Couldn't make a routine.";
+              if (notice) notice({ title, reason });
+              else announce(`${title} ${reason}`);
+            };
+            bridge
+              .invoke({ type: "readMessageFiles", key: taskKey, messageId: filesOf, stamp })
+              .then(
+                (files) => {
+                  if (press.current !== mine) return;
+                  // The files are those of the engine that was asked, as it was connected then.
+                  const now = bridge.getState().connection;
+                  if (!sameStamp(gatewayStamp(now), stamp) || now.hello !== connection.hello)
+                    return failed("The connection changed meanwhile. Try again.");
+                  open({ files });
+                },
+                (error: unknown) => {
+                  if (press.current === mine)
+                    failed(error instanceof Error ? error.message : String(error));
+                },
+              );
           }
         : undefined,
-    [routineBot, bridge, taskKey],
+    [routineBot, bridge, taskKey, announce, notice],
   );
+  const open = useContext(OpenTaskContext);
+  const captureChat = useContext(ChatOrigin);
+  const { branchBot, connected } = env;
+  const branching = useRef(false);
+  const branch = useMemo(() => {
+    if (!branchBot || !connected || !canOperate || !open) return;
+    return async (messageId: string) => {
+      if (branching.current) return;
+      branching.current = true;
+      const stillHere = captureChat();
+      try {
+        const { key } = await bridge.invoke({ type: "branchTask", key: taskKey, messageId });
+        if (stillHere()) open(branchBot, key, "compose");
+      } catch (error) {
+        announce(error instanceof Error ? error.message : String(error));
+      } finally {
+        branching.current = false;
+      }
+    };
+  }, [branchBot, connected, canOperate, open, bridge, taskKey, announce, captureChat]);
+  const replies = useMemo(
+    () => branch && branchReplies(env.transcript),
+    [branch, env.transcript.items],
+  );
+  // Another chat, or none: a press that still waits for its files opens nothing.
+  useEffect(() => () => void press.current++, [makeRoutine]);
   const closeRoutine = useCallback(() => setRoutine(null), []);
   const controls = useMemo(
     () => ({
@@ -179,9 +255,24 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
       openThread,
       announce,
       reactions,
+      branch,
+      replies,
       makeRoutine,
+      keepsFiles,
     }),
-    [taskKey, botName, canOperate, canReact, openThread, announce, reactions, makeRoutine],
+    [
+      taskKey,
+      botName,
+      canOperate,
+      canReact,
+      openThread,
+      announce,
+      reactions,
+      makeRoutine,
+      branch,
+      replies,
+      keepsFiles,
+    ],
   );
   // Most chats have no threads. Leave their links asleep as each token arrives.
   const threads = threadsOf(env.transcript);
@@ -193,7 +284,12 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
         </RepliesContext.Provider>
       </ControlsContext.Provider>
       {routine && (
-        <RoutineFromMessage target={routine} onClose={closeRoutine} announce={announce} />
+        <RoutineFromMessage
+          target={routine}
+          chat={env.task}
+          onClose={closeRoutine}
+          announce={announce}
+        />
       )}
     </MessageContext.Provider>
   );
@@ -205,10 +301,13 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
  */
 function RoutineFromMessage({
   target,
+  chat,
   onClose,
   announce,
 }: {
   target: EditorTarget;
+  /** The message's chat, whose files the words may name. */
+  chat: Task | undefined;
   onClose: () => void;
   announce: (text: string) => void;
 }) {
@@ -217,6 +316,7 @@ function RoutineFromMessage({
     <Editor
       state={state}
       target={target}
+      openChat={chat ?? null}
       onClose={onClose}
       onSaved={() => {
         onClose();
@@ -481,6 +581,10 @@ function nearestFree(
   return best;
 }
 
+/** Said, and shown under the reply for a moment. */
+const ANSWER_SAVED = "Answer saved. It's in Search, under Saved.";
+const SAVED_NOTE_MS = 4000;
+
 /**
  * React, reply and more, shown beside a message while it is hovered, while focus is in
  * them, or after a touch and hold. One tab stop: Left and Right move between them. A message with
@@ -506,6 +610,12 @@ export function MessageActions({
   const reads = useWholeReadsContext();
   const bridge = useBridge();
   const [menu, setMenu] = useState<null | "react" | "more">(null);
+  const [saveNote, setSaveNote] = useState<null | "saved" | "failed">(null);
+  useEffect(() => {
+    if (saveNote !== "saved") return;
+    const timer = setTimeout(() => setSaveNote(null), SAVED_NOTE_MS);
+    return () => clearTimeout(timer);
+  }, [saveNote]);
   const [place, setPlace] = useState<Placement | null>(null);
   const [held, setHeld] = useState(false);
   const [hovered, setHovered] = useState(false);
@@ -996,7 +1106,12 @@ export function MessageActions({
         copy(
           text,
           "text",
-          htmlOfMarkdown(text, of.role === "user" ? typedMarkup() : readReplyTags),
+          htmlOfMarkdown(
+            text,
+            of.role === "user" ? typedMarkup() : readReplyTags,
+            of.role === "user",
+            true,
+          ),
         ),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
@@ -1015,15 +1130,57 @@ export function MessageActions({
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
   const givers = message && touch ? badgesOf(message, env).filter(({ others }) => others) : [];
   const { makeRoutine } = env;
-  const forRoutine = message?.routine;
+  const filesOf = message?.routineFiles ? messageId : undefined;
+  const forRoutine = filesOf === undefined || env.keepsFiles ? message?.routine : undefined;
+  const saved: MenuEntry[] = [];
+  if (menu === "more" && message?.role === "assistant" && message.text.trim()) {
+    const state = bridge.getState();
+    const { connection } = state;
+    const chat = state.transcripts[env.taskKey];
+    const item = chat?.items.find((each) => each.messageId === messageId);
+    if (
+      savedViewer(state) &&
+      connection.canOperate &&
+      chat?.status === "ready" &&
+      !chat.behind &&
+      item?.answerToSave &&
+      (item.runId === undefined ||
+        chat.runs.some((run) => run.id === item.runId && run.state === "completed"))
+    ) {
+      const { gatewayId, target, hello } = connection;
+      saved.push(
+        more("Save answer", () => {
+          setSaveNote(null);
+          void bridge
+            .invoke({
+              type: "saveAnswer",
+              stamp: { gatewayId, target, hello },
+              messageId,
+              saved: true,
+            })
+            .then(
+              () => {
+                setSaveNote("saved");
+                env.announce(ANSWER_SAVED);
+              },
+              () => setSaveNote("failed"),
+            );
+        }),
+      );
+    }
+  }
   const moreEntries: MenuEntry[] = [
     ...givers.map((each) => ({ kind: "line" as const, text: reactionName(each, false) })),
     ...(givers.length > 0 ? [{ kind: "rule" as const }] : []),
     ...(message
       ? [
+          ...(env.replies?.has(messageId)
+            ? [more(BRANCH_TASK, () => void env.branch?.(messageId))]
+            : []),
           more("Copy text", () => void copyWhole(message)),
+          ...saved,
           ...(forRoutine !== undefined && makeRoutine
-            ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine))]
+            ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine, filesOf))]
             : []),
           more("Copy message ID", () => void copy(messageId, "message ID")),
         ]
@@ -1031,7 +1188,7 @@ export function MessageActions({
     ...(files ? [more(saveFilesWord(files.count), files.save)] : []),
   ];
 
-  return (
+  const actions = (
     <div
       ref={bar}
       className="msg-actions"
@@ -1104,6 +1261,21 @@ export function MessageActions({
         />
       )}
     </div>
+  );
+  return (
+    <>
+      {actions}
+      {saveNote === "saved" && (
+        <p className="load-note" data-tone="quiet" aria-hidden="true">
+          {ANSWER_SAVED}
+        </p>
+      )}
+      {saveNote === "failed" && (
+        <p className="load-note" role="alert">
+          Couldn't save this answer.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -1417,6 +1589,7 @@ export function ThreadView({
   const env = useMessages();
   const bridge = useBridge();
   const workMachines = useClawtrateSelector((state) => state.workMachines);
+  const runsHeld = useClawtrateSelector((state) => state.runsHeld === true);
   const text = useSyncExternalStore(onThreadDraft, () => readDraft(draftKey));
   const setText = (next: string | ((current: string) => string)) => {
     writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
@@ -1441,13 +1614,12 @@ export function ThreadView({
     const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
     const settle = (send: KeptSend, became: Became) => {
       // Ended before the box was emptied: its words are there still.
-      const box = readDraft(draftKey).trimStart();
-      const there = !send.emptied && box.startsWith(send.text);
+      const there = !send.emptied && readDraft(draftKey).startsWith(send.text);
       if (became.found !== "sent") {
         if (there) sayWhy(draftKey, whyCameBack(became));
         else putBack(send.at, send.text, whyCameBack(became));
       } else if (there) {
-        writeDraft(draftKey, box.slice(send.text.length).trimStart());
+        writeDraft(draftKey, withoutSent(draftKey, send.text));
         threadListeners.forEach((listener) => listener());
       }
       return null;
@@ -1547,13 +1719,11 @@ export function ThreadView({
   const stopping = run?.state === "stopping";
   const asking = questionPending(transcript, run);
   const send = async (pastWeek = false) => {
-    const body = text.trim();
+    const body = sentText([], text);
     if (!body) return;
     const [sendId, pressed] = [newSendId(), Date.now()];
     const none = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
-    const kept = engine
-      ? keepSend(draftKey, { id: sendId, at: pressed, text: body, ...none })
-      : null;
+    const kept = engine ? keepSend(draftKey, { id: sendId, at: pressed, text, ...none }) : null;
     endWhy(draftKey);
     setText("");
     kept?.emptied();
@@ -1646,7 +1816,8 @@ export function ThreadView({
       onKeyDown={(event) => {
         if (event.key === "Escape") {
           event.stopPropagation();
-          onClose();
+          // An input method's Escape ends its suggestion, not the thread (#7272).
+          if (!composing(event)) onClose();
         }
       }}
     >
@@ -1693,6 +1864,7 @@ export function ThreadView({
                 by={namedAfter(message, pending[index - 1])}
                 closed={!env.canOperate}
                 machines={workMachines}
+                runsHeld={runsHeld}
                 taskKey={env.taskKey}
                 stopping={stopping}
                 asking={asking}
@@ -1752,8 +1924,7 @@ export function ThreadView({
               data-keeps-words=""
               onChange={(event) => setText(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Enter" || event.shiftKey || event.nativeEvent.isComposing)
-                  return;
+                if (event.key !== "Enter" || event.shiftKey || composing(event)) return;
                 event.preventDefault();
                 // A held key sends nothing (#5578), such as words that came back refused.
                 if (!event.repeat) void send();

@@ -20,6 +20,7 @@ export const contentShape = modifier("contentShape");
 export const controlSize = modifier("controlSize");
 export const disabled = modifier("disabled");
 export const environment = modifier("environment");
+export const fixedSize = modifier("fixedSize");
 export const font = modifier("font");
 export const foregroundStyle = modifier("foregroundStyle");
 export const frame = modifier("frame");

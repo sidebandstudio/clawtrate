@@ -34,6 +34,7 @@ import {
   machineNote,
   machineRunsOnLine,
   moveSheet,
+  useWhatStays,
   type MoveChoice,
   WORKS_ON_WORDS as W,
 } from "./works-on-words.ts";
@@ -224,6 +225,7 @@ function MoveSheet({
     accounts,
     connection,
     picked,
+    stays: useWhatStays(bridge.invoke, bot, to),
     nameOf: providerName,
   });
   // Why the bot can't have it: only bots on some models can use a Google account.

@@ -1,11 +1,13 @@
 import { threadLinkMarkdown } from "@clawtrate/core";
-import { describe, expect, it } from "vitest";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { describe, expect, it, vi } from "vitest";
 import { createSecrets } from "../src/host/secrets.ts";
 import {
   besideLink,
   besideShown,
   carriesCredential,
   columnWidths,
+  createStreamingMarkdown,
   COLUMN_WIDTH,
   LINK_JOINER,
   linkPlace,
@@ -15,6 +17,8 @@ import {
   spokenText,
   type Inline,
 } from "../src/markdown.ts";
+
+vi.mock("mdast-util-from-markdown", { spy: true });
 
 // Private and link-local addresses are built from their parts, so no tracked file writes one
 // out (test/addresses.test.ts).
@@ -36,6 +40,41 @@ function spoken(markdown: string, redact = (text: string) => text): string | nul
 }
 
 describe("the bot's markdown on iOS", () => {
+  it("#8287: streaming fences match a full parse at every cut and after corrections", () => {
+    const parse = createStreamingMarkdown();
+    for (const reply of [
+      "Before\n\n```ts\nconst a = 1;\n\n  b\n``\n```\n\nAfter",
+      "~~~~~ lang\na\nb\nc\n~~~\n\nd\n~~~~~~\t\n```\na\nb\nc\nd\n```",
+      "- list\n  ```\n  first\n  second\n  third\n  fourth\n  ```\n- next",
+      "> 1. ~~~\r\n>    one\r\n>    two\r\n>    three\r\n>    ~~~\r\nnext",
+      "  ````\n a\n  b\n   c\n\td\n   ````\n",
+      "    ```\n    a\n    b\n    c\n    ```",
+      "> ~~~\n> a\n> b\n> c\n>\n> \nno quote\n",
+      "~~~\n\n\n\n\n\n~~~ more\n~~~\n",
+      "[earlier][link]\n\n~~~\na\nb\nc\nd\n~~~\n\n[link]: https://example.com",
+    ]) {
+      for (let i = 0; i <= reply.length; i++) {
+        const text = reply.slice(0, i);
+        expect(parse(text), JSON.stringify(text)).toEqual(parseMarkdown(text));
+      }
+    }
+    for (const text of ["~~~\na\nb\nc\nd", "~~~\nX\nb\nc\nd!", "~~~\na", "New **reply**"])
+      expect(parse(text)).toEqual(parseMarkdown(text));
+  });
+
+  it("#8287: the parser reads the same amount on an append after 100 or 3,000 lines", () => {
+    const read = vi.mocked(fromMarkdown);
+    for (const n of [100, 3000]) {
+      const parse = createStreamingMarkdown();
+      const line = "const value = compute(input);\n";
+      const text = "```ts\n" + line.repeat(n);
+      parse(text);
+      read.mockClear();
+      expect(parse(text + "x")).toEqual([{ t: "code", text: line.repeat(n) + "x" }]);
+      expect(read.mock.calls.map(([source]) => source)).toEqual(["```ts\n" + line.repeat(2) + "x"]);
+    }
+  });
+
   it("F-671: a copied link survives Markdown and the person's other formatting stays literal", () => {
     const link = { gateway: "a".repeat(64), key: "agent:otto:café and tea" };
     const written = threadLinkMarkdown(link, "A [long] `title` | here")!;
