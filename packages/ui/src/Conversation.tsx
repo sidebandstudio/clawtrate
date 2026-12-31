@@ -40,6 +40,7 @@ import {
   isActive,
   isTerminal,
   lastSaidItem,
+  listedBots,
   LIVE_UPDATES_NOT_STARTED,
   mainTaskKey,
   noReplyWords,
@@ -3794,6 +3795,8 @@ export function Conversation({
           body={connection.engine ? null : "Loading this gateway's bots."}
           busy
         />
+      ) : listedBots({ bots, tasksByBot }).length > 0 ? (
+        <EmptyState title="Choose a bot" body={null} />
       ) : (
         <EmptyState
           title={cantMakeBots ? NO_BOTS_WORDS.title : "No bots to show"}

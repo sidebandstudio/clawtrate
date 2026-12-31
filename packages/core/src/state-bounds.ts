@@ -3119,6 +3119,11 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       waitsForAllow: FLAG,
       reason: text(MAX_MOVE_REASON_CHARS),
       cantGo: ID,
+      unfinished: object<NonNullable<EngineMove["unfinished"]>>()({
+        engineId: ID,
+        botId: ID,
+        createdAt: NUMBER,
+      }),
     }),
   }),
   engineUpdate: union<EngineUpdateState, "phase">("phase")({

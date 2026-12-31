@@ -45,6 +45,7 @@ export const MOVE_WORDS = {
       ? `It runs on ${here} whenever ${here} is connected to ${to}.`
       : `They run on ${here} whenever ${here} is connected to ${to}.`,
   moveAgain: "Move again",
+  openUnfinished: "Open unfinished bot",
   done: "Done",
   close: "Close",
   startFailed: "Couldn't start the move. Try again.",
