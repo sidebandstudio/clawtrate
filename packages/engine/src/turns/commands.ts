@@ -1269,9 +1269,9 @@ function settledHandoff(state: StateView, turn: Turn, status: string): NewEvent[
 
 /**
  * On the task whose `message_bot` call started `turn`, its handoff's first: how that run ended, as
- * the call's item says it from then on (`StateView.targetEnd`). One that finished with no words is
- * told as ended with no reply. Nothing for any other that finished: its reply is told once a call is
- * given it (`handoff.replied`), or is a message of its own.
+ * the call's item says it from then on (`StateView.targetEnd`). One that finished with no words
+ * and no file is told as ended with no reply. Nothing for any other that finished: its words are told
+ * once a call is given them (`handoff.replied`), or are a message of its own.
  */
 function endedTarget(state: StateView, turn: Turn, status: string, retryable: boolean): NewEvent[] {
   // A person's message handed to the bot: each attempt of its run, a retry's too, but a failure
@@ -1282,8 +1282,9 @@ function endedTarget(state: StateView, turn: Turn, status: string, retryable: bo
   if (handed && (retryable || status === "finished")) return [];
   if (handoff?.tool === "start_task" || handoff?.taskId !== turn.taskId) return [];
   if (status !== "finished") return targetEnded(state, handoff, status);
-  const said = replyWords(state.messageBotReply(handoff.sourceTaskId, turn.taskId));
-  return said === "" ? targetEnded(state, handoff, "no-reply") : [];
+  const said = state.messageBotReply(handoff.sourceTaskId, turn.taskId);
+  const replied = replyWords(said) !== "" || said.some((message) => message.file !== null);
+  return replied ? [] : targetEnded(state, handoff, "no-reply");
 }
 
 /** On the task `handoff` came from: how the run of the task it started ended, as `end`. */

@@ -661,6 +661,16 @@ describe("what a message_bot call asked (#3844)", () => {
     return before[0];
   };
 
+  /** A file with no caption, handed over by the run at work in `taskId`. */
+  const sendFile = (e: ReturnType<typeof handoffs>, taskId: string) =>
+    e.commit("file.send", {
+      taskId,
+      name: "flats.csv",
+      type: "text/csv",
+      size: 10,
+      hash: "a".repeat(64),
+    });
+
   for (const [name, replyBack, words] of [
     ["said nothing, for a call that waits", false, ""],
     ["said nothing, for a call that didn't wait", true, ""],
@@ -705,6 +715,37 @@ describe("what a message_bot call asked (#3844)", () => {
       ]);
       expect(says(e, ada)).toBe("no-reply");
     }
+  });
+
+  for (const [name, replyBack, late] of [
+    ["a call that waits", false, false],
+    ["a call that didn't wait", true, false],
+    ["a call whose wait ended before", false, true],
+  ] as const)
+    it(`#6331: the bot's run finished with only a file, for ${name}: the call says no end, as told live, read again and after a restart`, () => {
+      const e = handoffs();
+      const { ada, bo } = asked(e, replyBack);
+      e.commit("turn.begin", { turnId: bo.turnId });
+      if (late) e.commit("handoff.late", { taskId: bo.taskId });
+      sendFile(e, bo.taskId);
+      const { events } = e.commit("turn.end", { turnId: bo.turnId, status: "finished" });
+      expect(toldAda(events, ada)).toEqual([]);
+      const live = call(e, ada.turnId, { status: "completed", startedTaskId: bo.taskId });
+      expect(live).not.toHaveProperty("targetEnd");
+      expect(says(e, ada)).toBeUndefined();
+    });
+
+  it("#6331: a file the bot sends in a later run is no reply of the run that finished with nothing said", () => {
+    const e = handoffs();
+    const run = asked(e);
+    const { ada, bo } = run;
+    ends(e, run, "finished");
+    const { events } = e.commit("message.send", { taskId: bo.taskId, text: "The list?" });
+    const turnId = String(events.find((event) => event.kind === "message.sent")?.payload.turnId);
+    e.commit("turn.begin", { turnId });
+    sendFile(e, bo.taskId);
+    e.commit("turn.end", { turnId, status: "finished" });
+    expect(says(e, ada)).toBe("no-reply");
   });
 
   it("#6331: the bot's words that can't come back, as the chat that asked is archived, are not called no reply", () => {

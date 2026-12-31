@@ -134,13 +134,16 @@ export const TURNS = `SELECT turns.*, ${HANDED} AS handed, ${HANDOFFS} AS handof
 /**
  * How the run a `message_bot` call's message started ended (`WorkItem.targetEnd`), from the handoff
  * `h` and its task `t`: its first turn's end; `replied` only once a call was given its words, and
- * `no-reply` once it finished with none to give. One a Stop cancelled before it began left no turn.
+ * `no-reply` once it finished with no words and no file. One a Stop cancelled before it began left no
+ * turn.
  */
 const TARGET_END = `CASE WHEN h.tool <> 'message_bot' OR t.id IS NULL THEN NULL
     WHEN h.stop = 'cancelled' THEN 'stopped'
     ELSE (SELECT CASE WHEN r.status IN ('failed', 'stopped') THEN r.status
       WHEN r.status = 'finished' AND h.reply_back = ${REPLY_GIVEN} THEN 'replied'
-      WHEN r.status = 'finished' AND NOT ${saidWords("h.task_id", "r.id")} THEN 'no-reply' END
+      WHEN r.status = 'finished' AND NOT ${saidWords("h.task_id", "r.id")}
+        AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.task_id = h.task_id AND m.turn_id = r.id
+          AND m.role = 'bot' AND m.file_json IS NOT NULL) THEN 'no-reply' END
       FROM turns r WHERE r.id = h.turn_id) END`;
 
 /**
