@@ -199,6 +199,8 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
       workspacesNotFound: 0,
       filesUnreadable: 0,
       unreadableSchedules: 0,
+      skillsOff: 0,
+      skillFolders: 0,
     };
     const counted = [
       ...skipped.filter((entry) => owns(entry.bot)),

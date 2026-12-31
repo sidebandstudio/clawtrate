@@ -48,7 +48,6 @@ import {
   WEB_ASK_CHARS,
   webAsk,
 } from "@clawtrate/core";
-import { BOT_MESSAGES_LABEL } from "../bots/bot-messages.ts";
 import { askedByRule } from "../bots/rule-words.ts";
 import { allowedOn, engineMachine, machineName } from "../format.ts";
 import { THREAD_STATE_WORDS } from "../thread-links.ts";
@@ -1036,7 +1035,8 @@ function notSentLine(
  * and nothing else in the record marks this reason, so it is known by its sentence. The name in it
  * is the bot's at the time, which may have changed since.
  */
-const NOT_ALLOWED = /^You can't message .+\.$/u;
+export const messagingRefused = (card: BotMessageCard) =>
+  !!card.error && /^You can't message .+\.$/u.test(card.error);
 
 /**
  * What the open card says came back from the recipient, for every state but Working, and Replied when
@@ -1090,8 +1090,7 @@ export function botMessageNote(
     case "not-sent":
       return notSentLine(approvalOf(card.approvalId, approvals), s, run);
     case "refused":
-      if (card.error && NOT_ALLOWED.test(card.error))
-        return `${s} can't message ${r}. To allow it, open ${r}'s settings, ${BOT_MESSAGES_LABEL}.`;
+      if (messagingRefused(card)) return `${r} didn't allow messages from ${s}.`;
       return card.error || "The call failed.";
     case "unknown":
       return senderStopped(run)

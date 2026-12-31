@@ -598,8 +598,11 @@ export function startNotifications(options: {
   clearTimer(handle: unknown): void;
   /** The switches or the system's answer changed. */
   changed(snapshot: NotificationsSnapshot): void;
-  /** The person chose a notification: bring the window forward; it takes the target. */
-  chosen(): void;
+  /**
+   * The person chose a notification: bring the window forward; it takes the target. `late`: what a
+   * choice waited for has come. The window came with the click, so it only takes the target.
+   */
+  chosen(late: boolean): void;
   /** The person chose a notification whose computer is reconnecting: bring the window forward. */
   comeForward?(): void;
   /** That computer didn't answer in time: the window, if there is one, says so where it is. */
@@ -935,7 +938,7 @@ export function startNotifications(options: {
   };
 
   // A menu choice uses the same handoff even when the system shows no notifications.
-  const choose = (target: NoticeTarget, homeId?: string, earlier = false) => {
+  const choose = (target: NoticeTarget, homeId?: string, late = false, earlier = false) => {
     if (stopped) return;
     dropChoice();
     if (options.homes) {
@@ -949,7 +952,7 @@ export function startNotifications(options: {
       homeId = id;
     }
     pending = { target, homeId, earlier };
-    options.chosen();
+    options.chosen(late);
   };
 
   const targetOf = (notice: RequestNotice): NoticeTarget => ({
@@ -962,6 +965,10 @@ export function startNotifications(options: {
   });
   const stateOf = (notice: RequestOf): NoticeState | undefined =>
     options.homes ? options.homes.homeClients().get(notice.homeId ?? "")?.state : options.current();
+  const canOpen = (notice: RequestNotice) => {
+    const state = stateOf(notice);
+    return state !== undefined && noticeStillOpens(targetOf(notice), state);
+  };
   // A request from an earlier launch opens its chat only once known to be open. The window
   // comes with the click alone: a later list can still confirm a waiting choice.
   const chooseOnceRead = (notice: RequestNotice, earlier: boolean) => {
@@ -972,7 +979,7 @@ export function startNotifications(options: {
     const state = stateOf(notice);
     if (state && noticeStillOpens(targetOf(notice), state)) {
       if (!earlier || noticeRequestOpen(notice, state))
-        choose(targetOf(notice), notice.homeId, earlier);
+        choose(targetOf(notice), notice.homeId, false, earlier);
       else options.comeForward?.();
       return;
     }
@@ -992,8 +999,15 @@ export function startNotifications(options: {
     return state !== undefined && rowsReadOn(state) === null;
   };
   /** Opens what `notice` is about, or waits a moment for its computer to be back. */
-  const openNotice = (notice: RequestNotice) =>
-    reconnects(notice) ? chooseOnceRead(notice, false) : choose(targetOf(notice), notice.homeId);
+  const openNotice = (notice: RequestNotice) => {
+    if (reconnects(notice)) return chooseOnceRead(notice, false);
+    // Its chat is gone: nothing opens, also none chosen before it, and the window still comes.
+    if (!stopped && !canOpen(notice)) {
+      pending = null;
+      options.comeForward?.();
+    }
+    choose(targetOf(notice), notice.homeId);
+  };
   /** What waits opens if it still asks, on the same engine; a computer removed ends the wait. */
   const openWaitingChoice = () => {
     if (!waitingChoice) return;
@@ -1010,7 +1024,7 @@ export function startNotifications(options: {
     dropChoice();
     if (used || away) return;
     if (earlier ? !noticeRequestOpen(notice, state) : requestSettled(notice, state)) return;
-    choose(targetOf(notice), notice.homeId, earlier);
+    choose(targetOf(notice), notice.homeId, true, earlier);
   };
   const done = (kept: Kept) => {
     kept.gone = true;
@@ -2010,7 +2024,11 @@ export function startNotifications(options: {
     },
     /** The bot whose conversation is on screen, from the window; anything else is none. */
     showing(raw: unknown): void {
-      showing = raw === null ? null : parseBotId(raw);
+      const now = raw === null ? null : parseBotId(raw);
+      // The person went to another bot: what they chose before no longer takes them away from it.
+      if (now !== null && showing !== null && now !== showing && waitingChoice)
+        waitingChoice.used = true;
+      showing = now;
     },
     atChat(key: string): void {
       if (!mac) return;
