@@ -83,7 +83,8 @@ const transcript = (run: Run, progress = false) => {
   } as unknown as Transcript;
 };
 
-async function mount(run: Run, engine: string | null = null) {
+const retryOn = { subscription: "work", worksOn: null };
+async function mount(run: Run, engine: string | null = null, retryTargets = true, hidden = false) {
   const invoked: BridgeCommand[] = [];
   const connection = {
     ...initialState.connection,
@@ -91,9 +92,17 @@ async function mount(run: Run, engine: string | null = null) {
     engine: true as const,
     computer: "this Mac",
     connectedAt: NOW,
+    retryTargets,
     ...(engine !== null && { gatewayId: engine }),
   };
-  const state = { ...initialState, connection, bots: [OTTO] };
+  const bindings = [{ botId: OTTO.id, provider: "codex", account: "codex:work" }];
+  const state = {
+    ...initialState,
+    connection,
+    bots: [OTTO],
+    ...(!hidden && { workMachines: [] }),
+    accounts: { ...initialState.accounts, bindings },
+  };
   const bridge = {
     info: { kind: "desktop", version: "test", engine: true },
     getState: () => state,
@@ -145,12 +154,30 @@ describe("a run the engine stopped when it restarted", () => {
     expect(lines[0]!.findAllByType("button").map(words)).toEqual(["Try again"]);
   });
 
+  it("#7860: an older engine needs an update to retry a message stopped by a restart", async () => {
+    const { renderer, invoked } = await mount(stopped(true), null, false);
+    expect(renderer.root.findAllByType("p").map(words)).toContain(
+      "Update the engine to try this again.",
+    );
+    expect(invoked).toEqual([]);
+  });
+
+  it("#7395: a stopped run has no Try again on an engine that can't check where it runs", async () => {
+    const { renderer } = await mount(stopped(true), null, false);
+    expect(renderer.root.findAllByType("button").map(words)).not.toContain("Try again");
+  });
+
+  it("#7395: a stopped run has no Try again when its computer isn't shown", async () => {
+    const { renderer } = await mount(stopped(true), null, true, true);
+    expect(renderer.root.findAllByType("button").map(words)).not.toContain("Try again");
+  });
+
   it("F-755: Try again sends the run's own message again, through the engine's send again", async () => {
     const { renderer, invoked } = await mount(stopped(true));
     const buttons = renderer.root.findAllByType("button");
     expect(buttons.map(words)).toEqual(["Try again"]);
     await act(() => (buttons[0]!.props.onClick as () => void)());
-    expect(invoked).toEqual([{ type: "sendAgain", key: KEY, messageId: "m1" }]);
+    expect(invoked).toEqual([{ type: "sendAgain", key: KEY, messageId: "m1", retryOn }]);
   });
 
   it("#6804: Try again first reads what a message was sent under, only in a chat with a private file", async () => {
@@ -165,7 +192,7 @@ describe("a run the engine stopped when it restarted", () => {
       removeItem: (name: string) => void kept.delete(name),
     });
     onTestFinished(() => void vi.unstubAllGlobals());
-    const again = { type: "sendAgain", key: KEY, messageId: "m1" };
+    const again = { type: "sendAgain", key: KEY, messageId: "m1", retryOn };
     const look = { ...{ type: "takeBackMessage", key: KEY, messageId: "m1" }, look: true };
     markPrivate(`engine:one|${KEY}`, `message-send:${"a".repeat(32)}`, [0]);
     for (const [engine, commands] of [

@@ -97,6 +97,9 @@ function setUp(extra?: { cacheClosedTasks?: number }) {
       protocol: 1,
       scopes: ["owner", "operate", "manage"],
     });
+  /** The engine says that it sends large chats one at a time. */
+  const inTurn = () =>
+    give({ t: "answer", id: "kinds-read", ok: true, value: { settledPrompts: true } });
   const connect = async (url = "ws://engine.invalid/ws", engineId?: string) => {
     await client.connect({ url, token: "example", ...(engineId ? { engineId } : {}) });
     socket.onopen!();
@@ -118,6 +121,7 @@ function setUp(extra?: { cacheClosedTasks?: number }) {
     client,
     give,
     welcome,
+    inTurn,
     connect,
     inSync,
     openThenDrop,
@@ -272,25 +276,110 @@ describe("a followed task after the engine connection comes back", () => {
     expect(it.client.state.bots).toEqual([]);
   });
 
+  it.each(["hidden account", "owner on desktop", "owner on phone"])(
+    "#5913: reconnecting after an answer keeps history and the settled words (%s)",
+    async (view) => {
+      const redacted = view === "hidden account";
+      const it = setUp();
+      await it.connect();
+      it.welcome("engine-1");
+      it.give(shell);
+      it.client.follow("t1");
+      const waiting = {
+        id: "card",
+        turnId: "run",
+        taskId: "t1",
+        kind: "approval",
+        prompt: redacted ? "The owner is asked about an email." : "Rename the phone?",
+        options: [
+          ...(view === "owner on desktop" ? [{ id: "allow_once", label: "Allow" }] : []),
+          { id: "decline", label: "Don't send" },
+        ],
+        status: "open",
+        createdAt: 1,
+        byOwner: true,
+        ...(redacted && { settledPrompt: "The owner was asked about an email." }),
+        you: { answer: !redacted, decline: !redacted, team: true },
+      };
+      it.give({ ...snapshot, requests: [waiting] });
+      const payload = { turnId: "run", requestId: "card", answer: { optionId: "decline" } };
+      const event = { kind: "request.answered", taskId: "t1", sequence: 4, occurredAt: 4, payload };
+      it.give({ t: "task.events", taskId: "t1", events: [event] });
+      expect(it.client.record("t1")?.requests[0]).toMatchObject({
+        status: "answered",
+        prompt: redacted ? "The owner was asked about an email." : waiting.prompt,
+      });
+      it.client.suspend();
+      await it.connect();
+      it.welcome("engine-1");
+      expect(it.lastFollow()).toEqual({
+        t: "follow",
+        stream: "task",
+        taskId: "t1",
+        after: 4,
+      });
+    },
+  );
+
+  const message = {
+    id: "m0",
+    taskId: "t1",
+    role: "person",
+    text: "Hello",
+    status: "whole",
+    turnId: null,
+    createdAt: 4,
+    ordinal: 1,
+    commandId: null,
+    replyToId: null,
+    file: null,
+    line: null,
+    reactions: [],
+    files: [],
+    links: [],
+  };
+
+  it("#5913: a device that loses its mark asks again for owner-only cards", async () => {
+    const it = setUp();
+    await it.connect();
+    it.welcome("engine-1");
+    it.inTurn();
+    it.give({ ...shell, ownersDevice: true });
+    it.client.follow("t1");
+    const card = {
+      id: "computer",
+      turnId: "run",
+      taskId: "t1",
+      kind: "approval",
+      prompt: "Add Studio to your computers\nAddress: studio.example",
+      options: [],
+      status: "answered",
+      createdAt: 1,
+      ownerOnly: true,
+    };
+    it.give({ ...snapshot, requests: [card] });
+    expect(it.client.record("t1")?.requests[0]?.prompt).toBe(card.prompt);
+    it.give({ ...shell, sequence: 5 });
+    expect(it.client.record("t1")).toBeUndefined();
+    expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
+  });
+
+  it("#5913: reopening a chat after the owner marks this device asks for newly visible steps", async () => {
+    const it = setUp({ cacheClosedTasks: 1 });
+    await it.connect();
+    it.welcome("engine-1");
+    it.inTurn();
+    it.give({ ...shell, ownersAlone: true });
+    it.client.follow("t1");
+    it.give({ ...snapshot, messages: [message] });
+    it.give({ ...shell, sequence: 5, ownersDevice: true });
+    it.client.unfollow("t1");
+    it.client.follow("t1");
+    expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
+  });
+
   it("#5524: reuses a cached task record across unfollow and follow with an incremental after cursor", async () => {
     const it = setUp({ cacheClosedTasks: 4 });
-    const message = {
-      id: "m0",
-      taskId: "t1",
-      role: "person",
-      text: "Hello",
-      status: "whole",
-      turnId: null,
-      createdAt: 4,
-      ordinal: 1,
-      commandId: null,
-      replyToId: null,
-      file: null,
-      line: null,
-      reactions: [],
-      files: [],
-      links: [],
-    };
     await it.connect();
     it.welcome("engine-1");
     it.give(shell);
@@ -343,6 +432,60 @@ describe("a followed task after the engine connection comes back", () => {
     requests: [],
     earlier: false,
   };
+
+  it("#8369: rechecking an earlier link keeps the running reply and ignores a lost or refused answer", async () => {
+    const { client, connect, welcome, give, sent, lastFollow } = setUp();
+    await connect();
+    welcome("engine-1");
+    give(shell);
+    client.follow("t1");
+    give({
+      ...latest,
+      turns: [{ id: "run", taskId: "t1", messageId: "m2", status: "running", startedAt: 5 }],
+    });
+    const loading = client.loadEarlier("t1");
+    const links = [{ taskId: "old", name: "Notes", state: "archived" }];
+    give({
+      t: "answer",
+      id: sent.at(-1)!.id,
+      ok: true,
+      value: { ...previous, messages: [{ ...previous.messages[0], links }] },
+    });
+    await loading;
+    const piece = { t: "task.live", taskId: "t1", turnId: "run", messageId: "reply" };
+    give({ ...piece, text: "Still" });
+    const chat = () => client.state.transcripts.t1!;
+    const reconnect = () => {
+      client.pause();
+      const before = sent.length;
+      client.retry();
+      welcome("engine-1");
+      give(shell);
+      give({ t: "task.events", taskId: "t1", events: [] });
+      expect(lastFollow()).toMatchObject({ after: 3 });
+      expect(chat().live?.text).toBe("Still");
+      const reads = sent.slice(before).filter((frame) => frame.kind === "tasks.missing");
+      expect(reads.map((read) => read.payload)).toEqual([{ taskIds: ["old"] }]);
+      return reads[0]!.id;
+    };
+    const lost = reconnect();
+    const refused = reconnect();
+    expect(refused).not.toBe(lost);
+    const answer = { t: "answer", ok: true, value: { missing: ["old"] } };
+    give({ ...answer, id: lost });
+    give({ t: "answer", id: refused, ok: false, reason: "not allowed" });
+    await new Promise(setImmediate);
+    expect(chat().items[0]?.links).toEqual([{ key: "old", title: "Notes", state: "archived" }]);
+    give({ t: "answer", id: reconnect(), ok: false, reason: "unknown read" });
+    await new Promise(setImmediate);
+    expect(chat().items[0]?.links?.[0]?.state).toBe("archived");
+    const id = reconnect();
+    give({ ...piece, text: "Still writing" });
+    give({ ...answer, id });
+    await new Promise(setImmediate);
+    expect(chat().items[0]).toMatchObject({ id: "m1", links: [{ key: "old", state: "gone" }] });
+    expect(chat().live?.text).toBe("Still writing");
+  });
 
   for (const change of ["reload", "cached reopen", "invalidation"]) {
     it(`#6505: a delayed page cannot join the same first message after ${change}`, async () => {

@@ -286,14 +286,14 @@ export function createEngineUpdates(options: {
       engineWaits = false;
       if (!dropped) {
         // Updated another way since: how the last update ended is no longer so, nor what a check
-        // found. One that is done and running is said until it is put away.
+        // found. Keep a success only while the version it names is running.
         const last = store.get().engineUpdate;
         const ended =
           last?.phase === "available" ||
           last?.phase === "failed" ||
           last?.phase === "rolled-back" ||
           last?.phase === "current" ||
-          (last?.phase === "updated" && last.atNextStart === true);
+          last?.phase === "updated";
         if (other && ended) set(undefined);
         return;
       }

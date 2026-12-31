@@ -2,13 +2,17 @@
 // parts shows, for any screen: plain text and rules, no React and no DOM, so the phone takes them
 // too. The sentences themselves are `engineLineWords`'s; the desktop's lines are `MadeLine` and
 // `OwnRenameLine`.
-import type {
-  Bot,
-  BotBinding,
-  ConnectionState,
-  EngineLine,
-  GatewayAccount,
-  LimitLowered,
+import {
+  ENGINE_UNCONFIRMED,
+  refusedUndoUnfinished,
+  refusedUndoUnknown,
+  type Bot,
+  type BotBinding,
+  type ConnectionState,
+  type EngineLine,
+  type GatewayAccount,
+  type LimitLowered,
+  type TranscriptItem,
 } from "@clawtrate/core";
 
 export const OPEN = "Open";
@@ -21,7 +25,8 @@ export const UNDO_REFUSED = "Undo didn't go through:";
 /** The rename line's Undo, whole: "Undo: back to ‹from›". */
 export const undoBackWords = (from: string) => `${UNDO_BACK_TO}${from}`;
 /** A refused Undo, whole: "Undo didn't go through: ‹reason›". */
-export const undoRefusedWords = (reason: string) => `${UNDO_REFUSED} ${reason}`;
+export const undoRefusedWords = (reason: string, whole = false) =>
+  whole ? reason : `${UNDO_REFUSED} ${reason}`;
 
 /** Whether this connection may change bots: Undo is offered only where it can work. */
 export const canChangeBots = (connection: Pick<ConnectionState, "status" | "canManage">): boolean =>
@@ -120,6 +125,34 @@ export function skillLineShows(line: Undoable, pressed: LineUndo | null, canChan
   return { undoing, refused, undo: canChange && !line.undone && !undoing && offered };
 }
 
+export function settingChangeShows(
+  change: NonNullable<TranscriptItem["settingChange"]>,
+  pressed: LineUndo | null,
+  connection: ConnectionState,
+) {
+  // A setting of one device's app is undone by that device's person, whatever else they may change.
+  const may =
+    change.yours === undefined
+      ? canChangeBots(connection) &&
+        (connection.ownersAlone !== true || change.setting === "own-skill")
+      : change.yours && connection.status === "connected";
+  return skillLineShows(
+    { kind: "setting", undone: change.undone },
+    pressed,
+    may && !change.replaced,
+  );
+}
+
+export function settingUndoRefusal(error: unknown): LineUndo {
+  if (error instanceof Error && error.name === "OutcomeUnknownError")
+    return { refused: ENGINE_UNCONFIRMED, whole: true, again: true };
+  return {
+    refused: error instanceof Error ? error.message : String(error),
+    whole: refusedUndoUnknown(error),
+    again: refusedUndoUnfinished(error),
+  };
+}
+
 /**
  * Whether Undo of a bot's change to how hard it thinks would be refused as things are: the level it
  * sets isn't one the bot's model offers now. `bindings` are the bots' own; one that doesn't say its
@@ -153,7 +186,8 @@ export function addedLineShows(
 ) {
   const undoing = !line.undone && pressed !== null && pressed.refused === null;
   const refused = line.undone ? null : (pressed?.refused ?? null);
-  const inUse = listed && (account === undefined || account.ownSignIn === "ready" || bots > 0);
+  const signedIn = account?.ownSignIn === "ready" || account?.ownSignIn === "needs-plan";
+  const inUse = listed && (account === undefined || signedIn || bots > 0);
   return {
     undoing,
     refused,
@@ -164,7 +198,7 @@ export function addedLineShows(
       !line.undone &&
       !undoing &&
       account?.ownSignIn !== undefined &&
-      account.ownSignIn !== "ready" &&
+      !signedIn &&
       account.ownSignIn !== "not-found" &&
       !account.homeChanged,
   };

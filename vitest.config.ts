@@ -23,6 +23,8 @@ export default defineConfig({
     exclude: [...configDefaults.exclude, ...extraExclude],
     // The run's own temporary folder, removed when it ends; tests that pass leave it empty.
     globalSetup: ["test/run-temp.ts"],
+    // No test finds an instruction file above that folder, where the person's own may be.
+    setupFiles: ["test/own-folders.ts"],
     // On a Mac, the records the tests open flush only to the drive's cache, as `openDatabase` says.
     env: { CLAWTRATE_TEST_NO_FULLFSYNC: "1" },
     // A test that drives a real server or a child process can pass the default five seconds on

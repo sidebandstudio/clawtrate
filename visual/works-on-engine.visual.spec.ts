@@ -32,6 +32,7 @@ const MACHINES: WorkMachine[] = [
     id: "m-mini",
     name: "Mac mini",
     connected: true,
+    canDuplicate: true,
     lastSeenAt: NOW.getTime(),
     agents: [
       { agent: "claude", state: "ready" },
@@ -42,13 +43,14 @@ const MACHINES: WorkMachine[] = [
     id: "m-air",
     name: "MacBook Air",
     connected: true,
+    canDuplicate: true,
     lastSeenAt: NOW.getTime(),
     agents: [
       { agent: "claude", state: "ready" },
       { agent: "codex", state: "not-signed-in" },
     ],
   },
-  { id: "m-pro", name: "Spare laptop", connected: false, lastSeenAt: SEEN },
+  { id: "m-pro", name: "Spare laptop", canDuplicate: true, connected: false, lastSeenAt: SEEN },
 ];
 
 type Fixture = {
@@ -105,7 +107,9 @@ async function onEngine(page: Page, change: Partial<ClawtrateState["bots"][numbe
         ...state,
         connection: { ...state.connection, engine: true, computer: "this Mac" },
         workMachines: machines,
-        bots: state.bots.map((each) => (each.id === "otto" ? { ...each, ...change } : each)),
+        bots: state.bots.map((each) =>
+          each.id === "otto" ? { ...each, createdAt: 1, botSequence: 1, ...change } : each,
+        ),
         accounts: {
           ...state.accounts,
           status: "ready",
@@ -223,7 +227,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`Works on, on the engine, at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("F-046: Works on lists each machine with its state; with one subscription there it is chosen already, and Move moves the bot from its next task", async ({
+    test("F-046: Works on lists each machine with its state; with one subscription there it is chosen already, and Move moves the bot from the next message", async ({
       page,
     }) => {
       await openFixture(page, PANE);
@@ -248,7 +252,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const sheet = await chooseMachine(page, "MacBook Air");
       await expect(sheet.getByRole("heading")).toHaveText("Move Otto to MacBook Air?");
       await expect(sheet).toContainText(
-        "From its next task, Otto works on MacBook Air on the subscription you choose, and its working files stay on this Mac.",
+        "From your next message, also in the chats it has, Otto works on MacBook Air on the subscription you choose, and its working files stay on this Mac.",
       );
       // Codex isn't signed in there: only Claude Code is listed, and it is chosen.
       const choices = sheet.getByRole("radio");
@@ -266,7 +270,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect.objectContaining({ botId: "otto", worksOn: "m-air", account: "claude:claude" }),
       ]);
       await expect(group.getByTestId("moved-note")).toHaveText(
-        "Otto works on MacBook Air from its next task",
+        "Otto works on MacBook Air from your next message",
       );
       await expect(group.getByTestId("works-on")).toHaveAccessibleName("Works on: MacBook Air");
       const runsOn = group.locator('[data-bs="subscription"]');
@@ -277,6 +281,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "MacBook Air's models aren't known here yet. These are this Mac's.",
       );
       await picture(page, `works-on-moved-dark-${size.name}.png`);
+    });
+
+    test("#8362: Move says the bot's skills and the files it was given stay where they are", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PANE}&skills=own`);
+      await onEngine(page);
+      await page.evaluate(() =>
+        (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.invoke({
+          type: "addBotReference",
+          botId: "otto",
+          name: "guide.md",
+          text: "Check the backup.",
+          stamp: { gatewayId: null, target: 0 },
+        }),
+      );
+      const sheet = await chooseMachine(page, "MacBook Air");
+      await expect(sheet).toContainText(
+        "Its skills and the files you gave it stay where they are.",
+      );
+      await picture(page, `works-on-move-files-dark-${size.name}.png`);
     });
 
     test("F-046: with several subscriptions there none is chosen, and Move stays off until one is picked; one that hasn't said takes no move", async ({
@@ -461,7 +486,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const sheet = page.getByTestId("runs-on");
       await sheet.getByRole("radio", { name: /^Codex/ }).click();
       await expect(sheet.getByRole("alert")).toHaveText(why);
-      await expect(sheet).not.toContainText("from its next task");
+      await expect(sheet).not.toContainText("from your next message");
       await picture(page, `works-on-arriving-away-dark-${size.name}.png`);
       await sheet.getByRole("button", { name: "Close" }).click();
       await expect(sheet).toHaveCount(0);
@@ -479,6 +504,21 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "This may be the only full copy of Otto. Deleting it can't be undone.",
       );
       await picture(page, `works-on-arriving-delete-folder-dark-${size.name}.png`);
+    });
+
+    test("#7086: deleting a bot says its working files on another computer stay, with its folder kept or not", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE);
+      await onEngine(page, { worksOn: "m-air", isDefault: false });
+      await page.getByRole("button", { name: "Delete bot…" }).click();
+      const dialog = page.getByTestId("delete-bot");
+      const there = dialog
+        .getByTestId("delete-stays")
+        .getByText("Its working files on MacBook Air");
+      await expect(there).toBeVisible();
+      await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+      await expect(there).toBeVisible();
     });
 
     test("#2532: a chat whose computer disconnected has a grey mark in the bot list until it is opened, not a failed run's", async ({

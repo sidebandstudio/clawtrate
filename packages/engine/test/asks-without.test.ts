@@ -80,8 +80,7 @@ function engine(...turns: ScriptStep[][]) {
 const BY_ITSELF =
   "With Ask before changes on, Ada can answer by itself and read most files on the computer it " +
   "runs on, and asks before it changes files or runs a command.";
-const HELPERS =
-  "While Ada asks before changes, it can't hand parts of its work to helper agents on OpenCode.";
+const HELPERS = "While this is on, helper agents stay off.";
 
 it("#6641: says what a bot does by itself and when it asks once, in the first chat a person writes in", async () => {
   const e = engine(without("helpers"), without("helpers"), without("helpers"));
@@ -140,7 +139,7 @@ it("#6641: the chat names nothing the bot works without, also when that changes;
   expect(e.inSettings()).toBe(HELPERS);
   await e.write(taskId);
   expect(e.said(taskId)).toEqual([BY_ITSELF]);
-  expect(e.inSettings()).toBe(`${HELPERS} It also works without the tools you added to OpenCode.`);
+  expect(e.inSettings()).toBe("While this is on, helper agents and your own tools stay off.");
 });
 
 it("#6641: the chat's line says that the bot's rules hold too", async () => {
@@ -155,13 +154,13 @@ it.each<[AskPart[], string]>([
   [["helpers"], HELPERS],
   [
     ["helpers", "agent", "plugins"],
-    `${HELPERS} It also works without the agent and the plugins you added to OpenCode.`,
+    "While this is on, helper agents and your own agents and plugins stay off.",
   ],
   [
     ["helpers", "agent", "tools", "plugins"],
-    `${HELPERS} It also works without the agent, the tools and the plugins you added to OpenCode.`,
+    "While this is on, helper agents and your own agents, tools and plugins stay off.",
   ],
-  [["tools"], "While Ada asks before changes, it works without the tools you added to OpenCode."],
+  [["tools"], "While this is on, your own tools stay off."],
 ])("#6641: the bot's settings name %j, and nothing else", async (parts, line) => {
   const e = engine(without(...parts));
   await e.write(await e.chat());
@@ -175,11 +174,7 @@ it.each<[string, { withoutPlugins?: true }, string]>([
     "OpenCode has no sign-in Ada can use. Sign-ins that come from a plugin don't work while Ada " +
       "asks before changes. Let Ada run on something else.",
   ],
-  [
-    "says where to sign in otherwise",
-    {},
-    "OpenCode isn't signed in. Sign in to it in Settings, then try again.",
-  ],
+  ["names the signed-out agent otherwise", {}, "OpenCode isn't signed in."],
 ])("#5080: a run that needs a sign-in %s", async (_, more, line) => {
   const failure = { kind: "auth_required" as const, choice: "one", ...more };
   const e = engine([{ type: "end", outcome: "failed", failure }]);
@@ -192,7 +187,7 @@ it("#5080: a bot's settings say it too, only while the bot asks first and on tha
   const e = engine(without("helpers", "tools"), []);
   expect(e.inSettings()).toBe(HELPERS);
   await e.write(await e.chat());
-  expect(e.inSettings()).toBe(`${HELPERS} It also works without the tools you added to OpenCode.`);
+  expect(e.inSettings()).toBe("While this is on, helper agents and your own tools stay off.");
   await e.command("bot.update", { botId: "ada", permissions: "full" });
   expect(e.inSettings()).toBeUndefined();
   await e.command("bot.update", { botId: "ada", permissions: "ask" });

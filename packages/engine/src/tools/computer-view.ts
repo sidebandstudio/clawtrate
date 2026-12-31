@@ -22,7 +22,8 @@ const refused = { refused: "This view has ended." };
 const unavailable = { refused: "This view is unavailable." };
 // A transport failure preserves the last control selection in the app. Explicitly clear it on Stop.
 const ended = { value: { status: "failed", control: false, working: false } };
-type View = { taskId: string; view: string };
+/** Only views opened from the chat end with a specific run. */
+type View = { taskId: string; view: string; turnId?: string };
 type Frame = { id: string; until: number };
 type Remote = View & {
   socket: AbortSignal;
@@ -35,13 +36,15 @@ type Remote = View & {
 };
 type Hold = { stop: AbortController; remote?: Remote; ready: boolean; transferring: boolean };
 type Capture = {
+  /** The owner at the start of capture, including for a second viewer joining it. */
+  turnId: string | undefined;
   before: Hold | undefined;
   capturedAfter: number | undefined;
   until: number;
   picture: Promise<ComputerPreview>;
 };
 const matches = (which: View, payload: Payload) =>
-  which.taskId === payload.taskId && which.view === payload.view;
+  which.taskId === payload.taskId && which.view === payload.view && which.turnId === payload.turnId;
 
 /** The view of an engine with no screen to show: said to the owner, and nothing is looked at. */
 export const VIEW_UNAVAILABLE_CALLERS: Readonly<Record<string, DirectCall>> = {
@@ -93,7 +96,27 @@ export function computerView(
     timer.unref();
   }
 
-  function callers(record: ToolContext["record"], working: (taskId: string) => boolean) {
+  function callers(
+    record: ToolContext["record"],
+    working: (taskId: string) => boolean,
+    /** Whether the bot takes a picture there now, or just did. */
+    looks?: () => boolean,
+    /** The bot that owns the Mac and has already seen its screen. */
+    owner?: () => string | undefined,
+  ) {
+    // Never echo the requested turn. The tab asks without one, and may share its picture with a chat.
+    // Full pictures are shared across tasks. At capture, check the Mac's owner independently
+    // of who asked first. At delivery, only the owner's own task can receive its turn id.
+    const verified = (taskId?: string) => {
+      const id = owner?.();
+      if (!id) return;
+      const turn = record.view((state) => state.turn(id));
+      if (!turn || turn.status !== "running" || turn.stopRequested) return;
+      if (taskId !== undefined && turn.taskId !== taskId) return;
+      return working(turn.taskId) ? id : undefined;
+    };
+    const over = ({ taskId, turnId }: Payload) =>
+      turnId !== undefined && (typeof taskId !== "string" || turnId !== verified(taskId));
     const local = (taskId: string) =>
       record.view((state) => {
         const task = state.task(taskId);
@@ -111,6 +134,10 @@ export function computerView(
         const remote = held.remote;
         const same = remote ? remote.socket === socket && matches(remote, payload) : !paired;
         if (same) {
+          if (take && over(payload)) {
+            if (remote) release();
+            return refused;
+          }
           if (!take) release();
           return { value: take && held?.ready === true };
         }
@@ -119,6 +146,7 @@ export function computerView(
         if (!remote || !paired || !take) return refused;
       }
       if (!take) return { value: false };
+      if (over(payload)) return refused;
       // The bot waits on this same signal throughout a transfer, including driver startup.
       const hold: Hold = {
         stop: held?.stop ?? new AbortController(),
@@ -144,6 +172,7 @@ export function computerView(
           stop: new AbortController(),
           taskId,
           view,
+          ...(last.turnId !== undefined && { turnId: last.turnId }),
           session: host.controller(),
           busy: false,
           inputs: 0,
@@ -151,7 +180,11 @@ export function computerView(
         };
         if (held?.remote) {
           const previous = held.remote;
-          displaced.set(previous.socket, { taskId: previous.taskId, view: previous.view });
+          displaced.set(previous.socket, {
+            taskId: previous.taskId,
+            view: previous.view,
+            ...(previous.turnId && { turnId: previous.turnId }),
+          });
           retire(previous);
         }
         displaced.delete(socket);
@@ -162,7 +195,7 @@ export function computerView(
       try {
         // `held` stops new bot input. This ends what is on its way, and waits until the Mac has.
         await pause();
-        if (held !== hold) return refused;
+        if (held !== hold || over(payload)) return refused;
         if (hold.remote) {
           // Bind this driver's pixel coordinates once. Keep only the size. Subsequent frames
           // use the live display stream so a capture never queues a click behind it.
@@ -170,7 +203,12 @@ export function computerView(
             { action: "screenshot" },
             hold.remote.stop.signal,
           );
-          if (held !== hold || picture.status !== "picture" || !local(hold.remote.taskId))
+          if (
+            held !== hold ||
+            picture.status !== "picture" ||
+            !local(hold.remote.taskId) ||
+            over(payload)
+          )
             return refused;
           hold.remote.size = { width: picture.width, height: picture.height };
           renew();
@@ -196,13 +234,13 @@ export function computerView(
         return unavailable;
       if (!local(taskId)) return { refused: computerWords(name?.()).otherTask };
       const current = session;
-      if (!current || stoppedTurns.has(taskId)) return ended;
+      if (!current || stoppedTurns.has(taskId) || over(payload)) return ended;
       // Starting a view must never wake a missing app or retire a waiting Allow card.
       // An active host already checks each frame itself.
       if (host.installation && !activity?.active()) {
         const status = await inspectInstallation(host.installation, socket);
         if (socket.aborted || !local(taskId)) return refused;
-        if (session !== current || stoppedTurns.has(taskId)) return ended;
+        if (session !== current || stoppedTurns.has(taskId) || over(payload)) return ended;
         if (status !== "ready") {
           if (status !== "locked" && status !== "display") return ended;
           return { value: { status, control: false, working: false } };
@@ -214,11 +252,12 @@ export function computerView(
         const turn = record.view((state) => state.runningTurn(taskId));
         if (turn) stoppedTurns.set(taskId, turn.id);
       });
-      if (session !== current) return ended;
+      if (session !== current || over(payload)) return ended;
       // The pipe and the app link can both share a pending full picture. A later viewer
       // joins the original read, including the time and control state it started with.
       const requested = performance.now();
       const capture = (full && current.full) || {
+        turnId: verified(),
         before: held,
         capturedAfter: held?.ready && !held.remote?.busy ? held.remote?.inputs : undefined,
         until: requested + FRAME_MS,
@@ -233,7 +272,10 @@ export function computerView(
         if (current.full === capture) current.full = undefined;
       }
       if (socket.aborted || !local(taskId)) return refused;
-      if (session !== current) return ended;
+      if (session !== current || over(payload)) return ended;
+      const turnId =
+        capture.turnId && capture.turnId === verified(taskId) ? capture.turnId : undefined;
+      if (payload.turnId !== undefined && turnId !== payload.turnId) return ended;
       if (before?.remote && before === held && frame.status !== "frame") release();
       const remote = held?.remote;
       const mine = remote?.socket === socket && matches(remote, payload);
@@ -249,7 +291,13 @@ export function computerView(
         frame.status === "frame" &&
         until > performance.now()
       ) {
-        if (!held || (remote && !mine)) live.set(socket, { taskId, view, until });
+        if (!held || (remote && !mine))
+          live.set(socket, {
+            taskId,
+            view,
+            until,
+            ...(typeof payload.turnId === "string" && { turnId: payload.turnId }),
+          });
         if (remote && mine && held === before && remote.inputs === capturedAfter) {
           renew();
           frameId = randomUUID();
@@ -260,10 +308,13 @@ export function computerView(
           ];
         }
       }
+      const works = working(taskId);
       return {
         value: {
           ...frame,
-          working: working(taskId),
+          ...(frame.status === "frame" && turnId && { turnId }),
+          working: works,
+          ...(works && looks?.() && { looks: true }),
           control,
           ...(control && (remote ? !mine : caller?.deviceId !== undefined) && { occupied: true }),
           ...(lost && full && matches(lost, payload) && { taken: true }),
@@ -285,7 +336,7 @@ export function computerView(
         !matches(remote, payload)
       )
         return refused;
-      if (!local(remote.taskId)) {
+      if (!local(remote.taskId) || over(payload)) {
         release();
         return refused;
       }
@@ -338,7 +389,9 @@ export function computerView(
     paused,
     end(taskId: string | null, turnId: unknown) {
       if (!taskId) return;
-      if (turnId === undefined && held?.remote?.taskId === taskId) release();
+      const remote = held?.remote;
+      if (remote?.taskId === taskId && (turnId === undefined || remote.turnId === turnId))
+        release();
       if (turnId === undefined || stoppedTurns.get(taskId) === turnId) stoppedTurns.delete(taskId);
     },
   };

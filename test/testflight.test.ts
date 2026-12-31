@@ -11,12 +11,12 @@ const TEXT = readFileSync(join(ROOT, ".github/workflows/testflight.yml"), "utf8"
 type Job = { environment?: string; steps: { uses?: string; run?: string }[] };
 const { on, jobs } = yaml.load(TEXT) as { on: object; jobs: Record<string, Job> };
 
-it("#6943: only the upload job reads the App Store Connect key, and it runs no repository code", () => {
+it("#6943: only the upload job reads the signing secrets, and it runs no repository code", () => {
   expect(Object.keys(on)).toEqual(["workflow_dispatch"]);
-  const withKey = Object.entries(jobs).filter(
+  const withSecrets = Object.entries(jobs).filter(
     ([, job]) => job.environment || JSON.stringify(job).includes("secrets."),
   );
-  expect(withKey.map(([name]) => name)).toEqual(["upload"]);
+  expect(withSecrets.map(([name]) => name)).toEqual(["upload"]);
   const { steps } = jobs.upload!;
   expect(steps.flatMap((step) => step.uses ?? [])).toEqual(["actions/download-artifact@v8"]);
   expect(steps.map((step) => step.run).join("\n")).not.toMatch(

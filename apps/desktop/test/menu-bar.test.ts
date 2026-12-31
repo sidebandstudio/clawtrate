@@ -1,12 +1,14 @@
 import { createStore, initialState, type Task, type TaskStatus } from "@clawtrate/core";
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
+import { lostWords, type LostWords } from "../src/main/lost-words.ts";
 import {
   caughtUp,
   computerMenuTemplate,
   menuBarOf,
   quitAsk,
   quitAsker,
+  restartQuestion,
   worksWithoutWindow,
   type Background,
   type QuitDialog,
@@ -203,7 +205,7 @@ const WORKING = ["Keep working", "Quit and stop", "Cancel"];
  * runs in the app itself while one is up, as a second quit does.
  */
 function quits(
-  now: { own: Engine | null; background: Background },
+  now: { own: Engine | null; background: Background; lost?: LostWords },
   answers: number[],
   { during = {}, up }: { during?: Record<number, () => void>; up?: () => void } = {},
 ) {
@@ -256,20 +258,63 @@ describe("quitting while bots also run in the background on this Mac", () => {
   /** This engine, with each of these bots' first task waiting on what it asked. */
   const asking = (
     state: Engine,
-    asks: Record<string, "approval" | "question" | "ended">,
+    asks: Record<string, "approval" | "question" | "hidden" | "ended">,
   ): Engine => {
     for (const [id, kind] of Object.entries(asks))
       Object.assign(state.tasksByBot[id]![0]!, {
         asking: {
           requestId: "r",
-          kind: kind === "ended" ? "question" : kind,
+          kind: kind === "approval" ? "approval" : "question",
           prompt: "p",
           createdAt: 1,
           ...(kind !== "ended" && { live: true }),
         },
+        ...(kind === "hidden" && { liveHiddenQuestion: true }),
       });
     return state;
   };
+
+  it.each([
+    [
+      "one hidden answer",
+      asking(engine({ Otto: ["waiting"] }), { Otto: "hidden" }),
+      "Otto is waiting for a hidden answer. Quit and stop it?",
+    ],
+    [
+      "two hidden answers",
+      asking(engine({ Otto: ["waiting"], Ada: ["waiting"] }), { Otto: "hidden", Ada: "hidden" }),
+      "2 bots are waiting for you. Quit and stop them?",
+    ],
+    [
+      "a hidden answer and an approval",
+      asking(engine({ Otto: ["waiting"], Ada: ["waiting"] }), { Otto: "hidden", Ada: "approval" }),
+      "2 bots are waiting for you. Quit and stop them?",
+    ],
+    [
+      "a hidden answer and a bot at work",
+      asking(engine({ Otto: ["waiting"], Ada: ["running"] }), { Otto: "hidden" }),
+      "2 bots are still working or waiting for you. Quit and stop them?",
+    ],
+  ])("#7081: Quit and Restart to Update ask about %s", (_, own, message) => {
+    for (const update of [false, true])
+      expect(quitAsk(own, null, update)?.dialog).toEqual({ message, buttons: WORKING });
+  });
+
+  it("#7081: Quit checks again if another bot needs a hidden answer while the dialog is up", async () => {
+    const now = { own: engine({ Otto: ["running"] }), background: behind() };
+    const during = {
+      1: () => void (now.own = asking(engine({ Ada: ["waiting"] }), { Ada: "hidden" })),
+      2: () => void (now.own = asking(engine({ Ada: ["waiting"] }), { Ada: "question" })),
+    };
+    const { ask, log, shown } = quits(now, [1, 1], { during });
+    ask();
+    await decided();
+    expect(shown.map(({ message }) => message)).toEqual([
+      "Otto is still working. Quit and stop it?",
+      "Ada is waiting for a hidden answer. Quit and stop it?",
+    ]);
+    expect(log).toEqual(["quit: stop"]);
+  });
 
   it.each([
     [
@@ -312,6 +357,18 @@ describe("quitting while bots also run in the background on this Mac", () => {
     });
   });
 
+  it("#7403: Quit and Restart warn while a question comes before an open approval", () => {
+    const own = asking(engine({ Otto: ["waiting"] }), { Otto: "question" });
+    const task = own.tasksByBot.Otto![0]!;
+    task.liveApproval = true;
+    for (const update of [false, true])
+      expect(quitAsk(own, null, update)?.dialog.message).toBe(
+        "Otto is waiting for approval. Quit and stop it?",
+      );
+    delete task.liveApproval;
+    expect(quitAsk(own, null)).toBeNull();
+  });
+
   it("#6302: a run that only asks a question, or has ended, brings no question of the app's", () => {
     for (const kind of ["question", "ended"] as const) {
       const own = asking(engine({ Otto: ["waiting"] }), { Otto: kind });
@@ -345,6 +402,63 @@ describe("quitting while bots also run in the background on this Mac", () => {
         expect(shown).toEqual([]);
         expect(log).toEqual([]);
       }
+  });
+
+  it("#7165: Settings words first at risk after the window answered need a fresh yes even with no bot running", () => {
+    let keys: string[] = [];
+    const say = vi.fn(() => (keys.length === 0 ? undefined : ("stop" as const)));
+    const ask = restartQuestion(
+      () => null,
+      say,
+      () => keys,
+    );
+    expect(ask()).toBeUndefined();
+    keys = ["instructions:ada"];
+    expect(ask()).toBe("again");
+    expect(ask()).toBeUndefined();
+    keys = ["instructions:pip"];
+    expect(ask()).toBe("again");
+    expect(say).toHaveBeenCalledTimes(3);
+  });
+
+  it("#7165: an app entry typed after the window answered needs a fresh yes, and a saved one doesn't", () => {
+    const now = { own: null, background: null, entries: 1 };
+    const { ask: askQuit, shown } = quits(now, [1, 1]);
+    const ask = restartQuestion(
+      () => null,
+      () => askQuit(true),
+      askQuit.losses,
+    );
+    expect(ask()).toBeUndefined();
+    expect(ask()).toBeUndefined();
+    now.entries = 2;
+    expect(ask()).toBe("again");
+    now.entries = 1;
+    expect(ask()).toBeUndefined();
+    expect(shown.map(({ message }) => message)).toEqual([
+      "Quit and lose 1 unsaved app entry?",
+      "Quit and lose 2 unsaved app entries?",
+    ]);
+  });
+
+  it("#7165: if the pause expired while Restart asked, a new bot needs its own yes", () => {
+    let own = engine({ Otto: ["running"] });
+    const shown: string[] = [];
+    const ask = restartQuestion(
+      () => own,
+      () => {
+        shown.push(quitAsk(own, null, true)!.dialog.message);
+        return shown.length === 1 ? "stop" : "cancel";
+      },
+    );
+    expect(ask()).toBeUndefined();
+    expect(ask()).toBeUndefined();
+    own = engine({ Otto: ["running"], Pip: ["running"] });
+    expect(ask()).toBe("cancel");
+    expect(shown).toEqual([
+      "Otto is still working. Quit and stop it?",
+      "2 bots are still working. Quit and stop them?",
+    ]);
   });
 
   it("#4124: a restart for an update asks about a working own bot as ever, and nothing about the background ones", () => {
@@ -442,6 +556,96 @@ describe("quitting while bots also run in the background on this Mac", () => {
     ask();
     await decided();
     expect(shown).toHaveLength(1);
+    expect(log).toEqual(["quit: stop"]);
+  });
+
+  const LOST = new Map([["t1", "Ada's main task"]]);
+  const MESSAGE = "Some of your words can't be kept. Quit and lose them?";
+
+  it("#7096: Quit names a waiting recording once, with words or a busy bot in the same question", () => {
+    const key = "recording engine:desk|agent:Otto:main";
+    const state = {
+      ...initialState,
+      ...engine({ Otto: ["idle"] }),
+      connection: { ...initialState.connection, gatewayId: "desk" },
+    };
+    const lost = lostWords([key], state);
+    const { ask, shown } = quits({ own: null, background: null, lost }, [0]);
+    expect(ask()).toBe("cancel");
+    expect(shown).toEqual([
+      {
+        message: "A recording is waiting in Otto's chat. Quit and lose it?",
+        buttons: ["Cancel", "Quit anyway"],
+      },
+    ]);
+    expect(ask(true)).toBeUndefined();
+    const both = new Map([...LOST, ...lost]);
+    const busy = engine({ Otto: ["running"] });
+    for (const own of [null, busy]) {
+      const detail = quitAsk(own, null, false, both)!.dialog.detail!;
+      expect(detail).toContain("They're in Ada's main task.");
+      expect(detail).toContain("A recording is waiting in Otto's chat.");
+      expect(quitAsk(own, null, true, both)).toEqual(quitAsk(own, null, true, LOST));
+    }
+    expect(quitAsk(null, null, false, lostWords([key], null))?.dialog.message).toBe(
+      "A recording is waiting. Quit and lose it?",
+    );
+  });
+
+  it("#6988: words that can't be kept are asked about in one question, beside a bot at work's own", () => {
+    const own = engine({ Otto: ["running"] });
+    const idle = engine({ Otto: ["idle"] });
+    const place = "They're in Ada's main task.";
+    const also = `You'd also lose words that can't be kept. ${place}`;
+    for (const update of [false, true]) {
+      // With background bots too: such a quit says nothing of them, as before.
+      expect(quitAsk(idle, behind(), update, LOST)?.dialog).toEqual({
+        ...{ message: MESSAGE, detail: place, buttons: ["Cancel", "Quit anyway"] },
+      });
+      const message = "Otto is still working. Quit and stop it?";
+      expect(quitAsk(own, null, update, LOST)?.dialog).toEqual({
+        ...{ message, detail: also, buttons: WORKING },
+      });
+      expect(quitAsk(idle, behind(), update, new Map())).toBeNull();
+    }
+    expect(quitAsk(own, behind(), false, LOST)?.dialog.detail).toBe(`${also} ${ONLY}`);
+  });
+
+  it("#6988: Cancel stays with the window as it is, and Quit anyway quits, asked once", async () => {
+    const { ask, log, shown } = quits({ own: null, background: null, lost: LOST }, [0, 1]);
+    expect(ask()).toBe("cancel");
+    expect(ask()).toBe("cancel");
+    expect(log).toEqual([]);
+    await decided();
+    expect(log).toEqual(["quit: stop"]);
+    expect(shown).toHaveLength(2);
+  });
+
+  it("#6988: Restart to Update goes on with the yes itself, and Cancel ends it", async () => {
+    for (const own of [null, engine({ Otto: ["running"] })]) {
+      const cancel = own ? 2 : 0;
+      const { ask, log } = quits({ own, background: null, lost: LOST }, [1, cancel]);
+      expect(ask(true)).toBe("stop");
+      expect(ask(true)).toBe("cancel");
+      await decided();
+      // No plain quit in its place.
+      expect(log).toEqual([]);
+    }
+  });
+
+  it("#6988: words that can't be kept since the question are asked about too, and fewer aren't", async () => {
+    const now = { own: engine({ Otto: ["running"] }), background: behind(), lost: LOST };
+    const during = {
+      1: () => void (now.lost = new Map([...LOST, ["t2", "New bot"]])),
+      2: () => void Object.assign(now, { own: engine({ Otto: ["idle"] }), lost: LOST }),
+    };
+    const { ask, log, shown } = quits(now, [1, 1], { during });
+    ask();
+    await decided();
+    expect(shown.map(({ detail }) => detail!.split(". ")[1])).toEqual([
+      "They're in Ada's main task",
+      "They're in Ada's main task and New bot",
+    ]);
     expect(log).toEqual(["quit: stop"]);
   });
 
@@ -543,8 +747,8 @@ describe("quitting while bots also run in the background on this Mac", () => {
       ...initialState,
       connection: { ...initialState.connection, status: "reconnecting" },
     });
-    await held;
-    await caughtUp([engine("connected", () => new Promise(() => {}))], 1);
+    expect(await held).toBe(false);
+    expect(await caughtUp([engine("connected", () => new Promise(() => {}))], 1)).toBe(false);
   });
 });
 
@@ -612,7 +816,9 @@ describe("the main process's own part of a quit", () => {
     expect(part('app.on("before-quit", (event)', "\n});")).toContain(
       "const choice = confirmQuit();",
     );
-    expect(main).toContain("updates.askRestart(id, seen, () => confirmQuit(true))");
+    expect(main.replace(/\s+/g, " ")).toContain(
+      "updates.askRestart( id, seen, restartQuestion( () => thisMac?.state ?? null, (edits) => confirmQuit(true, edits), askQuit.losses, pageEdits, ), )",
+    );
     const move = part("const moveHost =", "\n};");
     // Shutting the Mac down, it asks nothing and moves nothing, and opens nothing after it.
     expect(move).toMatch(
@@ -736,5 +942,65 @@ it("#4626: while a bot waits for the person, the Mac's menu says so and keeps St
   expect(computerMenuTemplate(waiting, [])).toEqual([
     { label: "Waiting while you use the Mac", enabled: false },
     { label: "Stop computer use", click: stop },
+  ]);
+});
+
+it("#7301: Quit asks about entries held only in memory, even with no bot running", () => {
+  expect(quitAsk(null, null, false, undefined, 1)?.dialog).toEqual({
+    message: "Quit and lose 1 unsaved app entry?",
+    buttons: ["Keep working", "Quit anyway", "Cancel"],
+  });
+  expect(quitAsk(engine({ Otto: ["running"] }), null, false, undefined, 2)?.dialog).toMatchObject({
+    message: "Otto is still working. Quit and stop it?",
+    detail: "Quitting now will lose 2 unsaved app entries.",
+  });
+  expect(quitAsk(null, null, false, undefined, 0)).toBeNull();
+  // Words and an entry together are one question, and none of them goes unsaid.
+  const words = new Map([["t1", "Ada's main task"]]);
+  expect(quitAsk(null, null, false, words, 1)).toMatchObject({
+    loses: ["t1"],
+    entries: 1,
+    dialog: {
+      message: "Some of your words can't be kept. Quit and lose them?",
+      detail: "They're in Ada's main task. Quitting now will lose 1 unsaved app entry.",
+    },
+  });
+});
+
+it("#7988: Quit names entries, edited pages and unsent attachments together and checks again before stopping a bot", async () => {
+  const now = {
+    own: engine({ Otto: ["running"] }),
+    background: null,
+    entries: 1,
+    edits: { pages: 2, files: 1 },
+  };
+  const { ask, shown, log } = quits(now, [1, 2], {
+    during: { 1: () => (now.edits = { pages: 1, files: 2 }) },
+  });
+  expect(ask()).toBe("cancel");
+  await decided();
+  expect(shown.map(({ detail }) => detail)).toEqual([
+    "Quitting now will lose 1 unsaved app entry, 1 unsent attachment and changes on 2 pages.",
+    "Quitting now will lose 1 unsaved app entry, 2 unsent attachments and changes on 1 page.",
+  ]);
+  expect(log).toEqual(["cancel"]);
+});
+
+it("#7988: Restart only asks again for work the window did not name", () => {
+  const now = { own: null, background: null, edits: { pages: 1, files: 0 } };
+  const { ask, shown } = quits(now, [1]);
+  const restart = restartQuestion(
+    () => null,
+    (edits) => ask(true, edits),
+    ask.losses,
+    () => now.edits,
+  );
+  expect(restart()).toBeUndefined();
+  expect(shown).toHaveLength(0);
+  now.edits = { pages: 1, files: 1 };
+  expect(restart()).toBe("again");
+  expect(restart()).toBeUndefined();
+  expect(shown.map(({ message }) => message)).toEqual([
+    "Quit and lose 1 unsent attachment and changes on 1 page?",
   ]);
 });

@@ -17,6 +17,7 @@ import {
   updateUnexpected,
   updateUnfinished,
 } from "../../../../packages/engine/src/update-words.ts";
+import { runsComputer } from "../../../../packages/ui/src/access.ts";
 import { atStart } from "../../../../packages/ui/src/format.ts";
 
 export const updateOn = (computer: string) => `Update Clawtrate on ${computer}`;
@@ -27,6 +28,12 @@ export const UPDATE_COMMAND = "clawtrate-engine update";
 /** The engine's update has restarted it: the drop is expected, with nothing to retry. */
 export const engineRestarting = (state: ClawtrateState) =>
   state.connection.status !== "connected" && state.engineUpdate?.phase === "restarting";
+
+/** Updates are an Owner's: the rest are offered none. */
+export const mayUpdateEngine = (
+  { engine, sample }: { engine?: true; sample?: unknown },
+  connection: ClawtrateState["connection"],
+) => engine === true && !sample && connection.canManage && runsComputer(connection);
 
 export type UpdatePress =
   | { type: "checkEngineUpdate" }

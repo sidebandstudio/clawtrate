@@ -1,154 +1,35 @@
 // The engine's first-run page, "What your bots run on", against approved baselines, dark, at 1440
-// and at phone width; and what its presses send. The fixture's connection is made the engine
-// owner's as its client folds it (packages/engine-client/src/fold/connection.ts), its agents' rows
-// as the engine last looked at them, and the engine's answers to the page's calls are the test's.
+// and at phone width; and what its presses send. Its agents' rows are as the engine last looked at
+// them, and the engine's answers to the page's calls are the test's.
 import { test, type Page } from "@playwright/test";
 import type { ClawtrateState, EngineAgent } from "../packages/core/src/index.ts";
 import { signedOutRun } from "./engine-subscriptions.ts";
+import { contextFor, expect, NOW, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 import {
-  contextFor,
-  expect,
-  NOW,
-  openFixture,
-  OTTO_DISK,
-  settingsPage,
-  settle,
-  SIZES,
-  type Theme,
-} from "./fixture.ts";
+  agentRow,
+  agents,
+  answers,
+  calls,
+  COMMANDS,
+  firstRun,
+  picture,
+  release,
+  row,
+} from "./first-run-helpers.ts";
 
-const FIRST = "scene=first-bot&access=admin&accounts=none";
-const COMMANDS = {
-  claude: "curl -fsSL https://claude.ai/install.sh | bash",
-  codex: "curl -fsSL https://chatgpt.com/codex/install.sh | CODEX_NON_INTERACTIVE=1 sh",
-  opencode: "curl -fsSL https://opencode.ai/install | bash -s -- --version 1.19.6",
-  kiro: "curl -fsSL https://cli.kiro.dev/install | bash -s -- --version 3.14.0",
-  copilot: "curl -fsSL https://gh.io/copilot-install | VERSION=v1.0.129 bash",
-};
-
-const row = (
-  agent: EngineAgent["agent"],
-  state: EngineAgent["state"],
-  more: Partial<EngineAgent> = {},
-): EngineAgent => ({
-  agent,
-  state,
-  canInstall: true,
-  canSignIn: true,
-  installCommand: COMMANDS[agent],
-  installing: false,
-  installUnfinished: false,
-  signingIn: false,
-  lastSignIn: null,
-  ...more,
-});
-
-/** The engine's rows, on the owner's connection to it on `computer`. */
-/** `owner` false: another computer's app, paired with the engine, whose sign-ins go by code. */
-async function agents(page: Page, rows: EngineAgent[], computer = "this Mac", owner = true) {
-  await page.evaluate(
-    ({ rows, computer, owner }) => {
-      const { clawtrateFixture } = window as unknown as {
-        clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
-      };
-      clawtrateFixture.setState((state) => ({
-        ...state,
-        connection: {
-          ...state.connection,
-          engine: true,
-          computer,
-          scopes: ["read", "operate", "manage", ...(owner ? ["owner"] : [])],
-        },
-        engineAgents: rows,
-      }));
-    },
-    { rows, computer, owner },
-  );
-}
-
-/**
- * The engine's answer to each of the page's calls by its type: a value, `hold` (none comes until
- * `release`) or `refuse`. The calls made are kept in `window.agentCalls`.
- */
-async function answers(page: Page, given: Record<string, unknown>) {
-  await page.evaluate((given) => {
-    const host = window as unknown as {
-      clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
-      agentCalls: unknown[];
-      agentHeld: Record<string, (answer: unknown) => void>;
-    };
-    const invoke = host.clawtrateFixture.invoke.bind(host.clawtrateFixture);
-    host.agentCalls = [];
-    host.agentHeld = {};
-    host.clawtrateFixture.invoke = (command) => {
-      if (!(command.type in given)) return invoke(command);
-      host.agentCalls.push(command);
-      const answer = given[command.type];
-      if (answer === "hold")
-        return new Promise((resolve) => (host.agentHeld[command.type] = resolve));
-      if (answer === "refuse") return Promise.reject(new Error("refused"));
-      return Promise.resolve(answer);
-    };
-  }, given);
-}
-
-const calls = (page: Page) =>
-  page.evaluate(() => (window as unknown as { agentCalls: unknown[] }).agentCalls);
-
-/** The held call of `type`, answered now with `answer`. */
-const release = (page: Page, type: string, answer: unknown) =>
-  page.evaluate(
-    ([type, answer]) =>
-      (window as unknown as { agentHeld: Record<string, (answer: unknown) => void> }).agentHeld[
-        type as string
-      ]!(answer),
-    [type, answer] as const,
-  );
-
-/** The page, open by itself on the engine owner's first run. */
-async function firstRun(
-  page: Page,
-  rows: EngineAgent[],
-  computer?: string,
-  owner = true,
-  theme?: Theme,
-) {
-  await openFixture(page, FIRST, theme);
-  await expect(page.getByTestId("new-bot")).toHaveCount(0);
-  await answers(page, {
-    installAgent: "hold",
-    signInAgent: "hold",
-    stopAgentSignIn: undefined,
-    refreshAccounts: undefined,
-  });
-  await agents(page, rows, computer, owner);
-  const shown = page.getByTestId("first-run");
-  await expect(shown.getByRole("heading", { name: "What your bots run on" })).toBeVisible();
-  return shown;
-}
-
-const agentRow = (page: Page, agent: string) =>
-  page.getByTestId("first-run").locator(`[data-agent="${agent}"].fr-agent`);
-
-async function picture(page: Page, name: string, size: string, theme: Theme = "dark") {
-  await page.mouse.move(0, 0);
-  await settle(page);
-  await expect(page).toHaveScreenshot(`engine-first-run-${name}-${theme}-${size}.png`);
-}
+const NO_PAID_PLAN = "No paid Claude plan? Codex works with any ChatGPT plan, even the free one.";
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`The engine's first run at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("the welcome points to More agents for a free model until OpenCode moves up", async ({
-      page,
-    }) => {
+    test("the welcome points to More agents for OpenCode until it moves up", async ({ page }) => {
       const plans = [row("claude", "not-found"), row("codex", "not-found")];
       const shown = await firstRun(page, [
         ...plans,
         row("opencode", "not-found", { canSignIn: false }),
       ]);
-      const offer = "Use your Claude or ChatGPT plan, or choose a free model";
+      const offer = "Use your Claude or ChatGPT plan, or choose OpenCode";
       const more = shown.getByRole("button", { name: "More agents" });
       await expect(more).toHaveAttribute("aria-expanded", "false");
       await expect(shown.getByText(`${offer} under More agents.`, { exact: true })).toBeVisible();
@@ -330,7 +211,7 @@ test.describe("The engine's first run at 1440", () => {
     await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();
     await agents(page, [row("claude", "not-signed-in"), row("codex", "not-found")]);
     const claude = agentRow(page, "claude");
-    await expect(claude).toContainText("Step 2 of 2");
+    await expect(claude).toContainText("Step 2 of 2 · Needs a paid Claude plan");
     await expect(claude).toContainText("Installed");
     expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude" }]);
     await picture(page, "installed", "1440");
@@ -345,6 +226,7 @@ test.describe("The engine's first run at 1440", () => {
     ]);
     const claude = agentRow(page, "claude");
     await expect(claude).toContainText("Waiting for Claude Code");
+    await expect(claude).toContainText(NO_PAID_PLAN);
     await picture(page, "signing-in", "1440");
     await claude.getByRole("button", { name: "Cancel" }).click();
     expect(await calls(page)).toEqual([
@@ -555,7 +437,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await calls(page)).toEqual([{ type: "installAgent", agent: "kiro" }]);
     });
 
-    test("while OpenCode installs, its next step is its free models", async ({ page }) => {
+    test("while OpenCode installs, its next step offers its own models", async ({ page }) => {
       const rows = (more: Partial<EngineAgent> = {}) => [
         row("claude", "ready"),
         row("codex", "ready"),
@@ -567,13 +449,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openCode.getByRole("button", { name: "Set up" }).click();
       await agents(page, rows({ installing: true }));
       await expect(openCode).toContainText("Installing OpenCode…");
-      await expect(openCode).toContainText("Use free models");
-      await expect(openCode.getByRole("button", { name: "Use free models" })).toHaveCount(0);
+      await expect(openCode).toContainText("Use OpenCode's models");
+      await expect(openCode.getByRole("button", { name: "Use OpenCode's models" })).toHaveCount(0);
       expect(await calls(page)).toEqual([{ type: "installAgent", agent: "opencode" }]);
       await picture(page, "opencode-installing", size.name);
     });
 
-    test("with only its own free models, OpenCode is ready once the person has chosen them, and not before", async ({
+    test("with only its own models, OpenCode is ready once the person has chosen them, and not before", async ({
       page,
     }) => {
       const rows = (more: Partial<EngineAgent>) => [
@@ -592,6 +474,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const start = shown.getByRole("button", { name: "Set up your first bot" });
       await expect(openCode.getByRole("button")).toHaveText(["Set up"]);
       await expect(start).toBeDisabled();
+      await expect(openCode).toContainText(
+        "No account needed. OpenCode doesn't say what these models cost.",
+      );
       await picture(page, "opencode-installed", size.name);
       await openCode.getByRole("button", { name: "Set up" }).click();
       await expect(openCode).toContainText(
@@ -601,7 +486,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openCode.getByText("Other ways").click();
       await expect(openCode.locator("code")).toHaveText("opencode auth login");
       await picture(page, "opencode-other-ways", size.name);
-      const use = openCode.getByRole("button", { name: "Use free models" });
+      const use = openCode.getByRole("button", { name: "Use OpenCode's models" });
       await use.click();
       await expect(use).toBeDisabled();
       const stamp = await page.evaluate(() => {
@@ -617,7 +502,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await agents(page, rows({ freeModels: "chosen" }));
       await release(page, "useFreeModels", undefined);
       await expect(openCode.getByRole("status")).toHaveText("Ready");
-      await expect(openCode).toContainText("Uses OpenCode's free models");
+      await expect(openCode).toContainText("Uses OpenCode's own models");
       await expect(start).toBeEnabled();
       await picture(page, "opencode-free-models-ready", size.name);
     });
@@ -658,7 +543,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, "opencode-version-2", size.name);
     });
 
-    test("a choice of the free models that is refused says why, and can be pressed again", async ({
+    test("a choice of OpenCode's models that is refused says why, and can be pressed again", async ({
       page,
     }) => {
       await firstRun(page, [
@@ -667,7 +552,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await answers(page, { useFreeModels: "refuse" });
       const openCode = agentRow(page, "opencode");
       await openCode.getByRole("button", { name: "Set up" }).click();
-      const use = openCode.getByRole("button", { name: "Use free models" });
+      const use = openCode.getByRole("button", { name: "Use OpenCode's models" });
       await use.click();
       await expect(openCode.getByRole("alert")).toHaveText("refused");
       await expect(use).toBeEnabled();
@@ -928,6 +813,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(field).toBeVisible();
       await expect(claude).toContainText("Sign in on studio");
       await expect(claude).toContainText("Waiting for the code");
+      await expect(claude).toContainText(NO_PAID_PLAN);
       expect(await opened(page)).toEqual([ADDRESS]);
       await picture(page, "away-paste", size.name);
       await field.fill("made-up-pasted-code-91d2");
@@ -964,6 +850,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
         const claude = agentRow(page, "claude");
         await expect(claude).toContainText("Sign-in didn't finish.");
+        await expect(claude).toContainText(NO_PAID_PLAN);
         await expect(claude.getByRole("button", { name: "Try again" })).toBeVisible();
         await expect(claude.getByRole("link")).toHaveCount(0);
         expect(await opened(page)).toEqual([]);

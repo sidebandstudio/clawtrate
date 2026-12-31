@@ -317,6 +317,70 @@ describe("#6465: an incoming file on a message older than the page its task open
     expect(asked(me).slice(before)).toEqual(["task.handed", "task.handed"]);
   });
 
+  it("#6565: files of one name too large to show, in two tasks, each save whole on return, whichever task's read is answered first", async () => {
+    // Each 6 MB, of one size, so only their bytes tell them apart.
+    const { address, files } = await received(
+      "Cedar\n".repeat(1_048_576),
+      "Amber\n".repeat(1_048_576),
+    );
+    const [cedar, amber] = files as [Incoming, Incoming];
+    const { me, page } = await pagedPeer(address);
+    for (const file of [cedar, amber]) {
+      await open(me, file);
+      expect(await read(me, file)).toMatchObject({ status: "too-large" });
+      await close(me, file);
+    }
+    page.moved = true;
+    const snapshot = holdSnapshots(me, cedar);
+    await open(me, cedar);
+    const late = read(me, cedar);
+    await snapshot.held();
+    await open(me, amber);
+    expect(await read(me, amber)).toMatchObject({ status: "too-large" });
+    snapshot.deliver();
+    expect(await late).toMatchObject({ status: "too-large" });
+    // No bytes until a Save, and no older messages.
+    expect([asked(me), older(me)]).toEqual([[], []]);
+
+    for (const file of [cedar, amber]) {
+      const { name, size, pieces } = save(me, file);
+      expect([name, size]).toEqual(["plan.txt", file.bytes.length]);
+      const saved: Uint8Array[] = [];
+      for await (const piece of pieces()) saved.push(piece);
+      expect(Buffer.concat(saved).equals(file.bytes)).toBe(true);
+    }
+    for (const [task, other] of [
+      [cedar, amber],
+      [amber, cedar],
+    ] as const)
+      expect(() => save(me, { ...task, artifactId: other.artifactId })).toThrow(
+        "The file didn't load.",
+      );
+  });
+
+  it("#6565: a file too large to show gives no bytes on return once the engine no longer keeps it, or its task is deleted", async () => {
+    const { address, files, home } = await received(
+      "Cedar\n".repeat(1_048_576),
+      "Amber\n".repeat(1_048_576),
+    );
+    const [cedar, amber] = files as [Incoming, Incoming];
+    const { me, page } = await pagedPeer(address);
+    for (const file of [cedar, amber]) {
+      await open(me, file);
+      expect(await read(me, file)).toMatchObject({ status: "too-large" });
+      await close(me, file);
+    }
+    page.moved = true;
+    for (const file of [cedar, amber]) await open(me, file);
+
+    await me.apply({ type: "deleteTask", key: amber.key, stamp: stamp(me.client) });
+    await expect((async () => save(me, amber).pieces().next())()).rejects.toThrow();
+
+    const held = save(me, cedar);
+    rmSync(join(home, "files"), { recursive: true });
+    await expect(held.pieces().next()).rejects.toThrow(FILE_GONE);
+  });
+
   it("#6465: a failed first read leaves no incoming file to reopen or save off the page", async () => {
     const { address, files, home } = await received("Cedar\n");
     const [file] = files as [Incoming];

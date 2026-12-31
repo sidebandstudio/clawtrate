@@ -5,6 +5,8 @@
 
 import {
   MAX_MARKDOWN_NESTING,
+  trimTyped,
+  type PersonShown,
   type QuestionAnswer,
   type QuestionCard,
   type QuestionItem,
@@ -66,7 +68,7 @@ export function answersOf(
   return Object.fromEntries(
     items.map((item) => {
       const draft = draftOf(drafts, item.id);
-      const typed = draft.own.trim();
+      const typed = trimTyped(draft.own);
       return [
         item.id,
         typed !== ""
@@ -101,6 +103,14 @@ export const QUESTION_WORDS = {
     `${lost ? `The answer didn't reach ${bot}.` : "This run ended."} ${bot} has to ask again before you can answer.`,
   nothingSent: "State: pending. Nothing is sent for it from here.",
 } as const;
+
+export function privateAnswerWords(card: QuestionCard): string {
+  const by = (card.raw as { answeredBy?: PersonShown } | null)?.answeredBy;
+  const who = !by || by.you ? null : (by.name ?? (by.owner ? "The owner" : "Someone else"));
+  if (card.delivery === "given") return QUESTION_WORDS.answered(who);
+  if (card.delivery === "sending") return QUESTION_WORDS.sending(who);
+  return QUESTION_WORDS.mayNotHaveArrived(who);
+}
 
 /** A pending card's title: its question, or how many it asks. */
 export function pendingTitle(items: readonly QuestionItem[], botName: string): string {

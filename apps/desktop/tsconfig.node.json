@@ -15,5 +15,6 @@
     "vite.web.config.ts",
     "vite.fixture.config.ts",
     "test/**/*.ts"
-  ]
+  ],
+  "exclude": ["test/task-prefetch.test.ts"]
 }

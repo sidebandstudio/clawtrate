@@ -3,14 +3,14 @@
 
 import { gatewayStamp, type ChatFile } from "@clawtrate/core";
 import { useContext, useState } from "react";
-import { View } from "react-native";
+import { useWindowDimensions, View } from "react-native";
 import { OpenAppContext, ShowPageContext } from "../file-links.ts";
 import { APPS_WORDS as W, appRights } from "../presentation/apps.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useLiveFrame } from "../../../../packages/ui/src/work/live-frame.ts";
 import { pageFiles } from "../../../../packages/ui/src/work/page-edits.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
-import { S, useTheme } from "../theme/index.ts";
+import { accessibilitySize, S, useTheme } from "../theme/index.ts";
 import AppFrame from "./AppFrame.tsx";
 import { AppTile } from "./AppTile.tsx";
 import { Button, Txt } from "./ui.tsx";
@@ -25,6 +25,8 @@ export function AppCard({
   onScreen: boolean;
 }) {
   const { c } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const large = accessibilitySize(fontScale);
   const { client, send, redact } = useRuntime();
   const state = useClawtrateState();
   const open = useContext(OpenAppContext);
@@ -37,7 +39,7 @@ export function AppCard({
   const first = pageFiles(state.transcripts[taskKey]?.items ?? []).find(
     (each) => each.app === file.app,
   )?.artifactId;
-  if (first && first !== file.artifactId)
+  if (file.updates && first && first !== file.artifactId)
     return (
       <View style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", columnGap: 6 }}>
         <Txt size={S["text-sm"]} color="text-muted">
@@ -77,9 +79,23 @@ export function AppCard({
         backgroundColor: c["bg-inset"],
       }}
     >
-      <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-2"] }}>
+      <View
+        // Drawn anew at each text size: iOS keeps the widths of the last one.
+        key={fontScale}
+        testID="app-card-head"
+        style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: S["space-2"],
+          ...(large && { flexWrap: "wrap" }),
+        }}
+      >
         {app && <AppTile app={app} size={28} />}
-        <Txt weight="medium" numberOfLines={1} style={{ flex: 1 }}>
+        <Txt
+          weight="medium"
+          numberOfLines={1}
+          style={{ flex: 1, ...(large && { flexBasis: "70%" }) }}
+        >
           {name}
         </Txt>
         {app?.saved && open ? (

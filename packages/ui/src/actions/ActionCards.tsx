@@ -191,7 +191,11 @@ function rowLine(given: ActionCall, env: ActionEnv): RowLine {
       label = `Stopped ${running[0]!.toLowerCase()}${running.slice(1)}`;
       break;
     case "failed":
-      label = row?.failed ?? `Couldn't ${action}`;
+      // A click may have been sent even when the Mac couldn't say where it landed.
+      label =
+        call.engineTool === "computer"
+          ? "Tried to use the computer"
+          : (row?.failed ?? `Couldn't ${action}`);
       break;
     default:
       // A call with no known result must never claim to have finished. Its own words, named the
@@ -454,7 +458,14 @@ function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
   const held = env.stepOf(call);
   const item =
     state && !env.readOnly ? forgottenItem(held?.step, held?.runId, env.taskKey, state) : null;
-  const [said, setSaid] = useState<string | null>(null);
+  // Closing the row unmounts it. Only a confirmed restore outlives that view.
+  const [restored, setRestored] = useView<boolean>(
+    env.taskKey,
+    viewKeys.restored(state?.connection.gatewayId ?? null, actionKey(call)),
+    false,
+  );
+  const [failure, setFailure] = useState<string | null>(null);
+  const said = restored ? FORGOTTEN_PUT_BACK : failure;
   const [busy, setBusy] = useState(false);
   if (!bridge || !state || !item) return null;
   const undo = () => {
@@ -462,8 +473,8 @@ function ForgotUndo({ call, env }: { call: ActionCall; env: ActionEnv }) {
     bridge
       .invoke({ type: "undoForgottenMemory", ...item, stamp: gatewayStamp(state.connection) })
       .then(
-        () => setSaid(FORGOTTEN_PUT_BACK),
-        (error: unknown) => setSaid(error instanceof Error ? error.message : String(error)),
+        () => setRestored(true),
+        (error: unknown) => setFailure(error instanceof Error ? error.message : String(error)),
       )
       .finally(() => {
         setBusy(false);
@@ -501,6 +512,8 @@ function changedAlone(step: Step): boolean {
       return !!step.engineTitle;
     case "schedule_check_in":
     case "change_app_records":
+    case "make_widget":
+    case "update_widget":
     case "revise_app":
       return step.existed !== true;
     case "set_bot_picture":
@@ -1075,6 +1088,7 @@ export function RunLineView({
   line,
   model,
   reportedEffort,
+  asked,
   children,
   fold = false,
   single,
@@ -1083,6 +1097,7 @@ export function RunLineView({
   line: RunLine;
   model: string | null;
   reportedEffort?: string | null | undefined;
+  asked?: Run["asked"] | undefined;
   /**
    * The run called a Clawtrate tool: the line is its fold, the actions and the time it worked in a
    * pill with the chevron (the count from the second action), opening to the run's actions.
@@ -1182,7 +1197,7 @@ export function RunLineView({
         </summary>
       )}
       {children && <div className="run-actions">{children}</div>}
-      <RunRecord runId={runId} model={model} reportedEffort={reportedEffort} />
+      <RunRecord runId={runId} model={model} reportedEffort={reportedEffort} asked={asked} />
     </details>
   );
 }
@@ -1194,21 +1209,29 @@ function legacyRecordOf(env: ActionEnv, runId: string, model: string | null) {
   return model && actionWords.RUN_LINE.record(model, effort);
 }
 
-/** What an opened run line ends with: the run's model and effort, and its id to copy. */
+/** What an opened run line ends with: the run's model and effort, the model it asked for, its id. */
 export function RunRecord({
   runId,
   model,
   reportedEffort,
+  asked,
 }: {
   runId: string;
   model: string | null;
   reportedEffort?: string | null | undefined;
+  asked?: Run["asked"] | undefined;
 }) {
   const env = useActionEnv();
   const record =
     reportedEffort === undefined
       ? legacyRecordOf(env, runId, model)
-      : [model, reportedEffort && `${reportedEffort} effort`].filter(Boolean).join(" · ");
+      : [
+          model,
+          reportedEffort && `${reportedEffort} effort`,
+          asked && actionWords.RUN_LINE.asked(asked),
+        ]
+          .filter(Boolean)
+          .join(" · ");
   return (
     // The id is copied whole and kept on the line for what reads it, never drawn.
     <p className="run-record" data-run-id={runId}>

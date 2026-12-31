@@ -12,12 +12,14 @@ import {
   LOOK_COMMAND,
   PAIR_SCRIPT,
   scriptCommand,
-  REMOVE_SCRIPT,
+  CHECKED_PAIR,
+  CHECKED_REMOVE,
+  REMOVAL_STATUS_SCRIPT,
   SERVICE_INSTALL_SCRIPT,
-  SERVICE_UNINSTALL_SCRIPT,
+  CHECKED_UNINSTALL,
   STATUS_SCRIPT,
   TRUE_COMMAND,
-  TUNNEL_OFF_SCRIPT,
+  CHECKED_TUNNEL_OFF,
   TUNNEL_ON_SCRIPT,
   type Answer,
   type ReleasePackage,
@@ -138,11 +140,13 @@ export async function madeUpBox(dir: string) {
     [scriptCommand(TUNNEL_ON_SCRIPT, [])]: "tunnel-on",
     [scriptCommand(STATUS_SCRIPT, [])]: "status",
     [scriptCommand(PAIR_SCRIPT, [])]: "pair",
-    [scriptCommand(TUNNEL_OFF_SCRIPT, [])]: "tunnel-off",
-    [scriptCommand(SERVICE_UNINSTALL_SCRIPT, [])]: "uninstall",
-    [scriptCommand(REMOVE_SCRIPT, [])]: "remove",
+    [scriptCommand(REMOVAL_STATUS_SCRIPT, [])]: "status",
+    [scriptCommand(CHECKED_PAIR, [engine.engineId, "running"])]: "pair",
+    [scriptCommand(CHECKED_TUNNEL_OFF, [engine.engineId, "running"])]: "tunnel-off",
+    [scriptCommand(CHECKED_UNINSTALL, [engine.engineId, "running"])]: "uninstall",
+    [scriptCommand(CHECKED_REMOVE, [engine.engineId, "stopped"])]: "remove",
   };
-  const box = { removes: true };
+  const box = { removes: true, beforeUninstall: Promise.resolve() };
   let uninstalled = false;
   const installing = scriptCommand(INSTALL_SCRIPT, []);
   const transport: Transport = {
@@ -178,6 +182,7 @@ export async function madeUpBox(dir: string) {
         case "tunnel-off":
           return answer();
         case "uninstall":
+          await box.beforeUninstall;
           if (!box.removes) return answer({ code: 1 });
           uninstalled = true;
           return json({ installed: false });
