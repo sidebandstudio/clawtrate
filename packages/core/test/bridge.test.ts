@@ -868,11 +868,27 @@ describe("parseBridgeCommand for the live conversation", () => {
     expect(() => parseBridgeCommand({ ...read, runId: "a\u0000b" })).toThrow("invalid run id");
   });
 
+  it("#8937: a message or an answer over its limit is refused with the limit and what to do, for the box to show", () => {
+    const send = (text: string) => parseBridgeCommand({ type: "sendMessage", key, text });
+    const say = (text: string) =>
+      parseBridgeCommand({
+        type: "answerQuestion",
+        key,
+        questionId: "ask_1",
+        answers: { color: [text] },
+      });
+    expect(send("x".repeat(32_000))).toMatchObject({ type: "sendMessage" });
+    expect(() => send("x".repeat(32_001))).toThrow(
+      "A message can have up to 32,000 characters. Shorten it, or add the text as a file.",
+    );
+    expect(say("x".repeat(4_000))).toMatchObject({ type: "answerQuestion" });
+    expect(() => say("x".repeat(4_001))).toThrow(
+      "An answer can have up to 4,000 characters. Shorten it.",
+    );
+  });
+
   it("rejects malformed conversation commands", () => {
     expect(() => parseBridgeCommand({ type: "sendMessage", key, text: 5 })).toThrow("invalid text");
-    expect(() =>
-      parseBridgeCommand({ type: "sendMessage", key, text: "x".repeat(32_001) }),
-    ).toThrow("invalid text");
     expect(() => parseBridgeCommand({ type: "sendMessage", key: "../x", text: "hi" })).toThrow();
     expect(() =>
       parseBridgeCommand({ type: "retryMessage", key, messageId: "a\u0000b" }),
