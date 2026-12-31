@@ -174,6 +174,11 @@ export type DesktopUpdateState =
       retry?: "check";
     };
 
+/** A download, or a hand-over to the installer, that failed. */
+export type FailedUpdateTry =
+  | Extract<DesktopUpdateState, { kind: "handoff-failed" }>
+  | (Extract<DesktopUpdateState, { kind: "failed" }> & { stage: "download" });
+
 export interface DesktopUpdateSnapshot {
   /** Monotonically increasing within this host process. */
   revision: number;
@@ -197,6 +202,12 @@ export interface DesktopUpdateSnapshot {
   state: DesktopUpdateState;
   install: UpdateInstallCapability;
   lastAttempt: UpdateAttemptOutcome | null;
+  /**
+   * Windows only: the last try of this run that failed, and the version it was for. Kept while the
+   * app's own checks offer an update again, until the person tries again or a download succeeds
+   * where one had failed.
+   */
+  lastFailure?: { version: string; track: UpdateTrack; state: FailedUpdateTry };
   /**
    * The running build's own facts, for support: its UTC release date and the
    * commit it was built from, each null when the build doesn't carry it. Absent

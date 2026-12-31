@@ -4,6 +4,7 @@ import {
   type DesktopUpdateFailure,
   type DesktopUpdateSnapshot,
   type DesktopUpdateState,
+  type FailedUpdateTry,
   type UpdateTrack,
 } from "@clawtrate/core";
 import { createElement } from "react";
@@ -644,6 +645,63 @@ it("#8654: on Windows a failed download or hand-over also offers the installer t
   }
   for (const [state] of cases.filter(([{ kind }]) => kind !== "handoff-failed"))
     expect(render(state, {}, null, null, "Windows").html).not.toContain("Open download page");
+});
+
+it("#8696: the reason and the installer to run by hand stay beside a later offer", () => {
+  const offered = (version: string) =>
+    ({ kind: "offered", version, offerId: "shown", releaseDate: "2026-11-01" }) as const;
+  const kept = (state: FailedUpdateTry) =>
+    ({ lastFailure: { version: "1.1.0", track: "stable", state } }) as const;
+  const handOver = kept({ kind: "handoff-failed", version: "1.1.0", reason: "installer-failed" });
+  const said = "Clawtrate 1.1.0 wasn't installed. Couldn't hand the update to the installer.";
+  const row = "Install the update yourself";
+  const shown = (
+    state: DesktopUpdateState,
+    extra: Partial<DesktopUpdateSnapshot> = handOver,
+    pending: UpdateTrack | null = null,
+  ) => render(state, extra, pending, null, "Windows");
+
+  const beside = shown(offered("1.1.0"));
+  expect(beside.actions).toEqual(["Download"]);
+  // On the screen and for a screen reader.
+  expect(beside.html.split(said)).toHaveLength(3);
+  expect(beside.html).toContain(row);
+  expect(beside.html.match(/data-variant="primary"/g)).toHaveLength(1);
+  const now = { ...snapshot, ...handOver, state: offered("1.1.0") };
+  expect(shownUpdateAction(now, null, true)).toBe("Open download page");
+  // A newer version is offered: the reason still names the one that failed.
+  const newer = shown(offered("1.2.0")).html;
+  expect(newer).toContain("Clawtrate 1.2.0 is available.");
+  expect(newer).toContain(said);
+  expect(newer).toContain(row);
+  const download = kept({ kind: "failed", stage: "download", reason: "write-failed" });
+  expect(shown(offered("1.1.0"), download).html).toContain(
+    "Clawtrate 1.1.0 wasn't installed. Couldn't save the update on this device.",
+  );
+  // Where the app can't tell how it's installed, that comes first.
+  const install = {
+    kind: "unavailable-in-this-build",
+    reason: "windows-registration-failed",
+  } as const;
+  expect(shown(offered("1.1.0"), { ...handOver, install }).html).toContain(
+    "so it can't download the update yet.",
+  );
+  // The progress of a download is read out again and again, and this line isn't.
+  const running = { kind: "downloading", version: "1.1.0", received: 1, expected: 9 } as const;
+  expect(shown(running).html.split(said)).toHaveLength(2);
+
+  // The failure itself says it once, and a check with nothing newer leaves nothing to install.
+  expect(shown(handOver.lastFailure.state).html).not.toContain("wasn't installed");
+  const quiet = [
+    shown({ kind: "nothing-newer" }),
+    shown(offered("1.2.0"), { ...handOver, selectedTrack: "nightly" }),
+    shown({ kind: "not-checked" }, handOver, "nightly"),
+    shown(offered("1.1.0"), {}),
+  ];
+  for (const { html } of quiet) {
+    expect(html).not.toContain(said);
+    expect(html).not.toContain(row);
+  }
 });
 
 const failure = {

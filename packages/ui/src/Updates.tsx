@@ -3,6 +3,7 @@ import {
   repairFor,
   sameStamp,
   UPDATE_TRACK_NAMES,
+  updateTryFailed,
   type DesktopUpdateSnapshot,
   type GatewayStamp,
   type UpdateInspectionFailure,
@@ -118,19 +119,21 @@ function registrationFailed({ install }: DesktopUpdateSnapshot) {
   );
 }
 
+/** The failed try that still stands beside what shows now; null while it is what shows. */
+function failedBefore(s: DesktopUpdateSnapshot, pending: UpdateTrack | null) {
+  const last = s.lastFailure;
+  const stands = !pending && s.state.kind !== "nothing-newer" && !updateTryFailed(s.state);
+  return last && stands && last.track === s.selectedTrack ? last : null;
+}
+
 /** Why the page offers the Windows installer to run by hand; null where it doesn't. */
 function windowsInstaller(s: DesktopUpdateSnapshot, pending: UpdateTrack | null, windows: boolean) {
   if (s.install.kind === "unavailable-in-this-build" && s.install.reason === "windows-all-users")
     return "everyone";
   // Another download may well end the same way, so there is a way on without it.
-  if (
-    windows &&
-    !pending &&
-    (s.state.kind === "handoff-failed" ||
-      (s.state.kind === "failed" && s.state.stage === "download"))
-  )
-    return "failed";
-  return !pending && s.state.kind === "offered" && registrationFailed(s) ? "retry" : null;
+  if (windows && !pending && updateTryFailed(s.state)) return "failed";
+  if (!pending && s.state.kind === "offered" && registrationFailed(s)) return "retry";
+  return failedBefore(s, pending) ? "failed" : null;
 }
 
 /**
@@ -831,6 +834,11 @@ export function Updates({
           (state.kind === "failed" && state.reason === "invalid-version"))))
       ? attemptLine(s.lastAttempt, s.runningTrack, state.kind === "not-checked")
       : null;
+  // It names its own version: the offer beside it may be a newer one, which nobody tried yet.
+  const before = failedBefore(s, pending);
+  const failedLine =
+    before &&
+    `Clawtrate ${versionLabel(before.version, before.track)} wasn't installed. ${updateRow({ ...s, state: before.state }, null).line}`;
   const saving = s.pendingTrack
     ? `Saving ${names[s.pendingTrack]} as the update track…`
     : pending
@@ -847,7 +855,8 @@ export function Updates({
   // The background-download switch: wherever Download shows, so does it.
   const backgroundSwitch = !!source && !downloadBlocked(s.install);
   const shownAction = action && s.selectedTrack ? action : null;
-  const filled = filledUpdate(shownAction) === "app";
+  // Beside the installer's row, its link is the filled one.
+  const filled = !installer && filledUpdate(shownAction) === "app";
   // Standing facts, one level down in Build details: what this copy is, where it looks, and that
   // a ready download matched the source.
   const runningTrackFact =
@@ -930,6 +939,7 @@ export function Updates({
             {cleanupLine(s) && <small className="sp-line">{cleanupLine(s)}</small>}
             {notice && !pending && <small className="sp-line">{notice}</small>}
             {attempt && <small className="sp-line">{attempt}</small>}
+            {failedLine && <small className="sp-line">{failedLine}</small>}
             {message && <small className="sp-line">{message}</small>}
           </div>
           {shownAction && (
@@ -1153,6 +1163,7 @@ export function Updates({
           installNotice,
           !pending && notice,
           !downloading && attempt,
+          !downloading && failedLine,
           message,
         ]
           .filter(Boolean)

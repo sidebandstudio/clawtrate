@@ -331,6 +331,110 @@ const startWindows = (overrides: Partial<Parameters<typeof start>[0]> = {}) => {
 };
 type Offered = Extract<DesktopUpdateSnapshot["state"], { kind: "offered" }>;
 
+it("#8696: on Windows a failed download stays beside the offer the app finds by itself, until the person tries again", async () => {
+  const service = await startWindows();
+  const works = bytes(fixture.body);
+  server.route("/files/setup.exe", (_req, res) => res.destroy());
+  await service.checkQuietly();
+  await service.download((state(service) as Offered).offerId);
+  const failure = state(service);
+  expect(failure).toMatchObject({ kind: "failed", stage: "download" });
+  const lastFailure = { version: "1.1.0", track: "stable", state: failure };
+  await service.checkQuietly();
+  expect(service.get()).toMatchObject({
+    state: { kind: "offered", version: "1.1.0" },
+    lastFailure,
+  });
+  // Looking again isn't trying again.
+  await service.check("stable", service.get().revision);
+  expect(service.get()).toMatchObject({ state: { kind: "offered" }, lastFailure });
+  // A newer version doesn't take the failure over: it stays the older one's.
+  server.route("/stable", windowsFeed("1.2.0"));
+  await service.checkQuietly();
+  expect(service.get()).toMatchObject({
+    state: { kind: "offered", version: "1.2.0" },
+    lastFailure,
+  });
+  snapshots.length = 0;
+  server.route("/files/setup.exe", works);
+  await service.download((state(service) as Offered).offerId);
+  expect(snapshots.map((s) => s.state.kind)).toContain("downloading");
+  expect(snapshots.filter((s) => s.lastFailure)).toEqual([]);
+  expect(state(service)).toMatchObject({ kind: "verified", version: "1.2.0" });
+});
+
+it("#8696: on Windows the app still tries a failed download again by itself, and only success ends the reason", async () => {
+  const service = await startWindows();
+  server.route("/files/setup.exe", (_req, res) => res.destroy());
+  await service.setBackgroundDownload(true);
+  await service.checkQuietly();
+  expect(service.get().lastFailure).toMatchObject({ version: "1.1.0", state: state(service) });
+  snapshots.length = 0;
+  await service.checkQuietly();
+  expect(requests().filter((path) => path === "/files/setup.exe")).toHaveLength(2);
+  const kinds = snapshots.map((s) => s.state.kind);
+  expect(kinds).toEqual(expect.arrayContaining(["offered", "downloading", "failed"]));
+  expect(snapshots.filter((s) => !s.lastFailure)).toEqual([]);
+  server.route("/files/setup.exe", bytes(fixture.body));
+  await service.checkQuietly();
+  expect(state(service).kind).toBe("verified");
+  expect(service.get().lastFailure).toBeUndefined();
+});
+
+it("#8696: on Windows a failed hand-over stays, also once the app downloaded the update again", async () => {
+  const launch = vi.fn(async (): Promise<"installer-failed" | null> => "installer-failed");
+  const service = await startWindows({ installer: { ...installer, launch } });
+  await service.checkQuietly();
+  const first = (state(service) as Offered).offerId;
+  await service.download(first);
+  await service.restart(first);
+  const lastFailure = {
+    version: "1.1.0",
+    track: "stable",
+    state: { kind: "handoff-failed", version: "1.1.0", reason: "installer-failed" },
+  };
+  expect(service.get()).toMatchObject({ state: lastFailure.state, lastFailure });
+  await service.checkQuietly();
+  expect(service.get()).toMatchObject({ state: { kind: "offered" }, lastFailure });
+  await service.setBackgroundDownload(true);
+  await vi.waitFor(() => expect(service.get().install.kind).toBe("restart-available"), settled);
+  expect(service.get().lastFailure).toEqual(lastFailure);
+  // Cancel at the question is no try.
+  const { offerId } = state(service) as { offerId: string };
+  await service.restart(offerId, () => "cancel");
+  expect(service.get().lastFailure).toEqual(lastFailure);
+  launch.mockResolvedValue(null);
+  await service.restart(offerId);
+  expect(launch).toHaveBeenCalledTimes(2);
+  expect(service.get().lastFailure).toBeUndefined();
+});
+
+it("#8696: on Windows a download that changed after its check stays under its version", async () => {
+  const service = await startWindows();
+  await service.checkQuietly();
+  const { offerId } = state(service) as Offered;
+  await service.download(offerId);
+  const folder = join(updates(), offerId);
+  writeFileSync(join(folder, readdirSync(folder)[0]!), "changed");
+  await vi.waitFor(() => expect(service.get().state.kind).toBe("failed"), settled);
+  await service.checkQuietly();
+  expect(service.get()).toMatchObject({
+    state: { kind: "offered" },
+    lastFailure: { version: "1.1.0", state: { reason: "artifact-changed" } },
+  });
+});
+
+it("#8696: a Mac offers the update again as before, with no failure kept", async () => {
+  const service = await start({ installer });
+  server.route("/files/app.zip", (_req, res) => res.destroy());
+  await service.checkQuietly();
+  await service.download((state(service) as Offered).offerId);
+  expect(state(service).kind).toBe("failed");
+  await service.checkQuietly();
+  expect(state(service).kind).toBe("offered");
+  expect(snapshots.filter((s) => "lastFailure" in s)).toEqual([]);
+});
+
 it("#5946: Windows clears an old download and never fetches a new one for an all-users install", async () => {
   mkdirSync(updates());
   writeFileSync(join(updates(), "older.exe"), fixture.body);
