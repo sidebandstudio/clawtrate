@@ -108,7 +108,7 @@ describe("#6095: keeping the engine's computer awake", () => {
     const [task] = await tasks(me);
     await send(me, task!);
     await vi.waitFor(() => expect(sleep).toHaveBeenCalledOnce());
-    clock.advance(59_999);
+    clock.work(59_999);
     expect(told).toEqual([true]);
     clock.advance(TURN_LIMIT_CHECK_MS);
     await vi.waitFor(() => expect(told).toEqual([true, false]));
