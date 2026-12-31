@@ -525,6 +525,7 @@ interface Question {
   readonly entry: object;
   readonly question: string;
   readonly options: readonly RequestOption[];
+  readonly several: boolean;
 }
 
 export class Asks {
@@ -1422,10 +1423,9 @@ export class Asks {
       const answers = await Promise.all(
         questions.map((question, index) => {
           const id = single ? toolUseID : `${toolUseID}/${index + 1}`;
-          const event = request(turnId, id, "question", question.question, [
-            ...question.options,
-            DECLINE_OPTION,
-          ]);
+          const offered = [...question.options, DECLINE_OPTION];
+          const several = question.several ? { several: true as const } : {};
+          const event = request(turnId, id, "question", question.question, offered, several);
           return this.#wait(event, true, options.signal);
         }),
       );
@@ -1988,7 +1988,7 @@ function request(
   options: readonly RequestOption[],
   extra: Pick<
     RequestEvent,
-    "action" | "itemId" | "within" | "text" | "textCut" | "ownerOnly" | "ruleAsked"
+    "action" | "itemId" | "within" | "text" | "textCut" | "ownerOnly" | "ruleAsked" | "several"
   > = {},
 ): RequestEvent {
   return { type: "request", turnId, id, kind, prompt, options, status: "open", ...extra };
@@ -1998,7 +1998,7 @@ function readQuestions(input: Record<string, unknown>): Question[] {
   const questions = Array.isArray(input.questions) ? input.questions : [];
   const parts = questions.flatMap((entry: unknown) => {
     if (!entry || typeof entry !== "object") return [];
-    const { question, header, options } = entry as Record<string, unknown>;
+    const { question, header, options, multiSelect } = entry as Record<string, unknown>;
     if (typeof question !== "string") return [];
     const choices = (Array.isArray(options) ? options : [])
       .map((option: { label?: unknown; description?: unknown } | null) => option ?? {})
@@ -2006,16 +2006,17 @@ function readQuestions(input: Record<string, unknown>): Question[] {
         typeof label === "string" ? [{ label, description }] : [],
       )
       .map(({ label, description }, at) => questionChoice(String(at + 1), label, description));
-    return [{ entry, question, header, options: choices }];
+    return [{ entry, question, header, options: choices, several: multiSelect === true }];
   });
   const prompts = questionPrompts(parts);
   // Claude Code keys answers by question text, so send back the same words the cards show.
-  return parts.map(({ entry, question, options }, index) => {
+  return parts.map(({ entry, question, options, several }, index) => {
     const prompt = prompts[index]!;
     return {
       entry: prompt === question ? entry : { ...entry, question: prompt },
       question: prompt,
       options,
+      several,
     };
   });
 }

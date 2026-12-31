@@ -39,7 +39,14 @@ import {
   SettingsSwitchRow,
 } from "../settings/parts.tsx";
 import { AddPermissionRow, SaidLine, StepButton, type Said } from "./connect-parts.tsx";
-import { CONNECT_WORDS, GROUP_OF, groupToAdd, nextStep, shownGroups } from "./connect-words.ts";
+import {
+  CONNECT_WORDS,
+  GROUP_OF,
+  groupToAdd,
+  nextStep,
+  shownGroups,
+  unavailableHere,
+} from "./connect-words.ts";
 import { CalendarMark, GmailMark, GoogleMark } from "./parts.tsx";
 import { SendRow, SendUnavailable } from "./SendRow.tsx";
 import {
@@ -360,12 +367,14 @@ export function AbilityRows({
     .join(" ");
   const shown = shownGroups(account, offer);
   const asks = sendOf(account, bot.id) === "ask";
-  const sends = canSend(account, bot, send?.canAsk === true);
+  const mailOff = unavailableHere(offer, "mail");
+  const sends = !mailOff && canSend(account, bot, send?.canAsk === true);
   return (
     <>
       {ABILITY_ORDER.map((ability) => {
         const words = ABILITY_WORDS[ability];
         const offered = account.offered.includes(ability);
+        const unavailable = unavailableHere(offer, GROUP_OF[ability]);
         const on = allowed.includes(ability);
         // What is on can always go off.
         if (!on && !shown.includes(GROUP_OF[ability])) return null;
@@ -390,7 +399,9 @@ export function AbilityRows({
                 title={<NamedFor words={words.name} bot={bot} account={account} />}
                 info={info}
                 line={
-                  !offered ? (
+                  unavailable ? (
+                    unavailable
+                  ) : !offered ? (
                     ACCESS_WORDS.notHeld
                   ) : !off && renew.includes(ability) ? (
                     <span className="cx-renew">{renewLine(account, bot, ability)}</span>
@@ -400,7 +411,7 @@ export function AbilityRows({
                 }
                 testId={`access-${ability}`}
                 on={on}
-                disabled={!on && (!offered || off)}
+                disabled={!on && (!offered || off || !!unavailable)}
                 describedBy={pageLines || undefined}
                 busy={busy}
                 onToggle={() => onToggle(ability, on)}
@@ -420,10 +431,11 @@ export function AbilityRows({
           bot={bot}
           busy={busy}
           {...send}
+          unavailable={mailOff}
           whyNot={onModel ? undefined : MODEL_LINE}
         />
       ) : (
-        <SendUnavailable asks={asks} />
+        <SendUnavailable asks={asks} unavailable={mailOff} />
       )}
     </>
   );
@@ -465,7 +477,7 @@ export function AccessEnd({
           <p className="cx-line">{ACCESS_WORDS.startsOff(bot.name)}</p>
         )
       )}
-      {canSend(account, bot, send?.canAsk === true) && (
+      {!unavailableHere(offer, "mail") && canSend(account, bot, send?.canAsk === true) && (
         <p className="cx-line cx-lock">
           <LockIcon />
           {ACCESS_WORDS.approveLine}

@@ -10,6 +10,7 @@ import {
   type ConnectionState,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { skillRemovalUpdate } from "../feature-update.tsx";
 import { useBridge } from "../bridge.tsx";
 import { BackIcon, ChevronIcon } from "../icons.tsx";
 import { mouseWasLast } from "../kept-focus.ts";
@@ -502,6 +503,7 @@ function SkillEditor({
       });
     });
 
+  const update = skillRemovalUpdate(error, connection.computer);
   const { edit, since: later, another, settled } = overRead(kept, read);
   const since = working === "save" ? null : later;
   const { text, description } = edit ?? read ?? { text: "", description: "" };
@@ -620,8 +622,8 @@ function SkillEditor({
       )}
       {error && (
         <p className="b-field-error" role="alert">
-          {error}{" "}
-          {!read && (
+          {update?.line ?? error} {update?.button}
+          {!read && !update && (
             <button
               type="button"
               className="button"

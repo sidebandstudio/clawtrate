@@ -19,6 +19,7 @@ import {
   NO_GIVEN_FILES,
   writeBotFile,
   type BotExportRead,
+  COPY_NEEDS_CHECK,
   COPY_REPLACED,
   type CopySelection,
   type BotFile,
@@ -26,7 +27,9 @@ import {
   type SaveResult,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { sameShown } from "../stamp.ts";
 import { useBridge } from "../bridge.tsx";
+import { featureUpdate } from "../feature-update.tsx";
 import { CloseIcon, ChevronIcon } from "../icons.tsx";
 import { newestOnly } from "./delete-words.ts";
 import { pictureAgain } from "./AvatarPicker.tsx";
@@ -128,6 +131,7 @@ export function ExportBot({
   onClose: () => void;
 }) {
   const bridge = useBridge();
+  const [openedOn] = useState(() => bridge.getState().connection);
   const selected = useMemo(
     () => ({ botId: bot.id, ...(bot.source && { source: bot.source }) }),
     [bot.id, bot.source],
@@ -368,11 +372,14 @@ export function ExportBot({
       </div>
     );
   } else if (phase.at === "read-failed") {
+    const update = phase.message.endsWith(COPY_NEEDS_CHECK)
+      ? featureUpdate("export", openedOn.computer)
+      : null;
     body = (
       <Note tone="danger">
         <p>
-          <b>Couldn&apos;t read {bot.name}.</b> {phase.message}
-          {!phase.message.includes(COPY_REPLACED) && " Try again."}
+          <b>Couldn&apos;t read {bot.name}.</b> {update?.line ?? phase.message}
+          {!update && !phase.message.includes(COPY_REPLACED) && " Try again."}
         </p>
       </Note>
     );
@@ -381,18 +388,22 @@ export function ExportBot({
         <button type="button" className="button" onClick={close}>
           Cancel
         </button>
-        {!phase.message.includes(COPY_REPLACED) && (
-          <button
-            type="button"
-            className="button"
-            onClick={() => {
-              setPhase({ at: "reading" });
-              load();
-            }}
-          >
-            Try again
-          </button>
-        )}
+        {update
+          ? sameShown(openedOn, bridge.getState().connection) &&
+            openedOn.pairingId === bridge.getState().connection.pairingId &&
+            update.button
+          : !phase.message.includes(COPY_REPLACED) && (
+              <button
+                type="button"
+                className="button"
+                onClick={() => {
+                  setPhase({ at: "reading" });
+                  load();
+                }}
+              >
+                Try again
+              </button>
+            )}
       </div>
     );
   } else if (phase.at === "saved") {

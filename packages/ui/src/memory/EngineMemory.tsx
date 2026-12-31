@@ -3,6 +3,7 @@
 // own group, each through the engine's items, saved as the person's. `useMemoryItems` holds the list
 // and what is done in it; Settings' page about the person (`AboutYouPage`) shows the profile with it.
 
+import { MEMORY_FORMAT_UPDATE } from "@clawtrate/core";
 import type {
   ConnectionState,
   MemoryEntry,
@@ -13,6 +14,7 @@ import type {
 import {
   Fragment,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FocusEvent,
@@ -22,6 +24,7 @@ import {
 import { usePageDraft, type DraftKind } from "../bots/page-drafts.ts";
 import { NextDraft } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { featureUpdate } from "../feature-update.tsx";
 import { machineName } from "../format.ts";
 import type { FolderWords } from "../live.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
@@ -56,7 +59,6 @@ import {
   type MemoryNames,
 } from "./memory-groups.ts";
 import {
-  engineTooOld,
   memoryEdits,
   notPutBack,
   sameItem,
@@ -127,6 +129,7 @@ export function useMemoryItems({
   nextDraft,
   changedLine,
   title,
+  activity,
   onList,
 }: {
   connection: ConnectionState;
@@ -141,6 +144,8 @@ export function useMemoryItems({
   changedLine: string;
   /** The page's title, which has the keyboard once nothing is left in its place. */
   title?: RefObject<HTMLElement | null>;
+  /** A run can change what the bot remembers without a press in this window. */
+  activity?: string;
   /** Each list as it is read; null when it couldn't be. */
   onList?: (list: MemoryItems | null) => void;
 }) {
@@ -319,6 +324,7 @@ export function useMemoryItems({
     online,
     revision,
     changes,
+    activity,
     filesRev,
     profileRev,
     visible,
@@ -356,6 +362,11 @@ export function useMemoryItems({
     }
   }
 
+  const update = featureUpdate("memory", machineName(connection));
+  const formatting =
+    actionError === MEMORY_FORMAT_UPDATE
+      ? featureUpdate("formatting", machineName(connection))
+      : null;
   const edits = memoryEdits((command) => bridge.invoke(command), botId, connection);
 
   /** Opens an item's editor on what its file holds, its links, code and line breaks among it. */
@@ -363,7 +374,7 @@ export function useMemoryItems({
     setActionError(null);
     openNone();
     if (item.revision === undefined) {
-      setUnopened({ item, error: engineTooOld(connection) });
+      setUnopened({ item, error: update.line });
       return;
     }
     const mine = (asked.current = {});
@@ -438,11 +449,16 @@ export function useMemoryItems({
         />
       </label>
       {(changed || !canSave(current)) && (
-        <p role="status">{changed ? changedLine : engineTooOld(connection)}</p>
+        <p role="status">
+          {changed
+            ? changedLine
+            : "This draft has no original text to compare with the note. You can still copy it."}
+        </p>
       )}
-      {actionError && <p role="alert">{actionError}</p>}
+      {actionError && <p role="alert">{formatting?.line ?? actionError}</p>}
       {/* With why it wasn't saved, which stands right over them. */}
       <div className="b-actions" ref={actionError ? intoView : undefined}>
+        {formatting?.button}
         <NextDraft announce={announce} field={() => editor.current} show={nextDraft} busy={busy} />
         <button
           type="button"
@@ -542,7 +558,7 @@ export function useMemoryItems({
         )}
         {unopened && unopenedAt === item && (
           <p role="alert" ref={intoView}>
-            {unopened.error}
+            {unopened.error} {unopened.item.revision === undefined && update.button}
           </p>
         )}
       </li>
@@ -666,7 +682,11 @@ export function useMemoryItems({
     </>
   );
   const refusal = actionError ?? (unopenedAt ? null : unopened?.error);
-  const foot = refusal && !draft && <p role="alert">{refusal}</p>;
+  const foot = refusal && !draft && (
+    <p role="alert">
+      {refusal} {!actionError && unopened && unopened.item.revision === undefined && update.button}
+    </p>
+  );
   return { items, unread, names, busy, head, foot, group, kept, couldnt, row, edit, holdPlace };
 }
 
@@ -708,8 +728,19 @@ export function EngineMemory({
   // About you isn't shown while the bot doesn't use it, so a draft kept for it isn't open then. It
   // is again once the bot does, after any memory begun meanwhile is saved or cancelled.
   const draft = botDraft ?? (usesProfile ? yourDraft : null);
+  const tasks = state.tasksByBot[botId];
+  // Reread the lists as runs settle. Only the open file also needs each recorded file change.
+  const activity = useMemo(
+    () => JSON.stringify(tasks?.map(({ key, status }) => [key, status]) ?? []),
+    [tasks],
+  );
+  const noteRevision = useMemo(
+    () => JSON.stringify([connection.connectedAt, activity, tasks?.map((task) => task.filesRev)]),
+    [connection.connectedAt, activity, tasks],
+  );
   const listed = useMemoryItems({
     botId,
+    activity,
     missingFolder,
     connection,
     announce,
@@ -843,7 +874,7 @@ export function EngineMemory({
           )}
           {!missingFolder && (
             <BotNotes
-              {...{ botId, name, connection }}
+              {...{ botId, name, connection, activity }}
               // Read again after a note: it may have been renamed or deleted meanwhile.
               visible={visible && note === null}
               onRead={() => {
@@ -867,7 +898,13 @@ export function EngineMemory({
   );
   return (
     <>
-      {note && <NotePage {...{ botId, name, note, announce }} onBack={() => setNote(null)} />}
+      {note && (
+        <NotePage
+          {...{ botId, name, note, announce, visible }}
+          revision={noteRevision}
+          onBack={() => setNote(null)}
+        />
+      )}
       {page}
     </>
   );

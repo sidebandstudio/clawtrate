@@ -88,7 +88,7 @@ import {
 import { changeWords } from "./recovery-words.ts";
 import { RoutineSummary } from "./RoutineSummary.tsx";
 import { useKeyedRead } from "./read.ts";
-import { inTeamChat } from "./runnable.ts";
+import { inTeamChat, localRunsLine } from "./runnable.ts";
 import { scheduleWords, viewerZone, zoneCity } from "./schedule.ts";
 import { botZones, ZoneSelect } from "./ZoneSelect.tsx";
 import { atStart, machineName } from "../format.ts";
@@ -338,6 +338,7 @@ function Form({
 }) {
   const bridge = useBridge();
   const { connection, bots, routines: store } = state;
+  const localRuns = localRunsLine(state);
   // The bots a new routine can be for: the ones the rail lists (F-562).
   const shown = listedBots(state);
   const admin = connection.status === "connected" && connection.canManage;
@@ -1678,6 +1679,7 @@ function Form({
               close={onClose}
             />
           )}
+          {mode.mode === "new" && localRuns && <p className="r-hint r-local-runs">{localRuns}</p>}
           {mode.mode === "new" ? (
             <span className="r-foot-hint">
               {team ? "Nothing is sent now." : "Creating it doesn't run it."}

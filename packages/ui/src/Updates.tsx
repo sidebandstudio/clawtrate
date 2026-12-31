@@ -48,6 +48,7 @@ import {
   inspectionFailureLine,
   cleanupLine,
   misplacedLines,
+  opensItselfLine,
 } from "./update-restart.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
@@ -648,6 +649,29 @@ export function EngineUpdatedNotice() {
   );
 }
 
+/**
+ * Before a restart that would lose something unsent, from the title bar and from this page.
+ * `version`: as the place that asks names it.
+ */
+export function ConfirmRestart({
+  version,
+  completesOnQuit,
+  ...props
+}: { version: string; completesOnQuit: true | undefined } & Pick<
+  ComponentProps<typeof Confirm>,
+  "fallbackFocus" | "details" | "onCancel" | "onAction"
+>) {
+  const opensItself = opensItselfLine(useBridge().info.setup?.platform);
+  return (
+    <Confirm
+      title="Restart to update?"
+      action="Restart"
+      text={`Clawtrate closes, installs version ${version} and opens again.${completesOnQuit ? " If that doesn't finish, it may install the next time you quit." : ""}${opensItself ? ` ${opensItself}` : ""}`}
+      {...props}
+    />
+  );
+}
+
 /** Before a move to Applications that would lose something unsent, as before a restart. */
 export function ConfirmMove({
   install,
@@ -1149,11 +1173,10 @@ export function Updates({
       </div>
       {installNotice && plainNotice && <p className="updates-plain-note">{installNotice}</p>}
       {confirm && state.kind === "verified" && (
-        <Confirm
+        <ConfirmRestart
           fallbackFocus={result}
-          title="Restart to update?"
-          action="Restart"
-          text={`Clawtrate closes, installs version ${versionLabel(state.version, s.selectedTrack)} and opens again.${capability.completesOnQuit ? " If that doesn't finish, it may install the next time you quit." : ""}`}
+          version={versionLabel(state.version, s.selectedTrack)}
+          completesOnQuit={capability.completesOnQuit}
           details={waitingMessages}
           onCancel={() => setConfirmId(null)}
           onAction={() => {

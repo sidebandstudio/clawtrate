@@ -1,0 +1,3 @@
+- alert:
+  - text: The engine on this Mac needs an update to add this file without overwriting one with the same name.
+  - button "View engine updates"

@@ -826,6 +826,8 @@ export interface RequestEvent {
   readonly secret?: true;
   /** A question the program says takes one of its options alone, never words of the person's own. */
   readonly optionsOnly?: true;
+  /** A question the program says takes several of its options: answered with their labels as one text. */
+  readonly several?: true;
   /**
    * An approval its turn's end closed, so what it asked for never ran. None on one the program
    * took back itself: it may have settled that another way.

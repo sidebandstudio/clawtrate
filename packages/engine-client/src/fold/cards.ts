@@ -53,8 +53,18 @@ export function answerWords(request: AgentRequest): string | null {
   return chosen?.label ?? null;
 }
 
+/** Each option chosen, by its label, or the words typed: what an answered card shows. */
+function answersGiven(request: AgentRequest): string[] | null {
+  const { optionIds } = (request.answer ?? {}) as { optionIds?: unknown };
+  if (Array.isArray(optionIds))
+    return request.options.filter(({ id }) => optionIds.includes(id)).map(({ label }) => label);
+  const words = answerWords(request);
+  return words === null ? null : [words];
+}
+
 export function questionCard(request: AgentRequest): QuestionCard {
-  const words = request.status === "answered" ? answerWords(request) : null;
+  const answers = request.status === "answered" ? answersGiven(request) : null;
+  const several = request.several === true;
   return {
     id: cardId(request),
     runId: request.turnId,
@@ -64,14 +74,17 @@ export function questionCard(request: AgentRequest): QuestionCard {
         id: ANSWER,
         header: "",
         question: request.prompt,
-        options: request.options.map((option, index) => ({
-          index,
-          label: option.label,
-          description: option.description ?? null,
-          value: option.id,
-        })),
+        options: request.options
+          .map((option, index) => ({
+            index,
+            label: option.label,
+            description: option.description ?? null,
+            value: option.id,
+          }))
+          // Declining goes with none of the others: the card's own Dismiss does it.
+          .filter(({ value }) => !several || value !== "decline"),
         optionsOmitted: 0,
-        multiSelect: false,
+        multiSelect: several,
         // An approval drawn as a question is answered by its options alone.
         allowsOther: request.kind === "question" && request.optionsOnly !== true,
         ...(request.secret === true && { secret: true }),
@@ -79,7 +92,7 @@ export function questionCard(request: AgentRequest): QuestionCard {
     ],
     createdAt: request.createdAt,
     expiresAt: null,
-    answers: words === null ? null : { [ANSWER]: [words] },
+    answers: answers === null ? null : { [ANSWER]: answers },
     submitting: false,
     error: null,
     raw: request,

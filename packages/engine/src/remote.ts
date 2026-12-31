@@ -477,7 +477,8 @@ function fitsEvent(event: Members): boolean {
         maybe(event.textCut, (cut) => cut === true) &&
         maybe(event.ruleAsked, (asked) => asked === true) &&
         maybe(event.secret, (secret) => secret === true) &&
-        maybe(event.optionsOnly, (only) => only === true)
+        maybe(event.optionsOnly, (only) => only === true) &&
+        maybe(event.several, (several) => several === true)
       );
     case "turn_ended": {
       if (!isText(turnId)) return false;
@@ -658,7 +659,7 @@ const FIELDS: Record<string, readonly string[]> = {
 };
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired", "compacted"],
-  request: ["textCut", "ownerOnly", "ruleAsked", "secret", "optionsOnly", "unanswered"],
+  request: ["textCut", "ownerOnly", "ruleAsked", "secret", "optionsOnly", "several", "unanswered"],
   failure: [
     "requestLimit",
     "tooLong",
