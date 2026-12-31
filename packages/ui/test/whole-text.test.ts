@@ -20,6 +20,7 @@ import {
   WholeTextReads,
   type WholeReads,
 } from "../src/whole-text.tsx";
+import { wordsToCopy } from "../src/words-to-copy.ts";
 import { GATEWAY_CUT_NOTE, OVERSIZED_PLACEHOLDER } from "@clawtrate/core";
 
 const WHOLE = `${"The report covers the disk, the logs and the backups. ".repeat(400)}The end.`;
@@ -457,4 +458,34 @@ describe("a person's quoted passages, drawn in part or whole (#1513)", () => {
     // A message without a quote, drawn in part, keeps the gateway's note as before.
     expect(draw(`Just words, cut here${GATEWAY_CUT_NOTE}`)).toContain("(truncated)");
   });
+});
+
+it("#8740: Copy gives a link that only Clawtrate opens as its words, and leaves every other link", () => {
+  const file = "clawtrate://file/engine-1/task-1/file-1";
+  expect(
+    wordsToCopy(
+      `Print [the **watering** list [v2]](${file}), ![a map](${file}) and [Rules](clawtrate-setting:rules/engine-1/bot-1).`,
+    ),
+  ).toBe("Print the **watering** list [v2], a map and Rules.");
+  for (const kept of [
+    "[site](https://example.com/a)",
+    "[Trail plan](clawtrate://thread/engine-1/task-1)",
+    "[notes](/srv/shared/notes.txt)",
+    "a[0](x) and [ ] open",
+    `Write \`[file](${file})\`.\n\n\`\`\`\n[file](${file})\n\`\`\``,
+    `<${file}> and \\[no link](x) ${file}`,
+  ])
+    expect(wordsToCopy(kept)).toBe(kept);
+  expect(wordsToCopy(`[Plan](${file} "Plan ](final)") and [Plan [v [2]]](${file}).`)).toBe(
+    "Plan and Plan [v [2]].",
+  );
+  // A part of it that begins or ends inside a link.
+  const text = `Print [the list](${file}) today.`;
+  const part = (from: string, to: string) =>
+    wordsToCopy(text, text.indexOf(from), text.indexOf(to) + to.length);
+  expect(part("list", "today")).toBe("list today");
+  expect(part("Print", "the")).toBe("Print the");
+  expect(part("list", "engine")).toBe("list");
+  expect(part("the", "list")).toBe("the list");
+  expect(part("engine", "engine")).toBe("engine");
 });

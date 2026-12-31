@@ -1,6 +1,6 @@
 // Bot and task row state, timestamps, previews and accessible names.
 
-import type { Bot, Task } from "@clawtrate/core";
+import { pastFailures, type Bot, type Task } from "@clawtrate/core";
 import { rowTime } from "../../../../packages/ui/src/format.ts";
 import { isUnread, unseen, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { NO_BOTS_WORDS } from "../../../../packages/ui/src/whose.ts";
@@ -23,8 +23,9 @@ export type BotSummary = {
   unread: boolean;
   /**
    * The most urgent state among the tasks: waiting for you, failed or blocked,
-   * done with failures (until that task is opened), working. Done and unread is
-   * the unread dot; idle is nothing.
+   * done with failures (until that task is opened), working. A routine's failure
+   * before a later good run is left out. Done and unread is the unread dot; idle
+   * is nothing.
    */
   state: RunState | null;
 };
@@ -84,7 +85,10 @@ export function summarize(
       latestAt = at;
     }
   }
-  const states = new Set(tasks.map((task) => taskState(task, seen, onScreenKey)));
+  const past = pastFailures(tasks);
+  const states = new Set(
+    tasks.filter((task) => !past.has(task.key)).map((task) => taskState(task, seen, onScreenKey)),
+  );
   return {
     latest,
     latestAt,
@@ -108,18 +112,18 @@ export const STATE_WORDS: Record<RunState, string> = {
 /**
  * A bot's accessible name: its name and state first, as assistive tools read a
  * busy bot ("Otto, working"), then its tasks and what else is true: "Otto,
- * working, 14 tasks, unread".
+ * working, 14 tasks, unread". `count` is null while not all of them are listed.
  */
 export function botLabel(
   bot: Bot,
-  count: number,
+  count: number | null,
   summary: BotSummary,
   extra: { primary?: boolean; label?: string | null } = {},
 ): string {
   return (
     bot.name +
     (summary.state ? `, ${STATE_WORDS[summary.state]}` : "") +
-    `, ${count} ${count === 1 ? "task" : "tasks"}` +
+    (count === null ? "" : `, ${count} ${count === 1 ? "task" : "tasks"}`) +
     (summary.unread ? ", unread" : "") +
     (extra.label ? `, ${extra.label}` : "") +
     (extra.primary ? ", primary bot" : "")
@@ -210,6 +214,7 @@ export const LIST_WORDS = {
 /** A bot's tasks, in words: while they load, with none, and the way back to the bots. */
 export const TASK_WORDS = {
   loading: "Loading tasks",
+  stillLoading: "This task is still loading. Try again in a moment.",
   none: "No tasks yet",
   back: "Back to bots",
 } as const;

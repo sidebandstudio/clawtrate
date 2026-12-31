@@ -8,11 +8,11 @@
 // headers and footers its sections use, its settings (only whether even pages have their own), and
 // the pictures inside the file, as PNG, JPEG, GIF or WebP only, at most `MAX_PICTURE_BYTES` each.
 // What it never loads or runs: a picture or link kept outside the file, an embedded object, a
-// macro, a field's code (only the result the file stored is shown; in a header or footer a page
-// number's or count's code is matched against `PAGE` and `NUMPAGES`, never run, so the sheet's own
-// number and the count of sheets can stand in), an
-// embedded font. Tracked changes are read as accepted. What a document has that this can't show is
-// named once (`left`).
+// macro, a field's code (only the result the file stored is shown, and a form's tick or choice; in
+// a header or footer a page number's or count's code is matched against `PAGE` and `NUMPAGES`,
+// never run, so the sheet's own number and the count of sheets can stand in), an embedded font.
+// Tracked changes are read as accepted. What a document has that this can't show is named once
+// (`left`).
 //
 // Each header and footer part is read once, into the same kinds as the body, and each section says
 // which part each of its pages draws (`SectionFrames`): the first page's own (`w:titlePg`), even
@@ -39,6 +39,7 @@ import {
 } from "@clawtrate/core";
 import { child, elements, parseXml, xmlText, type XmlNode } from "./xml.ts";
 import { Comments, type CommentRef } from "./comments.ts";
+import { symbolOf } from "./symbols.ts";
 import { openZip, type Zip } from "./zip.ts";
 
 /** The local family a font of the file is drawn in: never the file's own font. */
@@ -154,6 +155,7 @@ export type Left =
   | "objects"
   | "linked-pictures"
   | "other-pictures"
+  | "symbols"
   | "macros";
 
 export type DocxPicture = { type: string; bytes: Uint8Array };
@@ -627,7 +629,15 @@ class Builder {
    * Open fields, innermost last: in their code or their result, the marks of the run they begin
    * in, and a page field's result.
    */
-  private fields: Array<{ state: "code" | "result"; code: string; marks: Marks; page?: true }> = [];
+  private fields: Array<{
+    state: "code" | "result";
+    code: string;
+    marks: Marks;
+    page?: true;
+    /** A form's tick or choice, and the characters read before it: shown if no result adds any. */
+    choice: string;
+    from: number;
+  }> = [];
   private inCode = 0;
   /** Reading a header or footer: a page number's or count's field is matched there. */
   private inFrame = false;
@@ -1267,7 +1277,8 @@ class Builder {
         // Open fields kept as a stack, with a count of those still in their code: no search.
         const open = this.fields.at(-1);
         if (type === "begin") {
-          this.fields.push({ state: "code", code: "", marks });
+          const choice = this.inCode === 0 ? formChoice(child(each, "w:ffData")) : "";
+          this.fields.push({ state: "code", code: "", marks, choice, from: this.chars });
           this.inCode += 1;
         } else if (type === "separate" && open?.state === "code") {
           open.state = "result";
@@ -1290,6 +1301,7 @@ class Builder {
             if (field) here().push({ kind: "page-field", field, text: "", marks: open.marks });
           }
           if (open.page) this.pageField = null;
+          if (this.chars === open.from) this.text(open.choice, open.marks, pieces);
         }
         continue;
       }
@@ -1311,6 +1323,18 @@ class Builder {
         case "w:noBreakHyphen":
           this.text("‑", marks, pieces);
           break;
+        case "w:sym": {
+          const symbol = symbolOf(each.attrs["w:font"] ?? "", each.attrs["w:char"] ?? "");
+          if (symbol === null) this.left.add("symbols");
+          this.text(symbol ?? "\uFFFD", marks, pieces);
+          break;
+        }
+        // The words a reading guide (furigana) stands over; the guide itself is left out.
+        case "w:ruby": {
+          const base = child(each, "w:rubyBase");
+          if (base) this.inlines(base, marks, pieces);
+          break;
+        }
         // Where Word last broke the page: a new page in the body's own text, nowhere else.
         case "w:lastRenderedPageBreak":
           if (this.inBody) {
@@ -1356,7 +1380,9 @@ class Builder {
         }
         case "mc:AlternateContent": {
           const choice = child(each, "mc:Choice");
-          if (choice) this.runContent(choice, marks, pieces);
+          // Word writes an emoji as a character of a font, and the emoji itself as the fallback.
+          const taken = child(choice, "?:symEx") ? child(each, "mc:Fallback") : choice;
+          if (taken) this.runContent(taken, marks, pieces);
           break;
         }
       }
@@ -1424,6 +1450,18 @@ const MAX_FIELD_CODE = 64;
 function pageFieldOf(code: string): PageField | null {
   const name = /^\s*(PAGE|NUMPAGES)(?:\s|\\|$)/i.exec(code)?.[1]?.toUpperCase();
   return name === "PAGE" ? "page" : name === "NUMPAGES" ? "pages" : null;
+}
+
+/** What a form's check box or list shows, from its field's data; nothing for any other field. */
+function formChoice(data: XmlNode | undefined): string {
+  const box = child(data, "w:checkBox");
+  if (box) return isOn(child(box, "w:checked") ?? child(box, "w:default")) ? "☒" : "☐";
+  const list = child(data, "w:ddList");
+  if (!list) return "";
+  const entries = elements(list, "w:listEntry");
+  const at = (name: string) =>
+    intIn(child(list, name)?.attrs["w:val"] ?? "", 0, entries.length - 1);
+  return entries[at("w:result") ?? at("w:default") ?? 0]?.attrs["w:val"] ?? "";
 }
 
 const sameMarks = (a: Marks, b: Marks) =>
@@ -1793,5 +1831,6 @@ const LEFT_ORDER: Left[] = [
   "objects",
   "linked-pictures",
   "other-pictures",
+  "symbols",
   "macros",
 ];

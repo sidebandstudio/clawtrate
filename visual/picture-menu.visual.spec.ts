@@ -409,6 +409,26 @@ test.describe("a picture's menu", () => {
     await expect(saved).toHaveCount(0);
   });
 
+  test("#8088: Show in Finder stays inside the enlarged picture and returns focus to More", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    await picture(page, MINE).click();
+    const dialog = viewer(page, MINE);
+    const more = dialog.getByRole("button", { name: "More" });
+    await more.click();
+    await item(page, MINE, "Open in default app").click();
+    await expect(page.getByTestId("picture-saved")).toBeVisible();
+    const show = dialog.getByRole("button", { name: "Show in Finder" });
+    await expect(show).toHaveCount(1);
+    await page.keyboard.press("Tab");
+    await expect(show).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("picture-saved")).toHaveCount(0);
+    await expect(more).toBeFocused();
+  });
+
   test("#1385: Open in default app hands the host a PNG the page drew of the picture on screen, never the file as it came; the web host has no such item and saves as a download", async ({
     page,
   }) => {

@@ -731,6 +731,32 @@ export interface AnsweredRequest {
 /** How much of the message it answers a reply keeps. */
 export const REPLY_PREVIEW_CHARS = 512;
 
+/**
+ * What a person said into the run of their message `first`, that one first and the rest in order:
+ * what Try again sends, by the engine's own rule, so that an app can say how many go. `turnIds`: the
+ * run and those it retries. A message that got a run of its own is in none of them, and one that
+ * `went` again by itself has gone already.
+ */
+export function saidInto(
+  first: Message,
+  turnIds: ReadonlySet<string>,
+  messages: readonly Message[],
+  went: (messageId: string) => boolean,
+): Message[] {
+  const more = messages.filter(
+    (each) =>
+      each.id !== first.id &&
+      each.role === "person" &&
+      // A client sent it: no routine's, no other bot's and none of the engine's own words.
+      each.commandId !== null &&
+      each.turnId !== null &&
+      turnIds.has(each.turnId) &&
+      each.from?.you === first.from?.you &&
+      !went(each.id),
+  );
+  return [first, ...more];
+}
+
 /** A message's `commandId` is at most this long, as a command's id is; a client drops a longer one. */
 export const MAX_MESSAGE_COMMAND_ID_CHARS = 256;
 
@@ -1827,6 +1853,12 @@ export interface TaskChange {
   outside?: true;
   /** False when it did not happen: only its file is named. */
   applied?: false;
+  /**
+   * On Windows, the check that its file is really in the bot's folder had no answer: which file was
+   * at its path then, by its numbers on the disk, or `none`. `task.files` names it only once a check
+   * finds that very file there. Not there when the check had an answer, nor from older engines.
+   */
+  unchecked?: string;
 }
 
 /** One entry of a folder in a bot's folder, as `bot.workspace` lists it. A link is never followed. */
@@ -3008,6 +3040,8 @@ export const ROOM_THEN_AGAIN = "Make some room there, then try again.";
 export const FAULT_LINE = "Clawtrate couldn't do this. Try again.";
 /** The same where the engine can't tell whether it was done. */
 export const FAULT_UNKNOWN = "It isn't known whether this was done. Check before you try again.";
+/** Why an engine that is about to stop did none of a request. */
+export const ENGINE_CLOSING = "The engine is closing.";
 /** Why a bot was not made: its folder could not be. Its name is free for the next try. */
 export const botNotMadeLine = (failure: unknown): string =>
   [
@@ -4149,6 +4183,12 @@ export interface ShellTask extends Task {
    */
   loadsTools?: true;
   /**
+   * In the last minutes before the time limit stops its run: how many whole minutes are left, as the
+   * engine counts them. Absent while the run waits for the person. To an app that asks alone
+   * (`connection.understands` with `limitIn`). Never in the record, so a restart ends it.
+   */
+  limitIn?: number;
+  /**
    * While its bot has the engine's Mac, to a connection that may watch it (`computer.view`) alone.
    * Never in the record, so a restart ends it. An app from before it ignores it.
    */
@@ -4650,6 +4690,11 @@ export interface ShellConnection {
   readsAsk?: true;
   /** A missing bot or capability has no access. */
   grants: ConnectionGrant[];
+  /**
+   * The bots with a grant here whose settings file couldn't be opened when the engine last looked:
+   * they can use none of it until the engine can open the file, and each grant stays as it was set.
+   */
+  heldBots?: string[];
 }
 
 export type ConnectionAccess = BotAccess | DeviceMarkAccess;
@@ -4755,6 +4800,9 @@ export interface MachineModels {
   agents: { agent: BotAgent; models: ShellModel[] }[];
 }
 
+/** How long the mark of one task of the shell is. */
+export const MARK_CHARS = 8;
+
 /**
  * How a shell's `tasks`, only those made or changed since the shell before it on the same
  * connection, go into the list the client holds: without `gone` and what `tasks` has anew, the held
@@ -4767,6 +4815,11 @@ export interface ShellChanges {
   at: number[];
   /** The tasks no longer listed. */
   gone: string[];
+  /**
+   * Only in the first shell of a client that said what it `holds`: the places there of the tasks
+   * that are gone or changed since. The engine never knew which tasks they were.
+   */
+  lost?: number[];
   /**
    * The listed tasks in which a run ended or a request opened since the shell before, when there
    * are any: one can stand there as it did, or be new, and the person is told of it all the same.
@@ -4906,6 +4959,8 @@ export interface Shell {
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.
    */
   cantSetTurnLimit?: true;
+  /** The engine will compare the new reply limit with the number the device reviewed. */
+  checksTurnLimit?: true;
   /**
    * With a team, to a connection whose role leaves the engine's computer to an Owner: its programs,
    * subscriptions and updates, where a bot works, and the codes, devices and other computers. Its app
@@ -5329,6 +5384,12 @@ export type ClientFrame =
    * With `changes`, after a welcome that has `shellChanges`, the first shell is
    * whole and each later one has only the tasks that changed (`ShellChanges`). A follow sent again
    * starts with a whole one.
+   * With `holds` too, after a welcome that has `shellMarks`, each shell carries `marks`. `holds` is
+   * the marks of the tasks the client holds from an earlier connection, in their order, empty for
+   * none: the first shell then has only what changed since.
+   * With `pages` too, after a welcome that has `shellPages`, the first shell lists the newest tasks
+   * and those that can't wait, and `more` asks for the next ones (`more` of the shell). `pages` is
+   * the tasks the client has open: one of these the first shell doesn't list is gone.
    */
   | {
       t: "follow";
@@ -5338,10 +5399,14 @@ export type ClientFrame =
       appsStay?: true;
       widgets?: true;
       changes?: true;
+      holds?: string;
+      pages?: string[];
     }
   | { t: "follow"; stream: "task"; taskId: string; after?: number; limit?: number }
   | ({ t: "unfollow" } & StreamName)
   | { t: "ping" }
+  /** Asks for the next tasks of a list followed with `pages`. */
+  | { t: "more" }
   /** A machine bots work on leaves: its session ends, as `machine.remove` ends it. */
   | { t: "leave" }
   /** Only on a machine's session: what it says of the turns it runs (`remote.ts` reads `body`). */
@@ -5437,6 +5502,11 @@ export type ServerFrame =
       routineRestore?: true;
       /** A message a used-up plan stopped can go again at the reset (`message.at-reset`). */
       sendsAtReset?: true;
+      /**
+       * A message sent again (`message.send`'s `again`, `message.at-reset`) takes along all the
+       * person said into its run (`saidInto`). An engine without this sends the first one alone.
+       */
+      sendsRunAgain?: true;
       /** Create receipts can be read and updates and removals honour ifChange. */
       routineGuards?: true;
       /** A person can schedule a message in a bot team's own chat (`checkin.team.create`). */
@@ -5540,6 +5610,10 @@ export type ServerFrame =
       pageEdits?: true;
       /** It sends a client that asks (`follow` with `changes`) only the tasks that changed. */
       shellChanges?: true;
+      /** It marks each task for a client that says what it `holds`, and sends it only the others. */
+      shellMarks?: true;
+      /** It sends the list a part at a time to a client that asks (`follow` with `pages`). */
+      shellPages?: true;
       /** This connection may ask for `skills.inventory`. */
       skillInventory?: true;
       /** This connection may read the skills bots share (`library.*`), and change them with `manage`. */
@@ -5577,9 +5651,10 @@ export type ServerFrame =
       /**
        * The computer the engine runs on: its name, its operating system with the version, and its
        * processor architecture. For an app to say which computer it is connected to; absent when
-       * the engine was not told.
+       * the engine was not told. `withApp` on the desktop app's own engine, which runs only while
+       * Clawtrate is open there: the same computer may have another that runs in the background.
        */
-      computer?: { host: string; os: string; arch: string };
+      computer?: { host: string; os: string; arch: string; withApp?: true };
       /**
        * Only to a device that came in over the local network: the port the engine listens on there,
        * the pin of its key, and every private address of the computer now, the first the one a link
@@ -5675,8 +5750,13 @@ export type ServerFrame =
       botIds?: string[];
       oldest?: string;
     }
-  /** With `changed`, `tasks` holds only the tasks that changed since the shell before it. */
-  | ({ t: "shell"; changed?: ShellChanges } & Shell)
+  /**
+   * With `changed`, `tasks` holds only the tasks that changed since the shell before it. `marks`
+   * has `MARK_CHARS` characters for each of `tasks`, to a client that follows with `holds`. `more`,
+   * to one that follows with `pages`, is in the first shell and in each that answers a `more`: true
+   * while there are tasks it was not sent. Until then `changed` is about those it was sent.
+   */
+  | ({ t: "shell"; changed?: ShellChanges; marks?: string; more?: boolean } & Shell)
   | { t: "task.events"; taskId: string; events: StoredEvent[] }
   | {
       t: "task.snapshot";
@@ -5756,6 +5836,11 @@ export class MalformedFrameError extends Error {
 
 type Members = Record<string, unknown>;
 
+const marks = (value: unknown): string =>
+  typeof value === "string" && value.length % MARK_CHARS === 0 && /^[\w-]*$/.test(value)
+    ? value
+    : bad("Bad holds.");
+
 export function decodeClientFrame(text: string): ClientFrame {
   let parsed: unknown;
   try {
@@ -5804,6 +5889,8 @@ export function decodeClientFrame(text: string): ClientFrame {
           ...(frame.appsStay === true && { appsStay: true as const }),
           ...(frame.widgets === true && { widgets: true as const }),
           ...(frame.changes === true && { changes: true as const }),
+          ...(frame.changes === true && "holds" in frame && { holds: marks(frame.holds) }),
+          ...(frame.changes === true && "pages" in frame && { pages: names(frame.pages) }),
         };
         exactKeys(frame, ["t", "stream", ...Object.keys(asks)]);
         return { t: "follow", stream: "shell", ...asks };
@@ -5827,6 +5914,7 @@ export function decodeClientFrame(text: string): ClientFrame {
       exactKeys(frame, ["t", "stream", "taskId"]);
       return { t: "unfollow", stream: taskStream(frame), taskId: name(frame.taskId) };
     case "ping":
+    case "more":
     case "leave":
       exactKeys(frame, ["t"]);
       return { t: frame.t };
@@ -5882,11 +5970,20 @@ function name(value: unknown): string {
   return text !== "" && text.length <= MAX_NAME_CHARS ? text : bad("Bad id or kind.");
 }
 
+function names(value: unknown): string[] {
+  return Array.isArray(value) ? value.map(name) : bad("Bad list of ids.");
+}
+
 function bad(message: string): never {
   throw new MalformedFrameError(message);
 }
 
 export {
+  PLACE_LABELS,
+  placeAddress,
+  parsePlaceAddress,
+  type PlaceLink,
+  type PlaceTarget,
   parseSettingAddress,
   settingAddress,
   SETTING_LABELS,

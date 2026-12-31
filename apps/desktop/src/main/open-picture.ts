@@ -246,7 +246,9 @@ export class OpenedPictures {
         if (!folder) return { status: "cancelled" };
         path = await savePicture(this.root, folder, name, bytes);
       } catch {
-        return refused("Couldn’t save the picture.");
+        return refused(
+          "Clawtrate couldn't save a copy. Use the picture menu to save it in another folder.",
+        );
       }
     }
     const saved: SavedPicture = {

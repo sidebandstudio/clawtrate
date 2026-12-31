@@ -25,7 +25,6 @@ import {
 import {
   blank,
   fileReplacement,
-  firstLine,
   giveProblem,
   giveReference,
   knowledgeItems,
@@ -39,6 +38,7 @@ import {
   stepsNameOf,
   STEPS_WHEN_MAX,
   typed,
+  whenOf,
   type Confirm,
   type Draft,
   type ListedFile,
@@ -71,8 +71,8 @@ type Props = {
   /** Another once what the bot has changed, here or elsewhere: the list is read again. */
   revision: string;
   changed: (use: W.ReferenceUse) => void;
-  /** Under the line that says the computer's Clawtrate is too old. */
-  update: ReactNode;
+  /** Its button stands under the line that says the computer's Clawtrate is too old. */
+  update: { computer: string; button: ReactNode };
 };
 
 type Edit = { draft: Draft; saving: boolean; answered: number; error?: string };
@@ -113,12 +113,12 @@ export function ProfileKnowledge({
   );
 }
 
-const UPDATE = "Update Clawtrate on your bots' machine to use Knowledge.";
-const problem = (error: unknown, redact: (text: string) => string) => {
+const tooOld = (computer: string) => `Update Clawtrate on ${computer} to use Knowledge.`;
+const problem = (error: unknown, redact: (text: string) => string, computer: string) => {
   const line = refusalWords(error, redact);
   return /^(unknown (read|call|command|method)|unsupported method)\b/i.test(line) ||
     (error instanceof Error && error.name === "NotAvailable")
-    ? UPDATE
+    ? tooOld(computer)
     : line;
 };
 
@@ -146,6 +146,7 @@ function Knowledge({
   const { client, send, redactExcerpt } = runtime;
   const { c } = useTheme();
   const botId = bot.id;
+  const old = tooOld(update.computer);
   const usesProfile = bot.usesProfile !== false;
   const clean = (text: string) => profileWords({ text, cut: false }, runtime);
   const saving = useSyncExternalStore(edit.subscribe, () => edit.get().saving);
@@ -193,7 +194,7 @@ function Knowledge({
     try {
       return await send({ type: "listBotReferences", botId });
     } catch (error) {
-      throw new Error(problem(error, redactExcerpt), { cause: error });
+      throw new Error(problem(error, redactExcerpt, update.computer), { cause: error });
     }
   };
   const [answer, retry] = useKeyedRead(
@@ -221,7 +222,7 @@ function Knowledge({
     try {
       await work();
     } catch (error) {
-      setFailure(problem(error, redactExcerpt));
+      setFailure(problem(error, redactExcerpt, update.computer));
     } finally {
       pending.current = false;
       setBusy(false);
@@ -232,7 +233,7 @@ function Knowledge({
     run(async () => {
       const answer = await send({ type: "readBotReference", botId, name: file.name }).catch(
         (error: unknown) => {
-          if (problem(error, redactExcerpt) === UPDATE) throw new Error(UPDATE);
+          if (problem(error, redactExcerpt, update.computer) === old) throw new Error(old);
           return null;
         },
       );
@@ -330,6 +331,7 @@ function Knowledge({
         <GiveSheet
           botId={botId}
           name={name}
+          computer={update.computer}
           usesProfile={usesProfile}
           edit={edit}
           active={active}
@@ -346,7 +348,7 @@ function Knowledge({
           {failure}
         </Txt>
       )}
-      {failure === UPDATE && listError !== UPDATE && update}
+      {failure === old && listError !== old && update.button}
       {done && <Txt color="text-muted">{done}</Txt>}
       <Txt accessibilityRole="header" weight="strong">
         {W.hasHeading(name)}
@@ -357,8 +359,12 @@ function Knowledge({
           <Txt accessibilityRole="alert" color="danger">
             {W.listFailed(listError)}
           </Txt>
-          {listError === UPDATE && update}
-          <Button label={W.TRY_AGAIN} onPress={retry} testID="knowledge-retry" />
+          {/* The update's restart brings a new connection, which reads the list again. */}
+          {listError === old ? (
+            update.button
+          ) : (
+            <Button label={W.TRY_AGAIN} onPress={retry} testID="knowledge-retry" />
+          )}
         </>
       )}
       {data && files.length + memory.length + steps.length === 0 && (
@@ -456,7 +462,7 @@ function Knowledge({
             <Txt color="text-muted">{clean(W.rowLine(W.STEPS_KIND, name, from))}</Txt>
             {canManage &&
               (hash === undefined ? (
-                <Txt color="text-muted">{W.STEPS_UNCHECKED}</Txt>
+                <Txt color="text-muted">{W.stepsUnchecked(update.computer)}</Txt>
               ) : (
                 ask(
                   { kind: "steps", name: skill, hash, ...(made !== undefined && { made }) },
@@ -475,6 +481,7 @@ function Knowledge({
 function GiveSheet({
   botId,
   name,
+  computer,
   usesProfile,
   edit,
   active,
@@ -484,6 +491,7 @@ function GiveSheet({
 }: {
   botId: string;
   name: string;
+  computer: string;
   usesProfile: boolean;
   edit: Store<Edit>;
   active: boolean;
@@ -610,7 +618,7 @@ function GiveSheet({
         ...was,
         saving: false,
         answered: answered + 1,
-        error: problem(failure, redactExcerpt),
+        error: problem(failure, redactExcerpt, computer),
       }));
       return;
     }
@@ -741,7 +749,7 @@ function GiveSheet({
               {field(
                 "stepsWhen",
                 W.STEPS_WHEN,
-                draft.stepsWhen ?? firstLine(text),
+                draft.stepsWhen ?? whenOf(text),
                 W.STEPS_WHEN_PLACEHOLDER,
               )}
             </>

@@ -9,6 +9,7 @@ import {
   ScrollView,
   View,
 } from "react-native";
+import { atStart } from "../../../../packages/ui/src/format.ts";
 import { useMachine } from "../machine.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
@@ -32,24 +33,24 @@ type ScreenProps = {
 
 // The engine releases an unrefreshed view after four seconds (computer-view.ts).
 const leaseMs = 4000;
-const uncertain = "Couldn’t confirm the input. Check the Mac before trying again.";
 
-const RECORDING_OFF =
-  "Turn on Screen Recording for Clawtrate on the Mac in System Settings under Privacy & Security.";
-const ACCESSIBILITY_OFF =
-  "Turn on Accessibility for Clawtrate on the Mac in System Settings under Privacy & Security.";
+const recordingOff = (name: string) =>
+  `Turn on Screen Recording for Clawtrate on ${name} in System Settings under Privacy & Security.`;
+const accessibilityOff = (name: string) =>
+  `Turn on Accessibility for Clawtrate on ${name} in System Settings under Privacy & Security.`;
 
 function screenStatus(
   view: Picture | null | undefined,
   paired: boolean,
   needs: ScreenProps["needs"],
+  name: string,
 ) {
   if (view === undefined) return "Connecting…";
-  if (view?.status === "locked") return "The Mac is locked. Unlock it there to continue.";
+  if (view?.status === "locked") return `${atStart(name)} is locked. Unlock it there to continue.`;
   if (view?.status === "display") return "No display. Wake or connect the display there.";
-  if (view?.status === "recording" || needs === "recording") return RECORDING_OFF;
+  if (view?.status === "recording" || needs === "recording") return recordingOff(name);
   if (view?.status !== "frame")
-    return "Screen unavailable. Check the connection and open Clawtrate on the computer.";
+    return `Screen unavailable. Check the connection and open Clawtrate on ${name}.`;
   if (!paired) return "View only";
   if (view.taken)
     return view.control
@@ -57,7 +58,7 @@ function screenStatus(
       : "Another device took control.";
   if (view.occupied) return "Someone else has control. Bot input is paused.";
   if (view.mine) return "You have control. Bot input is paused.";
-  if (needs === "accessibility") return ACCESSIBILITY_OFF;
+  if (needs === "accessibility") return accessibilityOff(name);
   return "Watching";
 }
 
@@ -81,6 +82,7 @@ function LivePicture({
   } | null>(null);
   const { gatewayId, target, hello } = stamp;
   const paired = mode === "paired";
+  const uncertain = `Couldn’t confirm the input. Check ${name} before trying again.`;
   useEffect(() => {
     const stamp = { gatewayId, target, hello };
     let remote = { key: taskKey, view: randomId() };
@@ -162,7 +164,7 @@ function LivePicture({
           leaseUntil = asked + leaseMs;
           // An answer this late no longer says who has control.
           if (Date.now() >= leaseUntil) leave();
-          if (claimed !== take) setNotice("Couldn’t change control. Check the Mac and try again.");
+          if (claimed !== take) setNotice(`Couldn’t change control. Check ${name} and try again.`);
         } catch {
           if (gone) return;
           if (take) leave();
@@ -172,7 +174,7 @@ function LivePicture({
           }
           setNotice(
             take
-              ? "Couldn’t take control. Check Accessibility for Clawtrate in System Settings under Privacy & Security on the Mac."
+              ? `Couldn’t take control. Check Accessibility for Clawtrate in System Settings under Privacy & Security on ${name}.`
               : "Couldn’t confirm the handoff. Control expires when the view stops refreshing.",
           );
         }
@@ -239,10 +241,10 @@ function LivePicture({
       clearTimeout(timer);
       leave();
     };
-  }, [send, taskKey, gatewayId, target, hello, paired]);
+  }, [send, taskKey, gatewayId, target, hello, paired, name, uncertain]);
 
   const mine = view?.mine === true;
-  const status = busy ? "Changing control…" : screenStatus(view, paired, needs);
+  const status = busy ? "Changing control…" : screenStatus(view, paired, needs, name);
   useEffect(() => {
     AccessibilityInfo.announceForAccessibilityWithOptions(
       [status, notice].filter(Boolean).join(" "),
@@ -298,7 +300,7 @@ function LivePicture({
       >
         {status !== "Watching" && <Txt style={{ textAlign: "center" }}>{status}</Txt>}
         {settingsCard !== undefined &&
-          (status === RECORDING_OFF || status === ACCESSIBILITY_OFF) && (
+          (status === recordingOff(name) || status === accessibilityOff(name)) && (
             <Button
               testID="virtual-screen-settings"
               label={`Open Settings on ${name}`}
@@ -335,12 +337,12 @@ function LivePicture({
               style={{ maxWidth: "100%" }}
               checked={mine}
               disabled={busy}
-              hint="Pause bot input on this Mac"
+              hint={`Pause bot input on ${name}`}
               onPress={() => actions.current?.control(true)}
             />
           </View>
         )}
-        {mine && view && <MacTyping frame={view} input={input} />}
+        {mine && view && <MacTyping name={name} frame={view} input={input} />}
       </ScrollView>
     </KeyboardPadding>
   );

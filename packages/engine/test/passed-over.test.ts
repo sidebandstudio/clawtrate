@@ -73,6 +73,7 @@ describe("#6307: a message that waited", () => {
   it.each([
     ["the line under a chat brought over", 1, "import-line:openclaw:import-1", "fresh-start"],
     ["a line only the owner is sent", 0, null, "bot-changed"],
+    ["a line that a run went without accounts", 0, null, "folder-held"],
   ])(
     "#6307: stands last, older than the reply above it, and %s between them, newer than both, isn't the chat's time",
     (_, imported, source, kind) => {

@@ -48,15 +48,10 @@ async function openPanel(page: Page) {
   return panel(page);
 }
 
-/** The command waits under Other ways with its Copy, closed until it is pressed. */
-async function otherWays(row: Locator) {
-  const copy = row.getByRole("button", { name: "Copy" });
-  await expect(row.getByText("~/.local/bin/clawtrate-engine update")).toBeHidden();
-  await expect(copy).toHaveCount(0);
-  await row.getByText("Other ways", { exact: true }).click();
-  await expect(row.getByText("Run this in Terminal on Devbox.")).toBeVisible();
-  await expect(row.getByText("~/.local/bin/clawtrate-engine update")).toBeVisible();
-  await expect(copy).toBeVisible();
+/** A failed update never offers a shell command, even inside a closed disclosure. */
+async function noCommand(row: Locator) {
+  await expect(row.getByText("Other ways", { exact: true })).toHaveCount(0);
+  await expect(row.getByText(/clawtrate-engine|Terminal/)).toHaveCount(0);
 }
 
 /** Settings › Updates, opened by its keys. */
@@ -515,9 +510,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(own).toBeFocused();
       });
 
-    test("older: an engine without the calls is asked, and the command is under Other ways", async ({
-      page,
-    }) => {
+    test("#8540: an older computer says where the app offers the update", async ({ page }) => {
       await open(page, "older");
       await expect(button(page)).toHaveAccessibleName("Update Devbox");
       const surface = await openPanel(page);
@@ -525,18 +518,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row.locator(".settings-card-title")).toHaveText(
         "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0)",
       );
-      const line = "Clawtrate on Devbox is too old to update from the app.";
+      const line =
+        "Clawtrate on Devbox is too old to update from here. Open it there: it offers the update.";
       await expect(row.getByRole("status").locator("small")).toHaveText([line]);
       await expect(row.getByRole("button")).toHaveCount(0);
       await picture(surface, shot("older"));
-      await otherWays(row);
-      await picture(surface, shot("older-other-ways"));
+      await noCommand(row);
       // Settings › Updates says the same, and nothing but the check was ever sent.
       await page.keyboard.press("Escape");
       await openUpdates(page);
       await expect(card(page).getByRole("status").locator("small")).toHaveText([line]);
       await expect(card(page).getByRole("button")).toHaveCount(0);
-      await otherWays(card(page));
+      await noCommand(card(page));
       const types = (await sent(page)).map(({ type }) => type);
       expect(types).toContain("checkEngineUpdate");
       expect(types.every((type) => type === "checkEngineUpdate")).toBe(true);
@@ -575,7 +568,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       }
     });
 
-    test("#5412: over SSH: says that signing in failed, or that no answer came, with Try again and the command under Other ways", async ({
+    test("#5412: over SSH: says that signing in failed, or that no answer came, with Try again", async ({
       page,
     }) => {
       for (const [scene, line] of [
@@ -594,7 +587,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ]);
         await expect(row.getByRole("button")).toHaveText(["Try again"]);
         await picture(surface, shot(scene));
-        await otherWays(row);
+        await noCommand(row);
         await row.getByRole("button", { name: "Try again" }).click();
         expect((await sent(page)).at(-1)).toEqual({
           type: "machineUpdateEngine",
@@ -632,9 +625,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(surface, shot("ssh-updating"));
     });
 
-    test("#5412: over SSH: says that neither version started, with Try again and the command under Other ways", async ({
-      page,
-    }) => {
+    test("#5412: over SSH: says that neither version started, with Try again", async ({ page }) => {
       await open(page, "ssh-down");
       const surface = await openPanel(page);
       const row = surface.locator(".engine-update");
@@ -647,16 +638,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ]);
       await expect(row.getByRole("button")).toHaveText(["Try again"]);
       await picture(surface, shot("ssh-down"));
-      const again = row.getByRole("button", { name: "Try again" });
-      // Where it stands once the panel is all the way in.
-      await surface.evaluate((el) => Promise.all(el.getAnimations().map((each) => each.finished)));
-      const place = await again.boundingBox();
-      await otherWays(row);
-      // It says that once, above the button, which stays where it was.
+      await noCommand(row);
       await expect(row.getByText("If its disk is full")).toHaveCount(1);
-      expect(await again.boundingBox()).toEqual(place);
-      await expect(row.getByText("~/.local/bin/clawtrate-engine update")).toBeVisible();
-      await picture(surface, shot("ssh-down-ways"));
     });
 
     test("#5484: over SSH: an update that still runs there is said as the reason, not as a failure", async ({
@@ -840,6 +823,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row.getByRole("button")).toHaveText(["Update when it finishes", "Update now"]);
     });
 
+    test("#6416: the panel says that the Clawtrate app there updates its own engine", async ({
+      page,
+    }) => {
+      await open(page, "check-in-app");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText(
+        "The Clawtrate app on Devbox updates it.",
+      );
+      await expect(row.getByRole("status").locator("small")).toHaveText(["Update the app there."]);
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(surface, shot("check-in-app"));
+    });
+
     for (const [scene, title, line, buttons] of [
       [
         "installed",
@@ -898,13 +895,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       [
         "not-available",
         "Couldn't update Clawtrate on Devbox.",
-        "Clawtrate on Devbox is too old to update from the app.",
+        "Clawtrate on Devbox is too old to update from here. Open it there: it offers the update.",
         [],
       ],
       [
         "not-supported",
         "Couldn't update Clawtrate on Devbox.",
-        "Devbox can't update Clawtrate from the app.",
+        "Clawtrate on Devbox can't start its updater. Update it the way it was installed.",
         [],
       ],
       [
@@ -933,7 +930,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(row.getByRole("button")).toHaveText([...buttons]);
         await expect(filled(surface)).toHaveText([...buttons]);
         await picture(surface, shot(scene));
-        if (scene === "not-available" || scene === "not-supported") await otherWays(row);
+        if (scene === "not-available" || scene === "not-supported") await noCommand(row);
         if (buttons.length === 0) return;
         await row.getByRole("button", { name: "Try again" }).click();
         // Otto is at work: Try again waits for him, as Update when it finishes does.

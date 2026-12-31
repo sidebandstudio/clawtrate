@@ -31,6 +31,7 @@ import { createDrafts, draftKey, MAX_DRAFTS, returnedDraft, type Drafts } from "
 import { linkedOn } from "../src/engine.ts";
 import { homeThreadList } from "../src/lists.ts";
 import { menuMaxHeight, shownRows } from "../src/presentation/composer-menus.ts";
+import { TASK_WORDS } from "../src/presentation/summary.ts";
 import { createQuestionDrafts } from "../src/question-drafts.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -986,6 +987,28 @@ describe("F-649: task keys in the iPhone composer, on the engine", () => {
     expect(sent()[0]).not.toHaveProperty("links");
   });
 
+  it("#8767: a message whose linked chat is still to come says that it loads, not that the phone is offline", async () => {
+    const { chat, drawn, backups, mine, sent } = await onEngine();
+    await focus(drawn);
+    await linkBackups(drawn, "Read this");
+    const { store } = chat.me.client;
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          [chat.botId]: state.tasksByBot[chat.botId]!.filter(({ key }) => key !== backups),
+        },
+        discovery: { ...state.discovery, status: "loading", partial: true, tasksRead: null },
+      })),
+    );
+    await press(one(drawn, "send"));
+    await waitFor(() => all(drawn, "composer-notice").length > 0);
+    expect(textOf(one(drawn, "composer-notice"))).toContain(TASK_WORDS.stillLoading);
+    expect(sent()).toEqual([]);
+    expect(drawn.drafts.taskKeys(mine())).toEqual([backups]);
+  });
+
   it("#1894: a linked task renamed to hold a credential this device holds goes with it hidden, as its chip shows it", async () => {
     const redact = (text: string) => text.split("held-credential").join("•••");
     const { chat, drawn, backups, sent } = await onEngine({ redact });
@@ -1140,6 +1163,46 @@ describe('the "/" menu on iPhone, on the engine (F-071)', () => {
     expect(rows(drawn)).toEqual(SLASH_ROWS);
     await typeAt(drawn, "/zzz");
     expect(textOf(one(drawn, "composer-menu-empty"))).toBe("No matches");
+  });
+
+  it("#8857: says a typed name has no match only once the bot's files were searched, and why when they weren't", async () => {
+    let search = Promise.withResolvers<unknown>();
+    const { drawn } = await onEngine({
+      refuse: (command) =>
+        command.type === "readComposerMenu" && command.trigger === "@"
+          ? ((command.query
+              ? search.promise
+              : Promise.resolve({ rows: [], partial: true })) as Promise<never>)
+          : null,
+    });
+    const searched = () =>
+      waitFor(() => menuReads(drawn).some((read) => "query" in read && read.query === "ledger"));
+    const said = () => native.announced.join("|");
+    await focus(drawn);
+    await typeAt(drawn, "@");
+    await flush();
+    native.announced = [];
+    await typeAt(drawn, "@ledger");
+    // Typing hasn't rested, then the search is out.
+    expect(all(drawn, "composer-menu-loading")).toHaveLength(1);
+    await searched();
+    expect(all(drawn, "composer-menu-empty")).toHaveLength(0);
+    expect(said()).not.toContain("No matches");
+
+    await act(async () => search.reject(new Error("No answer.")));
+    await flush();
+    expect(textOf(one(drawn, "composer-menu-error"))).toContain("No answer.");
+    expect(said()).not.toContain("No matches");
+
+    search = Promise.withResolvers();
+    drawn.commands.length = 0;
+    await press(one(drawn, "composer-menu-retry"));
+    await searched();
+    await act(async () => search.resolve({ rows: [], partial: true }));
+    await flush();
+    expect(textOf(one(drawn, "composer-menu-empty"))).toBe("No matches");
+    expect(textOf(one(drawn, "composer-menu-partial"))).toContain("weren't searched");
+    expect(said()).toContain("No matches. Some of the bot's files weren't searched");
   });
 
   it("drops a late answer for another bot's task or another engine", async () => {
