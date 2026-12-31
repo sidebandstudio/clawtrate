@@ -26,7 +26,7 @@ import { messageRefusal, refusalFor, size } from "../src/Composer.tsx";
 import { stoppedWithLines } from "../src/LiveTurn.tsx";
 import { handoffLines, handoffWords } from "../src/live.ts";
 import type { HandoffStop } from "@clawtrate/core";
-import { availableScreen } from "../src/format.ts";
+import { availableScreen, sessionMac } from "../src/format.ts";
 import { liveFlags, type SyncPhase } from "../src/StatusStrip.tsx";
 import {
   composerFor,
@@ -156,6 +156,38 @@ describe("the status line", () => {
     expect(at({}, run({ ...using, state: "stopping" })).phrase).toBe("Stopping…");
     expect(at({ connected: false }).phrase).toBe(
       "Reconnecting. Last seen waiting while you use the Mac",
+    );
+  });
+
+  it("#8004: a chat names the Mac in use through takeover and reconnect, even without a viewer", () => {
+    const working = run();
+    const bot = { id: "otto", canUseMac: true } as Bot;
+    const at = (connection: ConnectionState, held = false, connected = true) =>
+      statusLineFor(working, transcript([working]), {
+        ...live,
+        connected,
+        personAtMac: sessionMac(connection),
+        pausedOn: pausedOn(held ? { macWaits: true } : {}, bot, connection),
+      }).phrase;
+    for (const remote of [
+      { scopes: ["read"] },
+      { scopes: ["manage"], macComputer: true },
+      { scopes: ["owner"], otherComputer: { current: true } },
+    ]) {
+      const connection = {
+        ...initialState.connection,
+        engine: true,
+        computer: "Studio Mac",
+        ...remote,
+      } as ConnectionState;
+      expect(at(connection)).toBe("Waiting while someone uses Studio Mac");
+      expect(at(connection, true)).toBe("Paused on Studio Mac");
+      expect(at(connection, false, false)).toBe(
+        "Reconnecting. Last seen waiting while someone uses Studio Mac",
+      );
+    }
+    expect(at({ ...initialState.connection, scopes: ["owner"] })).toBe(
+      "Waiting while you use the Mac",
     );
   });
 

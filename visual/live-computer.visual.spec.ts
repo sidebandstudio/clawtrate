@@ -124,6 +124,20 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone))
       await expect(row(page, "Working")).toBeVisible();
     });
 
+    test("#8576: the full picture names the paired Mac beside its controls", async ({ page }) => {
+      await open(page, "working", "&macon=paired");
+      await row(page, "Working", "Studio Mac").click();
+      const bar = full(page, "Studio Mac").locator(".mac-view-bar");
+      const name = bar.getByText("Studio Mac", { exact: true });
+      await expect(name).toBeVisible();
+      await expect(bar.getByRole("button", { name: "Take control" })).toBeVisible();
+      await bar.getByRole("button", { name: "About this picture" }).click();
+      const note = full(page, "Studio Mac").getByRole("note");
+      await expect(note).toBeVisible();
+      const label = await name.boundingBox();
+      expect(label!.y + label!.height).toBeLessThanOrEqual((await note.boundingBox())!.y);
+    });
+
     test("#7267: a press opens the full view on this Mac and on a paired one, and Back gives control and focus back", async ({
       page,
     }) => {
