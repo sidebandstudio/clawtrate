@@ -214,6 +214,7 @@ test.describe("F-588: Refresh in the Model menu", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&refresh=new`, "light");
     await onEngine(page, { listed: true });
     await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("textbox", { name: "Name" }).fill("Viral");
     await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
     await page.getByRole("button", { name: "Next" }).click();
     await page.getByRole("radio", { name: /^Codex/ }).click();

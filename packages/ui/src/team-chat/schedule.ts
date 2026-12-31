@@ -74,7 +74,7 @@ export async function madeHere(
 ): Promise<RoutineWrite | null> {
   const id = await bridge.invoke({ type: "readRoutineCreate", commandId, stamp });
   if (id === null) return null;
-  const routine = await bridge.invoke({ type: "readRoutine", id });
+  const routine = await bridge.invoke({ type: "readRoutine", id, stamp });
   return routine ? { status: "saved", routine } : { status: "deleted" };
 }
 

@@ -244,8 +244,8 @@ export type BotDeleteOutcome =
  * lost, nothing says yet. `again`: it was never sent or never answered, so it may be tried again.
  */
 export type BotRestoreOutcome =
-  | { kind: "restored" }
-  | { kind: "refused"; message: string; again: boolean };
+  /** `name`: what it is called now, where another bot took its name meanwhile. */
+  { kind: "restored"; name?: string } | { kind: "refused"; message: string; again: boolean };
 
 /** Whether an answer leaves something to clean up: a path not moved or task records not cleared. */
 export const partialCleanup = (outcome: BotDeleteOutcome): boolean =>

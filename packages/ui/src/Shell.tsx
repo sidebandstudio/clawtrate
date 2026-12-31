@@ -34,6 +34,7 @@ import { findHistory, searchEarlier } from "./find-history.ts";
 import { taskInSync, transcriptInSync } from "./live-flags.ts";
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -100,6 +101,7 @@ import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
 import { ChatOrigin, useChatOrigin } from "./chat-origin.ts";
 import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
+import { DraftReturn } from "./draft-return.ts";
 import { leaveDraft, messageBox, resumeDraft, takeCaret } from "./draft-caret.ts";
 import {
   CATCHING_UP,
@@ -775,6 +777,18 @@ export function Shell({
   const canOpenNewBot =
     ((interactive || multipleHomes) && makesBotsSomewhere(state)) || waitsForMark(state.connection);
   const [newBot, setNewBot] = useState<{ first: boolean; setUp?: AgentsPage["open"] } | null>(null);
+  const afterSubscription = useRef<{
+    first: boolean;
+    gateway: string | null;
+    home: typeof botHomeId;
+  } | null>(null);
+  useEffect(() => {
+    const back = afterSubscription.current;
+    if (!back || settingsShown) return;
+    afterSubscription.current = null;
+    if (back.gateway === state.connection.gatewayId && back.home === botHomeId)
+      setNewBot({ first: back.first });
+  }, [settingsShown, state.connection.gatewayId, botHomeId]);
   const [firstPromptedTarget, setFirstPromptedTarget] = useState<number | null>(null);
   const focusCreatedComposer = useRef<{ botId: string; target: number } | null>(null);
   /** Counts asks for that handoff, so one for the bot already open is taken too. */
@@ -2324,6 +2338,19 @@ export function Shell({
   if (confirmedNext !== confirmations) setConfirmations(confirmedNext);
 
   const chatShown = !paneCovered && !settingsShown && (!onePane || view === "detail");
+  const returning = useContext(DraftReturn);
+  useLayoutEffect(() => {
+    returning?.show(
+      read,
+      task,
+      !paneCovered && !settingsShown && !covered && !opening && !inert && !dialogShown,
+      (id, key) => {
+        selection.selectTask(id, key);
+        setView("detail");
+      },
+      onePane && view === "list",
+    );
+  });
   // Said only while the chat is on screen: in Settings or on another page it waits for the way back.
   const firstAgainNote = chatShown ? firstAgainLine : null;
   useEffect(() => {
@@ -3816,6 +3843,14 @@ export function Shell({
             setUp={newBot.setUp ?? null}
             canSetUp={interactive && engineAgents.length > 0}
             onClose={() => setNewBot(null)}
+            onSubscription={() => {
+              afterSubscription.current = {
+                first: newBot.first,
+                gateway: state.connection.gatewayId,
+                home: botHomeId,
+              };
+              setNewBot(null);
+            }}
             // A bot made on the plan, then undone: Delete bot… as anywhere, with its confirmation.
             onDeleteBot={(each) => {
               setNewBot(null);

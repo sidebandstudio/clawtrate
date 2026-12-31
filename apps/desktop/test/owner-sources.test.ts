@@ -304,6 +304,8 @@ const ALLOWED: Record<string, string> = {
     "at most `MAX_TASK_NOTIFY_CHOICES` tasks' own settings, three ids of at most `MAX_NOTIFY_GATEWAY_ID_CHARS` and `MAX_NOTIFY_TASK_ID_CHARS` each; a new one beyond it is refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>shown":
     "at most `MAX_NOTICES_SHOWN` notifications, the oldest that is up closed first; each goes when chosen, failed, closed or its request no longer waits, but on Windows a closed one stays as it stays in Action Center; on macOS also at most `MAX_REQUESTS_KEPT` questions' and approvals', an earlier launch's included",
+  "apps/desktop/src/main/notifications.ts:startNotifications>early":
+    "at most `MAX_REQUESTS_KEPT` notices while the switches are unread, oldest dropped first, cleared on a successful read or quit",
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
@@ -396,8 +398,6 @@ const ALLOWED: Record<string, string> = {
   // Hosts.
   "apps/desktop/src/main/dock-count.ts:dockCount>counts":
     "rebuilt with at most one count per computer still listed, cleared before taking a window's count",
-  "apps/desktop/src/main/index.ts:<anonymous>>agreed":
-    "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/menu-bar.ts:restartQuestion>covered":
     "one restart's; the lost drafts and app entries its last question named, replaced with each answer",
   "apps/desktop/src/main/index.ts:startInterface>sessions":

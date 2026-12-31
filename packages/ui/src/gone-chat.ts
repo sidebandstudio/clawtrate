@@ -48,6 +48,12 @@ export type GoneChat = OpenChat &
     how: "unknown" | "settled" | "deleted";
   };
 
+/** The key of a chat, never of a stand-in for one that hasn't been made yet. */
+export const MADE_CHAT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** How long it isn't known before it is said: nearly always the answer is there by then. */
+export const UNKNOWN_AFTER_MS = 1_500;
+
 export const GONE_WORDS = {
   settled: "This chat was settled on another device.",
   reopen: "Reopen",
@@ -61,6 +67,10 @@ export const GONE_WORDS = {
   botMoved: (bot: string, to: string) => `${bot} was moved to ${to}, and this chat with it.`,
   botGone: (bot: string) => `${bot} isn’t on this computer any more, nor is this chat.`,
   unsent: "Your unsent message is still here.",
+  /** Once it is no longer open: where its words are. */
+  left: "You have an unsent message in a deleted chat.",
+  show: "Show",
+  wasDeleted: "This chat was deleted.",
   label: "Your unsent message",
   copy: "Copy",
   copied: "Copied your message.",

@@ -337,6 +337,7 @@ vi.mock("electron", () => {
     BrowserWindow,
     Notification: { isSupported: () => false },
     screen: {
+      getPrimaryDisplay: () => ({ workArea: { x: 0, y: 24, width: 1440, height: 840 } }),
       getAllDisplays: () => [
         { workArea: { x: 0, y: 24, width: 1440, height: 840 } },
         { workArea: { x: -1280, y: 30, width: 1280, height: 720 } },

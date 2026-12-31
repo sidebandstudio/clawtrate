@@ -393,7 +393,7 @@ it("#8423: two sent documents of one name and size show and announce their place
     tree!.root
       .findAll((n) => typeof n.type === "string" && n.props.testID === id)
       .map((node) => node.props.accessibilityLabel);
-  expect(labels("bot-file-info")).toEqual(["Map.pdf, 1 of 2, 1 KB", "Map.pdf, 2 of 2, 1 KB"]);
+  expect(labels("bot-file-info")).toEqual(["Map.pdf, 1 of 2, 4 B", "Map.pdf, 2 of 2, 4 B"]);
   expect(labels("bot-file-save")).toEqual(["Save Map.pdf, 1 of 2", "Save Map.pdf, 2 of 2"]);
   for (const place of ["1 of 2", "2 of 2"]) {
     expect(

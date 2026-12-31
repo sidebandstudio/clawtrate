@@ -155,7 +155,16 @@ type Handed = { botId: string; at: GatewayStamp; notice: Notice; until: number }
 // line goes to the bot's task list shown next on the same gateway, until the line's time is up.
 const handedByClient = new WeakMap<PhoneClient, readonly Handed[]>();
 
-type OpenRename = { task: Task; held: HeldTask; at: GatewayStamp; nameKey: string };
+type OpenRename = {
+  task: Task;
+  held: HeldTask;
+  at: GatewayStamp;
+  nameKey: string;
+  /** The name the person saw when they chose Rename. */
+  seen: string;
+  /** That name was their own, still on its way: it may be refused, so the engine may not have it. */
+  own: boolean;
+};
 /** A bot's open rename sheet, shown by the list that has it, or by none since `left`. */
 type SharedRename = { open: OpenRename; owner: object | null; left: number };
 // A rename sheet stays with its bot, not with the list that opened it: folding the Duo moves the
@@ -342,6 +351,8 @@ export function useHostedTaskActions({
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [renames, setRenames] = useState<Renaming[]>([]);
+  const ownOnItsWay = (key: string) =>
+    renames.some((each) => each.key === key && each.status === "sending");
   const { sheets, names } = renameSheets(client);
   const setRenaming = (open: OpenRename | null) =>
     putRename(sheets, bot.id, open && { open, owner: owner.current, left: 0 });
@@ -974,6 +985,8 @@ export function useHostedTaskActions({
           held,
           at,
           nameKey: JSON.stringify([at.target, at.gatewayId, task.key, task.sessionId]),
+          seen: shownTitle(task, renames),
+          own: ownOnItsWay(task.key),
         });
       case "regenerate":
         return void regenerate(held, at);
@@ -1133,7 +1146,7 @@ export function useHostedTaskActions({
     sheet: renaming && (
       <RenameSheet
         key={renaming.task.key}
-        title={redact(renaming.task.title)}
+        title={redact(renaming.seen)}
         draft={names.get(renaming.nameKey)?.text}
         onDraft={(text) => names.set(renaming.nameKey, { text })}
         say={say}
@@ -1142,7 +1155,7 @@ export function useHostedTaskActions({
           setRenaming(null);
         }}
         onSave={(label, text) => {
-          const { task, held, at, nameKey } = renaming;
+          const { task, held, at, nameKey, seen, own } = renaming;
           // As Send does: while the list waits for its gateway, the words stay in the field; and
           // they stay while the list is behind, reads only, or the task is another now.
           const waits = sendWait(at, latest.current.state);
@@ -1165,7 +1178,13 @@ export function useHostedTaskActions({
           setRenames((all) => [...all.filter((each) => each.key !== task.key), attempt]);
           void run(W.renameFailed(task.title), async () => {
             try {
-              await send({ type: "renameTask", key: task.key, label, stamp: at });
+              await send({
+                type: "renameTask",
+                key: task.key,
+                label,
+                ...(!own && !ownOnItsWay(task.key) && { seen }),
+                stamp: at,
+              });
             } catch (failure) {
               // Refused: the old name comes back, and the gateway's words say why.
               if (mounted.current) setRenames((all) => all.filter((each) => each !== attempt));
@@ -1220,7 +1239,7 @@ export function TaskNotice({
   notice: Pick<Notice, "text" | "tone" | "retry">;
   /** It stands over a screen, not in a list: its words scroll, so its buttons stay in reach. */
   pinned?: boolean;
-  undo?: { spoken: string; onPress: () => void } | undefined;
+  undo?: { spoken: string; onPress: () => void; label?: string } | undefined;
   onDismiss: () => void;
 }) {
   const { c } = useTheme();
@@ -1278,7 +1297,7 @@ export function TaskNotice({
       {undo && (
         <Button
           testID="task-notice-restore"
-          label={UNDO_SETTLE}
+          label={undo.label ?? UNDO_SETTLE}
           spoken={redact(undo.spoken)}
           style={{ minHeight: TOUCH.taskRow }}
           onPress={undo.onPress}

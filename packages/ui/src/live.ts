@@ -597,7 +597,10 @@ export type StatusLineView = {
   thought?: string | null;
   /** It waits for someone else, whom the phrase says. */
   waitsForAnother?: true;
-  /** How long the run has sent nothing, once that is long enough to say (F-642); absent otherwise. */
+  /**
+   * What stands beside the phrase: that the time limit comes (#7312), else how long the run has sent
+   * nothing, once that is long enough to say (F-642); absent otherwise.
+   */
   nothingNew?: string;
 };
 
@@ -672,6 +675,8 @@ export function statusLineFor(
     pausedOn?: string | undefined;
     /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
     loadsTools?: boolean | undefined;
+    /** The minutes before the engine's time limit stops the run (`Task.limitIn`). */
+    limitIn?: number | undefined;
     /** The calls that have just ended and still say they run (`phraseCallOf`). */
     quick?: ReadonlySet<string>;
   },
@@ -814,7 +819,20 @@ export function statusLineFor(
   // Reconnecting and catching up keep their own lines, above; a run waiting on someone, also on the
   // person at its Mac, or stopping is never called quiet.
   const minutes = options.nothingNewFor ?? null;
-  if (minutes !== null && !options.pausedOn && !options.personAtMac && canGoQuiet(run, transcript))
+  if (
+    options.limitIn !== undefined &&
+    run.state !== "stopping" &&
+    run.state !== "waiting" &&
+    view.state !== "waiting" &&
+    view.badge !== "blocked"
+  )
+    view.nothingNew = `time limit in ${options.limitIn} min`;
+  else if (
+    minutes !== null &&
+    !options.pausedOn &&
+    !options.personAtMac &&
+    canGoQuiet(run, transcript)
+  )
     view.nothingNew = nothingNewWords(minutes);
   return view;
 }

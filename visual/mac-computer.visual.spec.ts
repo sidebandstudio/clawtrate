@@ -122,27 +122,28 @@ const changes = (page: Page) =>
   });
 
 // Let the fixture act on the command now, but deliver its answer out of order.
-async function delayReply(page: Page, type: "viewMac" | "controlMac") {
+async function delayReply(page: Page, type: "viewMac" | "controlMac" | "inputMac") {
   const reply = await page.evaluateHandle((type) => {
     const { clawtrateFixture: fixture } = window as unknown as {
       clawtrateFixture: { invoke(command: BridgeCommand): Promise<unknown> };
     };
     const invoke = fixture.invoke.bind(fixture);
     const ready = Promise.withResolvers<void>();
-    const deliver = Promise.withResolvers<void>();
+    const deliver = Promise.withResolvers<boolean>();
     fixture.invoke = async (command) => {
       if (command.type !== type) return invoke(command);
       fixture.invoke = invoke;
       const answer = await invoke(command);
       ready.resolve();
-      await deliver.promise;
+      if (await deliver.promise) throw new Error("No reply");
       return answer;
     };
     return { ready: ready.promise, send: deliver.resolve };
   }, type);
   return {
     ready: () => reply.evaluate((r) => r.ready),
-    send: () => reply.evaluate((r) => r.send()),
+    send: () => reply.evaluate((r) => r.send(false)),
+    lose: () => reply.evaluate((r) => r.send(true)),
   };
 }
 
@@ -507,6 +508,79 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       await page.mouse.up();
       expect(await inputs(page)).toHaveLength(6);
     });
+    test("#8063: the paired view warns about missed keys without replaying them on the next picture", async ({
+      page,
+    }) => {
+      await computer(page);
+      await pairedMac(page);
+      await page.getByRole("button", { name: "Open Studio Mac, Working" }).click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const image = panel.getByRole("img");
+      const alert = panel.getByRole("alert");
+      const take = panel.getByRole("button", { name: "Take control" });
+      const watch = panel.getByRole("button", { name: "Watching" });
+      const warning = "A key may not have reached the Mac. Check what you typed.";
+      await take.click();
+      await expect(image).toBeFocused();
+      const first = await delayReply(page, "inputMac");
+      await page.keyboard.press("a");
+      await first.ready();
+      await page.keyboard.press("b");
+      await expect(alert).toHaveText(warning);
+      const current = () => page.evaluate(() => document.body.dataset.macFrame);
+      const before = await current();
+      await first.send();
+      await expect.poll(current).not.toBe(before);
+      await expect(alert).toHaveText(warning);
+      expect(await inputs(page)).toEqual([{ action: "type", text: "a" }]);
+      await watch.click();
+      await expect(alert).toHaveCount(0);
+      await take.click();
+      await expect(image).toBeFocused();
+      // A key pressed after the displayed frame expires cannot go on a later picture.
+      await image.evaluate((element) => {
+        const now = performance.now.bind(performance);
+        performance.now = () => now() + 2000;
+        try {
+          element.dispatchEvent(new KeyboardEvent("keydown", { key: "c", bubbles: true }));
+        } finally {
+          performance.now = now;
+        }
+      });
+      await expect(alert).toHaveText(warning);
+      expect(await inputs(page)).toHaveLength(1);
+    });
+
+    test("#8063: a lost key reply warns only the view that sent it", async ({ page }) => {
+      await computer(page);
+      await pairedMac(page);
+      await page.getByRole("button", { name: "Open Studio Mac, Working" }).click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const image = panel.getByRole("img");
+      const take = panel.getByRole("button", { name: "Take control" });
+      await take.click();
+      await expect(image).toBeFocused();
+      const lost = await delayReply(page, "inputMac");
+      await page.keyboard.press("Backspace");
+      await lost.ready();
+      await lost.lose();
+      await expect(panel.getByRole("alert")).toHaveText(
+        "A key may not have reached the Mac. Check what you typed.",
+      );
+      await panel.getByRole("button", { name: "Watching" }).click();
+      await take.click();
+      await expect(image).toBeFocused();
+      const late = await delayReply(page, "inputMac");
+      await page.keyboard.press("d");
+      await late.ready();
+      await panel.getByRole("button", { name: "Watching" }).click();
+      await take.click();
+      await expect(image).toBeFocused();
+      await late.lose();
+      await expect.poll(() => inputs(page)).toHaveLength(2);
+      await expect(panel.getByRole("alert")).toHaveCount(0);
+    });
+
     test("#4192: a device controlling the screen is told to use Clawtrate directly, and keeps control", async ({
       page,
     }) => {

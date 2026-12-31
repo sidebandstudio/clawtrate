@@ -2,6 +2,7 @@
 // the person pressed, and a choice made after that, anywhere else, stays.
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
+import type { BotRules } from "@clawtrate/agents";
 import { headSequence, prunedThrough, toEvent } from "./log.ts";
 import { unseenMessages } from "./tasks/new-messages.ts";
 import type { Command, Decision, NewEvent, Payload, StateView } from "./types.ts";
@@ -22,6 +23,8 @@ const SETS: Record<string, (payload: Payload, taskId: unknown) => Payload> = {
   },
   "bot.subscribed": ({ botId, subscription }) => each(botId, { subscription }),
   "bot.relocated": ({ botId, worksOn }) => each(botId, { worksOn }),
+  "bot.ruled": ({ botId, rules }) =>
+    each(botId, { writeOnly: (rules as BotRules | null)?.writeOnly ?? null }),
   "bot.closed": ({ botId, closedTo }) => each(botId, { closedTo }),
   "bot.limited": ({ botId, runsADay }) => each(botId, { runsADay }),
   "bot.week-limited": ({ botId, weekLimit }) => each(botId, { weekLimit }),

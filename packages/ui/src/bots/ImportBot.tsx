@@ -11,6 +11,7 @@
 import {
   avatarFor,
   cleanJob,
+  jobProblem,
   COMES_WITH_HEADING,
   comesWithLine,
   copyName,
@@ -90,7 +91,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { addNotYetLine, asksNotYetFact, notYetOn } from "./asks-not-yet.ts";
 import { JobField, Note, Wait } from "./parts.tsx";
-import { JOB_PROMPT, jobGiven } from "./setup-ask.ts";
+import { JOB_PROMPT } from "./setup-ask.ts";
 import { engineMachine } from "../format.ts";
 
 /** `file`, and `bytes` as the host reads it, with its picture drawn again; `lost`: without it, and why. */
@@ -429,7 +430,7 @@ export function ImportBot({
   const add = (chosen: Chosen, check: ImportModelCheck, permissions?: "full") => {
     const named = copyName(name);
     const soul = engine ? soulOf(chosen.file) : null;
-    if (named === null || (soul === null && !jobGiven(job))) return;
+    if (named === null || (soul === null && jobProblem(job) !== null)) return;
     void send({
       ...pressedOn(connection),
       id: randomId(),
@@ -694,7 +695,7 @@ export function ImportBot({
       (notYet === null || free) &&
       offer === "ready" &&
       named !== null &&
-      (soul !== null || jobGiven(job)) &&
+      (soul !== null || jobProblem(job) === null) &&
       check !== null &&
       (!engine || check.runsOn !== undefined) &&
       sameStamp(gatewayStamp(connection), stamp);

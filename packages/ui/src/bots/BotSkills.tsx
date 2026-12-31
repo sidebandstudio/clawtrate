@@ -84,6 +84,7 @@ export function SkillsSection({
   agent,
   unused,
   commandsRev,
+  filesRev,
   runs,
   admin,
   connection,
@@ -104,6 +105,8 @@ export function SkillsSection({
   unused: readonly string[];
   /** The bot's `commandsRev`: the list is read again when its agent reports a new one. */
   commandsRev: number;
+  /** The bot's `filesRev`: another once a skill of its own changed, on any device. */
+  filesRev?: number | undefined;
   /** The bot's running tasks: read again as one starts or ends, which is when shared skills come. */
   runs: string;
   admin: boolean;
@@ -135,7 +138,7 @@ export function SkillsSection({
     return () => {
       live = false;
     };
-  }, [bridge, botId, commandsRev, runs, removed, reads]);
+  }, [bridge, botId, commandsRev, filesRev, runs, removed, reads]);
 
   const undo = async (skill: RemovedSkill) => {
     setUndoing(true);

@@ -1661,6 +1661,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       showsNeedsPlan: true,
       showsWidgets: true,
       readsProgress: true,
+      showsLimit: true,
       showsServiceWaits: true,
       showsWorkspaces: true,
     });
@@ -2158,6 +2159,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         showsNeedsPlan: true,
         showsWidgets: true,
         readsProgress: true,
+        showsLimit: true,
         showsServiceWaits: true,
         showsWorkspaces: true,
       });

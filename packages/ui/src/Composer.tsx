@@ -73,6 +73,7 @@ import { requireKeptEdit } from "./edit-waiting.ts";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import { useAnswerMask } from "./answer-mask.tsx";
+import { DraftReturn } from "./draft-return.ts";
 import { useDraftsFull } from "./draft-copy.ts";
 import { arrivedAt, draftHome } from "./draft-home.ts";
 import { NextRun } from "./NextRun.tsx";
@@ -157,6 +158,7 @@ import {
   letGoIds,
   limitPreviews,
   onFilesChanged,
+  restoredReading,
   savingFile,
   type Attached,
   storeFilesAgain,
@@ -170,6 +172,7 @@ import {
   type LateFiles,
 } from "./late-files.ts";
 import {
+  alreadyBack,
   askOf,
   keepSend,
   NO_ROOM,
@@ -180,6 +183,7 @@ import {
   type Became,
   type KeptSend,
   type KeptSendFile,
+  type MarkReturn,
 } from "./kept-sends.ts";
 import { addLinkWords, onLinkWords, takeLinkWords } from "./link-words.ts";
 import {
@@ -1448,6 +1452,7 @@ export function Composer({
       const current = keptFilesOf(scope, task);
       const next = change(current);
       keepFiles(scope, task, next);
+      holdFilesOf(home, next);
       if (here.current && home === draftNow.current) return setFiles(change);
       // A late read discarded by the old box changed nothing. Reloading that list can
       // overwrite the replacement's saved id before the new box has drawn it.
@@ -1710,7 +1715,7 @@ export function Composer({
     text.length > 0 ||
     tokens.length > 0 ||
     taskKeys.length > 0 ||
-    files.some((file) => !isOnlyHere(file));
+    files.some((file) => !file.missing && !isOnlyHere(file));
   const [reminder, setReminder] = useState(() =>
     fileReminder(hasDraft ? readDraftList(namesKey) : [], files),
   );
@@ -2024,7 +2029,7 @@ export function Composer({
   const storeDraft = useCallback(() => storeAgain(draftHome(draftNow.current), place), [place]);
   /** The words of a message that didn't go, back among those that did so before, as pressed. */
   const restoreSent = useCallback(
-    (at: number, words: string) => {
+    (at: number, words: string, mark?: (draft: string) => void) => {
       const home = draftHome(draftNow.current);
       // boxTaken has checked who these words are for. Keep another window's message too,
       // before setText replaces the shared draft.
@@ -2038,6 +2043,7 @@ export function Composer({
       const { start, end } = dictatedAt.current;
       dictatedAt.current = { ...dictatedAt.current, start: moved(start), end: moved(end) };
       const to = back.from + back.text.length - box.length;
+      mark?.(back.text);
       setText(back.text, {
         answers: null,
         message: true,
@@ -2049,16 +2055,16 @@ export function Composer({
   );
   /** Null once it is in its chat or back in the box, else why it is back while it waits for that. */
   const comeBack = useCallback(
-    (send: KeptSend, became: Became, behind: boolean) => {
+    (send: KeptSend, became: Became, behind: boolean, mark: MarkReturn) => {
       const home = draftHome(draftNow.current);
-      // Ended before the box was emptied: its words are there still.
+      // The app can end before the box is emptied, or while putting the message back.
+      const returned = alreadyBack(send, readDraft(home));
       const there =
-        !send.emptied &&
-        stillHolds(home, send.text) &&
+        ((!send.emptied && stillHolds(home, send.text)) || returned) &&
         readDraftHandTo(home)?.botId === send.handTo?.botId;
       if (became.found === "sent") {
         letGoIds(heldOf(send.files), bridge);
-        if (!there) return null;
+        if (!there || returned) return null;
         const at = { from: 0, to: 0 };
         setText(withoutSent(home, send.text), { answers: null, sent: send.text, at });
         setHandTo(null);
@@ -2082,8 +2088,8 @@ export function Composer({
       if (!there && (behind || boxTaken(send.handTo, queuedOn))) return why;
       if (!there) {
         returnDraftApp(home, send.app);
-        if (send.text !== "") restoreSent(send.at, send.text);
         setHandTo(send.handTo);
+        if (send.text !== "") restoreSent(send.at, send.text, (draft) => mark(draft, why));
       }
       if (queuedOn !== null) queueAgain(queuedOn);
       const files = send.files.map(
@@ -2095,19 +2101,22 @@ export function Composer({
           name,
           mimeType,
           bytes,
+          reading: original,
           missing = "gone",
         }): Attached => {
-          const secret = besideSecret && { besideSecret };
-          if (info) return { ...attachedAs(info), onEngine: true, ...secret };
+          const context = besideSecret
+            ? { besideSecret: true as const }
+            : restoredReading(original);
+          if (info) return { ...attachedAs(info), onEngine: true, ...context };
           // The host says right after whether it is there still.
           if (held)
             return {
               ...attachedAs(held),
-              ...secret,
+              ...context,
               ...(unkept ? { unkept } : !besideSecret && { wasNamed: true as const }),
             };
           const lost = { id: randomId(), fileName: name, mimeType, sizeBytes: bytes };
-          return { ...attachedAs(lost), info: null, missing, ...secret };
+          return { ...attachedAs(lost), info: null, missing, ...context };
         },
       );
       changeFiles((current) => {
@@ -2592,6 +2601,11 @@ export function Composer({
   const secretTo = secretAnswerTo(draftKey);
   // An answer can outlive its question, including after a refusal or Undo.
   const privateAnswer = secretTo ?? secret;
+  const returning = useContext(DraftReturn);
+  useLayoutEffect(() => {
+    const field = focusRef.current;
+    if (returning && field) return returning.bind(field, draftKey, privateAnswer !== null);
+  }, [returning, focusRef, draftKey, privateAnswer]);
   const { mask, hide: hideAnswer } = useAnswerMask(
     JSON.stringify([draftKey, secret, boxAsks, privateAnswer]),
     answering || listening,
@@ -3127,6 +3141,7 @@ export function Composer({
       const asKept = (file: Attached): KeptSendFile => ({
         ...{ name: file.name, mimeType: file.mimeType, bytes: file.bytes },
         info: file.onEngine && !file.missing ? file.info : null,
+        ...(!file.besideSecret && file.reading && { reading: file.reading }),
         ...(isHere(file) && file.info && { held: file.info }),
         ...(file.besideSecret && { besideSecret: true as const }),
         ...(isHere(file) && file.unkept && { unkept: file.unkept }),
@@ -3154,7 +3169,15 @@ export function Composer({
               files: [
                 ...files.map(asKept),
                 ...(withIt
-                  ? [{ name: withIt.name, mimeType: withIt.type, bytes: withIt.bytes, info: null }]
+                  ? [
+                      {
+                        name: withIt.name,
+                        mimeType: withIt.type,
+                        bytes: withIt.bytes,
+                        info: null,
+                        reading: { key: withIt.key, page },
+                      },
+                    ]
                   : []),
               ],
               quotes: send.quotes,
@@ -3172,7 +3195,8 @@ export function Composer({
         const back = !there && !keptSend?.dropped();
         if (back) {
           const said = { title: COULDNT_SEND, reason };
-          if (!boxTaken(goingTo, queuedOn)) restoreSent(pressed, words);
+          if (!boxTaken(goingTo, queuedOn))
+            restoreSent(pressed, words, (draft) => keptSend?.returning(draft, said));
           else if (keptSend?.waits(said, [])) return;
           else restoreMeant({ text: words, handTo: goingTo }, "failed send");
         }
@@ -3232,6 +3256,7 @@ export function Composer({
       // By its key: a file is another object once its preview came or gave way
       // (`limitPreviews`), or it was lost.
       const isTaken = ({ key }: Attached) => taken.some((each) => each.key === key);
+      keptSend?.taking(taken.filter(isOnlyHere));
       changeFiles((current) => current.filter((file) => !isTaken(file)));
       setTokens((current) => current.filter((token) => !chips.includes(token)));
       // Another bot chosen since is for what is typed there now.
@@ -3289,11 +3314,13 @@ export function Composer({
         if (asBefore) {
           asPressed(home, pressed, before);
           const at = { from: 0, to: before.length - left.length };
+          setHandTo(goingTo);
+          keptSend?.returning(before, { title, reason });
           setText(before, { answers: null, message: true, at });
-          setHandTo(goingTo);
         } else if (!full) {
-          if (words !== "") restoreSent(pressed, words);
           setHandTo(goingTo);
+          if (words !== "")
+            restoreSent(pressed, words, (draft) => keptSend?.returning(draft, { title, reason }));
         } else if (words !== "") restoreMeant({ text: words, handTo: goingTo }, "failed send");
         if (queuedOn !== null) queueAgain(queuedOn);
         changeFiles((current) => {
@@ -5754,7 +5781,12 @@ export function Composer({
               />
             ) : (
               <DictationNote
-                line={{ kind: "failed", message: recordingFor(kept.kept.service), started: true }}
+                line={{
+                  kind: "failed",
+                  message: recordingFor(kept.kept.service),
+                  started: true,
+                  resumeWith: kept.kept.service,
+                }}
                 openSettings={undefined}
                 onDiscard={() => dictation?.drop()}
               />

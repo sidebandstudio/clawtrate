@@ -18,7 +18,7 @@ export const POSTED = "(only you) Posted in this channel.";
 const PERSON = "<@800000000000000001>";
 const SIGNED_OUT =
   "Maple couldn't answer because it's signed out. Sign in again in Clawtrate, then ask again.";
-const UNLINKED = "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections.";
+const UNLINKED = "No bot is linked here anymore. [Open Clawtrate]";
 const HELD =
   "Maple's computer can't be reached right now. If it's back within two minutes, the answer comes here.";
 const WONT =
@@ -116,9 +116,7 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     stopped: [],
     posted: "(plan.txt)",
     dont: [],
-    unlinked: [
-      "(only you) No bot of yours is linked here. You can link one in Clawtrate, in Settings.",
-    ],
+    unlinked: ["(only you) No bot of yours is linked here. [Open Clawtrate]"],
   },
   {
     name: "a message at Discord",
@@ -149,7 +147,7 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     stopped: ["No answer was posted."],
     posted: "(plan.txt)",
     dont: ["No answer was posted."],
-    unlinked: ["No bot of yours is linked here. You can link one in Clawtrate, in Settings."],
+    unlinked: ["No bot of yours is linked here. [Open Clawtrate]"],
   },
 ];
 

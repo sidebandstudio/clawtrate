@@ -15,6 +15,7 @@ import type {
   DesktopNotifications,
   CopiedTheme,
   DraftCopyHost,
+  DraftPlaceHost,
   HostInfo,
   OpenPictureResult,
   PageSetting,
@@ -28,6 +29,7 @@ import type { MenuShortcut } from "../main/application-menu.ts";
 import type { desktopCall } from "./call.ts";
 
 export type DesktopHostApi = {
+  draftPlace?: DraftPlaceHost;
   desktopUpdates: DesktopUpdates;
   platform: string;
   speech?: SpeechSource;
