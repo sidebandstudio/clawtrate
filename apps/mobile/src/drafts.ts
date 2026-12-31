@@ -14,9 +14,9 @@
 // come back to its box. Files the engine has are no longer kept here, and those a full iPhone
 // couldn't keep never were: words held with them keep how many went, and come back saying so
 // (`lostFiles`), also for a message that was files alone, until a message is sent from it or its
-// field is emptied (also before the kept drafts were read); a send refused, or held when iOS ended the app, brings the line back, and the line moves
-// with the words to another bot's New task and back. Removing a gateway forgets its drafts, and a
-// send still out then brings nothing back.
+// field is emptied (also before the kept drafts were read); a send refused, or held when iOS ended
+// the app, brings the line back, and the line moves with the words to another bot's New task and
+// back. Removing a gateway forgets its drafts, and a send still out then brings nothing back.
 // A "/" choice or a team recipient chosen with "@" is the draft's chip (`chip`), kept with its words under the
 // same key, across launches too, and only for a gateway that has named itself; a choice changes
 // both in one store change. Words and chip are one draft: past `MAX_DRAFTS`, the oldest draft
