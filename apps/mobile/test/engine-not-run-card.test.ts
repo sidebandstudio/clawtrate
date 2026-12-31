@@ -8,6 +8,7 @@ import {
   initialState,
   type BotBinding,
   type BridgeCommand,
+  type CatalogModel,
   type ClawtrateState,
   type GatewayAccount,
 } from "@clawtrate/core";
@@ -505,6 +506,32 @@ describe("#5258: the used-up card, on iPhone", () => {
     expect(textOf("turn-error-title")).toBe(RUNS_ON_WORDS.nowRunsOn("Ada", OWN));
     expect(drawnIds()).toContain("turn-error-retry");
     expect(drawnIds()).not.toContain("turn-error-move");
+  });
+
+  it("#8891: Move to a plan that doesn't list the bot's model says which one it uses there, and sends that one", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    const row = (id: string, name: string): CatalogModel => ({
+      ...{ provider: "claude", id, name, available: true },
+      ...{ levels: ["low", "medium"], defaultLevel: "medium" },
+    });
+    const onlyWork = (state: ClawtrateState): ClawtrateState => {
+      const next = subscriptions({ until: UNTIL })(state);
+      const { accounts } = next;
+      const sonnet = row("sonnet", "Sonnet");
+      const lists = accounts.accounts.map((each) =>
+        each.subscription === "work" ? { ...each, models: [sonnet, row("opus", "Opus")] } : each,
+      );
+      return { ...next, accounts: { ...accounts, accounts: lists, models: [sonnet] } };
+    };
+    const { sent, press } = await drawn(true, undefined, limited("work"), onlyWork);
+    expect(textOf("turn-error-move-model")).toBe(
+      "Your Claude plan\u00a0·\u00a0Default doesn't list Opus, so Ada will use Sonnet there.",
+    );
+    await press("turn-error-move");
+    expect(sent).toEqual([
+      expect.objectContaining({ account: "claude:claude", model: "sonnet", effort: "medium" }),
+    ]);
   });
 
   it("#5258: the used-up card is a plain card, with no triangle and no red, before and after Move; a run that names no subscription keeps the failed turn's card", async () => {

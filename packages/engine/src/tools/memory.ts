@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import {
   forget,
-  isLeftOut,
+  leftOutWith,
   keepRemembered,
   MEMORY_ITEM_MAX_CHARS,
   placeChange,
@@ -10,6 +10,7 @@ import {
   replace,
   type MemoryPlace,
 } from "../memory/index.ts";
+import { checkFolder, type CheckedFolder } from "../bots/own-folder.ts";
 import { NOT_IN_PROFILE } from "../connections/google-models.ts";
 import { readIn, wordsCount, wordsMayManage, wordsMayUseProfile } from "../turns/speaker.ts";
 import type { MemoryScope, MemorySource } from "../wire/frames.ts";
@@ -68,21 +69,25 @@ const mayUseProfile = ({ record, turnId }: ToolContext): boolean =>
 
 /** Where the bot's memory is; the profile only for a bot that uses it, in a turn whose words may. */
 function placeFor(context: ToolContext, scope: MemoryScope, adds = true): MemoryPlace {
-  const { record, botsRoot, profile, saving } = context;
+  const { record, botsRoot, botId, profile, saving } = context;
   const why = whyNot(context, scope, adds);
   if (why !== undefined) refuse(why);
+  const { refused, own }: CheckedFolder =
+    scope === "personal" ? {} : checkFolder(record, botsRoot, botId);
+  if (refused !== undefined) refuse(refused);
   const theirs = !context.elsewhere && mayUseProfile(context);
-  return { record, botsRoot, ...(theirs && { profile }), ...(saving && { saving }) };
+  return { record, botsRoot, own, ...(theirs && { profile }), ...(saving && { saving }) };
 }
 
 /**
- * What a bot is told besides, when its next turn here isn't given the item `text` it saved or found
- * there: its memory is too long. It shortens its own where it may change that, but not the person's
- * profile, where the person writes too.
+ * What a bot is told besides, when its next turn here isn't given all of the memory that holds the
+ * item `text`, which it saved or found there: that memory is too long. It shortens its own where it
+ * may change that, but not the person's profile, where the person writes too.
  */
 function leftOut(context: ToolContext, scope: MemoryScope, text: string): string {
   const { record, botsRoot, botId, taskId, profile } = context;
-  if (!isLeftOut({ record, botsRoot, profile }, botId, taskId, scope, text)) return "";
+  const out = leftOutWith({ record, botsRoot, profile }, botId, taskId, scope, text);
+  if (out === undefined) return "";
   const what = scope === "personal" ? WHERE.personal : WHERE.bot;
   const then =
     scope === "personal"
@@ -93,8 +98,8 @@ function leftOut(context: ToolContext, scope: MemoryScope, text: string): string
           "and forget what is no longer true. Forgotten notes go to the archive, and the person " +
           "can put them back. Ask the person before you drop something they told you to keep.";
   return (
-    ` But ${what} is too long. At the start of a turn you get only its first part, so you won't ` +
-    `see this note next time. ${then}`
+    ` But ${what} is too long. At the start of a turn you get only part of it, ` +
+    `${out === "it" ? "so you won't see this note next time" : "this note but not every other one"}. ${then}`
   );
 }
 

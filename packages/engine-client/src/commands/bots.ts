@@ -13,9 +13,9 @@ import {
   utf8Bytes,
   EDIT_PERSONALITY,
   jobDigest,
+  jobProblem,
   randomId,
   MADE_THEN_REMOVED,
-  NEEDS_A_JOB,
   renamedElsewhere,
   gatewayStamp,
   sameStamp,
@@ -264,7 +264,9 @@ export async function made(
 export function copyOrigin(client: EngineClient, botId: string, source?: CopyOrigin): CopyOrigin {
   const { gatewayId, copySource } = client.state.connection;
   if (!copySource)
-    throw new Error("Update Clawtrate on this computer before duplicating or exporting a bot.");
+    throw new Error(
+      "Update Clawtrate on your bots' machine before duplicating or exporting a bot.",
+    );
   const bot = client.bot(botId);
   if (source && source.gatewayId !== gatewayId) throw new Error(CHANGED_WHILE_CHOOSING);
   if (
@@ -924,8 +926,9 @@ export const BOT_COMMANDS = {
   },
   async setBotJob(command, { client }) {
     heldTo(client, command.stamp);
+    const problem = jobProblem(command.job);
+    if (problem !== null) throw new Error(problem);
     const job = cleanJob(command.job);
-    if (job === "") throw new Error(NEEDS_A_JOB);
     const file = await readFile(client, command.botId, JOB);
     const current = jobOf(file);
     // `expected` is the digest of what the job's field opened with.

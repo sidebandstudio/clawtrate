@@ -9,6 +9,7 @@ import {
   readText,
   skipUnlessMissing,
   unchanged,
+  type Found,
   type SeenFolder,
 } from "./files.ts";
 import type { Allowed } from "./roots.ts";
@@ -23,7 +24,7 @@ export type SkillPlace = {
 
 const MAX_SKILL_BYTES = 1024 * 1024;
 
-/** One that is another by now, or that comes behind such a one: the next import looks again. */
+/** One that is another by now, that can't be opened, or that comes behind such a one: the next import looks again. */
 export const changedSkill = (what: string, where: string): Skipped => ({
   what,
   where,
@@ -31,6 +32,24 @@ export const changedSkill = (what: string, where: string): Skipped => ({
   left: "skillsUnreadable",
   count: 1,
 });
+
+/** A link where a skill's folder belongs: never followed, so the person is told. */
+export const linkedSkill = (where: string): Skipped => ({
+  what: "skill",
+  where,
+  why: WHY.link,
+  left: "linkedFiles",
+  count: 1,
+});
+
+/** Records a whole folder of skills that isn't read, and says whether it may be on the next look. */
+export function leaveSkills(skipped: Skipped[], where: string, found: Found): boolean {
+  const why = "why" in found ? found.why : undefined;
+  if (why === WHY.unreadable) skipped.push(changedSkill("skills", where));
+  else if (why === WHY.link) skipped.push({ ...linkedSkill(where), what: "skills" });
+  else skipUnlessMissing(skipped, "skills", where, found);
+  return why === WHY.unreadable;
+}
 
 /** The person's skills in `places`, in order; a later skill with a name already taken is skipped. */
 export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSkill[] {
@@ -42,7 +61,7 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
   for (const { from, root, rel } of places) {
     const folder = findInside(root.path, rel);
     if (!isDir(folder)) {
-      skipUnlessMissing(skipped, "skills", join(root.path, rel), folder);
+      lost = leaveSkills(skipped, join(root.path, rel), folder) || lost;
       continue;
     }
     // Each folder on the way to the skills, the place's own root first.
@@ -59,17 +78,19 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
     for (const entry of found) {
       const dir = join(folder.path, entry.name);
       if (!entry.isDirectory()) {
-        skipped.push({
-          what: "skill",
-          where: dir,
-          why: entry.isSymbolicLink() ? WHY.link : WHY.notTaken,
-        });
+        skipped.push(
+          entry.isSymbolicLink()
+            ? linkedSkill(dir)
+            : { what: "skill", where: dir, why: WHY.notTaken },
+        );
         continue;
       }
       const own = andFolder(folders, dir);
       const main = findInside(dir, "SKILL.md");
       const body = own && readText(dir, "SKILL.md", MAX_SKILL_BYTES, own);
-      const wasThere = isFile(main) && main.stat.size <= MAX_SKILL_BYTES;
+      const wasThere = isFile(main)
+        ? main.stat.size <= MAX_SKILL_BYTES
+        : "why" in main && main.why === WHY.unreadable;
       if (own === undefined || !unchanged(own) || (body === undefined && wasThere)) {
         skipped.push(changedSkill("skill", dir));
         changed.add(entry.name);

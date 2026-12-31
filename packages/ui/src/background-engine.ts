@@ -65,7 +65,16 @@ export const BACKGROUND_WORDS = {
   heldWhy: {
     failing: "The new version didn't start. Your data was put back.",
     "no-copy": "Your data couldn't be backed up first, so the update wasn't installed.",
+    /** Where the engine didn't say which file. */
+    blocked: "A file the update needs is in use by another program, or can't be changed.",
   },
+  heldSafe: "Your data is safe.",
+  /** Its service starts it again: `BLOCKED_MS` in the engine's `service.ts`. */
+  heldRetries:
+    "The update tries again by itself every five minutes. If this keeps happening, restart this Mac.",
+  /** With no service that does. */
+  heldByHand:
+    "Once that is fixed, start your bots again the way they were set up, then press Try again.",
   heldBack: (to: string) => `You can go back to version ${to}.`,
   /** Its next start tries the update again. */
   heldRestart: "Restart this Mac, then press Try again.",
@@ -314,6 +323,11 @@ function stateRow(engine: BackgroundEngine, on: boolean, app: string): Backgroun
       return row(W.stopped, service ? W.stoppedService : W.stoppedByHand, LOOK_AGAIN);
     }
     case "held": {
+      if (engine.why === "blocked") {
+        const next = engine.retries ? W.heldRetries : W.heldByHand;
+        const line = [engine.reason ?? W.heldWhy.blocked, W.heldSafe, next].join(" ");
+        return row(W.held, line, LOOK_AGAIN);
+      }
       const why = engine.why === undefined ? null : W.heldWhy[engine.why];
       const said = (...next: string[]) => [why, ...next].filter((each) => each !== null).join(" ");
       const noCopy = engine.why === "no-copy";

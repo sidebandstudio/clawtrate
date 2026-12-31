@@ -108,7 +108,7 @@ export function fixtureSpeech(params: URLSearchParams): ScriptedSpeech | null {
               message:
                 "Your OpenAI account is out of credit or over its limit. Check it with OpenAI.",
             }
-          : { message: "OpenAI refused the key. Check it in Settings › Voice.", key: true }),
+          : { message: "OpenAI refused the key.", key: true }),
       },
     },
   ];

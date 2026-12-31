@@ -6,10 +6,12 @@ import {
   andFolder,
   entries,
   entriesOf,
+  entriesOrNone,
   fileFacts,
   findInside,
   goneReason,
   isFile,
+  whyNoEntries,
   type SeenFolder,
 } from "./files.ts";
 import type { Allowed } from "./roots.ts";
@@ -32,7 +34,7 @@ export function readWorkspaceFiles(
   const files: OpenClawFile[] = [];
   const skipped: Skipped[] = outside ? [] : into;
   const found = entriesOf(folders);
-  if (found === undefined) skipped.push(gone("folder", workspace, WHY.changed));
+  if (found === undefined) skipped.push(gone("folder", workspace, whyNoEntries(folders)));
   for (const entry of found ?? []) {
     const path = join(workspace, entry.name);
     if (entry.isSymbolicLink()) skipped.push(linked(path));
@@ -41,7 +43,7 @@ export function readWorkspaceFiles(
     else if (entry.name === "memory" && entry.isDirectory())
       readMemory(path, "memory", folders, files, skipped);
     else if (entry.name === ".agents" && entry.isDirectory()) {
-      for (const inner of entries(path).filter((each) => each.name !== "skills")) {
+      for (const inner of entriesOrNone(path).filter((each) => each.name !== "skills")) {
         skipped.push({ what: "file", where: join(path, inner.name), why: WHY.notTaken });
       }
     } else if (!SKILL_FOLDERS.has(entry.name)) {
@@ -108,7 +110,7 @@ const gone = (what: string, where: string, why: string): Skipped => ({
 });
 
 /** A file read for its facts, or counted as left behind with why. */
-function take(
+export function take(
   facts: OpenClawFile | { why: string },
   path: string,
   files: OpenClawFile[],
@@ -129,7 +131,7 @@ function readMemory(
 ): void {
   const folders = andFolder(above, folder);
   const found = folders && entriesOf(folders);
-  if (found === undefined) return void skipped.push(gone("folder", folder, WHY.changed));
+  if (found === undefined) return void skipped.push(gone("folder", folder, whyNoEntries(folders)));
   for (const entry of found) {
     const name = `${rel}/${entry.name}`;
     const path = join(folder, entry.name);

@@ -6,6 +6,7 @@ import {
   gatewayStamp,
   listedBots,
   sameStamp,
+  WHILE_OPEN,
   type GatewayStamp,
   type ClawtrateState,
   type ConnectionState,
@@ -118,7 +119,7 @@ import {
   factsWord,
 } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import { useMemoryChanges } from "../../../../packages/ui/src/memory/memory-changes.ts";
-import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
+import { useKeptRead, useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import { sameShown, shownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { Access } from "../components/Access.tsx";
@@ -135,7 +136,13 @@ import {
 } from "../components/ui.tsx";
 import { APP_VERSION, DEVICE_NAME } from "../host/index.ts";
 import type { Permission } from "../host/push.ts";
-import { machineLabel, sharedMachineLabel, useMachines } from "../machine.ts";
+import {
+  machineInside,
+  machineLabel,
+  sharedMachineInside,
+  sharedMachineLabel,
+  useMachines,
+} from "../machine.ts";
 import { conversationRoute, mainRoute, type Route } from "../navigation.ts";
 import { profileWords } from "../profile-read.ts";
 import { RuntimeContext, useRuntime, type Runtime } from "../runtime.ts";
@@ -916,8 +923,9 @@ function GatewayDetails({
   const { send, redact, engine, engineSession } = runtime;
   const { label: status, dot } = GATEWAY_APPEARANCE[gatewayState(connection)];
   const machine = engine
-    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    ? (sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
+  const label = sharedMachineLabel(runtime);
   const mark = useOwnMark(runtime.ownMark);
   const marking = mark && machine !== undefined ? ownMarkView(mark.state, machine) : null;
   const press = (which: MarkButton["press"]) => void mark?.model[which]();
@@ -934,6 +942,12 @@ function GatewayDetails({
 
   return (
     <Form testID="gateway-details" modifiers={look}>
+      {/* The bar cuts a long title at its end, where it says which of a Mac's two engines this is. */}
+      {label?.endsWith(WHILE_OPEN) && (
+        <Group>
+          <Words testID="machine-full-name">{label}</Words>
+        </Group>
+      )}
       {actions.reconnect && (
         <Group>
           <UIButton
@@ -1243,7 +1257,7 @@ export function Settings({
   const asked = updateAsked(update);
   const result = updateEnded(update);
   const machine = engine
-    ? (sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession)))
+    ? (sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession)))
     : undefined;
   // A popped page stays drawn for the slide out. Its alerts stop taking presses as soon as it goes.
   const paired = usePairedDevices(
@@ -1267,19 +1281,16 @@ export function Settings({
   if (aboutYou && openedProfile?.key !== profileKey) goBack();
   if (!aboutYou && openedProfile) setOpenedProfile(null);
   const changes = useMemoryChanges(runtime);
-  const [profileRead, retryProfile] = useKeyedRead(
+  const profileScope =
     visible && engine && !sample && connected && connection.engine && connection.gatewayId !== null
-      ? JSON.stringify([
-          profileKey,
-          connection.connectedAt,
-          connection.canManage,
-          changes,
-          aboutYou,
-        ])
-      : null,
+      ? JSON.stringify([profileKey, connection.connectedAt, connection.canManage, aboutYou])
+      : null;
+  const [profileAnswer, retryProfile] = useKeyedRead(
+    profileScope && JSON.stringify([profileScope, changes, connection.profileRev]),
     () => send({ type: "listProfileItems" }),
     runtime,
   );
+  const profileRead = useKeptRead(profileAnswer, profileScope);
   const facts = profileRead.status === "ready" ? profileRead.value : null;
   const problem = !connected
     ? `Connect to ${machine} to read memory.`
@@ -1489,11 +1500,11 @@ export function Settings({
     supported:
       connection.pushOffUntil === true ||
       machines.some((each) => each.client.state.connection.pushOffUntil),
-    update: older.length ? `${updateOn(listNames(older.map(machineLabel)))} to pause alerts.` : "",
+    update: older.length ? `${updateOn(listNames(older.map(machineInside)))} to pause alerts.` : "",
     updates: older.flatMap((each) => {
       const link = each.client.state.connection;
       if (link.status !== "connected" || !mayUpdateEngine(each, link)) return [];
-      const spoken = updateOn(machineLabel(each));
+      const spoken = updateOn(machineInside(each));
       return {
         id: `alerts-update-${each.generation}`,
         label: older.length > 1 ? spoken : FIRST_RUN_WORDS.update,
@@ -1502,7 +1513,7 @@ export function Settings({
       };
     }),
     waiting: waiting.length
-      ? `${listNames(waiting.map(machineLabel))} will pause alerts when ${waiting.length === 1 ? "it reconnects" : "they reconnect"}.`
+      ? `${listNames(waiting.map(machineInside))} will pause alerts when ${waiting.length === 1 ? "it reconnects" : "they reconnect"}.`
       : "",
   };
   const alertTerms = `${NOTIFICATIONS} alerts`;
@@ -1607,7 +1618,10 @@ export function Settings({
               {...(machine !== undefined
                 ? {
                     label: M.machines,
-                    line: M.line(machine, connection.status === "connected"),
+                    line: M.line(
+                      sharedMachineLabel(runtime) ?? machine,
+                      connection.status === "connected",
+                    ),
                     lineID: "settings-machine-line",
                   }
                 : {

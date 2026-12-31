@@ -197,6 +197,22 @@ it("#7038: an empty answer reopened after a failed delivery has nothing to revea
   await at.close();
 });
 
+it("#8028: the question card sends a private answer with its spaces intact", async () => {
+  const here = await app();
+  const at = await here.card(chat([asks()]));
+  await at.type("   ");
+  await at.enter();
+  expect(here.sent).toEqual([]);
+  const words = `  ${WORDS} `;
+  await at.type(words);
+  await at.enter();
+  expect(here.sent).toMatchObject([{ type: "answerQuestion", answers: { answer: [words] } }]);
+  await here.fails("OutcomeUnknownError", "The engine didn't confirm it.");
+  expect(at.fields()).toEqual([words]);
+  expect(kept()).toBe("[]");
+  await at.close();
+});
+
 it("#7038: the card hides a multiline secret again on send, including when the answer comes back", async () => {
   const here = await app();
   const at = await here.card(chat([asks()]));

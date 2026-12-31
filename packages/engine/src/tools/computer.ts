@@ -1015,7 +1015,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
                 });
               }
               result = { ...waited, typed: result.typed };
-              // All they did was before the bot's latest picture, so what it had planned still holds.
+              // The bot's latest picture is newer than all that held it, so its plan still holds.
               if (result.status === "ready") continue;
             }
           }

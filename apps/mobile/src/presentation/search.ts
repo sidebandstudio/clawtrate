@@ -28,6 +28,7 @@ import { canOperate } from "../../../../packages/ui/src/access.ts";
 import {
   gatewayLabel,
   engineMachine,
+  joinNames,
   rowTime,
   stampTime,
 } from "../../../../packages/ui/src/format.ts";
@@ -67,7 +68,8 @@ import { liveRead } from "../../../../packages/ui/src/task-model.ts";
 import { unreadKey, unreadReplies, type SeenMap } from "../../../../packages/ui/src/unread.ts";
 import { TASKS_FAILED, unreadSeenOnPhone } from "../lists.ts";
 import { arrangementPlace } from "./bot-actions.ts";
-import { TASK_WORDS } from "./summary.ts";
+import { LIST_WORDS, TASK_WORDS } from "./summary.ts";
+import { tasksToCome } from "./access.ts";
 import { filesGroup } from "../../../../packages/ui/src/search/files.ts";
 import type { Read } from "../../../../packages/ui/src/routines/read.ts";
 import { routineList } from "./routines.ts";
@@ -93,6 +95,9 @@ export const SEARCH_SCREEN_WORDS = {
   search: "Search",
   cancel: "Cancel",
   back: "Back to Search",
+  unreadNotOn: (on: string) =>
+    `Unread tasks on ${on} aren't shown. Clawtrate isn't connected to it.`,
+  notSearchedOn: (on: string) => `${on} wasn't searched. Clawtrate isn't connected to it.`,
 } as const;
 
 /** The scope bar, in order. */
@@ -145,9 +150,23 @@ export type Opening = {
   from: ConnectionState;
   /** Try again's read has not begun: the failed history still shown says nothing yet. */
   reread: boolean;
+  /** The row whose settled chat is being reopened, or couldn't be: Try again presses it again. */
+  reopens?: SearchRow;
 };
 
 type ShownGroup = GroupId | "unread";
+
+/** Another connected computer, whose bots, chats and unread tasks are listed too. */
+export type Elsewhere = Pick<
+  SearchInput,
+  "state" | "seen" | "local" | "redact" | "redactExcerpt"
+> & {
+  /** Its runtime's. */
+  generation: number;
+  on: string;
+};
+/** A bot there, or one of its chats. */
+export type AwayPlace = { machine: number; botId: string; key?: string };
 
 export type SearchPlace =
   | { kind: "file"; botId: string; path: string }
@@ -160,10 +179,13 @@ export type SearchOpen =
   | { kind: "routines" }
   | { kind: "app"; id: string }
   | { kind: "bot"; botId: string }
-  | { kind: "task"; botId: string; key: string }
-  | { kind: "message"; hit: OpeningHit; said: string }
+  | ({ kind: "away" } & AwayPlace)
+  /** `settled`: the title of a settled chat, which is reopened first. */
+  | { kind: "task"; botId: string; key: string; settled?: string }
+  | { kind: "message"; hit: OpeningHit; said: string; settled?: string }
   | { kind: "messages"; action: MessagesAction }
   | { kind: "older" }
+  | { kind: "more-settled" }
   | { kind: "show-all"; group: ShownGroup }
   | { kind: "see-all"; scope: Scope }
   | { kind: "latest" }
@@ -175,6 +197,8 @@ export type SearchRow = {
   kind: "bot" | "app" | "task" | "message" | "link" | "file" | "routine" | "action";
   /** The avatar's bot, for a bot, task or message row. */
   botId: string | null;
+  /** The computer of a bot or chat on another one, which draws its avatar. */
+  away?: Elsewhere;
   first: string;
   /** Where the phone itself found the query in `first`. */
   mark: [number, number] | null;
@@ -223,6 +247,11 @@ export type SearchInput = {
   state: ClawtrateState;
   /** The bot kept on Home (F-562). */
   kept: string | null;
+  /** With several computers: this one's name, beside a bot's and in a sentence. */
+  here?: { on: string; inside: string };
+  elsewhere?: readonly Elsewhere[];
+  /** The names of the others that aren't connected. */
+  unreached?: readonly string[];
   messages: MessagesState;
   files?: SearchState["files"];
   routineRead?: Read<void>;
@@ -270,53 +299,76 @@ export function unreadTasks(
   return unreadReplies(listed, state, unreadSeenOnPhone(state, seen), null).map(({ task }) => task);
 }
 
+/** Why a connected computer's tasks can't be listed. */
+const tasksWait = ({ discovery }: ClawtrateState, on?: string) =>
+  discovery.status !== "error"
+    ? TASK_WORDS.loading
+    : on === undefined
+      ? TASKS_FAILED
+      : `${TASKS_FAILED} on ${on}`;
+
 type Named = Pick<ClawtrateState, "tasksByBot" | "bots"> & {
   botTeams?: ClawtrateState["botTeams"];
 };
-let titled: { from: Named; byKey: Map<string, Task> } | undefined;
+const titled = new WeakMap<Named["tasksByBot"], { from: Named; byKey: Map<string, Task> }>();
 // Search draws again on every key, and telling team chats apart compares each with the others.
 function titledTasks({ tasksByBot, bots, botTeams }: Named) {
-  const last = titled?.from;
-  if (last?.tasksByBot !== tasksByBot || last.bots !== bots || last.botTeams !== botTeams)
-    titled = {
-      from: { tasksByBot, bots, botTeams },
-      byKey: new Map(
-        Object.values(tasksByBot).flatMap((list) => {
-          const titleOf = railTaskTitles(list, bots, botTeams);
-          return list.map((task) => [task.key, { ...task, title: titleOf(task) }] as const);
-        }),
-      ),
-    };
-  return titled!.byKey;
+  const last = titled.get(tasksByBot);
+  if (last && last.from.bots === bots && last.from.botTeams === botTeams) return last.byKey;
+  const byKey = new Map(
+    Object.values(tasksByBot).flatMap((list) => {
+      const titleOf = railTaskTitles(list, bots, botTeams);
+      return list.map((task) => [task.key, { ...task, title: titleOf(task) }] as const);
+    }),
+  );
+  titled.set(tasksByBot, { from: { tasksByBot, bots, botTeams }, byKey });
+  return byKey;
 }
 
 export function searchView(input: SearchInput, titles = createKept<Task, string>()): SearchView {
   // On the engine, the machine searched.
-  const engine = engineMachine(input.state.connection);
+  const engine = input.here?.inside ?? engineMachine(input.state.connection);
   const { query, scope, state, kept, on, redact, redactExcerpt, now } = input;
   const from = state.connection;
   // Another gateway's search starts empty, from the moment core's connection names it.
   if ((!query && scope !== "unread") || switchedGateway(on, from))
     return { from, groups: [], status: [], found: 0, pending: false, said: "" };
-  const unread = scope === "unread" ? unreadTasks(state, kept, input.seen, input.local) : undefined;
-  if (unread === null) {
-    const said =
-      from.status !== "connected"
-        ? "Connect to see unread tasks."
-        : state.discovery.status === "error"
-          ? TASKS_FAILED
-          : TASK_WORDS.loading;
+  const mine = scope === "unread" ? unreadTasks(state, kept, input.seen, input.local) : undefined;
+  if (mine === null && !input.here) {
+    const said = from.status !== "connected" ? "Connect to see unread tasks." : tasksWait(state);
     return { from, groups: [], status: [said], found: 0, pending: false, said };
   }
+  const unread = mine ?? (scope === "unread" ? [] : undefined);
+  const namesOf = ({ bots }: ClawtrateState, redact: SearchInput["redact"]) =>
+    new Map((unread ? botsToldApart(bots) : bots).map((bot) => [bot.id, redact(bot.name)]));
+  const elsewhere = (input.elsewhere ?? []).map((away) => ({
+    away,
+    names: namesOf(away.state, away.redact),
+    tasks: unread
+      ? unreadTasks(away.state, null, away.seen, away.local)
+      : Object.values(listedTasks(away.state, null)).flatMap(tasksUnderBot),
+  }));
+  const lookedAt = !!mine || elsewhere.some(({ tasks }) => tasks);
+  const waits = new Set([
+    ...(mine === null
+      ? [
+          from.status === "connected"
+            ? tasksWait(state, engine)
+            : SEARCH_SCREEN_WORDS.unreadNotOn(engine!),
+        ]
+      : []),
+    ...elsewhere.flatMap(({ away, tasks }) =>
+      tasks && away.state.discovery.status !== "error" ? [] : [tasksWait(away.state, away.on)],
+    ),
+    ...(input.unreached ?? []).map(SEARCH_SCREEN_WORDS[unread ? "unreadNotOn" : "notSearchedOn"]),
+  ]);
   // What the gateway answered on another connection is gone before anything is drawn for this
   // one; Search asks again for it.
   const messages: MessagesState =
     input.messages.status === "idle" || sameConnection(on, from)
       ? input.messages
       : { status: from.status === "connected" ? "searching" : "offline" };
-  const botNames = new Map(
-    (unread ? botsToldApart(state.bots) : state.bots).map((bot) => [bot.id, redact(bot.name)]),
-  );
+  const botNames = namesOf(state, redact);
   const botName = (id: string) => botNames.get(id) ?? redact(id);
   const taskByKey = unread
     ? titledTasks(state)
@@ -325,8 +377,13 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
       );
   const mainKey = (botId: string) => botMainConversationKey(botId, state.tasksByBot[botId]);
   const listed = listedBots(state, kept);
-  const discoveryFailed = state.discovery.status === "error";
+  // Unread says for itself which computers' tasks aren't there (`waits`).
+  const discoveryFailed = !unread && state.discovery.status === "error";
+  // More of its tasks are found as they come, so nothing is said not to be there until then.
+  const toCome = mine !== null && tasksToCome(state);
+  const online = from.status === "connected";
   const shows = SCOPE_GROUPS[scope];
+  const cutShort = toCome && !online && shows.includes("tasks");
   const asks = asksMessages(scope);
   const groups: Array<SearchGroup & { searching: boolean }> = [];
   const facts = (
@@ -367,6 +424,27 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
         },
       ];
     });
+    for (const { away, names } of elsewhere)
+      for (const bot of listedBots(away.state, null)) {
+        const { generation: machine, on, redact } = away;
+        const name = names.get(bot.id)!;
+        const mark = findIn(name, query);
+        if (!mark) continue;
+        const label = bot.theme ? redact(bot.theme) : null;
+        rows.push({
+          key: `bot:${machine}:${bot.id}`,
+          kind: "bot",
+          botId: bot.id,
+          away,
+          first: name,
+          mark,
+          address: null,
+          second: label ? `${label} · ${on}` : on,
+          spoken: `${botRowName({ name, theme: label })}, on ${on}`,
+          note: null,
+          open: { kind: "away", machine, botId: bot.id },
+        });
+      }
     facts("bots", {
       count: rows.length,
       lines: discoveryFailed
@@ -405,41 +483,102 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
   if (shows.includes("tasks")) {
     const generation = generationOf(redact);
     const tasks = unread ?? Object.values(listedTasks(state, kept)).flatMap(tasksUnderBot);
-    const rows = tasks.flatMap((task): SearchRow[] => {
+    const all: Array<{ task: Task; there?: Omit<(typeof elsewhere)[number], "tasks"> }> = [
+      ...tasks.map((task) => ({ task })),
+      ...elsewhere.flatMap(({ tasks, ...there }) => (tasks ?? []).map((task) => ({ task, there }))),
+    ];
+    // Oldest first over every computer, as each one's own are.
+    if (unread && elsewhere.length)
+      all.sort((a, b) => (a.task.updatedAt ?? Infinity) - (b.task.updatedAt ?? Infinity));
+    const rows = all.flatMap(({ task, there }): SearchRow[] => {
+      const away = there?.away;
+      const named = !away
+        ? taskByKey.get(task.key)!
+        : unread
+          ? titledTasks(away.state).get(task.key)!
+          : task;
+      // Scrubbing every title there on each key would be slow, so only those that may match are.
+      if (away && !unread && !findIn(teamTitle(away.state.botTeams, named), query)) return [];
       // Core cuts a title, perhaps through a credential, so its edges are scrubbed too.
-      const named = taskByKey.get(task.key)!;
-      const title = titles(named, generation, [redactExcerpt, state.botTeams], () =>
-        redactExcerpt(teamTitle(state.botTeams, named)),
-      );
+      const title = away
+        ? away.redactExcerpt(teamTitle(away.state.botTeams, named))
+        : titles(named, generation, [redactExcerpt, state.botTeams], () =>
+            redactExcerpt(teamTitle(state.botTeams, named)),
+          );
       const mark = findIn(title, query);
-      const bot = botName(task.botId);
+      const bot = there?.names.get(task.botId) ?? botName(task.botId);
       if (query && !mark && (scope !== "unread" || !findIn(bot, query))) return [];
       const when =
         unread && task.routine ? stampTime(task.routine.at, now) : rowTime(task.updatedAt, now);
-      const draft = input.drafts?.get(task.key);
-      const second = draft ? `${bot} · Draft ${redactExcerpt(draft.text)}` : bot;
+      const draft = away ? undefined : input.drafts?.get(task.key);
+      const on = away?.on ?? (unread && input.here?.on);
+      const line = (owner: string) =>
+        draft ? `${owner} · Draft ${redactExcerpt(draft.text)}` : owner;
+      const { botId, key } = task;
       return [
         {
-          key: `task:${task.key}`,
-          ...(unread && { unreadKey: unreadKey(task, state.botHomeId) }),
+          key: away ? `task:${away.generation}:${key}` : `task:${key}`,
+          ...(unread && {
+            unreadKey: unreadKey(task, away ? `${away.generation}` : state.botHomeId),
+          }),
           kind: "task",
-          botId: task.botId,
+          botId,
+          ...(away && { away }),
           first: title,
           mark,
           address: null,
-          second,
+          second: line(on ? `${bot} · ${on}` : bot),
           time: when,
-          spoken: taskRowName(title, second, when),
+          spoken: taskRowName(title, line(on ? `${bot} on ${on}` : bot), when),
           note: null,
-          open: { kind: "task", botId: task.botId, key: task.key },
+          open: away
+            ? { kind: "away", machine: away.generation, botId, key }
+            : { kind: "task", botId, key },
         },
       ];
     });
+    const answer = asks && messages.status === "done" ? messages : null;
+    const settled = (answer?.reply.settled ?? [])
+      .filter((task) => !task.cantChange && !taskByKey.has(task.key))
+      .flatMap(({ key, botId, title: named, updatedAt }): SearchRow[] => {
+        const title = redactExcerpt(named);
+        // The engine matched the title before it was scrubbed.
+        const mark = findIn(title, query);
+        if (!mark) return [];
+        const when = rowTime(updatedAt, now);
+        const second = `${botName(botId)} · ${SEARCH_WORDS.settled}`;
+        return [
+          {
+            key: `task:${key}`,
+            kind: "task",
+            botId,
+            first: title,
+            mark,
+            address: null,
+            second,
+            time: when,
+            spoken: taskRowName(SEARCH_WORDS.settledTitle(title), botName(botId), when),
+            note: null,
+            open: { kind: "task", botId, key, settled: title },
+          },
+        ];
+      });
+    // Unread lists a computer's tasks only once they are all there.
+    const awayToCome =
+      waits.has(TASK_WORDS.loading) || elsewhere.some(({ away }) => tasksToCome(away.state));
+    const more = answer?.reply.settledNext && answer.settledMore !== "loading";
     facts("tasks", {
-      count: rows.length,
-      lines: discoveryFailed ? [SEARCH_WORDS.tasksStale] : [],
-      sections: [{ line: null, rows }],
-      actions: [],
+      count: rows.length + settled.length,
+      partial: toCome || awayToCome || !!answer?.reply.settledNext,
+      lines: [
+        ...(discoveryFailed ? [SEARCH_WORDS.tasksStale] : []),
+        ...(answer?.settledMore === "failed" ? [SEARCH_WORDS.settledFailed] : []),
+      ],
+      sections: [{ line: null, rows: [...rows, ...settled] }],
+      actions: more
+        ? [action("tasks:more", SEARCH_WORDS.moreSettled, { kind: "more-settled" })]
+        : [],
+      searching: (toCome && online) || awayToCome || answer?.settledMore === "loading",
     });
   }
 
@@ -475,6 +614,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
             const started = task?.askedFromChat ?? task?.startedBy?.fromKey;
             const fallback =
               !team &&
+              !toCome &&
               (hit.teamAnswerIn ||
                 (hit.role === "assistant" &&
                   hit.teamAnswerIn === undefined &&
@@ -488,6 +628,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
               : hit.sessionKey === mainKey(hit.botId)
                 ? bot
                 : redactExcerpt(hitTitle(task, section.reply, hit.sessionKey));
+            const settled = !task && hit.settled === true;
             const when = rowTime(hit.timestamp, now);
             // Scrubbed as the gateway sent it, before its white space is made one.
             const scrubbed = redactExcerpt(hit.snippet);
@@ -504,11 +645,20 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
               botId: hit.botId,
               first: title,
               mark: null,
-              sender: messageSender(sender, bot),
+              sender: messageSender(sender, bot) + (settled ? ` · ${SEARCH_WORDS.settled}` : ""),
               time: when,
               address: null,
               second: snippet,
-              spoken: [messageRowName(title, sender, bot, hit.timestamp, snippet), fallback]
+              spoken: [
+                messageRowName(
+                  settled ? SEARCH_WORDS.settledTitle(title) : title,
+                  sender,
+                  bot,
+                  hit.timestamp,
+                  snippet,
+                ),
+                fallback,
+              ]
                 .filter(Boolean)
                 .join(". "),
               note: fallback ? { text: fallback } : null,
@@ -525,6 +675,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
                       wasListed: listedKeys.has(hit.sessionKey),
                     },
                     said: openedSaid(title, sender, bot, hit.timestamp),
+                    ...(settled && { settled: title }),
                   },
             };
           }),
@@ -576,7 +727,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
       // Scrubbed as an action's text is (`scrubText`), so an address that carries a credential
       // percent-encoded goes whole before it is matched, drawn or said.
       const address = scrubText(link.address, redact);
-      if (!address.toLowerCase().includes(query.toLowerCase())) return [];
+      if (!findIn(address, query)) return [];
       const task = taskByKey.get(link.sessionKey);
       const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";
       const title =
@@ -684,13 +835,26 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     groups,
     firstReply: reply,
     readsOn: !!older,
-    saysHowFar: !!below,
+    saysHowFar:
+      !!below ||
+      cutShort ||
+      (unread && !lookedAt) ||
+      (asks && messages.status === "done" && !!messages.reply.settledNext),
     discoveryFailed,
     connected: state.connection.status === "connected",
     notSearched: asks && !engine ? sources : null,
     where: engine,
     gatewayName: gatewayLabel(state.connection.gatewayUrl),
   }).map(redact);
+  if (cutShort) status.push(LIST_WORDS.partial);
+  if (input.here && engine && asks && online && !pending) {
+    const searched = [
+      "messages",
+      ...(all && input.files && input.files !== "unavailable" ? ["files"] : []),
+      ...(all && !routinesUnavailable ? ["routines"] : []),
+    ];
+    status.push(redact(SEARCH_WORDS.onlyOn(engine, joinNames(searched))));
+  }
   if (below && !older.reading) status.push(below.line || below.action.label);
   if (engine && asks && from.status !== "connected")
     status.push(redact(SEARCH_WORDS.notConnectedOn(engine, sources)));
@@ -706,7 +870,8 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
   if (all && input.files === "unavailable") status.push(notAvailableWords("File search"));
   if (routinesUnavailable) status.push(notAvailableWords("Routines", true));
   const drawn = groups.filter(isDrawn).map((group) => withOpening(cut(group, input), input));
-  if (scope === "unread" && !query && !drawn.length) status.push("No unread tasks.");
+  if (unread && !query && !drawn.length && !pending && lookedAt) status.push("No unread tasks.");
+  if (!query || !pending) status.push(...waits);
   return {
     from,
     groups: drawn,
@@ -724,7 +889,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
  * from its list, where Back and its chat can find it, so it says so instead.
  */
 export function placeLine(
-  state: Pick<ClawtrateState, "bots" | "tasksByBot">,
+  state: Pick<ClawtrateState, "bots" | "tasksByBot" | "discovery">,
   botName: (id: string) => string,
   hit: Pick<OpeningHit, "botId" | "key" | "sessionId" | "wasListed">,
 ): string | null {
@@ -732,7 +897,8 @@ export function placeLine(
   if (gone) return gone;
   const tasks = Object.hasOwn(state.tasksByBot, hit.botId) ? state.tasksByBot[hit.botId]! : [];
   if (!hit.wasListed && hit.key === botMainConversationKey(hit.botId, tasks)) return null;
-  return unheldLine({ tasksByBot: { [hit.botId]: tasks } }, hit.key, hit.wasListed);
+  const unheld = unheldLine({ tasksByBot: { [hit.botId]: tasks } }, hit.key, hit.wasListed);
+  return unheld && tasksToCome(state) ? TASK_WORDS.stillLoading : unheld;
 }
 
 /**
@@ -754,7 +920,7 @@ function cut(group: SearchGroup, { scope, shown, messages }: SearchInput): Searc
   });
   const [one, many] = GROUP_WORD[group.id];
   const word = total === 1 ? one : many;
-  const rest = group.partial ? "more messages" : `all ${total} ${word}`;
+  const rest = group.partial ? `more ${many}` : `all ${total} ${word}`;
   const more = seeAll
     ? action(`${group.id}:see-all`, `See ${rest}`, { kind: "see-all", scope: seeAll })
     : action(`${group.id}:all`, `Show ${rest}`, { kind: "show-all", group: key });
