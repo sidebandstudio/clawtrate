@@ -531,6 +531,8 @@ export function writeRecords(
       if (!Object.keys(set).every((each) => Object.hasOwn(was, each)))
         return { refused: APP_UPDATE_BAD };
       if (before === null || collection === undefined) return conflict(APP_ENTRY_REMOVED);
+      if (op.collection !== undefined && op.collection !== before.collection)
+        return { refused: "That entry belongs to another list." };
       const fits = fitting(collection, set, "update");
       if ("refused" in fits) return fits;
       const { values } = fits;

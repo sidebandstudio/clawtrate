@@ -1,7 +1,7 @@
 // What the device matches itself (search.md §5): names anywhere in them,
 // ignoring case and accents, and the links in the conversations it holds.
 
-import type { Transcript } from "@clawtrate/core";
+import type { Transcript, TranscriptItem } from "@clawtrate/core";
 import { fold } from "@clawtrate/engine/fold";
 import { withoutSaidErrors } from "../live.ts";
 
@@ -136,38 +136,64 @@ function canonical(raw: string): Pick<IndexedLink, "address" | "host" | "refused
   return { address: url.href, host: url.host, refused: null };
 }
 
+/** The links in one message, as often as it holds them. */
+function linksIn(item: TranscriptItem, sessionKey: string): IndexedLink[] {
+  if (item.role === "system") return [];
+  const out: IndexedLink[] = [];
+  for (const block of item.blocks) {
+    if (block.kind !== "text") continue;
+    const messageId = item.role === "user" ? item.messageId : block.messageId;
+    if (!messageId) continue;
+    for (const match of block.text.matchAll(LINK)) {
+      const raw = match[1] ?? match[2];
+      if (raw) out.push({ ...canonical(raw), sessionKey, messageId, role: item.role });
+    }
+  }
+  return out;
+}
+
 /**
  * Links in the user and assistant messages of the transcripts this view holds, each with its
- * message; `drawn` is what the conversation draws of one.
+ * message; `drawn` is what the conversation draws of one, `linksOf` how a message is read.
  */
 export function indexLinks(
   transcripts: Record<string, Transcript>,
   drawn: (transcript: Transcript) => Transcript = withoutSaidErrors,
+  linksOf = linksIn,
 ): IndexedLink[] {
   const out: IndexedLink[] = [];
   const seen = new Set<string>();
   for (const [sessionKey, transcript] of Object.entries(transcripts)) {
     if (transcript.status !== "ready") continue;
     for (const item of drawn(transcript).items) {
-      if (item.role === "system") continue;
-      for (const block of item.blocks) {
-        if (block.kind !== "text") continue;
-        const messageId = item.role === "user" ? item.messageId : block.messageId;
-        if (!messageId) continue;
-        for (const match of block.text.matchAll(LINK)) {
-          const raw = match[1] ?? match[2];
-          if (!raw) continue;
-          const link = canonical(raw);
-          // An address a message repeats is one result.
-          const key = `${sessionKey}\n${messageId}\n${link.address}`;
-          if (seen.has(key)) continue;
-          seen.add(key);
-          out.push({ ...link, sessionKey, messageId, role: item.role });
-        }
+      for (const link of linksOf(item, sessionKey)) {
+        // An address a message repeats is one result.
+        const key = `${sessionKey}\n${link.messageId}\n${link.address}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(link);
       }
     }
   }
   return out;
+}
+
+/**
+ * `indexLinks` for a view that is drawn again on every word of a reply: a message is read once, and
+ * the list stays the same one until a link comes or goes.
+ */
+export function linkIndex(): (transcripts: Record<string, Transcript>) => IndexedLink[] {
+  const read = new WeakMap<TranscriptItem, IndexedLink[]>();
+  let last: IndexedLink[] = [];
+  return (transcripts) => {
+    const links = indexLinks(transcripts, withoutSaidErrors, (item, sessionKey) => {
+      let held = read.get(item);
+      if (!held) read.set(item, (held = linksIn(item, sessionKey)));
+      return held;
+    });
+    if (links.length !== last.length || links.some((link, at) => link !== last[at])) last = links;
+    return last;
+  };
 }
 
 export const plural = (count: number, one: string, many = `${one}s`) =>

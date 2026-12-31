@@ -997,6 +997,94 @@ describe("what a page writes", () => {
     expect([...here.seen.replies.keys()]).toEqual([first, second]);
   });
 
+  it("#7317: a wrong-list edit survives the editor clearing its form and a restart until Discard", async () => {
+    let kept: string | null = null;
+    const store = { read: () => kept, write: (value: string | null) => void (kept = value) };
+    const { engine, link, page: here, session } = await opened({ a: { note: "early" } }, { store });
+    let note = "Meet at the lake";
+    const submit = () => {
+      const entry = here.items.get("a")!;
+      const n = here.write(add(8), {
+        op: "update",
+        collection: "meals",
+        id: entry.id,
+        seen: entry.values,
+        set: { note },
+      });
+      note = "";
+      return n;
+    };
+    const n = submit();
+    await settled();
+    expect(note).toBe("");
+    const held = {
+      pending: 1,
+      unsaved: 1,
+      why: "That entry belongs to another list.",
+      review: {
+        canRetry: false,
+        items: [
+          { op: add(8) },
+          {
+            op: { op: "update", collection: "meals", set: { note: "Meet at the lake" } },
+            now: { collection: "sets", values: { note: "early" } },
+          },
+        ],
+      },
+    };
+    expect(session.state).toMatchObject(held);
+    expect(here.replies.has(n)).toBe(false);
+    expect(engine.writes).toEqual([]);
+    session.close();
+    const again = createAppSession({ appId: "app", gatewayId: "g", link, store });
+    again.follow(known(engine.changed));
+    await settled();
+    expect(again.state).toMatchObject(held);
+    again.retry();
+    await settled();
+    expect(again.state).toMatchObject(held);
+    expect(engine.writes).toEqual([]);
+    again.discard();
+    expect(again.state.pending).toBe(0);
+    expect(kept).toBeNull();
+    expect(engine.records.get("a")!.values).toEqual({ note: "early" });
+    expect(engine.records.size).toBe(1);
+  });
+
+  it("#7317: a restored edit for another list stays unsent even to an older engine", async () => {
+    const edit = { op: "update", collection: "other", id: "a", was: { reps: 1 }, set: { reps: 2 } };
+    const kept = JSON.stringify([{ id: "w", order: 1, change: { ops: [edit] } }]);
+    const store = { read: () => kept, write: () => {} };
+    const { engine, session } = await opened({ a: { reps: 1 } }, { store });
+    expect(session.state).toMatchObject({ unsaved: 1, why: "That entry belongs to another list." });
+    session.retry();
+    await settled();
+    expect(engine.writes).toEqual([]);
+    expect(session.state.unsaved).toBe(1);
+  });
+
+  it("#7317: the original list stays on an offline update through restart and retry", async () => {
+    let held: string | null = null;
+    const store = { read: () => held, write: (value: string | null) => void (held = value) };
+    const rows = { a: { reps: 1 } };
+    const { page: here, engine, session, follow, link } = await opened(rows, { store });
+    follow(false);
+    const edit = { op: "update", id: "a", collection: "sets", set: { reps: 2 } };
+    here.write({ ...edit, seen: { reps: 1 } });
+    session.close();
+    engine.take({ op: "update", id: "a", was: { reps: 1 }, set: { reps: 5 } });
+    const again = createAppSession({ appId: "app", gatewayId: "g", link, store });
+    again.follow(known(engine.changed));
+    await settled();
+    expect(again.state.unsaved).toBe(1);
+    again.retry();
+    await settled();
+    expect(engine.writes.map(({ change }) => change)).toEqual([
+      { ops: [{ ...edit, was: { reps: 1 } }] },
+      { ops: [{ ...edit, was: { reps: 5 } }] },
+    ]);
+  });
+
   it("#6634: a conflicting offline edit waits for the person even through another reconnect", async () => {
     const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } });
     follow(false);
@@ -1842,6 +1930,39 @@ describe("an app that was a page", () => {
 describe("a version being tried", () => {
   const field = { key: "rest", label: "Rest", type: "number", default: 90 } as const;
   const trial = [{ key: "sets", label: "Sets", one: "set", fields: [field] }];
+
+  it.each(["live", "preview"])(
+    "#7317: a %s app leaves both lists unchanged when the entry belongs to another list",
+    async (mode) => {
+      const lists = [...trial, { ...trial[0]!, key: "other" }];
+      const {
+        page: here,
+        engine,
+        session,
+      } = await opened({ a: { rest: 30 } }, mode === "preview" ? { trial: lists } : {});
+      const update = { op: "update", id: "a", collection: "other", set: { rest: 60 } };
+      for (const op of [update, { ...update, seen: { rest: 30 } }]) {
+        const n = here.write(add(8), op);
+        await settled();
+        if (mode === "preview") {
+          expect(here.replies.get(n)).toBe("That entry belongs to another list.");
+        } else {
+          expect(session.state.review?.canRetry).toBe(false);
+          expect(session.state.why).toBe("That entry belongs to another list.");
+          session.discard();
+          expect(here.replies.get(n)).toBe("The entry was discarded.");
+        }
+        expect(here.items.size).toBe(1);
+        expect(here.items.get("a")!.values.rest).toBe(30);
+        expect(engine.writes).toEqual([]);
+        expect(session.state.pending).toBe(0);
+      }
+      const n = here.write({ ...update, collection: "sets" });
+      await settled();
+      expect(here.replies.get(n)).toEqual([]);
+      expect(here.items.get("a")!.values.rest).toBe(60);
+    },
+  );
 
   it("#6634: it runs on a copy with its new fields, and nothing it writes leaves", async () => {
     const { page: here, engine, session, follow } = await opened({ a: { reps: 1 } }, { trial });

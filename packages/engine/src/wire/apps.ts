@@ -122,8 +122,8 @@ export interface AppRecord {
 /** One change of `app.write`. Its writer makes the ids, so a write sent again lands once. */
 export type AppOp =
   | { op: "add"; id: string; collection: string; values: AppValues }
-  /** `was`: the values the writer saw in the fields it sets. */
-  | { op: "update"; id: string; set: AppValues; was: AppValues }
+  /** Older pages omit `collection`. `was` holds the values the writer saw in the fields it sets. */
+  | { op: "update"; id: string; collection?: string; set: AppValues; was: AppValues }
   | { op: "remove"; id: string; revision: number; collection?: string };
 
 /** An app as the shell carries it to a client that follows it with `apps`. */

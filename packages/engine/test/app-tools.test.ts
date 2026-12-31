@@ -357,6 +357,20 @@ describe("#6634: a bot uses an app", () => {
     expect(e.rows(app)).toEqual([]);
   });
 
+  it("#7317: an update by a bot keeps the list it named", async () => {
+    const e = await tools();
+    const app = e.make();
+    e.add(app, "s1", { weight: 185 });
+    const run = e.asked();
+    const edit = { op: "update", id: "s1", set: { weight: 190 }, was: { weight: 185 } };
+    const update = (collection: string) =>
+      e.call(run, changeAppRecords, { app, ops: [{ ...edit, collection }] });
+    expect((await update("other")).refused).toContain("That entry belongs to another list.");
+    expect(e.rows(app)[0]!.values.weight).toBe(185);
+    await update("sets");
+    expect(e.rows(app)[0]!.values.weight).toBe(190);
+  });
+
   it("#6634: a change over one the person made since is refused with the entry as it is now", async () => {
     const e = await tools();
     const app = e.make();

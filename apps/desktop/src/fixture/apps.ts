@@ -198,8 +198,12 @@ export function appsScene(scene: AppsScene, state: ClawtrateState, now: number):
 const you = { kind: "person", you: true } as const;
 function write(app: Kept, ops: readonly AppOp[]): AppWriteOutcome {
   const now = Date.now();
+  const records = new Map(app.records);
+  const changes: Kept["changes"] = [];
   for (const op of ops) {
-    const was = app.records.get(op.id);
+    const was = records.get(op.id);
+    if (op.op === "update" && op.collection !== undefined && op.collection !== was?.collection)
+      return { outcome: "refused", why: "That entry belongs to another list." };
     if (
       op.op === "update" &&
       was &&
@@ -217,9 +221,9 @@ function write(app: Kept, ops: readonly AppOp[]): AppWriteOutcome {
           why: "That entry changed since. Look at it again.",
           record: { id: op.id, now: was ?? null },
         };
-      app.records.delete(op.id);
+      records.delete(op.id);
     } else if (op.op === "update" && was)
-      app.records.set(op.id, {
+      records.set(op.id, {
         ...{ ...was, values: { ...was.values, ...op.set }, revision: was.revision + 1 },
         ...{ updatedAt: now, updatedBy: you },
       });
@@ -228,18 +232,20 @@ function write(app: Kept, ops: readonly AppOp[]): AppWriteOutcome {
       const unset = Object.fromEntries(fields.map((field) => [field.key, field.default ?? null]));
       const revision =
         (app.changes.findLast((each) => each.record.id === op.id)?.record.revision ?? 0) + 1;
-      app.records.set(op.id, {
+      records.set(op.id, {
         ...{ id: op.id, collection: op.collection, values: { ...unset, ...op.values } },
         ...{ revision, createdAt: now, createdBy: you, updatedAt: now, updatedBy: you },
       });
     }
-    app.changes.push({
-      record: app.records.get(op.id) ?? was!,
+    changes.push({
+      record: records.get(op.id) ?? was!,
       ...(was && { before: was }),
       op: op.op,
       at: now,
     });
   }
+  app.records = records;
+  app.changes.push(...changes);
   return { outcome: "taken" };
 }
 
@@ -379,7 +385,7 @@ function answer(
     case "writeApp": {
       if (sceneNow === "unsaved") return Promise.resolve({ outcome: "unknown" });
       const outcome = write(app, command.ops);
-      void change({ changed: app.changes.length });
+      if (outcome.outcome === "taken") void change({ changed: app.changes.length });
       return Promise.resolve(outcome);
     }
     case "setAppValues": {
