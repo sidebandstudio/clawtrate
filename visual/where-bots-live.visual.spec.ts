@@ -802,7 +802,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         });
       });
       await copy.click();
-      await expect(copy.locator("[data-copied]")).toBeVisible();
+      // Its words are hidden while the check shows.
+      await expect(shown.locator(".fr-acts [data-copied]")).toBeVisible();
       expect(await page.evaluate(() => (window as unknown as { copied: string }).copied)).toBe(
         identity.line,
       );
