@@ -238,6 +238,15 @@ describe("its form", () => {
     expect(page.row()).toBe("Your calendar is included now.");
   });
 
+  it("#6762: a mail-only engine leaves the calendar out even with a saved grant", async () => {
+    const accounts = [account(reading("pip"))];
+    const page = await form(stateOf(accounts, null));
+    expect(page.value("e-text")).toBe(BRIEF.calendarText);
+    await page.now(stateOf(accounts, { ...OFFER, groups: ["mail"] }));
+    expect(page.value("e-text")).toBe(BRIEF.text);
+    expect(page.row()).toBeUndefined();
+  });
+
   it("#6762: a rule on the calendar or its whole server removes it from the brief and stops setup", async () => {
     const allowed = stateOf([account(reading("pip"))]);
     const page = await form(allowed);

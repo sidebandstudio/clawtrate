@@ -1,4 +1,4 @@
-import type { Bot } from "@clawtrate/core";
+import { WHILE_OPEN, type Bot } from "@clawtrate/core";
 import {
   useCallback,
   useRef,
@@ -22,7 +22,7 @@ import { ChatMenuButton } from "./ChatMenuButton.tsx";
 import { SidebarIcon } from "./icons.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
 import { BackButton, HEADER_FONT_SCALE_LIMIT } from "./Top.tsx";
-import { Txt } from "./ui.tsx";
+import { Txt, foldState } from "./ui.tsx";
 
 const FACE_SIZE = 76;
 // With the task's name under it, the compact tile stays about as tall as Back and More.
@@ -53,7 +53,7 @@ function Control({
       testID={id}
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={expanded === undefined ? undefined : { expanded }}
+      {...(expanded !== undefined && foldState(expanded))}
       onPress={() => onPress()}
       style={({ pressed }) => ({
         ...place,
@@ -186,7 +186,8 @@ export function TitlePill({
       <Txt
         size={S["text-md"]}
         weight="medium"
-        numberOfLines={1}
+        // Until when its engine runs is never cut: it takes a second line where one is too short.
+        numberOfLines={!compact && machine?.endsWith(WHILE_OPEN) ? 2 : 1}
         ellipsizeMode={machine ? "middle" : "tail"}
         maxFontSizeMultiplier={HEADER_FONT_SCALE_LIMIT}
         style={{ flexShrink: 1 }}

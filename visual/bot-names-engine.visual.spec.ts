@@ -141,19 +141,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const name = dialog.getByRole("textbox", { name: "Name" });
       await name.fill("pip");
       await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes.");
-      await dialog.getByRole("button", { name: "Next" }).click();
-      await dialog
-        .getByRole("radiogroup", { name: "Subscriptions" })
-        .getByRole("radio", { name: /^Codex/ })
-        .click();
-      await dialog.getByTestId("create").click();
-      await refusedUnder(page, name, "pip");
-      // Next stays off with the refused name, until it is edited.
       const next = dialog.getByRole("button", { name: "Next" });
-      await expect(next).toBeDisabled();
+      await next.click();
+      await refusedUnder(page, name, "pip");
       await picture(page, `bot-name-taken-new-bot-engine-dark-${size.name}.png`);
       await name.fill("pipa");
-      await expect(next).toBeEnabled();
       await expect(name).not.toHaveAttribute("aria-invalid", "true");
     });
 

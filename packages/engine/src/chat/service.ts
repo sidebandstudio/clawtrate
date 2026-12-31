@@ -13,6 +13,7 @@ import type {
   ChatReadOf,
   ChatReadsOn,
   ChatSend,
+  ChatSendOutcome,
   ChatServiceFile,
   ChatServicePlace,
   ChatStarted,
@@ -22,9 +23,11 @@ import type {
 } from "@clawtrate/core/chat-service";
 import {
   CHAT_CARD_MAX,
+  CHAT_SEND_MAX_AGE_MS,
   CHAT_TEXT_MAX_BYTES,
   chatFileIsTheirs,
   chatLength,
+  chatPostWords,
   wantsNewChat,
 } from "@clawtrate/core/chat-service";
 import { createHash, randomUUID } from "node:crypto";
@@ -98,6 +101,8 @@ const CANT_READ = "A bot can't read that channel.";
 const NOT_READING = "Read channel is still off.";
 const SETTLED = "This was already settled.";
 const REWORDED = "The answer has changed. Look at it again.";
+const NOT_OPENED =
+  "Clawtrate couldn't open this bot's settings file, so nothing was posted. Close any program using it, then try again.";
 
 /** One person's linking, in memory: with the process it is over, at the service soon after. */
 interface Attempt {
@@ -151,6 +156,8 @@ export interface ChatServicesOptions {
   onlyAnswers: (agent: string) => boolean;
   /** `ChatOptions.works`. */
   works?: (agent: string) => ChatWorks;
+  /** `ChatOptions.look`. */
+  look?: (botId: string) => void;
   uploads: ChatFilesOptions["uploads"];
   /** The bytes of a file in a task. */
   bytes: ChatFilesOptions["bytes"];
@@ -216,8 +223,10 @@ const named = (value: unknown): string | null =>
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
 
 /** The id of what is said of a message once: the same each time, also after a restart. */
-const fixedId = (what: "card" | "last" | "new chat", { eventId, linkId }: Sign): string =>
-  createHash("sha256").update(`${what} ${linkId} ${eventId}`).digest("hex");
+const fixedId = (
+  what: "card" | "last" | "new chat" | "result",
+  { eventId, linkId }: Sign,
+): string => createHash("sha256").update(`${what} ${linkId} ${eventId}`).digest("hex");
 const addressOf = ({ eventId, linkId, reply, threadId }: Sign) => ({
   linkId,
   threadId,
@@ -269,7 +278,10 @@ export class ChatServices {
   /** Each open event's reply address. Never written down. */
   readonly #tokens = new Map<number, ReplyToken>();
   /** The addresses each card was shown at after "See it". Never written down either. */
-  readonly #copies = new Map<number, ReplyToken[]>();
+  readonly #copies = new Map<number, (ReplyToken & { sendId: string })[]>();
+  readonly #results = new Set<string>();
+  #retryResults: (() => void) | undefined;
+  readonly #recovering = new Set<string>();
   #copyOver = (): void => {};
   /** What forgets the next address whose time is over. */
   #addressOver = (): void => {};
@@ -333,6 +345,8 @@ export class ChatServices {
       token: (seq) => this.#tokens.get(seq),
       alone: (seq) => this.#alone(seq),
       failed: (linkId, why) => {
+        // A refusal can close the last connection before the reply as a whole settles.
+        if (isChatEnded(why) && this.#socket.reachable) this.#takeCards();
         if (why === "permission-missing" || isChatEnded(why)) this.#over(linkId, why);
       },
       went: (linkId) => {
@@ -361,12 +375,19 @@ export class ChatServices {
         ...(row.reply_until !== null && { alone: true }),
         ...(row.unsure !== null && { unsure: Number(row.unsure) }),
       });
+    for (const { card } of db
+      .prepare(
+        "SELECT card FROM chat_offers JOIN chat_cards USING (seq) WHERE gone = 0 AND line = 'post'",
+      )
+      .all())
+      this.#recovering.add(String(card));
     this.chat = new Chat({
       record,
       db,
       onlyAnswers: options.onlyAnswers,
       ...(options.works && { works: options.works }),
       offer: (turnId, line) => this.offerNewChat(turnId, line),
+      ...(options.look && { look: options.look }),
       // What became of it is in the record a moment after: the thread's sign goes then.
       post: (reply, how) =>
         this.#out.post(reply, how).finally(() => void setImmediate(() => this.#settle())),
@@ -389,6 +410,7 @@ export class ChatServices {
     for (const { stop } of this.#attempts.values()) stop();
     this.#attempts.clear();
     this.#copyOver();
+    this.#retryResults?.();
     this.#addressOver();
     this.#waitOver();
     this.#listened();
@@ -408,6 +430,7 @@ export class ChatServices {
   }
 
   #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
+    this.#results.clear();
     this.#ahead = at - this.#options.clock.now();
     this.chat.setRight();
     this.#canRead = reads === true;
@@ -617,6 +640,12 @@ export class ChatServices {
       this.#faces.set(id, name);
       this.#socket.call({ kind: "face", linkId: id, face: { name, picture: null } }, (result) => {
         if (typeof result === "string" || !result.ok) this.#faces.delete(id);
+        // The service hands outstanding presses over just after ready, before it answers
+        // the first call. Until then a post interrupted by a restart may still go.
+        if (this.#recovering.size && this.#socket.reachable) {
+          this.#recovering.clear();
+          this.#takeCards();
+        }
       });
     }
   }
@@ -682,6 +711,7 @@ export class ChatServices {
         if (what.press === "new-chat")
           return this.#pressed(eventId, linkId, place, sentAt, what.card, reply);
         if (what.press === "see") return this.#see(linkId, place, what.card, reply);
+        this.#recovering.delete(eventId);
         const taken = this.chat.press(place, linkId, what.card, what.press === "post", eventId);
         this.#settle();
         return taken;
@@ -741,18 +771,25 @@ export class ChatServices {
       const sign = { linkId, threadId, eventId, ...(reply && { reply: reply.token }) };
       this.#signs.set(received.seq, sign);
       this.#db.prepare("INSERT INTO chat_signs (seq) VALUES (?)").run(received.seq);
+      // Its sign took the place of one there that waits for its person in Clawtrate.
+      if (!reply)
+        queueMicrotask(() =>
+          this.#standsAgain(
+            (one) => one.linkId === linkId && one.threadId === threadId && !one.reply,
+          ),
+        );
     }
     // After that word of it. An "Ask" at Slack shows no sign, and has read what was said since.
     if (received.result === "duplicate" && !(reply && place.service === "slack"))
-      queueMicrotask(() => this.#standsAgain(eventId));
+      queueMicrotask(() => this.#standsAgain((one) => one.eventId === eventId));
     return received.result;
   }
 
-  /** Handed over again, its place shows it as at work, also while it waits for its person. */
-  #standsAgain(eventId: string): void {
+  /** Their place shows them as at work, also while one waits for its person: that is said again. */
+  #standsAgain(is: (sign: Sign) => boolean): void {
     if (this.#closed) return;
     for (const [seq, { paused: _, ...sign }] of this.#signs)
-      if (sign.eventId === eventId) this.#signs.set(seq, sign);
+      if (is(sign)) this.#signs.set(seq, sign);
     this.#pauses();
   }
 
@@ -881,8 +918,8 @@ export class ChatServices {
     for (const seq of [...this.#tokens.keys(), ...this.#copies.keys()]) {
       const outcome = this.chat.outcome(seq);
       if (outcome === undefined) continue;
-      // The press it was settled by may still have come too late, and then it waits again.
-      if (outcome === "posted" || this.chat.pressed(seq) === undefined) this.#forget(seq);
+      // A press needs its addresses until the service answers, even after the post went.
+      if (this.chat.pressed(seq) === undefined) this.#forget(seq);
     }
   }
 
@@ -952,6 +989,7 @@ export class ChatServices {
         // The card takes the working line's place at Discord. At Slack that line is still there.
         this.#signOver(seq);
         if (link.service === "slack") this.#say(to, "done");
+        this.#signNext(to);
       });
     }
   }
@@ -974,31 +1012,101 @@ export class ChatServices {
     const [db, now] = [this.#db, clock.now()];
     const over = db
       .prepare(
-        `SELECT c.seq, e.link_id, e.thread_id, e.answer_digest, e.state, e.outcome
+        `SELECT c.seq, e.link_id, e.thread_id, e.answer_digest, e.state, l.service, l.held
          FROM chat_cards c JOIN chat_events e ON e.seq = c.seq
+         LEFT JOIN chat_service_links l ON l.id = e.link_id
          WHERE c.gone = 0 AND (e.state <> 'asking' OR c.until <= ?)`,
       )
       .all(now);
     for (const row of over) {
       const seq = Number(row.seq);
-      db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
-      const no = row.state === "asking" || row.outcome === "ended" || row.outcome === "expired";
-      const gone = { as: "card-gone", card: String(row.answer_digest), posted: !no } as const;
+      if (row.held !== 1) {
+        db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+        this.#forget(seq);
+        continue;
+      }
       const eventId = this.chat.pressed(seq);
+      const missed = eventId === undefined ? undefined : this.#out.missed(seq);
+      // A refusal ends the post at the first gap, even while the claim is still open.
+      const outcome = this.chat.outcome(seq) ?? (missed?.why ? "failed" : undefined);
+      if (eventId !== undefined && outcome === undefined) continue;
+      const no =
+        row.state === "asking" || (outcome === "ended" && !missed?.part) || outcome === "expired";
+      const gone = { as: "card-gone", card: String(row.answer_digest), posted: !no } as const;
       const to = {
         linkId: String(row.link_id),
         threadId: String(row.thread_id ?? ""),
         ...(eventId !== undefined && { eventId }),
       };
-      const reply = this.#tokens.get(seq)?.token;
+      const address = this.#tokens.get(seq);
+      const reply = address && now < address.until ? address.token : undefined;
+      const copies = this.#copies.get(seq)?.filter(({ until }) => now < until) ?? [];
+      if (eventId !== undefined && !no && outcome !== undefined) {
+        if (this.#recovering.has(eventId) || this.#results.has(eventId)) continue;
+        const targets: { sendId: string; reply?: string }[] = copies.map(({ token, sendId }) => ({
+          sendId,
+          reply: token,
+        }));
+        if (row.service === "slack" || reply !== undefined)
+          targets.unshift({ sendId: fixedId("result", to), ...(reply !== undefined && { reply }) });
+        // The line with "See it" is public. Only the copies get the result.
+        else if (!this.#alone(seq)) void this.#send(to, gone);
+        if (targets.length === 0) {
+          db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+          continue;
+        }
+        const { title, line } = chatPostWords(
+          outcome,
+          SERVICE_NAMES[row.service as ChatService],
+          "this channel",
+          missed,
+        );
+        const what = { ...gone, text: line === null ? title : `${title}. ${line}` };
+        // A repeat uses the same id for each private copy.
+        this.#results.add(eventId);
+        const at = Number(db.prepare("SELECT at FROM chat_offers WHERE card = ?").get(eventId)!.at);
+        let left = targets.length;
+        let full = false;
+        for (const target of targets) {
+          const { sendId } = target;
+          this.#socket.call({ kind: "send", ...to, what, ...target, at }, (sent) => {
+            if (typeof sent === "string") return;
+            if (--left === 0) this.#results.delete(eventId);
+            if (this.chat.pressed(seq) !== eventId) return;
+            if (!sent.ok && sent.why === "full" && clock.now() - at < CHAT_SEND_MAX_AGE_MS) {
+              full = true;
+              // The per-minute limit comes before the service takes the id. A quiet
+              // engine may have no other reason to settle once that minute passes.
+              this.#retryResults ??= clock.after(60_000, () => {
+                this.#retryResults = undefined;
+                this.#settle();
+              });
+              return;
+            }
+            const done = left === 0 && !full;
+            if (done) db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
+            // A late press can leave the card waiting for a new press at the same address.
+            if (outcome !== "posted" && valueOf<ChatSendOutcome>(sent)?.outcome !== "posted")
+              return;
+            if (done) this.#forget(seq);
+            else {
+              const pending = this.#copies.get(seq)?.filter((copy) => copy.sendId !== sendId);
+              if (pending) this.#copies.set(seq, pending);
+            }
+          });
+        }
+        continue;
+      }
+      db.prepare("UPDATE chat_cards SET gone = 1 WHERE seq = ?").run(seq);
       void this.#send({ ...to, ...(reply !== undefined && { reply }) }, gone).then((sent) => {
         if (this.#closed || sent === "unsent" || sent.outcome !== "posted") return;
         if (this.chat.outcome(seq) !== undefined) this.#forget(seq);
       });
-      for (const { token, until } of this.#copies.get(seq) ?? [])
-        if (now < until) void this.#send({ ...to, reply: token }, gone);
+      for (const { token } of copies) void this.#send({ ...to, reply: token }, gone);
     }
-    const next = db.prepare("SELECT min(until) AS at FROM chat_cards WHERE gone = 0").get()!.at;
+    const next = db
+      .prepare("SELECT min(until) AS at FROM chat_cards WHERE gone = 0 AND until > ?")
+      .get(now)!.at;
     this.#copyOver();
     this.#copyOver =
       next === null ? () => {} : clock.after(Number(next) - now, () => this.#settle());
@@ -1022,7 +1130,7 @@ export class ChatServices {
     if (asked === undefined || shown === undefined) return this.chat.stale(linkId, card);
     if (reply === undefined || reply.until <= this.#options.clock.now()) return "refused";
     const { link, seq } = asked;
-    this.#copies.set(seq, [...(this.#copies.get(seq) ?? []), reply]);
+    this.#copies.set(seq, [...(this.#copies.get(seq) ?? []), { ...reply, sendId: randomUUID() }]);
     this.#db.prepare("UPDATE chat_cards SET until = ? WHERE seq = ?").run(reply.until, seq);
     const to = { linkId, threadId: asked.place.threadId ?? "", reply: reply.token };
     void this.#send(to, cardOf(link.service, asked, this.#written(seq))).then((sent) => {
@@ -1084,9 +1192,20 @@ export class ChatServices {
       void this.#send(sign, what, fixedId("last", sign)).then(() => {
         if (this.#closed) return;
         // Cut off on the way, it may not have arrived.
-        if (this.#socket.reachable) this.#signOver(seq);
-        else this.#signs.set(seq, sign);
+        if (!this.#socket.reachable) return void this.#signs.set(seq, sign);
+        this.#signOver(seq);
+        this.#signNext(sign);
       });
+    }
+  }
+
+  /** A thread has one sign, and what is over took it from the message that runs there next. */
+  #signNext({ linkId, threadId }: Sign): void {
+    for (const [seq, sign] of this.#signs) {
+      if (sign.linkId !== linkId || sign.threadId !== threadId || sign.reply || sign.late) continue;
+      const paused = this.chat.paused(seq);
+      if (paused === undefined) continue;
+      return this.#say({ linkId, threadId }, paused ? "waiting" : "working");
     }
   }
 
@@ -1716,6 +1835,7 @@ export class ChatServices {
       this.#settle();
       const outcome = await posting;
       if (outcome !== undefined) return { value: { outcome } };
+      if (this.chat.heldFor(from, seq)) return { refused: NOT_OPENED };
       const waits = this.chat.waiting(from).some((one) => one.seq === seq && one.reply);
       return { refused: waits ? REWORDED : SETTLED };
     }),
@@ -1723,7 +1843,8 @@ export class ChatServices {
       const posting = this.chat.again(from, seq);
       this.#settle();
       const outcome = await posting;
-      return outcome === undefined ? { refused: SETTLED } : { value: { outcome } };
+      if (outcome !== undefined) return { value: { outcome } };
+      return { refused: this.chat.heldFor(from, seq) ? NOT_OPENED : SETTLED };
     }),
   };
 

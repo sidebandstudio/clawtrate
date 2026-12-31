@@ -68,6 +68,8 @@ export interface Viewer {
     leave(): void;
     end(id: string, incomplete?: boolean): Promise<void> | undefined;
   };
+  /** Only this viewer knows which outstanding call its Cancel belongs to. */
+  question?: { sampleId: string | undefined; stop(): Promise<void> };
   /** Only subscriptions that offered image input on this connection. */
   imageOffers: Map<string, { agent: string; illustration?: true; connectedAt: number | null }>;
   policy: BridgePolicy;
@@ -89,9 +91,9 @@ export interface Viewer {
   /**
    * The files the engine keeps with this viewer's drafts, a taken-back or refused message's, by
    * their engine ids, so a message sends them without putting them again: what each is, and the
-   * message it was taken back from, if this viewer took it.
+   * message it was taken back from, if this viewer took it. `engineId` is the engine that has it.
    */
-  taken: Map<string, { info: OutgoingAttachmentInfo; from?: string }>;
+  taken: Map<string, { info: OutgoingAttachmentInfo; engineId: string | null; from?: string }>;
   /** Pictures on their way to this viewer, a chunk at a time. */
   transfers: FileTransfers;
   /** The engine's mark for each folder page this viewer may ask for next, on one connection. */
@@ -198,8 +200,8 @@ export function createEngineSession(
         // The preview's follow becomes the viewer's own: it reads the task from now on.
         client.follow(key, away);
         client.unfollow(key, true);
-      } else if (preview && spare && !previews.has(key)) {
-        // Left, and kept only for the way back: no one reads it from now on.
+      } else if (preview && !previews.has(key)) {
+        // Covered or left for a result: change the follow without dropping the transcript.
         previews.add(key);
         client.follow(key, true);
         client.unfollow(key, away);
@@ -275,6 +277,7 @@ export function createEngineSession(
       disposed = true;
       if (present) client.present(null);
       viewer.call?.leave();
+      void viewer.question?.stop().catch(() => {});
       viewer.mac?.leave();
       for (const key of opened) client.unfollow(key, previews.has(key) || away);
       opened.clear();

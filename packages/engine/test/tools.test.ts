@@ -1,3 +1,5 @@
+import { settingRefusal } from "../src/setting-refusal.ts";
+import { refuse, ToolRefusal } from "../src/tools/tool.ts";
 import { randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import {
@@ -34,6 +36,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { listMemory, memoryChange, revert } from "../src/memory/index.ts";
+import { NotInFront } from "../src/mac/driver.ts";
 import { linkedComputer } from "../src/mac/linked.ts";
 import { macSocket, viaMacSession } from "./mac-session.ts";
 import { botComputer } from "../src/computer.ts";
@@ -102,6 +105,7 @@ import { connect, manualClock, owner, rawRequest, serve, type Frame } from "./so
 import type { DirectCall } from "../src/server.ts";
 import { startToolProxy, type ToolRequest } from "../src/tool-proxy.ts";
 import type { From } from "../src/turns/speaker.ts";
+import { heldBackMac } from "./held-back-mac.ts";
 import { standInMac } from "./stand-in-mac.ts";
 
 /** A turn that waits until the test lets it go, then says `text`. */
@@ -157,6 +161,8 @@ async function engine(
     open?: () => Promise<void>;
     /** A picture's file work waits on this before it runs. */
     picture?: () => Promise<void>;
+    /** A Stop waits on this before it reaches the agent's program. */
+    stop?: () => Promise<void>;
     /** The agent takes the engine's receipts on its calls (`engineReceipts`). */
     receipts?: boolean;
     canSteer?: boolean;
@@ -214,7 +220,10 @@ async function engine(
           return session.startTurn(turn);
         },
         steerTurn: (steer) => session.steerTurn(steer),
-        interruptTurn: () => session.interruptTurn(),
+        interruptTurn: () =>
+          options.stop === undefined
+            ? session.interruptTurn()
+            : options.stop().then(() => session.interruptTurn()),
         respond: (answer) => session.respond(answer),
         close: () => session.close(),
       };
@@ -519,6 +528,13 @@ describe("tools for agents", () => {
       expect(JSON.stringify(events)).not.toContain(server.bearerToken);
     },
   );
+
+  it("#7457: a bot without a paired iPhone that shows widgets gets no widget tools", async () => {
+    const e = await engine();
+    const { token } = await e.working();
+    const { mcp } = await e.client(token);
+    expect((await mcp.listTools()).tools.filter(({ name }) => name.includes("widget"))).toEqual([]);
+  });
 
   it("F-141 keeps computer use out of an ordinary launch", async () => {
     const e = await engine();
@@ -1824,6 +1840,68 @@ if (process.argv[2] === "serve") {
     expect(e.record.view((s) => s.openRequests(taskId))).toEqual([]);
   });
 
+  it("#7267: a view says that the bot looks while it takes a picture and for a second after, and never while it types or only writes", async () => {
+    vi.useFakeTimers({ toFake: ["performance"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const gates = {
+      screenshot: Promise.withResolvers<void>(),
+      type: Promise.withResolvers<void>(),
+    };
+    const started = {
+      screenshot: Promise.withResolvers<void>(),
+      type: Promise.withResolvers<void>(),
+    };
+    const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => {
+      if (action === "screenshot" || action === "type") {
+        started[action].resolve();
+        await gates[action].promise;
+      }
+      if (action !== "screenshot") return { status: "confirmed" };
+      return { status: "picture", width: 100, height: 100, png: PNG.toString("base64") };
+    });
+    const preview = async () => ({ status: "frame", jpeg: "view" }) as const;
+    const e = await engine({ computerHost: { perform, preview, close: vi.fn() } });
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const { taskId, token } = await e.working();
+    const bot = await e.client(token);
+    const [desk, other] = [await owner(e.server.port), await owner(e.server.port)];
+    const view = async (peer = desk) => {
+      peer.send({ t: "call", id: "v", kind: "computer.view", payload: { taskId, full: false } });
+      return (await peer.next()).value as Record<string, unknown>;
+    };
+    // Before the bot has the Mac there is nothing to say.
+    expect(await view()).not.toHaveProperty("looks");
+    const looking = bot.call("computer", { action: "screenshot" });
+    await started.screenshot.promise;
+    expect(await view()).toMatchObject({ working: true, looks: true });
+    gates.screenshot.resolve();
+    expect((await looking).error).toBe(false);
+    vi.advanceTimersByTime(900);
+    // Two devices are told the same.
+    for (const peer of [desk, other]) expect(await view(peer)).toMatchObject({ looks: true });
+    vi.advanceTimersByTime(200);
+    // No call is out: the bot thinks or writes, however long.
+    for (const peer of [desk, other]) {
+      const said = await view(peer);
+      expect(said).toMatchObject({ working: true });
+      expect(said).not.toHaveProperty("looks");
+    }
+    expect((await bot.call("computer", { action: "screenshot" })).error).toBe(false);
+    const typing = bot.call("computer", { action: "type", text: "A private word" });
+    await started.type.promise;
+    // At once, though it looked less than a second ago, and with nothing of what is typed.
+    const said = await view();
+    expect(said).not.toHaveProperty("looks");
+    expect(JSON.stringify(said)).not.toContain("private word");
+    gates.type.resolve();
+    expect((await typing).error).toBe(false);
+    expect(JSON.stringify(e.record.eventsAfter(0))).not.toContain('"looks"');
+    // Once its run is stopped it has no more to say, though it had just looked.
+    expect((await bot.call("computer", { action: "screenshot" })).error).toBe(false);
+    e.commit("turn.stop", { turnId: e.record.snapshot(taskId).turns[0]!.id });
+    expect(await view()).not.toHaveProperty("looks");
+  });
+
   it("F-145 taking control waits for current input and holds the next bot until handback", async () => {
     const gate = Promise.withResolvers<void>();
     const started = Promise.withResolvers<void>();
@@ -2523,13 +2601,17 @@ if (process.argv[2] === "serve") {
     },
   );
 
-  it("#4626: what a bot planned from a picture newer than the person's last key goes in after the wait", async () => {
+  it("#7341: what a bot planned from a picture taken before the person's 15 quiet seconds isn't sent after them", async () => {
     const { later, use, landed, call, quiets } = await atTheMac();
     use("key");
     later(1);
     expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+    expect(await call("computer", KEY)).toEqual(MEANWHILE);
+    expect(quiets()).toBe(15);
+    expect(landed).toEqual([]);
+    expect((await call("computer", { action: "screenshot" })).error).toBe(false);
     expect((await call("computer", KEY)).error).toBe(false);
-    expect(quiets()).toBe(3);
+    expect(quiets()).toBe(15);
     expect(landed).toEqual([["TextEdit", "enter"]]);
   });
 
@@ -2549,7 +2631,7 @@ if (process.argv[2] === "serve") {
     expect(landed).toHaveLength(2);
   });
 
-  it("#4626: after 2 minutes without 3 quiet seconds the bot says so and leaves the Mac for this run", async () => {
+  it("#4626: after 2 minutes without 15 quiet seconds the bot says so and leaves the Mac for this run", async () => {
     const { clockMac, use, landed, call, told, activity, quiets } = await atTheMac();
     use("scroll");
     clockMac.second = () => use();
@@ -2711,7 +2793,7 @@ if (process.argv[2] === "serve") {
     await end(first.task);
     expect(landed).toEqual([]);
     delete clockMac.second;
-    later(1);
+    later(HOUR);
     const second = await next();
     expect((await second.call("computer", KEY)).error).toBe(false);
     expect(landed).toEqual([["TextEdit", "enter"]]);
@@ -2843,10 +2925,13 @@ if (process.argv[2] === "serve") {
       unanswered();
       expect(landed).toEqual([]);
       // The turn goes on with the same picture.
-      expect((await call("computer", { action: "click", x: 120, y: 20 })).error).toBe(false);
-      expect(mac.focus).toBe("TextEdit");
-      // The click brought TextEdit to the front, so the bot looks before it types there (#7296).
+      expect((await call("computer", { action: "click", x: 120, y: 20 })).text).toContain(
+        "The app there isn't the one in front",
+      );
+      // Once TextEdit is in front, the bot looks before it clicks and types there (#7296).
+      mac.focus = "TextEdit";
       expect((await call("computer", { action: "screenshot" })).error).toBe(false);
+      expect((await call("computer", { action: "click", x: 120, y: 20 })).error).toBe(false);
       expect((await call("computer", { action: "type", text: "yes" })).error).toBe(false);
       expect(landed).toEqual([
         ["TextEdit", "click"],
@@ -2893,8 +2978,9 @@ if (process.argv[2] === "serve") {
       unanswered();
       expect(landed).toEqual([]);
       const sent = { t: "answer", ok: true, value: true };
+      // The driver sends nothing to an app that isn't in front.
+      mac.focus = "TextEdit";
       expect(await input({ action: "click", x: 0.8, y })).toEqual(sent);
-      expect(mac.focus).toBe("TextEdit");
       expect(await input({ action: "type", text: "y" })).toEqual(sent);
     },
     15000,
@@ -2978,6 +3064,9 @@ if (process.argv[2] === "serve") {
       "change_app_records",
       "make_app",
       "revise_app",
+      "widget_guide",
+      "make_widget",
+      "update_widget",
       "make_bot",
       "list_bot_teams",
       "propose_bot_team",
@@ -3143,6 +3232,80 @@ if (process.argv[2] === "serve") {
     expect(await card("set_effort", { effort: "high" })).toBe("Change how hard Ada thinks: High");
   });
 
+  it("#8504: the control follows a refusal’s detail even when its words change", () => {
+    const target = { part: "shared-skill", skill: "Notes" } as const;
+    const detail = settingRefusal("Only the person can change this.", target);
+    const read = (reason: string | typeof detail) => {
+      try {
+        return refuse(reason);
+      } catch (error) {
+        if (!(error instanceof ToolRefusal)) throw error;
+        return error.setting;
+      }
+    };
+    expect(read(detail)).toEqual(target);
+    expect(read({ ...detail, refused: "This needs your permission." })).toEqual(target);
+    expect(read(detail.refused)).toBeUndefined();
+  });
+
+  it("#8504: a refused increase leaves the daily limit alone and gives the bot its reply link", async () => {
+    const e = await engine({ asks: true });
+    const { token } = await e.working();
+    const { mcp, call } = await e.client(token);
+    await call("set_run_limit", { runs_a_day: 10 });
+    // Raising goes through a committed decision. Removing is refused in the tool itself.
+    for (const runs_a_day of [11, 0]) {
+      const end = await mcp.callTool({ name: "set_run_limit", arguments: { runs_a_day } });
+      expect(end.isError).toBe(true);
+      expect(end.content).toEqual([
+        {
+          type: "text",
+          text: "Only the person can raise your daily run limit or turn it off. It is 10 now. Nothing was changed.",
+        },
+        {
+          type: "text",
+          text: `End your reply with [Open Runs a day](clawtrate-setting:run-limit/${e.record.engineId}/ada)`,
+        },
+      ]);
+      expect(e.record.view((state) => state.bot("ada")?.runsADay)).toBe(10);
+    }
+  });
+
+  it("#8504: a refusal before a delete card points at that bot and leaves the bot in place", async () => {
+    const e = await engine({ asks: true });
+    const { token, taskId } = await e.working();
+    const { mcp } = await e.client(token);
+    const end = await mcp.callTool({ name: "delete_bot", arguments: { bot: "Ada" } });
+    expect(end.isError).toBe(true);
+    expect(end.content).toEqual([
+      { type: "text", text: expect.any(String) },
+      {
+        type: "text",
+        text: `End your reply with [Open Delete bot](clawtrate-setting:delete/${e.record.engineId}/ada)`,
+      },
+    ]);
+    expect(e.record.view((state) => state.bot("ada")?.status)).toBe("ready");
+    expect(e.record.snapshot(taskId).requests).toEqual([]);
+  });
+
+  it("#8504: a rule refusal names the other bot’s list in the reply link", async () => {
+    const e = await engine({ asks: true });
+    const { token } = await e.working();
+    const { mcp } = await e.client(token);
+    const end = await mcp.callTool({
+      name: "ask_before_each_use",
+      arguments: { bot: "Bo", name: "shell", on: false },
+    });
+    expect(end.isError).toBe(true);
+    expect(end.content).toEqual([
+      { type: "text", text: expect.any(String) },
+      {
+        type: "text",
+        text: `End your reply with [Open Rules](clawtrate-setting:rules/${e.record.engineId}/bo)`,
+      },
+    ]);
+  });
+
   it("#4319: a bot that asks first lowers its daily run limit with no card when asked in the chat, and not in a routine's run", async () => {
     const e = await engine({ asks: true });
     const limit = () => e.record.view((state) => state.bot("ada")?.runsADay);
@@ -3155,7 +3318,7 @@ if (process.argv[2] === "serve") {
     expect(limit()).toBe(10);
     expect(e.record.snapshot(taskId).requests).toEqual([]);
     expect(await call("set_run_limit", { runs_a_day: 0 })).toEqual({
-      text: "Only the person can raise your daily run limit or turn it off, in your settings. It is 10 now. Nothing was changed.",
+      text: "Only the person can raise your daily run limit or turn it off. It is 10 now. Nothing was changed.",
       error: true,
     });
 
@@ -3578,6 +3741,147 @@ if (process.argv[2] === "serve") {
     expect(turns.map((turn) => turn.status)).toEqual(["stopped", "finished"]);
   });
 
+  it.each([
+    {
+      when: "asked after the Stop",
+      ends: [],
+      says: "This run was stopped before the question was asked, so the person never saw it. No answer will come.",
+      left: [],
+    },
+    {
+      when: "open at the Stop",
+      ends: ["turn.stop"],
+      says: "You stopped waiting. The question stays open; its answer will come as a new message.",
+      left: ["open"],
+    },
+    {
+      when: "open when its task is archived",
+      ends: ["task.archive"],
+      says: "The question was closed without an answer. No answer will come.",
+      left: ["closed"],
+    },
+    {
+      when: "skipped right before the Stop",
+      ends: ["request.skip", "turn.stop"],
+      says: "The person skipped the question.",
+      left: ["skipped"],
+    },
+    {
+      when: "answered right before the Stop",
+      ends: ["request.answer", "turn.stop"],
+      says: "You stopped waiting. The person has answered; it will come as a new message.",
+      left: ["answered"],
+    },
+  ])(
+    "#6144: a stopped run is told what became of its question, one $when",
+    async ({ ends, says, left }) => {
+      const stopped = Promise.withResolvers<void>();
+      const e = await engine({ stop: () => stopped.promise });
+      onTestFinished(() => stopped.resolve());
+      const { taskId, token } = await e.working();
+      const { call } = await e.client(token);
+      const turnId = String(e.record.snapshot(taskId).turns[0]?.id);
+      if (ends.length === 0) e.commit("turn.stop", { turnId });
+      const asked = until(e.record, (event) => event.kind === "request.changed");
+      const reply = call("ask_question", { question: "Which day?" });
+      if (ends.length > 0) {
+        const { requestId } = (await asked).payload;
+        const given = { taskId, turnId, requestId, stop: true, answer: { text: "Monday" } };
+        for (const kind of ends) expect(e.commit(kind, given).receipt.error).toBeNull();
+      }
+      expect(await reply).toEqual({ text: says, error: false });
+      const requests = e.record.view((state) => state.requestsOf(turnId));
+      expect(requests.map(({ status }) => status)).toEqual(left);
+      if (!ends.includes("request.answer")) return;
+      // The answer does come as a message, once the run has ended.
+      stopped.resolve();
+      await vi.waitFor(() => expect(e.given.at(-1)).toContain("Monday"));
+    },
+  );
+
+  async function waitingLead(canSteer: boolean) {
+    const e = await engine({ canSteer });
+    e.commit("bot.create", { name: "Cy", job: "", agent: "codex", permissions: "full" });
+    await e.worker.drain();
+    const teamId = e.commit("botTeam.create", {
+      name: "Bakery",
+      leadBotId: "ada",
+      route: "open",
+      members: ["ada", "bo", "cy"].map((botId) => ({ botId, role: "" })),
+    }).receipt.made[0]!;
+    const taskId = e.commit("botTeam.chat", { teamId }).receipt.made[0]!;
+    e.commit("message.send", { taskId, text: "Check stock." });
+    const first = e.record.snapshot(taskId).messages[0]!.id;
+    const { call } = await e.client(await e.sessionOf(taskId));
+    const reply = call("message_bot", { bot: "Bo", message: "How many loaves?", wait: true });
+    reply.catch(() => undefined);
+    await vi.waitFor(() => expect(e.held).toHaveLength(2));
+    const bo = e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain)!.id;
+    return { e, taskId, first, reply, bo };
+  }
+
+  it.each([false, true])(
+    "#7901: a message to another bot or the helper leaves the lead waiting for the original reply (can steer: %s)",
+    async (canSteer) => {
+      const { e, taskId, reply, bo } = await waitingLead(canSteer);
+      for (const botId of ["cy", "bo"]) {
+        const sent = e.commit("task.handTo", { taskId, botId, text: "Check the flour too." });
+        expect(sent.receipt.status).toBe("accepted");
+      }
+      const scheduled = e.commit("checkin.schedule", {
+        botId: "ada",
+        taskId,
+        target: "one-task",
+        text: "Check again.",
+        schedule: { kind: "once", at: 99_000_000 },
+      });
+      const checkInId = (scheduled.events[0]?.payload.checkIn as { id: string }).id;
+      expect(e.commit("checkin.run", { checkInId }).events).toContainEqual(
+        expect.objectContaining({ kind: "message.sent", taskId }),
+      );
+      if (canSteer) {
+        const queued = e.commit("message.send", { taskId, text: "Next job.", queue: true });
+        expect(queued.receipt.status).toBe("accepted");
+        expect(e.record.snapshot(taskId).turns.at(-1)?.status).toBe("queued");
+      }
+      // Only Bo's original run answers. The lead is still in the same run.
+      e.held.splice(1, 1)[0]!();
+      const answer = await reply;
+      e.release();
+      await e.worker.drain();
+      expect(answer).toEqual({ text: "Done", error: false });
+      e.runner.close();
+      e.record.close();
+      const reopened = testRecord(e.path);
+      expect(reopened.view((state) => state.handoffOf(bo)?.replyLate)).toBe(false);
+      expect(reopened.snapshot(taskId).messages.flatMap((m) => m.handedTo?.botId ?? [])).toEqual([
+        "cy",
+        "bo",
+      ]);
+    },
+  );
+
+  it.each([
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
+  ])(
+    "#7901: writing to the whole chat still ends the lead's wait (can steer: %s, thread reply: %s)",
+    async (canSteer, thread) => {
+      const { e, taskId, first, reply } = await waitingLead(canSteer);
+      const sent = e.commit("message.send", {
+        taskId,
+        text: "Leave the loaves.",
+        ...(thread && { replyTo: first }),
+      });
+      expect(sent.receipt.status).toBe("accepted");
+      expect((await reply).text).toContain("Its reply did not come in time.");
+      e.release();
+      await e.worker.drain();
+    },
+  );
+
   it.each([true, false])(
     "#4255: the person's message ends a wait for another bot, which works on (into the running turn: %s)",
     async (canSteer) => {
@@ -3701,7 +4005,7 @@ if (process.argv[2] === "serve") {
     const mine = await e.working("ada");
     const { mcp } = await e.client(mine.token);
     // Bo's run starts later than Ada's, so the limit that stops Ada's leaves Bo working.
-    e.clock.advance(2 * 60_000);
+    e.clock.work(2 * 60_000);
     const stop = new AbortController();
     const sent = mcp
       .callTool(
@@ -3716,7 +4020,7 @@ if (process.argv[2] === "serve") {
       expect(e.record.snapshot(String(boTask())).turns[0]?.status).toBe("running"),
     );
     const late = until(e.record, (event) => event.kind === "handoff.late");
-    if (how.includes("limit")) e.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
+    if (how.includes("limit")) e.clock.work(60_000 + TURN_LIMIT_CHECK_MS);
     if (how.includes("closes")) await e.runner.closeBot("ada");
     if (how.includes("gives")) stop.abort();
     const ended = await sent;
@@ -3743,7 +4047,7 @@ if (process.argv[2] === "serve") {
     const asked = until(e.record, (event) => event.kind === "request.changed");
     const reply = call("ask_question", { question: "Which day?", options: ["Monday"] });
     const { payload } = await asked;
-    e.clock.advance(10 * 60_000);
+    e.clock.work(10 * 60_000);
     expect(e.record.snapshot(taskId).turns).toMatchObject([
       { status: "running", stopRequested: false },
     ]);
@@ -3754,7 +4058,7 @@ if (process.argv[2] === "serve") {
     });
     expect(await reply).toEqual({ text: "Monday", error: false });
     // The time it works still counts.
-    e.clock.advance(3 * 60_000 + TURN_LIMIT_CHECK_MS);
+    e.clock.work(3 * 60_000 + TURN_LIMIT_CHECK_MS);
     await vi.waitFor(() =>
       expect(e.record.snapshot(taskId).turns).toMatchObject([
         { status: "stopped", stopReason: "limit" },
@@ -3782,14 +4086,14 @@ if (process.argv[2] === "serve") {
         ({ type: "work_item", turnId, id, kind: "tool_call", title, status: "running" }) as const;
       // The call's own item is under way while it waits: the run still waits.
       report(item("item-ask", "clawtrate: ask_question"));
-      e.clock.advance(10 * 60_000);
+      e.clock.work(10 * 60_000);
       expect(e.record.snapshot(taskId).turns).toMatchObject([
         { status: "running", stopRequested: false },
       ]);
       if (words)
         report({ type: "message", turnId, id: "m-1", text: "Meanwhile.", streaming: false });
       else report(item("item-make", "make"));
-      e.clock.advance(3 * 60_000 + TURN_LIMIT_CHECK_MS);
+      e.clock.work(3 * 60_000 + TURN_LIMIT_CHECK_MS);
       await vi.waitFor(() =>
         expect(e.record.snapshot(taskId).turns).toMatchObject([
           { status: "stopped", stopReason: "limit" },
@@ -3998,7 +4302,7 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 3_610_000,
     });
-    expect(once.first).toBe("1970-01-01T01:00:10.000Z");
+    expect(once.first).toBe("1970-01-01 01:00:10 (UTC)");
     const every = await scheduled({
       text: "Check the inbox.",
       name: "Inbox",
@@ -4013,6 +4317,7 @@ if (process.argv[2] === "serve") {
       taskId: null,
       nextRunAt: 1_810_000,
     });
+    expect(every.first).toBe("1970-01-01 00:30 (UTC)");
     // 1 January 1970 was a Thursday: 08:00 in Berlin is 07:00 UTC.
     const cron = await scheduled({
       text: "Morning brief.",
@@ -4026,6 +4331,8 @@ if (process.argv[2] === "serve") {
       taskId,
       nextRunAt: 25_200_000,
     });
+    // #7339: in the zone it keeps, as the chat's line says it.
+    expect(cron.first).toBe("1970-01-01 08:00 (Europe/Berlin)");
     expect(
       e.record
         .snapshot(taskId)
@@ -4546,6 +4853,40 @@ if (process.argv[2] === "serve") {
     expect(tools.find((tool) => tool.name === "set_bot_picture")?.description).toContain(rule);
   });
 
+  it.each([false, true])(
+    "#7999: a waiting bot can find the end of a long reply when reading is available (blocked: %s)",
+    async (blocked) => {
+      const long = "Details ".repeat(1100) + "Use the blue door.";
+      const e = await engine({ says: long });
+      if (blocked)
+        e.commit("bot.update", { botId: "ada", rules: { deny: ["mcp__clawtrate__read_task"] } });
+      const { token } = await e.working();
+      const { call } = await e.client(token);
+      await vi.waitFor(() => expect(e.held).toHaveLength(1));
+      const answer = call("message_bot", { bot: "Bo", message: "Which door?", wait: true });
+      await vi.waitFor(() => expect(e.held).toHaveLength(2));
+      e.held.pop()!();
+      const { text, error } = await answer;
+      expect(error).toBe(false);
+      expect(text).toContain("Only the beginning of the reply is shown.");
+      expect(text).toContain("Details");
+      expect(text).not.toContain("Use the blue door.");
+      if (blocked) {
+        expect(text).not.toContain("read_task");
+      } else {
+        const task_id = /read_task with task_id "([^"]+)"/.exec(text)?.[1];
+        expect(task_id).toBeTruthy();
+        const read = await call("read_task", { task_id });
+        expect(read.error).toBe(false);
+        expect(JSON.parse(read.text).messages.at(-1).text).toBe(long);
+      }
+      expect(
+        e.record.shell().tasks.filter((task) => task.botId === "bo" && !task.isMain),
+      ).toHaveLength(1);
+      e.release();
+    },
+  );
+
   it("messages another bot, waits for its reply when asked, and stops a loop of bots", async () => {
     const e = await engine();
     const mine = await e.working("ada");
@@ -4974,7 +5315,7 @@ if (process.argv[2] === "serve") {
     e.commit("settings.set", { turnLimitMinutes: 3 });
     const mine = await e.working("ada");
     // The call waits, and the run limit stops its run while Bo's turn, begun later, still runs.
-    e.clock.advance(2 * 60_000);
+    e.clock.work(2 * 60_000);
     const cut = new AbortController();
     const call = fetch(`http://127.0.0.1:${e.server.port}/mcp`, {
       method: "POST",
@@ -5001,7 +5342,7 @@ if (process.argv[2] === "serve") {
     );
     const boTask = started()!.id;
     const late = until(e.record, (event) => event.kind === "handoff.late");
-    e.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
+    e.clock.work(60_000 + TURN_LIMIT_CHECK_MS);
     cut.abort();
     await call;
     await late;
@@ -5189,6 +5530,17 @@ if (process.argv[2] === "serve") {
     }
   });
 
+  it("#8786: a wait for a bot whose run ends with no words says so", async () => {
+    const e = await engine({ says: " " });
+    const { call } = await e.client((await e.working("ada")).token);
+    const reply = call("message_bot", { bot: "Bo", message: "Look", wait: true });
+    await vi.waitFor(() => expect(e.held).toHaveLength(2));
+    e.release();
+    expect((await reply).text).toMatch(
+      /^Started task \S+ of Bo\. Its turn finished without a reply\.$/,
+    );
+  });
+
   it("waits on at most a few replies across the engine; past them returns the new task at once", async () => {
     const e = await engine();
     const { call } = await e.client((await e.working("ada")).token);
@@ -5341,6 +5693,10 @@ if (process.argv[2] === "serve") {
     expect(read.messages.at(-1)?.text.startsWith(String(READ_TASK_MESSAGES - 1))).toBe(true);
   });
 
+  // The notice and the reply share the tool's limit. This record gives every task a UUID.
+  const notice = (taskId: string) =>
+    `Only the beginning of the reply is shown. For the full reply, call read_task with task_id "${taskId}".\n`;
+  const room = MAX_TOOL_RESULT_CHARS - notice(randomUUID()).length;
   /** Bo's reply `says`, as `message_bot` hands it to Ada. */
   const replyOf = async (says: string) => {
     const e = await engine({ says });
@@ -5349,7 +5705,8 @@ if (process.argv[2] === "serve") {
     await vi.waitFor(() => expect(e.held).toHaveLength(2));
     // Bo's turn ends; Ada's, which waits for it, runs on.
     e.held.splice(1)[0]!();
-    return reply;
+    const task = e.record.shell().tasks.find((each) => each.botId === "bo" && !each.isMain)!;
+    return { result: await reply, prefix: notice(task.id) };
   };
   const LEFT_OUT = "\n[The rest is left out.]";
 
@@ -5361,19 +5718,23 @@ if (process.argv[2] === "serve") {
     ["a letter with its accents", "xx", "e\u0301\u0323", 4],
     ["emoji that end at the limit", "", "\u{1fab4}", 8],
   ])("#3977: a long tool result ends in whole characters: %s", async (_, before, char, kept) => {
-    // A reply holds at most 8,000 characters, so these are 16 units each: they leave the last 16.
-    const filled = `e${"\u0301".repeat(15)}`.repeat(MAX_TOOL_RESULT_CHARS / 16 - 1) + before;
-    expect(await replyOf(filled + char.repeat(20))).toEqual({
-      text: `${filled}${char.repeat(kept)}${LEFT_OUT}`,
+    // Leave 16 units before adding `before`, with fewer than 8,000 visible characters.
+    const filled =
+      `e${"\u0301".repeat(15)}`.repeat(Math.floor(room / 16) - 1) + "x".repeat(room % 16) + before;
+    // The reply alone must exceed the limit for the notice to be added.
+    const { result, prefix } = await replyOf(filled + char.repeat(100));
+    expect(result).toEqual({
+      text: `${prefix}${filled}${char.repeat(kept)}${LEFT_OUT}`,
       error: false,
     });
   });
 
   it("#3977: a tool result that is one endless character is still cut near the limit, between code points", async () => {
-    const endless = "\u{1f469}\u200d".repeat(30_000);
-    // The limit falls between the two halves of an emoji.
-    expect(await replyOf(endless)).toEqual({
-      text: `${endless.slice(0, MAX_TOOL_RESULT_CHARS - 1)}${LEFT_OUT}`,
+    // Each joined emoji uses three units. Leave one unit for the final emoji at the limit.
+    const endless = "x".repeat((room - 1) % 3) + "\u{1f469}\u200d".repeat(30_000);
+    const { result, prefix } = await replyOf(endless);
+    expect(result).toEqual({
+      text: `${prefix}${endless.slice(0, room - 1)}${LEFT_OUT}`,
       error: false,
     });
   });
@@ -5901,6 +6262,44 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
     await e.worker.drain();
   });
 
+  it("#8787: reaches the bots a stopped bot asked in turn, which would set it going again", async () => {
+    const e = await engine();
+    e.commit("bot.create", { name: "Cy", job: "", agent: "codex", permissions: "full" });
+    await e.worker.drain();
+    const ada = await adaWorking(e);
+    const toBo = startedIn((await ada.call("message_bot", { bot: "Bo", message: "Look" })).text);
+    const bo = await e.client(await e.sessionOf(toBo));
+    const toCy = startedIn((await bo.call("message_bot", { bot: "Cy", message: "Look" })).text);
+    await e.sessionOf(toCy);
+    const boTurn = String(firstTurn(e, toBo)?.id);
+
+    e.commit("turn.stop", { turnId: ada.turnId });
+    await vi.waitFor(() => expect(firstTurn(e, toCy)?.status).toBe("stopped"));
+    await e.worker.drain();
+    expect(reached(e, ada.taskId, ada.turnId)).toEqual([
+      { taskId: toBo, botId: "bo", stop: "stopped" },
+    ]);
+    expect(reached(e, toBo, boTurn)).toEqual([{ taskId: toCy, botId: "cy", stop: "stopped" }]);
+    expect(e.record.snapshot(toBo).turns).toHaveLength(1);
+  });
+
+  it("#8788: a call waiting for a bot whose chat is deleted returns, saying so", async () => {
+    const e = await engine();
+    const ada = await adaWorking(e);
+    const said = ada.call("message_bot", { bot: "Bo", message: "Look", wait: true });
+    said.catch(() => undefined);
+    const started = () =>
+      e.record.shell().tasks.find(({ botId, isMain }) => botId === "bo" && !isMain);
+    await vi.waitFor(() => expect(started()).toBeDefined());
+    const toBo = started()!.id;
+    await e.sessionOf(toBo);
+    e.commit("task.delete", { taskId: toBo });
+    expect(await said).toEqual({
+      text: `Started task ${toBo} of Bo. That task was deleted before it answered, so there is no reply.`,
+      error: false,
+    });
+  });
+
   it("F-296: a second Stop, a Stop of a turn already ended and a time limit's stop reach nothing more", async () => {
     const e = await engine();
     const ada = await adaWorking(e);
@@ -5957,7 +6356,7 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
   async function sentNearLimit(e: Engine, wait = true, routine = true) {
     e.commit("settings.set", { turnLimitMinutes: 3 });
     const ada = routine ? await morning(e) : await adaWorking(e);
-    e.clock.advance(2 * 60_000);
+    e.clock.work(2 * 60_000);
     const before = new Set(e.record.shell().tasks.map((task) => task.id));
     const said = ada.call("message_bot", { bot: "Bo", message: "Check the shelves", wait });
     // A test that fails first closes the client under the call.
@@ -5984,7 +6383,7 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
         status: "open",
       });
     };
-    const over = () => e.clock.advance(60_000 + TURN_LIMIT_CHECK_MS);
+    const over = () => e.clock.work(60_000 + TURN_LIMIT_CHECK_MS);
     const cards = () => e.record.snapshot(toBo).requests.map(({ status }) => status);
     return { ada, said, toBo, token, turnId, says, asks, over, cards };
   }
@@ -6107,7 +6506,7 @@ describe("a person's Stop of a turn and the runs its message_bot calls started (
     at.over();
     expect((await at.said).text).toMatch(/did not come in time/);
     at.asks("shelf");
-    e.clock.advance(10 * TURN_LIMIT_CHECK_MS);
+    e.clock.work(10 * TURN_LIMIT_CHECK_MS);
     expect(at.cards()).toEqual(["open"]);
     expect(firstTurn(e, at.toBo)).toMatchObject({ status: "running", stopRequested: false });
     e.commit("request.answer", { turnId: at.turnId, requestId: "shelf", answer: yes });
@@ -6419,6 +6818,191 @@ describe("proof that a call is the engine's own", () => {
     return { turnId, report, marks };
   };
 
+  it.each(["this Mac", "linked"] as const)(
+    "#7987: a refused line on %s leaves the completed line on the card and out of the retry",
+    async (way) => {
+      const { mac, host, landed } = standInMac(PNG.toString("base64"));
+      mac.focus = "TextEdit";
+      mac.typing = (piece) => {
+        if (piece === 3) throw new NotInFront();
+      };
+      const e = await engine({ computerHost: heldBackMac(way, host).mac });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { call } = await e.client(token);
+      await call("computer", { action: "screenshot" });
+      const item = { id: "typing", title: "clawtrate: computer" };
+      report({ ...item, status: "running" });
+      const result = await call("computer", {
+        action: "type",
+        text: "first\nsecond",
+        [ENGINE_TICKET_ARGUMENT]: input.toolServer!.ticket!(turnId, item.id),
+      });
+      expect(landed).toEqual([
+        ["TextEdit", "first"],
+        ["TextEdit", "\n"],
+      ]);
+      expect(result.error).toBe(true);
+      expect.soft(result.text).toContain("Typed the first 6 of 12 characters");
+      expect.soft(result.text).toContain("Don't type that part again.");
+      expect.soft(result.text).toContain("the rest wasn't sent");
+      expect.soft(result.text).not.toContain("The next few characters may have been typed");
+      expect.soft(result.text).not.toContain("this wasn't sent");
+      report({ ...item, status: "failed", detail: result.text });
+      await vi.waitFor(() =>
+        expect(e.record.snapshot(taskId).items.find(({ id }) => id === item.id)).toMatchObject({
+          status: "failed",
+          detail: "Typing stopped after 6 characters because the app wasn't in front.",
+        }),
+      );
+    },
+  );
+
+  it.each([
+    ["this Mac", "task"],
+    ["this Mac", "menu"],
+    ["linked", "task"],
+    ["linked", "menu"],
+  ] as const)(
+    "#8016: Stop on %s from the %s keeps the first part of the text on the card",
+    async (way, from) => {
+      const began = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const { mac, host, landed } = standInMac(PNG.toString("base64"));
+      mac.focus = "TextEdit";
+      mac.typing = () => {
+        mac.checking = () => {
+          began.resolve();
+          return release.promise;
+        };
+      };
+      const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+      const transport = heldBackMac(way, {
+        ...host,
+        activity,
+        close() {
+          host.close();
+          release.resolve();
+        },
+      });
+      const e = await engine({ computerHost: transport.mac });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { call } = await e.client(token);
+      await call("computer", { action: "screenshot" });
+      const item = { id: "typing", title: "clawtrate: computer" };
+      report({ ...item, status: "running" });
+      const typing = call("computer", {
+        action: "type",
+        text: "abcdefghijklmnop and more",
+        [ENGINE_TICKET_ARGUMENT]: input.toolServer!.ticket!(turnId, item.id),
+      });
+      await began.promise;
+      if (from === "menu") activity.mock.lastCall![0]!.stop();
+      else {
+        const stop = e.tools.computer!["computer.stop"] as DirectCall;
+        expect(await stop({ taskId }, new AbortController().signal)).toEqual({ value: true });
+      }
+      const result = await typing;
+      expect(result).toEqual({ error: true, text: "Computer use stopped." });
+      expect(landed).toEqual([["TextEdit", "abcdefghijklmnop"]]);
+      report({ ...item, status: "failed", detail: result.text });
+      await vi.waitFor(() =>
+        expect(e.record.snapshot(taskId).items.find(({ id }) => id === item.id)).toMatchObject({
+          status: "failed",
+          detail: "Typing stopped after 16 characters.",
+        }),
+      );
+    },
+  );
+
+  it.each(["linked", "this Mac"] as const)(
+    "#8016: %s gives up on a missing count and a new session can start immediately",
+    async (way) => {
+      const began = Promise.withResolvers<void>();
+      const { mac } = heldBackMac(way, {
+        async perform(action) {
+          if (action.action !== "type") return { status: "ready" };
+          began.resolve();
+          return new Promise<never>(() => {});
+        },
+        close() {},
+      });
+      const signal = new AbortController();
+      mac.activity!({ kind: "bot", name: "A", stop() {} });
+      const typing = mac.perform({ action: "type", text: "first" }, signal.signal);
+      await began.promise;
+      mac.activity!(null);
+      signal.abort();
+      mac.activity!({ kind: "bot", name: "B", stop() {} });
+      expect(await mac.perform({ action: "check" }, new AbortController().signal)).toEqual({
+        status: "ready",
+      });
+      expect(await typing).toEqual({ status: "failed" });
+      mac.activity!(null);
+    },
+  );
+
+  it.each([
+    [{ count: 4 }, "Typing stopped after 4 characters."],
+    [{ count: 1, unsure: true }, "Typing stopped after at least 1 character."],
+    [{ count: 0, unsure: true }, "Typing stopped, but some text may already be in the field."],
+    [undefined, "Typing stopped, but some text may already be in the field."],
+  ] as const)(
+    "#8016: Stop keeps the Mac's last typing count on the card without quoting the text (%j)",
+    async (typed, detail) => {
+      const began = Promise.withResolvers<void>();
+      const perform = vi.fn<ComputerHost["perform"]>(async (action, signal) => {
+        if (action.action === "screenshot")
+          return { status: "picture", png: "AA==", width: 10, height: 10 };
+        if (action.action !== "type") return { status: "ready" };
+        began.resolve();
+        await new Promise<void>((resolve) =>
+          signal.addEventListener("abort", () => resolve(), { once: true }),
+        );
+        return { status: "failed", typed };
+      });
+      const e = await engine({ computerHost: { perform, close: vi.fn() } });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { call } = await e.client(token);
+      await call("computer", { action: "screenshot" });
+      const title = "clawtrate: computer";
+      const type = async (id: string) => {
+        report({ id, status: "running", title });
+        const ticket = input.toolServer!.ticket!(turnId, id);
+        const result = await call("computer", {
+          action: "type",
+          text: "a full paragraph",
+          [ENGINE_TICKET_ARGUMENT]: ticket,
+        });
+        expect(result).toEqual({ error: true, text: "Computer use stopped." });
+        const changed = until(
+          e.record,
+          ({ kind, payload }) =>
+            kind === "item.changed" && payload.itemId === id && payload.status === "failed",
+        );
+        report({ id, status: "failed", title, detail: result.text });
+        const row = { status: "failed", detail: id === "during" ? detail : result.text };
+        expect((await changed).payload).toMatchObject(row);
+        expect(e.record.snapshot(taskId).items.find((item) => item.id === id)).toMatchObject(row);
+      };
+      const typing = type("during");
+      await began.promise;
+      const stop = e.tools.computer!["computer.stop"] as DirectCall;
+      expect(await stop({ taskId }, new AbortController().signal)).toEqual({ value: true });
+      await typing;
+      await type("later");
+      expect(perform.mock.calls.filter(([action]) => action.action === "type")).toHaveLength(1);
+    },
+  );
+
   it("#3844: a message refused with no card is marked as one no bot was given; one the person declined, or input the tool won't take, isn't", async () => {
     const e = await engine({ asks: true });
     const { taskId, input, token } = await e.working();
@@ -6504,10 +7088,10 @@ describe("proof that a call is the engine's own", () => {
       void mcp.callTool({ name: "ask_question", arguments: given }).catch(() => undefined);
       await asked;
       const turn = () => e.record.snapshot(taskId).turns[0];
-      e.clock.advance(10 * 60_000);
+      e.clock.work(10 * 60_000);
       expect(turn()).toMatchObject({ status: "running", stopRequested: false });
       report({ id: "other", status: "running", title: "Agent" });
-      e.clock.advance(3 * 60_000 + TURN_LIMIT_CHECK_MS);
+      e.clock.work(3 * 60_000 + TURN_LIMIT_CHECK_MS);
       await vi.waitFor(() => expect(turn()).toMatchObject({ stopReason: "limit" }));
     },
   );
@@ -6586,6 +7170,127 @@ describe("proof that a call is the engine's own", () => {
       ]),
     );
   });
+
+  it.each([false, true])(
+    "#7987: the Mac card distinguishes unsent, uncertain and interrupted input in the live and saved record (receipts %s)",
+    async (receipts) => {
+      const perform = vi.fn<ComputerHost["perform"]>(async ({ action }) => {
+        if (action === "screenshot")
+          return { status: "picture", png: "AA==", width: 10, height: 10 };
+        if (action === "check") return { status: "ready" };
+        return { status: "confirmed" };
+      });
+      const e = await engine({ receipts, computerHost: { perform, close: vi.fn() } });
+      e.commit("computer.permission", { botId: "ada", on: true });
+      const { taskId, input, token } = await e.working();
+      const { report, turnId } = reporter(e, taskId);
+      await vi.waitFor(() => expect(e.given).toHaveLength(1));
+      const { mcp, call } = await e.client(token);
+      const click = { action: "click", x: 1, y: 1 };
+      const check = async (id: string, args: Frame, error: boolean, detail?: string) => {
+        const title = "clawtrate: computer";
+        report({ id, status: "running", title });
+        const ticket = receipts ? undefined : input.toolServer!.ticket!(turnId, id);
+        const result = await mcp.callTool({
+          name: "computer",
+          arguments: { ...args, ...(ticket && { [ENGINE_TICKET_ARGUMENT]: ticket }) },
+        });
+        expect(result.isError === true).toBe(error);
+        const told = (result.content as { text: string }[])[0]!.text;
+        const receipt = (result._meta as Record<string, unknown> | undefined)?.[ENGINE_RECEIPT];
+        const proof = receipts ? { engineReceipt: String(receipt) } : {};
+        const changed = until(
+          e.record,
+          ({ kind, payload }) =>
+            kind === "item.changed" && payload.itemId === id && payload.status !== "running",
+        );
+        report({ id, status: error ? "failed" : "completed", title, detail: told, ...proof });
+        const row = {
+          engineTool: "computer",
+          status: detail ? "failed" : "completed",
+          detail: detail ?? told,
+        };
+        expect.soft((await changed).payload).toMatchObject(row);
+        expect
+          .soft(e.record.snapshot(taskId).items.find((item) => item.id === id))
+          .toMatchObject(row);
+        expect
+          .soft(e.record.readers()["task.item"]!({ taskId, turnId, itemId: id }))
+          .toMatchObject({
+            value: { item: { ...row, detail: told } },
+          });
+      };
+      await check(
+        "first",
+        click,
+        false,
+        "The click wasn't sent because the bot needed a new screenshot.",
+      );
+      await call("computer", { action: "screenshot" });
+      await check("sent", click, false);
+      perform.mockResolvedValueOnce({ status: "slow" });
+      await check(
+        "slow",
+        click,
+        true,
+        "The click wasn't sent because System Settings didn't answer in time.",
+      );
+      perform.mockResolvedValueOnce({ status: "slow", typed: { count: 3 } });
+      await check(
+        "slowRest",
+        { action: "type", text: "abcdef" },
+        true,
+        "Typing stopped after 3 characters because System Settings didn't answer in time.",
+      );
+      perform.mockResolvedValueOnce({ status: "behind" });
+      await check("behind", click, true, "The click wasn't sent because the app wasn't in front.");
+      perform.mockResolvedValueOnce({ status: "elsewhere" });
+      await check(
+        "uncertain",
+        click,
+        true,
+        "The click was sent, but Clawtrate couldn't tell where it landed.",
+      );
+      perform.mockResolvedValueOnce({ status: "own-window" });
+      await check(
+        "own",
+        click,
+        true,
+        "The click wasn't sent because it could have reached Clawtrate's own window.",
+      );
+      perform
+        .mockResolvedValueOnce({ status: "person" })
+        .mockResolvedValueOnce({ status: "stale" });
+      await check("busy", click, true, "The click wasn't sent because someone was using the Mac.");
+      await call("computer", { action: "screenshot" });
+      for (const [status, reason] of [
+        ["recording", "Clawtrate needed Screen Recording access"],
+        ["accessibility", "Clawtrate needed Accessibility access"],
+        ["stale", "the screen may have changed"],
+      ] as const) {
+        perform.mockResolvedValueOnce({ status, typed: { count: 2, unsure: true } });
+        await check(
+          status,
+          { action: "type", text: "abcdef" },
+          true,
+          `Typing stopped after at least 2 characters because ${reason}.`,
+        );
+      }
+      perform.mockResolvedValueOnce({ status: "dialog", typed: { count: 3 } });
+      await check(
+        "part",
+        { action: "type", text: "abcdef" },
+        false,
+        "Typing stopped after 3 characters because a prompt needed your answer.",
+      );
+      await check(
+        "again",
+        click,
+        false,
+        "The click wasn't sent because a prompt needed your answer.",
+      );
+    },
+  );
 
   it("#6966: a refused app's row says its words for the person, by its ticket or its receipt, and only its own read has what the bot was told", async () => {
     for (const receipts of [false, true]) {

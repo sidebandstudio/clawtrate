@@ -123,14 +123,15 @@ function stopped(
   };
 }
 
-function approval(state: ClawtrateState, bot: Bot) {
+function approval(state: ClawtrateState, bot: Bot, hasOtherBot: boolean) {
   const rule = messagingRule(bot);
   if (rule === "off") return `${bot.name} can’t message other bots.`;
   if (rule === "asks" || asksFirstNow(state, bot)) {
     const what = rule === "asks" ? "messaging another bot" : "changes";
     return `${bot.name} asks before ${what}, so the run may wait for you.`;
   }
-  if (neverAsksNow(state, bot)) return `${bot.name} can message another bot without asking.`;
+  if (neverAsksNow(state, bot))
+    return hasOtherBot ? `${bot.name} can message another bot without asking.` : null;
   return "The run may wait for approval.";
 }
 
@@ -138,9 +139,11 @@ export function RoutineSummary({
   inEditor = false,
   state,
   bot,
+  hasOtherBot = true,
   newTask,
   taskKey,
   routine,
+  saving = false,
   disabled,
   leave = (go) => go(),
   openTask,
@@ -150,9 +153,12 @@ export function RoutineSummary({
   inEditor?: boolean;
   state: ClawtrateState;
   bot: Bot;
+  hasOtherBot?: boolean;
   newTask: boolean;
   taskKey: string | undefined;
   routine?: Routine | undefined;
+  /** A new one, saved in this very chat from its form: as short as a saved one's line. */
+  saving?: boolean;
   disabled?: boolean;
   leave?: (go: () => void) => void;
   openTask?: ((botId: string, key: string) => void) | undefined;
@@ -212,12 +218,14 @@ export function RoutineSummary({
     );
   }
 
+  const note = approval(state, bot, hasOtherBot);
   // The line above Save is short; an approval in a chat has room for the whole of it.
-  const title = task && (routine ? shortTitle(railTaskTitle(task)) : railTaskTitle(task));
+  const short = saving || routine !== undefined;
+  const title = task && (short ? shortTitle(railTaskTitle(task)) : railTaskTitle(task));
   const members =
     task &&
     team &&
-    (routine
+    (short
       ? membersOf(state, task)
       : teamBotNames(
           team.botIds,
@@ -231,16 +239,16 @@ export function RoutineSummary({
       ? asked && !clear
         ? `It uses ${place}.`
         : // One not made yet: the engine makes none once the team isn't as it was at the ask.
-          `The next answer will be in ${place}${!routine && team ? `, if the team is still as it was when ${bot.name} asked` : ""}.`
+          `The next answer will be in ${place}${!short && team ? `, if the team is still as it was when ${bot.name} asked` : ""}.`
       : taskKey
         ? "The destination chat isn't available here."
         : `Runs use the same task under ${bot.name}, created on the first run.`;
   return (
     <p className="r-hint r-next-answer" data-testid="routine-summary">
-      {!(inEditor && newTask) && `${destination} `}
-      {approval(state, bot)}{" "}
+      {note && inEditor && newTask ? note : note ? `${destination} ${note}` : destination}
       {openTask && task && !team && !newTask && (
         <>
+          {" "}
           <button
             type="button"
             className="link-button"
@@ -248,23 +256,28 @@ export function RoutineSummary({
             onClick={() => leave(() => openTask(bot.id, task.key))}
           >
             Open chat
-          </button>{" "}
+          </button>
         </>
       )}
-      <button
-        type="button"
-        className="link-button"
-        disabled={disabled}
-        // In a chat nothing else closes the form.
-        onClick={() =>
-          leave(() => {
-            close?.();
-            requestBotSettings(bot.id, rule ? "rules" : "ask-first");
-          })
-        }
-      >
-        Bot settings
-      </button>
+      {note && (
+        <>
+          {" "}
+          <button
+            type="button"
+            className="link-button"
+            disabled={disabled}
+            // In a chat nothing else closes the form.
+            onClick={() =>
+              leave(() => {
+                close?.();
+                requestBotSettings(bot.id, rule ? "rules" : "ask-first");
+              })
+            }
+          >
+            Bot settings
+          </button>
+        </>
+      )}
     </p>
   );
 }

@@ -1,4 +1,4 @@
-import { graphemes } from "@clawtrate/agents";
+import { titleFrom } from "./title.ts";
 import { unsaidApps } from "../bots/unsaid-apps.ts";
 import { BotError } from "../bots/files.ts";
 import { chatPerson, writesIn } from "../devices/writes.ts";
@@ -23,41 +23,7 @@ import type {
   Task,
 } from "../types.ts";
 
-/** A title made from a message is cut to this many characters. */
-export const TITLE_MAX_CHARS = 60;
-/** The title of a task whose first message has no words. */
-export const UNTITLED = "New task";
-
-export { graphemes };
-
-const isSpace = (grapheme: string | undefined): boolean =>
-  grapheme !== undefined && /^\s+$/u.test(grapheme);
-
-/**
- * Cuts `text` to `max` characters, the mark included, between whole characters. At the last word
- * boundary when that keeps at least half of `max`; in the word otherwise.
- */
-export function cutAtWord(text: string, max: number): string {
-  // One more than fits says that it is cut: a long text isn't read to its end for that.
-  const chars = graphemes(text, max + 1);
-  if (chars.length <= max) return text;
-  let end = max - 1;
-  if (!isSpace(chars[end])) {
-    let space = end - 1;
-    while (space > 0 && !isSpace(chars[space])) space--;
-    if (space >= max / 2) end = space;
-  }
-  return `${chars.slice(0, end).join("").trimEnd()}…`;
-}
-
-/** A task's name from its first message: its first line with words, trimmed and cut. */
-export function titleFrom(text: string): string {
-  const line = text
-    .split("\n")
-    .map((each) => each.trim())
-    .find((each) => /[\p{L}\p{N}]/u.test(each));
-  return line === undefined ? UNTITLED : cutAtWord(line, TITLE_MAX_CHARS);
-}
+export { cutAtWord, graphemes, TITLE_MAX_CHARS, titleFrom, UNTITLED } from "./title.ts";
 
 /**
  * The person's messages a task is named from: the first this many. While the task keeps its
@@ -107,7 +73,7 @@ function notifySender(
 }
 
 /**
- * Stops what the task has running or queued, each as `turn.stop` does, but an answer about to run:
+ * Stops what the task has running or queued, each as `stopTurn` does, but an answer about to run:
  * that is set aside, its question kept answered, never taken back (`setAside`).
  */
 function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effects: NewEffect[] } {
@@ -133,6 +99,9 @@ export const messagesWait = (count: number): string =>
   count === 1
     ? "You have a message waiting in this chat. Edit or cancel it first."
     : "You have messages waiting in this chat. Edit or cancel them first.";
+
+/** Its notes would land without a chat, and its next message would stop the move. */
+export const CHAT_ARRIVING = "This chat is still being moved. Delete it once the move is done.";
 
 /** Only the chat writer's own messages go back in their box. */
 export function waitingToSettle(state: StateView, taskId: string): string[] {
@@ -169,6 +138,10 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     const title = typeof command.payload.title === "string" ? command.payload.title.trim() : "";
     if (title === "") return { refused: "A name needs text." };
+    // Compare the name shown on the row, including the placeholder for an unnamed chat.
+    const seen = command.payload.seen;
+    if (seen !== undefined && seen !== (task.title || "New task") && title !== task.title)
+      return { refused: "The chat name changed elsewhere. Check the new name before renaming it." };
     const payload = { title, source: "person" };
     return { events: [{ kind: "task.titled", taskId: task.id, payload }], effects: [] };
   },
@@ -220,6 +193,18 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     return { events: [{ kind: "task.model.set", taskId: task.id, payload: change }], effects: [] };
   },
 
+  "task.suggestions.dismiss"(state, command) {
+    const task = taskOf(state, command);
+    const answer = state.firstSuggestions();
+    if (!answer) return NOTHING;
+    if (!task || task.id !== answer.taskId || command.payload.messageId !== answer.messageId)
+      return { refused: "These suggestions belong to a different answer." };
+    return {
+      events: [{ kind: "task.suggestions.dismissed", taskId: task.id, payload: {} }],
+      effects: [],
+    };
+  },
+
   "task.pin"(state, command) {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
@@ -244,7 +229,7 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     // A person can mark an unread task again. Only a repeated report keeps the old mark.
     const byPerson = unread && !command.id.startsWith(REPORT_ID_PREFIX);
     if (unread === was && !byPerson) return NOTHING;
-    // A second device may have marked it unread while an automatic read was in flight.
+    // A second device may have marked it unread while a read was in flight.
     if (!unread && command.payload.ifMarkedAt !== undefined) {
       const at = marks === null ? (task.markedUnreadAt ?? null) : marks.get(task.id);
       if (at !== command.payload.ifMarkedAt) return NOTHING;
@@ -271,6 +256,13 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
     if (task.archivedAt !== null) return NOTHING;
+    const choice = state.serviceChoices?.().get(task.id);
+    if (choice === "post")
+      return { refused: "Open this chat and choose Post or Don’t post for the waiting answer." };
+    if (choice === "start")
+      return {
+        refused: "Open this chat and choose Answer or Don’t answer for the waiting message.",
+      };
     const open = state.openRequests(task.id);
     if (flag(command, "stop") !== true) {
       if (state.activeTurns(task.id).length > 0)
@@ -319,7 +311,8 @@ export const TASK_DECIDERS: Record<string, Decider> = {
   "tasks.archive"(state, command) {
     const named = tasksOf(command.payload);
     if (named === undefined) return { refused: "Name the tasks." };
-    const made = state.atRest(named, command.at);
+    const choices = state.serviceChoices?.();
+    const made = state.atRest(named, command.at).filter((id) => !choices?.has(id));
     return { events: made.flatMap((id) => archivedNow(state, id)), effects: [], made };
   },
 
@@ -340,6 +333,9 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
+    // Whichever link brought the last of the bot, nothing more of it comes once it has arrived.
+    if (state.bot(task.botId)?.arriving && state.chatArriving?.(task.id))
+      return { refused: CHAT_ARRIVING };
     const unseen = unseenMessages(state, command, { taskId: task.id });
     if (unseen !== undefined) return unseen;
     const refused = unsaidApps(state, command, "chat", state.unsavedApps(task.id));
@@ -352,8 +348,16 @@ export const TASK_DECIDERS: Record<string, Decider> = {
       payload: { botId: task.botId },
     };
     const gone = goneHandoffs(state, [state.handoffOf(task.id)]);
+    const moved = state.hasWidgetInTask(task.id)
+      ? [
+          {
+            kind: "widget.moved",
+            payload: { from: task.id, taskId: state.mainTask(task.botId)!.id },
+          },
+        ]
+      : [];
     return {
-      events: [...events, ...gone, deleted, ...notifySender(state, task.id, "gone")],
+      events: [...events, ...gone, ...moved, deleted, ...notifySender(state, task.id, "gone")],
       effects,
     };
   },

@@ -11,20 +11,21 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import {
+  APP_ENTRY_ERRORS,
   gatewayStamp,
   pageValueChanges,
-  type AppFrame,
   type AppSession,
   type ChatFile,
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { OpenAppContext, useSaving } from "../apps/AppCard.tsx";
+import { OpenAppContext, useChatFormEdit, useSaving } from "../apps/AppCard.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CardEnvContext } from "../cards/context.tsx";
 import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
 import { draftScopeOf } from "../legacy-drafts.ts";
+import { stillMotion } from "../rail-motion.ts";
 import { pressedIn } from "../reading-line.ts";
 import { pageEditsHere } from "../unsent-here.ts";
 import { useLiveFrame } from "./live-frame.ts";
@@ -36,6 +37,7 @@ import {
   pageResult,
   pageStopped,
   pageValues,
+  pageValuesOf,
   type PageValues,
 } from "./page-values.ts";
 import {
@@ -55,6 +57,7 @@ import {
   heldEdits,
   meetVersions,
   offeredVersions,
+  pageOf,
   PAGE_EDIT_WORDS,
   pageFiles,
   pickPart,
@@ -74,6 +77,16 @@ import {
 } from "./page-edits.ts";
 import { OFFERS_SAVE_AS_APP } from "./save-as-app.ts";
 import { PageEditsBar, PageMarks, PageNote, type Box } from "./PageEdits.tsx";
+import {
+  MAX_REFUSED_CHARS,
+  KeptPage,
+  KeptWords,
+  onlyTyped,
+  useKeptPages,
+  usePagePlace,
+  type TypedField,
+} from "./KeptPages.tsx";
+import { pageRecords } from "./page-records.ts";
 
 /**
  * Sends one message to the bot of the conversation the page is in, as its composer sends one, as a
@@ -104,6 +117,19 @@ type Pin = { key: number; id: number } & PartPlace;
 
 const isBox = (value: unknown): value is Box =>
   Array.isArray(value) && value.length === 4 && value.every(Number.isFinite);
+type Submitted = { fields: unknown; form: number; input?: number };
+const typedIn = (value: unknown): TypedField[] | null =>
+  Array.isArray(value) &&
+  value.every(
+    (each) =>
+      Array.isArray(each) &&
+      typeof each[0] === "string" &&
+      typeof each[1] === "string" &&
+      typeof each[2] === "boolean" &&
+      (each[3] === undefined || each[3] === true),
+  )
+    ? (value as TypedField[])
+    : null;
 const KINDS = new Set(["heading", "figure", "row", "part"]);
 const MAX_PLACE_CHARS = 4000;
 const placeIn = (at: unknown): PartPlace | null => {
@@ -150,9 +176,14 @@ export function PageSurface({
   title,
   result,
   app,
+  appPlace,
+  synced,
+  onRefresh,
   fills = false,
   resting,
+  putAway = false,
   onEdited,
+  onTyped,
   start,
   marking = false,
   away = false,
@@ -169,10 +200,20 @@ export function PageSurface({
   title: string;
   result?: string;
   app?: AppSession;
+  appPlace?: string | null;
+  synced?: boolean;
+  onRefresh?: (offer?: (() => void) | null) => void;
   fills?: boolean;
   /** A full app kept out of view between visits. */
   resting?: boolean | undefined;
+  /** Out of its chat, with something unfinished in it (KeptPages.tsx). */
+  putAway?: boolean;
   onEdited?: (edited: boolean) => void;
+  /**
+   * What stands in the unfinished fields, and those of them a new start wouldn't fill in, as the page
+   * hasn't stored them. Null when it is too much to tell.
+   */
+  onTyped?: (typed: readonly TypedField[] | null, unstored: readonly TypedField[] | null) => void;
   start?: PageValues;
   marking?: boolean;
   away?: boolean;
@@ -190,6 +231,26 @@ export function PageSurface({
   onFailed?: () => number | undefined;
 }) {
   const element = useRef<HTMLIFrameElement>(null);
+  const [records] = useState(() =>
+    pageRecords((message) =>
+      element.current?.contentWindow?.postMessage({ openPage: true, ...message }, "*"),
+    ),
+  );
+  // A page met again goes on as it began: only a new frame starts from newer values.
+  const [begunSynced] = useState(synced);
+  const offered = useRef<(() => void) | null>(null);
+  const refresh = useEffectEvent((offer?: (() => void) | null) => {
+    if (offer) offered.current?.();
+    onRefresh?.(offer);
+  });
+  const session = useRef(app);
+  const isAway = useRef(putAway);
+  // Before the rest: a page met again has its records before its clocks go on.
+  useLayoutEffect(() => {
+    session.current = app;
+    isAway.current = putAway;
+    records.follow(putAway ? null : (app ?? null), refresh);
+  }, [records, app, putAway]);
   const atRest = useRef(resting);
   useLayoutEffect(() => {
     atRest.current = resting;
@@ -215,6 +276,19 @@ export function PageSurface({
   const [attempt, setAttempt] = useState(0);
   const close = useEffectEvent(onClose);
   const reportEdit = useEffectEvent((value: boolean) => onEdited?.(value));
+  const keptPages = useKeptPages();
+  const entry = useEffectEvent(
+    (frame: symbol, typed: TypedField[] | null, submitted?: Submitted) => {
+      if (isAway.current || !appPlace || !submitted || !keptPages) return;
+      const { fields, form, input } = submitted;
+      const from = input === undefined ? undefined : typed?.[input];
+      return keptPages.entry(appPlace, typedIn(fields), { frame, form }, from);
+    },
+  );
+  const typedNow = useEffectEvent(
+    (typed: TypedField[] | null, unstored: readonly TypedField[] | null) =>
+      onTyped?.(typed, unstored),
+  );
   // What it is to start with wins over what it was left with: it is what the person saw last.
   const [carried] = useState(() => start ?? []);
   useLayoutEffect(() => {
@@ -266,14 +340,37 @@ export function PageSurface({
       hold(value);
       reportEdit(value);
     };
-    let records: AppFrame | null = null;
+    function closeFrame() {
+      refreshing = false;
+      edited(false);
+      records.close();
+      refresh();
+    }
     const root = document.documentElement;
     const scheme = window.matchMedia("(prefers-color-scheme: dark)");
-    const values = () => (result === undefined ? (app?.values() ?? []) : pageValues(result));
+    const values = () =>
+      result === undefined ? (session.current?.values() ?? []) : pageValues(result);
     let changes: ReturnType<typeof pageValueChanges>;
+    let typed: TypedField[] | null = [];
+    let frameKey = Symbol();
+    // What this page stored itself, now and when nothing in it was unfinished.
+    let own: PageValues = [];
+    let before = own;
+    let refreshing = false;
+    const tellTyped = () => {
+      if (typed?.length === 0) before = own;
+      typedNow(typed, typed && onlyTyped(typed, before, own, refreshing ? values() : undefined));
+    };
+    offered.current = () => {
+      refreshing = true;
+      tellTyped();
+    };
     function open() {
       const kept = started ? undefined : values();
-      if (kept) changes = pageValueChanges(kept);
+      if (kept) {
+        changes = pageValueChanges(kept);
+        before = own = kept;
+      }
       const styles = getComputedStyle(root);
       const color = (name: string) => styles.getPropertyValue(name).trim();
       frame?.contentWindow?.postMessage(
@@ -285,8 +382,13 @@ export function PageSurface({
                 source,
                 runtime: runtime!.worker,
                 kept,
-                ...(app && {
-                  app: { connected: app.state.connected },
+                ...(session.current && {
+                  app: {
+                    connected: session.current.state.connected,
+                    keepsValues: session.current.keepsValues,
+                    copyLimit: MAX_REFUSED_CHARS,
+                    synced: begunSynced,
+                  },
                   fills,
                   resting: atRest.current,
                 }),
@@ -322,26 +424,45 @@ export function PageSurface({
         return;
       }
       if (typeof data.edited === "boolean") {
-        if (started) edited(data.edited);
+        if (started) {
+          edited(data.edited);
+          records.receive({ edited: data.edited });
+        }
+        return;
+      }
+      if ("typed" in data) {
+        if (!started) return;
+        typed = typedIn(data.typed);
+        tellTyped();
         return;
       }
       if (data.listening) {
-        edited(false);
+        closeFrame();
+        frameKey = Symbol();
+        typed = [];
+        tellTyped();
         started = false;
         // What was pressed in the page before is gone.
         pressedIn(frame, false);
         // A new start of the page: where the last one drew its parts says nothing of this one.
         mark({ pinned: new Map(), lost: new Set() });
         open();
-        records?.close();
-        records =
-          app?.open((message) =>
-            frame.contentWindow?.postMessage({ openPage: true, ...message }, "*"),
-          ) ?? null;
+        records.start();
+        return;
+      }
+      if (typeof data.editing === "boolean") {
+        records.receive({ editing: data.editing });
+        return;
+      }
+      if (started && typeof data.appRefusal === "string") {
+        const cause = data.appRefusal as keyof typeof APP_ENTRY_ERRORS;
+        if (Object.hasOwn(APP_ENTRY_ERRORS, cause))
+          entry(frameKey, typed, data.appEntry)?.(APP_ENTRY_ERRORS[cause]);
         return;
       }
       if (data.appWrite) {
-        records?.receive({ appWrite: data.appWrite });
+        const result = entry(frameKey, typed, data.appEntry);
+        records.receive({ appWrite: data.appWrite, ...(result && { result }) });
         return;
       }
       if (data.escape) {
@@ -350,9 +471,17 @@ export function PageSurface({
       }
       if ("kept" in data) {
         if (!started) return;
-        const kept = app ? changes(values(), data.kept) : data.kept;
+        // Put away it changes nothing in its app: the next change made in it says this one too.
+        if (result === undefined && isAway.current) return;
+        const to = session.current;
+        const kept = to && !to.keepsValues ? changes(values(), data.kept) : data.kept;
         if (result !== undefined) keepPageValues(result, kept);
-        else records?.receive({ kept });
+        else records.receive({ kept, full: data.full === true });
+        // A refresh can still replace a value the page itself stored.
+        if (to?.keepsValues) {
+          own = pageValuesOf(kept) ?? own;
+          tellTyped();
+        }
         return;
       }
       if (data.started && !up) {
@@ -410,14 +539,14 @@ export function PageSurface({
     scheme.addEventListener("change", update);
     window.addEventListener("message", receive);
     return () => {
-      edited(false);
-      records?.close();
+      offered.current = null;
+      closeFrame();
       clearTimeout(timeout);
       theme.disconnect();
       scheme.removeEventListener("change", update);
       window.removeEventListener("message", receive);
     };
-  }, [source, result, app, fills, error, runtime, attempt]);
+  }, [source, result, records, begunSynced, fills, error, runtime, attempt]);
   const note = (words: string) => (
     <p className="handed-note" role="status">
       {words}{" "}
@@ -521,11 +650,14 @@ function RevisedHere({ first, title }: { first: string; title: string }) {
       <button
         type="button"
         className="link-button"
-        onClick={() =>
-          document
-            .querySelector(`[data-page="${CSS.escape(first)}"]`)
-            ?.scrollIntoView({ block: "start", behavior: "smooth" })
-        }
+        onClick={() => {
+          const page = document.querySelector<HTMLElement>(
+            `[data-page="${CSS.escape(first)}"] > [role="group"]`,
+          );
+          if (!page) return;
+          page.focus({ preventScroll: true });
+          page.scrollIntoView({ block: "start", behavior: stillMotion() ? "instant" : "smooth" });
+        }}
       >
         {PAGE_EDIT_WORDS.show}
       </button>
@@ -621,6 +753,10 @@ function PageSheet({
   const [controls, setControls] = useState(false);
   const [appNote, savingApp, saveApp] = useSaving();
   const openApp = useContext(OpenAppContext);
+  const onEdited = useChatFormEdit();
+  // Named by its first version, also while that one isn't loaded.
+  const place = usePagePlace(taskKey, first && pageOf(first));
+  const keptPages = useKeptPages();
   const [revision, restart] = useState(0);
   const dialog = useRef<HTMLDialogElement>(null);
   const expand = useRef<HTMLButtonElement>(null);
@@ -800,7 +936,13 @@ function PageSheet({
       data-page={first ?? undefined}
       style={expanded ? { height: height + 40 } : undefined}
     >
-      <div ref={inline} className="interactive-sheet" role="group" aria-label={title} />
+      <div
+        ref={inline}
+        className="interactive-sheet"
+        role="group"
+        aria-label={title}
+        tabIndex={-1}
+      />
       <dialog
         ref={dialog}
         aria-label={title}
@@ -895,6 +1037,7 @@ function PageSheet({
                     if (result !== undefined) forgetPageValues(result);
                     letGoBefore(version);
                     seedUsed();
+                    keptPages?.forget(place);
                     restart((n) => n + 1);
                   }}
                 >
@@ -922,8 +1065,10 @@ function PageSheet({
                       {/* First, so the version drawn is over it and it stays as it is once it
                           takes that one's place. */}
                       {under && (
-                        <PageSurface
+                        <KeptPage
                           key={`${under.file.artifactId}:${revision}`}
+                          place={place}
+                          version={under.file.artifactId!}
                           away
                           title={titleOf(under.file)}
                           source={under.text}
@@ -950,10 +1095,13 @@ function PageSheet({
                           }}
                         />
                       )}
-                      <PageSurface
+                      <KeptPage
                         key={`${version}:${revision}`}
+                        place={place}
+                        version={version ?? ""}
                         title={title}
                         source={drawn.text}
+                        onEdited={onEdited}
                         {...(result === undefined ? {} : { result })}
                         {...(drawn.start === undefined ? {} : { start: drawn.start })}
                         marking={marking}
@@ -1017,6 +1165,7 @@ function PageSheet({
               {drawn !== null && drawn.file.artifactId !== file.artifactId && (
                 <HandedNote name={file.name} read={read} kind="page" onRetry={again} />
               )}
+              <KeptWords place={place} />
               {note && version !== null && (
                 <PageNote
                   note={note}

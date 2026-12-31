@@ -904,6 +904,13 @@
   font-weight: var(--weight-semibold, 600);
 }
 
+.r-head h1 .r-where {
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+  letter-spacing: normal;
+  color: var(--text-muted);
+}
+
 .r-view:not(:has(.r-titles)) .r-back {
   margin-left: -6px;
 }

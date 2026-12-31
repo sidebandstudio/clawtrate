@@ -269,7 +269,7 @@ for (const size of [WIDE, PHONE, { name: "200%", width: 720, height: 450 }]) {
         const control =
           scene === "approval-plugin"
             ? card.locator('.request-actions[data-row="main"] > button').first()
-            : card.getByRole("radio").first();
+            : card.getByRole("group").getByRole("button").first();
         const header = page.locator(".conversation-header");
         for (const key of ["Review", "ControlOrMeta+j"]) {
           const transcript = page.getByTestId("transcript");

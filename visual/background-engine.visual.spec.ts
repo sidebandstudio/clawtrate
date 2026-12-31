@@ -197,7 +197,7 @@ async function computers(page: Page, background: string, theme?: Theme, answer?:
   return settings;
 }
 
-const NOT_STARTED = "The new version didn't start. Your data is as it was before the update.";
+const NOT_STARTED = "The new version didn't start. Your data was put back.";
 
 /**
  * Each state the cover shows, its words and buttons, and what the rail's foot says.
@@ -278,8 +278,22 @@ const STATES: {
     name: "held-no-copy",
     foot: "Not connected",
     title: "Your bots on this Mac couldn't finish updating",
-    line: "Your data couldn't be backed up first, so nothing was changed. You can go back to version 1.4.0. To try the update again, make room on this Mac, then restart it.",
+    line: "Your data couldn't be backed up first, so the update wasn't installed. You can go back to version 1.4.0. To try the update again, make room on this Mac, then restart it.",
     buttons: ["Go back to 1.4.0", "Open without them"],
+  },
+  {
+    name: "held-copy-gone",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: "Restart this Mac, then press Try again.",
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "held-blocked",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: "Another program is using ~/.clawtrate-engine/engine-start.json. Your data is safe. The update tries again by itself every five minutes. If this keeps happening, restart this Mac.",
+    buttons: ["Try again", "Open without them"],
   },
   {
     name: "going-back",
@@ -925,8 +939,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             if (!lost)
               return {
                 kind: "made",
-                code: "MADEUPCODE",
-                host: null,
+                code: "MADEUPCODEABCDEFGHIJ",
+                host: "studio.example.net",
+                engineId: "12345678-1234-4567-8901-123456789abc",
+                key: "A".repeat(43),
                 expiresAt: Date.now() + 60_000,
               };
             lost = false;
@@ -937,7 +953,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const card = settings.getByTestId("work-code");
         await card.getByRole("button", { name: "Make a code" }).click();
         await lostKey(page, card, `background-lost-key-add-${theme}-${size.name}.png`);
-        await expect(card.getByTestId("work-code-text")).toHaveText("MADEUPCODE");
+        await expect(card.getByRole("button", { name: "Copy code" })).toBeVisible();
+        await expect(card).not.toContainText("MADEUPCODEABCDEFGHIJ");
       });
 
     for (const theme of ["dark", "light"] as const)

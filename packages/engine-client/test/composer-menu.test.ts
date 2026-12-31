@@ -1,11 +1,16 @@
 // The composer's "@" and "/" menus through the session, against a real engine in this process.
-import type { ScriptStep } from "@clawtrate/agents";
+import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { ScriptedAgent, type AgentCommand, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
+import { gatewayStamp, menuRowsOf } from "@clawtrate/core";
 import { NOT_CONNECTED } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
 const atMenu = (me: Peer, query?: string) =>
-  me.apply({ type: "readComposerMenu", key: null, trigger: "@", ...(query ? { query } : {}) });
+  me
+    .apply({ type: "readComposerMenu", key: null, trigger: "@", ...(query ? { query } : {}) })
+    .then(menuRowsOf);
 
 const row = (name: string) => ({
   kind: "bot",
@@ -72,7 +77,9 @@ describe("the composer's menus on the engine", () => {
     ];
 
     const slashMenu = (me: Peer, key: string, query?: string) =>
-      me.apply({ type: "readComposerMenu", key, trigger: "/", ...(query ? { query } : {}) });
+      me
+        .apply({ type: "readComposerMenu", key, trigger: "/", ...(query ? { query } : {}) })
+        .then(menuRowsOf);
     const names = async (me: Peer, key: string, query?: string) =>
       (await slashMenu(me, key, query)).map((row) => row.name);
     const reads = (me: Peer) =>
@@ -157,6 +164,74 @@ describe("the composer's menus on the engine", () => {
       await revPast(me, botId, rev);
       expect(await names(me, key)).toEqual(["review", "tidy"]);
       expect(reads(me)).toHaveLength(2);
+    });
+
+    describe("a skill of the bot's own its agent hasn't listed yet", () => {
+      /** A bot on Claude Code whose first turn has ended, `during` running as the turn works. */
+      async function claudeBot(commands: AgentCommand[] | null, during = (_bots: string) => {}) {
+        let bots = "";
+        const agent = new ScriptedAgent({
+          turns: [
+            [
+              ...(commands === null ? [] : [{ type: "commands", commands } as const]),
+              { type: "pause", ms: 1 },
+              { type: "say", pieces: ["Done."] },
+            ],
+          ],
+          clock: { sleep: async () => during(bots) },
+        });
+        const { address, home, clock } = await engine([], { agents: new Map([["claude", agent]]) });
+        bots = join(home, "bots");
+        const me = await peer(address);
+        await connected(me.client);
+        const { botId } = await me.apply({
+          ...{ type: "createBot", name: "Ada", avatar: null, account: null, provider: "claude" },
+          ...{ model: "", effort: null, job: "", stamp: gatewayStamp(me.client.state.connection) },
+        });
+        const { key } = await me.apply({ type: "createTask", botId, text: "Hi", label: null });
+        await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+        const add = (name: string) =>
+          me.client.call("bot.skill.add", { botId, name, description: "Reads", text: "Read it." });
+        /** The menu once the apps were told again of what changed. */
+        const menu = () => {
+          clock.advance(1000);
+          return names(me, key);
+        };
+        return { me, botId, key, add, menu };
+      }
+
+      it("#8903: is in the menu as soon as a person adds it, and again after Undo of its removal", async () => {
+        const { me, botId, key, add, menu } = await claudeBot([REVIEW]);
+        await expect.poll(() => names(me, key)).toEqual(["review"]);
+        await add("tide");
+        await expect.poll(() => names(me, key)).toEqual(["tide", "review"]);
+        expect((await slashMenu(me, key))[0]).toEqual({
+          ...{ kind: "skill", name: "tide", description: "Reads", insert: "/tide", source: "bot" },
+        });
+        const { archived } = (await me.client.call("bot.skill.remove", {
+          botId,
+          name: "tide",
+        })) as { archived: string };
+        await expect.poll(menu).toEqual(["review"]);
+        await me.client.call("bot.skill.undo", { botId, archived });
+        await expect.poll(menu).toEqual(["tide", "review"]);
+      });
+
+      it("#8903: is in the menu of a bot whose agent hasn't listed anything", async () => {
+        const { me, key, add } = await claudeBot(null);
+        expect(await names(me, key)).toEqual([]);
+        await add("tide");
+        await expect.poll(() => names(me, key)).toEqual(["tide"]);
+      });
+
+      it("#8903: is in the menu once the turn in which the bot wrote it has ended", async () => {
+        const { me, key } = await claudeBot([REVIEW], (bots) => {
+          const [id] = readdirSync(bots).filter((name) => !name.startsWith("."));
+          mkdirSync(join(bots, id!, "skills/tide"), { recursive: true });
+          writeFileSync(join(bots, id!, "skills/tide/SKILL.md"), "Read it.\n");
+        });
+        await expect.poll(() => names(me, key)).toEqual(["tide", "review"]);
+      });
     });
 
     it("answers no rows for a bot whose agent has reported none", async () => {

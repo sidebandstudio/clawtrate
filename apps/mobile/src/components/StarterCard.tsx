@@ -7,7 +7,19 @@ import type { FirstBotFlow } from "../presentation/first-bot.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { capturePicture, PictureForCapture } from "./CreaturePicker.tsx";
 import { CheckIcon } from "./icons.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Txt, useSpoken } from "./ui.tsx";
+
+type Row = NonNullable<NonNullable<FirstBotFlow["starters"]>["rows"][StarterBotId]>;
+
+const stateWords = (row: Row) =>
+  row.at === "creating" ? "Adding…" : row.at === "added" ? "Added" : "Couldn't add";
+
+const failedWords = (row: Row, name: string) =>
+  row.at !== "failed"
+    ? null
+    : row.confirm
+      ? `Type ${name} to remove its failed setup and try again.`
+      : row.reason;
 
 export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["starters"]> }) {
   const { c } = useTheme();
@@ -15,8 +27,14 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
   const stack = stacked(useWindowDimensions().fontScale);
   const pictures = useRef(new Map<StarterBotId, Svg>());
   const capture = (id: StarterBotId) => capturePicture(pictures.current.get(id) ?? null);
-  const { rows, ticked, working, tick, add, dismiss } = starters;
+  const { rows, taken, ticked, working, tick, add, dismiss } = starters;
   const started = Object.keys(rows).length > 0;
+  useSpoken(
+    ...STARTER_BOTS.map(({ id, name }) => {
+      const row = rows[id];
+      return row && [name, stateWords(row), failedWords(row, name)].filter(Boolean).join(". ");
+    }),
+  );
   return (
     <View
       testID="starters"
@@ -35,7 +53,9 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
         These bots use {starters.agent} like {starters.name} and wait for your first message.
       </Txt>
       {STARTER_BOTS.map((starter) => {
-        const { id, name, picture, line } = starter;
+        const { id, name, picture } = starter;
+        const hasName = taken.includes(id);
+        const line = hasName ? `Another bot is already called ${name}.` : starter.line;
         const checked = ticked.includes(id);
         if (started && !checked) return null;
         const row = rows[id];
@@ -49,8 +69,8 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
               accessible={!started}
               accessibilityRole="checkbox"
               accessibilityLabel={`${name}, ${line}`}
-              accessibilityState={{ checked }}
-              disabled={started || working}
+              accessibilityState={{ checked, disabled: hasName }}
+              disabled={started || working || hasName}
               onPress={() => tick(id, !checked)}
               style={({ pressed }) => ({
                 minHeight: TOUCH.row,
@@ -87,11 +107,7 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
                     color={row.at === "failed" ? "danger" : "text-muted"}
                     size={S["text-sm"]}
                   >
-                    {row.at === "creating"
-                      ? "Adding…"
-                      : row.at === "added"
-                        ? "Added"
-                        : "Couldn't add"}
+                    {stateWords(row)}
                   </Txt>
                 )
               ) : (
@@ -113,9 +129,7 @@ export function StarterCard({ starters }: { starters: NonNullable<FirstBotFlow["
             {row?.at === "failed" && (
               <View style={{ alignItems: "flex-start", gap: S["space-2"] }}>
                 <Txt accessibilityRole="alert" color="text-muted" size={S["text-sm"]}>
-                  {row.confirm
-                    ? `Type ${name} to remove its failed setup and try again.`
-                    : row.reason}
+                  {failedWords(row, name)}
                 </Txt>
                 {row.confirm && (
                   <TextInput

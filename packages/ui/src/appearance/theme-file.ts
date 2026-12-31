@@ -311,20 +311,27 @@ function keptPalette(entries: unknown): ThemePalette | null {
 }
 
 function records(raw: string | null): Record<string, unknown>[] {
+  return listed(raw) ?? [];
+}
+
+/** The themes storage lists; null for a list that is missing or can't be read. */
+export function listed(raw: string | null): Record<string, unknown>[] | null {
   let parsed: unknown;
   try {
-    parsed = JSON.parse(raw ?? "[]");
+    parsed = JSON.parse(raw ?? "null");
   } catch {
-    return [];
+    return null;
   }
   // Earlier builds could save more than the current limit. Never discard an accepted theme.
-  return Array.isArray(parsed) ? parsed.filter(isRecord) : [];
+  return Array.isArray(parsed) ? parsed.filter(isRecord) : null;
 }
 
 /** The gallery can omit a damaged owner. A reference on disk still protects
- * its files, including settings held separately for that same saved id. */
+ * its files, including settings held separately for that same saved id. Null while either
+ * can't be read or the list is missing: nobody can say then which are in use (#6863). */
 export function savedPictureIds(raw: string | null, backup: string | null) {
-  const owners = records(raw);
+  const owners = listed(raw);
+  if (!owners || (backup !== null && !listed(backup))) return null;
   const ids = new Set(owners.map((record) => record.id));
   const used = new Set<string>();
   for (const record of [

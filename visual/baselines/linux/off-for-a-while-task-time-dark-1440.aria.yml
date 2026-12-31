@@ -22,7 +22,7 @@
               - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
               - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
             - listitem:
-              - button "Disk almost full on the media box"
+              - button "Disk almost full on the media box, notifications off until 7 PM": Disk almost full on the media box
               - button "Settle Disk almost full on the media box"
             - listitem:
               - button "Weekly backup check, unread": Weekly backup check
@@ -33,7 +33,7 @@
               - button "Settled"
         - listitem:
           - button "Juniper's chats"
-          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "Juniper, 3 tasks, unread, research, notifications off until tomorrow, 8 AM": Juniper research
           - button "New task with Juniper"
         - listitem:
           - button "Marlow's chats"
@@ -41,7 +41,7 @@
           - button "New task with Marlow"
         - listitem:
           - button "Pip's chats"
-          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "Pip, a run failed, 4 tasks, unread, planning, notifications off": Pip planning
           - button "New task with Pip"
         - listitem:
           - button "Quartermaster of the Family Calendar and Errands's chats"

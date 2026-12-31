@@ -38,7 +38,7 @@
     - listitem:
       - paragraph: Codex
       - paragraph: Works with any ChatGPT plan, even the free one. Not on homelab.
-      - button "Set up"
+      - button "Set up Codex": Set up
   - button "Skip for now"
   - button "Set up your first bot" [disabled]
 - status

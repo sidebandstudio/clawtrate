@@ -27,15 +27,16 @@ export function calendarFor(
   )
     return null;
   const offer = connection.google;
+  // A saved grant can outlast the engine's calendar support.
+  if (offer && !offer.groups.includes("calendar")) return null;
   const { accounts } = connections;
   const read = accounts.filter(
     (account) =>
       accountState(account, offer) === null &&
       allowedFor(account, bot.id).includes("calendar-read"),
   );
-  if (offer?.groups.length !== 0 && read.length > 0)
-    return read.some((account) => account.readsAsk) ? null : "read";
-  if (accounts.length === 0) return offer?.groups.includes("calendar") ? "add" : null;
+  if (read.length > 0) return read.some((account) => account.readsAsk) ? null : "read";
+  if (accounts.length === 0) return offer ? "add" : null;
   return accounts.some((account) => !account.readsAsk && fits(account, "calendar", offer))
     ? "add"
     : null;

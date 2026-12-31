@@ -58,7 +58,7 @@ describe("the docs page (site/docs/index.html)", () => {
     }
     const guide = page.match(/<section\b[^>]*id="iphone-beta"[\s\S]*?<\/section>/)?.[0] ?? "";
     expect(values(guide, "href")).toContain(invite);
-    expect(guide).toMatch(/Phones and other apps[\s\S]*Make a code[\s\S]*Scan a setup code/);
+    expect(guide).toMatch(/Connect a phone or computer[\s\S]*Make a code[\s\S]*Scan a setup code/);
     expect(values(home, "href")).toContain("docs/#iphone-beta");
   });
 
@@ -247,7 +247,7 @@ it("#6644: the Mac download page and the setup guide say OpenCode's free models 
   );
 });
 
-it("the Mac guide says a new bot works without asking, and has Bot teams right after the daily work", () => {
+it("the Mac guide says a new bot works without asking, and has Apps, then Bot teams, right after the daily work", () => {
   const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
   const section = (id: string) => page.split(` id="${id}"`)[1]!.split("</section>")[0]!;
   expect(plain(section("make-a-bot"))).toContain(
@@ -255,7 +255,8 @@ it("the Mac guide says a new bot works without asking, and has Bot teams right a
   );
   expect(section("make-a-bot")).toContain('<a href="#bot-teams">bot team</a>');
   const sections = tags("sec").map(idOf);
-  expect(sections[sections.indexOf("daily-work") + 1]).toBe("bot-teams");
+  const daily = sections.indexOf("daily-work");
+  expect(sections.slice(daily + 1, daily + 3)).toEqual(["apps", "bot-teams"]);
   expect(plain(section("bot-teams"))).toContain(
     "Each bot keeps its own permissions; joining shares no logins, accounts, memory or other chats. In some team chats, though, any bot on the team may see the messages there, including details from your accounts.",
   );

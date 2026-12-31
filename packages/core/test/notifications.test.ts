@@ -12,9 +12,12 @@ import {
   noticesBetween,
   noticeStillOpens,
   notTriedNotice,
+  noticeRequestOpen,
+  requestSettled,
   notifyTaskListed,
   QUIET_HOURS_DEFAULT,
   taskNotifies,
+  TIME_LIMIT_NOTICE,
   routinesEnded,
   waitingNotices,
   waitingWords,
@@ -89,6 +92,17 @@ const between = (before: Task, after: Task, view: NoticeView = VIEW) =>
   noticesBetween(state(one(before.key, before)), state(one(after.key, after)), view);
 
 describe("what notifies (docs/design/notifications.md, section 3)", () => {
+  it("#7244: a live event and the same question after quiet hours carry the same lifetime", () => {
+    const question = task(A, {
+      status: "waiting",
+      waitingFor: "question",
+      asking: { requestId: "q", kind: "question", prompt: "Key?", createdAt: 1, endsWithRun: true },
+    });
+    const expected = { requestId: "q", endsWithRun: true };
+    expect(between(running(), question)[0]).toMatchObject(expected);
+    expect(waitingNotices(state(one(A, question)))?.[0]?.notice).toMatchObject(expected);
+  });
+
   it("F-204 a run that ends says Finished., under the bot's name, with the task's name", () => {
     const [notice, ...rest] = between(running(), task(A, { status: "done" }));
     expect(rest).toEqual([]);
@@ -164,6 +178,36 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
     );
     expect(Array.from(long!.body).length).toBeLessThanOrEqual(MAX_NOTICE_BODY_CHARS);
     expect(long!.body.endsWith(`…\n${CUT_OFF_NOTICE}`)).toBe(true);
+  });
+
+  it("#7370: a run stopped at the time limit says so, once, and one the person stopped says nothing", () => {
+    const limited = task(A, { status: "stopped", endedAs: "time-limit" });
+    const [notice, ...rest] = between(running(), limited);
+    expect(rest).toEqual([]);
+    expect(notice).toMatchObject({ event: "failed", card: null });
+    expect(notice?.body).toBe(`Plan the launch\n${TIME_LIMIT_NOTICE}`);
+    expect(TIME_LIMIT_NOTICE).toBe("Stopped at the time limit.");
+    expect(between(running(), task(A, { status: "stopped" }))).toEqual([]);
+    expect(between(limited, { ...limited, updatedAt: 2 })).toEqual([]);
+    // Another person's chat, or its bot switched off.
+    expect(between(running(), { ...limited, cantWrite: true })).toEqual([]);
+    expect(between(running(), limited, { ...VIEW, off: ["marlow"] })).toEqual([]);
+  });
+
+  it("#7371: a run that only handed its work on says nothing, and the task that does it says it finished", () => {
+    const handed = task(A, { status: "done", endedAs: "handed-on" });
+    expect(between(running(), handed)).toEqual([]);
+    // Its own next run does.
+    expect(
+      between(running(A, { endedAs: "handed-on" }), task(A, { status: "done" })),
+    ).toMatchObject([{ event: "finished" }]);
+    // Also while an earlier run's question keeps the chat waiting: only that is told.
+    const asking = { requestId: "q1", kind: "question", prompt: "Which?", createdAt: 1 } as const;
+    const waits = { status: "waiting", waitingFor: "question", asking } as const;
+    const lastRun = { id: "r2", status: "done" } as const;
+    const after = task(A, { ...waits, lastRun, endedAs: "handed-on" });
+    expect(between(running(), after).map(({ event }) => event)).toEqual(["question"]);
+    expect(between(task(A, waits), after)).toEqual([]);
   });
 
   it("#7387: a promised try that wasn't made is told once, by its time, and opens its chat", () => {
@@ -278,6 +322,39 @@ describe("what notifies (docs/design/notifications.md, section 3)", () => {
     }
     const [named] = noticesBetween(before, state(one(A, task(A, { status: "done" }))), VIEW);
     expect(named?.title).toBe("Marlow");
+  });
+
+  it("#7279: a missing list leaves a request unconfirmed unless the current question names it", () => {
+    const request = {
+      gatewayId: GATEWAY,
+      botId: "marlow",
+      taskKey: A,
+      sessionId: `s-${A}`,
+      requestId: "first",
+    };
+    const asking = (requestId: string) =>
+      task(A, {
+        status: "waiting",
+        asking: { requestId, kind: "question", prompt: "Which notes?", createdAt: 1 },
+      });
+    for (const row of [running(), asking("second")]) {
+      const now = state(one(A, row));
+      expect(noticeRequestOpen(request, now)).toBeUndefined();
+      expect(requestSettled(request, now)).toBe(false);
+    }
+    expect(noticeRequestOpen(request, state(one(A, asking("first"))))).toBe(true);
+    expect(
+      noticeRequestOpen(request, state(one(A, asking("first")), { read: null })),
+    ).toBeUndefined();
+    expect(
+      noticeRequestOpen(
+        request,
+        state(one(A, { ...asking("second"), openRequests: ["first", "second"] })),
+      ),
+    ).toBe(true);
+    expect(
+      noticeRequestOpen(request, state(one(A, { ...asking("first"), openRequests: [] }))),
+    ).toBe(false);
   });
 
   it("F-207 a chosen notice still opens only while its gateway's rows are this connection's and its key holds that session", () => {
@@ -401,9 +478,34 @@ describe("who is looking (section 2)", () => {
     pip: [task(B, { status: "done" })],
   });
 
-  it("F-204 a focused window silences only the bot on screen; every other bot notifies", () => {
+  it("F-204 a run that finished is silent for the bot on screen in a focused window; every other bot's notifies", () => {
     const shown = noticesBetween(before, after, { onScreenBot: "marlow", focused: true, off: [] });
     expect(shown.map((each) => each.botId)).toEqual(["pip"]);
+  });
+
+  it("#7372 F-204: a focused window silences the chat on screen; in the bot's other chats what needs the person notifies, and a finished run doesn't", () => {
+    const OTHER = "agent:marlow:other";
+    const chats = (each: (key: string) => Task) => state({ marlow: [each(A), each(OTHER)] });
+    const shown = (init: Partial<Task>, view: Partial<NoticeView> = {}) =>
+      noticesBetween(
+        chats((key) => running(key)),
+        chats((key) => task(key, init)),
+        { ...VIEW, onScreenBot: "marlow", onScreenTask: A, focused: true, ...view },
+      ).map((each) => each.taskKey);
+    const needs: Partial<Task>[] = [
+      { status: "waiting", waitingFor: "question" },
+      { status: "waiting", waitingFor: "approval" },
+      { status: "failed" },
+    ];
+    for (const init of needs) {
+      expect(shown(init)).toEqual([OTHER]);
+      // The bot is open with no chat of its own on screen yet.
+      expect(shown(init, { onScreenTask: null })).toEqual([A, OTHER]);
+      expect(shown(init, { focused: false })).toEqual([A, OTHER]);
+      expect(shown(init, { off: ["marlow"] })).toEqual([]);
+    }
+    expect(shown({ status: "done" })).toEqual([]);
+    expect(shown({ status: "done" }, { focused: false })).toEqual([A, OTHER]);
   });
 
   it("#3535: the live call's completion stays quiet, but questions, failures and other tasks still notify", () => {
@@ -800,9 +902,9 @@ describe("a held Finished. (section 2)", () => {
     notifier.update(state(one(A, running())), true);
     fire();
     expect(shown).toEqual([]);
-    // Waiting while its bot is on screen: the question is silenced, and the Finished. goes too.
+    // Waiting while it is on screen: the question is silenced, and the Finished. goes too.
     notifier.update(state(one(A, task(A, { status: "done" }))), true);
-    view = { onScreenBot: "marlow", focused: true, off: [] };
+    view = { onScreenBot: "marlow", onScreenTask: A, focused: true, off: [] };
     notifier.update(state(one(A, task(A, { status: "waiting", waitingFor: "question" }))), true);
     view = VIEW;
     fire();
@@ -1007,11 +1109,11 @@ describe("a task's own setting (section 8)", () => {
 
   it("F-367 the focus rule and quiet hours still apply to a task set to On", () => {
     const tasks = [choice(A, true)];
-    expect(
-      noticesBetween(before, after, { ...VIEW, tasks, onScreenBot: "marlow", focused: true }).map(
-        (each) => each.taskKey,
-      ),
-    ).toEqual([B]);
+    const view = { ...VIEW, tasks, onScreenBot: "marlow", onScreenTask: A, focused: true };
+    expect(noticesBetween(before, after, view).map((each) => each.taskKey)).toEqual([
+      "agent:marlow:c",
+      B,
+    ]);
     const shown: TaskNotice[] = [];
     const notifier = createNotifier({
       view: () => ({ ...VIEW, tasks, quiet: true }),

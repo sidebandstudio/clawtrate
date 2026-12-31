@@ -11,6 +11,7 @@ import {
   type RequestOption,
   runsWithNoCard,
 } from "@clawtrate/agents";
+import { folderHeldNow } from "../bots/look-at-folder.ts";
 import { ENGINE_CARD } from "../chat/tables.ts";
 import { usableTimeZone } from "../situation.ts";
 import { subscriptionName } from "../subscriptions/record.ts";
@@ -20,11 +21,23 @@ import { AGENT_NAMES, type ChatGoing, isOffered, type RequestAction } from "../w
 import type { ComputerRequests } from "../computer-requests.ts";
 import { COMPUTERS_WORDS } from "./computers.ts";
 import { accountOf, calendarAsked, draftAsked, refusedAccess, usedFor } from "./google.ts";
+import { hidesPaths } from "./key-review.ts";
 import { botNamed } from "./message-bot.ts";
 import { scheduleFiles } from "./record.ts";
 import { routineTarget } from "./schedule-check-in.ts";
 import { SIGN_IN_WORDS, signInFor } from "./sign-in.ts";
-import { goesOn, refuse, runningTurn, type Tool, ToolRefusal, type ToolContext } from "./tool.ts";
+import {
+  DECLINED,
+  NOTHING_DONE,
+  NOT_ANSWERED,
+  STOPPED,
+  goesOn,
+  refuse,
+  runningTurn,
+  type Tool,
+  ToolRefusal,
+  type ToolContext,
+} from "./tool.ts";
 import { WRITE_TOOL } from "./written.ts";
 
 const ALLOW = "allow_once";
@@ -35,18 +48,14 @@ const OPTIONS: readonly RequestOption[] = [
   { id: DECLINE, label: "Decline" },
 ];
 
-/** What a call that ran nothing is told, after the reason. */
-const NOTHING_DONE = "Nothing was done.";
-export const DECLINED = `The person declined this. ${NOTHING_DONE}`;
-export const NOT_ANSWERED = `This call ended before the person answered. ${NOTHING_DONE}`;
-export const STOPPED = `This run was stopped or ended first. ${NOTHING_DONE}`;
+export { DECLINED, NOT_ANSWERED, STOPPED };
 /**
  * What a call to save a draft is told once the bot's access ended while its card waited. The first
  * line is the reason its row shows.
  */
 export const ACCESS_ENDED =
   "Access to save Gmail drafts on this account ended before this was answered.\n" +
-  "This call saved nothing. The owner can allow it again in Settings › Connections.";
+  "This call saved nothing. Only the owner can restore access.";
 export const CHANGED =
   "What this would do changed while the person was deciding, so their yes doesn't cover it. " +
   `${NOTHING_DONE} Ask again if it should still happen.`;
@@ -133,9 +142,10 @@ function cardWords(
 
 /**
  * What the card's words stand for, where the record can change it and leave the words the same: the
- * bot a name is, as a name can pass to another bot, and how the bot that `make_bot` makes will ask,
- * as it takes that from its maker; or the draft a call would save and the account it is on, which can
- * be renamed. A routine or a task needs none: a call names it by its id.
+ * bot a name is, as a name can pass to another bot, and the computer a message to it goes to; how the
+ * bot that `make_bot` makes will ask, as it takes that from its maker; or the draft a call would save
+ * and the account it is on, which can be renamed. A routine or a task needs none: a call names it by
+ * its id.
  */
 function standsFor(
   state: StateView,
@@ -147,7 +157,8 @@ function standsFor(
   const asked = draftAsked(state, tool, input);
   if (asked !== undefined) return JSON.stringify(asked);
   if (tool !== "message_bot" && tool !== "set_bot_model") return undefined;
-  return typeof input.bot === "string" ? botNamed(state.bots(), input.bot)?.id : undefined;
+  const bot = typeof input.bot === "string" ? botNamed(state.bots(), input.bot) : undefined;
+  return tool === "message_bot" && bot?.worksOn != null ? `${bot.id} ${bot.worksOn}` : bot?.id;
 }
 
 /**
@@ -193,6 +204,17 @@ export async function askPerson(
     });
   const approved = await tool.outgoing?.(input, context);
   const asked = approved === undefined ? context : { ...context, approved };
+  // Named as a key, a file is named to the owner alone, who is asked about it once more after this.
+  const { path, files: paths } = input;
+  const hidden =
+    approved !== undefined &&
+    record.view((state) =>
+      hidesPaths(state, [
+        path,
+        ...(Array.isArray(paths) ? paths : []),
+        ...approved.map((f) => f.name),
+      ]),
+    );
   // What was said by now: what comes while the card waits doesn't go with a yes to it.
   const chat = tool.sends?.(input, context);
   /** Checks all that must hold for the call to run, and gives its card's words and their meaning. */
@@ -244,7 +266,7 @@ export async function askPerson(
     ...details,
     ...(draft !== undefined && { action: { kind: "access", draft } }),
     ...(ruleAsked && { ruleAsked }),
-    ...(tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team())
+    ...(hidden || (tool.name === ADD_SUBSCRIPTION && record.view((state) => state.team()))
       ? { ownerOnly: true }
       : {}),
     ...(approved !== undefined && { files: approved.map(({ name, size }) => ({ name, size })) }),
@@ -262,7 +284,10 @@ export async function askPerson(
           if ((payload.action as RequestAction | undefined)?.accessEnded === true) closed.abort();
         });
   if (stop !== undefined)
-    record.pendingDrafts.set(requestId, { turnId, botId, connectionId: account! });
+    record.pendingDrafts.set(requestId, {
+      ...{ turnId, botId, connectionId: account! },
+      held: () => folderHeldNow(record, context.botsRoot, botId),
+    });
   const answer = await context
     .awaitAnswer(
       turnId,

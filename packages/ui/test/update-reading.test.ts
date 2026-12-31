@@ -343,6 +343,47 @@ describe("#385: a restart request without an answer", () => {
       }
     },
   );
+  const lost = "Couldn't get a reply to the restart request.";
+  it.each([
+    ["the update is still there", newer, lost],
+    ["the update is gone", gone, lost],
+    [
+      "the restart is under way",
+      { ...newer, state: { kind: "preparing", version: "1.1.0", offerId: "shown" } },
+      null,
+    ],
+    [
+      "the restart failed",
+      {
+        ...newer,
+        state: { kind: "handoff-failed", version: "1.1.0", reason: "installer-failed" },
+      },
+      null,
+    ],
+    ["the track is changing", { ...newer, pendingTrack: "nightly" }, null],
+  ] satisfies [string, DesktopUpdateSnapshot, string | null][])(
+    "#385: a restart request that fails after a newer snapshot says so unless that does (%s)",
+    async (_what, snapshot, message) => {
+      for (const late of [false, true]) {
+        const h = asked();
+        if (late) vi.advanceTimersByTime(RESTART_ANSWER_MS);
+        h.event(snapshot);
+        h.reply.reject(Error());
+        await h.pending;
+        expect(h.reader.get()).toMatchObject({ message, working: false });
+      }
+    },
+  );
+  it("#385: a restart request that fails late says nothing once something else was asked for", async () => {
+    const h = asked();
+    vi.advanceTimersByTime(RESTART_ANSWER_MS);
+    h.event(newer);
+    h.host.check.mockResolvedValueOnce({ outcome: "accepted", snapshot: newer });
+    await h.reader.check("stable", 4);
+    h.reply.reject(Error());
+    await h.pending;
+    expect(h.reader.get()).toMatchObject({ message: null, working: false });
+  });
   it.each(["busy", "stale"] as const)(
     "#385: a late refusal (%s) says nothing once something else was asked for",
     async (outcome) => {

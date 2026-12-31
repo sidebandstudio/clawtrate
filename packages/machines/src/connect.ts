@@ -4,11 +4,15 @@ import { boxNamed } from "./box.ts";
 import { answered, callOptions, isVersion, isWhole, noProgram, portOf } from "./checks.ts";
 import { phoneAddressOf } from "./keep.ts";
 import {
+  ENGINE_KEY_SCRIPT,
+  CHECKED_PAIR,
   lastJsonObject,
   PAIR_SCRIPT,
   PHONE_PAIR_SCRIPT,
+  REMOVAL_STATUS_SCRIPT,
   scriptCommand,
   STATUS_SCRIPT,
+  UNSETTLED,
 } from "./scripts.ts";
 import {
   SOCKET_PATH_LIMIT,
@@ -28,6 +32,8 @@ export const PAIR_TIMEOUT_MS = 30_000;
  * on Tailscale and the code, each at most its control socket's wait (`CONTROL_WAIT_MS`).
  */
 export const PHONE_CODE_TIMEOUT_MS = 3 * 60_000;
+/** How long the app waits for the engine to renew its key. */
+export const ENGINE_KEY_TIMEOUT_MS = 60_000;
 
 /** An engine's id: a UUID, as its record makes one. */
 export const ENGINE_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -73,12 +79,19 @@ export async function saysStopped(
  * `connected` is returned is never handed on, and the code made for it is dropped.
  *
  * `code: false`, for a caller that has a code: none is made. Over streams none is, until the caller
- * asks (`ConnectRoute`).
+ * asks (`ConnectRoute`). For removal check the saved id before even asking for a code or a forward.
+ * The removal status script also looks up a stopped engine's id in its own record.
  */
 export async function connect(
   transport: Transport,
   name: string,
-  options: { signal?: StopSignal; onCheck?: (link: string | null) => void; code?: false } = {},
+  options: {
+    signal?: StopSignal;
+    onCheck?: (link: string | null) => void;
+    code?: false;
+    expectedEngineId?: string;
+    removing?: string | null;
+  } = {},
 ): Promise<ConnectResult> {
   const { signal, onCheck } = options;
   const box = boxNamed(transport, name);
@@ -86,20 +99,27 @@ export async function connect(
   stopIfAborted(signal);
 
   const status = await box.run(
-    scriptCommand(STATUS_SCRIPT, []),
+    scriptCommand(options.removing !== undefined ? REMOVAL_STATUS_SCRIPT : STATUS_SCRIPT, []),
     callOptions(STATUS_TIMEOUT_MS, signal, onCheck),
   );
   answered(status, onCheck);
   if (noProgram(status)) return { state: "not-installed" };
   if (!isWhole(status) || status.code === 255) return { state: "connect-failed", at: "status" };
   const said = lastJsonObject(status.stdout);
-  if (said === null) return { state: "not-running" };
-  if (said.running !== true) return { state: "not-running" };
+  const engineId = typeof said?.engineId === "string" ? said.engineId : "";
+  if (options.removing !== undefined) {
+    if (status.code === UNSETTLED) return { state: "installation-unverified", at: "unsettled" };
+    if (status.code !== 0 || !ENGINE_ID_PATTERN.test(engineId) || engineId !== options.removing)
+      return { state: "installation-unverified" };
+    if (said?.running === false) return { state: "not-running", engineId };
+  }
+  if (said?.running !== true) return { state: "not-running" };
   const enginePort = typeof said.port === "number" ? portOf(String(said.port)) : null;
-  const engineId = typeof said.engineId === "string" ? said.engineId : "";
   if (enginePort === null || !ENGINE_ID_PATTERN.test(engineId)) {
     return { state: "connect-failed", at: "status" };
   }
+  if (options.expectedEngineId !== undefined && engineId !== options.expectedEngineId)
+    return { state: "other-installation" };
   const version = typeof said.version === "string" && isVersion(said.version) ? said.version : null;
 
   // The forward first: a code is made only for a connection that is there to use it.
@@ -122,7 +142,9 @@ export async function connect(
     // stopped, its code dropped and its rejection handled here.
     const pairing = stopper(signal);
     const running = box.run(
-      scriptCommand(PAIR_SCRIPT, []),
+      options.removing === undefined
+        ? scriptCommand(PAIR_SCRIPT, [])
+        : scriptCommand(CHECKED_PAIR, [engineId, "running"]),
       callOptions(PAIR_TIMEOUT_MS, pairing.signal, onCheck),
     );
     running.catch(() => {});
@@ -189,6 +211,30 @@ export async function connect(
   } finally {
     if (!handed) await forward.close();
   }
+}
+
+/**
+ * Has the engine on the box make a new key, where the one devices check is gone or can't be read.
+ * True once its program said it has one. False says only that nothing here heard so: when `ssh` was
+ * cut off, the key may have been made all the same. `onCheck` and an abort are as in `connect`.
+ */
+export async function makeEngineKey(
+  transport: Transport,
+  name: string,
+  engineId: string,
+  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
+): Promise<boolean> {
+  const { signal, onCheck } = options;
+  const box = boxNamed(transport, name);
+  if (box === null || !ENGINE_ID_PATTERN.test(engineId)) return false;
+  stopIfAborted(signal);
+  const answer = await box.run(
+    scriptCommand(ENGINE_KEY_SCRIPT, [engineId]),
+    callOptions(ENGINE_KEY_TIMEOUT_MS, signal, onCheck),
+  );
+  answered(answer, onCheck);
+  stopIfAborted(signal);
+  return isWhole(answer) && answer.code === 0;
 }
 
 /** The engine's own HTTPS port, which a host it gives without a port is served on. */
