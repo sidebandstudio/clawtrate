@@ -20,6 +20,7 @@ import {
 import {
   APP_VALUES_BAD,
   PAGE_ENGINE_UPDATE,
+  PAGE_FULL,
   PAGE_UPDATE,
   mergePageValues,
   type PageWrite,
@@ -86,6 +87,8 @@ export interface AppFrame {
     /** A refusal before queuing, or acceptance even if the frame has since gone. */
     result?: (error: string | undefined) => void;
     kept?: unknown;
+    /** `kept` lacks what the page tried to store last: there was no room. */
+    full?: boolean;
     editing?: boolean;
     edited?: boolean;
   }): void;
@@ -149,7 +152,8 @@ export interface AppSessionOptions {
   };
 }
 
-export const MAX_APP_WRITES = 100;
+/** One press can change a whole list, an entry a write. */
+export const MAX_APP_WRITES = 200;
 /** A page that writes more often than this is stuck in a loop: a person can't. */
 const MOST_WRITES = 200;
 const WRITES_WITHIN_MS = 10_000;
@@ -757,7 +761,7 @@ export function createAppSession(options: AppSessionOptions): AppSession {
         });
       }
       return {
-        receive({ appWrite, result, kept, editing: busy, edited: dirty }) {
+        receive({ appWrite, result, kept, full, editing: busy, edited: dirty }) {
           if (!open || closed) return;
           if (options.values && (busy !== undefined || dirty !== undefined)) {
             editing = busy ?? editing;
@@ -801,6 +805,11 @@ export function createAppSession(options: AppSessionOptions): AppSession {
                 tell();
               });
             }
+          }
+          if (next && options.values) {
+            if (full) pageError = PAGE_FULL;
+            else if (pageError === PAGE_FULL) pageError = null;
+            tell();
           }
           if (appWrite === undefined) return;
           const { n, ops } = asRecord(appWrite) ?? {};

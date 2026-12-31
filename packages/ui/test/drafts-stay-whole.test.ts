@@ -572,7 +572,8 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
       createElement(WaitingSends, {
         key: "kept",
         waiting: useWaitingSends(keys),
-        ...{ taskKey: "t1", keys, box: false, connected: true, onAnnounce: none },
+        ...{ bot: { id: "ada" }, taskKey: "t1", keys, box: false },
+        ...{ connected: true, onAnnounce: none },
       }),
       createElement(ClosedChat, {
         key: "bar",
@@ -911,6 +912,17 @@ describe("#6623: a waiting message put back in its draft as the app ends", () =>
       }
     },
   );
+
+  it("#6623: a space left in the box before a restart goes as other words take its place", async () => {
+    kept.set(HOME, entryValue(" ", null));
+    const app = await startApp({ took: false });
+    await app.open();
+    await app.type("Water the ferns");
+    expect(boxWords(kept)).toBe("Water the ferns");
+    await app.type("");
+    expect(kept.has(HOME)).toBe(false);
+    await app.close();
+  });
 
   it("#6623: replacing a blank of the same length with Edit survives a quit on either side of the write", async () => {
     kept.set(HOME, entryValue(" ", null));

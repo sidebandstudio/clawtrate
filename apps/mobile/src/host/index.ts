@@ -87,6 +87,8 @@ export type IosHost = {
   secrets: Secrets;
   /** Offer a file a bot handed over in the share sheet (F-115). */
   shareFile: ShareFile;
+  /** iOS has adding to Photos off for the app. Asks nothing. */
+  photosOff: () => boolean;
   previews: DocumentPreviews;
   /** Photos, Camera and Files for "+" (F-284). */
   pickers: Pickers;
@@ -394,6 +396,7 @@ export function createIosHost(): IosHost {
     simulator: fetch.isSimulator(),
     secrets,
     shareFile: sharing.share,
+    photosOff: () => share.photosOff(),
     previews,
     pickers,
     prepareScan: (canInspect, current) =>

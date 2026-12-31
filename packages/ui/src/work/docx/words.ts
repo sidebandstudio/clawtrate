@@ -13,6 +13,7 @@ const LEFT_OUT: Partial<Record<Left, string>> = {
   objects: "embedded objects",
   "linked-pictures": "pictures kept outside the file",
   "other-pictures": "pictures it can't draw",
+  symbols: "symbols it can't draw",
 };
 
 /** "a", "a and b", "a, b and c". */

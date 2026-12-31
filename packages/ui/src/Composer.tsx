@@ -12,6 +12,7 @@ import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_MENU_QUERY_CHARS,
   MAX_MENU_ROWS,
+  menuRowsOf,
   MAX_SHOWN,
   parseThreadLinkMarkdown,
   UNTITLED_THREAD,
@@ -1147,6 +1148,8 @@ type MenuState = {
   rows: MenuRow[] | null;
   /** Whether the gateway's answer held every matching row (fewer than `MAX_MENU_ROWS`). */
   complete: boolean;
+  /** Whether more of the bot's files may match than the answer holds (`MenuAnswer`). */
+  partial: boolean;
   error: string | null;
   /** The failed read's error itself, for the engine's "not available yet" (NotAvailable.tsx). */
   failure?: unknown;
@@ -1172,7 +1175,7 @@ function menuCovered(state: MenuState | null, trigger: "/" | "@", query: string)
     return false;
   const loaded = state.query.toLowerCase();
   const typed = query.toLowerCase();
-  return state.complete ? typed.includes(loaded) : typed === loaded;
+  return state.complete && !state.partial ? typed.includes(loaded) : typed === loaded;
 }
 
 /**
@@ -2059,7 +2062,7 @@ export function Composer({
     const listed = async ({ name, insert }: MenuRow) => {
       const query = name.slice(0, MAX_MENU_QUERY_CHARS);
       const read = { type: "readComposerMenu", key: taskKey, trigger: "/", query } as const;
-      return (await bridge.invoke(read)).some((row) => row.insert === insert);
+      return menuRowsOf(await bridge.invoke(read)).some((row) => row.insert === insert);
     };
     const settle = (still: boolean[]) => {
       // Sent before the answer came: its message goes as it was pressed.
@@ -2629,7 +2632,7 @@ export function Composer({
     const unread = boxOf.current !== draftKey && readDraft(draftKey) !== "";
     boxOf.current = draftKey;
     if (boxEmpty && !unread) {
-      boxEmptied(draftKey, boxAsks);
+      boxEmptied(draftKey, boxAsks, text);
       // The menu's choice was for the words that are gone. One in place of a secret stays.
       if (boxAsks !== null) setQueueFor((current) => (current === boxAsks ? null : current));
     } else boxBegun(draftKey, text);
@@ -3273,7 +3276,7 @@ export function Composer({
       ) {
         const read = { type: "readComposerMenu", key: taskKey, trigger: "/" } as const;
         endLookups(draftKey);
-        rows = await look(bridge.invoke(read).catch(() => null));
+        rows = await look(bridge.invoke(read).then(menuRowsOf, () => null));
         // A page's edits may have gone meanwhile.
         if (!sameCommand() || goes()) return;
         const refusal =
@@ -3827,6 +3830,7 @@ export function Composer({
         rows:
           keepRows && current?.trigger === trigger && current.error === null ? current.rows : null,
         complete: false,
+        partial: keepRows && current?.trigger === trigger && current.partial,
         error: null,
         loading: true,
       }));
@@ -3858,8 +3862,9 @@ export function Composer({
         }),
         linkable,
       ]).then(
-        ([gatewayRows, links]) => {
+        ([answer, links]) => {
           if (asked !== menuRead.current) return;
+          const gatewayRows = menuRowsOf(answer);
           const keys = new Set(links.map(({ link }) => link.key));
           const rows = atMenuRows(
             gatewayRows,
@@ -3874,6 +3879,7 @@ export function Composer({
             query,
             rows,
             complete: gatewayRows.length < MAX_MENU_ROWS,
+            partial: gatewayRows !== answer,
             error: null,
             loading: false,
           };
@@ -3895,6 +3901,7 @@ export function Composer({
             query,
             rows: [],
             complete: false,
+            partial: false,
             error: error instanceof Error ? error.message : String(error),
             failure: error,
             loading: false,
@@ -3971,6 +3978,13 @@ export function Composer({
   // "@" typed: the closest matches first, before the menu is cut; it says when more matched.
   const atShown = picker?.trigger === "@" ? shownAt(matchedRows, picker.query) : null;
   const shownRows = atShown?.rows ?? matchedRows.slice(0, MAX_SHOWN);
+  const menuPartial =
+    atShown !== null &&
+    !atShown.more &&
+    picker!.query !== "" &&
+    menuRows?.trigger === "@" &&
+    menuRows.partial &&
+    (shownRows.length > 0 || !menuRows.loading);
   const menuLoading =
     picker !== null &&
     (menuRows === null ||
@@ -3987,14 +4001,18 @@ export function Composer({
     privateAnswer === null &&
     picker !== null &&
     !queryTooLong &&
-    (menuLoading || (menuRows !== null && menuRows.error !== null) || shownRows.length > 0);
+    (menuLoading ||
+      (menuRows !== null && menuRows.error !== null) ||
+      menuPartial ||
+      shownRows.length > 0);
   const watchCaret = (value: string, caret: number) => {
     // A menu query goes to the engine. Undo may just have put a secret back, before the next render.
     if (privateAnswer !== null || isSecretDraft(draftHome(draftNow.current)))
       return setPicker(null);
     // An "@" query goes on past a space only while it continues the open "@" menu and the list may
     // still hold a match: before it is read, while it may hold more than was read, or while a row
-    // read matches. A read that completed with nothing matching closes the menu, the words kept. A
+    // read matches; past the files searched, while the words before matched one. A read that
+    // completed with nothing matching closes the menu, the words kept. A
     // read of these words that failed keeps saying so, as no title can be told missing from it;
     // typing on closes it, the words kept.
     const continues = (phrase: string, start: number) =>
@@ -4005,6 +4023,9 @@ export function Composer({
         ? menuRows.query === phrase
         : menuRows.rows === null ||
           !menuRows.complete ||
+          (menuRows.partial &&
+            menuRows.query !== "" &&
+            menuRows.rows.some((row) => matches(row, menuRows.query))) ||
           menuRows.rows.some((row) => matches(row, phrase)));
     // "/" only at the start, and only while no skill or command is chosen (`menuAt`).
     const at = menuAt(value.slice(0, caret), tokens.length > 0 || handTo !== null, continues);
@@ -5368,7 +5389,7 @@ export function Composer({
                 </p>
               ) : menuRows.error ? (
                 <MenuFailed error={menuRows.error} failure={menuRows.failure} />
-              ) : (
+              ) : shownRows.length === 0 ? null : (
                 <ul
                   id="composer-menu"
                   role="listbox"
@@ -5422,6 +5443,11 @@ export function Composer({
                   data-testid="composer-menu-more"
                 >
                   {AT_MENU_WORDS.more(MAX_SHOWN)}
+                </p>
+              )}
+              {menuPartial && (
+                <p className="composer-menu-note" role="status" data-testid="composer-menu-partial">
+                  {AT_MENU_WORDS.partial}
                 </p>
               )}
             </div>
