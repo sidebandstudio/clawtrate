@@ -1,0 +1,35 @@
+- status
+- main "Apps":
+  - button "Back to bots"
+  - heading "Apps" [level=1]
+  - button "New app"
+  - list "Apps":
+    - listitem:
+      - button "Workouts, Pip, changed 3:40 PM, pinned": Workouts Pip · 3:40 PM
+      - button "More for Workouts"
+    - listitem:
+      - button "Groceries, Marlow, changed 5:20 PM, pinned": Groceries Marlow · 5:20 PM
+      - button "More for Groceries"
+    - listitem:
+      - button "Budget, Pip, changed Yesterday": Budget Pip · Yesterday
+      - button "More for Budget"
+    - listitem:
+      - button "Trips, Otto, changed Fri": Trips Otto · Fri
+      - button "More for Trips"
+    - listitem:
+      - button "Watering the plants, Marlow, changed Tue": Watering the plants Marlow · Tue
+      - button "More for Watering the plants"
+  - status
+  - dialog "New app":
+    - heading "New app" [level=2]
+    - button "Close"
+    - text: Bot
+    - 'button "Bot: Otto"': Otto
+    - text: What should it do?
+    - textbox "What should it do?":
+      - /placeholder: Keep track of…
+    - button "Use the Workouts example": Workouts
+    - button "Use the Groceries example": Groceries
+    - button "Use the Budget example": Budget
+    - button "Start" [disabled]
+- status

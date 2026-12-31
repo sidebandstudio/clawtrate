@@ -4,7 +4,13 @@ import { randomUUID } from "node:crypto";
 import type { Snapshot } from "../../engine/src/types.ts";
 import { expect, it } from "vitest";
 import { createTask, taskIdOf, testRecord } from "../../engine/test/helpers.ts";
-import { applyEvents, fromSnapshot, withEarlier, type EarlierPage } from "../src/fold/record.ts";
+import {
+  applyEvents,
+  earlierFrom,
+  fromSnapshot,
+  withEarlier,
+  type EarlierPage,
+} from "../src/fold/record.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
 
 /** A chat, and what the person and the engine do in it. */
@@ -34,13 +40,15 @@ function chat() {
 const NEVER = { status: "failed", failureMessage: "It can't start." };
 
 /** The chat as an app has it with its newest `limit` messages, and then after each older page. */
-function* loaded({ record, taskId }: ReturnType<typeof chat>, limit: number) {
+function* loaded({ record, taskId }: ReturnType<typeof chat>, limit: number, withWaits = true) {
   const read = record.readers()["task.history"]!;
   const snapshot = record.snapshot(taskId, limit) as Snapshot;
+  // Older engines sent the waiting runs without their messages.
+  if (!withWaits) delete snapshot.waits;
   let held = fromSnapshot({ t: "task.snapshot", taskId, ...snapshot, task: snapshot.task ?? null });
   yield held;
   while (held.earlier) {
-    const { value } = read({ taskId, before: held.messages[0]!.id, limit }) as {
+    const { value } = read({ taskId, before: earlierFrom(held), limit }) as {
       value: EarlierPage;
     };
     held = withEarlier(held, value);
@@ -110,33 +118,40 @@ it("#6412: a run that never began stays before the one it was sent ahead of, whi
   expect(pages.at(-1)).toEqual(kept);
 });
 
-it("#6412: a run that waits stays after one that began, with the messages of neither loaded, and is the chat's last once it stopped on a limit", () => {
-  const e = chat();
-  const began = e.send("One").turnId;
-  e.commit("turn.begin", { turnId: began, canSteer: false });
-  const waits = e.send("Two").turnId;
-  for (const n of [1, 2]) {
-    const reply = { messageId: `${began}/${n}`, text: "Done.", whole: true };
-    e.commit("turn.message", { turnId: began, ...reply });
-  }
-  const taken = [e.send("Three"), e.send("Four")];
-  e.commit("turn.end", { turnId: began, status: "finished" });
-  const kept = [began, waits, ...taken.map(({ turnId }) => turnId)];
-  expect(e.record.snapshot(e.taskId).turns.map(({ id }) => id)).toEqual(kept);
-  const pages = [...loaded(e, 2)];
-  expect(pages.map(({ turns }) => turns.map(({ id }) => id))).toEqual([kept.slice(1), kept, kept]);
+it.each([true, false])(
+  "#6412: a waiting run stays after one that began and is last once it stops on a limit, snapshot includes waiting messages: %s",
+  (withWaits) => {
+    const e = chat();
+    const began = e.send("One").turnId;
+    e.commit("turn.begin", { turnId: began, canSteer: false });
+    const waits = e.send("Two").turnId;
+    for (const n of [1, 2]) {
+      const reply = { messageId: `${began}/${n}`, text: "Done.", whole: true };
+      e.commit("turn.message", { turnId: began, ...reply });
+    }
+    const taken = [e.send("Three"), e.send("Four")];
+    e.commit("turn.end", { turnId: began, status: "finished" });
+    const kept = [began, waits, ...taken.map(({ turnId }) => turnId)];
+    expect(e.record.snapshot(e.taskId).turns.map(({ id }) => id)).toEqual(kept);
+    const pages = [...loaded(e, 2, withWaits)];
+    expect(pages.map(({ turns }) => turns.map(({ id }) => id))).toEqual([
+      kept.slice(1),
+      kept,
+      kept,
+    ]);
 
-  const failure = { status: "failed", failureKind: "usage-limit", failureMessage: "Later." };
-  const events = [
-    ...taken.map(({ messageId }) => e.commit("queued.cancel", { taskId: e.taskId, messageId })),
-    e.commit("turn.begin", { turnId: waits, canSteer: false }),
-    e.commit("turn.end", { turnId: waits, ...failure, resetsAt: 50_000 }),
-  ].flatMap((each) => each.events);
-  for (const page of pages.slice(1)) {
-    const { runs } = transcriptOf(e.taskId, applyEvents(page, events), 60_000, undefined, [], {});
-    expect(runs.at(-1)).toMatchObject({ id: waits, state: "failed" });
-  }
-});
+    const failure = { status: "failed", failureKind: "usage-limit", failureMessage: "Later." };
+    const events = [
+      ...taken.map(({ messageId }) => e.commit("queued.cancel", { taskId: e.taskId, messageId })),
+      e.commit("turn.begin", { turnId: waits, canSteer: false }),
+      e.commit("turn.end", { turnId: waits, ...failure, resetsAt: 50_000 }),
+    ].flatMap((each) => each.events);
+    for (const page of pages.slice(1)) {
+      const { runs } = transcriptOf(e.taskId, applyEvents(page, events), 60_000, undefined, [], {});
+      expect(runs.at(-1)).toMatchObject({ id: waits, state: "failed" });
+    }
+  },
+);
 
 it("#6412: a run that ended without beginning stays after the one before it that still waits", () => {
   const e = chat();

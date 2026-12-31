@@ -1,0 +1,16 @@
+- region "Otto asks for approval. Needs approval.":
+  - heading "Otto asks for approval" [level=2]
+  - text: Needs approval
+  - paragraph: "Message Marlow with 1 file and part of the conversation so far: Check these figures against last quarter's before I send them on. Compare…"
+  - list "Files":
+    - listitem: Q3 revenue report.pdf 2.3 MB
+  - list "From this chat":
+    - listitem: Part of the conversation so far newest 12 messages
+  - group:
+    - text: Hide full request
+    - code: Check these figures against last quarter's before I send them on. Compare every region with the same months of last year, and tell me which ones moved by more than a tenth. Leave the board notes as they are. I only want your view on them.
+    - button "Copy detail"
+    - term: Asked by
+    - definition: Otto
+  - button "Allow"
+  - button "Deny"

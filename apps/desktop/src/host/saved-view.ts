@@ -29,9 +29,13 @@ import { join, resolve } from "node:path";
 
 /**
  * What a record says it is: one with another version is never read, and goes. Version 2 leaves out
- * a bot's message in the person's place, which a version 1 record can't tell from theirs.
+ * a bot's message in the person's place, which a version 1 record can't tell from theirs. A
+ * folder of another version is emptied at the first use, read or not, so what is kept here is what
+ * the engine says now.
  */
-export const SAVED_VERSION = 2;
+export const SAVED_VERSION = 3;
+/** The folder's own version, beside the pairings' folders: one without it, or with another, is emptied. */
+const FOLDER_VERSION = "version";
 /** A chat's first window: its latest user turns with their replies, within this many encoded bytes. */
 export const SAVED_TURNS = 10;
 export const SAVED_WINDOW_BYTES = 1_048_576;
@@ -44,6 +48,11 @@ export const SAVED_TASK_GUARD = 4_194_304;
 export const SAVED_TOTAL_BYTES = 32 * 1_048_576;
 /** How long a change waits so the changes after it are written with it. */
 export const SAVED_WRITE_MS = 1_000;
+/**
+ * After this many writes the records are counted at the disk again: one somebody else changed there
+ * is counted wrong until then.
+ */
+export const SAVED_LOOK_AGAIN = 600;
 /** A sidebar unchanged this long is written again, so its time says when it was last confirmed. */
 const SIDEBAR_AGAIN_MS = 60_000;
 /** The tasks of one bot and the bots a sidebar keeps. */
@@ -420,8 +429,18 @@ export function savedViews(
   /** The profile a record belongs to: this data folder, so one copied into another is refused. */
   const profile = hash(resolve(dir));
   const sealed = async () => box !== null && (await box.available().catch(() => false));
+  const mark = join(dir, FOLDER_VERSION);
+  /** Whether the folder says this version: written once, before the first record in it. */
+  let marked = false;
+  /** Everything of another version goes before anything is read or written. */
+  const emptied = (async () => {
+    marked = (await readFile(mark, "utf8").catch(() => "")) === String(SAVED_VERSION);
+    if (marked) return;
+    for (const name of await readdir(dir).catch(() => [] as string[]))
+      await rm(join(dir, name), { recursive: true, force: true });
+  })().catch(() => {});
   /** Writes, removals and eviction, one at a time in the order asked. */
-  let chain: Promise<void> = Promise.resolve();
+  let chain: Promise<void> = emptied;
   /** The job's own outcome; the queue goes on after a failure. */
   const queue = (job: () => Promise<void>) => {
     const done = chain.then(job);
@@ -446,11 +465,25 @@ export function savedViews(
   const written = new Map<string, string>();
   const sidebarAt = new Map<string, number>();
   const from = new Map<string, string>();
+  /** The `wordsRemoved` each pairing's engine had said as its records were written; null for none. */
+  const heard = new Map<string, number | null>();
+  /** The size of each file kept, of every pairing; null until they were counted (`look`). */
+  let sizes: Map<string, number> | null = null;
+  let sinceLook = 0;
+  /** A pairing's folder is gone, and its files with it. */
+  const uncount = (folder: string) => {
+    for (const path of [...(sizes?.keys() ?? [])]) if (path.startsWith(folder)) sizes!.delete(path);
+  };
 
   const seal = async (path: string, record: Json) => {
     const next = `${path}.next`;
-    await writeFile(next, await box!.encrypt(JSON.stringify(record)), { mode: 0o600 });
+    const bytes = await box!.encrypt(JSON.stringify(record));
+    // Counted from here on: a write that fails can leave it.
+    sizes?.set(next, bytes.length);
+    await writeFile(next, bytes, { mode: 0o600 });
     await rename(next, path);
+    sizes?.delete(next);
+    sizes?.set(path, bytes.length);
   };
   /** A record's fields, when it is this version's, this profile's and this pairing's; else null. */
   const unseal = async (
@@ -495,6 +528,21 @@ export function savedViews(
     const engine = connection.gatewayId!;
     const folder = join(dir, id);
     await mkdir(folder, { recursive: true, mode: 0o700 });
+    // Failed, no record is written: the next start would empty the folder. The next write tries again.
+    if (!marked) {
+      await writeFile(mark, String(SAVED_VERSION), { mode: 0o600 });
+      marked = true;
+    }
+    // Its engine says another `wordsRemoved` since: the chats kept go, but for those open here, which
+    // are written as they are now. Once, and never for an update alone.
+    const { wordsRemoved } = connection;
+    if (wordsRemoved !== undefined && !heard.has(id)) {
+      const kept = await unseal(join(folder, SIDEBAR), id, SIDEBAR);
+      const said = isObject(kept) ? kept.wordsRemoved : undefined;
+      heard.set(id, typeof said === "number" ? said : null);
+    }
+    const since = wordsRemoved !== undefined && heard.get(id) !== wordsRemoved;
+    const current = new Set<string>([SIDEBAR]);
     const base = { v: SAVED_VERSION, profile, pairing: id, engine, at: now() };
     const listed = new Set(
       Object.values(state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
@@ -520,6 +568,7 @@ export function savedViews(
       const name = taskFile(key);
       const content = JSON.stringify({ engine, items, place });
       const path = join(folder, name);
+      current.add(name);
       if (written.get(path) === content) {
         // Opened again as it was: the last chat to go when room is needed.
         if (key === opened) await utimes(path, new Date(now()), new Date(now())).catch(() => {});
@@ -552,9 +601,22 @@ export function savedViews(
     const sidebar = () => ({
       ...{ engine, url: connection.gatewayUrl, bots, tasksByBot, selected },
       ...(state.cantMakeBots && { cantMakeBots: true }),
+      ...(wordsRemoved !== undefined && { wordsRemoved }),
     });
     while (JSON.stringify(sidebar()).length > SAVED_TASK_GUARD && perBot > 1)
       tasksByBot = tasksOf((perBot = Math.floor(perBot / 2)));
+    // Before the sidebar says what was heard: ended in between, the next write takes them.
+    // A task no longer listed there was deleted there: its chat goes.
+    for (const name of await readdir(folder).catch(() => [] as string[])) {
+      if (since ? current.has(name) : files.has(name)) continue;
+      await rm(join(folder, name), { force: true });
+      sizes?.delete(join(folder, name));
+      // Gone, so written afresh if it is listed and opened again.
+      written.delete(join(folder, name));
+      for (const key of [...from.keys()])
+        if (key.startsWith(`${id}\n`) && taskFile(key.slice(id.length + 1)) === name)
+          from.delete(key);
+    }
     const path = join(folder, SIDEBAR);
     const content = JSON.stringify(sidebar());
     if (
@@ -567,22 +629,16 @@ export function savedViews(
       written.set(path, content);
       sidebarAt.set(path, now());
     }
-    // A task no longer listed there was deleted there: its chat goes.
-    for (const name of await readdir(folder).catch(() => [] as string[])) {
-      if (files.has(name)) continue;
-      await rm(join(folder, name), { force: true });
-      // Gone, so written afresh if it is listed and opened again.
-      written.delete(join(folder, name));
-      for (const key of [...from.keys()])
-        if (key.startsWith(`${id}\n`) && taskFile(key.slice(id.length + 1)) === name)
-          from.delete(key);
-    }
+    if (wordsRemoved !== undefined) heard.set(id, wordsRemoved);
     // Something removed it meanwhile: nothing written stays.
-    if (stale()) await rm(folder, { recursive: true, force: true });
+    if (stale()) {
+      await rm(folder, { recursive: true, force: true });
+      uncount(folder);
+    }
   };
 
-  /** Past the total, the chats used least recently go first, then the oldest sidebars. */
-  const evict = async () => {
+  /** Looks at every file kept, and counts them. */
+  const look = async () => {
     const entries: { path: string; folder: string; size: number; at: number; sidebar: boolean }[] =
       [];
     for (const id of await readdir(dir).catch(() => [] as string[])) {
@@ -600,22 +656,44 @@ export function savedViews(
           });
       }
     }
+    sizes = new Map(entries.map(({ path, size }) => [path, size]));
+    sinceLook = 0;
+    return entries;
+  };
+
+  /**
+   * Past the total, the chats used least recently go first, then the oldest sidebars. The disk is
+   * looked at only then: within it, the sizes counted so far say so.
+   */
+  const evict = async () => {
+    const counted = [...(sizes?.values() ?? [])].reduce((sum, size) => sum + size, 0);
+    if (counted <= totalBytes) return;
+    const entries = await look();
     let total = entries.reduce((sum, entry) => sum + entry.size, 0);
     entries.sort((a, b) => Number(a.sidebar) - Number(b.sidebar) || a.at - b.at);
     for (const entry of entries) {
       if (total <= totalBytes) break;
-      if (entry.sidebar) await rm(entry.folder, { recursive: true, force: true });
-      else await rm(entry.path, { force: true });
+      if (entry.sidebar) {
+        await rm(entry.folder, { recursive: true, force: true });
+        uncount(entry.folder);
+      } else await rm(entry.path, { force: true });
+      sizes?.delete(entry.path);
       written.delete(entry.path);
       total -= entry.size;
     }
   };
 
+  /** A write waits its turn. It takes what is newest by then, so another never waits behind it. */
+  let waits = false;
   const writePending = () => {
     timer = undefined;
-    const batch = [...pending.entries()];
-    pending.clear();
+    if (waits) return;
+    waits = true;
     void queue(async () => {
+      waits = false;
+      const batch = [...pending.entries()];
+      pending.clear();
+      if (sizes === null || ++sinceLook >= SAVED_LOOK_AGAIN) await look();
       for (const [id, { state, selected, places, opened, removed }] of batch)
         await write(id, state, selected, places, opened, removed).catch(() => {});
       await evict().catch(() => {});
@@ -630,11 +708,17 @@ export function savedViews(
     for (const path of [...written.keys()])
       if (path.startsWith(join(dir, id))) written.delete(path);
     for (const key of [...from.keys()]) if (key.startsWith(`${id}\n`)) from.delete(key);
-    return queue(() => rm(join(dir, id), { recursive: true, force: true }));
+    return queue(async () => {
+      // Here, after a write under way: it notes it again at its end.
+      heard.delete(id);
+      await rm(join(dir, id), { recursive: true, force: true });
+      uncount(join(dir, id));
+    });
   };
 
   return {
     async load(pairing, only) {
+      await emptied;
       if (!(await sealed())) return null;
       const id = pairingId(pairing);
       if (gone.has(id)) return null;
@@ -687,7 +771,10 @@ export function savedViews(
           // Opened: the last chat to go when room is needed.
           const at = new Date(now());
           await utimes(path, at, at).catch(() => {});
-        } else if (record !== "missing") await rm(path, { force: true });
+        } else if (record !== "missing") {
+          await rm(path, { force: true });
+          sizes?.delete(path);
+        }
       }
       return {
         at: kept.at as number,

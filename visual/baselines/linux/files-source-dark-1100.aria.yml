@@ -142,6 +142,7 @@
     - button "Back to this task's files"
     - heading "media-box.md" [level=3]
     - button "Find in this file"
+    - button "Compare media-box.md with another file"
     - button "Save media-box.md"
     - button "Copy the text of media-box.md"
     - paragraph: notes · 34 B · Yesterday 3:40 PM

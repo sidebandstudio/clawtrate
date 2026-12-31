@@ -2498,6 +2498,22 @@ it("#5392: a series instead of its events is no answer, as its dates are those o
   expect(JSON.parse(text)).toMatchObject({ events: [{ id: "ev7_1", title: "Rowing" }] });
 });
 
+const CALENDAR_LIMIT = {
+  refused: true,
+  text: "Your bots have asked for this calendar 100 times today, the most Clawtrate allows. They can ask again at 3:00 AM.",
+};
+
+it("#5881: the calendar limit counts requests even when Google cannot answer", async () => {
+  clockAt("2026-12-24T20:00:00Z");
+  const { s, desk, read, counted } = await calendars();
+  for (let n = 0; n < 99; n++) s.record.countCalendarRead(desk, "bot-1");
+  s.fake.apiStatus = 500;
+  expect(await read()).toEqual(NOT_REACHED);
+  expect(await read({ event_id: "ev1" }, "bot-2")).toEqual(CALENDAR_LIMIT);
+  expect(counted()).toBe(100);
+  expect(s.fake.api).toHaveLength(1);
+});
+
 it("#5392: an account's bots together get 100 calendar reads a day, also over a restart, and each account its own", async () => {
   clockAt("2026-12-24T20:00:00Z");
   const { s, desk, read, counted } = await calendars();
@@ -2512,12 +2528,9 @@ it("#5392: an account's bots together get 100 calendar reads a day, also over a 
       refused: false,
     });
   expect(s.fake.api).toHaveLength(100);
-  const most = {
-    refused: true,
-    text: "Your bots have read this calendar 100 times today, the most Clawtrate allows. They can read it again at 3:00 AM.",
-  };
-  for (const bot of ["bot-1", "bot-2", "bot-1"]) expect(await read({}, bot)).toEqual(most);
-  expect(await read({ event_id: "ev1" })).toEqual(most);
+  for (const bot of ["bot-1", "bot-2", "bot-1"])
+    expect(await read({}, bot)).toEqual(CALENDAR_LIMIT);
+  expect(await read({ event_id: "ev1" })).toEqual(CALENDAR_LIMIT);
   expect(s.fake.api).toHaveLength(100);
   expect(counted()).toBe(100);
   // The other account has its own 100.
@@ -2546,11 +2559,11 @@ it("#5392: an account's bots together get 100 calendar reads a day, also over a 
       { botId: "bot-1", taskId: "task", record, signal: AbortSignal.any([]) } as never,
     );
   const requests = s.fake.api.length;
-  await expect(again(DESK)).rejects.toThrow(most.text);
+  await expect(again(DESK)).rejects.toThrow(CALENDAR_LIMIT.text);
   expect(s.fake.api).toHaveLength(requests);
   // Google's next day.
   clockAt("2026-12-25T07:59:59Z");
-  await expect(again(DESK)).rejects.toThrow(most.text);
+  await expect(again(DESK)).rejects.toThrow(CALENDAR_LIMIT.text);
   clockAt("2026-12-25T08:00:00Z");
   expect(await again(DESK)).toContain("Harbour lunch");
   expect(counted()).toBe(1);

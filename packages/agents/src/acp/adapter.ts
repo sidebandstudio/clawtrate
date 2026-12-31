@@ -380,6 +380,15 @@ export class AcpAdapter implements AgentAdapter {
                 return says;
               },
             }),
+          ...(agent.saysNo !== undefined &&
+            takes === "all" && {
+              refuse: async (id: string, callId: string) => {
+                const { path, read, refusal } = agent.saysNo!;
+                const open = await askProgram(access, path(input.cwd));
+                const refuse = read(open, input.cwd, id, callId);
+                if (refuse !== undefined) await askProgram(access, refuse, refusal);
+              },
+            }),
           ...(rules !== undefined &&
             input.permissionMode !== undefined &&
             agent.sessionModes?.[input.permissionMode] !== undefined && {

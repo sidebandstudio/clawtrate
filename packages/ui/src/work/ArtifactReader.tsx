@@ -115,10 +115,10 @@ import type { ArtifactRequest } from "./artifact-request.ts";
 export { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 
 /** The pane's scroll, as the reading place keeps it (`useReadPlace.ts`). */
-const paneScroller = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
+export const paneScroller = (body: HTMLElement) => body.closest<HTMLElement>(".work-sections");
 
 /** The pane scrolled back to where the file was read, and focus on its text. */
-function readBack(body: HTMLElement | null, top: number) {
+export function readBack(body: HTMLElement | null, top: number) {
   const scroller = body && paneScroller(body);
   if (scroller) scroller.scrollTop = top;
   body?.focus({ preventScroll: true });
@@ -141,6 +141,7 @@ export type ArtifactPhase =
       body: ArtifactBody;
       /** The whole text, for a body that shows text (what Copy gives); null otherwise. */
       text: string | null;
+      encoding?: string;
       /** The part of the text the pane draws, and what it leaves out; null with no text. */
       preview: Preview | null;
       /**
@@ -148,7 +149,7 @@ export type ArtifactPhase =
        * shown as its source, never rendered or laid out.
        */
       sourceOnly: boolean;
-      /** A table file's rows, read from the preview's text; null for any other body. */
+      /** A table file's rows, even when an empty file shows as code. */
       table: Table | null;
       /** JSON laid out from the preview's text, cut at the same bounds; null for any other body. */
       layout: Preview | null;
@@ -171,6 +172,15 @@ export function firstPhase(file: ChatFile): ArtifactPhase {
   return { status: "loading" };
 }
 
+/**
+ * `firstPhase`, but a host that saves a file by its ids is asked for one too large to show too. It
+ * finds the file then, so Save still works once the file's message is no longer loaded (#6565).
+ */
+const openingPhase = (bridge: ClawtrateBridge, file: ChatFile): ArtifactPhase => {
+  const first = firstPhase(file);
+  return first.status === "too-large" && bridge.saveHanded ? { status: "loading" } : first;
+};
+
 const TEXT_BODIES = new Set<ArtifactBody>(["markdown", "html", "code", "table", "json", "svg"]);
 
 /** Bodies with a preview and, beside it, Source: the text as it came. */
@@ -183,6 +193,12 @@ export const hasViews = (content: Extract<ArtifactPhase, { status: "content" }>)
   !content.sourceOnly &&
   content.markdown !== null;
 
+// The reader may show an empty table as code, or recognise text only after reading its bytes.
+export function comparisonOf(content: Extract<ArtifactPhase, { status: "content" }>) {
+  if (content.table) return "table";
+  return content.body === "markdown" || content.body === "code" ? "text" : null;
+}
+
 /** The phase a read's bytes give: the body they make, and their text when it is shown. */
 export function contentPhase(
   file: Pick<ChatFile, "name" | "mimeType">,
@@ -191,11 +207,16 @@ export function contentPhase(
 ): ArtifactPhase {
   const type = mimeType || file.mimeType;
   let body = bodyOf(file.name, type, data);
-  const text = TEXT_BODIES.has(body) ? textOf(data) : null;
+  const decoded = TEXT_BODIES.has(body)
+    ? textOf(data, body === "table" || body === "code" ? "text" : undefined)
+    : null;
+  const text = decoded?.text ?? null;
   const preview = text === null ? null : previewOf(text);
-  // Read from the preview's text alone: what was cut before is never parsed.
+  // Keep line endings inside quoted fields exact, without parsing past the preview limit.
   const table =
-    body === "table" && preview ? tableOf(preview.text, delimiterOf(file.name, type)) : null;
+    body === "table" && preview
+      ? tableOf(preview.cut ? preview.text : text!, delimiterOf(file.name, type, preview))
+      : null;
   // An empty table has nothing to draw: its text shows.
   if (table?.rows.length === 0) body = "code";
   const json = body === "json" && preview ? formatJson(preview) : null;
@@ -207,15 +228,16 @@ export function contentPhase(
     data,
     body,
     text,
+    ...(decoded?.encoding && { encoding: decoded.encoding }),
     preview,
     // Counted before anything is rendered: past the bound, the renderer never sees the text.
     sourceOnly:
       (body === "markdown" && preview !== null && nestingOf(preview.text) > MAX_MARKDOWN_NESTING) ||
       json?.status === "too-deep",
-    table: body === "table" ? table : null,
+    table,
     layout: json?.status === "formatted" ? json.preview : null,
-    // An Office file whose bytes are no zip, or a damaged picture of a previewed
-    // kind, says so in its own words instead of blaming its kind.
+    // An Office file whose bytes are no zip, a PDF whose bytes don't start as one, or a damaged
+    // picture of a previewed kind, says so in its own words instead of blaming its kind.
     ...(body === "none"
       ? unreadableWhy(file.name, type, kindOf(file.name, type), kindOf(file.name, null))
       : body === "code"
@@ -225,17 +247,11 @@ export function contentPhase(
 }
 
 /**
- * How many rows the table file `name` has, the heading one of them: none when it is empty, which
+ * How many rows the table file has, the heading one of them: none when it is empty, which
  * shows as its text. Null for any other file, and for one of which only the start was read.
  */
-export function rowsOf(
-  name: string,
-  content: Extract<ArtifactPhase, { status: "content" }>,
-): number | null {
-  if (!content.preview || content.preview.cut !== null) return null;
-  if (content.table) return content.table.totalRows;
-  const kind = kindOf(name, content.mimeType);
-  return (kind === "csv" || kind === "tsv") && content.text === "" ? 0 : null;
+export function rowsOf(content: Extract<ArtifactPhase, { status: "content" }>): number | null {
+  return content.preview?.cut === null ? (content.table?.totalRows ?? null) : null;
 }
 
 /** The sentence over a source that stands where its kind has a preview: a drawing or long JSON. */
@@ -258,6 +274,7 @@ export function undrawnPhase(now: ArtifactPhase): ArtifactPhase {
     table: null,
     layout: null,
     ...(now.body === "picture" ? { why: ARTIFACT_WORDS.pictureNotDrawn } : {}),
+    ...(now.body === "pdf" ? { why: ARTIFACT_WORDS.pdfNotShown } : {}),
   };
 }
 
@@ -277,6 +294,7 @@ function unreadableWhy(
     if (candidate === "sheet") return { why: XLSX_WORDS.unreadable };
   }
   if (isPreviewedPicture(name, mimeType)) return { why: ARTIFACT_WORDS.pictureNotDrawn };
+  if (kind === "pdf") return { why: ARTIFACT_WORDS.pdfNotShown };
   return {};
 }
 
@@ -285,6 +303,22 @@ function unreadableWhy(
  * drawn again before its file was read hasn't used it (#4223).
  */
 const placed = new WeakSet<ArtifactRequest>();
+
+/**
+ * An Office file's phase once read off the page's thread, as `readDocxPhase` says; null for a file
+ * of another kind. A file opened from Files is read the same way (`WorkspaceKind.tsx`).
+ */
+export const readOffice = (
+  phase: Extract<ArtifactPhase, { status: "content" }>,
+  current: () => boolean,
+): ReturnType<typeof readDocxPhase> | null =>
+  phase.body === "docx"
+    ? readDocxPhase(phase, readDocxOffThread, current)
+    : phase.body === "xlsx"
+      ? readXlsxPhase(phase, readXlsxOffThread, current)
+      : phase.body === "pptx"
+        ? readPptxPhase(phase, readPptxOffThread, current)
+        : null;
 
 /**
  * Read the file through the host, with the stamp of the gateway that drew its row: the host
@@ -320,18 +354,13 @@ export async function readArtifact(
     const data = await collectBytes(bridge, read.transfer, read.bytes);
     if (!(data instanceof Uint8Array)) return { status: "failed", message: data.message };
     const phase = contentPhase(file, read.mimeType || null, data);
-    return phase.status === "content" && phase.body === "docx"
-      ? readDocxPhase(phase, readDocxOffThread, current)
-      : phase.status === "content" && phase.body === "xlsx"
-        ? readXlsxPhase(phase, readXlsxOffThread, current)
-        : phase.status === "content" && phase.body === "pptx"
-          ? readPptxPhase(phase, readPptxOffThread, current)
-          : phase.status === "content" &&
-              phase.body === "markdown" &&
-              !phase.sourceOnly &&
-              phase.preview !== null
-            ? readMarkdownPhase(phase, parseOffThread, current)
-            : phase;
+    if (phase.status !== "content") return phase;
+    return (
+      readOffice(phase, current) ??
+      (phase.body === "markdown" && !phase.sourceOnly && phase.preview !== null
+        ? readMarkdownPhase(phase, parseOffThread, current)
+        : phase)
+    );
   } catch (error) {
     return { status: "failed", message: error instanceof Error ? error.message : String(error) };
   }
@@ -341,6 +370,7 @@ export function ArtifactReader({
   bridge,
   request,
   bot,
+  sender,
   backLabel,
   onBack,
   onShowInChat,
@@ -349,7 +379,7 @@ export function ArtifactReader({
   wide,
   onWide,
   steps,
-  others = [],
+  others,
   creature = null,
   stepper = null,
   alone = false,
@@ -360,7 +390,10 @@ export function ArtifactReader({
   stepper?: { place: ReaderPlace; onStep: (step: Step) => void } | null;
   bridge: ClawtrateBridge;
   request: ArtifactRequest;
+  /** The conversation's bot: who a question about the file goes to. */
   bot: string;
+  /** Who sent the file, for its facts; null when that isn't known. */
+  sender: string | null;
   backLabel: string;
   onBack: () => void;
   onShowInChat: (rowId: string) => void;
@@ -370,8 +403,8 @@ export function ArtifactReader({
   /** `asked` when a question about the file was just sent from the reading view. */
   onWide: (wide: boolean, asked?: boolean) => void;
   steps?: ReactNode;
-  /** The other text files handed over in this task, to compare this one with (F-638). */
-  others?: readonly Handed[];
+  /** The other files handed over in this task, to compare this one with (F-638). */
+  others?: (kind: "table" | "text") => readonly Handed[];
   /**
    * Opened away from the conversation it was handed over in: nothing here goes to that chat, asks
    * about the file or gives it the whole window.
@@ -381,12 +414,12 @@ export function ArtifactReader({
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
   const { file } = request;
-  const [phase, setPhase] = useState<ArtifactPhase>(() => firstPhase(file));
+  const [phase, setPhase] = useState<ArtifactPhase>(() => openingPhase(bridge, file));
   const generation = useRef(0);
   const requestRef = useRef(request);
   const load = useCallback(() => {
     const request = requestRef.current;
-    if (firstPhase(request.file).status !== "loading") return;
+    if (openingPhase(bridge, request.file).status !== "loading") return;
     generation.current += 1;
     const mine = generation.current;
     setPhase({ status: "loading" });
@@ -480,12 +513,10 @@ export function ArtifactReader({
   // body stays drawn underneath, hidden, and the pane goes back to where it was read on Close.
   const [comparing, setComparing] = useState(false);
   const compareRef = useRef<HTMLDivElement>(null);
+  const visibleBody = comparing ? compareRef : bodyRef;
   const readAt = useRef<number | null>(null);
-  const canCompare =
-    content !== null &&
-    (content.body === "markdown" || content.body === "code") &&
-    content.preview !== null &&
-    others.length > 0;
+  const kind = content?.preview && comparisonOf(content);
+  const choices = kind && others ? others(kind) : [];
   const startCompare = () => {
     const body = bodyRef.current;
     const scroller = body && paneScroller(body);
@@ -499,13 +530,13 @@ export function ArtifactReader({
     readBack(bodyRef.current, readAt.current);
     readAt.current = null;
   }, [comparing]);
-  // Find searches the comparison while it shows, the file's own text otherwise.
+  // Find can search a line comparison, but not a page of changed rows.
   const tools = useReaderTools({
-    scope: findScope(content, view, file.name),
+    scope: comparing && kind === "table" ? null : findScope(content, view, file.name),
     pdf: content?.body === "pdf",
     view,
     drawn: content,
-    bodyRef: comparing ? compareRef : bodyRef,
+    bodyRef: visibleBody,
     headingRef,
   });
   // The reading view: the conversation's own composer floats over the file and asks about it.
@@ -529,7 +560,7 @@ export function ArtifactReader({
     wide,
     onWide,
     rootRef,
-    bodyRef,
+    bodyRef: visibleBody,
     place,
     file: asked,
     paged: isPdf,
@@ -672,7 +703,7 @@ export function ArtifactReader({
   // A row or a page the file doesn't have, said plainly; a row past the part of a table shown may
   // be in the file, and the reader already says only part is shown.
   const table = content?.body === "table" ? content.table : null;
-  const rowCount = content && rowsOf(file.name, content);
+  const rowCount = content && rowsOf(content);
   const noRow = openAt !== null && "row" in openAt && rowCount !== null && openAt.row > rowCount;
   // A row the table shows is in the table's view; one it doesn't leaves the view as it was.
   const rowShown =
@@ -721,7 +752,7 @@ export function ArtifactReader({
               !editable(event.target)
             ) {
               event.preventDefault();
-              selectPageText(bodyRef.current);
+              selectPageText(visibleBody.current);
               return;
             }
             // The reading view's own keys: the previous and next file.
@@ -743,6 +774,7 @@ export function ArtifactReader({
           <ArtifactView
             file={file}
             bot={bot}
+            sender={sender}
             sentAt={request.sentAt}
             phase={phase}
             view={view}
@@ -774,14 +806,14 @@ export function ArtifactReader({
             steps={steps}
             reading={wide ? { creature, steps: stepper, onClose: () => onWide(false) } : null}
             composerSlot={whole.composerSlot}
-            {...(canCompare ? { onCompare: startCompare } : {})}
+            {...(choices.length ? { onCompare: startCompare } : {})}
             compare={
               comparing && content?.preview ? (
                 <ReaderCompare
                   bridge={bridge}
                   request={request}
-                  text={content.preview.cut ? null : content.preview.text}
-                  others={others}
+                  content={content}
+                  others={choices}
                   rootRef={compareRef}
                   onClose={closeCompare}
                 />
@@ -802,6 +834,7 @@ export function ArtifactView({
   composerSlot,
   file,
   bot,
+  sender,
   sentAt,
   phase,
   view,
@@ -843,6 +876,7 @@ export function ArtifactView({
   composerSlot?: (node: HTMLElement | null) => void;
   file: ChatFile;
   bot: string;
+  sender: string | null;
   sentAt: number | null;
   phase: ArtifactPhase;
   view: "preview" | "source";
@@ -931,7 +965,7 @@ export function ArtifactView({
       entries: [{ kind: "item", label: COMPARE_WORDS.action, onSelect: onCompare }],
     });
   if (content || savesByIds) headActions.push(headItems.save(name, onDownload));
-  if (content?.text != null)
+  if (content?.text)
     headActions.push({
       id: "copy",
       width: 36,
@@ -959,7 +993,7 @@ export function ArtifactView({
       bot={bot}
       title={name}
       pill={{
-        facts: factRows(factsOf(file, phase), sentAt, undefined, bot),
+        facts: factRows(factsOf(file, phase), sentAt, undefined, sender),
         onShowInChat,
         steps: reading.steps,
       }}
@@ -999,7 +1033,7 @@ export function ArtifactView({
           </div>
           {/* Its facts, one press away: what it is, its size, who sent it and when. */}
           <InfoCard id={factsId} block>
-            <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} bot={bot} />
+            <ArtifactFacts file={factsOf(file, phase)} sentAt={sentAt} sender={sender} />
           </InfoCard>
           {!alone && (
             <div className="reader-source-row">
@@ -1200,7 +1234,7 @@ function factRows(
   file: ChatFile,
   sentAt: number | null,
   from?: string,
-  bot?: string,
+  sender?: string | null,
 ): Array<[string, string]> {
   const rows: Array<[string, string]> = [
     ["Name", file.name],
@@ -1212,8 +1246,8 @@ function factRows(
     ],
     ["Size", file.sizeBytes === null ? "Not reported" : formatSize(file.sizeBytes)],
   ];
-  if (bot !== undefined)
-    rows.push(["Sent", sentAt === null ? `By ${bot}` : `By ${bot}, ${stampTime(sentAt)}`]);
+  if (sender)
+    rows.push(["Sent", sentAt === null ? `By ${sender}` : `By ${sender}, ${stampTime(sentAt)}`]);
   else if (sentAt !== null) rows.push(["Sent", stampTime(sentAt)]);
   return rows;
 }
@@ -1222,15 +1256,15 @@ function ArtifactFacts({
   file,
   sentAt,
   from,
-  bot,
+  sender,
 }: {
   file: ChatFile;
   sentAt: number | null;
   from?: string;
   /** Who sent it, beside when: in the head's "i". */
-  bot?: string;
+  sender?: string | null;
 }) {
-  const rows = factRows(file, sentAt, from, bot);
+  const rows = factRows(file, sentAt, from, sender);
   return (
     <dl className="facts reader-facts">
       {rows.map(([label, value]) => (
@@ -1535,8 +1569,12 @@ export function ArtifactBodyView({
       {ARTIFACT_WORDS.textCut(cut)}
     </p>
   );
+  const encoding = phase.encoding && (
+    <p className="reader-why artifact-cut">{ARTIFACT_WORDS.encoding(phase.encoding)}</p>
+  );
   const source = (
     <>
+      {encoding}
       {note}
       <CodeView text={text ?? ""} wrap={wrap} lines={lines} />
     </>
@@ -1610,6 +1648,7 @@ export function ArtifactBodyView({
     case "table":
       return view === "preview" && phase.table ? (
         <>
+          {encoding}
           {ARTIFACT_WORDS.tableCut(phase.table, phase.preview?.cut ?? null) !== null && (
             <p className="reader-why artifact-cut" data-testid="artifact-cut">
               {ARTIFACT_WORDS.tableCut(phase.table, phase.preview?.cut ?? null)}
@@ -1652,6 +1691,7 @@ export function ArtifactBodyView({
           <OpenablePicture
             url={url!}
             alt={name}
+            name={name}
             onError={onCannotDraw}
             inPane
             {...(picturePlace ? { place: picturePlace } : {})}

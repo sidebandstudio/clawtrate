@@ -15,6 +15,7 @@ import { ENGINE_PROTOCOL, messageSettleIdOf } from "@clawtrate/engine/wire";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 import { BACK, SENDS_ITSELF_MS } from "../src/client.ts";
+import { fileStopped, readWhole } from "../src/commands/files.ts";
 import { createEngineSession, NOT_CONNECTED, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
 import { bot, engine, peer, SECRET, until, type Peer } from "./engine.ts";
 
@@ -830,6 +831,132 @@ const find = async (me: Peer, key: string, sendId: string) =>
 const sendAs = (me: Peer, key: string, text: string, sendId: string) =>
   me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [], sendId });
 
+describe("a message whose files the app's own pause cut off", () => {
+  /** A message with a file, paused with a piece of it on its way; `message` pauses with its command there instead. */
+  async function cutOff(at: "file.put.piece" | "message.send" = "file.put.piece") {
+    let held = true;
+    const made = await idle({
+      withhold: (frame) => held && at === "file.put.piece" && frame.kind === at,
+    });
+    const { me, key } = made;
+    const { session, id } = await withFile(me, key);
+    if (at === "message.send") me.hold.when = (frame) => frame.t === "result";
+    const command = { type: "sendMessage", key, text: "Next", mode: "auto" } as const;
+    const ended = endOf(session.apply({ ...command, attachmentIds: [id] }));
+    const out = () =>
+      at === "message.send"
+        ? me.hold.frames.length > 0
+        : me.sockets.at(-1)!.sent.some(({ kind }) => kind === at);
+    await expect.poll(out, { interval: 5 }).toBe(true);
+    held = false;
+    me.hold.when = null;
+    me.hold.frames = [];
+    me.client.pause();
+    return { ...made, session, ended };
+  }
+  const comesBack = async (me: Peer) => {
+    me.client.retry();
+    await until(me.client, (state) => state.connection.status === "connected");
+  };
+  const wentWithFile = async (me: Peer, key: string) => {
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(said(me, key)).toEqual(["Hi", "Next"]);
+    const files = me.client.record(key)!.messages.flatMap((message) => message.files);
+    expect(files).toMatchObject([{ name: "a.txt", size: 2 }]);
+    const whole = await readWhole(me.client, key, files[0]!.id, 2);
+    expect(Buffer.from(whole!).toString()).toBe("hi");
+  };
+
+  it("#8487: goes by itself when the app is opened again, once, with its file whole", async () => {
+    const { me, key, ended } = await cutOff();
+    await until(me.client, () => rows(me, key)[0]?.carried === "waiting");
+    await comesBack(me);
+    expect(await ended).toBeNull();
+    await wentWithFile(me, key);
+    expect(sends(me)[1]).toHaveLength(1);
+  });
+
+  it("#8487: goes too when the app is left and opened in one moment, as iOS stops its timers", async () => {
+    const { me, key, ended } = await cutOff();
+    await comesBack(me);
+    expect(await ended).toBeNull();
+    await wentWithFile(me, key);
+  });
+
+  it("#8487: goes when the engine started again meanwhile, and isn't sent twice when the engine had taken it", async () => {
+    const { me, key, server, ended } = await cutOff();
+    await server.close();
+    me.routeTo(await engine([[], []], { home: server.home }));
+    await comesBack(me);
+    expect(await ended).toBeNull();
+    await wentWithFile(me, key);
+
+    const taken = await cutOff("message.send");
+    await comesBack(taken.me);
+    expect(await taken.ended).toBeNull();
+    await wentWithFile(taken.me, taken.key);
+    expect(sends(taken.me)[1]).toEqual([]);
+  });
+
+  it("#8487: taken back while the app was away, it never goes", async () => {
+    const { me, key, session, ended } = await cutOff();
+    await until(me.client, () => rows(me, key)[0]?.carried === "waiting");
+    await session.apply({ type: "cancelQueued", key, messageId: rows(me, key)[0]!.id });
+    const error = await ended;
+    expect([error?.message, takenBackSend(error)]).toEqual([BACK.taken, true]);
+    await comesBack(me);
+    expect(said(me, key)).toEqual(["Hi"]);
+    expect(sends(me)[1]).toEqual([]);
+  });
+
+  it("#8487: comes back behind a newer message, after ten minutes away, and on another engine", async () => {
+    const newer = await cutOff();
+    const phone = await peer(newer.server.address);
+    await until(phone.client, (state) => state.connection.status === "connected");
+    await phone.apply({ type: "openSession", key: newer.key });
+    await send(phone, newer.key, "Newer");
+    await comesBack(newer.me);
+    expect((await newer.ended)?.message).toBe(BACK.newer);
+    expect(said(newer.me, newer.key)).toEqual(["Hi", "Newer"]);
+
+    const late = await cutOff();
+    await until(late.me.client, () => rows(late.me, late.key)[0]?.carried === "waiting");
+    late.me.clock.advance(SENDS_ITSELF_MS);
+    const error = await late.ended;
+    expect([error?.message, unsureSend(error)]).toEqual([BACK.old, false]);
+    await comesBack(late.me);
+    expect(said(late.me, late.key)).toEqual(["Hi"]);
+
+    const moved = await cutOff();
+    const other = await engine([[]]);
+    moved.me.routeTo(other);
+    moved.me.client.retry();
+    expect(await moved.ended).toBeInstanceOf(Error);
+    expect(sends(moved.me)[1] ?? []).toEqual([]);
+  });
+
+  it("#8487: comes back at once when its engine is left while it waits, and nothing goes later", async () => {
+    for (const leave of ["stop", "disconnect"] as const) {
+      const { me, key, ended } = await cutOff();
+      await until(me.client, () => rows(me, key)[0]?.carried === "waiting");
+      await me.client[leave]();
+      const error = await ended;
+      expect([leave, error?.message, unsureSend(error)]).toEqual([leave, BACK.lost, false]);
+    }
+  });
+
+  it("#8487: a connection that only dropped still gives the message back", async () => {
+    const { me, key } = await idle({ withhold: (frame) => frame.kind === "file.put.piece" });
+    const { session, id } = await withFile(me, key);
+    const command = { type: "sendMessage", key, text: "Next", mode: "auto" } as const;
+    const ended = endOf(session.apply({ ...command, attachmentIds: [id] }));
+    const out = () => me.sockets[0]!.sent.some(({ kind }) => kind === "file.put.piece");
+    await expect.poll(out, { interval: 5 }).toBe(true);
+    await drop(me);
+    expect((await ended)?.message).toBe(fileStopped("a.txt"));
+  });
+});
+
 describe("what became of a message sent before", () => {
   it("#5864: the engine says whether a chat has it, also to an app that started since", async () => {
     const { me, key, server } = await idle();
@@ -858,6 +985,43 @@ describe("what became of a message sent before", () => {
     await until(later.client, () => rows(later, key).length === 0);
     expect(said(later, key)).toEqual(["Hi", "Next"]);
   });
+
+  for (const older of [false, true])
+    it(`#6638: a first request nobody could say of goes again under its own id, once, and a press that didn't go proves nothing (${older ? "an engine that can't close it" : "this engine"})`, async () => {
+      const { me, key, line, server } = await idle({
+        rewrite: (frame) => {
+          if (older && frame.kind === "message.settle") frame.kind = "message.unknown";
+        },
+      });
+      const id = newSendId();
+      const stamp = {
+        gatewayId: me.client.state.connection.gatewayId,
+        target: me.client.state.connection.target,
+      };
+      const ask = { type: "sendSetupMessage", key, text: "Next", stamp, id } as const;
+      line.dead = true;
+      const ended = endOf(me.apply(ask));
+      await expect.poll(() => sends(me)[0]!.at(-1)?.id, { interval: 5 }).toBe(id);
+      const [lost] = sends(me)[0]!.slice(-1);
+      // The engine takes it, and its answer never comes.
+      expect(await letThrough(server.address, lost!)).toMatchObject({ ok: true });
+      await drop(me);
+      me.clock.step(SENDS_ITSELF_MS);
+      me.clock.advance(SENDS_ITSELF_MS);
+      expect(unsureSend(await ended)).toBe(true);
+      // With no connection the press goes nowhere: what became of the first isn't known by that.
+      expect(await endOf(me.apply({ ...ask, again: true }))).toMatchObject({
+        message: NOT_CONNECTED,
+      });
+      expect((await me.apply({ type: "findSent", key, sendId: id })).found).toBe("unsure");
+      line.dead = false;
+      await back(me);
+      await me.apply({ ...ask, again: true });
+      await until(me.client, () => said(me, key)?.includes("Next") === true);
+      expect(said(me, key)).toEqual(["Hi", "Next"]);
+      expect(sends(me).map((all) => all.at(-1)?.id)).toEqual([id, id]);
+      expect(await find(me, key, id)).toBe("sent");
+    });
 
   it("#5864: one with files goes under the id it was given", async () => {
     const { me, key } = await idle();

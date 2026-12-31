@@ -2,13 +2,16 @@ import type {
   BridgeCommand,
   ContextPart,
   FileRead,
+  MemoryCut,
   MemoryDocument,
   MemoryEntry,
   MemoryItems,
+  MemoryItemSource,
+  RememberedEntry,
   TurnContext,
 } from "@clawtrate/core";
 import { sha256Hex, toBase64, utf8Bytes } from "@clawtrate/core";
-import { USER_TEMPLATES } from "@clawtrate/engine/memory-items";
+import { memoryItems, USER_TEMPLATES } from "@clawtrate/engine/memory-items";
 
 const hash = (revision: number) => `${revision}c7e9a4b`.repeat(8).slice(0, 64);
 
@@ -148,8 +151,12 @@ export function turnContext(name: string, unnamed = false): TurnContext {
   };
 }
 
+const DISK = "Keep the media box disk under 80% full.";
+
 type Kept = MemoryEntry & {
   /** Null for the profile, which every bot that uses it shares. */ botId: string | null;
+  /** The item as its file holds it, where that says more than its text. */
+  held?: string;
 };
 
 /**
@@ -159,7 +166,10 @@ type Kept = MemoryEntry & {
 export function memoryItemCommands(now: number) {
   const ago = (minutes: number) => now - minutes * 60_000;
   let ids = 0;
-  const kept = (fields: Omit<Kept, "id">): Kept => ({ id: `memory-${++ids}`, ...fields });
+  const kept = (fields: Omit<Kept, "id" | "revision">): Kept => {
+    ids += 1;
+    return { ...fields, id: `memory-${ids}`, revision: `revision-${ids}` };
+  };
   const items: Kept[] = [
     kept({
       botId: null,
@@ -189,7 +199,10 @@ export function memoryItemCommands(now: number) {
       botId: "otto",
       scope: "bot",
       file: "MEMORY.md",
-      text: "Keep the media box disk under 80% full.",
+      text: DISK,
+      // Of the call of `remember` it was saved by: its turn and its work item.
+      entryId: "turn-1/new",
+      held: "Keep the [media box](https://example.com/media-box) disk under `80%` full.",
       source: { by: "bot", botId: "otto", taskId: "agent:otto:disk-space", turnId: null },
       updatedAt: ago(4),
     }),
@@ -212,7 +225,9 @@ export function memoryItemCommands(now: number) {
       updatedAt: ago(186),
     }),
   ];
-  const shown = ({ botId: _bot, ...item }: Kept): MemoryEntry => item;
+  // What was forgotten, by its Undo, with where it stood.
+  const removed = new Map<string, { item: Kept; at: number }>();
+  const shown = ({ botId: _bot, held: _held, ...item }: Kept): MemoryEntry => item;
   const mine = (botId: string) => (item: Kept) => item.botId === null || item.botId === botId;
   const apply = async (
     command: Extract<
@@ -221,25 +236,41 @@ export function memoryItemCommands(now: number) {
         type:
           | "listMemoryItems"
           | "changeMemoryItem"
+          | "readMemoryItemSource"
+          | "editMemoryItemSource"
+          | "removeMemoryItem"
+          | "putMemoryItemBack"
+          | "readRememberedEntry"
           | "addMemoryItem"
           | "listProfileItems"
           | "changeProfileItem"
           | "addProfileItem";
       }
     >,
-  ): Promise<MemoryItems | void> => {
+  ): Promise<MemoryItems | MemoryItemSource | MemoryCut | RememberedEntry | void> => {
     // The profile alone is read and changed as a bot with nothing of its own would.
     if (command.type === "listProfileItems") return apply({ type: "listMemoryItems", botId: "" });
     if (command.type === "changeProfileItem")
       return apply({ ...command, type: "changeMemoryItem", botId: "" });
     if (command.type === "addProfileItem")
       return apply({ ...command, type: "addMemoryItem", botId: "", scope: "personal" });
-    const { botId } = command;
+    const botId = command.botId ?? "";
     if (command.type === "listMemoryItems")
       return { items: items.filter(mine(botId)).map(shown), unread: [] };
+    if (command.type === "readRememberedEntry") {
+      const saved = items.find((each) => each.entryId === `${command.turnId}/${command.itemId}`);
+      return saved
+        ? { state: "here", entry: shown(saved), ...(saved.text !== DISK && { changed: true }) }
+        : { state: "gone" };
+    }
     if (command.type === "addMemoryItem") {
-      const { scope, taskId, text, from } = command;
+      const { scope, taskId, from, typed } = command;
       const at = scope === "personal" ? null : botId;
+      const [note, other] = typed ? memoryItems(`- ${command.text}\n`) : [];
+      if (other) throw new Error("That would become more than one note, so it wasn't saved.");
+      if (typed && !note)
+        throw new Error("That can't be saved as a note. Change it and try again.");
+      const text = note?.text ?? command.text;
       if (items.some((item) => item.botId === at && item.scope === scope && item.text === text))
         return;
       items.push(
@@ -254,18 +285,45 @@ export function memoryItemCommands(now: number) {
                 ? "MEMORY.md"
                 : `memory/tasks/${taskId}.md`,
           text,
+          ...(note && { held: command.text }),
           source: from === undefined ? { by: "person" } : { by: "person", from },
           updatedAt: now,
         }),
       );
       return;
     }
+    if (command.type === "putMemoryItemBack") {
+      const was = removed.get(command.undo);
+      if (!was) throw new Error("This file changed since it was read.");
+      removed.delete(command.undo);
+      items.splice(was.at, 0, was.item);
+      return;
+    }
     const at = items.findIndex((item) => item.id === command.id && mine(botId)(item));
-    if (at < 0) throw new Error("That memory changed since it was listed.");
+    const item = items[at];
+    if (!item || ("revision" in command && command.revision !== item.revision))
+      throw new Error("That memory changed since it was listed.");
+    if (command.type === "readMemoryItemSource")
+      return { text: item.held ?? item.text, revision: command.revision };
+    if (command.type === "removeMemoryItem") {
+      items.splice(at, 1);
+      removed.set(item.id, { item, at });
+      return { undo: item.id, text: `- ${item.held ?? item.text}\n` };
+    }
+    if (command.type === "editMemoryItemSource") {
+      const [edited, other] = memoryItems(`- ${command.text}\n`);
+      if (other) throw new Error("That would become more than one note, so it wasn't saved.");
+      if (!edited) throw new Error("That can't be saved as a note. Change it and try again.");
+      const { text } = edited;
+      const source = { by: "person" } as const;
+      items[at] = kept({ ...item, text, held: command.text, source, updatedAt: now });
+      return;
+    }
     if (command.text === null) items.splice(at, 1);
+    else if (item.held !== undefined) throw new Error("Update Clawtrate to make this change.");
     else
       items[at] = kept({
-        ...items[at]!,
+        ...item,
         text: command.text,
         source: { by: "person" },
         updatedAt: now,

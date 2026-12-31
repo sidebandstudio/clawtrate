@@ -17,8 +17,10 @@ export const background = modifier("background");
 export const bold = modifier("bold");
 export const buttonStyle = modifier("buttonStyle");
 export const contentShape = modifier("contentShape");
+export const controlSize = modifier("controlSize");
 export const disabled = modifier("disabled");
 export const environment = modifier("environment");
+export const fixedSize = modifier("fixedSize");
 export const font = modifier("font");
 export const foregroundStyle = modifier("foregroundStyle");
 export const frame = modifier("frame");
@@ -49,7 +51,10 @@ export const tag = modifier("tag");
 export const textInputAutocapitalization = modifier("textInputAutocapitalization");
 export const textSelection = modifier("textSelection");
 export const tint = modifier("tint");
-export const shapes = { rectangle: () => ({ shape: "rectangle" }) };
+export const shapes = {
+  rectangle: () => ({ shape: "rectangle" }),
+  roundedRectangle: () => ({ shape: "roundedRectangle" }),
+};
 
 /** The first argument of a view's modifier, or undefined when it has none. */
 export const modifierOf = (props: { modifiers?: Modifier[] }, name: string) =>

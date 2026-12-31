@@ -39,23 +39,17 @@ async function reopen(
   query = "",
   place: { index: number; offset: number } | null = null,
 ) {
-  await openFixture(
-    page,
-    `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected${query}`,
-  );
-  // The chat drawn afresh from the kept view, as a new window draws it.
-  await page.evaluate(() =>
-    (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.setState((state) => {
-      (window as unknown as { liveState: ClawtrateState }).liveState = state;
-      return { ...state, transcripts: {} };
-    }),
-  );
-  await expect(page.getByTestId("transcript-turn")).toHaveCount(0);
-  await page.evaluate(
-    ({ key, chat, wait, at, place }) => {
-      const fixture = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
-      fixture.setState((drawn) => {
-        const state = (window as unknown as { liveState: ClawtrateState }).liveState;
+  const saved = {
+    key: KEY,
+    chat,
+    wait: { since: NOW.getTime() - waited, failed },
+    at: NOW.getTime() - 5 * 60_000,
+    place,
+  };
+  const restore = ({ key, chat, wait, at, place }: typeof saved) => {
+    function prepare(fixture: Fixture) {
+      fixture.setState((state) => {
+        (window as unknown as { liveState: ClawtrateState }).liveState = state;
         const kept = state.transcripts[key]!;
         const words = kept.items
           .filter((item) => item.role === "user" || item.role === "assistant")
@@ -70,7 +64,7 @@ async function reopen(
           }))
           .filter((item) => item.blocks.length > 0);
         return {
-          ...drawn,
+          ...state,
           tasksByBot: Object.fromEntries(
             Object.entries(state.tasksByBot).map(([bot, tasks]) => [
               bot,
@@ -120,15 +114,31 @@ async function reopen(
           },
         };
       });
-    },
-    {
-      key: KEY,
-      chat,
-      wait: { since: NOW.getTime() - waited, failed },
-      at: NOW.getTime() - 5 * 60_000,
-      place,
-    },
+    }
+    if (!chat)
+      return prepare((window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture);
+    Object.defineProperty(window, "clawtrateFixture", {
+      configurable: true,
+      set(fixture: Fixture) {
+        Object.defineProperty(window, "clawtrateFixture", {
+          value: fixture,
+          configurable: true,
+          writable: true,
+        });
+        prepare(fixture);
+      },
+    });
+  };
+  // With kept words, draw the saved view first. Drawing the live chat first
+  // would leave this window with a newer reading position than the saved one.
+  if (chat) await page.addInitScript(restore, saved);
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected${query}`,
   );
+  // Without kept words, let the fixture finish its automatic first read before
+  // removing the transcript, or that read would fill the empty chat.
+  if (!chat) await page.evaluate(restore, saved);
 }
 
 /** The machine answers: connected, then its bot list, then this task's own read. */

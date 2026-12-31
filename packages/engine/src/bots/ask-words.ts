@@ -1,7 +1,8 @@
 // What a bot's Rules page says of its Ask first list (`packages/ui/src/bots/rule-words.ts`) and a bot
 // says too when it adds to its own (`tools/access-settings.ts`), once for both; so too why a bot
-// can't go to a computer whose Clawtrate can't ask yet, and what its chat says once it has moved
-// here from one. It imports nothing, so an app reads it without Node.
+// can't go to a computer whose Clawtrate can't ask yet, what its chat says once it has moved here from
+// one, and what its first chat says it does by itself. It imports nothing, so an app reads it
+// without Node.
 
 import type { BotAgent } from "../wire/frames.ts";
 
@@ -247,6 +248,67 @@ export function botMovedLine(
       ? ""
       : ` ${name}'s runs don't start yet, because asking before changes doesn't work with ${notYet} on Windows.${everybody ? "" : ` ${ways}`}`;
   return `${name} moved here${moved} ${asks}${rest}.${waits}`;
+}
+
+/**
+ * Whether a bot on `agent` that asks before changes asks before every command, also one that changes
+ * nothing. OpenCode does, and nothing can be allowed for good there.
+ */
+export const asksEveryCommand = (agent: string | undefined): boolean => agent === "opencode";
+
+/**
+ * Which commands a bot that asks before changes asks about, by its agent, after "asks before it
+ * changes …, or": in its first chat, beside its switch and where it is made a team's lead. `isNew`:
+ * the bot isn't made yet, so nothing was allowed.
+ */
+export const asksAboutCommands = (agent: string, isNew = false): string => {
+  if (asksEveryCommand(agent)) return "runs a command";
+  return `runs a command that changes something${isNew ? "" : ", unless that was already allowed"}`;
+};
+
+/**
+ * What the first chat with the bot `name` says it does by itself and when it asks, as it is set: by
+ * its setting, what its agent asks about and its rules. For a bot held to its setting alone, never
+ * for one on an agent that decides by itself when it asks. `kept`: the line stays in the chat as it
+ * is, so what it says of asking holds only with the setting on, which it names.
+ */
+export function doesByItself(
+  name: string,
+  {
+    permissions,
+    agent,
+    rules,
+    askFirst = [],
+    kept,
+  }: {
+    permissions: "full" | "ask";
+    agent: string;
+    rules?: { readonly deny: readonly string[]; readonly writeOnly?: readonly string[] } | null;
+    askFirst?: readonly string[];
+    kept?: true;
+  },
+): string {
+  const deny = rules?.deny ?? [];
+  const ruled = deny.length > 0 || rules?.writeOnly !== undefined || askFirst.length > 0;
+  if (permissions === "full") {
+    const does = ruled
+      ? "works without asking, but its rules can still stop it or make it ask"
+      : "can read and change files and run commands without asking";
+    return `${name} ${does}. Some things, such as deleting a bot, still need a yes.`;
+  }
+  // OpenCode allows external directories and Codex's read-only sandbox allows reads outside
+  // the folder. Some files still ask, so never promise all of them.
+  let does = "can answer by itself";
+  if (!deny.includes("Read")) {
+    does =
+      agent === "opencode" || agent === "codex"
+        ? "can answer by itself and read most files on the computer it runs on"
+        : "can answer and read most files in its folder by itself";
+  }
+  const asks = `before it changes files or ${asksAboutCommands(agent)}.${ruled ? " Its rules can also stop it or make it ask." : ""}`;
+  return kept
+    ? `With Ask before changes on, ${name} ${does}, and asks ${asks}`
+    : `${name} ${does}. It asks ${asks}`;
 }
 
 /** Claude Code's tools that write a file: denying all of them holds the bot's writes too. */

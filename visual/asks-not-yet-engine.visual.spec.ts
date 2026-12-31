@@ -136,6 +136,44 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, `asks-not-yet-settings-${theme}-${size.name}.png`);
       });
 
+      test("#6247: Duplicate checks whether the bot can ask on its own computer", async ({
+        page,
+      }) => {
+        await openFixture(page, PANE, theme);
+        await onWindows(page);
+        const there = (limited: boolean) =>
+          page.evaluate((limited) => {
+            (window as unknown as Host).clawtrateFixture.setState((state) => ({
+              ...state,
+              botsElsewhere: true,
+              bots: state.bots.map((each) =>
+                each.id === "otto"
+                  ? { ...each, worksOn: "air", createdAt: 1, botSequence: 1 }
+                  : each,
+              ),
+              workMachines: [
+                {
+                  id: "air",
+                  name: "Air",
+                  connected: true,
+                  lastSeenAt: 0,
+                  canDuplicate: true,
+                  ...(limited && { asksNotYet: { agents: ["opencode"], limited: true as const } }),
+                },
+              ],
+            }));
+          }, limited);
+        await there(false);
+        await page.getByRole("button", { name: "Duplicate…" }).click();
+        const dialog = page.getByTestId("duplicate-bot");
+        await expect(dialog.getByTestId("copy-send")).toBeEnabled();
+        await there(true);
+        await expect(dialog.getByTestId("copy-send")).toBeDisabled();
+        await expect(dialog.getByTestId("copy-not-yet")).toHaveText(
+          fullNotAllowedLine("OpenCode", "Otto"),
+        );
+      });
+
       test("Duplicate of a bot that asks says why it can't be made, and isn't offered", async ({
         page,
       }) => {
@@ -166,7 +204,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           await picture(page, `asks-not-yet-run-${name}-${theme}-${size.name}.png`);
         });
 
-      test("New bot shows Ask me first turned off with the reason, and Create waits for the choice", async ({
+      test("New bot shows Ask me first turned off with the reason, and what working without asking means", async ({
         page,
       }) => {
         await openFixture(page, CHAT, theme);
@@ -177,21 +215,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes.");
         await dialog.getByRole("button", { name: "Next" }).click();
         await dialog.getByRole("radio", { name: /^OpenCode/ }).click();
-        const why = dialog.getByText(line("Viral"));
-        await expect(why).toBeVisible();
+        const why = dialog.getByText(FACT);
+        await expect(why).toHaveText(FACT);
         const off = dialog.getByRole("radio", { name: "Ask me first" });
         const free = dialog.getByRole("radio", { name: "Let it work without asking" });
         await expect(off).toBeDisabled();
         const color = (choice: typeof off) =>
           choice.evaluate((element) => getComputedStyle(element).color);
         expect(await color(off), "it looks turned off").not.toBe(await color(free));
-        await expect(dialog.getByTestId("create")).toBeDisabled();
+        await expect(free).toBeChecked();
+        await expect(dialog.getByTestId("create")).toBeEnabled();
         await why.scrollIntoViewIfNeeded();
         await picture(page, `asks-not-yet-new-bot-${theme}-${size.name}.png`);
-        await free.click();
-        await expect(why).toHaveCount(0);
-        await expect(dialog.getByText(FACT)).toBeVisible();
-        await expect(dialog.getByTestId("create")).toBeEnabled();
       });
 
       test("a bot from a file is added only once the person chooses, with Ask me first turned off", async ({

@@ -16,17 +16,16 @@
         - button "Morning digest, Marlow, Weekdays, next run tomorrow 8:00 AM, last today, waiting for spare laptop":
           - time: 8:00 AM
           - text: Morning digest Marlow · Weekdays · Waiting for Spare laptop
-        - switch "Morning digest runs on schedule" [checked]
-        - button "More for Morning digest"
-  - region "Paused":
-    - heading "Paused" [level=2]
+        - switch "Morning digest, Marlow, runs on schedule" [checked]
+        - button "More for Morning digest, Marlow"
+  - region "No next run":
+    - heading "No next run" [level=2]
     - list:
       - listitem:
-        - button "Plan the week, Pip, paused, Once, Nov 16, 2026, waiting for spare laptop":
+        - button "Plan the week, Pip, Once, Nov 16, 2026 at 4:40 PM, no next run, waiting for spare laptop":
           - time: 4:40 PM
           - text: Plan the week Pip · Once, Nov 16, 2026 · Waiting for Spare laptop
-        - switch "Plan the week runs on schedule"
-        - button "More for Plan the week"
+        - button "More for Plan the week, Pip"
   - region "Start from a template":
     - heading "Start from a template" [level=2]
     - button "Use the Reading roundup template":

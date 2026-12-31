@@ -9,43 +9,26 @@ import { Dialog } from "./bots/Dialog.tsx";
 import { ChevronIcon, CloseIcon } from "./icons.tsx";
 import { OTHER_WORDS } from "./OtherComputer.tsx";
 import { OpenSettings } from "./settings-close.ts";
+import { whoMaySee } from "./team-chat/at-team.ts";
+import { TEAM_CHAT_WORDS } from "./team-chat/words.ts";
 import { TitleHome } from "./TitleHome.tsx";
 import "./team-chat.css";
+
+export { TEAM_CHAT_WORDS };
 
 /** The faces a heading has room for, more where it doesn't say who leads. The sheet has every bot. */
 const FACES = { lead: 3, open: 5 } as const;
 
-export const TEAM_CHAT_WORDS = {
-  who: "Who can see this?",
-  leads: (lead: string) => `${lead} leads`,
-  /**
-   * Who reads what a person writes. In a chat through the lead, what the other bots see is true for
-   * every bot in it, one asked by another helper too.
-   */
-  sees: (lead: string, goal: boolean, route: TeamChat["route"]) =>
-    [
-      `Your messages go to ${lead}, or to the bot you name with @.`,
-      route === "lead"
-        ? `Each other bot sees only what it's asked${goal ? ", the goal" : ""} and its own part.`
-        : "Everyone on the team reads what is said here, including what a bot found in your accounts.",
-      "Joining shares no logins, accounts, memory or other chats.",
-    ]
-      .filter(Boolean)
-      .join(" "),
-  stop: (team: string) => `Stop everyone in ${team}`,
-  stopping: "Stopping everyone…",
-  stoppingSaid: (team: string) => `Stopping everyone in ${team}`,
-  notStopped: (team: string) => `Couldn't stop everyone in ${team}.`,
-} as const;
-
 export function TeamHeading({
   team,
+  name = team.name,
   chat,
   lead,
   machine,
   savedAt,
 }: {
   team: BotTeam;
+  name?: string;
   chat: TeamChat;
   /** The chat's own bot. */
   lead: Bot;
@@ -57,7 +40,7 @@ export function TeamHeading({
   const bots = useClawtrateSelector((state) => state.bots);
   const rows = teamChatRows(team, chat, bots);
   const leads = TEAM_CHAT_WORDS.leads(lead.name);
-  const words = [team.name, leads, machine].filter((each) => each !== undefined);
+  const words = [name, leads, machine].filter((each) => each !== undefined);
   return (
     <>
       <button
@@ -82,9 +65,9 @@ export function TeamHeading({
             ))}
         </span>
         {machine === undefined ? (
-          <bdi className="title-pill-name">{team.name}</bdi>
+          <bdi className="title-pill-name">{name}</bdi>
         ) : (
-          <TitleHome name={team.name} home={machine} />
+          <TitleHome name={name} home={machine} />
         )}
         {/* In an open chat every answer has its bot's name over it. */}
         {chat.route === "lead" && <span className="title-pill-task">{leads}</span>}
@@ -96,13 +79,7 @@ export function TeamHeading({
         <ChevronIcon />
       </button>
       {open && (
-        <WhoCanSee
-          team={team}
-          route={chat.route}
-          rows={rows}
-          lead={lead}
-          onClose={() => setOpen(false)}
-        />
+        <WhoCanSee team={team} chat={chat} rows={rows} lead={lead} onClose={() => setOpen(false)} />
       )}
     </>
   );
@@ -110,19 +87,20 @@ export function TeamHeading({
 
 function WhoCanSee({
   team,
-  route,
+  chat,
   rows,
   lead,
   onClose,
 }: {
   team: BotTeam;
-  route: TeamChat["route"];
+  chat: TeamChat;
   rows: ReturnType<typeof teamChatRows>;
   lead: Bot;
   onClose: () => void;
 }) {
   const id = useId();
   const canManage = useClawtrateSelector((state) => state.connection.canManage);
+  const members = team.members.map((member) => member.botId);
   const openSettings = useContext(OpenSettings);
   return (
     <Dialog
@@ -149,7 +127,15 @@ function WhoCanSee({
         </header>
         <div className="b-body">
           <p className="b-hint" id={`${id}-sees`}>
-            {TEAM_CHAT_WORDS.sees(lead.name, team.goal !== null, route)}
+            {TEAM_CHAT_WORDS.sees(
+              lead.name,
+              team.goal !== null,
+              chat.route,
+              whoMaySee(chat.botIds, members),
+            )}
+          </p>
+          <p className="b-group" aria-hidden="true" style={{ overflowWrap: "anywhere" }}>
+            Bots in <bdi>{team.name}</bdi>
           </p>
           <ul className="team-who-bots" aria-label={`Bots in ${team.name}`}>
             {rows.map((row) => (
@@ -174,7 +160,7 @@ function WhoCanSee({
                 className="button"
                 onClick={() => {
                   onClose();
-                  openSettings("teams");
+                  openSettings("teams", false, team.id);
                 }}
               >
                 Bot teams

@@ -527,7 +527,10 @@ describe("OpenCode's free models", () => {
     // OpenCode didn't say: a model the terms name, and one named free.
     expect(line("big-pickle")).toBe("Free. Its maker may use your chats.");
     expect(line("new-one-free")).toBe("Free. Its maker may use your chats.");
-    expect(line("new-one")).toBeUndefined();
+    expect(line("new-one")).toBe(
+      "OpenCode didn't say what it costs. Its maker may use your chats.",
+    );
+    expect(line("new-one", false)).toBeUndefined();
     expect(freeModelLine({ id: "local/new-one-free" })).toBeUndefined();
     // No longer free.
     expect(line("big-pickle", false)).toBeUndefined();
@@ -544,6 +547,9 @@ describe("OpenCode's free models", () => {
       `${line} Don't send anything private.`,
     );
     expect(pick("opencode/big-pickle", false)).toBeUndefined();
+    expect(pick("opencode/new-one")).toBe(
+      "OpenCode didn't say what it costs. The model's maker may use your chats.",
+    );
     expect(pick("bravo/large")).toBeUndefined();
   });
 

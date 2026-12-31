@@ -1,4 +1,6 @@
 import { gatewayStamp, validTimeZone } from "@clawtrate/core";
+import { DatePicker, Host } from "@expo/ui/swift-ui";
+import { disabled, labelsHidden, tint } from "@expo/ui/swift-ui/modifiers";
 import { useMemo, useState } from "react";
 import { Pressable, Switch, TextInput, View } from "react-native";
 import {
@@ -18,7 +20,7 @@ import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import type { ChatRow } from "../transcript.ts";
 import { RequestFrame } from "./QuestionCard.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, NATIVE_ACCENT, Txt } from "./ui.tsx";
 
 export function BriefProposal({
   row,
@@ -29,7 +31,7 @@ export function BriefProposal({
 }) {
   const { send, session, redact, readOn } = useRuntime();
   const { connection, routines, transcripts } = useClawtrateState();
-  const { c } = useTheme();
+  const { c, scheme } = useTheme();
   const items = transcripts[taskKey]?.items;
   const connected =
     connection.status === "connected" &&
@@ -83,6 +85,8 @@ export function BriefProposal({
     },
   };
   const query = choice.tz.trim().toLowerCase();
+  const at = /^([01]\d|2[0-3]):([0-5]\d)$/u.exec(choice.time);
+  const pad = (value: number) => String(value).padStart(2, "0");
   return (
     <RequestFrame testID="proposal">
       <Txt weight="strong" size={S["text-lg"]} accessibilityRole="header">
@@ -148,16 +152,21 @@ export function BriefProposal({
               );
             })}
           </View>
-          <Txt weight="medium">Time (24-hour, HH:MM)</Txt>
-          <TextInput
-            {...field}
-            testID="proposal-time"
-            accessibilityLabel="Time, 24-hour"
-            keyboardType="numbers-and-punctuation"
-            value={choice.time}
-            onChangeText={(time) => set({ time })}
-            onBlur={() => set({ time: choice.time.trim().replace(/^(\d):(\d\d)$/u, "0$1:$2") })}
-          />
+          <Txt weight="medium">Time</Txt>
+          {/* Unlike the editor's form, the chat's list passes the screen's safe area to the picker,
+          which the system would then draw lower than the space laid out for it. */}
+          <Host matchContents ignoreSafeArea="all" colorScheme={scheme}>
+            <DatePicker
+              testID="proposal-time"
+              title="Time"
+              displayedComponents={["hourAndMinute"]}
+              {...(at && { selection: new Date(2000, 0, 1, Number(at[1]), Number(at[2])) })}
+              onDateChange={(date) =>
+                set({ time: `${pad(date.getHours())}:${pad(date.getMinutes())}` })
+              }
+              modifiers={[labelsHidden(), tint(NATIVE_ACCENT), disabled(busy)]}
+            />
+          </Host>
           <Txt weight="medium">Time zone</Txt>
           <TextInput
             {...field}
