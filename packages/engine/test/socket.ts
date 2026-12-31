@@ -28,9 +28,11 @@ export function keepFolderHelper(): void {
   if (process.platform !== "win32") return;
   let close: (() => Promise<void>) | undefined;
   beforeAll(async () => {
-    const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
-    close = await prepareFolderReads();
-  });
+    const { afterFolderRequests, prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+    close = prepareFolderReads();
+    await afterFolderRequests(() => undefined);
+    // PowerShell may take 30 seconds to start, and a hook has 10 of its own.
+  }, 40_000);
   afterAll(() => close?.());
 }
 

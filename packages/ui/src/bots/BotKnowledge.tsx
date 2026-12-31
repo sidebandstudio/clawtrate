@@ -34,7 +34,6 @@ import { holdWords } from "../unsent-here.ts";
 import {
   blank,
   fileReplacement,
-  firstLine,
   giveProblem,
   giveReference,
   knowledgeItems,
@@ -48,6 +47,7 @@ import {
   stepsNameOf,
   STEPS_WHEN_MAX,
   typed,
+  whenOf,
   type Confirm,
   type Draft,
   type ListedFile,
@@ -192,6 +192,7 @@ export function KnowledgePage({
   announce,
   onBack,
   activity,
+  filesRev,
   show,
   onShow,
   changes,
@@ -211,6 +212,8 @@ export function KnowledgePage({
    * changes it, and each change reads the list again, so what is listed follows the chat beside it.
    */
   activity: string;
+  /** The bot's `filesRev`: another once what is listed changed, on any device. */
+  filesRev?: number | undefined;
   /** A file to open now, asked for from under an answer that read it; `onShow` once it is opening. */
   show: { name: string } | null;
   onShow: () => void;
@@ -284,7 +287,17 @@ export function KnowledgePage({
     return () => {
       live = false;
     };
-  }, [list, online, visible, connection.connectedAt, reads, gives.answered, activity]);
+  }, [
+    list,
+    online,
+    visible,
+    connection.connectedAt,
+    reads,
+    gives.answered,
+    activity,
+    filesRev,
+    connection.profileRev,
+  ]);
   // A file's confirmation says it goes with the next message, so it goes when the bot's tasks
   // next change.
   useEffect(() => setDone((was) => (was?.use === "file" ? null : was)), [activity]);
@@ -318,7 +331,7 @@ export function KnowledgePage({
 
   const stamp = () => screenStamp(bridge, shownStamp(connection));
   const shownStepsName = stepsName ?? stepsNameOf(file);
-  const shownWhen = stepsWhen ?? firstLine(text);
+  const shownWhen = stepsWhen ?? whenOf(text);
   // What the chosen way can't do. A word, not a hook, but named like one: the lint's rules of
   // hooks want it called on every render, not only when the give form is drawn.
   const limit = useLimit(use, name);

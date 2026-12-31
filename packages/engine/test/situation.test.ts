@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import {
   CodexAdapter,
   ScriptedAgent,
@@ -7,7 +8,7 @@ import {
   type ScriptStep,
   type TurnInput,
 } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   ASKS_FIRST_TEXT,
@@ -1043,6 +1044,44 @@ describe("a bot through the engine", () => {
     expect(told[1]).toContain("started by the check-in");
     for (const words of [NAMED_FILE_TEXT, TRASH_TEXT, FIGURES_TEXT])
       expect(told.map((text) => count(text, words))).toEqual([1, 1]);
+  });
+
+  it("#8756: a very long chat is not read whole for a run, a new session or what its bot gets", async () => {
+    const readsIn = async (count: number) => {
+      const e = await engineWith(2);
+      const botId = await e.bot("Ada", "Keeps the books.");
+      // The engine locks its record for itself, so the messages are written through its own handle.
+      const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+      const { made } = await e.command("task.create", { botId, title: "Books" });
+      const db = prepare.mock.contexts[0] as DatabaseSync;
+      prepare.mockRestore();
+      const taskId = (made as string[])[0] as string;
+      db.prepare(
+        `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < :count)
+         INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_at)
+         SELECT 'm-' || i, :taskId, iif(i % 2, 'person', 'bot'), 'Words', 'whole', i, i, i FROM n`,
+      ).run({ count, taskId });
+      await followTask(e, taskId);
+      const all = vi.spyOn(StatementSync.prototype, "all");
+      try {
+        await e.send(taskId, "Hi");
+        await e.send(taskId, "And now?");
+        e.peer.send({ t: "read", id: "gets", kind: "task.context", payload: { botId, taskId } });
+        expect(await e.until((frame) => frame.id === "gets")).toMatchObject({ ok: true });
+        expect(e.agent.opened[0]?.instructions).toContain("started by the person");
+        const read = all.mock.results.map(({ value }) => (value as unknown[]).length);
+        const late = all.mock.contexts.filter((statement) =>
+          (statement as StatementSync).sourceSQL.startsWith("SELECT late.*"),
+        );
+        return { rows: read.reduce((sum, rows) => sum + rows, 0), late: late.length };
+      } finally {
+        all.mockRestore();
+      }
+    };
+    const short = await readsIn(300);
+    // Each run goes through its chat once for the replies that came back late.
+    expect(short.late).toBe(2);
+    expect(await readsIn(4000)).toEqual(short);
   });
 
   it("says a task a check-in started was started by it", async () => {

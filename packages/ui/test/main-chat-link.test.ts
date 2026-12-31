@@ -6,6 +6,7 @@ import { expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, type CardEnv } from "../src/cards/context.tsx";
 import { Markdown } from "../src/Markdown.tsx";
+import { wordsToCopy } from "../src/words-to-copy.ts";
 
 it("#8638: a reply opens only its own listed main chat, never a name or command from Markdown", () => {
   const bot = { id: "pip", name: "Pip", createdAt: 1 };
@@ -60,4 +61,8 @@ it("#8638: a reply opens only its own listed main chat, never a name or command 
   env.taskKey = "home";
   env.transcript = { ...env.transcript, sessionKey: "home" };
   expect(draw()).not.toContain("<button");
+});
+
+it("#8638: Copy gives the words of the link to the main chat without its address", () => {
+  expect(wordsToCopy(`Ask me there. ${MAIN_CHAT_MARKDOWN}`)).toBe("Ask me there. Open main chat");
 });

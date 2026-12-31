@@ -185,3 +185,9 @@ it("#6453: a verse and a long reply keep each short line on display and in Copy"
     );
   }
 });
+
+it("#8741: a raised or lowered number stays one in Copy", () => {
+  expect(htmlOfMarkdown("10<sup>3</sup> L of H<sub>2</sub>O", readReplyTags, false, true)).toBe(
+    "<p>10<sup>3</sup> L of H<sub>2</sub>O</p>",
+  );
+});

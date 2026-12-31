@@ -268,7 +268,7 @@ it("#7319: a no is kept over a restart and can be changed, for an engine with no
   expect((await shellOf(peer)).copied).toBe("not-here");
   expect(await run(runStatus)).not.toContain("not-here");
   expect(String((await command(peer, "task.create", { botId: "ada" })).reason)).toContain(
-    "Settings › Computers",
+    "until you let them work there",
   );
   expect(await run((options) => runCopied(options, true))).toContain("work on this computer now");
   await until(peer, ({ t, copied }) => t === "shell" && copied === undefined);
