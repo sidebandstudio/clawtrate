@@ -1191,6 +1191,15 @@ describe("a message scheduled in a bot team's chat", () => {
       expect(page.gone.closed).toBe(0);
     });
 
+  it("#7561: the reminder above Create points to this chat without repeating the team", async () => {
+    const page = await schedule();
+    expect(textOf(page.byId("routine-team-chat")[0]!)).toContain("Homes: Pip leads, with June.");
+    const summary = textOf(page.byId("routine-summary")[0]!);
+    expect(summary).toContain("The next answer will be in this team chat.");
+    expect(summary).not.toContain("Weekend plans");
+    expect(summary).not.toContain("June");
+  });
+
   it("#6499: the form names this chat, its team, who leads and who else is in it, and sends nothing until Create", async () => {
     const page = await schedule();
     expect(page.text()).toContain("In this chat: “Weekend plans”");
