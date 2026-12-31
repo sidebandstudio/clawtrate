@@ -185,6 +185,7 @@ export function macComputer(
   use?: ReadInputUse,
   /** A bot looks again once another window is where its input goes. Without it that goes unseen. */
   last?: AskLast,
+  warnRelease?: () => void,
 ): ComputerHost {
   /** What the last question before an input said of the Mac's use, for the watch to take in. */
   let said: InputUse | undefined;
@@ -204,8 +205,11 @@ export function macComputer(
   // Kept when only the driver ends: what it goes by is no newer for that.
   let look: Look | undefined;
   let active: AbortController | undefined;
+  /** Until the action in `active` has ended, which can be a moment after it was stopped. */
+  let ending: Promise<void> | undefined;
   /** Until each driver closed here is gone. */
   let leaving: Promise<unknown> | undefined;
+  let releaseFailed = false;
   // Set by a run's first action, even one that fails. A driver can start again within the run, so
   // only the end of the run clears it.
   let begun = false;
@@ -215,8 +219,13 @@ export function macComputer(
     driver?.close();
     driver = picture = undefined;
     if (!gone) return;
-    const all: Promise<void> = Promise.all([leaving, gone]).then(() => {
+    const all: Promise<void> = Promise.all([leaving, gone]).then(([, release]) => {
       if (leaving === all) leaving = undefined;
+      if (release === "unconfirmed") {
+        look = undefined;
+        releaseFailed = true;
+        warnRelease?.();
+      }
     });
     leaving = all;
   }
@@ -336,11 +345,25 @@ export function macComputer(
       untold = 0;
       close();
     },
+    async released() {
+      await leaving;
+      return !releaseFailed;
+    },
     async perform(action, signal, until): Promise<ComputerResult> {
-      // An answer after a stop says that nothing more goes in: whoever stopped it waits for one.
+      // An answer after a stop says that nothing more goes in: whoever stopped it waits for one. The
+      // stopped action can still wait for the Mac's own answer, which says nothing about a release.
+      while (active?.signal.aborted) await ending;
       if (leaving) await leaving;
+      // Take control asks for a check after interrupting the driver. Refuse that handoff. While the
+      // bot's run goes on, its own steps are refused too, and leave that answer for Take control.
+      if (releaseFailed) {
+        if (viewer || !begun || action.action === "check") releaseFailed = false;
+        return { status: "failed" };
+      }
       if (active || signal.aborted) return { status: "failed" };
       active = new AbortController();
+      const { promise, resolve: ended } = Promise.withResolvers<void>();
+      ending = promise;
       const stop = AbortSignal.any([signal, active.signal]);
       signal.addEventListener("abort", close, { once: true });
       const started = macTime();
@@ -589,6 +612,7 @@ export function macComputer(
       } finally {
         signal.removeEventListener("abort", close);
         active = undefined;
+        ended();
       }
     },
   };
@@ -645,6 +669,7 @@ export function appComputer(
   open: (url: string) => Promise<void>,
   userStopped?: () => void,
   held?: HeldKeyboard,
+  warnRelease?: () => void,
 ): ComputerHost {
   const preview = screenPreview(join(helpers, "ClawtrateConsole"), userStopped);
   const helper = macPipe(join(helpers, "ClawtrateConsole"), "input");
@@ -676,6 +701,7 @@ export function appComputer(
     keyboardOf(held, helper),
     inputUse(helper),
     askLast(helper),
+    warnRelease,
   );
   return {
     perform: host.perform,

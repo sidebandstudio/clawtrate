@@ -1191,6 +1191,19 @@ const helpers = () => join(process.resourcesPath, "..", "Helpers");
 /** `false`: a look, never macOS's own question. */
 const accessible = () => systemPreferences.isTrustedAccessibilityClient(false);
 
+/** Stop can end the session before the driver reports back. Tell the person at this Mac too. */
+function warnRelease() {
+  void dialog
+    .showMessageBox({
+      type: "warning",
+      message: "Clawtrate couldn't confirm that the keys and mouse buttons were released.",
+      detail:
+        "Check the keyboard and mouse before you continue. Clawtrate won't try to release them again.",
+      buttons: ["OK"],
+    })
+    .catch(() => {});
+}
+
 function localComputer(stopped?: () => void) {
   return appComputer(
     APP_ID,
@@ -1199,6 +1212,7 @@ function localComputer(stopped?: () => void) {
     (url) => shell.openExternal(url),
     stopped,
     keyboard,
+    warnRelease,
   );
 }
 
@@ -2738,7 +2752,8 @@ const computer =
         (socket, ended) =>
           acceptComputer(
             socket,
-            (stop) => botComputer(installedComputer(APP_ID, helpers(), stop, keyboard)),
+            (stop) =>
+              botComputer(installedComputer(APP_ID, helpers(), stop, keyboard, warnRelease)),
             macActivity,
             ended,
           ),

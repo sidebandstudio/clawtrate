@@ -25,6 +25,7 @@ export function installedComputer(
   helpers: string,
   userStopped: () => void,
   held?: HeldKeyboard,
+  warnRelease?: () => void,
 ): ComputerHost {
   const helper = { paired: join(helpers, "ClawtrateConsole") };
   const start = (signal: AbortSignal) =>
@@ -85,9 +86,11 @@ export function installedComputer(
       viewer ? undefined : keyboardOf(held, probe),
       viewer ? undefined : use,
       viewer ? undefined : askLast(probe),
+      warnRelease,
     );
     return {
       perform: host.perform,
+      ...(host.released && { released: host.released }),
       close() {
         probe.close();
         sharing?.close();

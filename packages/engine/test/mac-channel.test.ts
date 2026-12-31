@@ -266,6 +266,75 @@ it("#6835: after a stop the Mac answers only once the driver it closed is gone",
   expect(answered).toHaveBeenCalledWith({ status: "ready" });
 });
 
+it.each([
+  ["lets Take control go on", undefined, "ready"],
+  ["refuses it if the release isn't confirmed", "unconfirmed", "failed"],
+] as const)(
+  "#7298: a stop while the Mac is still being asked waits for that action's end, then %s",
+  async (_, release, status) => {
+    const asked = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<void>();
+    let slow = false;
+    const call = vi.fn<Driver["call"]>(async () => {
+      const size = { screen_width: 600, screen_height: 400, scale_factor: 1 };
+      return { details: { ...size, screenshot_width: 600, screenshot_height: 400 }, png: "p" };
+    });
+    const host = macComputer(
+      async () => {
+        if (slow) {
+          slow = false;
+          asked.resolve();
+          await answer.promise;
+        }
+        return "ready";
+      },
+      async () => true,
+      async () => ({ call, close: vi.fn(), gone: Promise.resolve(release) }),
+    );
+    await host.perform(shot, signal);
+    slow = true;
+    const stop = new AbortController();
+    const pressing = host.perform(key, stop.signal);
+    await asked.promise;
+    stop.abort();
+    const answered = vi.fn();
+    const check = host.perform({ action: "check" }, signal).then(answered);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    // Its driver is gone by now.
+    expect(answered).not.toHaveBeenCalled();
+    answer.resolve();
+    expect(await pressing).toEqual(failed);
+    await check;
+    expect(answered).toHaveBeenCalledWith({ status });
+    expect(call.mock.calls.map(([name]) => name)).toEqual(["get_desktop_state"]);
+  },
+);
+
+it("#7298: an older app never gets a release request or confirms another controller's release", async () => {
+  const [socket, peer] = duplexPair();
+  const engine = linkedComputer(vi.fn(), () => socket);
+  const active = actor();
+  let requests = "";
+  peer.on("data", (part: Buffer) => {
+    requests += part.toString();
+    const bind = requests.split("\n").find((line) => line.includes('"op":"bind"'));
+    if (!bind || requests.includes('"op":"close"')) return;
+    const { id } = JSON.parse(bind) as { id: number };
+    peer.write(JSON.stringify({ id, result: picture }) + "\n");
+  });
+  engine.activity!(active);
+  peer.write('{"version":1}\n');
+  const lease = engine.controller!();
+  expect(await lease.perform(shot, signal)).toEqual(picture);
+  lease.close();
+  expect(await lease.released!()).toBe(false);
+  await vi.waitFor(() => expect(requests).toContain('"target":"control"'));
+  expect(requests).not.toContain('"op":"release"');
+  expect(active.stop).not.toHaveBeenCalled();
+  engine.activity!(null);
+  peer.destroy();
+});
+
 it("#3348: a handoff cancels the previous driver before binding the next one", async () => {
   const held = Promise.withResolvers<ComputerResult>();
   const started = Promise.withResolvers<AbortSignal>();

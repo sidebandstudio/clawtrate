@@ -36,6 +36,8 @@ const char *previewBlocked(CGDirectDisplayID display, BOOL includeApp) {
 }
 
 #ifndef ENGINE_HOST
+#import "release-input.h"
+
 extern int watchSession(CGDirectDisplayID display) API_AVAILABLE(macos(13.0));
 extern int watchDisplay(CGDirectDisplayID display, BOOL full, BOOL includeApp) API_AVAILABLE(macos(13.0));
 
@@ -62,6 +64,8 @@ int main(int argc, char *argv[]) {
 #endif
         } else if (argc > 2) return 1;
         const char *role = argc > 1 ? argv[argc - 1] : NULL;
+        if (!paired && role && !strcmp(role, "release"))
+            return appParent() && unlocked() && AXIsProcessTrusted() ? releaseInput() : 1;
         if (!paired && role && !strcmp(role, "input")) {
             fromApp = appParent();
             return answerInputs();

@@ -33,7 +33,7 @@ function setup(route: "direct" | "linked" = "direct") {
   const host: ComputerHost = {
     perform: vi.fn(),
     close: vi.fn(),
-    controller: () => ({ perform, close }),
+    controller: () => ({ perform, close, released: () => true }),
     preview,
   };
   const pause = vi.fn<() => Promise<ComputerResult> | undefined>();
@@ -212,6 +212,160 @@ it("#3348: the newest press wins without resuming the bot or carrying over an ol
   expect(paused.aborted).toBe(true);
   expect(view.held()).toBeUndefined();
 });
+
+const releaseRefusal = {
+  refused: "The Mac couldn't confirm that the keys and mouse buttons were released.",
+};
+
+async function dragging(route: "direct" | "linked", reports = true) {
+  const s = setup(route);
+  const next = new AbortController();
+  const down = Promise.withResolvers<void>();
+  const closing = Promise.withResolvers<void>();
+  const up = Promise.withResolvers<boolean>();
+  const released = vi.fn(() => {
+    closing.resolve();
+    return up.promise;
+  });
+  const controller = vi.fn(() => ({
+    perform: s.perform,
+    close: s.close,
+    ...(reports && { released }),
+  }));
+  s.host.controller = controller;
+  const activity = vi.fn<NonNullable<ComputerHost["activity"]>>();
+  s.host.activity = activity;
+  const frame = await s.take();
+  await s.read(true, next.signal);
+  s.perform.mockImplementationOnce(async (_, signal) => {
+    down.resolve();
+    await new Promise<void>((resolve) =>
+      signal.addEventListener("abort", () => resolve(), { once: true }),
+    );
+    return { status: "failed" };
+  });
+  const drag = s.input(frame, { action: "drag", x: 0, y: 0, to_x: 0.5, to_y: 0.5 });
+  await down.promise;
+  return { ...s, next, drag, controller, closing: closing.promise, up, released, activity };
+}
+
+for (const route of ["direct", "linked"] as const) {
+  it(`#7298: a second device waits for the ${route} drag to release before binding or acting`, async () => {
+    const s = await dragging(route);
+    const pause = s.view.held()!;
+    const taking = s.set(true, s.next.signal);
+    await s.closing;
+    expect(await s.drag).toEqual(denied);
+    expect(s.controller).toHaveBeenCalledOnce();
+    expect(s.view.held()).toBe(pause);
+    const waiting = await s.read(true, s.next.signal);
+    expect(waiting).toMatchObject({ occupied: true });
+    expect(waiting.frameId).toBeUndefined();
+    expect(await s.input(waiting.frameId, click, s.next.signal)).toEqual(denied);
+    s.up.resolve(true);
+    expect(await taking).toEqual({ value: true });
+    expect(s.controller).toHaveBeenCalledTimes(2);
+    expect(s.released).toHaveBeenCalledOnce();
+    expect(pause.aborted).toBe(false);
+    const fresh = await s.read(true, s.next.signal);
+    expect(await s.input(fresh.frameId, click, s.next.signal)).toEqual({ value: true });
+  });
+
+  it(`#7298: a ${route} controller without a release report cannot pass on a drag`, async () => {
+    const s = await dragging(route, false);
+    expect(await s.set(true, s.next.signal)).toEqual(releaseRefusal);
+    expect(await s.drag).toEqual(denied);
+    expect(s.controller).toHaveBeenCalledOnce();
+  });
+
+  it(`#7298: an unconfirmed ${route} drag release stops the session and refuses the other device`, async () => {
+    const s = await dragging(route);
+    const taking = s.set(true, s.next.signal);
+    await s.closing;
+    s.up.resolve(false);
+    expect(await taking).toEqual(releaseRefusal);
+    expect(await s.drag).toEqual(denied);
+    expect(s.view.held()).toBeUndefined();
+    expect(await s.read(true, s.next.signal)).toMatchObject({ control: false, status: "failed" });
+    expect(s.controller).toHaveBeenCalledOnce();
+  });
+}
+
+it.each(["late", "missing"])(
+  "#7298: a %s release cannot grant control after the deadline",
+  async (when) => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const s = await dragging("direct");
+    const taking = s.set(true, s.next.signal);
+    await s.closing;
+    vi.advanceTimersByTime(3000);
+    expect(await taking).toEqual(releaseRefusal);
+    if (when === "late") s.up.resolve(true);
+    expect(await s.drag).toEqual(denied);
+    expect(s.controller).toHaveBeenCalledOnce();
+    expect(s.view.held()).toBeUndefined();
+    expect(await s.set(true, s.next.signal)).toEqual(denied);
+  },
+);
+
+it("#7298: a release past the deadline is refused even before the timeout callback runs", async () => {
+  vi.useFakeTimers({ toFake: ["performance"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const s = await dragging("direct");
+  const taking = s.set(true, s.next.signal);
+  await s.closing;
+  vi.advanceTimersByTime(3001);
+  s.up.resolve(true);
+  expect(await taking).toEqual(releaseRefusal);
+  expect(await s.drag).toEqual(denied);
+  expect(s.controller).toHaveBeenCalledOnce();
+});
+
+it("#7298: losing the installed app during release refuses the handoff even if the helper answers later", async () => {
+  const s = await dragging("linked");
+  const taking = s.set(true, s.next.signal);
+  await s.closing;
+  s.activity.mock.lastCall![0]!.stop();
+  expect(await taking).toEqual(releaseRefusal);
+  s.up.resolve(true);
+  expect(await s.drag).toEqual(denied);
+  expect(s.controller).toHaveBeenCalledOnce();
+  expect(s.view.held()).toBeUndefined();
+});
+
+it.each(["handback", "disconnect", "takeover"])(
+  "#7298: after %s a third device cannot bypass the first drag's release",
+  async (how) => {
+    const s = await dragging("direct");
+    const third = new AbortController();
+    await s.read(true, third.signal);
+    const pause = s.view.held()!;
+    const first =
+      how === "handback"
+        ? s.set(false)
+        : how === "takeover"
+          ? s.set(true, s.next.signal)
+          : undefined;
+    if (how === "disconnect") s.peer.abort();
+    await s.closing;
+    const taking = s.set(true, third.signal);
+    s.next.abort();
+    expect(await s.drag).toEqual(denied);
+    expect(pause.aborted).toBe(false);
+    expect(s.controller).toHaveBeenCalledOnce();
+    s.up.resolve(true);
+    if (first) expect(await first).toEqual(how === "handback" ? { value: false } : denied);
+    expect(await taking).toEqual({ value: true });
+    expect(s.controller).toHaveBeenCalledTimes(2);
+    expect(s.released).toHaveBeenCalledOnce();
+    expect(s.view.held()).toBe(pause);
+  },
+);
 
 it("#3348: a transfer cancels outstanding input and its late result cannot end the next hold", async () => {
   const { view, read, set, take, input, perform } = setup();

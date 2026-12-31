@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -270,6 +270,43 @@ it.runIf(process.platform === "darwin")(
       test,
     ]);
     execFileSync(test, [], { timeout: 8000 });
+  },
+  20_000,
+);
+
+it.runIf(process.platform === "darwin")(
+  "#7298: the helper lets go only at the current pointer and spares physical and released keys",
+  () => {
+    const test = join(tempDir("release-input-"), "release");
+    execFileSync("/usr/bin/xcrun", [
+      "clang",
+      "-fobjc-arc",
+      "-Wall",
+      "-Werror",
+      "-mmacosx-version-min=12.0",
+      "-framework",
+      "CoreGraphics",
+      join(fixture, "release-input.m"),
+      "-o",
+      test,
+    ]);
+    const release = (scenario: string, ...codes: number[]) => {
+      const result = spawnSync(test, [scenario], { input: Buffer.from(codes), timeout: 8000 });
+      return { status: result.status, posted: [...result.stdout] };
+    };
+    expect(release("", 128)).toEqual({ status: 0, posted: [128] });
+    expect(release("", 129)).toEqual({ status: 1, posted: [] });
+    expect(release("", 48, 56, 55)).toEqual({ status: 1, posted: [48, 55] });
+    expect(release("", 0, 36)).toEqual({ status: 0, posted: [] });
+    expect(release("", 55, 128)).toEqual({ status: 1, posted: [] });
+    expect(release("", 48, 55, 56, 58, 59, 0)).toEqual({ status: 1, posted: [] });
+    for (const code of [48, 128]) {
+      for (const change of ["press", "lock", "deny"])
+        expect(release(change, code)).toEqual({ status: 1, posted: [] });
+      expect(release("up", code)).toEqual({ status: 0, posted: [] });
+      expect(release("stuck", code)).toEqual({ status: 1, posted: [code] });
+    }
+    expect(release("between", 48, 55)).toEqual({ status: 1, posted: [48] });
   },
   20_000,
 );

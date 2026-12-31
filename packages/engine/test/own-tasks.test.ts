@@ -220,9 +220,12 @@ async function engine({
 /** `engine` with a Mac, and what its bot's turns do there. */
 async function engineWithMac() {
   const pressed: string[] = [];
+  /** Set, the Mac says that it couldn't do what it is asked. */
+  const mac: { fails?: boolean } = {};
   const e = await engine({
     computerHost: {
       perform: async (action) => {
+        if (mac.fails) return { status: "failed" };
         if (action.action === "check") return { status: "ready" };
         if (action.action === "screenshot")
           return { status: "picture", width: 100, height: 100, png: "screen" };
@@ -273,7 +276,7 @@ async function engineWithMac() {
     const call = await e.callIn(from);
     expect((await call("message_task", { task_id: taskId, message })).error).toBe(false);
   };
-  return { ...e, asksToPress, send };
+  return { ...e, mac, asksToPress, send };
 }
 
 describe("a bot's own tasks (#4327)", () => {
@@ -819,6 +822,37 @@ describe("#3617: the Mac in a turn that isn't the owner's", () => {
     expect(await e.asksToPress(taskId)).toBe(false);
     await e.next(taskId, OWNERS);
     expect(await e.asksToPress(taskId)).toBe(false);
+  });
+
+  it("#7298: a check before a new card can't use up the Mac's refusal of Take control", async () => {
+    const e = await shared();
+    const kits = await e.working("ada", "Write the front page.", KITS);
+    e.commit("computer.permission", { botId: "ada", on: true });
+    const taskId = await e.working("ada", "Test the site.", OWNERS);
+    expect(await e.asksToPress(taskId)).toBe(false);
+    const call = await e.callIn(taskId);
+    e.mac.fails = true;
+    expect((await call("computer", { action: "key", keys: "enter" })).error).toBe(true);
+    // From here on it has to ask, and the Mac is checked before that card.
+    expect(await call("read_task", { task_id: kits })).toMatchObject({ error: false });
+    const up = until(
+      e.record,
+      ({ kind, taskId: id, payload }) =>
+        kind === "request.changed" && id === taskId && payload.status === "open",
+    );
+    const looking = call("computer", { action: "screenshot" });
+    const { turnId, requestId } = (await up).payload;
+    expect(e.record.snapshot(taskId).requests.at(-1)?.action).toMatchObject({
+      macBlocked: "unknown",
+    });
+    // The Mac said it once, so it answers the next check as if nothing had been.
+    e.mac.fails = false;
+    const control = e.endpoint.computer!["computer.control"]!;
+    expect(await control({ take: true }, new AbortController().signal)).toEqual({
+      refused: "The Mac couldn't confirm that the keys and mouse buttons were released.",
+    });
+    e.commit("request.answer", { turnId, requestId, answer: { optionId: "decline" } });
+    expect((await looking).error).toBe(true);
   });
 
   it("#6463: the owner's yes for one run ends once that run reads a chat someone else wrote in", async () => {

@@ -90,6 +90,8 @@ export type ComputerPreview =
 export interface ComputerSession {
   perform(action: ComputerAction, signal: AbortSignal, until?: number): Promise<ComputerResult>;
   close(): void;
+  /** After close interrupts controller input, confirm the driver stopped and let go. */
+  released?(): boolean | Promise<boolean>;
 }
 
 /** Sent only to the Mac hosting this session. The Stop action belongs to that session alone. */

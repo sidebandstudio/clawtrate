@@ -11,6 +11,7 @@ import {
   KNOWS_BEHIND_FROM,
   KNOWS_OLD_FROM,
   KNOWS_PERSON_FROM,
+  KNOWS_RELEASE_FROM,
   KNOWS_STOP_FROM,
   lane,
   readChannel,
@@ -60,6 +61,7 @@ export function acceptComputer(
   const host = windowlessComputer(create, show);
   const busy = new Map<Lane, AbortController>();
   let control: ComputerSession | undefined;
+  let releasing: Promise<boolean> | undefined;
   let actor: "bot" | "controlling" | "watching" | undefined;
   let last = 0;
   let closed = false;
@@ -89,7 +91,19 @@ export function acceptComputer(
   }
 
   async function perform(message: Operation, signal: AbortSignal) {
+    // A cancelled input need not have answered. Close and the next request arrive in order.
+    // Also protect a bind or a bot resuming directly from an older engine.
+    if (releasing && message.op !== "mini" && message.op !== "full") {
+      const previous = releasing;
+      const released = await previous;
+      if (signal.aborted || releasing !== previous) return failed;
+      if (!released) return failed;
+      releasing = undefined;
+      if (message.op === "release") return { status: "confirmed" as const };
+    }
     switch (message.op) {
+      case "release":
+        return failed;
       case "full":
       case "mini":
         return host.preview?.(message.op === "full") ?? failed;
@@ -151,8 +165,13 @@ export function acceptComputer(
         host.closePreview?.();
       } else if (message.target === "control") {
         cancel("control");
-        control?.close();
-        control = undefined;
+        if (control) {
+          control.close();
+          releasing = control.released
+            ? Promise.resolve(control.released()).catch(() => false)
+            : undefined;
+          control = undefined;
+        }
       } else {
         cancel("bot");
         host.close();
@@ -173,7 +192,13 @@ export function acceptComputer(
         else if (active === typing)
           result = "typed" in result ? { ...failed, typed: result.typed } : failed;
         else return;
-        send(socket, { id: message.id, result: known(sendable(result), message.id) });
+        send(socket, {
+          id: message.id,
+          result: known(sendable(result), message.id),
+          ...(message.op === "bind" &&
+            control?.released &&
+            message.id >= KNOWS_RELEASE_FROM && { canRelease: true as const }),
+        });
       })
       .catch(stop);
   }

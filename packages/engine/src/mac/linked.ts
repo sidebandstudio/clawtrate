@@ -8,7 +8,7 @@ import type {
   ComputerSession,
 } from "../computer.ts";
 import {
-  KNOWS_STOP_FROM,
+  KNOWS_RELEASE_FROM,
   lane,
   readChannel,
   response,
@@ -22,7 +22,7 @@ const failed = { status: "failed" } as const;
 const unopened = { status: "unopened" } as const;
 type Result = ComputerPreview | ComputerResult;
 type Command =
-  | { op: "mini" | "full" | "bind" | "setup" }
+  | { op: "mini" | "full" | "bind" | "setup" | "release" }
   | { op: "bot"; action: ComputerAction }
   | {
       op: "input";
@@ -44,7 +44,8 @@ function session(
   let actor = first;
   let ready = false;
   let heard = false;
-  let last = KNOWS_STOP_FROM - 1;
+  let canRelease = false;
+  let last = KNOWS_RELEASE_FROM - 1;
   const lifetime = new AbortController();
   const socket = open(lifetime.signal);
   const pending = new Map<Lane, Pending>();
@@ -82,10 +83,11 @@ function session(
       return;
     }
     if ("stopped" in message) return lost("stopped");
-    if (!ready || message.id < KNOWS_STOP_FROM || message.id > last) return lost();
+    if (!ready || message.id < KNOWS_RELEASE_FROM || message.id > last) return lost();
     for (const work of pending.values()) {
       if (work.id !== message.id) continue;
       const { result } = message;
+      if (work.command.op === "bind") canRelease = message.canRelease === true;
       if (stopping) work.finish("typed" in result ? { ...failed, typed: result.typed } : failed);
       else work.finish(result);
       return;
@@ -107,6 +109,7 @@ function session(
     const key = lane(command.op);
     const other = pending.get(key);
     if (other) return key === "full" || key === "mini" ? other.promise : Promise.resolve(failed);
+    if (command.op === "release" && !canRelease) return Promise.resolve(failed);
     if (command.op === "input" && !ready) return Promise.resolve(failed);
     const id = ++last;
     const { promise, resolve } = Promise.withResolvers<Result>();
@@ -233,6 +236,12 @@ export function linkedComputer(
                 : undefined;
           if (!command) return failed;
           return actionResult(await active.ask(command, signal));
+        },
+        async released() {
+          // Neither a new session nor an older app can vouch for this controller.
+          if (!active || current !== active) return false;
+          const result = await active.ask({ op: "release" });
+          return current === active && result.status === "confirmed";
         },
         close() {
           if (control !== lease) return;

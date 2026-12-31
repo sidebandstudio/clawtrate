@@ -81,6 +81,7 @@ export function windowlessComputer(
         control?.close();
         const driver = host.controller!();
         const lease: ComputerSession = {
+          ...(driver.released && { released: () => driver.released!() }),
           async perform(action, signal, until) {
             if (control !== lease) return failed;
             const result = await driver.perform(

@@ -37,6 +37,7 @@ it("#3348: the native Mac computer code never accesses the keychain", () => {
     "paired-frame.h",
     "own-window.h",
     "front-window.h",
+    "release-input.h",
     "sharing-sessions.h",
     "own-window-rule.h",
   ]) {
@@ -159,6 +160,16 @@ it("#4192: the check before input reads where windows are, never what they say, 
     /if \(!paired && role && !strcmp\(role, "input"\)\) \{\s+fromApp = appParent\(\);\s+return answerInputs\(\);/,
   );
   expect(native("permission-probe.h")).toContain("if (answerInput(command)) continue;");
+});
+
+it("#7298: only the app can ask for releases, with no press or input monitoring", () => {
+  expect(native("console.m")).toMatch(
+    /!paired && role && !strcmp\(role, "release"\).*appParent\(\) && unlocked\(\) && AXIsProcessTrusted\(\) \? releaseInput\(\) : 1/s,
+  );
+  const release = native("release-input.h");
+  expect(release).not.toMatch(/MouseDown|KeyDown|TapCreate|RequestAccess|printf|NSLog/);
+  expect(release).toContain("CGEventCreateKeyboardEvent(NULL, code, false)");
+  expect(release).toContain("CGEventGetLocation(cursor)");
 });
 
 it("#4626: what the person does is only counted, never which key, where or in which app", () => {

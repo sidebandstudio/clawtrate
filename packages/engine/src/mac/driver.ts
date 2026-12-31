@@ -1,12 +1,13 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync, mkdtempSync, rmSync } from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { releaseCodes } from "./release.ts";
 
 /** Only the explicit direct-capture refusal has this meaning. Discard all driver text. */
 export class CaptureConfirmationRequired extends Error {}
@@ -24,8 +25,8 @@ export interface Driver {
     png?: string;
   }>;
   close(): void;
-  /** Resolves once its process is gone. Until then a piece of input it was at may still go in. */
-  gone?: Promise<void>;
+  /** The process is gone. A release that could not be verified is never tried again. */
+  gone?: Promise<void | "unconfirmed">;
 }
 
 /** How long a closed driver has to end by itself. */
@@ -59,6 +60,18 @@ async function socketReady(path: string): Promise<boolean> {
   )
     throw new Error("Computer socket changed during startup.");
   return true;
+}
+
+/** Wait for the console to finish before Take control can give the next person the pointer. */
+function release(binary: string, codes: number[], done: (result: void | "unconfirmed") => void) {
+  const helper = execFile(
+    join(dirname(binary), "ClawtrateConsole"),
+    ["release"],
+    { env: { PATH: "/usr/bin:/bin" }, timeout: 1000, killSignal: "SIGKILL" },
+    (error) => done(error ? "unconfirmed" : undefined),
+  );
+  // The helper might already have refused (for instance, the Mac locked).
+  helper.stdin?.on("error", () => {}).end(Buffer.from(codes));
 }
 
 /** A direct child of the app owns the macOS grants. Its proxy only speaks to this private socket. */
@@ -105,7 +118,9 @@ export async function startDriver(
   const client = new Client({ name: "clawtrate", version: "1" });
   const session = randomUUID();
   const ended = new AbortController();
-  const { promise: gone, resolve: left } = Promise.withResolvers<void>();
+  const { promise: gone, resolve: left } = Promise.withResolvers<void | "unconfirmed">();
+  // The host sends only one action at a time. Keep only its possible releases until it answers.
+  let held: number[] = [];
   let force: NodeJS.Timeout | undefined;
   const close = () => {
     if (ended.signal.aborted) return;
@@ -119,18 +134,20 @@ export async function startDriver(
   child.once("error", () => {
     close();
     // One that never started has no end to wait for.
-    if (child.pid === undefined) left();
+    if (child.pid === undefined) left(undefined);
   });
   child.once("close", () => {
     close();
     clearTimeout(force);
-    left();
+    if (held.length) release(binary, held, left);
+    else left(undefined);
     rmSync(home, { force: true, recursive: true, maxRetries: 2 });
   });
   client.onclose = close;
   const call: Driver["call"] = async (name, args, stop) => {
     const request = AbortSignal.any([stop, ended.signal]);
     request.throwIfAborted();
+    held = releaseCodes(name, args);
     const result = await client.callTool({ name, arguments: { ...args, session } }, undefined, {
       signal: request,
       timeout: 15000,
@@ -155,11 +172,14 @@ export async function startDriver(
       result.isError === true &&
       (result.structuredContent as { code?: unknown } | undefined)?.code ===
         "background_unavailable"
-    )
+    ) {
+      held = [];
       throw new NotInFront();
+    }
     if ((result.isError && !partly) || "toolResult" in result)
       throw new Error("Computer action refused.");
     if (!Array.isArray(result.content)) throw new Error("Invalid computer response.");
+    held = [];
     const image = result.content.find(
       (part) => part.type === "image" && part.mimeType === "image/png",
     );

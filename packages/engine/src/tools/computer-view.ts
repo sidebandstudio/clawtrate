@@ -18,6 +18,11 @@ import { computerWords } from "./computer-words.ts";
 // An input must reach the driver while the picture is current. A stalled viewer hands back
 // even if its socket is still open (for example, after a renderer crash).
 const IDLE_MS = 4000;
+/** Maximum wait for the bot or a device to confirm it has let go. */
+export const HALT_MS = 3000;
+const unconfirmed = {
+  refused: "The Mac couldn't confirm that the keys and mouse buttons were released.",
+};
 const refused = { refused: "This view has ended." };
 const unavailable = { refused: "This view is unavailable." };
 // A transport failure preserves the last control selection in the app. Explicitly clear it on Stop.
@@ -28,7 +33,7 @@ type Frame = { id: string; until: number };
 type Remote = View & {
   socket: AbortSignal;
   stop: AbortController;
-  session: ComputerSession;
+  session?: ComputerSession;
   size?: { width: number; height: number };
   busy: boolean;
   inputs: number;
@@ -61,8 +66,11 @@ export function computerView(
   name?: () => string | undefined,
   /** Told each time `paused` may answer otherwise. */
   changed?: () => void,
+  stopUse?: () => void,
 ) {
   let held: Hold | undefined;
+  // The same release gates all contenders, even after handback or a socket closing.
+  let releasing: { stop: AbortController; done: Promise<boolean> } | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const views = () => ({
     live: new WeakMap<AbortSignal, View & { until: number }>(),
@@ -74,10 +82,45 @@ export function computerView(
   /** What the view, the bot's task and the menu bar all say: someone has control now. */
   const paused = () => !!held && (held.ready || held.transferring);
 
-  function retire(remote: Remote) {
+  async function confirm(answer: Promise<boolean>, stop: AbortController) {
+    const deadline = performance.now() + HALT_MS;
+    const late = Promise.withResolvers<boolean>();
+    const timer = setTimeout(() => late.resolve(false), HALT_MS);
+    let released = false;
+    try {
+      released = (await Promise.race([answer, late.promise])) && performance.now() < deadline;
+    } catch {
+      // Losing the app is not confirmation.
+    } finally {
+      clearTimeout(timer);
+    }
+    if (!released && session) {
+      // Stop the run before waking it. A late reply cannot revive this session.
+      if (activity?.active()) activity.stop();
+      else if (stopUse) stopUse();
+      else {
+        session = undefined;
+        release();
+      }
+    }
+    releasing = undefined;
+    if (!held) stop.abort();
+    return released;
+  }
+
+  function retire(remote: Remote, stop: AbortController) {
     remote.socket.removeEventListener("abort", release);
     remote.stop.abort();
-    remote.session.close();
+    const controller = remote.session;
+    let answer: boolean | Promise<boolean>;
+    try {
+      controller?.close();
+      if (!remote.busy) return;
+      answer = controller?.released?.() ?? false;
+    } catch {
+      answer = false;
+    }
+    if (answer !== true) releasing = { stop, done: confirm(Promise.resolve(answer), stop) };
   }
 
   function release() {
@@ -85,9 +128,9 @@ export function computerView(
     held = undefined;
     clearTimeout(timer);
     if (!last) return;
-    if (last.remote) retire(last.remote);
+    if (last.remote) retire(last.remote, last.stop);
     activity?.control(undefined);
-    last.stop.abort();
+    if (!releasing) last.stop.abort();
     changed?.();
   }
   function renew() {
@@ -138,7 +181,10 @@ export function computerView(
             if (remote) release();
             return refused;
           }
-          if (!take) release();
+          if (!take) {
+            release();
+            if (releasing && !(await releasing.done)) return unconfirmed;
+          }
           return { value: take && held?.ready === true };
         }
         // Only another live paired view can replace a paired holder. A late handback from
@@ -149,7 +195,7 @@ export function computerView(
       if (over(payload)) return refused;
       // The bot waits on this same signal throughout a transfer, including driver startup.
       const hold: Hold = {
-        stop: held?.stop ?? new AbortController(),
+        stop: held?.stop ?? releasing?.stop ?? new AbortController(),
         ready: false,
         // From someone who has it. One still waiting for the bot to stop has nothing to pass on.
         transferring: paused(),
@@ -173,7 +219,6 @@ export function computerView(
           taskId,
           view,
           ...(last.turnId !== undefined && { turnId: last.turnId }),
-          session: host.controller(),
           busy: false,
           inputs: 0,
           frames: [],
@@ -185,7 +230,7 @@ export function computerView(
             view: previous.view,
             ...(previous.turnId && { turnId: previous.turnId }),
           });
-          retire(previous);
+          retire(previous, hold.stop);
         }
         displaced.delete(socket);
         socket.addEventListener("abort", release, { once: true });
@@ -193,10 +238,14 @@ export function computerView(
       }
       held = hold;
       try {
-        // `held` stops new bot input. This ends what is on its way, and waits until the Mac has.
-        await pause();
-        if (held !== hold || over(payload)) return refused;
+        if (releasing && !(await releasing.done)) return unconfirmed;
+        if (held !== hold || socket.aborted || over(payload)) return refused;
+        // Stop the bot before starting a controller, which itself can close another driver.
+        if ((await pause()) === "unconfirmed") return unconfirmed;
+        if (held !== hold || socket.aborted || over(payload)) return refused;
         if (hold.remote) {
+          if (!host?.controller || !local(hold.remote.taskId)) return refused;
+          hold.remote.session = host.controller();
           // Bind this driver's pixel coordinates once. Keep only the size. Subsequent frames
           // use the live display stream so a capture never queues a click behind it.
           const picture = await hold.remote.session.perform(
@@ -205,6 +254,7 @@ export function computerView(
           );
           if (
             held !== hold ||
+            socket.aborted ||
             picture.status !== "picture" ||
             !local(hold.remote.taskId) ||
             over(payload)
@@ -316,7 +366,10 @@ export function computerView(
           working: works,
           ...(works && looks?.() && { looks: true }),
           control,
-          ...(control && (remote ? !mine : caller?.deviceId !== undefined) && { occupied: true }),
+          ...(control &&
+            (remote ? !mine || !held?.ready : caller?.deviceId !== undefined) && {
+              occupied: true,
+            }),
           ...(lost && full && matches(lost, payload) && { taken: true }),
           // The viewer counts from its own request, which can be later than capture start.
           ...(frameId && { frameId, validForMs: Math.floor(until - requested) }),
@@ -330,6 +383,7 @@ export function computerView(
       if (
         !active?.ready ||
         !remote?.size ||
+        !remote.session ||
         caller?.deviceId === undefined ||
         remote.socket !== socket ||
         socket.aborted ||
@@ -353,7 +407,8 @@ export function computerView(
       try {
         const result = await remote.session.perform(action, signal, now + remaining);
         // Nothing was sent. The device keeps control and can use another window.
-        if (held === active && result.status === "own-window") return { refused: MAC_OWN_WINDOW };
+        if (held === active && !signal.aborted && result.status === "own-window")
+          return { refused: MAC_OWN_WINDOW };
         if (
           held !== active ||
           signal.aborted ||
@@ -385,7 +440,7 @@ export function computerView(
     start() {
       session ??= views();
     },
-    held: () => held?.stop.signal,
+    held: () => held?.stop.signal ?? releasing?.stop.signal,
     paused,
     end(taskId: string | null, turnId: unknown) {
       if (!taskId) return;
