@@ -4,6 +4,7 @@
 // then puts the record back; three in a row hold it closed. The version an update came from puts
 // the copy back only while the record has never been opened to apps.
 import fs, {
+  chmodSync,
   copyFileSync,
   existsSync,
   linkSync,
@@ -1867,6 +1868,215 @@ describe("a start after an update while another program holds a file it needs", 
       });
     }
   }
+});
+
+/**
+ * Has SQLite refuse the record with `errcode`, and the system refuse to open `file` with `code`, as on
+ * Windows while another program has the file, or for another cause: a stand-in, as no file is held
+ * like that elsewhere. From the `nth` opening on, `times` times, or until what it gives is called.
+ */
+function refuseRecord(
+  record: string,
+  { errcode = 14, file = record, code = "EBUSY" as string | null, nth = 1, times = Infinity },
+): { free: () => void; met: () => boolean } {
+  const { openSync } = fs;
+  const { exec } = DatabaseSync.prototype;
+  const opened = new WeakSet<DatabaseSync>();
+  let openings = 0;
+  const refuses = () => openings >= nth && openings < nth + times;
+  // At a connection's first words, as SQLite reads no byte of the file before.
+  const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+    this: DatabaseSync,
+    sql: string,
+  ) {
+    if (basename(this.location() ?? "") === basename(record) && !opened.has(this)) {
+      opened.add(this);
+      openings += 1;
+      if (refuses())
+        throw Object.assign(new Error("unable to open"), { code: "ERR_SQLITE_ERROR", errcode });
+    }
+    exec.call(this, sql);
+  });
+  fs.openSync = ((...args: Parameters<typeof openSync>) => {
+    if (args[0] !== file || code === null || !refuses()) return openSync(...args);
+    throw Object.assign(new Error(`${code}: open`), { code, syscall: "open", path: file });
+  }) as typeof openSync;
+  syncBuiltinESMExports();
+  const free = () => {
+    spy.mockRestore();
+    fs.openSync = openSync;
+    syncBuiltinESMExports();
+  };
+  onTestFinished(free);
+  return { free, met: () => openings >= nth };
+}
+
+describe("a start while another program has the record", () => {
+  /** A record this version opened to apps before, with nothing left to decide. */
+  function openHome() {
+    const { home, record } = oldHome();
+    openDatabase(record).close();
+    const db = new DatabaseSync(record);
+    markOpened(db, SCHEMA_VERSION);
+    db.close();
+    return { home, record };
+  }
+  const appsOwn = (home: string) => {
+    const { control: _, ...own } = options(home, { clock: manualClock() });
+    return startEngine(own).catch((error: unknown) => error);
+  };
+  /** Every file of the record in `home`, by its name, as it is on the disk. */
+  const files = (home: string) =>
+    Object.fromEntries(
+      readdirSync(home)
+        .filter((name) => name.startsWith("record") || name === ATTEMPT_FILE)
+        .map((name) => [
+          name,
+          `${lstatSync(join(home, name)).ino} ${readFileSync(join(home, name), "base64")}`,
+        ]),
+    );
+  const named = (file: string) => ({
+    ...{ why: "blocked", detail: `Another program is using ${file}.` },
+    ...{ record: true, failures: 0, copyGone: false },
+  });
+  const openedAgain = async (home: string, record: string, rows: Record<string, string[]>) => {
+    const again = heldAt(home, { version: "2.0.0", now: 9 });
+    expect(again.mode).toBe("open");
+    expect(rowsAt(record)).toEqual(rows);
+  };
+
+  it("#8820: says that another program is using the record it has locked, leaves it as it is, and opens once it is let go", async () => {
+    const { home, record } = openHome();
+    const rows = rowsAt(record);
+    // A lock as SQLite takes it, from another connection: here on every system.
+    const other = new DatabaseSync(record);
+    onTestFinished(() => void (other.isOpen && other.close()));
+    other.exec("BEGIN EXCLUSIVE");
+    const before = files(home);
+    for (let press = 1; press <= 2; press += 1) {
+      const said = await appsOwn(home);
+      expect(said).toBeInstanceOf(EngineHeldError);
+      expect(said).toMatchObject(named(record));
+      expect(files(home)).toEqual(before);
+    }
+    other.exec("ROLLBACK");
+    other.close();
+    await openedAgain(home, record, rows);
+  });
+
+  it.each(["record.sqlite", "record.sqlite-wal"])(
+    "#8820: says so where the system refuses the file, and names it: %s",
+    async (name) => {
+      const { home, record } = openHome();
+      const rows = rowsAt(record);
+      const before = files(home);
+      const { free } = refuseRecord(record, { file: join(home, name) });
+      for (let press = 1; press <= 2; press += 1)
+        expect(await appsOwn(home)).toMatchObject(named(join(home, name)));
+      free();
+      expect(files(home)).toEqual(before);
+      await openedAgain(home, record, rows);
+    },
+  );
+
+  it.each([
+    ["this user may not open it, on Windows", { code: "EPERM" }],
+    ["this user may not open it", { code: "EACCES" }],
+    ["SQLite can't open it and the system can", { code: null }],
+    ["the disk is full", { errcode: 13, code: null }],
+    ["it is damaged", { errcode: 11, code: null }],
+  ])("#8820: names no other program when that isn't why: %s", async (_why, how) => {
+    const { home, record } = openHome();
+    const before = files(home);
+    const { free } = refuseRecord(record, how);
+    const said = await appsOwn(home);
+    expect(said).toMatchObject({ code: "ERR_SQLITE_ERROR", message: "unable to open" });
+    free();
+    expect(files(home)).toEqual(before);
+  });
+
+  it("#8820: refuses a damaged record and one from a newer version as before, and changes neither", async () => {
+    const damaged = openHome();
+    writeFileSync(damaged.record, "No record. ".repeat(1000));
+    const newer = openHome();
+    const db = new DatabaseSync(newer.record);
+    db.exec(`UPDATE meta SET value = '${SCHEMA_VERSION + 1}' WHERE key = 'schema_version'`);
+    db.close();
+    for (const [{ home }, said] of [
+      [damaged, { errcode: 26 }],
+      [newer, { name: "RecordTooNewError" }],
+    ] as const) {
+      const before = files(home);
+      expect(await appsOwn(home)).toMatchObject(said);
+      expect(files(home)).toEqual(before);
+    }
+  });
+
+  const held = { why: "blocked", record: true };
+  const unread = { errcode: 3850 };
+  const short = { errcode: 3850, code: null };
+  // What a start says when its first look is refused, and when its second is.
+  it.each([
+    ["another program has it", {}, [held, held]],
+    ["it is locked", { errcode: 5, code: null }, [held, held]],
+    ["a part of it is locked", { errcode: 6, code: null }, [held, held]],
+    ["Windows lets go of it before it is asked for", short, [{ mode: "closed" }, unread]],
+    ["it can't be read a second time either", { ...short, times: 2 }, [unread, unread]],
+  ])(
+    "#8820: whichever look at the record is refused, never opens an unfinished update or starts a record of its own: %s",
+    (_why, how, says) => {
+      let looks = 0;
+      for (let nth = 1; ; nth += 1) {
+        const { home, record, before } = oldHome();
+        endedStarts(home, 1);
+        const refused = refuseRecord(record, { times: 1, ...how, nth });
+        let said: unknown;
+        try {
+          said = heldAt(home, { version: "2.0.1", now: 9 });
+        } catch (error) {
+          said = error;
+        }
+        refused.free();
+        if (!refused.met()) break;
+        looks = nth;
+        expect(said, `look ${nth}`).toMatchObject(says[nth - 1]!);
+        expect([schemaAt(record), markAt(record)], `look ${nth}`).toEqual([SCHEMA_VERSION, BEFORE]);
+        expect(backAt(home, OLDER), `look ${nth}`).toBe("restored");
+        expect(rowsAt(record), `look ${nth}`).toEqual(before);
+      }
+      expect(looks).toBe(2);
+    },
+  );
+
+  it("#8820: goes on with an unfinished update for what it is when its record is read-only", () => {
+    const { home, record, before } = oldHome();
+    endedStarts(home, 1);
+    chmodSync(record, 0o444);
+    expect(heldAt(home, { version: "2.0.1", now: 9 }).mode).toBe("closed");
+    expect(markAt(record)).toBe(BEFORE);
+    expect(backAt(home, OLDER)).toBe("restored");
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("#8820: makes no record in the place of one that went away while it was looked at", () => {
+    const { home, record } = oldHome();
+    endedStarts(home, 1);
+    const { exec } = DatabaseSync.prototype;
+    const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+      this: DatabaseSync,
+      sql: string,
+    ) {
+      // Only at the first look at the record: `engine.lock` is opened before it.
+      if (basename(this.location() ?? "") !== "record.sqlite" || existsSync(`${record}.away`))
+        return exec.call(this, sql);
+      renameSync(record, `${record}.away`);
+      throw Object.assign(new Error("unable to open"), { errcode: 14 });
+    });
+    onTestFinished(() => spy.mockRestore());
+    expect(() => heldAt(home, { version: "2.0.1", now: 9 })).toThrow("unable to open");
+    expect(existsSync(`${record}.away`)).toBe(true);
+    expect(existsSync(record)).toBe(false);
+  });
 });
 
 describe("a copy whose own name alone was removed", () => {

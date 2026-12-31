@@ -954,7 +954,7 @@ describe("#3617: what each role may ask for", () => {
         expect(
           await request(sam, "command", kind, { messageId, taskId: e.chat(e.ada, MEMBERS) }),
         ).toMatchObject(REFUSED);
-      // Stopping a run that waits takes its message back.
+      // After a Stop of a run that waits, its message never runs.
       expect(
         await request(sam, "command", "turn.stop", { turnId: turnOf(messageId) }),
       ).toMatchObject(REFUSED);
@@ -1651,6 +1651,28 @@ describe("#3617: what each role may ask for", () => {
         e.db.exec("UPDATE people SET name = 'kit' WHERE name = 'sam'");
         e.db.exec("UPDATE people SET name = 'sam' WHERE name = 'robin'");
       }
+  });
+
+  it("#6218: a Stop of a run that waits again keeps its message and says who stopped it, and a Member's is refused on someone else's", async () => {
+    const e = engine();
+    const { sam, kit, me } = await apps(e);
+    const { taskId, turnId } = e.working(e.ada, OWNERS);
+    e.commit("turn.requeue", { turnId });
+    const before = await snapshotOf(me, taskId);
+    expect(before.turns).toMatchObject([{ id: turnId, status: "queued" }]);
+    expect(await request(sam, "command", "turn.stop", { turnId })).toMatchObject(
+      only("change this message"),
+    );
+    expect(await snapshotOf(me, taskId)).toMatchObject({
+      turns: [{ id: turnId, status: "queued" }],
+      messages: before.messages.map(({ id }) => ({ id })),
+    });
+    for (const _ of [1, 2])
+      expect(await request(kit, "command", "turn.stop", { turnId })).toMatchObject({ ok: true });
+    const { turns, messages } = await snapshotOf(me, taskId);
+    expect(turns).toMatchObject([{ id: turnId, status: "stopped" }]);
+    expect(messages.map(({ id }) => id).slice(0, -1)).toEqual(before.messages.map(({ id }) => id));
+    expect(messages.at(-1)).toMatchObject({ role: "system", text: "kit stopped this." });
   });
 
   it("#3617: a Stop of a run its time limit was stopping already says who stopped it, once, in a bot team's chat too", async () => {

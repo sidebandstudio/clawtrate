@@ -466,8 +466,11 @@ export interface StateView
    * that it gets none, and `anew`, that it is the first since its chat began anew.
    */
   lineFor(taskId: string, messageId: string): { noLine: boolean; anew: boolean };
-  /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
-  membersIn(taskId: string): (string | null)[];
+  /**
+   * The people of `peopleIn` whose words there were said with less than `manage`, a Member's.
+   * `butStopped`: but for messages stopped before any bot had them (`stoppedUngiven`).
+   */
+  membersIn(taskId: string, butStopped?: boolean): (string | null)[];
   /**
    * Who allowed or declined an approval in these turns, once each; null for nobody's device, but for
    * an answer from before the team began.
@@ -741,6 +744,11 @@ export interface StateView
    */
   waitingMessages(taskId: string): Set<string>;
   /**
+   * The task's messages, but for the replies of other bots, whose every run was stopped before a
+   * program was given them. They stay in the chat, and no bot has them.
+   */
+  stoppedUngiven(taskId: string): Set<string>;
+  /**
    * Messages waiting behind a remote turn, with no turn of their own yet for unhanded steers. `now`:
    * sent with Send now.
    */
@@ -832,6 +840,12 @@ export interface ChatNote {
   /** The person was asked first, so it stops at what their card listed. */
   asked?: true;
   said: SaidThere;
+  /**
+   * The chat's message whose run had begun when the line was written, and whose program hadn't been
+   * given it. Once that run is stopped so, the line is from who spoke but for it: `speaker` and
+   * `said`, or `alone` when nobody else had.
+   */
+  ifStopped?: { id: string; speaker?: Payload; alone?: true; said: SaidThere };
 }
 
 /** A line that says a bot is given an open chat, with the task it is in and the chat's. */
