@@ -401,6 +401,7 @@ describe("a Copilot plan that is used up", () => {
     for (const errorType of ["rate_limit", "authentication", "query", undefined])
       expect(read({ ...USED_UP, errorType })).toBeUndefined();
     expect(read(undefined)).toBeUndefined();
+    expect(read({ errorType: "quota" })).toEqual({ failure: { kind: "usage_limit" } });
   });
 });
 

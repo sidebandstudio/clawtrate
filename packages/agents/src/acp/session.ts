@@ -775,8 +775,7 @@ export class AcpSession implements AgentSession {
 
   /** Whether the program is asked if it still has the conversation, as `turn` ends in `failure`. */
   #asksGone(turn: Turn, { kind }: TurnFailure): boolean {
-    const asks = this.#gone !== undefined && turn.failing === undefined;
-    return asks && !turn.stopping && kind !== "auth_required";
+    return this.#gone !== undefined && !turn.stopping && kind !== "auth_required";
   }
 
   /**
@@ -1363,7 +1362,7 @@ export class AcpSession implements AgentSession {
     if (failing !== undefined && WORK_UPDATES.has(update.sessionUpdate)) {
       const { echo, echoed } = failing;
       // The failure is said as one: not in the reply too.
-      if (echoed === undefined && echo !== undefined && chunkText(update)?.trim() === echo.trim()) {
+      if (echo !== undefined && chunkText(update)?.trim() === echo.trim()) {
         failing.echoed = update;
         return;
       }
