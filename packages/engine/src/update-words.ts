@@ -7,6 +7,11 @@
 /** How long the engine waits for runs to finish before restarting for an update. */
 export const UPDATE_BOT_WAIT_MINUTES = 10;
 
+/** `now`: Update now is offered beside it. */
+export const updateWaits = (now: boolean): string =>
+  `Waiting up to ${UPDATE_BOT_WAIT_MINUTES} minutes for runs to finish. The restart stops any runs still in progress.` +
+  (now ? " Update now stops them immediately." : "");
+
 export const UPDATE_REASONS = {
   "no-feed": "Couldn't reach the update server.",
   "bad-signature":

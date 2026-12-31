@@ -14,7 +14,6 @@ import {
 import {
   ENGINE_REASONS,
   MAKE_ROOM,
-  UPDATE_BOT_WAIT_MINUTES,
   UPDATE_REASONS,
   updateBackSaid,
   updateBusy,
@@ -26,6 +25,7 @@ import {
   updateUnexpected,
   updateUnfinished,
   updateUnsupported,
+  updateWaits,
 } from "@clawtrate/engine/update-words";
 import { runsComputer } from "./access.ts";
 import { BACKGROUND_WORDS, onBackground } from "./background-engine.ts";
@@ -339,8 +339,7 @@ export function engineCard(
         return {
           title: `Updating ${it ?? `the engine on ${on}`}…`,
           line: update.waitsForBots
-            ? `Waiting up to ${UPDATE_BOT_WAIT_MINUTES} minutes for runs to finish. The restart stops any runs still in progress.` +
-              (state.connection.status === "connected" ? " Update now stops them immediately." : "")
+            ? updateWaits(state.connection.status === "connected")
             : "Downloading and checking the new version.",
           ...(update.stopsBots && {
             still: it
