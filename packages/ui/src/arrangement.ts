@@ -27,13 +27,17 @@ export type RosterPrefs = {
   sections: Array<{ name: string; bots: string[] }>;
 };
 
-/** The gateway's arrangement, with this device's sort order. */
-export function fromSidebar(prefs: SidebarPrefs, sort: SortOrder): RosterPrefs {
+/** The gateway's arrangement. Until it has a manual order, keep this device's visible one. */
+export function fromSidebar(
+  prefs: SidebarPrefs,
+  sort: SortOrder,
+  fallback: string[] = [],
+): RosterPrefs {
   return {
     pinned: prefs.pins,
     hidden: prefs.hidden,
     sort,
-    manual: prefs.order,
+    manual: prefs.order.length ? prefs.order : fallback,
     sections: prefs.sections,
   };
 }

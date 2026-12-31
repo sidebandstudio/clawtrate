@@ -231,7 +231,7 @@ export async function pdfCover(
     canvas.width = place.side;
     canvas.height = whole ? Math.max(1, Math.round(base.height * place.scale)) : place.side;
     const viewport = page.getViewport({ scale: place.scale, offsetX: place.x, offsetY: 0 });
-    const task = page.render({ canvas, viewport, annotationMode: 0 });
+    const task = page.render({ canvas, viewport });
     const stop = () => task.cancel();
     signal.addEventListener("abort", stop, { once: true });
     const timer = setTimeout(stop, budget);

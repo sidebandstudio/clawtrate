@@ -2,6 +2,7 @@
 // runs its own program with its own sign-in, and what it reports lands in the home's record. A home
 // engine and the machine's `work`, each in a temporary home of its own on one computer, with the
 // scripted agent.
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { channel } from "node:diagnostics_channel";
 import type * as nodeFs from "node:fs";
 import {
@@ -129,7 +130,7 @@ import {
 } from "../src/work.ts";
 import { memoryKeychain } from "../src/connections/keychain.ts";
 import type { ComputerHost } from "../src/computer.ts";
-import { FOLLOW_LOOK_MS } from "../src/agents/setup.ts";
+import { FOLLOW_LOOK_MS, LOOK_DEADLINE_MS } from "../src/agents/setup.ts";
 import { CANT_ASK_REFUSED } from "../src/devices/roles.ts";
 import { addPerson, openTestRecord, recordPath, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
@@ -196,7 +197,14 @@ async function shellNow(peer: Peer) {
   const shell = await until(peer, (frame) => frame.t === "shell");
   peer.send({ t: "unfollow", stream: "shell" });
   return shell as Frame & {
-    bots: { id: string; name: string; model: string | null; subscription: string }[];
+    bots: {
+      id: string;
+      name: string;
+      model: string | null;
+      subscription: string;
+      createdAt: number;
+      botSequence: number;
+    }[];
     tasks: { id: string; botId: string; isMain: boolean }[];
   };
 }
@@ -300,11 +308,10 @@ async function machineAndHome(
     agent: "codex",
   });
   const botId = (made.made as string[])[0]!;
-  await settle(async () => {
-    first.me.send({ t: "follow", stream: "shell" });
-    const shell = await until(first.me, (frame) => frame.t === "shell");
-    first.me.send({ t: "unfollow", stream: "shell" });
-    expect(shell.bots).toContainEqual(expect.objectContaining({ id: botId, status: "ready" }));
+  const copySource = await settle(async () => {
+    const bot = (await shellNow(first.me)).bots.find((bot) => bot.id === botId);
+    expect(bot).toMatchObject({ status: "ready" });
+    return { createdAt: bot!.createdAt, botSequence: bot!.botSequence };
   });
   const task = await command(first.me, "task.create", { botId, title: "Plan" });
   const taskId = (task.made as string[])[0]!;
@@ -352,6 +359,7 @@ async function machineAndHome(
     engineHome,
     work,
     botId,
+    copySource,
     taskId,
     machineId,
     atHome,
@@ -645,6 +653,17 @@ async function toolClient(agent: ScriptedAgent) {
 
 // Each starts two engines, one twice, and links them.
 describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
+  it("#7490: a bot on another machine gets its own notes and the app guide without a shell", async () => {
+    const { instructions, call } = await reading();
+    expect(instructions).toContain("Keep notes short.");
+    expect(instructions).toContain("list_apps with making:true");
+    expect(instructions).toContain("Skip shell commands");
+    expect(await call("list_apps", { making: true })).toMatchObject({
+      error: false,
+      text: expect.stringContaining("How to write an app"),
+    });
+  });
+
   it("#2531: a session on another machine gets its bot's memory without the personal profile", async () => {
     const { instructions } = await reading();
     expect(instructions).toContain("Keep notes short.");
@@ -929,6 +948,183 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await call("start_brief")).text).toContain("Shipment report");
   });
 
+  it("#6247: a models check crossing the first sign-in report can't answer a later copy", async () => {
+    const at = await machineAndHome(scripted());
+    await at.drop();
+    const machine = await connect(at.running.port);
+    machine.send({
+      t: "hello",
+      protocol: ENGINE_PROTOCOL,
+      credential: readWork(at.work).home!.token,
+    });
+    expect(await machine.next()).toMatchObject({ t: "welcome" });
+    const agents = { codex: scripted().capabilities() };
+    const says = (codex?: string) =>
+      machine.send({
+        t: "work",
+        body: { kind: "agents", agents, ...(codex && { signIns: { codex } }) },
+      });
+    const looks = async () => {
+      machine.send({ t: "ping" });
+      const frame = await until(machine, (frame) => frame.t === "work" || frame.t === "pong");
+      if (frame.t === "pong") return false;
+      expect(frame.body).toMatchObject({ kind: "look" });
+      await until(machine, (frame) => frame.t === "pong");
+      return true;
+    };
+    says();
+    await looks();
+    const models = at.me.call("machine.models", { machineId: at.machineId, look: true });
+    await shellNow(at.me);
+    const busy = await looks();
+    says("ready");
+    expect(await models).toMatchObject({ ok: true });
+    at.me.send({
+      t: "command",
+      id: "copy",
+      kind: "bot.duplicate",
+      payload: {
+        botId: at.botId,
+        worksOn: at.machineId,
+        name: "Twin",
+        copySource: at.copySource,
+      },
+    });
+    await shellNow(at.me);
+    expect(await looks()).toBe(true);
+    // A busy machine ignores a second request and returns its earlier result.
+    says(busy ? "ready" : "not-signed-in");
+    expect(await until(at.me, (frame) => frame.id === "copy")).toMatchObject({
+      ok: false,
+      reason: expect.stringContaining("can't run"),
+    });
+    expect(await botNow(at.me, "Twin")).toBeUndefined();
+  });
+
+  it("#6247: a second copy checks the sign-in after an earlier check finishes", async () => {
+    const ready = { found: true, signedIn: true } as const;
+    const agent = Object.assign(scripted(), {
+      look: async (): Promise<{ found: true; signedIn: boolean }> => ready,
+    });
+    const at = await machineAndHome(agent);
+    await settle(async () => {
+      expect((await shellNow(at.me)).machines).toMatchObject([{ agents: [{ state: "ready" }] }]);
+    });
+    const asked = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<typeof ready>();
+    agent.look = () => (asked.resolve(), reply.promise);
+    const copy = (id: string) =>
+      at.me.send({
+        t: "command",
+        id,
+        kind: "bot.duplicate",
+        payload: {
+          botId: at.botId,
+          worksOn: at.machineId,
+          name: id,
+          copySource: at.copySource,
+        },
+      });
+    copy("First");
+    await asked.promise;
+    agent.look = async () => ({ found: true, signedIn: false });
+    copy("Second");
+    await shellNow(at.me);
+    reply.resolve(ready);
+    const results = [];
+    for (let n = 0; n < 2; n++) results.push(await until(at.me, (frame) => frame.t === "result"));
+    expect(results).toContainEqual(expect.objectContaining({ id: "First", ok: true }));
+    expect(results).toContainEqual(expect.objectContaining({ id: "Second", ok: false }));
+    expect(await botNow(at.me, "Second")).toBeUndefined();
+  });
+
+  it("#6247: a computer that stops answering can't make a copy under its last sign-in", async () => {
+    const ready = { found: true, signedIn: true } as const;
+    const agent = Object.assign(scripted(), { look: async () => ready });
+    const at = await machineAndHome(agent);
+    await settle(async () => {
+      expect((await shellNow(at.me)).machines).toMatchObject([{ agents: [{ state: "ready" }] }]);
+    });
+    const asked = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<typeof ready>();
+    agent.look = () => (asked.resolve(), reply.promise);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const copy = command(at.me, "bot.duplicate", {
+        botId: at.botId,
+        copySource: at.copySource,
+        worksOn: at.machineId,
+        name: "Twin",
+      });
+      await asked.promise;
+      vi.advanceTimersByTime(LOOK_DEADLINE_MS);
+      expect(await copy).toMatchObject({ ok: false, reason: expect.stringContaining("can't run") });
+    } finally {
+      vi.useRealTimers();
+      reply.resolve(ready);
+    }
+    expect(await botNow(at.me, "Twin")).toBeUndefined();
+  });
+
+  for (const route of ["there", "at home and moved"] as const) {
+    it(`#6247: a copy made ${route} has a fresh folder even after a purge`, async () => {
+      const agent = Object.assign(scripted([], []), {
+        look: async () => ({ found: true, signedIn: true }) as const,
+      });
+      const at = await machineAndHome(agent);
+      await settle(async () => {
+        expect((await shellNow(at.me)).machines).toMatchObject([{ agents: [{ state: "ready" }] }]);
+      });
+      const copy = async (local = false) => {
+        const result = await command(at.me, "bot.duplicate", {
+          botId: at.botId,
+          copySource: at.copySource,
+          name: "Twin",
+          worksOn: local ? null : at.machineId,
+        });
+        expect(result).toMatchObject({ ok: true });
+        const id = (result.made as string[])[0]!;
+        await settle(async () =>
+          expect(await botNow(at.me, "Twin")).toMatchObject({
+            id,
+            status: "ready",
+          }),
+        );
+        if (local) {
+          const move = { botId: id, worksOn: at.machineId, subscription: "codex" };
+          expect(await command(at.me, "bot.relocate", move)).toMatchObject({ ok: true });
+        }
+        expect(await botNow(at.me, "Twin")).toMatchObject({ worksOn: at.machineId });
+        const main = (await shellNow(at.me)).tasks.find(
+          (task) => task.botId === id && task.isMain,
+        )!;
+        expect(
+          await command(at.me, "message.send", { taskId: main.id, text: "Hello" }),
+        ).toMatchObject({ ok: true });
+        await settle(async () =>
+          expect((await snapshot(at.me, main.id)).turns).toMatchObject([{ status: "finished" }]),
+        );
+        return id;
+      };
+      const botId = await copy();
+      writeFileSync(join(agent.opened[0]!.cwd, "previous.txt"), "A previous bot's note.");
+      expect(await command(at.me, "bot.remove", { botId })).toMatchObject({ ok: true });
+      await settle(async () =>
+        expect(await botNow(at.me, "Twin")).toMatchObject({ status: "removed" }),
+      );
+      expect(await command(at.me, "bot.purge", { botId })).toMatchObject({ ok: true });
+      await settle(async () => expect(await botNow(at.me, "Twin")).toBeUndefined());
+      if (route === "at home and moved") {
+        await ask(at.me, "call", "agents.look");
+        const back = { botId: at.botId, worksOn: null, subscription: "codex" };
+        expect(await command(at.me, "bot.relocate", back)).toMatchObject({ ok: true });
+      }
+      await copy(route === "at home and moved");
+      expect(agent.opened).toHaveLength(2);
+      expect(readdirSync(agent.opened[1]!.cwd)).not.toContain("previous.txt");
+      expect(at.atHome).toEqual([]);
+    });
+  }
   it("#2531: a remote turn has no make_bot, so it can't make a bot that works at home for it", async () => {
     const agent = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Ready?" }]);
     const at = await machineAndHome(agent);
@@ -1985,6 +2181,60 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     });
   });
 
+  it("#6469: the task list says which computer a run in progress is on, until it ends, whatever its bot moved to", async () => {
+    const holds: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }];
+    const token = randomBytes(32).toString("base64url");
+    const digest = createHash("sha256").update(token).digest("hex");
+    const at = await machineAndHome(scripted(holds), undefined, undefined, {
+      record: (db) =>
+        db
+          .prepare(
+            `INSERT INTO devices (id, name, scopes_json, token_hash, host, created_at, last_seen_at, claimed)
+             VALUES (?, 'Operator', '["read","operate"]', ?, NULL, 0, 0, 1)`,
+          )
+          .run(randomUUID(), digest),
+    });
+    const runningOn = async (peer = at.me) => {
+      peer.send({ t: "follow", stream: "shell" });
+      const shell = await until(peer, (frame) => frame.t === "shell");
+      peer.send({ t: "unfollow", stream: "shell" });
+      return (shell.tasks as Frame[]).find((task) => task.id === at.taskId)!.runningOn;
+    };
+    expect(await runningOn()).toBeUndefined();
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    expect(await runningOn()).toBe(at.machineId);
+    // To a connection that manages the engine alone, as the machines are.
+    const operator = await connect(at.running.port);
+    operator.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await operator.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+    expect(await runningOn(operator)).toBeUndefined();
+
+    // Its bot works here from its next task: this run is still there.
+    const home = { botId: at.botId, worksOn: null, subscription: "codex" };
+    expect(await command(at.me, "bot.relocate", home)).toMatchObject({ ok: true });
+    expect(await runningOn()).toBe(at.machineId);
+
+    const { machineId } = at;
+    expect(await ask(at.me, "call", "machine.remove", { machineId })).toEqual({ value: null });
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    expect(await runningOn()).toBeUndefined();
+  });
+
+  it("#6469: a run in progress on the engine's own computer is said to be on no other", async () => {
+    const holds: ScriptStep[] = [{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }];
+    const at = await machineAndHome(scripted(holds), null);
+    await at.send("Plan the launch.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([{ status: "open" }]),
+    );
+    at.me.send({ t: "follow", stream: "shell" });
+    const shell = await until(at.me, (frame) => frame.t === "shell");
+    expect(shell.tasks).toContainEqual(expect.objectContaining({ id: at.taskId, runningOn: null }));
+  });
+
   it("#2531: a steer the machine took and never confirmed is never run again, here or there, once the machine is removed", async () => {
     const program = scripted([{ type: "ask", id: "q1", kind: "question", prompt: "Which day?" }]);
     let steered = 0;
@@ -2314,6 +2564,47 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       path: "notes.md",
     });
     expect(read).toHaveProperty("refused");
+  });
+
+  it("#8361: a bot sent to another computer and the preview at home name no file it lacks there", async () => {
+    const agent = scripted([{ type: "say", pieces: ["Hi."] }]);
+    const at = await machineAndHome(agent);
+    const given = { botId: at.botId, name: "trip.txt", text: "Train at 9." };
+    expect(await ask(at.me, "call", "bot.reference.add", given)).toEqual({ value: {} });
+    const preview = await ask(at.me, "read", "task.context", {
+      botId: at.botId,
+      taskId: at.taskId,
+    });
+    expect(preview.value).toHaveProperty("parts");
+    expect(JSON.stringify(preview.value)).not.toContain("trip.txt");
+    await at.send("Hello.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "finished" }]));
+    const { instructions } = agent.opened[0]!;
+    expect(instructions).toContain("The files you were given aren't on this computer.");
+    expect(instructions).not.toMatch(/trip\.txt|Train at 9|given you no files/);
+  });
+
+  it("#8361: a computer refuses a session with a bad list of given files", async () => {
+    const agent = scripted();
+    const at = await machineAndFakeHome(agent);
+    const file = { name: "trip.txt", size: 10, addedAt: 1, hash: "a".repeat(64) };
+    for (const references of [
+      file,
+      [null],
+      [file, file],
+      Array.from({ length: 51 }, (_, i) => ({ ...file, name: String(i) })),
+      ...[
+        { name: "../trip.txt" },
+        { size: -1 },
+        { size: 1048577 },
+        { addedAt: 1.2 },
+        { hash: "z".repeat(64) },
+        { imported: "yes" },
+      ].map((change) => [{ ...file, ...change }]),
+    ]) {
+      expect(await at.open("s1", { references })()).toMatchObject({ ok: false });
+    }
+    expect(agent.opened).toEqual([]);
   });
 
   it("#3867: a file it reads there is never taken for the one of that name given at home", async () => {
@@ -3148,6 +3439,9 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       ["ask", true],
     ]);
 
+    expect(newer.opened[0]!.instructions).toContain("Skip shell commands");
+    expect(newer.opened[0]!.instructions).toContain("use your read tool if available");
+
     // A machine on an earlier version of Clawtrate says nothing of it.
     const silent = Object.assign(scripted(), { capabilities: () => before });
     for (const [agent, why] of [
@@ -3311,6 +3605,34 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       }),
       { look: async () => ({ found: true, signedIn: true }) as const },
     );
+  it.each(["ask", "full"])(
+    "#6247: a copy cannot start with %s permissions forbidden on its computer",
+    async (permissions) => {
+      const at = await machineAndHome(agentThere(false), `permissions = '${permissions}'`);
+      if (permissions === "full") {
+        await at.drop();
+        setWork(at.work, { limit: "auto-edit" });
+        await at.back();
+      }
+      await settle(async () =>
+        expect(await machineShown(at.me)).toMatchObject({
+          agents: [{ state: "ready" }],
+          asksNotYet: { agents: ["codex"], ...(permissions === "full" && { limited: true }) },
+        }),
+      );
+      const reason = permissions === "full" ? fullNotAllowedLine : asksNotYetLine;
+      expect(
+        await command(at.me, "bot.duplicate", {
+          botId: at.botId,
+          copySource: at.copySource,
+          worksOn: at.machineId,
+          name: "Twin",
+        }),
+      ).toMatchObject({ ok: false, reason: reason("Codex", "Twin") });
+      expect(await botNow(at.me, "Twin")).toBeUndefined();
+    },
+  );
+
   const restarted = async (at: Awaited<ReturnType<typeof machineAndHome>>) => {
     await at.running.close();
     const again = await startEngine({
@@ -4704,6 +5026,69 @@ describe("the home's remote adapter", () => {
     })!;
     return { hub, sent, link, adapter };
   };
+  it("#6247: model refreshes and Get help share a look while a copy waits for its own", async () => {
+    const { hub, link, sent } = linked();
+    const says = (codex: string) =>
+      link.receive({ kind: "agents", agents: { codex: CODEX_THERE }, signIns: { codex } });
+    says("ready");
+    const first = hub.look("machine-1", "first");
+    const second = hub.look("machine-1", "first");
+    const help = hub.look("machine-1");
+    const copy = hub.look("machine-1", "fresh");
+    says("ready");
+    await expect(Promise.race([second, "waiting"])).resolves.toBe(true);
+    await expect(Promise.race([help, "waiting"])).resolves.toBe(true);
+    await expect(Promise.race([copy, "waiting"])).resolves.toBe("waiting");
+    says("not-signed-in");
+    expect(await Promise.all([first, second, copy])).toEqual([true, true, true]);
+    expect(hub.signIns("machine-1")).toEqual({ codex: "not-signed-in" });
+    expect(sent).toEqual([{ kind: "look" }, { kind: "look" }]);
+  });
+
+  it("#6247: a check on a connection another one replaced confirms nothing", async () => {
+    const { hub, link } = linked();
+    const report = (codex: string) =>
+      ({ kind: "agents", agents: { codex: CODEX_THERE }, signIns: { codex } }) as const;
+    link.receive(report("ready"));
+    const copy = hub.look("machine-1", "fresh");
+    hub.link("machine-1", () => {}).receive(report("ready"));
+    link.receive(report("not-signed-in"));
+    link.receive(report("not-signed-in"));
+    expect(await copy).toBe(false);
+  });
+
+  it("#6247: after a timeout a new check is sent and a late ready can't answer it", async () => {
+    const hub = createMachineHub({ names: () => [] });
+    const sent: Payload[] = [];
+    const ping = vi.fn<(value: string) => void>();
+    const link = hub.link("machine-1", (body) => sent.push(body), ping);
+    const says = (codex: string) =>
+      link.receive({ kind: "agents", agents: { codex: CODEX_THERE }, signIns: { codex } });
+    says("ready");
+    vi.useFakeTimers();
+    try {
+      const first = hub.look("machine-1");
+      vi.advanceTimersByTime(LOOK_DEADLINE_MS);
+      expect(await first).toBe(false);
+      const retry = hub.look("machine-1", "fresh");
+      expect(sent).toEqual([{ kind: "look" }, { kind: "look" }]);
+      // Still busy when it gets the retry. Its earlier result is the only one on its way.
+      link.answered(ping.mock.lastCall![0]);
+      says("ready");
+      expect(sent).toHaveLength(3);
+      await expect(Promise.race([retry, "waiting"])).resolves.toBe("waiting");
+      says("not-signed-in");
+      expect(await retry).toBe(true);
+      expect(hub.signIns("machine-1")).toEqual({ codex: "not-signed-in" });
+      const next = hub.look("machine-1");
+      says("ready");
+      expect(sent).toHaveLength(4);
+      expect(await next).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("#4240: the models a machine says are held to a list's limits, kept while it is away, and only its own agents'", () => {
     const { hub, link } = linked();
     const agents = { codex: CODEX_THERE, claude: CODEX_THERE, other: CODEX_THERE };
@@ -5042,6 +5427,41 @@ describe("the home's remote adapter", () => {
     expect(seen.filter(({ type }) => type === "loading")).toEqual([said(true), said(false)]);
   });
 
+  it("#7313: a machine says nothing home of a model that is asked again, and all the rest of the run", async () => {
+    const trying = { attempt: 1, of: 10, reason: "rate_limit" } as const;
+    const agent = scripted([
+      { type: "trying_again", trying },
+      { type: "say", pieces: ["Hi."] },
+    ]);
+    const at = await machineAndFakeHome(agent);
+    await at.open("s1")();
+    const turn = { turnId: "t1", text: "Hello.", files: [] };
+    expect(await at.call("s1", "start", turn)).toMatchObject({ ok: true });
+    const events = () =>
+      at.heard.flatMap((body) => (body.kind === "event" ? [body.event as AgentEvent] : []));
+    await settle(() => expect(events().map(({ type }) => type)).toContain("turn_ended"));
+    expect(events().map(({ type }) => type)).toContain("message");
+    expect(events().map(({ type }) => type)).not.toContain("trying_again");
+  });
+
+  it("#7313: takes nothing from a machine of a model that is asked again, and the run goes on", async () => {
+    const { sent, link, adapter } = linked();
+    const opening = adapter.openSession(input);
+    const open = sent[0]!;
+    link.receive({ kind: "answer", id: open.id, ok: true });
+    const seen: AgentEvent[] = [];
+    (await opening).subscribe((event) => seen.push(event));
+    const trying = { attempt: 1, of: 10, reason: "a word" };
+    const word = { type: "message", turnId: "t1", id: "m", text: "Hi.", streaming: false };
+    for (const event of [
+      { type: "trying_again", turnId: "t1", trying },
+      { ...word, whole: true },
+    ])
+      link.receive({ kind: "event", sid: open.sid, event });
+    expect(seen.map(({ type }) => type)).not.toContain("trying_again");
+    expect(seen.at(-1)).toEqual(word);
+  });
+
   it("#5080: hears from a machine that a run which needs a sign-in had no plugins", async () => {
     const { sent, link, adapter } = linked();
     const opening = adapter.openSession(input);
@@ -5251,6 +5671,24 @@ describe("the home's remote adapter", () => {
     },
     { type: "session", status: "closed" },
   ];
+
+  it("#5794: a remote approval carries the server and tool even when together they exceed one name", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const action = { kind: "tool", server: "s".repeat(190), tool: "t".repeat(75) };
+    const options = [{ id: "allow_once", label: "Allow" }];
+    at.event({
+      type: "request",
+      turnId: "t1",
+      id: "r1",
+      kind: "approval",
+      status: "open",
+      prompt: "Go?",
+      options,
+      action,
+    });
+    expect(at.seen.find((each) => each.type === "request")).toHaveProperty("action", action);
+  });
 
   it("#5080: reading what tool servers offer on another computer can't be allowed for good", async () => {
     const at = await opened();
@@ -5575,6 +6013,25 @@ describe("the home's remote adapter", () => {
       `${"w".repeat(LINE_CHARS - 1)}…`,
       `${"w".repeat(LINE_CHARS - 2)}…`,
     ]);
+  });
+
+  it("#8339: what is said of a choice is cut when it is too long, and the question still shows", async () => {
+    const at = await opened();
+    await at.start("t1");
+    const option = { id: "east", label: "East" };
+    at.event({
+      type: "request",
+      turnId: "t1",
+      id: "q1",
+      kind: "question",
+      options: [{ ...option, description: "d".repeat(LINE_CHARS + 1) }, option],
+      status: "open",
+      prompt: "Which one?",
+    });
+    expect(at.seen.at(-1)).toMatchObject({
+      type: "request",
+      options: [{ ...option, description: `${"d".repeat(LINE_CHARS - 1)}…` }, option],
+    });
   });
 
   it("#2531: a question that can't be shown ends its turn and closes its session, there as here", async () => {
@@ -6471,7 +6928,13 @@ describe("a machine's own checks, whatever its home asks", () => {
         kind: "question",
         prompt: `Keep ${real}/notes.md?`,
         text: `Keep ${real}/notes.md, or ${given}/b.md?`,
-        options: [{ id: `${given}/notes.md`, label: `Only ${given}/notes.md` }],
+        options: [
+          {
+            id: `${given}/notes.md`,
+            label: `Only ${given}/notes.md`,
+            description: `Leaves the rest of ${given} alone`,
+          },
+        ],
       },
     );
     expect(await at.call("s1", "start", { turnId: "t1", text: "Hi", files: [] })).toMatchObject({
@@ -6491,7 +6954,13 @@ describe("a machine's own checks, whatever its home asks", () => {
       prompt: "Keep ./notes.md?",
       text: "Keep ./notes.md, or ./b.md?",
       // The answer names the option by its id, as the program gave it.
-      options: [{ id: `${given}/notes.md`, label: "Only ./notes.md" }],
+      options: [
+        {
+          id: `${given}/notes.md`,
+          label: "Only ./notes.md",
+          description: "Leaves the rest of . alone",
+        },
+      ],
     });
     const texts = (id: string) =>
       events().flatMap((event) =>
@@ -6851,8 +7320,8 @@ describe("Always allow with another computer", () => {
   ];
 
   /** A bot at home, a machine it can work on, and the same command asked for in every run. */
-  async function twoComputers() {
-    const agent = Object.assign(scripted(...Array.from({ length: 8 }, () => run)), {
+  async function twoComputers(steps = run) {
+    const agent = Object.assign(scripted(...Array.from({ length: 8 }, () => steps)), {
       look: async () => ({ found: true as const, signedIn: true }),
     });
     const at = await machineAndHome(agent, null);
@@ -6898,6 +7367,23 @@ describe("Always allow with another computer", () => {
   }
   const always = { optionId: "allow_once", always: true };
   const once = { optionId: "allow_once" };
+
+  it("#5718: moving a bot never takes a folder permission to the other computer", async () => {
+    const readScope = { kind: "read_folder", path: "/work/May" } as const;
+    const first = run[0]!;
+    if (first.type !== "ask") throw new Error();
+    const { next, moveTo, machineId } = await twoComputers([
+      { ...first, action: { kind: "tool", tool: "Read", readScope, readFolders: ["1:2"] } },
+      run[1]!,
+    ]);
+    expect(await next({ ...once, readScope })).toBe("asked");
+    expect(await next(once)).toBe("from the list");
+    await moveTo(machineId);
+    expect(await next({ ...once, readScope })).toBe("asked");
+    expect(await next(once)).toBe("from the list");
+    await moveTo(null);
+    expect(await next(once)).toBe("from the list");
+  });
 
   it("#2531: Always allow counts only on the computer where it was given", async () => {
     const { next, moveTo, remove, list, answers, machineId } = await twoComputers();

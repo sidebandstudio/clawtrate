@@ -1375,6 +1375,14 @@ describe("what runs used, by hour or by day", () => {
     expect(bucketStarts("90d", zone, Date.UTC(2026, 10, 3, 17)).length).toBe(91);
   });
 
+  it("#8323: a day starts at the first repeated midnight and moves past a missing one", () => {
+    const zone = "America/Havana";
+    const spring = bucketStarts("90d", zone, Date.UTC(2026, 2, 10, 16));
+    expect(spring.slice(-4, -2)).toEqual([Date.UTC(2026, 2, 8, 5), Date.UTC(2026, 2, 9, 4)]);
+    const fall = bucketStarts("90d", zone, Date.UTC(2026, 10, 3, 17));
+    expect(fall.slice(-4, -2)).toEqual([Date.UTC(2026, 10, 1, 4), Date.UTC(2026, 10, 2, 5)]);
+  });
+
   it("#4655: hours are real hours from the start of the person's hour", () => {
     // 10:47 in Kolkata, UTC+5:30: the hour began at 10:00 there, 04:30 UTC.
     const starts = bucketStarts("24h", "Asia/Kolkata", Date.UTC(2026, 5, 1, 5, 17));

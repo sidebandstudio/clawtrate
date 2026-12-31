@@ -581,7 +581,7 @@ describe("a bot's tools for Settings › Providers", () => {
       expect(await s.run(setBotModel, input)).toEqual({
         refused:
           `${name} asks before changes, and that agent can't be held to it. ` +
-          `Only the person can make this move, in ${name}'s settings. Nothing was changed.`,
+          `Only the person can make this move. Nothing was changed.`,
       });
       expect(s.bot(bot)).toEqual(before);
     }

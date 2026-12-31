@@ -1,0 +1,135 @@
+/* The chat's row while its bot uses the Mac: a small live picture and its status (#7267). */
+.live-mac {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  max-width: 420px;
+  margin-top: 12px;
+  padding-right: 12px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-bubble);
+  animation: rise var(--dur-base) var(--ease-out) both;
+}
+.live-mac:has(button.live-mac-open:hover) {
+  background: color-mix(in srgb, var(--bg-bubble) 94%, var(--text));
+}
+.live-mac-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 10px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+button.live-mac-open {
+  cursor: pointer;
+}
+.live-mac .mac-thumbnail {
+  flex: 0 1 auto;
+  min-width: 0;
+  width: 208px;
+}
+.live-mac-state {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+  font-weight: var(--weight-medium);
+  flex: none;
+  max-width: 100%;
+}
+.live-mac-state::before {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-faint);
+}
+.live-mac-state > span {
+  display: inline-block;
+  animation: phrase-in var(--dur-base) var(--ease-out) both;
+}
+[data-tone="muted"] > .live-mac-open > .live-mac-state {
+  color: var(--text-muted);
+}
+[data-tone="live"] > .live-mac-open > .live-mac-state::before {
+  background: var(--accent-line);
+}
+:is([data-tone="warn"] > .live-mac-open, .live-mac-word[data-tone="warn"]) > .live-mac-state {
+  color: var(--warn);
+}
+:is([data-tone="warn"] > .live-mac-open, .live-mac-word[data-tone="warn"])
+  > .live-mac-state::before {
+  background: var(--warn);
+}
+/* With no picture there is no frame: the word alone, where the running line stands. */
+.live-mac-word {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 40px;
+  margin-top: 10px;
+  padding: 0 10px 0 4px;
+  border-radius: var(--radius-pill);
+}
+button.live-mac-word:hover {
+  background: var(--bg-hover);
+}
+.live-mac-hide,
+.live-mac-show {
+  background: var(--bg-selected);
+  box-shadow: none;
+  color: var(--text-muted);
+}
+.live-mac-hide:hover,
+.live-mac-show:hover {
+  color: var(--text);
+}
+/* Hidden in this chat: the running line, and the way back beside it. What the line opens to stands
+   under both. */
+.live-mac-hidden {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
+  column-gap: 6px;
+  align-items: center;
+}
+.live-mac-hidden > * {
+  grid-column: 1 / -1;
+}
+.live-mac-hidden > .status-line {
+  grid-area: 1 / 1;
+}
+.live-mac-hidden > .live-mac-show {
+  grid-area: 1 / 2;
+  margin-top: 10px;
+}
+[data-input="touch"] :is(.live-mac-hide, .live-mac-show) {
+  width: var(--tap-min);
+  height: var(--tap-min);
+}
+@media (max-width: 560px) {
+  .live-mac {
+    max-width: none;
+  }
+  .live-mac .mac-thumbnail {
+    width: 150px;
+  }
+}
+
+@media (width < 360px) {
+  .live-mac .live-mac-open {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+  .live-mac .mac-thumbnail {
+    max-width: 100%;
+  }
+}

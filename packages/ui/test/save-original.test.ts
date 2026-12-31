@@ -72,6 +72,7 @@ beforeEach(() => {
   vi.stubGlobal("innerHeight", 900);
   vi.stubGlobal("addEventListener", () => {});
   vi.stubGlobal("removeEventListener", () => {});
+  vi.stubGlobal("HTMLElement", class {});
   vi.mocked(browserDownload).mockClear();
   state = { ...initialState, transcripts: { t1: OPENED, "team-1": OPENED } };
   connection({ status: "connected", engine: true, gatewayId: "one", target: 1, connectedAt: 1 });
@@ -311,7 +312,13 @@ describe("#7159: Copy image and Open in default app say when they give less than
       clipboard: { write: async (items: unknown[]) => void written.push(...items) },
     });
   });
-  const opens = () => ({ ...desktop(), openPicture: vi.fn(async () => ({ status: "opened" })) });
+  const opens = () => ({
+    ...desktop(),
+    openPicture: vi.fn(async () => ({
+      status: "opened" as const,
+      saved: { id: "picture", downloads: true, showLabel: "Show in folder" },
+    })),
+  });
   const small = (bytes: Uint8Array, mimeType: string) => {
     const invoke = vi.fn(async () => ({
       ...{ status: "content", kind: "image", mimeType, bytes: bytes.length },

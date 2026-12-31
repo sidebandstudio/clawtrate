@@ -17,19 +17,19 @@ import {
   row,
 } from "./first-run-helpers.ts";
 
+const NO_PAID_PLAN = "No paid Claude plan? Codex works with any ChatGPT plan, even the free one.";
+
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`The engine's first run at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    test("the welcome points to More agents for a free model until OpenCode moves up", async ({
-      page,
-    }) => {
+    test("the welcome points to More agents for OpenCode until it moves up", async ({ page }) => {
       const plans = [row("claude", "not-found"), row("codex", "not-found")];
       const shown = await firstRun(page, [
         ...plans,
         row("opencode", "not-found", { canSignIn: false }),
       ]);
-      const offer = "Use your Claude or ChatGPT plan, or choose a free model";
+      const offer = "Use your Claude or ChatGPT plan, or choose OpenCode";
       const more = shown.getByRole("button", { name: "More agents" });
       await expect(more).toHaveAttribute("aria-expanded", "false");
       await expect(shown.getByText(`${offer} under More agents.`, { exact: true })).toBeVisible();
@@ -211,7 +211,7 @@ test.describe("The engine's first run at 1440", () => {
     await agentRow(page, "claude").getByRole("button", { name: "Set up" }).click();
     await agents(page, [row("claude", "not-signed-in"), row("codex", "not-found")]);
     const claude = agentRow(page, "claude");
-    await expect(claude).toContainText("Step 2 of 2");
+    await expect(claude).toContainText("Step 2 of 2 · Needs a paid Claude plan");
     await expect(claude).toContainText("Installed");
     expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude" }]);
     await picture(page, "installed", "1440");
@@ -226,6 +226,7 @@ test.describe("The engine's first run at 1440", () => {
     ]);
     const claude = agentRow(page, "claude");
     await expect(claude).toContainText("Waiting for Claude Code");
+    await expect(claude).toContainText(NO_PAID_PLAN);
     await picture(page, "signing-in", "1440");
     await claude.getByRole("button", { name: "Cancel" }).click();
     expect(await calls(page)).toEqual([
@@ -436,7 +437,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await calls(page)).toEqual([{ type: "installAgent", agent: "kiro" }]);
     });
 
-    test("while OpenCode installs, its next step is its free models", async ({ page }) => {
+    test("while OpenCode installs, its next step offers its own models", async ({ page }) => {
       const rows = (more: Partial<EngineAgent> = {}) => [
         row("claude", "ready"),
         row("codex", "ready"),
@@ -448,13 +449,13 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openCode.getByRole("button", { name: "Set up" }).click();
       await agents(page, rows({ installing: true }));
       await expect(openCode).toContainText("Installing OpenCode…");
-      await expect(openCode).toContainText("Use free models");
-      await expect(openCode.getByRole("button", { name: "Use free models" })).toHaveCount(0);
+      await expect(openCode).toContainText("Use OpenCode's models");
+      await expect(openCode.getByRole("button", { name: "Use OpenCode's models" })).toHaveCount(0);
       expect(await calls(page)).toEqual([{ type: "installAgent", agent: "opencode" }]);
       await picture(page, "opencode-installing", size.name);
     });
 
-    test("with only its own free models, OpenCode is ready once the person has chosen them, and not before", async ({
+    test("with only its own models, OpenCode is ready once the person has chosen them, and not before", async ({
       page,
     }) => {
       const rows = (more: Partial<EngineAgent>) => [
@@ -473,6 +474,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const start = shown.getByRole("button", { name: "Set up your first bot" });
       await expect(openCode.getByRole("button")).toHaveText(["Set up"]);
       await expect(start).toBeDisabled();
+      await expect(openCode).toContainText(
+        "No account needed. OpenCode doesn't say what these models cost.",
+      );
       await picture(page, "opencode-installed", size.name);
       await openCode.getByRole("button", { name: "Set up" }).click();
       await expect(openCode).toContainText(
@@ -482,7 +486,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openCode.getByText("Other ways").click();
       await expect(openCode.locator("code")).toHaveText("opencode auth login");
       await picture(page, "opencode-other-ways", size.name);
-      const use = openCode.getByRole("button", { name: "Use free models" });
+      const use = openCode.getByRole("button", { name: "Use OpenCode's models" });
       await use.click();
       await expect(use).toBeDisabled();
       const stamp = await page.evaluate(() => {
@@ -498,7 +502,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await agents(page, rows({ freeModels: "chosen" }));
       await release(page, "useFreeModels", undefined);
       await expect(openCode.getByRole("status")).toHaveText("Ready");
-      await expect(openCode).toContainText("Uses OpenCode's free models");
+      await expect(openCode).toContainText("Uses OpenCode's own models");
       await expect(start).toBeEnabled();
       await picture(page, "opencode-free-models-ready", size.name);
     });
@@ -539,7 +543,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, "opencode-version-2", size.name);
     });
 
-    test("a choice of the free models that is refused says why, and can be pressed again", async ({
+    test("a choice of OpenCode's models that is refused says why, and can be pressed again", async ({
       page,
     }) => {
       await firstRun(page, [
@@ -548,7 +552,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await answers(page, { useFreeModels: "refuse" });
       const openCode = agentRow(page, "opencode");
       await openCode.getByRole("button", { name: "Set up" }).click();
-      const use = openCode.getByRole("button", { name: "Use free models" });
+      const use = openCode.getByRole("button", { name: "Use OpenCode's models" });
       await use.click();
       await expect(openCode.getByRole("alert")).toHaveText("refused");
       await expect(use).toBeEnabled();
@@ -809,6 +813,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(field).toBeVisible();
       await expect(claude).toContainText("Sign in on studio");
       await expect(claude).toContainText("Waiting for the code");
+      await expect(claude).toContainText(NO_PAID_PLAN);
       expect(await opened(page)).toEqual([ADDRESS]);
       await picture(page, "away-paste", size.name);
       await field.fill("made-up-pasted-code-91d2");
@@ -845,6 +850,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await agentRow(page, "claude").getByRole("button", { name: "Sign in" }).click();
         const claude = agentRow(page, "claude");
         await expect(claude).toContainText("Sign-in didn't finish.");
+        await expect(claude).toContainText(NO_PAID_PLAN);
         await expect(claude.getByRole("button", { name: "Try again" })).toBeVisible();
         await expect(claude.getByRole("link")).toHaveCount(0);
         expect(await opened(page)).toEqual([]);

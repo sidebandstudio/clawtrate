@@ -5,7 +5,7 @@ import { expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
 import type { Message, Scope } from "../src/wire/frames.ts";
-import { moveSaid } from "../src/move.ts";
+import { leavingFor, moveSaid, ownBots } from "../src/move.ts";
 import { addDevice, addPerson, recordPath, testRecord } from "./helpers.ts";
 import { moveTo, otherComputer } from "./moved.ts";
 import { connect, owner, serve, type Frame, type Peer } from "./socket.ts";
@@ -33,6 +33,54 @@ const routine = ({ commit, botId }: From, name: string) =>
     text: "Plan the day.",
     schedule: { kind: "cron", expression: "30 7 * * *", timeZone: "UTC" },
   }).receipt.made[0]!;
+
+it("#6513: a move keeps a skipped slot when the destination clock is behind", async () => {
+  const from = await otherComputer();
+  const checkInId = routine(from, "Morning");
+  const slot = from.record.view((state) => state.checkIn(checkInId)!.nextRunAt)!;
+  from.commit("checkin.skip", { checkInId, slot, ifChange: checkInId });
+  const record = testRecord(recordPath());
+  const home = { record, botsRoot: tempDir("moved-home-"), now: () => slot - 1 };
+  const { botId } = await moveTo(home, from);
+  const bot = record.shell().bots.find((each) => each.id === botId);
+  expect(bot?.nextCheckInAt).toBe(slot + 86_400_000);
+});
+
+it("#6513: a move keeps a skipped spring run that shifted into the next hour", async () => {
+  const from = await otherComputer();
+  const slot = Date.UTC(2026, 2, 8, 7, 30);
+  const schedule = { kind: "cron", expression: "30 2 * * *", timeZone: "America/New_York" };
+  const payload = { botId: from.botId, name: "Morning", text: "Plan the day.", schedule };
+  const [checkInId] = from.record.commit({
+    id: "spring",
+    kind: "checkin.create",
+    payload,
+    at: slot - 3_600_000,
+  }).receipt.made;
+  from.commit("checkin.skip", { checkInId, slot, ifChange: checkInId });
+  const record = testRecord(recordPath());
+  const home = { record, botsRoot: tempDir("moved-home-"), now: () => slot - 3_600_000 };
+  const { botId } = await moveTo(home, from);
+  const bot = record.shell().bots.find((each) => each.id === botId);
+  expect(bot?.nextCheckInAt).toBe(Date.UTC(2026, 2, 9, 6, 30));
+});
+
+it("#6513: a move waits for a skipped time even if the routine is paused", async () => {
+  const from = await otherComputer();
+  const checkInId = routine(from, "Morning");
+  const slot = from.record.view((state) => state.checkIn(checkInId)!.nextRunAt)!;
+  let at = slot - 1;
+  const own = ownBots({ ...from, closeBot: async () => {}, now: () => at });
+  from.commit("checkin.skip", { checkInId, slot, ifChange: checkInId });
+  expect(own.read(from.botId)).toMatch(/Undo the skip/);
+  from.commit("checkin.disable", { checkInId });
+  expect(own.read(from.botId)).toMatch(/Undo the skip/);
+  at = slot;
+  expect(own.read(from.botId)).toBeTypeOf("object");
+  await expect(leavingFor(own, from.botsRoot, "join", from.botId)).rejects.toThrow(
+    /keep the skipped run/,
+  );
+});
 
 it("#2531: a bot that asks, has rules and has two routines on says so once in its main chat as it arrives", async () => {
   const { botId, lines } = await moved((from) => {

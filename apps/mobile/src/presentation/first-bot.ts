@@ -1,14 +1,16 @@
 import {
   botMainConversation,
+  encodeAvatarChoice,
   reviewOf,
   sameStamp,
   STARTER_BOTS,
   type ClawtrateState,
   type AvatarChoice,
+  type GatewayAccount,
   type StarterBotId,
 } from "@clawtrate/core";
 import { accountIdOf, OutcomeUnknownError } from "@clawtrate/engine-client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
 import {
   starterCommand,
@@ -21,8 +23,11 @@ import {
   uncheckedAgent,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { asksNotYetLine, notYetOn } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
+import { sentText } from "../../../../packages/ui/src/menu-rows.ts";
 import { botListStamp, editStamp } from "../../../../packages/ui/src/stamp.ts";
 import { makesBots } from "../../../../packages/ui/src/whose.ts";
+import { useAgentSignIn } from "../agent-sign-in.ts";
+import type { FirstBotDraft } from "../drafts.ts";
 import { READS_STORE } from "../reads-store.ts";
 import { useRuntime } from "../runtime.ts";
 import type { PhoneAsk } from "../setup-asks.ts";
@@ -41,15 +46,16 @@ import {
 } from "./new-bot.ts";
 
 export const FIRST_DRAFT = "first-bot";
-const initial = (picture: AvatarChoice) => ({
+const initial = (picture: AvatarChoice): FirstBotDraft => ({
   name: FIRST_BOT_NAME,
   picture,
-  account: null as string | null,
+  account: null,
   /** The person's yes to a bot that works without asking, where its agent can't ask yet. */
   full: false,
 });
 type Offer = { botId: string; agent: string; use: StarterUse };
 type Attempt = {
+  pairingId: string | undefined;
   name: string;
   text: string;
   agent: string;
@@ -85,7 +91,7 @@ function canMake(state: ClawtrateState) {
 // The screen can unmount while the phone folds or the engine publishes the new bot.
 export function useFirstBot(state: ClawtrateState, created: (id: string, ask: PhoneAsk) => void) {
   const { client, send, drafts, redact, sample, work, simulator } = useRuntime();
-  const [draft, setDraft] = useState(() => initial(firstLook(simulator)));
+  const [blank, setBlank] = useState(() => initial(firstLook(simulator)));
   const [working, setWorking] = useState(false);
   /** What the last press's failure says, its picture's or its Create's. */
   const [problem, setProblem] = useState<string | null>(null);
@@ -96,8 +102,18 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   const tried = useRef<TriedCreate | null>(null);
   const pending = useRef(false);
   const shown = !sample && canMake(state);
+  // Opening the browser can drop the connection and unmount Home until the phone comes back.
+  const signIn = useAgentSignIn(state);
   const { connection, accounts } = state;
   const key = "clawtrate.starters." + connection.gatewayId;
+  const { pairingId } = connection;
+  const field = drafts.place(connection, FIRST_DRAFT).key;
+  const save = (form: FirstBotDraft | null) => drafts.setFirstBot(field, form, redact);
+  const saved = useSyncExternalStore(drafts.subscribe, () => drafts.firstBot(field));
+  const hasWords = useSyncExternalStore(drafts.subscribe, () => !!drafts.get(field));
+  const onPhone = (form: FirstBotDraft | null | undefined) =>
+    form && form.pairingId === pairingId ? form : { ...blank, pairingId };
+  const draft = onPhone(saved);
 
   function openChat(attempt: Attempt, botId: string, automatic: boolean) {
     const { text, agent, use } = attempt;
@@ -112,14 +128,14 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     created(botId, {
       botId,
       stamp: use.stamp,
-      text,
+      text: sentText([], text),
       state: automatic ? "send" : "unasked",
       firstMessage: true,
       held,
     });
-    const field = drafts.place(connection, FIRST_DRAFT).key;
     if (drafts.get(field) === text) drafts.set(field, "");
-    setDraft(initial(firstLook(simulator)));
+    save(null);
+    setBlank(initial(firstLook(simulator)));
     setProblem(null);
     // Starter bots ask before changes, so none is offered where they can't yet.
     if (READS_STORE.get(key) !== "dismissed" && notYetOn(state, use.provider, null) === null) {
@@ -130,14 +146,21 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   }
   useEffect(() => {
     const attempt = interrupted.current;
-    if (!attempt || working || !sameStamp(attempt.use.stamp, connection)) return;
+    if (
+      !attempt ||
+      attempt.pairingId !== pairingId ||
+      working ||
+      !sameStamp(attempt.use.stamp, connection)
+    )
+      return;
     const now = client.store.get();
     if (
+      now.connection.pairingId !== pairingId ||
       !botListStamp(now.connection, now.discovery) ||
       !sameStamp(attempt.use.stamp, now.connection)
     )
       return;
-    if (drafts.get(drafts.place(connection, FIRST_DRAFT).key) !== attempt.text) {
+    if (drafts.get(field) !== attempt.text) {
       interrupted.current = null;
       return;
     }
@@ -230,6 +253,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
             botId,
             stamp: currentStamp(),
             reviewed: reviewOf(read),
+            ...(read.seen !== undefined && { seen: read.seen }),
             typed,
             deleteFiles: false,
           });
@@ -273,18 +297,45 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
           add,
         }
       : null;
-  if (!shown || state.bots.length) return { first: null, starters };
-  const { on, shared, answering, failed, ready } = botAccounts(state, shown);
-  const agents = new Map<string, (typeof answering)[number]>();
-  for (const account of answering) {
+  const options =
+    shown &&
+    saved !== undefined &&
+    !state.bots.length &&
+    !state.removedAppsWithoutBot &&
+    !state.apps?.some((app) => app.saved)
+      ? botAccounts(state, shown, signIn.busy)
+      : null;
+  const agents = new Map<string, GatewayAccount>();
+  for (const account of options?.answering ?? []) {
     if (account.startsHere || !agents.has(account.provider)) agents.set(account.provider, account);
   }
   const choices = [...agents.values()].sort((a, b) => a.provider.localeCompare(b.provider));
   const choice =
     choices.length === 1 ? choices[0] : choices.find((each) => each.id === draft.account);
+  const notYet = notYetOn(state, choice?.provider, null);
+  const full = draft.full && draft.account === choice?.id && notYet !== null;
+  useEffect(() => {
+    if (!options) return;
+    // One from an earlier pairing isn't shown, so it gives way.
+    if (!saved || saved.pairingId !== pairingId) {
+      if (hasWords) save(draft);
+    } else if (
+      options.ready &&
+      !signIn.busy &&
+      draft.account &&
+      (choice?.id !== draft.account || draft.full !== full)
+    ) {
+      save({
+        ...draft,
+        account: choice?.id === draft.account ? draft.account : null,
+        full,
+      });
+    }
+  });
+  if (!shown || !options) return { first: null, starters };
+  const { on, shared, failed, ready, setup } = options;
   const plan = choice ? accountPlan(accounts, choice.id) : null;
   const name = draft.name.trim();
-  const notYet = notYetOn(state, choice?.provider, null);
   const foot = newBotFoot(accounts.creation, working, problem, !!plan && !!name, on);
   const machine = on!;
   // With nothing else to run on, the way on is to choose an agent's free models: never by itself.
@@ -294,13 +345,14 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   else if (!name) disabled = "Enter a name.";
   else if (failed) disabled = `Couldn't load the accounts on ${machine}.`;
   else if (!ready) disabled = "Loading accounts…";
-  else if (!choices.length) disabled = noAccountsOn(machine, accounts);
+  else if (!choices.length)
+    disabled = setup ? engineCreateLine(null, false, machine) : noAccountsOn(machine, accounts);
   else if (!choice) disabled = engineCreateLine(null, true, machine);
   else if (!plan) disabled = "Loading accounts…";
   // Nothing is chosen for them: the screen has the choice.
-  else if (notYet !== null && !draft.full) disabled = asksNotYetLine(notYet, name);
+  else if (notYet !== null && !full) disabled = asksNotYetLine(notYet, name);
   const submit = async (text: string, capture: () => Promise<string>) => {
-    if (pending.current || foot.disabled || !plan || !choice || !text.trim()) return;
+    if (pending.current || disabled || foot.disabled || !plan || !choice || !text.trim()) return;
     pending.current = true;
     setWorking(true);
     setProblem(null);
@@ -314,26 +366,26 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
         return;
       }
       const now = client.store.get();
-      if (!canMake(now) || now.bots.length) return;
+      if (!canMake(now) || now.bots.length || now.connection.pairingId !== pairingId) return;
       const stamp = editStamp(now, shown);
       const use = { ...plan, account: choice.id, stamp };
-      attempt = { name, text, agent: uncheckedAgent(choice), use };
+      attempt = { pairingId, name, text, agent: uncheckedAgent(choice), use };
       const asks = now.engineAgents?.find((each) => each.agent === plan.provider)?.canAskFirst;
       const permissions =
-        asks === false || (draft.full && notYetOn(now, plan.provider, null) !== null)
-          ? "full"
-          : "ask";
+        asks === false || (full && notYetOn(now, plan.provider, null) !== null) ? "full" : "ask";
       const made = engineCreate(
-        tried.current,
+        draft.creating ? tried.current : null,
         { ...plan, account: choice.id, name, avatar, permissions },
         draft.picture,
         stamp,
       );
       tried.current = made.tried;
+      save({ ...draft, creating: true });
       const { botId } = await send(made.command);
       const latest = client.store.get();
       if (
         !sameStamp(stamp, latest.connection) ||
+        latest.connection.pairingId !== pairingId ||
         !canMake(latest) ||
         !latest.bots.some((each) => each.id === botId)
       ) {
@@ -343,10 +395,13 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       interrupted.current = null;
       openChat(attempt, botId, true);
     } catch (error) {
-      if (createOutcome(error) === "refused") tried.current = null;
+      const outcome = createOutcome(error);
+      if (outcome === "refused") tried.current = null;
       const botId = reserved(error);
       if (attempt && (botId || error instanceof OutcomeUnknownError))
         interrupted.current = { ...attempt, botId };
+      else if (attempt && outcome !== "unconfirmed" && !interrupted.current)
+        save({ ...draft, creating: false });
       setProblem(createFailedWords(name, error, redact));
     } finally {
       pending.current = false;
@@ -356,8 +411,10 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   return {
     first: {
       ...draft,
+      full,
       account: choice?.id ?? null,
       choices,
+      setup: setup && { ...setup, ...signIn },
       notYet,
       free,
       on: machine,
@@ -366,7 +423,27 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       working,
       disabled,
       note: problem === PICTURE_FAILED ? problem : foot.note,
-      patch: (change: Partial<typeof draft>) => setDraft((before) => ({ ...before, ...change })),
+      patch: (change: Partial<Omit<FirstBotDraft, "creating" | "pairingId">>) => {
+        const before = onPhone(drafts.firstBot(field));
+        const account = change.full ? choice!.id : (change.account ?? before.account);
+        const next = {
+          ...before,
+          ...change,
+          account,
+          full: change.full ?? (account === before.account && before.full),
+        };
+        // A space at the end makes no other bot, so a Create still in doubt keeps its place.
+        const same =
+          next.name.trim() === before.name.trim() &&
+          next.account === before.account &&
+          next.full === before.full &&
+          encodeAvatarChoice(next.picture) === encodeAvatarChoice(before.picture);
+        if (!same) {
+          interrupted.current = null;
+          tried.current = null;
+        }
+        save({ ...next, creating: same && !!before.creating });
+      },
       submit,
     },
     starters,

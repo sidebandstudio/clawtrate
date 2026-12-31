@@ -59,9 +59,12 @@ test.describe("whether a bot can start tasks", () => {
       return memory.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING;
     });
     expect(order).toBeTruthy();
-    await tab.getByRole("button", { name: "Memory" }).focus();
+    // Text takes no focus: from the stop before it, Tab goes to the one past it, with the line on screen.
+    const past = tab.getByRole("button", { name: /^Usage/ });
+    await expect(past).toBeVisible();
+    await tab.getByRole("button", { name: "Routines", exact: true }).focus();
     await page.keyboard.press("Tab");
-    // Text takes no focus: the next stop is past it, and the line stays on screen.
+    await expect(past).toBeFocused();
     await expect(tab.getByTestId("start-tasks")).toBeInViewport();
   });
 });

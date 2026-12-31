@@ -8,9 +8,11 @@ import { useState, type FocusEvent, type KeyboardEvent, type RefObject } from "r
 import { askedByRule } from "../bots/rule-words.ts";
 import { allowedOn, machineName } from "../format.ts";
 import { useCardEnv } from "./context.tsx";
+import { DecideButton } from "./DecideButton.tsx";
 import { draftWords, mailRows, pressFailed } from "./mail-words.ts";
 import { MailLetter } from "./MailLetter.tsx";
 import { accountsLine, sendableDecisions, whoAllows } from "./model.ts";
+import { cardStands } from "./still.ts";
 
 export function DraftLetter({ draft }: { draft: ApprovalDraft }) {
   return (
@@ -76,7 +78,7 @@ export function SaveDraftCardView({
     event.preventDefault();
     event.stopPropagation();
     // A held key saves nothing (#5578).
-    if (saves && !event.repeat) void decide("allow-once");
+    if (saves && !event.repeat && cardStands(event.currentTarget)) void decide("allow-once");
   };
   // A press leaves the buttons focusable: turning one off drops the focus it has, and the answered
   // card's line then has none to take.
@@ -118,7 +120,7 @@ export function SaveDraftCardView({
       {(saves || declines) && (
         <div className="request-actions">
           {saves && (
-            <button
+            <DecideButton
               type="button"
               className="button"
               data-variant="primary"
@@ -126,12 +128,17 @@ export function SaveDraftCardView({
               onClick={() => void decide("allow-once")}
             >
               Save draft
-            </button>
+            </DecideButton>
           )}
           {declines && (
-            <button type="button" className="button" {...off} onClick={() => void decide("deny")}>
+            <DecideButton
+              type="button"
+              className="button"
+              {...off}
+              onClick={() => void decide("deny")}
+            >
               Don't save
-            </button>
+            </DecideButton>
           )}
         </div>
       )}

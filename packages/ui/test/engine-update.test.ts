@@ -679,10 +679,12 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
 
 describe("#4704: the engine's update while it waits for the bots before its restart", () => {
   const waiting: EngineUpdateState = { phase: "updating", waitsForBots: true };
-  it("says it waits for the bots, with Update now while connected", () => {
+  const warning =
+    "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress.";
+  it("#7076: the restart waits up to 10 minutes and stops unfinished runs sooner with Update now", () => {
     expect(engineCard(behind, at(waiting))).toEqual({
       title: "Updating Clawtrate on Devbox…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: warning + " Update now stops them immediately.",
       actions: [{ label: "Update now", send: "now" }],
       busy: true,
     });
@@ -692,7 +694,7 @@ describe("#4704: the engine's update while it waits for the bots before its rest
     const lost = at(waiting, 0, "done", { status: "reconnecting" });
     expect(engineCard(null, lost)).toEqual({
       title: "Updating Clawtrate on Devbox…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: warning,
       actions: [],
       busy: true,
     });
@@ -1061,6 +1063,19 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
     await panel.set(at(undefined, 0, "done", devbox));
     expect(panel.text()).toBe("Clawtrate on Devbox updated to 0.1.0.");
     await panel.set(at(undefined, 0, "done", { computer: "studio", gatewayId: "studio" }));
+    expect(panel.text()).toBe("");
+    await panel.end();
+  });
+
+  it("#8340: a later version replaces the update result in an open panel on the same computer", async () => {
+    function Result() {
+      return useEngineResult(true)?.to ?? null;
+    }
+    const here = { gatewayId: "studio", serverVersion: "0.1.0" };
+    const panel = await mounted(createElement(Result), at(UPDATED, 0, "done", here));
+    await panel.set(at(undefined, 0, "done", here));
+    expect(panel.text()).toBe("0.1.0");
+    await panel.set(at(undefined, 0, "done", { ...here, serverVersion: "0.2.0" }));
     expect(panel.text()).toBe("");
     await panel.end();
   });

@@ -6,6 +6,7 @@ import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  createStore,
   initialState,
   type ClawtrateState,
   type ConnectionState,
@@ -13,6 +14,9 @@ import {
 } from "@clawtrate/core";
 import { BackIcon } from "../src/components/icons.tsx";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
+import { createDrafts } from "../src/drafts.ts";
+import { createOpenApps } from "../src/open-apps.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import {
   EngineConnection,
@@ -120,7 +124,14 @@ async function draw(screen: ReactElement, runtime: Partial<Runtime>) {
     renderer = create(
       createElement(
         RuntimeContext.Provider,
-        { value: { redact: (text: string) => text, ...runtime } as Runtime },
+        {
+          value: {
+            redact: (text: string) => text,
+            drafts: createDrafts(memoryStorage()),
+            openApps: { waitingEntries: async () => 0 },
+            ...runtime,
+          } as Runtime,
+        },
         createElement(ThemeContext.Provider, { value: themeFor("dark") }, screen),
       ),
     );
@@ -367,6 +378,21 @@ describe("joining an engine, on screen", () => {
       expect(redeemed).not.toHaveBeenCalled();
     },
   );
+
+  it("#8489: with the camera refused, Scan's paste page opens iPhone Settings", async () => {
+    for (const status of ["ready", "camera-off"] as const) {
+      const renderer = await draw(
+        createElement(SetupCodeEntry, { source: "scan", onBack: () => {} }),
+        { engine: true, setupCodes: engineCodes("paired"), prepareScan: async () => status },
+      );
+      if (status === "ready") await press(renderer, "scan-setup-code-paste");
+      expect(ids(renderer).includes("open-iphone-settings")).toBe(status === "camera-off");
+      if (status === "ready") continue;
+      opened.length = 0;
+      await press(renderer, "open-iphone-settings");
+      expect(opened).toEqual(["app-settings:"]);
+    }
+  });
 
   it("#1399: Back from review returns to Scan for a scanned code", async () => {
     const renderer = await scanAndReview("paired");
@@ -851,6 +877,141 @@ describe("the engine's connection screens", () => {
     await press(renderer, "protocol-retry");
     expect(send).toHaveBeenCalledWith({ type: "retry" });
   });
+
+  it.each([
+    [
+      false,
+      "1 unsaved app entry will be deleted from this iPhone. To keep any, go back and copy them first.",
+    ],
+    [
+      true,
+      "3 unsaved app entries will be deleted from this iPhone. To keep any, go back and copy them first.",
+    ],
+  ])(
+    "#7835: Forget counts this computer's waiting entries before connecting (%s)",
+    async (destructive, warning) => {
+      const entry = { id: "one", change: { before: [], values: [["name", "Squ"]] } };
+      const sets = { writes: JSON.stringify([entry]) };
+      const keychain = memoryStorage({
+        "engine.apps.here": JSON.stringify({
+          sets,
+          draft: { drafts: [["name", "Squ"]] },
+          ...(destructive && {
+            books: { writes: JSON.stringify([entry, { ...entry, id: "two", refused: "Changed" }]) },
+          }),
+        }),
+        "engine.apps.there": JSON.stringify({ sets }),
+      });
+      const openApps = createOpenApps(
+        keychain,
+        { store: createStore(at("disconnected")) },
+        send as Runtime["send"],
+        "here",
+      );
+      const renderer = await draw(
+        createElement(ForgetComputer, { computer: "Garden Mac", destructive }),
+        { ...engine, openApps },
+      );
+      await press(renderer, "forget-computer");
+      const message = destructive
+        ? "This iPhone disconnects from Garden Mac. Your bots keep running there. To connect again, scan a new code from Clawtrate on your computer."
+        : "This iPhone will need a new setup code to connect again.";
+      expect(sheets.shown[0]!.options.message).toBe(message + " " + warning);
+      expect(forget).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+      expect(keychain.data.size).toBe(2);
+    },
+  );
+
+  it("#8529: Forget says that unsent words and files in this computer's chats go with it", async () => {
+    const kept = memoryStorage();
+    const before = createDrafts(kept);
+    await before.ready;
+    before.set("engine-1|beds", "Water at dawn");
+    before.setFiles("engine-1|beds", [
+      { copy: "plan", name: "plan.txt", mimeType: "text/plain", bytes: 4, at: 1 },
+    ]);
+    before.setFiles("engine-1|paths", [
+      { copy: "map", name: "map.txt", mimeType: "text/plain", bytes: 4, at: 1 },
+    ]);
+    before.set("engine-1|empty", "");
+    await before.saveBeforePairing();
+    // After a relaunch, before the computer answers.
+    const drafts = createDrafts(kept);
+    const renderer = await draw(createElement(ForgetComputer, { computer: "Garden Mac" }), {
+      ...engine,
+      drafts,
+      openApps: { waitingEntries: async () => 1 } as unknown as Runtime["openApps"],
+    });
+    await press(renderer, "forget-computer");
+    expect(sheets.shown[0]!.options.message).toBe(
+      "This iPhone will need a new setup code to connect again. Unsent words or files in 2 chats and 1 unsaved app entry will be deleted from this iPhone. To keep any, go back and copy them first.",
+    );
+    expect(forget).not.toHaveBeenCalled();
+
+    await drafts.forget();
+    expect(await drafts.unsent()).toEqual({ chats: 0, unsaved: false });
+  });
+
+  it("#8529: Forget says unsent words may go while the kept ones can't be read", async () => {
+    const locked = memoryStorage();
+    vi.spyOn(locked, "get").mockRejectedValue(new Error("locked"));
+    const renderer = await draw(createElement(ForgetComputer, { computer: "Garden Mac" }), {
+      ...engine,
+      drafts: createDrafts(locked),
+    });
+    await press(renderer, "forget-computer");
+    expect(sheets.shown[0]!.options.message).toBe(
+      "This iPhone will need a new setup code to connect again. You may lose unsent words.",
+    );
+  });
+
+  it("#7835: Forget on an ended session omits entries already removed from this iPhone", async () => {
+    const writes = JSON.stringify([{ id: "one", change: { values: [] } }]);
+    const keychain = memoryStorage({ "engine.apps.": JSON.stringify({ sets: { writes } }) });
+    const openApps = createOpenApps(
+      keychain,
+      { store: createStore(at("disconnected")) },
+      send as Runtime["send"],
+    );
+    expect(await openApps.waitingEntries()).toBe(1);
+    await openApps.forget();
+    expect(keychain.data.size).toBe(0);
+    const renderer = await draw(createElement(ForgetComputer, { computer: "Garden Mac" }), {
+      ...engine,
+      openApps,
+    });
+    await press(renderer, "forget-computer");
+    expect(sheets.shown[0]!.options.message).toBe(
+      "This iPhone will need a new setup code to connect again.",
+    );
+  });
+
+  it.each(["locked", "damaged", "partly damaged"])(
+    "#7835: Forget warns when the count cannot be read (%s)",
+    async (why) => {
+      const writes =
+        why === "partly damaged"
+          ? JSON.stringify([{ id: "one", change: { values: [] } }, {}])
+          : "[";
+      const keychain = memoryStorage({ "engine.apps.": JSON.stringify({ sets: { writes } }) });
+      if (why === "locked") vi.spyOn(keychain, "get").mockRejectedValue(new Error("locked"));
+      const openApps = createOpenApps(
+        keychain,
+        { store: createStore(at("disconnected")) },
+        send as Runtime["send"],
+      );
+      const renderer = await draw(createElement(ForgetComputer, { computer: "Garden Mac" }), {
+        ...engine,
+        openApps,
+      });
+      await press(renderer, "forget-computer");
+      expect(sheets.shown[0]!.options.message).toBe(
+        "This iPhone will need a new setup code to connect again. You may lose app entries waiting to be saved.",
+      );
+      expect(forget).not.toHaveBeenCalled();
+    },
+  );
 
   it("forgets the machine from its page after one confirm, in the Mac's words, revoking this phone's session", async () => {
     const renderer = await draw(

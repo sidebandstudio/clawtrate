@@ -1,5 +1,9 @@
 import {
+  AttachmentStore,
   createStore,
+  MAX_BOT_FILE_BYTES,
+  utf8Strict,
+  writeBotFile,
   gatewayStamp,
   initialState,
   type AppSummary,
@@ -17,19 +21,28 @@ import {
   type ReactNode,
 } from "react";
 import { selectionAsync } from "expo-haptics";
-import { Alert } from "react-native";
+import { AccessibilityInfo, ActionSheetIOS, Alert } from "react-native";
 import { act, create, type ReactTestRenderer, type ReactTestInstance } from "react-test-renderer";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DEVICE_SESSION_ENDED, type EngineSocket } from "@clawtrate/engine-client";
 import { welcomed } from "../../../packages/engine-client/src/fold/connection.ts";
 import { shownComputer } from "../../../packages/engine/src/computer-name.ts";
-import { createDrafts } from "../src/drafts.ts";
+import { createAttached } from "../src/attached.ts";
+import { attachedView } from "../src/presentation/attachments.ts";
+import { createDrafts, draftKey } from "../src/drafts.ts";
 import { engineCodes } from "../src/engine-join.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { DARK, LIGHT } from "../src/theme/tokens.ts";
 import { App } from "../src/App.tsx";
+import { shortcutId } from "../src/navigation.ts";
+import {
+  followShortcuts,
+  receiveShortcut,
+  shortcutChoices,
+  type Shortcuts,
+} from "../src/shortcuts.ts";
 import { machineLabel } from "../src/machine.ts";
-import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import { lostMachine, RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { SwipeBack } from "../src/components/SwipeBack.tsx";
 import { NavBar, useNavBar } from "../src/components/NavBar.tsx";
 import {
@@ -56,7 +69,13 @@ import type { ConversationList } from "../src/screens/ConversationList.tsx";
 import { front } from "./navigation-native.ts";
 
 const drafts = createDrafts(memoryStorage());
-const work = { follow: vi.fn(), unfollow: vi.fn() };
+const botStatus = createStore<"ready" | "removed" | undefined>(undefined);
+const work = {
+  follow: vi.fn(),
+  unfollow: vi.fn(),
+  bot: () => botStatus.get() && { status: botStatus.get() },
+  onShell: botStatus.subscribe,
+};
 const client = {
   store: createStore(initialState),
   get state() {
@@ -65,29 +84,60 @@ const client = {
 };
 
 const native = vi.hoisted(() => ({
+  fontScale: 1,
   base: null as Runtime | null,
   picker: vi.fn<(sheet: { options: string[] }, choose: (index: number) => void) => void>(),
   shape: null as WindowShape | null,
   scheme: "light" as "light" | "dark",
   read: vi.fn(),
   appChanged: null as ((status: string) => void) | null,
+  keyboard: new Map<string, (event: object) => void>(),
   /** The runtime's cancel: true when the code page stays to say the code went. */
   cancelSetup: vi.fn(async (): Promise<boolean | void> => {}),
-  send: vi.fn(async (_command: object) => {}),
+  send: vi.fn(async (_command: object): Promise<unknown> => undefined),
   /** The notification tap that launched the app, and the one listening for taps since. */
   launchTap: null as Tap | null,
   tapped: null as ((tap: Tap) => void) | null,
   /** The listener for files opened in Clawtrate, and every runtime's way to listen. */
+  launchFile: null as PickedFile | null,
   openedFile: null as ((file: PickedFile) => void) | null,
   opened: (listener: (file: PickedFile) => void) => {
     native.openedFile = listener;
+    if (native.launchFile) listener(native.launchFile);
+    native.launchFile = null;
     return () => {
       native.openedFile = null;
     };
   },
   /** How many times a Duplicate sheet was mounted. */
   duplicateSheets: 0,
+  modals: 0,
+  peak: 0,
+  holdDismiss: false,
+  dismiss: null as (() => void) | null,
+  blocked: false,
+  resume: null as (() => void) | null,
+  json: vi.fn(async () =>
+    utf8Strict(
+      writeBotFile({
+        writtenBy: null,
+        name: "Wren",
+        label: null,
+        picture: null,
+        model: null,
+        effort: null,
+        job: null,
+        instructions: {},
+      }),
+    )!,
+  ),
 }));
+
+const pickers = {
+  read: vi.fn(async () => ""),
+  remove: vi.fn(),
+};
+const attached = createAttached(new AttachmentStore({ newId: () => "file" }), pickers);
 
 vi.mock("@react-navigation/native", async () =>
   (await import("./navigation-native.ts")).navigationNative(),
@@ -98,11 +148,43 @@ vi.mock("@react-navigation/native-stack", async () =>
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
+  Pressable: "Pressable",
+  Modal: ({
+    visible,
+    onDismiss,
+    ...props
+  }: {
+    visible: boolean;
+    onDismiss: () => void;
+    children?: ReactNode;
+  }) => {
+    useEffect(() => {
+      native.modals++;
+      native.peak = Math.max(native.peak, native.modals);
+    }, []);
+    useEffect(() => {
+      if (visible) return;
+      const dismiss = () => {
+        native.modals--;
+        onDismiss();
+      };
+      if (native.holdDismiss) native.dismiss = dismiss;
+      else dismiss();
+    }, [visible, onDismiss]);
+    return createElement("Modal", { ...props, visible });
+  },
   ScrollView: "ScrollView",
   Image: "Image",
-  useWindowDimensions: () => ({ width: 390, height: 600, fontScale: 1, scale: 3 }),
+  useWindowDimensions: () => ({ width: 390, height: 600, fontScale: native.fontScale, scale: 3 }),
   StatusBar: "StatusBar",
-  Keyboard: { dismiss: () => {} },
+  Keyboard: {
+    dismiss: () => {},
+    metrics: () => undefined,
+    addListener: (name: string, listener: (event: object) => void) => {
+      native.keyboard.set(name, listener);
+      return { remove: () => native.keyboard.delete(name) };
+    },
+  },
   ActionSheetIOS: { showActionSheetWithOptions: native.picker, dismissActionSheet: vi.fn() },
   AppState: {
     currentState: "active",
@@ -120,14 +202,17 @@ vi.mock("react-native", async () => ({
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
     announceForAccessibility: () => {},
+    announceForAccessibilityWithOptions: vi.fn(),
   },
   Alert: { alert: vi.fn(), prompt: vi.fn() },
 }));
 vi.mock("react-native-safe-area-context", () => ({
   SafeAreaProvider: "SafeAreaProvider",
   SafeAreaView: "SafeAreaView",
+  SafeAreaListener: "SafeAreaListener",
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
+vi.mock("expo-clipboard", () => ({ setStringAsync: async () => true }));
 vi.mock("react-native-keyboard-controller", () => ({ KeyboardProvider: "KeyboardProvider" }));
 vi.mock("../src/reads-store.ts", () => ({ READS_STORE: {} }));
 // The stand-in runtimes here hold no engine to ask about a device that waits (`join-wait.test.ts`).
@@ -139,6 +224,7 @@ vi.mock("../src/reads.ts", () => ({
 }));
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
+  lostMachine: (await import("@clawtrate/core")).createStore(null),
   shownRuntime: (() => {
     const shown = { opened: native.opened };
     return { get: () => native.base ?? shown, subscribe: () => () => {} };
@@ -160,14 +246,16 @@ vi.mock("../src/runtime.ts", async () => ({
         ? runtime
         : {
             client,
+            drafts,
+            attached,
             ...(client.store.get().connection.engine && {
               engine: true,
-              drafts,
               work,
               redactExcerpt: (s: string) => s,
               arrangements: { get: () => null },
             }),
             setupCodes,
+            pickers,
             taps,
             send: native.send,
             redact: (s: string) => s,
@@ -191,7 +279,18 @@ vi.mock("../src/screens/Connect.tsx", async (load) => ({
   SetupCodeEntry: "SetupCodeEntry",
   Welcome: "Welcome",
 }));
-vi.mock("../src/host/index.ts", () => ({ APP_VERSION: "0.1.0", SetupCodeScanner: "Scanner" }));
+vi.mock("../src/host/index.ts", () => ({
+  APP_VERSION: "0.1.0",
+  SetupCodeScanner: "Scanner",
+  openedJson: native.json,
+  whenFileCanOpen: (open: () => void) => {
+    if (native.blocked) native.resume = open;
+    else open();
+    return () => {
+      native.resume = null;
+    };
+  },
+}));
 vi.mock("../src/components/KeyboardPadding.tsx", () => ({ KeyboardPadding: "KeyboardPadding" }));
 vi.mock("../src/components/Creature.tsx", () => ({ Creature: "Creature" }));
 vi.mock("../src/screens/Settings.tsx", () => ({ Settings: "Settings" }));
@@ -199,12 +298,21 @@ vi.mock("../src/screens/NewBot.tsx", () => ({ NewBotSheet: "NewBotSheet" }));
 vi.mock("../src/components/BotCopy.tsx", async (load) => ({
   ...(await load<object>()),
   ImportSheet: "ImportSheet",
-  DuplicateSheet: ({ bot }: { bot: Bot }) => {
-    useEffect(() => void (native.duplicateSheets += 1), []);
-    return createElement("DuplicateSheet", { bot });
+  DuplicateSheet: ({ bot, onClose }: { bot: Bot; onClose: (copy: null) => void }) => {
+    useEffect(() => {
+      native.duplicateSheets++;
+      native.modals++;
+      native.peak = Math.max(native.peak, native.modals);
+      return () => {
+        native.modals--;
+      };
+    }, []);
+    return createElement("DuplicateSheet", { bot, onClose });
   },
 }));
+vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
 vi.mock("../src/components/ui.tsx", () => ({
+  SHEET_TURNS: ["portrait", "landscape"],
   Button: "Button",
   EmptyPane: "EmptyPane",
   PageTitle: "PageTitle",
@@ -230,6 +338,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
     onNewTask,
     onProfile,
     onSettings,
+    onSessionEnded,
   }: ComponentProps<typeof Home>) => {
     const rail = useVerticalBar();
     const navBar = useNavBar();
@@ -253,6 +362,7 @@ vi.mock("../src/screens/Home.tsx", () => ({
         apps,
         onPin: () => apps?.onOpen("workouts"),
         onSettings,
+        onSessionEnded,
         onNew: () => onNewTask("spruce"),
         onProfile: () => onProfile("spruce"),
       },
@@ -284,6 +394,7 @@ vi.mock("../src/screens/BotTasks.tsx", () => ({
 vi.mock("../src/screens/BotProfile.tsx", () => ({
   BotProfile: ({
     state,
+    onChat,
     onBack,
     onFiles,
     onRoutines,
@@ -297,6 +408,7 @@ vi.mock("../src/screens/BotProfile.tsx", () => ({
       "BotProfile",
       {
         engineId: state.connection.gatewayId,
+        onChat,
         onBack,
         onFiles,
         onRoutines,
@@ -318,6 +430,7 @@ vi.mock("../src/screens/TaskInfo.tsx", () => ({ TaskInfo: "TaskInfo" }));
 vi.mock("../src/components/DeleteBotSheet.tsx", () => ({ DeleteBotSheet: "DeleteBotSheet" }));
 vi.mock("../src/screens/Chat.tsx", () => ({
   Chat: ({
+    autoFocus,
     edit,
     task,
     at,
@@ -326,12 +439,14 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     onBack,
     backLabel,
     onOpenTask,
+    onProfile,
     setupAsk,
     onTasks,
     onInfo,
     sidebar,
     onNewChat,
     onOwnMark,
+    gone,
   }: ComponentProps<typeof Chat>) => {
     const rail = useVerticalBar();
     const [place] = useState(() => ({}));
@@ -342,8 +457,10 @@ vi.mock("../src/screens/Chat.tsx", () => ({
     return createElement(
       "Chat",
       {
+        autoFocus,
         edit,
         name: task.key,
+        gone: gone?.how,
         engineId: current.store.get().connection.gatewayId,
         rail,
         task,
@@ -354,6 +471,7 @@ vi.mock("../src/screens/Chat.tsx", () => ({
         backLabel,
         onBack,
         onTasks,
+        onProfile,
         onInfo: () => onInfo?.(gatewayStamp(client.store.get().connection)),
         onFile: () =>
           onInfo?.(gatewayStamp(client.store.get().connection), {
@@ -428,6 +546,9 @@ vi.mock("../src/screens/Search.tsx", () => ({
       onBack: onCancel,
       onPress: () => onOpen({ kind: "task", key: first.key, botId: first.botId }),
       onBot: () => onOpen({ kind: "bot", botId: first.botId }),
+      onFile: () => onOpen({ kind: "file", botId: first.botId, path: "maps/plan.txt" }),
+      onRoutine: () => onOpen({ kind: "routine", botId: first.botId, id: "tidy" }),
+      onApp: () => onOpen({ kind: "app", id: workouts.id }),
       onMessage: () =>
         onOpen({
           kind: "message",
@@ -496,6 +617,8 @@ vi.mock("../src/screens/Routines.tsx", async () => {
       pane,
       onBack,
       onRoutine,
+      onDeleted,
+      onDeleteFailed,
       onTask,
       barActions,
     }: ComponentProps<typeof Routines>) =>
@@ -506,6 +629,8 @@ vi.mock("../src/screens/Routines.tsx", async () => {
           bot,
           pane,
           onBack,
+          onDeleted,
+          onDeleteFailed,
           onPress: () => onRoutine("tidy"),
           onTask: () => onTask?.(first),
         },
@@ -578,7 +703,12 @@ const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
       computer: "Forge",
       canOperate: true,
     },
-    discovery: { ...initialState.discovery, status: "ready" as const, tasksRead: stamp },
+    discovery: {
+      ...initialState.discovery,
+      status: "ready" as const,
+      tasksRead: stamp,
+      botsRead: stamp,
+    },
     bots: [bot],
     tasksByBot: { [bot.id]: [first, second] },
   };
@@ -594,6 +724,9 @@ const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
     },
     engine: true,
     drafts: createDrafts(memoryStorage()),
+    pickers,
+    attached: createAttached(new AttachmentStore({ newId: () => "file" }), pickers),
+    openApps: { waitingEntries: async () => 0 },
     work,
     send: native.send,
     redact: (s: string) => s,
@@ -609,7 +742,7 @@ const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
         };
       },
     },
-  } as unknown as Runtime;
+  } as unknown as Runtime & { client: { store: Store<ClawtrateState> } };
 };
 
 async function draw() {
@@ -650,9 +783,16 @@ afterEach(async () => {
   native.picker.mockClear();
   native.scheme = "light";
   client.store.set(initialState);
+  botStatus.set(undefined);
   native.cancelSetup.mockClear();
   native.send.mockClear();
   native.launchTap = null;
+  native.holdDismiss = native.blocked = false;
+  native.duplicateSheets = 0;
+  native.modals = native.peak = 0;
+  native.dismiss = native.resume = null;
+  native.json.mockClear();
+  pickers.remove.mockClear();
 });
 
 /** Home on an engine; with `apps`, on one that keeps them. */
@@ -696,6 +836,42 @@ describe("#3272: screens on the system's stack", () => {
     await back(root);
     expect(shown(root, "Home")).toBeDefined();
     expect(host(root, "Chat")).toHaveLength(0);
+  });
+
+  it.each([false, true])(
+    "#8228: Back from a bot file or routine returns to the same Search (open Duo: %s)",
+    async (split) => {
+      if (split) native.shape = openDuo;
+      const { root } = await engineHome();
+      await press(host(root, "Home")[0]!, "onSearch");
+      const search = () => host(root, "Search")[0]!;
+      const results = search().props.results;
+      await press(search(), "onFile");
+      const file = shown(root, "TaskInfo");
+      expect(file.props).toMatchObject({ bot: { id: first.botId }, searchFile: "maps/plan.txt" });
+      await press(file, "onClose");
+      expect(search().props.results).toBe(results);
+      await press(search(), "onRoutine");
+      expect(shown(root, "Routines").props).toMatchObject({ id: "tidy", bot: null });
+      await back(root);
+      expect(search().props.results).toBe(results);
+      expect(search().props.covered).toBe(false);
+    },
+  );
+
+  it("#8228: on the open Duo, a routine picked beside an open file takes its place", async () => {
+    native.shape = openDuo;
+    const { root } = await engineHome();
+    await press(host(root, "Home")[0]!, "onSearch");
+    const search = () => host(root, "Search")[0]!;
+    await press(search(), "onFile");
+    await press(search(), "onRoutine");
+    expect(shown(root, "Routines").props).toMatchObject({ id: "tidy" });
+    expect(host(root, "TaskInfo")).toHaveLength(0);
+    await press(search(), "onFile");
+    expect(host(root, "Routines")).toHaveLength(0);
+    await press(shown(root, "TaskInfo"), "onClose");
+    expect(host(root, "TaskInfo")).toHaveLength(0);
   });
 
   it("opens a bot result in its main chat and returns to the same Search", async () => {
@@ -922,6 +1098,510 @@ it("#6036: with several computers paired, a file opened in Clawtrate asks which 
   expect(props.state.connection.gatewayId).toBe("engine-2");
 });
 
+describe("Files opened from another app", () => {
+  const file = (name: string, mimeType = "application/pdf", bytes = 120) => ({
+    uri: `file:///app/Documents/Inbox/${name}`,
+    name,
+    mimeType,
+    bytes,
+  });
+  const pdf = file("garden.pdf");
+  const picture = file("sky.jpg", "image/jpeg");
+  const rows = (root: ReactTestInstance) => root.findAllByProps({ testID: "file-bot" });
+  const tap = (row: ReactTestInstance) => act(async () => row.props.onPress({ nativeEvent: {} }));
+  const openFile = (given: PickedFile) => act(async () => native.openedFile!(given));
+  function paired() {
+    const machines = createStore<readonly Runtime[]>([]);
+    const one = pair(machines, 1);
+    native.base = one;
+    machines.set([one]);
+    return { machines, one };
+  }
+
+  it("#8325: a delivery stored on another computer is settled before any bot can be chosen", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    const key = draftKey(two.client.state.connection, mainKey);
+    const read = Promise.withResolvers<string>();
+    two.drafts = createDrafts({ ...memoryStorage(), get: () => read.promise });
+    machines.set([one, two]);
+    const { root } = await draw();
+    await openFile({ ...pdf, opened: "opened-first" });
+    await openFile({ ...picture, opened: "opened-next" });
+    expect(rows(root)).toHaveLength(0);
+    await act(async () =>
+      read.resolve(
+        JSON.stringify({
+          drafts: {},
+          held: [],
+          returned: [],
+          files: { [key]: [["opened-first", pdf.name, pdf.mimeType, pdf.bytes, Date.now()]] },
+        }),
+      ),
+    );
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(pdf.uri);
+    expect(root.findByProps({ children: picture.name })).toBeDefined();
+    await tap(rows(root)[0]!);
+    expect(one.attached.get(draftKey(one.client.state.connection, mainKey))).toMatchObject([
+      picture,
+    ]);
+    expect(two.drafts.files()?.get(key)).toMatchObject([{ copy: "opened-first" }]);
+  });
+
+  it("#8325: drafts that can't be read hold an opened file back for three seconds only", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    two.drafts = createDrafts({ ...memoryStorage(), get: () => new Promise(() => {}) });
+    machines.set([one, two]);
+    const { root } = await draw();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    await openFile({ ...pdf, opened: "opened-first" });
+    expect(rows(root)).toHaveLength(0);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
+    expect(rows(root).length).toBeGreaterThan(0);
+  });
+
+  it("#8325: forgetting the last computer clears waiting files before another pairing", async () => {
+    const { machines } = paired();
+    const renderer = await draw();
+    await openFile(pdf);
+    await openFile(picture);
+    await act(async () => {
+      machines.set([]);
+      native.base = null;
+      renderer.update(createElement(App, {}));
+    });
+    expect(rows(renderer.root)).toHaveLength(0);
+    paired();
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(rows(renderer.root)).toHaveLength(0);
+  });
+
+  it("#8187: shared bots still open Import, including a renamed JSON, while ordinary JSON goes into chat", async () => {
+    const { one } = paired();
+    const { root } = await draw();
+    for (const botFile of [file("wren.clawtratebot"), file("copy.json", "application/json")]) {
+      await openFile(botFile);
+      expect(shown(root, "ImportSheet").props.opened).toEqual(botFile);
+      await act(async () => shown(root, "ImportSheet").props.onClose(null));
+    }
+    const json = file("notes.clawtrate-bot.json", "application/json");
+    native.json.mockResolvedValueOnce("{}");
+    await openFile(json);
+    expect(host(root, "ImportSheet")).toHaveLength(0);
+    expect(rows(root)).toHaveLength(1);
+    await tap(rows(root)[0]!);
+    expect(one.attached.get(draftKey(one.client.state.connection, mainKey))).toMatchObject([json]);
+    expect(pickers.remove).not.toHaveBeenCalled();
+  });
+
+  it("#8187: Import handles bot JSON from a newer version or over its size limit, while large ordinary JSON stays attachable", async () => {
+    paired();
+    const { root } = await draw();
+    const large = MAX_BOT_FILE_BYTES + 1;
+    native.json.mockResolvedValueOnce('{"formatVersion":999,"format":"clawtrate.bot"}');
+    for (const copy of [file("future.json"), file("large.json", "application/json", large)]) {
+      await openFile(copy);
+      expect(shown(root, "ImportSheet").props.opened).toEqual(copy);
+      await act(async () => shown(root, "ImportSheet").props.onClose(null));
+    }
+    native.json.mockResolvedValueOnce('{"bot":{"format":"clawtrate.bot"}}');
+    await openFile(file("notes.json", "application/json", large));
+    expect(rows(root)).toHaveLength(1);
+  });
+
+  function waitingForImport() {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    const online = two.client.store.get();
+    one.client.store.update((state) => ({ ...state, cantMakeBots: true }));
+    two.client.store.set({
+      ...online,
+      connection: { ...online.connection, status: "disconnected" },
+    });
+    machines.set([one, two]);
+    return () => {
+      two.client.store.set(online);
+      machines.set([one, two]);
+    };
+  }
+
+  it("#8187: cancelling a long wait for an offline computer discards the bot and offers the next file", async () => {
+    waitingForImport();
+    const { root } = await draw();
+    vi.useFakeTimers();
+    try {
+      const copy = file("wren.clawtratebot");
+      await openFile(copy);
+      await openFile(pdf);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2999);
+      });
+      expect(native.picker).not.toHaveBeenCalled();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(native.picker.mock.calls[0]?.[0]).toMatchObject({
+        title: "Waiting for Forge 2…",
+        options: ["Cancel"],
+        cancelButtonIndex: 0,
+      });
+      await act(async () => native.picker.mock.calls[0]![1](0));
+      expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(copy.uri);
+      expect(root.findByProps({ children: pdf.name })).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#8187: reconnecting dismisses the wait and resumes the import without a late Cancel losing the file", async () => {
+    const connect = waitingForImport();
+    const { root } = await draw();
+    vi.useFakeTimers();
+    try {
+      const copy = file("wren.clawtratebot");
+      await openFile(copy);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(native.picker).toHaveBeenCalledTimes(1);
+      vi.mocked(ActionSheetIOS.dismissActionSheet).mockClear();
+      await act(async () => connect());
+      expect(ActionSheetIOS.dismissActionSheet).toHaveBeenCalledOnce();
+      expect(native.picker.mock.calls[1]?.[0].options).toEqual(["Forge 2", "Cancel"]);
+      await act(async () => native.picker.mock.calls[0]![1](0));
+      expect(pickers.remove).not.toHaveBeenCalled();
+      await act(async () => native.picker.mock.calls[1]![1](0));
+      expect(shown(root, "ImportSheet").props.opened).toBe(copy);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#8187: when the last computer connects and none allows adding bots, explain once and offer the next file", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    const online = { ...two.client.store.get(), cantMakeBots: true as const };
+    one.client.store.update((state) => ({ ...state, cantMakeBots: true }));
+    two.client.store.set({ ...online, connection: { ...online.connection, status: "connecting" } });
+    machines.set([one, two]);
+    const { root } = await draw();
+    vi.mocked(Alert.alert).mockClear();
+    const copy = file("wren.clawtratebot");
+    await openFile(copy);
+    await openFile(pdf);
+    expect(pickers.remove).not.toHaveBeenCalled();
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await act(async () => {
+      two.client.store.set(online);
+      machines.set([one, two]);
+    });
+    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
+      "You can't add bots on any connected computer.",
+    );
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(copy.uri);
+    expect(root.findByProps({ children: pdf.name })).toBeDefined();
+  });
+
+  it("#8187: an open Duplicate stays up, then the file waits for the native presenter to be free", async () => {
+    paired();
+    const { root } = await draw();
+    await press(shown(root, "Home"), "onDuplicate");
+    await openFile(pdf);
+    expect(rows(root)).toHaveLength(0);
+    expect(native.modals).toBe(1);
+    native.blocked = true;
+    await act(async () => host(root, "DuplicateSheet")[0]!.props.onClose(null));
+    expect(rows(root)).toHaveLength(0);
+    native.blocked = false;
+    await act(async () => native.resume!());
+    expect(rows(root)).toHaveLength(1);
+    expect(native.peak).toBe(1);
+  });
+
+  it("#8187: a file waits behind Settings on the stack", async () => {
+    paired();
+    const { root } = await draw();
+    await press(shown(root, "Home"), "onSettings");
+    await openFile(pdf);
+    expect(rows(root)).toHaveLength(0);
+    await act(async () => shown(root, "Settings").props.onClose());
+    expect(rows(root)).toHaveLength(1);
+  });
+
+  it("#8187: a pending file leaves an existing computer question and its answer alone", async () => {
+    const { one, machines } = paired();
+    machines.set([one, pair(machines, 2)]);
+    const { root } = await draw();
+    await press(host(root, "Home")[0]!, "onNewBot");
+    const [, choose] = native.picker.mock.calls[0]!;
+    native.blocked = true;
+    await openFile(pdf);
+    await act(async () => machines.set([one]));
+    await act(async () => choose(0));
+    expect(shown(root, "NewBotSheet")).toBeDefined();
+    expect(rows(root)).toHaveLength(0);
+  });
+
+  it("#8187: the next file waits for the native sheet to finish dismissing", async () => {
+    paired();
+    const { root } = await draw();
+    native.holdDismiss = true;
+    await openFile(pdf);
+    await openFile(picture);
+    await tap(root.findByProps({ testID: "file-cancel" }));
+    expect(root.findAllByProps({ children: picture.name })).toHaveLength(0);
+    await act(async () => native.dismiss!());
+    expect(root.findByProps({ children: picture.name })).toBeDefined();
+    expect(native.peak).toBe(1);
+  });
+
+  it("#8187: a second bot waits until Import on the other computer closes before asking where to put it", async () => {
+    const { one, machines } = paired();
+    machines.set([one, pair(machines, 2)]);
+    const { root } = await draw();
+    const first = file("wren.clawtratebot");
+    const next = file("robin.clawtratebot");
+    await openFile(first);
+    await openFile(next);
+    await act(async () => native.picker.mock.calls[0]![1](1));
+    expect(shown(root, "ImportSheet").props.opened).toEqual(first);
+    expect(native.picker).toHaveBeenCalledTimes(1);
+    await act(async () => shown(root, "ImportSheet").props.onClose(null));
+    expect(native.picker).toHaveBeenCalledTimes(2);
+    await act(async () => native.picker.mock.calls[1]![1](0));
+    expect(shown(root, "ImportSheet").props.opened).toEqual(next);
+  });
+
+  it("#8187: refreshing the same computers leaves the original import choice live", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    machines.set([one, two]);
+    const { root } = await draw();
+    await openFile(file("wren.clawtratebot"));
+    const [, choose] = native.picker.mock.calls[0]!;
+    await act(async () => machines.set([one, two]));
+    expect(native.picker).toHaveBeenCalledTimes(1);
+    await act(async () => choose(1));
+    expect(shown(root, "ImportSheet").props.state.connection.gatewayId).toBe("engine-2");
+  });
+
+  it("#8187: cancelling the computer choice for a bot file deletes its copy and offers the next file", async () => {
+    const { one, machines } = paired();
+    machines.set([one, pair(machines, 2)]);
+    const { root } = await draw();
+    const botFile = file("wren.clawtratebot");
+    await openFile(botFile);
+    await openFile(pdf);
+    expect(rows(root)).toHaveLength(0);
+    const [sheet, choose] = native.picker.mock.calls[0]!;
+    await act(async () => choose(sheet.options.indexOf("Cancel")));
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(botFile.uri);
+    expect(rows(root)).toHaveLength(2);
+    expect(root.findByProps({ children: pdf.name })).toBeDefined();
+  });
+
+  it("#8187: a launch before pairing waits for the first computer, its bots and its actual main chat key", async () => {
+    native.launchFile = pdf;
+    const renderer = await draw();
+    const { root } = renderer;
+    expect(host(root, "Welcome")).toHaveLength(1);
+    const { one } = paired();
+    const { store } = one.client;
+    const online = store.get();
+    store.set({ ...online, bots: [], discovery: { ...online.discovery, botsRead: null } });
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(rows(root)).toHaveLength(0);
+    await act(async () =>
+      store.set({ ...online, discovery: { ...online.discovery, tasksRead: null } }),
+    );
+    expect(rows(root)).toHaveLength(0);
+    await act(async () =>
+      store.set({ ...online, tasksByBot: { [bot.id]: [{ ...second, isMain: true }] } }),
+    );
+    await tap(rows(root)[0]!);
+    expect(shown(root, "Chat").props.name).toBe(second.key);
+    expect(one.attached.get(draftKey(online.connection, second.key))).toMatchObject([pdf]);
+    expect(one.attached.get(draftKey(online.connection, mainKey))).toEqual([]);
+  });
+
+  it("#8187: same-named bots on two computers open the chosen main chat and keep its unsent words and files", async () => {
+    const { one, machines } = paired();
+    const two = pair(machines, 2);
+    machines.set([one, two]);
+    const key = draftKey(two.client.state.connection, mainKey);
+    await two.drafts.ready;
+    two.drafts.set(key, "Look here");
+    two.attached.add(key, [pdf]);
+    native.shape = duo;
+    native.scheme = "dark";
+    const { root } = await draw();
+    await openFile(picture);
+    expect(rows(root).map((row) => row.props.accessibilityLabel)).toEqual([
+      "Open chat with Spruce · Forge 1",
+      "Open chat with Spruce · Forge 2",
+    ]);
+    await tap(rows(root)[1]!);
+    expect(shown(root, "Chat").props).toMatchObject({ engineId: "engine-2", name: mainKey });
+    expect(host(root, "Home")[0]!.props).toMatchObject({
+      engineId: "engine-2",
+      besideChat: true,
+      selectedKey: mainKey,
+    });
+    expect(two.drafts.get(key)).toBe("Look here");
+    expect(two.attached.get(key)).toMatchObject([pdf, picture]);
+    expect(one.attached.get(draftKey(one.client.state.connection, mainKey))).toEqual([]);
+    expect(native.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "sendMessage" }));
+  });
+
+  it("#8187: both scene callbacks can deliver the same copy without asking twice or losing another file", async () => {
+    paired();
+    native.launchFile = picture;
+    const { root } = await draw();
+    await openFile({ ...picture });
+    await openFile(pdf);
+    await tap(root.findByProps({ testID: "file-cancel" }));
+    expect(root.findByProps({ children: pdf.name })).toBeDefined();
+    await tap(root.findByProps({ testID: "file-cancel" }));
+    expect(rows(root)).toHaveLength(0);
+    await openFile(picture);
+    expect(rows(root)).toHaveLength(1);
+  });
+
+  it("#8187: opening a chat leaves the keyboard down while the next file waits for a bot", async () => {
+    paired();
+    const { root } = await draw();
+    await openFile(pdf);
+    await openFile(picture);
+    await tap(rows(root)[0]!);
+    expect(root.findByProps({ children: picture.name })).toBeDefined();
+    expect(shown(root, "Chat").props.autoFocus).toBe(false);
+    await tap(rows(root)[0]!);
+    expect(shown(root, "Chat").props.autoFocus).toBe(true);
+  });
+
+  it("#8187: file choices show a picture and name with the computer on a separate line only for multiple computers", async () => {
+    const { machines, one } = paired();
+    const { root } = await draw();
+    await openFile(pdf);
+    const first = rows(root)[0]!;
+    expect(host(first, "Avatar")[0]?.props.bot).toBe(one.client.store.get().bots[0]);
+    expect(host(first, "Txt").map((text) => text.props.children)).toEqual(["Spruce"]);
+    expect(first.props.accessibilityLabel).toBe("Open chat with Spruce");
+    await act(async () => machines.set([one, pair(machines, 2)]));
+    expect(rows(root).map((row) => host(row, "Txt").map((text) => text.props.children))).toEqual([
+      ["Spruce", "Forge 1"],
+      ["Spruce", "Forge 2"],
+    ]);
+  });
+
+  it("#8187: a second file waits its turn and cancelling removes only the first copy", async () => {
+    const { one } = paired();
+    const { root } = await draw();
+    await openFile(pdf);
+    await openFile(picture);
+    expect(root.findByProps({ children: pdf.name })).toBeDefined();
+    await tap(root.findByProps({ testID: "file-cancel" }));
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(pdf.uri);
+    expect(root.findByProps({ children: picture.name })).toBeDefined();
+    await tap(rows(root)[0]!);
+    expect(one.attached.get(draftKey(one.client.state.connection, mainKey))).toMatchObject([
+      picture,
+    ]);
+    expect(rows(root)).toHaveLength(0);
+  });
+
+  it("#8187: the sheet follows another computer as it reconnects and a stale press after Forget cannot choose its replacement", async () => {
+    const { machines, one } = paired();
+    const two = pair(machines, 2);
+    const { store } = two.client;
+    const online = store.get();
+    store.set({ ...online, connection: { ...online.connection, status: "disconnected" } });
+    machines.set([one, two]);
+    const { root } = await draw();
+    await openFile(pdf);
+    expect(rows(root)).toHaveLength(1);
+    await act(async () => store.set(online));
+    const old = rows(root)[1]!.props.onPress;
+    const replacement = pair(machines, 2);
+    await act(async () => {
+      two.attached.forget();
+      machines.set([one, replacement]);
+      old({ nativeEvent: {} });
+    });
+    const key = draftKey(online.connection, mainKey);
+    expect(two.attached.get(key)).toEqual([]);
+    expect(replacement.attached.get(key)).toEqual([]);
+    await tap(rows(root)[1]!);
+    expect(replacement.attached.get(key)).toMatchObject([pdf]);
+  });
+
+  it("#8187: read-only computers, restricted bots and unwritable main chats cannot be chosen, even on a late press", async () => {
+    const { one } = paired();
+    const { root } = await draw();
+    await openFile(pdf);
+    const { store } = one.client;
+    const online = store.get();
+    const old = rows(root)[0]!.props.onPress;
+    for (const change of [
+      { connection: { ...online.connection, canOperate: false } },
+      { connection: { ...online.connection, onlyReads: true } },
+      { bots: [{ ...bot, cantChat: true }] },
+      { tasksByBot: { [bot.id]: [{ ...first, isMain: true, cantWrite: true }] } },
+    ] satisfies Partial<ClawtrateState>[]) {
+      await act(async () => {
+        store.set({ ...online, ...change });
+        old({ nativeEvent: {} });
+      });
+      expect(rows(root)).toHaveLength(0);
+      expect(host(root, "Chat")).toHaveLength(0);
+    }
+    await act(async () => host(root, "Modal")[0]!.props.onRequestClose());
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(pdf.uri);
+  });
+
+  it("#8187: an oversized picture gets the composer's refusal and a full draft refuses the next file in the same words as +", async () => {
+    const { one } = paired();
+    const { store } = one.client;
+    const limits = { files: 2, imageBytes: 1024, fileBytes: 4096, payloadBytes: 8192 };
+    store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, sendLimits: limits },
+    }));
+    const { root } = await draw();
+    const large = { ...picture, bytes: 2048 };
+    await openFile(large);
+    await tap(rows(root)[0]!);
+    const key = draftKey(store.get().connection, mainKey);
+    const view = attachedView(
+      one.attached.get(key),
+      { taskKey: mainKey, text: "", steer: false },
+      limits,
+    );
+    expect(view.rows[0]).toMatchObject({
+      picture: true,
+      refused: true,
+      line: "2 KB. Images can be up to 1 KB.",
+    });
+    expect(view.sendReason).toBe("Remove the files that are too large to send.");
+    const notes = file("notes.txt", "text/plain");
+    one.attached.add(key, [notes]);
+    await openFile(pdf);
+    native.holdDismiss = true;
+    vi.mocked(Alert.alert).mockClear();
+    await tap(rows(root)[0]!);
+    expect(Alert.alert).not.toHaveBeenCalled();
+    await act(async () => native.dismiss!());
+    expect(native.modals).toBe(0);
+    expect(one.attached.get(key)).toMatchObject([large, notes]);
+    expect(pickers.remove).toHaveBeenCalledExactlyOnceWith(pdf.uri);
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "1 file wasn't added. A message can carry up to 2 files.",
+    );
+  });
+});
+
 it("F-707: waiting work stays followed through opening a chat and Back, then releases on settlement", async () => {
   work.follow.mockClear();
   work.unfollow.mockClear();
@@ -993,6 +1673,27 @@ it("F-627: the app retires a setup when the bot disappears and returns before Re
     update(createElement(App, {}));
   });
   expect(shown(root, "Chat").props.setupAsk).toBeNull();
+});
+
+it("#8198: the source chat opens over Memory on its computer at the saving message and Back returns there", async () => {
+  const { root } = await shell();
+  await press(shown(root, "Home"), "onProfile");
+  await press(shown(root, "BotProfile"), "onInner");
+  const profile = shown(root, "BotProfile").props;
+  const at = {
+    key: first.key,
+    botId: first.botId,
+    messageId: "seeds",
+    said: "Showing where Spruce saved this.",
+  };
+  await act(async () => profile.onChat(at));
+  expect(shown(root, "Chat").props).toMatchObject({
+    name: first.key,
+    engineId: profile.engineId,
+    at: { messageId: at.messageId, said: at.said },
+  });
+  await back(root);
+  expect(shown(root, "BotProfile").props.inner).toBe(true);
 });
 
 it("F-242: a profile goes Back to the screen it opened from", async () => {
@@ -1156,6 +1857,611 @@ it("F-050: Delete bot…'s sheet outlives the profile when the engine drops the 
   expect(shown(root, "Home")).toBeDefined();
 });
 
+describe("Undo after deleting a routine", () => {
+  async function deleted() {
+    const renderer = await engineHome();
+    const { root } = renderer;
+    const stamp = gatewayStamp(client.state.connection);
+    const update = async (state: ClawtrateState) => {
+      client.store.set(state);
+      await act(async () => renderer.update(createElement(App, {})));
+    };
+    await press(shown(root, "Home"), "onRoutines");
+    const remove = (change: string) =>
+      act(async () =>
+        shown(root, "Routines").props.onDeleted({
+          stamp,
+          id: "tidy",
+          change,
+          name: "Tidy",
+          bot: bot.name,
+          until: Date.now() + 3_600_000,
+        }),
+      );
+    await remove("first");
+    const undo = () => host(root, "Button").find((each) => each.props.label === "Undo");
+    const words = () =>
+      host(root, "Txt").find((each) => each.props.testID === "task-notice-text")?.props.children;
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    return { root, stamp, undo, words, update, remove };
+  }
+
+  it("#8240: two Undo presses send only this delete once with the current list, and a late answer leaves the chat open", async () => {
+    const { root, stamp, undo, words, update } = await deleted();
+    await back(root);
+    await update({ ...client.state, routines: { ...client.state.routines, listedOn: 12 } });
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    const button = undo()!;
+    expect(button.props.spoken).toContain("“Tidy” for Spruce");
+    await act(async () => {
+      button.props.onPress({ nativeEvent: {} });
+      button.props.onPress({ nativeEvent: {} });
+    });
+    expect(native.send.mock.calls).toEqual([
+      [
+        {
+          type: "restoreRoutine",
+          id: "tidy",
+          ifChange: "first",
+          listedOn: 12,
+          stamp,
+        },
+      ],
+    ]);
+    await act(async () => shown(root, "Home").props.onOpenChat(second));
+    await act(async () => answer.resolve({ status: "restored" }));
+    expect(shown(root, "Chat").props.name).toBe(second.key);
+    expect(words()).toBe("Put back “Tidy” for Spruce");
+    expect(undo()).toBeUndefined();
+  });
+
+  it.each([
+    [
+      { status: "unknown", error: "No reply." },
+      "Undo for “Tidy” for Spruce not confirmed. No reply.",
+    ],
+    [{ status: "gone" }, "Couldn't put back “Tidy” for Spruce: it's gone for good."],
+    [{ status: "conflict" }, "Couldn't put back “Tidy” for Spruce: it changed meanwhile."],
+    [{ status: "refused", error: "Full." }, "Couldn't put back “Tidy” for Spruce: Full."],
+    [{ status: "unsupported" }, "This engine can't bring back “Tidy” for Spruce."],
+    [
+      { status: "not-sent", reason: "admin" },
+      "Couldn't put back “Tidy” for Spruce: nothing was sent.",
+    ],
+  ] as const)("#8240: Undo ends after %j and says why", async (result, line) => {
+    const { undo, words } = await deleted();
+    native.send.mockResolvedValueOnce(result);
+    await press(undo()!);
+    expect(words()).toBe(line);
+    expect(undo()).toBeUndefined();
+  });
+
+  it("#8240: only an unsent Undo can be tried again, never on another computer", async () => {
+    const { undo, words, update } = await deleted();
+    native.send.mockResolvedValueOnce({ status: "not-sent", reason: "offline" });
+    await press(undo()!);
+    expect(words()).toContain("nothing was sent");
+    const retry = undo()!.props.onPress;
+    await update({
+      ...client.state,
+      connection: { ...client.state.connection, gatewayId: "other" },
+    });
+    await act(async () => retry({ nativeEvent: {} }));
+    expect(native.send).toHaveBeenCalledTimes(1);
+    expect(words()).toBeUndefined();
+  });
+
+  it("#8240: a different target sends nothing, and Dismiss clears the line", async () => {
+    const { root, undo, words, update, stamp } = await deleted();
+    await update({
+      ...client.state,
+      connection: { ...client.state.connection, target: stamp.target + 1 },
+    });
+    await press(undo()!);
+    expect(native.send).not.toHaveBeenCalled();
+    expect(words()).toContain("the connection changed");
+    expect(undo()).toBeUndefined();
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBeUndefined();
+  });
+
+  it("#8240: the keyboard hides Undo and a covered result waits to speak once", async () => {
+    const { root, undo, words } = await deleted();
+    await act(async () =>
+      native.keyboard.get("keyboardWillShow")!({ endCoordinates: { height: 300 } }),
+    );
+    expect(words()).toBeUndefined();
+    await act(async () => native.keyboard.get("keyboardWillHide")!({}));
+    await back(root);
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    await press(undo()!);
+    await press(shown(root, "Home"), "onSettings");
+    const say = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    say.mockClear();
+    await act(async () => answer.resolve({ status: "restored" }));
+    expect(words()).toBeUndefined();
+    expect(say).not.toHaveBeenCalled();
+    await press(shown(root, "Settings"), "onClose");
+    expect(say).toHaveBeenCalledExactlyOnceWith("Put back “Tidy” for Spruce", { queue: true });
+  });
+
+  it("#8240: a delete failure after Back speaks once without Undo and leaves the previous Undo intact", async () => {
+    const { root, stamp, undo, words } = await deleted();
+    const failed = shown(root, "Routines").props.onDeleteFailed;
+    await back(root);
+    const say = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    say.mockClear();
+    await act(async () => failed(stamp, "Other", "Couldn't delete it. Full."));
+    expect(words()).toBe("“Other”: Couldn't delete it. Full.");
+    expect(say).toHaveBeenCalledExactlyOnceWith(words(), { queue: true });
+    expect(undo()).toBeUndefined();
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    expect(undo()).toBeDefined();
+  });
+
+  it("#8240: a late refusal takes the line until dismissed and the newer Undo still works", async () => {
+    const { root, remove, undo, words } = await deleted();
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    await press(undo()!);
+    await remove("second");
+    const say = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    say.mockClear();
+    await act(async () => answer.resolve({ status: "refused", error: "Full." }));
+    expect(words()).toBe("Couldn't put back “Tidy” for Spruce: Full.");
+    expect(say).toHaveBeenCalledExactlyOnceWith(words(), { queue: true });
+    expect(undo()).toBeUndefined();
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    native.send.mockResolvedValueOnce({ status: "restored" });
+    await press(undo()!);
+    expect(native.send).toHaveBeenLastCalledWith(
+      expect.objectContaining({ type: "restoreRoutine", ifChange: "second" }),
+    );
+  });
+
+  it("#8240: pressing Undo after a forward clock change clears the expired line", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const { undo, words } = await deleted();
+      vi.setSystemTime(Date.now() + 3_600_001);
+      await press(undo()!);
+      expect(words()).toBeUndefined();
+      expect(native.send).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#8240: a later delete replaces a pending Undo and its hour includes time under the keyboard", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    try {
+      const { remove, undo, words } = await deleted();
+      const answer = Promise.withResolvers<unknown>();
+      native.send.mockReturnValueOnce(answer.promise);
+      await press(undo()!);
+      await remove("second");
+      await act(async () => answer.resolve({ status: "restored" }));
+      await act(async () => {
+        vi.advanceTimersByTime(3_599_999);
+      });
+      expect(words()).toBe("Deleted “Tidy” for Spruce");
+      const late = undo()!.props.onPress;
+      await act(async () =>
+        native.keyboard.get("keyboardWillShow")!({ endCoordinates: { height: 300 } }),
+      );
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      await act(async () => native.keyboard.get("keyboardWillHide")?.({}));
+      expect(words()).toBeUndefined();
+      await act(async () => late({ nativeEvent: {} }));
+      expect(native.send).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("Undo after deleting a bot", () => {
+  async function deleted(chat = false) {
+    botStatus.set("removed");
+    const renderer = await engineHome();
+    const { root } = renderer;
+    const before = client.state;
+    const stamp = gatewayStamp(before.connection);
+    if (chat) await act(async () => shown(root, "Home").props.onOpenChat(second));
+    await press(shown(root, chat ? "Chat" : "Home"), "onProfile");
+    await act(async () => shown(root, "BotProfile").props.onDelete("Spruce"));
+    const update = async (state: ClawtrateState) => {
+      client.store.set(state);
+      await act(async () => renderer.update(createElement(App, {})));
+    };
+    await update({ ...before, bots: [], tasksByBot: {} });
+    const undo = () => host(root, "Button").find((each) => each.props.label === "Undo");
+    const words = () =>
+      host(root, "Txt").find((each) => each.props.testID === "task-notice-text")?.props.children;
+    expect(undo()).toBeUndefined();
+    await act(async () => shown(root, "DeleteBotSheet").props.onStack.deleted(stamp));
+    expect(front(root).props.name).toBe("home");
+    expect(words()).toBe("Spruce was deleted");
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith(
+      "Spruce was deleted",
+      { queue: true },
+    );
+    return { root, before, stamp, update, undo, words };
+  }
+
+  it("#8240: an unconfirmed bot restore waits under Settings and leaves a newer routine Undo intact", async () => {
+    const { root, stamp, undo, words } = await deleted();
+    const answer = Promise.withResolvers<unknown>();
+    native.send.mockReturnValueOnce(answer.promise);
+    await press(undo()!);
+    await press(shown(root, "Home"), "onRoutines");
+    await act(async () =>
+      shown(root, "Routines").props.onDeleted({
+        stamp,
+        id: "tidy",
+        change: "next",
+        name: "Tidy",
+        bot: bot.name,
+        until: Date.now() + 3_600_000,
+      }),
+    );
+    await back(root);
+    await press(shown(root, "Home"), "onSettings");
+    await act(async () => answer.resolve({ kind: "refused", message: "No answer.", again: true }));
+    expect(words()).toBeUndefined();
+    await press(shown(root, "Settings"), "onClose");
+    expect(words()).toContain("No answer.");
+    await press(host(root, "Button").find((each) => each.props.label === "Dismiss")!);
+    expect(words()).toBe("Deleted “Tidy” for Spruce");
+    expect(undo()).toBeDefined();
+  });
+
+  it("#8229: two Undo presses restore once, reopen the same chat and announce the newly scheduled routine", async () => {
+    const { root, before, stamp, undo, words, update } = await deleted(true);
+    const answer = Promise.withResolvers<unknown>();
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    tomorrow.setHours(8, 15, 0, 0);
+    const routine = { name: "Report", nextRunAt: tomorrow.getTime(), schedule: { kind: "at" } };
+    native.send
+      .mockReturnValueOnce(answer.promise)
+      .mockResolvedValueOnce({ routines: { on: [routine], paused: 0 } });
+    const button = undo()!;
+    expect(button.props.spoken).toContain("Spruce");
+    await act(async () => {
+      button.props.onPress({ nativeEvent: {} });
+      button.props.onPress({ nativeEvent: {} });
+    });
+    expect(native.send.mock.calls).toEqual([[{ type: "restoreBot", botId: bot.id, stamp }]]);
+    await update(before);
+    await act(async () => {
+      botStatus.set("ready");
+      answer.resolve({ kind: "restored" });
+    });
+    expect(shown(root, "Chat").props.name).toBe(second.key);
+    expect(native.send.mock.calls.at(-1)).toEqual([{ type: "readBotDelete", botId: bot.id }]);
+    expect(words()).toBe("Spruce is back. Its next routine is Report, due tomorrow at 8:15 AM.");
+    expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenLastCalledWith(
+      words(),
+      { queue: true },
+    );
+    expect(undo()).toBeUndefined();
+  });
+
+  it("#8229: the line makes room for the keyboard, and Undo is still there after it", async () => {
+    const { undo, words } = await deleted();
+    await act(async () =>
+      native.keyboard.get("keyboardWillShow")!({ endCoordinates: { height: 300 } }),
+    );
+    expect(words()).toBeUndefined();
+    await act(async () => native.keyboard.get("keyboardWillHide")!({}));
+    expect(words()).toBe("Spruce was deleted");
+    expect(undo()).toBeDefined();
+  });
+
+  it("#8229: at the largest text sizes the words take the notice's whole width", async () => {
+    native.fontScale = 3.1;
+    try {
+      const { root } = await deleted();
+      const scroll = host(root, "ScrollView").find(
+        (each) => each.props.testID === "task-notice-words",
+      )!;
+      expect(scroll.props.style).toMatchObject({ width: "100%", flexShrink: 0 });
+    } finally {
+      native.fontScale = 1;
+    }
+  });
+
+  it("#8229: long words scroll within a third of the screen, and the buttons stay out of them", async () => {
+    const { root } = await deleted();
+    const scroll = host(root, "ScrollView").find(
+      (each) => each.props.testID === "task-notice-words",
+    )!;
+    expect(scroll.props.style).toMatchObject({ maxHeight: 200 });
+    expect(scroll.findAll((node) => node.props.testID === "task-notice-text")).not.toHaveLength(0);
+    expect(scroll.findAll((node) => node.props.testID === "task-notice-restore")).toHaveLength(0);
+  });
+
+  it("#8229: deleting the same bot while its return is still shown offers Undo again", async () => {
+    const { root, before, stamp, undo, words, update } = await deleted();
+    await update(before);
+    await act(async () => botStatus.set("ready"));
+    expect(words()).toBe("Spruce is back");
+    await press(shown(root, "Home"), "onProfile");
+    await act(async () => shown(root, "BotProfile").props.onDelete("Spruce"));
+    await act(async () => botStatus.set("removed"));
+    await update({ ...before, bots: [], tasksByBot: {} });
+    await act(async () => shown(root, "DeleteBotSheet").props.onStack.deleted(stamp));
+    expect(words()).toBe("Spruce was deleted");
+    expect(undo()).toBeDefined();
+  });
+
+  it.each(["chat", "settings"])(
+    "#8229: a slow Undo leaves the person in the %s they opened while waiting",
+    async (where) => {
+      const { root, before, undo, words, update } = await deleted(true);
+      const answer = Promise.withResolvers<unknown>();
+      native.send.mockReturnValueOnce(answer.promise);
+      await press(undo()!);
+      await update(before);
+      await act(async () => botStatus.set("ready"));
+      const home = shown(root, "Home");
+      if (where === "chat") await act(async () => home.props.onOpenChat(first));
+      else await press(home, "onSettings");
+      await act(async () => answer.resolve({ kind: "restored" }));
+      if (where === "chat") expect(shown(root, "Chat").props.name).toBe(first.key);
+      else await press(shown(root, "Settings"), "onClose");
+      expect(words()).toBe("Spruce is back");
+    },
+  );
+
+  it("#8229: a result waits for the foreground and counts only visible time without repeating VoiceOver", async () => {
+    const { root, words } = await deleted();
+    const say = vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions);
+    say.mockClear();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const pass = (ms: number) =>
+      act(async () => {
+        vi.advanceTimersByTime(ms);
+      });
+    try {
+      await act(async () => native.appChanged!("background"));
+      await act(async () => botStatus.set("ready"));
+      expect(say).not.toHaveBeenCalled();
+      await pass(9000);
+      await act(async () => native.appChanged!("active"));
+      expect(words()).toBe("Spruce is back");
+      expect(say).toHaveBeenCalledExactlyOnceWith("Spruce is back", { queue: true });
+      await pass(3000);
+      await press(shown(root, "Home"), "onSettings");
+      await pass(9000);
+      await press(shown(root, "Settings"), "onClose");
+      expect(say).toHaveBeenCalledTimes(1);
+      await pass(4999);
+      expect(words()).toBe("Spruce is back");
+      await pass(1);
+      expect(words()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("#8229: a lost answer offers Undo again on the same computer, a final refusal ends it", async () => {
+    const { undo, words, update, stamp } = await deleted();
+    native.send.mockResolvedValueOnce({
+      kind: "refused",
+      message: "The connection dropped before the answer came.",
+      again: true,
+    });
+    await press(undo()!);
+    expect(words()).toBe(
+      "Couldn't bring Spruce back. The connection dropped before the answer came.",
+    );
+    await update({
+      ...client.state,
+      connection: { ...client.state.connection, target: stamp.target + 1 },
+    });
+    native.send.mockResolvedValueOnce({
+      kind: "refused",
+      message: "Its folder is gone.",
+      again: false,
+    });
+    await press(undo()!);
+    expect(native.send.mock.calls.at(-1)).toEqual([{ type: "restoreBot", botId: bot.id, stamp }]);
+    expect(words()).toBe("Couldn't bring Spruce back. Its folder is gone.");
+    expect(undo()).toBeUndefined();
+  });
+
+  it.each(["ready", undefined] as const)(
+    "#8229: a bot restored or purged elsewhere loses Undo on the next engine list (%s)",
+    async (status) => {
+      const { undo, words } = await deleted();
+      expect(undo()).toBeDefined();
+      await act(async () => botStatus.set(status));
+      expect(undo()).toBeUndefined();
+      expect(words()).toBe(
+        status ? "Spruce is back" : "Couldn't bring Spruce back. Its folder is gone.",
+      );
+      expect(native.send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("#8229: switching computers drops the delete notice", async () => {
+    const { undo, words, update } = await deleted();
+    await update({
+      ...client.state,
+      connection: { ...client.state.connection, gatewayId: "other" },
+    });
+    expect(undo()).toBeUndefined();
+    expect(words()).toBeUndefined();
+  });
+});
+
+describe("#8154: iPhone shortcuts", () => {
+  const request = { engineId: "engine-2", botId: shortcutId(bot) };
+  const key = `engine-2|${mainKey}`;
+  function paired() {
+    const machines = createStore<readonly Runtime[]>([]);
+    const one = pair(machines, 1);
+    const two = pair(machines, 2);
+    machines.set([one, two]);
+    native.base = one;
+    let listener: () => void;
+    const take = vi.fn<Shortcuts["take"]>();
+    const shortcuts: Shortcuts = {
+      read: () => "[]",
+      write: vi.fn(),
+      take,
+      addListener: (_, next) => {
+        listener = next;
+        return { remove: vi.fn() };
+      },
+    };
+    one.shortcuts = two.shortcuts = shortcuts;
+    return {
+      one,
+      two,
+      shortcuts,
+      run: (text?: string) =>
+        act(async () => {
+          take.mockResolvedValueOnce([{ ...request, ...(text !== undefined && { text }) }]);
+          listener();
+        }),
+    };
+  }
+
+  it("#8154: Write appends on the right machine without sending, Open leaves the box alone", async () => {
+    const { one, two, run } = paired();
+    two.drafts.set(key, "First line");
+    const { root } = await draw();
+    await run("Second line");
+    expect(shown(root, "Chat").props).toMatchObject({
+      engineId: "engine-2",
+      name: mainKey,
+      autoFocus: true,
+    });
+    expect(two.drafts.get(key)).toBe("First line\nSecond line");
+    expect(one.drafts.get(`engine-1|${mainKey}`)).toBe("");
+    await run();
+    expect(shown(root, "Chat").props.autoFocus).toBe(false);
+    await run("");
+    expect(shown(root, "Chat").props.autoFocus).toBe(true);
+    expect(two.drafts.get(key)).toBe("First line\nSecond line");
+    expect(
+      native.send.mock.calls.some(
+        ([command]) => "type" in command && command.type === "sendMessage",
+      ),
+    ).toBe(false);
+  });
+
+  it("#8154: shortcut words stay with the draft while the box holds a private answer", async () => {
+    const { two } = paired();
+    await two.drafts.ready;
+    two.drafts.set(key, "Answer", undefined, undefined, {
+      answer: "question",
+      secret: true,
+      aside: "Earlier",
+    });
+    await receiveShortcut(two, { ...request, text: "Later" });
+    expect(two.drafts.get(key)).toBe("Answer");
+    expect(two.drafts.secret(key)).toBe(true);
+    expect(two.drafts.aside(key)).toBe("Earlier\nLater");
+  });
+
+  it("#8154: the picker keeps only names and ids, refreshes names and drops forgotten machines and deleted bots", () => {
+    const { one, two } = paired();
+    const saved = shortcutChoices([one, two], []);
+    expect(saved).toEqual([
+      { ...request, engineId: "engine-1", name: "Spruce", computer: "Forge 1" },
+      { ...request, name: "Spruce", computer: "Forge 2" },
+    ]);
+    two.client.store.set({
+      ...two.client.state,
+      bots: [{ ...bot, name: "Fern", theme: "private" }],
+    });
+    expect(shortcutChoices([two], saved)).toEqual([{ ...request, name: "Fern" }]);
+    two.client.store.set({ ...two.client.state, bots: [] });
+    expect(shortcutChoices([two], saved)).toEqual([]);
+    expect(shortcutChoices([], saved)).toEqual([]);
+  });
+
+  it("#8154: a replacement bot with the same id never gets the draft", async () => {
+    const { two, run } = paired();
+    two.client.store.set({ ...two.client.state, bots: [{ ...bot, botSequence: 42 }] });
+    const { root } = await draw();
+    await run("Private note");
+    expect(Alert.alert).toHaveBeenCalledWith(
+      "This bot is no longer available.",
+      expect.any(String),
+    );
+    expect(host(root, "Chat")).toHaveLength(0);
+    expect(two.drafts.get(key)).toBe("");
+  });
+
+  it("#8154: an offline shortcut survives a relaunch and joins the listed main draft once", async () => {
+    const { two, shortcuts } = paired();
+    const storage = memoryStorage();
+    const online = two.client.state;
+    const main = { ...first, isMain: true };
+    const field = `engine-2|${main.key}`;
+    const saved = shortcutChoices([two], []);
+    two.client.store.set(initialState);
+    expect(shortcutChoices([two], saved)).toEqual(saved);
+    two.drafts = createDrafts(storage);
+    await two.drafts.ready;
+    two.drafts.set(field, "Earlier");
+    await receiveShortcut(two, { ...request, text: "Later" });
+    await two.drafts.saveBeforePairing();
+    two.drafts = createDrafts(storage);
+    const stop = followShortcuts(shortcuts, [two]);
+    two.client.store.set({ ...online, tasksByBot: { [bot.id]: [main] } });
+    await two.drafts.ready;
+    expect(two.drafts.get(field)).toBe("Earlier\nLater");
+    expect(two.drafts.get(key)).toBe("");
+    stop();
+  });
+
+  it("#8154: words for a bot deleted while its computer was away go once the engine lists its bots", async () => {
+    const { two, shortcuts } = paired();
+    const online = two.client.state;
+    await two.drafts.ready;
+    two.client.store.set(initialState);
+    await receiveShortcut(two, { ...request, text: "Private note" });
+    const waits = () => [...two.drafts.list("engine-2").values()].map(({ text }) => text);
+    const stop = followShortcuts(shortcuts, [two]);
+    two.client.store.set({
+      ...online,
+      bots: [],
+      tasksByBot: {},
+      discovery: { ...online.discovery, botsRead: null },
+    });
+    expect(waits()).toEqual(["Private note"]);
+    two.client.store.set({ ...online, bots: [], tasksByBot: {} });
+    expect(waits()).toEqual([]);
+    stop();
+  });
+
+  it("#8154: one shortcut that fails leaves the next one its turn", async () => {
+    const { one, two, shortcuts, run } = paired();
+    const { root } = await draw();
+    vi.spyOn(one.drafts, "reload").mockRejectedValueOnce(new Error("locked"));
+    vi.mocked(shortcuts.take).mockResolvedValueOnce([
+      { ...request, engineId: "engine-1", text: "First" },
+      { ...request, text: "Second" },
+    ]);
+    await run();
+    expect(Alert.alert).toHaveBeenCalledWith("Couldn’t open this shortcut. Try again.");
+    expect(two.drafts.get(key)).toBe("Second");
+    expect(shown(root, "Chat").props.engineId).toBe("engine-2");
+  });
+});
+
 describe("F-207: a tapped notification", () => {
   const engineId = "engine-1";
   const tap: Tap = { engineId, botId: bot.id, taskId: first.key };
@@ -1206,7 +2512,7 @@ describe("F-207: a tapped notification", () => {
     expect(machines.get().map(machineLabel)).toEqual(["studio", "mini", "Machine"]);
   });
 
-  it("#2074: the active computer's session ended and its deletion and Forget both fail: the other saved one still opens from that screen", async () => {
+  function endedAndOther() {
     const machines = createStore<readonly Runtime[]>([]);
     const ended = pair(machines, 1);
     const store = createStore<ClawtrateState>({
@@ -1224,6 +2530,42 @@ describe("F-207: a tapped notification", () => {
     Object.assign(ended.engineSession!, { forget });
     const other = pair(machines, 2);
     machines.set([ended, other]);
+    return { machines, ended, other, forget };
+  }
+
+  it("#8528: a computer that leaves the iPhone's list because its session ended says so, once", async () => {
+    const { machines, ended, other } = endedAndOther();
+    native.base = other;
+    await draw();
+    vi.mocked(Alert.alert).mockClear();
+    await act(async () => {
+      machines.set([other]);
+      lostMachine.set(ended);
+    });
+    expect(Alert.alert).toHaveBeenCalledExactlyOnceWith(
+      "This iPhone is no longer connected to Forge.",
+      "It was removed there, or went unused for 30 days. To use it again, scan a new setup code.",
+      undefined,
+      { userInterfaceStyle: "light" },
+    );
+    expect(lostMachine.get()).toBeNull();
+  });
+
+  it("#6613: Home opens the ended computer's setup and forget choices", async () => {
+    const { ended, other } = endedAndOther();
+    native.base = other;
+    const { root } = await draw();
+    const homes = host(root, "Home");
+    expect(homes[0]!.props.onSessionEnded).toBeUndefined();
+    expect(homes[1]!.props.engineId).toBe(ended.engineSession!.engineId);
+    await press(homes[1]!, "onSessionEnded");
+    const choices = host(root, "Button").map((button) => button.props.testID);
+    expect(choices).toContain("engine-ended-scan");
+    expect(choices).toContain("forget-computer");
+  });
+
+  it("#2074: the active computer's session ended and its deletion and Forget both fail: the other saved one still opens from that screen", async () => {
+    const { machines, ended, other, forget } = endedAndOther();
     native.base = ended;
     const { root } = await draw();
     const button = (testID: string) =>
@@ -1294,6 +2636,56 @@ describe("F-207: a tapped notification", () => {
     expect(shown(root, "NewBotSheet").props.state.connection.gatewayId).toBe("engine-1");
   });
 
+  it("#7457: a widget button fills an empty draft and adds each new line once without sending", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const phone = pair(machines, 1);
+    machines.set([phone]);
+    native.base = phone;
+    const { root } = await draw();
+    const { key } = phone.drafts.place(phone.client.state.connection, first.key);
+    const button = (say: string) => act(async () => native.tapped!({ ...tap, say }));
+    await button("Swap dinner");
+    expect(shown(root, "Chat").props.name).toBe(first.key);
+    expect(phone.drafts.get(key)).toBe("Swap dinner");
+    await button("Show the recipe");
+    await button("Swap dinner");
+    expect(phone.drafts.get(key)).toBe("Swap dinner\nShow the recipe");
+    expect(native.send).not.toHaveBeenCalled();
+  });
+
+  it("#7457: a widget button at launch waits for the task list and the saved draft", async () => {
+    const machines = createStore<readonly Runtime[]>([]);
+    const phone = pair(machines, 1);
+    machines.set([phone]);
+    native.base = phone;
+    const read = Promise.withResolvers<string>();
+    phone.drafts = createDrafts({ ...memoryStorage(), get: () => read.promise });
+    const { drafts, client } = phone;
+    const listed = client.store.get();
+    const { key } = drafts.place(listed.connection, first.key);
+    phone.taps!.launched = () => ({ ...tap, say: "Swap dinner" });
+    const store = createStore<ClawtrateState>({
+      ...listed,
+      discovery: initialState.discovery,
+      tasksByBot: {},
+    });
+    Object.assign(client, { store });
+    const renderer = await draw();
+    expect(host(renderer.root, "Chat")).toHaveLength(0);
+    await act(async () => {
+      store.set(listed);
+      renderer.update(createElement(App, {}));
+    });
+    expect(shown(renderer.root, "Chat").props.name).toBe(first.key);
+    expect(drafts.get(key)).toBe("");
+    await act(async () => {
+      read.resolve(JSON.stringify({ drafts: { [key]: "Use the beans" } }));
+      await drafts.ready;
+    });
+    expect(drafts.get(key)).toBe("Use the beans\nSwap dinner");
+    expect(native.send).not.toHaveBeenCalled();
+  });
+
   it("that launched the app opens its task once the engine's welcome and list are in", async () => {
     native.launchTap = tap;
     client.store.set({ ...initialState, bots: [bot], tasksByBot: { [bot.id]: [first, second] } });
@@ -1351,6 +2743,24 @@ describe("F-207: a tapped notification", () => {
     expect(shown(root, "DeleteBotSheet")).toBe(sheet);
     await act(async () => sheet.props.onClose());
     expect(shown(root, "Chat").props.name).toBe(first.key);
+  });
+
+  it("#8387: New bot on the stack reopens the paired computer's draft in a fresh runtime", async () => {
+    const storage = memoryStorage();
+    const launch = async () => {
+      const machines = createStore<readonly Runtime[]>([]);
+      const phone = pair(machines, 1);
+      phone.drafts = createDrafts(storage);
+      native.base = phone;
+      machines.set([phone]);
+      const tree = await draw();
+      await press(shown(tree.root, "Home"), "onNewBot");
+      return { tree, sheet: shown(tree.root, "NewBotSheet").props.draftState };
+    };
+    const { tree, sheet } = await launch();
+    await act(async () => sheet.patch({ name: "Ada" }));
+    await act(async () => tree.unmount());
+    expect((await launch()).sheet.draft.name).toBe("Ada");
   });
 
   it("closes New bot without losing its draft", async () => {
@@ -1628,6 +3038,133 @@ it("#3617: on the Duo, a chat opened beside has New chat and Mark as yours, whic
   expect(host(root, "Settings")).toHaveLength(0);
   await press(beside(), "onNewChat");
   expect(host(root, "NewTask")).toHaveLength(1);
+});
+
+describe("a chat that another device settled or deleted (#8479)", () => {
+  const WORDS = "A long message about the garden plan";
+  const key = "0b9c7a52-7f43-4a53-9f0e-3c8f7f2a11d4";
+  const long = { ...first, key };
+  const place = draftKey({ gatewayId: "garden", target: 0 }, key);
+
+  /** Home with the chat listed, words typed in it, and an engine that has it `settled` or not at all. */
+  async function typed(settled: boolean) {
+    native.send.mockImplementation(async (command) => {
+      const asked = command as { type: string; keys: string[] };
+      if (asked.type === "listArchived")
+        return { tasks: settled ? [{ key, archivedAt: 1 }] : [], more: false };
+      if (asked.type === "missingTasks") return settled ? [] : asked.keys;
+      return undefined;
+    });
+    onTestFinished(() => {
+      native.send.mockReset();
+      drafts.set(place, "");
+    });
+    drafts.set(place, WORDS);
+    const renderer = await engineHome();
+    const { root } = renderer;
+    const list = (tasks: Task[], bots = [bot]) =>
+      act(async () => {
+        const { connection, discovery, ...state } = client.store.get();
+        client.store.set({
+          ...{ ...state, connection, bots },
+          discovery: { ...discovery, tasksRead: { ...connection } as never },
+          tasksByBot: Object.fromEntries(bots.map(({ id }) => [id, tasks])),
+        });
+        renderer.update(createElement(App, {}));
+      });
+    await list([long, second]);
+    return {
+      root,
+      list,
+      open: () =>
+        act(async () =>
+          host(root, "Home")[0]!.props.onOpenChat({ key, botId: bot.id, runId: null }),
+        ),
+      chats: () => host(root, "Chat").map(({ props }) => [props.name, props.gone]),
+      texts: () => host(root, "Txt").map(({ props }) => props.children),
+      button: (id: string) => host(root, "Button").find(({ props }) => props.testID === id),
+    };
+  }
+
+  it("#8479: stays under the profile over it, and is that chat again once it is listed", async () => {
+    const { root, list, open, chats } = await typed(true);
+    await open();
+    await press(shown(root, "Chat"), "onProfile");
+    await list([second]);
+    expect(host(front(root), "BotProfile")).toHaveLength(1);
+    expect(chats()).toEqual([[key, "settled"]]);
+    await back(root);
+    expect(shown(root, "Chat").props.name).toBe(key);
+    await list([long, second]);
+    expect(chats()).toEqual([[key, undefined]]);
+    // Emptied, it closes as ever.
+    await act(async () => drafts.set(place, ""));
+    await list([second]);
+    expect(chats()).toEqual([]);
+  });
+
+  it("#8479: leaves the profile of a bot deleted elsewhere for the chat, which says so", async () => {
+    const { root, list, open, texts } = await typed(false);
+    await open();
+    await press(shown(root, "Chat"), "onProfile");
+    await list([], []);
+    expect(host(root, "BotProfile")).toHaveLength(0);
+    expect(host(root, "Chat")).toHaveLength(0);
+    expect(texts()).toContain("Spruce isn’t on this computer any more, nor is this chat.");
+    expect(texts()).toContain(WORDS);
+  });
+
+  it("#8479: stays in the open Duo's side pane, beside the chat on the right", async () => {
+    native.shape = duo;
+    const { root, list, chats } = await typed(true);
+    const home = () => host(root, "Home")[0]!.props;
+    await act(async () =>
+      home().work.open(home().work.all.find((row: Task) => row.key === second.key)),
+    );
+    await act(async () => home().onOpenBeside(long));
+    await list([second]);
+    expect(chats()).toEqual([
+      [key, "settled"],
+      [second.key, undefined],
+    ]);
+  });
+
+  it("#8479: Home says where the words of a deleted chat are, and Show opens them to discard", async () => {
+    const { root, list, texts, button } = await typed(false);
+    await list([second]);
+    const line = "You have an unsent message in a deleted chat.";
+    expect(texts()).toContain(line);
+    expect(button("task-notice-restore")!.props.label).toBe("Show");
+    await press(button("task-notice-restore")!);
+    expect(texts()).not.toContain(line);
+    expect(texts()).toContain("This chat was deleted.");
+    expect(texts()).toContain(WORDS);
+    await press(button("unsent-discard")!);
+    expect(drafts.get(place)).toBe("");
+    expect(shown(root, "Home")).toBeDefined();
+  });
+
+  it("#8479: on the open Duo the words of a deleted chat open beside Home, with Back in the bar", async () => {
+    native.shape = { ...duo, verticalBarEdge: "right", nativeBar: true };
+    const { root, list, texts, button } = await typed(false);
+    await list([second]);
+    await press(button("task-notice-restore")!);
+    expect(host(root, "Home")).toHaveLength(1);
+    expect(texts()).toContain(WORDS);
+    const items = host(root, "Bar").flatMap(({ props }) => props.items as { id: string }[]);
+    expect(items.map(({ id }) => id)).toContain("back");
+    // Undo on the Mac: the words are in the chat again.
+    await list([long, second]);
+    expect(texts()).not.toContain(WORDS);
+    expect(drafts.get(place)).toBe(WORDS);
+  });
+
+  it("#8479: Home says nothing of the words of a settled chat", async () => {
+    const { list, texts } = await typed(true);
+    await list([second]);
+    expect(native.send).toHaveBeenCalledWith(expect.objectContaining({ keys: [key] }));
+    expect(texts()).not.toContain("You have an unsent message in a deleted chat.");
+  });
 });
 
 it("F-696: archiving the open task from All tasks leaves the list beside the empty pane", async () => {
@@ -2042,6 +3579,43 @@ const bar = (root: ReactTestInstance) =>
   host(root, "Bar").flatMap((each) => (each.props as BarProps).items);
 const pressBar = (root: ReactTestInstance, id: string) =>
   act(async () => (host(root, "Bar")[0]!.props as BarProps).onItemPress({ nativeEvent: { id } }));
+
+it.each([false, true])(
+  "#7785: Home, Search and Recently deleted work with no bots (open Duo: %s)",
+  async (duo) => {
+    if (duo) native.shape = openDuo;
+    const renderer = await engineHome([{ ...workouts, botId: "", taskId: null }]);
+    const { root } = renderer;
+    const state = client.store.get();
+    const stamp = { gatewayId: "garden", target: 1, connectedAt: 2 };
+    client.store.set({
+      ...state,
+      bots: [],
+      tasksByBot: {},
+      connection: { ...state.connection, ...stamp },
+      discovery: { ...state.discovery, botsRead: stamp, tasksRead: stamp },
+    });
+    await act(async () => renderer.update(createElement(App, {})));
+    const home = () => host(root, "Home")[0]!;
+    expect(home().props.firstBot.first).toBeNull();
+    expect(home().props.onNewBot).toBeDefined();
+    await press(home(), "onSearch");
+    await press(host(root, "Search")[0]!, "onApp");
+    expect(shown(root, "AppPage").props.id).toBe("workouts");
+    if (duo) await pressBar(root, "section-bots");
+    else {
+      await back(root);
+      await back(root);
+    }
+    client.store.set({ ...client.store.get(), apps: [], removedAppsWithoutBot: true });
+    await act(async () => renderer.update(createElement(App, {})));
+    expect(home().props.firstBot.first).toBeNull();
+    if (duo) await pressBar(root, "section-apps");
+    else await act(async () => home().props.apps.onAll());
+    await press(host(root, "Apps")[0]!, "onDeleted");
+    expect(shown(root, "AppHistory").props.page).toBe("Recently deleted");
+  },
+);
 
 it("#6634: Home opens the apps and an app, and each Back returns the way it came", async () => {
   const { root } = await engineHome([workouts, books]);

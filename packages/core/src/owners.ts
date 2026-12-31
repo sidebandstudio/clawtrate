@@ -130,9 +130,8 @@ export const SAVE_OWNERS: Record<string, Owner> = {
 };
 
 /**
- * The pictures the desktop host opens in the default app (`OpenedPictures`, #1385): the folders
- * of those it opened, each a path in the app's own data folder whose bytes are on disk, not
- * held; and the requests waiting their turn, each a PNG the page drew, kept as bytes.
+ * The pictures the desktop host opens in the default app (`OpenedPictures`, #1385): recent file
+ * locations for Show in Finder, each a path and a short receipt, with the files on disk; and the requests waiting their turn, each a PNG the page drew, kept as bytes.
  */
 export const OPENED_PICTURE_OWNERS: Record<string, Owner> = {
   folders: { max: MAX_OPENED_PICTURES, each: 4096, row: null },

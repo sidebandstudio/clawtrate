@@ -128,7 +128,7 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - alert:
+    - group:
       - paragraph: This message didn't run
       - button "Dismiss this error"
       - paragraph: "This bot's rules can't be checked on Codex: using docs. Try again, or change its rules or what it runs on."
