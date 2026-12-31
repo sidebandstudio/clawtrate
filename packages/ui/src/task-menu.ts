@@ -175,6 +175,8 @@ export function deleteQuestion(
   /** It is another person's chat, whose apps were theirs to save. */
   theirs = false,
   recording = false,
+  /** Its bot's move here from another computer hasn't ended. */
+  arriving = false,
 ): TaskQuestion {
   const apps =
     unsavedApps === null
@@ -192,6 +194,11 @@ export function deleteQuestion(
     title: `Delete “${title}”?`,
     body: [
       goes,
+      ...(arriving
+        ? [
+            `${botName} hasn't finished moving here. The original of this task, on the computer ${botName} came from, goes too once it has. It may be gone already.`,
+          ]
+        : []),
       ...(unsavedApps !== 0 ? [`${apps} Saved apps stay in Apps.`] : []),
       ...(recording ? ["Your Dictate recording in this task goes too."] : []),
       ...(active ? ["Its run is stopped first."] : []),

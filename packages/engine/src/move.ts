@@ -53,6 +53,7 @@ import { isOfTeam } from "./checkins/team-target.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
+import { landedNotes } from "./memory/index.ts";
 import { writersLeaving } from "./moved-writer.ts";
 import type { EngineRecord } from "./record.ts";
 import type { Decider, NewEvent, Payload, Projector } from "./types.ts";
@@ -1281,6 +1282,12 @@ function limitedTo(botId: string, was: Limits, now: Limits): NewEvent[] {
 }
 
 /**
+ * The chats a link still brings messages of, in the order those come: of each bot by its source,
+ * each chat's id at its machine and its task here.
+ */
+export type ArrivingChats = Map<string, Map<string, string>>;
+
+/**
  * The home's side: each part a machine sends, landed for the bot of that machine's own source
  * alone. A bot lands with no subscription chosen and its routines off, so it starts nothing here
  * until it arrives; once it has, nothing more of it is taken from the machine, wherever it works
@@ -1304,6 +1311,8 @@ export function moveLander(options: {
   agents: readonly string[],
   mayBring: (source: string) => boolean,
   once: (part: string) => boolean,
+  /** The link's own, so it ends with the link, and which link it is. A test's parts share one. */
+  arriving?: ArrivingChats,
 ) => Promise<Payload> {
   const { record, botsRoot, machineName, now = Date.now, carries = new Map() } = options;
   const commit = (kind: string, payload: Payload) =>
@@ -1314,8 +1323,15 @@ export function moveLander(options: {
     if (receipt.status === "refused") throw new MoveRefused(receipt.error ?? MOVE_NOT_TAKEN);
     return written;
   };
+  /**
+   * By source, the links that brought the copy here now, the latest last. Only that one goes on with
+   * it (#8772): a part an earlier link still sends may be for a copy removed since, or be older than
+   * what came after it. Refused, its machine keeps its bot.
+   */
+  const broughtBy = new Map<string, ArrivingChats[]>();
+  const noLink: ArrivingChats = new Map();
 
-  return async (machineId, body, agents, mayBring, once) => {
+  return async (machineId, body, agents, mayBring, once, arriving = noLink) => {
     const { from, born } = body;
     if (typeof from !== "string" || !BOT_FOLDER.test(from) || from.length > 64 || !isTime(born)) {
       throw new MoveRefused(MOVE_NOT_TAKEN);
@@ -1337,13 +1353,15 @@ export function moveLander(options: {
       if (row) checked = checkFolder(record, botsRoot, row.id);
       if (row?.status !== "ready" || checked.refused !== undefined)
         throw new MoveRefused(MOVE_NOT_TAKEN);
+      if (!broughtBy.get(source)?.includes(arriving)) throw new MoveRefused(MOVE_NOT_TAKEN);
       return row;
     };
     /** Arrived and works on that machine: a try whose answer never reached it is told so again. */
     const back = (row: BotRow) => row.arrived && row.worksOn === machineId;
     /** The bot still landing: one that has arrived takes nothing more from the machine. */
     const landing = (row = held()) => {
-      if (!row.arriving) throw new MoveRefused(MOVE_NOT_TAKEN);
+      if (!row.arriving || broughtBy.get(source)?.at(-1) !== arriving)
+        throw new MoveRefused(MOVE_NOT_TAKEN);
       if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
       return row.id;
     };
@@ -1404,6 +1422,8 @@ export function moveLander(options: {
         }
         // Before anything of it is made or changed here.
         if (lands && !mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
+        const links = found === undefined ? [] : (broughtBy.get(source) ?? []);
+        broughtBy.set(source, [...links, arriving]);
         // Dropped there, it has its settings already: those set here since stay.
         const limits = Object.fromEntries(MOVED_LIMITS.map((limit) => [limit, bot[limit]]));
         const made = {
@@ -1436,6 +1456,8 @@ export function moveLander(options: {
           }
           if (task.archived === true) taken("task.archive", { taskId: taskOf(task.from) });
         }
+        const chats = (tasks as unknown as MovingTask[]).map((task) => task.from);
+        arriving.set(source, new Map(chats.map((chat) => [chat, taskOf(chat)!])));
         return { botId: row.id, arrived: false };
       }
 
@@ -1447,6 +1469,8 @@ export function moveLander(options: {
         // A task's notes are named by its task, which has another id here; others keep their name.
         const note = /^memory\/tasks\/([^/]+)\.md$/.exec(sent)?.[1];
         const taskId = note === undefined ? undefined : taskOf(note);
+        // Deleted here once the time had run out, before a person allowed more.
+        if (taskId === undefined && arriving.get(source)?.has(note!)) break;
         const name = taskId === undefined ? sent : `memory/tasks/${taskId}.md`;
         const read = Buffer.from(bytes, "base64");
         if (read.length > BOT_FILE_MAX_BYTES) break;
@@ -1454,6 +1478,10 @@ export function moveLander(options: {
           const here = readBotFileBytes(botsRoot, botId, name, checked.own);
           writeBotFile(botsRoot, botId, name, read, here.hash, undefined, checked.own);
           record.keepLastLook(botId, null);
+          if (taskId !== undefined) {
+            const text = new TextDecoder().decode(read);
+            landedNotes({ record, botsRoot }, botId, taskId, text, now());
+          }
         } catch (error) {
           if (error instanceof BotError) break;
           throw error;
@@ -1492,6 +1520,12 @@ export function moveLander(options: {
         if (!entries.every(isEntry)) break;
         // Known by what it holds: a chat's parts have no names.
         onlyOnce(task, entries);
+        // A machine sends one chat after another, as it listed them: those before it are all here.
+        const missing = arriving.get(source);
+        for (const chat of missing?.has(task) ? missing.keys() : []) {
+          if (chat === task) break;
+          missing!.delete(chat);
+        }
         const taskId = taskOf(task);
         if (taskId === undefined || record.view((state) => state.task(taskId)?.botId) !== botId) {
           break;
@@ -1521,6 +1555,8 @@ export function moveLander(options: {
         const { routine } = body;
         if (!isObject(routine) || !isKey(routine.from)) break;
         onlyOnce(routine.from);
+        // Routines come after every chat.
+        arriving.delete(source);
         const { name, text, schedule, target, task, purpose, reads, deliver } = routine;
         const { googleRead, files } = routine;
         if (googleRead !== undefined && !isGoogleReads(googleRead)) break;

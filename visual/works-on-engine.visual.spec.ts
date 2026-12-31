@@ -506,6 +506,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `works-on-arriving-delete-folder-dark-${size.name}.png`);
     });
 
+    test("#8772: while a bot is moving here, the question before one of its chats is deleted says the original goes too", async ({
+      page,
+    }) => {
+      await openFixture(page, CHAT);
+      await onEngine(page, { needsSubscription: true, arriving: true, isDefault: false });
+      if (size.phone) await page.getByRole("button", { name: "Back to bots" }).click();
+      const task = page.locator('[data-testid="task"]', { hasText: "Weekly backup check" });
+      if (size.phone && !(await task.isVisible()))
+        await page.getByRole("button", { name: "Otto's chats" }).click();
+      await task.focus();
+      await page.keyboard.press("Shift+F10");
+      await page.getByRole("menuitem", { name: "Delete…" }).click();
+      const dialog = page.getByRole("dialog", { name: "Delete “Weekly backup check”?" });
+      await expect(dialog).toContainText(
+        "Otto hasn't finished moving here. The original of this task, on the computer Otto came from, goes too once it has. It may be gone already.",
+      );
+      await picture(page, `works-on-arriving-delete-chat-dark-${size.name}.png`);
+    });
+
     test("#7086: deleting a bot says its working files on another computer stay, with its folder kept or not", async ({
       page,
     }) => {

@@ -930,6 +930,24 @@ describe("Delete (F-278)", () => {
     expect(drawn.drafts.get(backups)).toBe("A draft for the backups");
   });
 
+  it("#8772: while its bot is moving here, the question says the original goes too", async () => {
+    const made = await phone();
+    const drawn = await draw(made);
+    const words =
+      "Otto hasn't finished moving here. The original of this task, on the computer Otto came from, goes too once it has. It may be gone already.";
+    await choose((await hold(drawn, made.disk))!, "Delete…");
+    expect(native.alerts.at(-1)!.message).not.toContain(words);
+    await answer("Cancel");
+    await act(async () =>
+      made.chat.me.client.store.update((state) => ({
+        ...state,
+        bots: state.bots.map((bot) => ({ ...bot, arriving: true as const })),
+      })),
+    );
+    await choose((await hold(drawn, made.disk))!, "Delete…");
+    expect(native.alerts.at(-1)!.message).toContain(words);
+  });
+
   it("F-278: a working task's question says its run is stopped first, and it is", async () => {
     const made = await phone({ running: ["disk"] });
     const drawn = await draw(made);
