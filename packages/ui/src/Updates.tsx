@@ -51,6 +51,7 @@ import {
 } from "./update-restart.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, WarnIcon } from "./icons.tsx";
 import { versionLabel } from "./version-label.ts";
+import { shortcutKeys } from "./shortcut-keys.ts";
 import logoUrl from "./assets/logo-mark.png";
 import "./styles/updates.css";
 
@@ -320,7 +321,7 @@ function FailureDetails({
       {copied === "manual" && (
         <>
           <p className="b-hint" role="status">
-            Couldn't copy. The details are selected: press Command-C to copy them.
+            Couldn't copy. The details are selected: {shortcutKeys("press Command-C to copy them.")}
           </p>
           <pre ref={record} className="update-failure-record">
             {details}

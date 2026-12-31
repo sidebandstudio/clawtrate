@@ -1,0 +1,83 @@
+// The interface writes a shortcut as the Mac has it, inside `shortcutKeys()`, which names it for the
+// computer in use. A Mac key written outside it is one that shows on Windows too.
+import { readdirSync, readFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { expect, it } from "vitest";
+
+const root = fileURLToPath(new URL("../", import.meta.url));
+
+const MAC_KEY = /[⌘⌥⇧⌃↵⏎⌫⌦]|\b(Command|Option|Cmd)-|\bpress Return\b/i;
+
+/** What may write one itself. */
+const ALLOWED: Record<string, RegExp> = {
+  // The sheet's own list, drawn through `shortcutKeys()`: packages/ui/test/shortcut-keys.test.ts.
+  "packages/ui/src/Shortcuts.tsx": /./,
+  // It stands for a line break in quoted words, not for a key.
+  "packages/ui/src/SentQuotes.tsx": /^↵$/,
+  // Its line of keys draws them as signs on every system, and picks ⌘ or Ctrl itself.
+  "packages/ui/src/search/SearchPalette.tsx": /^(↑↓ Move · ↵|⌘↵|Ctrl\+↵)$/,
+};
+
+/** The Mac keys that `source` shows outside `shortcutKeys()`, each with its line. */
+function macKeys(path: string, source: string): string[] {
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  const found: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "shortcutKeys"
+    )
+      return;
+    if (
+      (ts.isStringLiteralLike(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddleOrTemplateTail(node) ||
+        ts.isJsxText(node)) &&
+      MAC_KEY.test(node.text) &&
+      !ALLOWED[path]?.test(node.text.trim())
+    )
+      found.push(
+        `${path}:${file.getLineAndCharacterOfPosition(node.getStart()).line + 1} ${node.text.trim()}`,
+      );
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
+const sources = ["packages/ui/src", "apps/desktop/src"].flatMap((dir) =>
+  readdirSync(join(root, dir), { recursive: true, encoding: "utf8" })
+    .filter((name) => /\.tsx?$/.test(name))
+    .map((name) =>
+      relative(root, join(root, dir, name))
+        .split(sep)
+        .join("/"),
+    ),
+);
+
+it("#5948: the interface writes no Mac key outside the helper that names it for the computer in use", () => {
+  expect(sources).toContain("packages/ui/src/Rail.tsx");
+  expect(sources.flatMap((path) => macKeys(path, readFileSync(join(root, path), "utf8")))).toEqual(
+    [],
+  );
+});
+
+it("#5948: a Mac key is found in a title, a template, text and a choice by system, not in a comment", () => {
+  const source = `
+    // ⌘K opens it.
+    const a = <button title="Add a bot (⌘N)">Press Return</button>;
+    const b = \`\${label} (⌘[)\`;
+    const c = mac ? "⌥T" : "Alt+T";
+    const d = <kbd>{shortcutKeys("⌘K")}</kbd>;
+    const e = \`\${label} (\${shortcutKeys("⌘B")})\`;
+  `;
+  expect(macKeys("a.tsx", source)).toEqual([
+    "a.tsx:3 Add a bot (⌘N)",
+    "a.tsx:3 Press Return",
+    "a.tsx:4 (⌘[)",
+    "a.tsx:5 ⌥T",
+  ]);
+});

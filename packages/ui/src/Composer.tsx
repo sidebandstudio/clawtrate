@@ -324,6 +324,7 @@ import { goneLinksNote, linkReach, showLinkBox, toldApart, tooManyLinks } from "
 import type { PageRequest } from "./work/InteractivePage.tsx";
 import { WeekLimitRefusal } from "./usage/WeekLimitRefusal.tsx";
 import { namedAfter, sentBy, takesChats } from "./whose.ts";
+import { isMac, shortcutKeys } from "./shortcut-keys.ts";
 import { chatScope } from "./appearance/designer/theme-chat.ts";
 import {
   THEME_ROW,
@@ -915,8 +916,6 @@ const replacedIn = (home: string, draft: string, { start, end }: { start: number
 export type AddDraft = (words: string, keys: readonly string[]) => void;
 export type AttachFiles = (files: FileList | File[]) => void;
 
-/** True on a Mac, where ⌘ is the command key; elsewhere Ctrl stands for it. */
-const isMac = () => /Mac|iPhone|iPad/.test(globalThis.navigator?.platform ?? "");
 export const command = (event: { metaKey: boolean; ctrlKey: boolean }) =>
   isMac() ? event.metaKey : event.ctrlKey;
 
@@ -4930,7 +4929,7 @@ export function Composer({
     entry: {
       kind: "item",
       label: "Start as new task",
-      hint: "⇧⌘↵",
+      hint: shortcutKeys("⇧⌘↵"),
       onSelect: () => pick("new-task"),
     },
   };
@@ -4941,7 +4940,12 @@ export function Composer({
       ? [
           {
             id: "send",
-            entry: { kind: "item", label: "Send", hint: "↵", onSelect: () => pick("send") },
+            entry: {
+              kind: "item",
+              label: "Send",
+              hint: shortcutKeys("↵"),
+              onSelect: () => pick("send"),
+            },
           },
           ...(handTo !== null || !newTasks ? [] : [newTaskRow]),
         ]
@@ -4954,7 +4958,7 @@ export function Composer({
                   entry: {
                     kind: "radio" as const,
                     label: holdLabel,
-                    hint: view.mode === "hold" ? "↵" : "",
+                    hint: view.mode === "hold" ? shortcutKeys("↵") : "",
                     checked: view.mode === "hold",
                     onSelect: () => pick("hold"),
                   },
@@ -4969,7 +4973,7 @@ export function Composer({
                     entry: {
                       kind: "radio" as const,
                       label: sendName("steer"),
-                      hint: "↵",
+                      hint: shortcutKeys("↵"),
                       checked: view.mode === "steer",
                       onSelect: () => pick("steer"),
                     },
@@ -4984,7 +4988,7 @@ export function Composer({
                   entry: {
                     kind: "radio" as const,
                     label: view.asMessage ? "Send as message" : sendName("queue"),
-                    hint: queues && (asking || decided === "queue") ? "↵" : "⌥↵",
+                    hint: shortcutKeys(queues && (asking || decided === "queue") ? "↵" : "⌥↵"),
                     checked: queues,
                     onSelect: () => pick("queue"),
                   },
@@ -5621,7 +5625,7 @@ export function Composer({
                 className="icon-button stop-button"
                 data-all={stopsAll ? "" : undefined}
                 aria-label={stopName}
-                title={`${stopName} (⌘.)`}
+                title={`${stopName} (${shortcutKeys("⌘.")})`}
                 data-testid="stop"
                 onClick={() => act(stop)}
               >

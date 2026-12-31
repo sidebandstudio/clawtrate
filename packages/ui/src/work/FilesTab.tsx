@@ -38,6 +38,7 @@ import {
 import { hostReadsSave } from "../BotFiles.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-format.ts";
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
@@ -1489,7 +1490,7 @@ function FolderLevel({
           className="icon-button"
           data-variant="quiet"
           aria-label={backLabel}
-          title={`${backLabel} (⌘[)`}
+          title={`${backLabel} (${shortcutKeys("⌘[")})`}
           onClick={onBack}
         >
           <BackIcon />
