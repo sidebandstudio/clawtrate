@@ -1281,8 +1281,11 @@ it.each([
   },
 );
 
-/** plan.txt and beds.txt are saved with the words, and a second window has the same draft open. */
-async function twoWindows(dir: string) {
+/**
+ * plan.txt and beds.txt are saved with the words, and a second window has the same draft open. What
+ * `which` picks couldn't be read as it opened.
+ */
+async function twoWindows(dir: string, which: (name: string) => boolean = () => false) {
   const first = await start(dir);
   await first.type("Water these");
   await first.add("plan.txt", "The old plan.");
@@ -1292,7 +1295,9 @@ async function twoWindows(dir: string) {
     "both saved",
   );
   await settled();
+  const readable = unreadable(which);
   const second = await start(dir);
+  readable();
   expect(second.chips()).toHaveLength(2);
   return { first, second };
 }
@@ -1552,6 +1557,49 @@ it("#8608: a file another window took off doesn't go where the storage can't be 
   await first.press();
   expect(first.sent).toEqual([{ text: "Water these", files: ["Beds first."] }]);
   await first.exit();
+});
+
+it("#8608: a file another window took off doesn't go from one that couldn't read the order as it opened", async () => {
+  const dir = join(tempDir("removed-file-"), "waiting-files");
+  const { first, second } = await twoWindows(dir, (name) => name === ORDER);
+  disk.held = true;
+  await first.takeOff("plan.txt");
+  await first.exit();
+  disk.held = false;
+
+  await second.press();
+  expect(second.sent).toEqual([]);
+  expect(second.lost()).toEqual([CHECK]);
+  await second.takeOff("plan.txt");
+  await second.press();
+  expect(second.sent).toEqual([{ text: "Water these", files: ["Beds first."] }]);
+  await second.exit();
+});
+
+it("#8608: a question this window has seen is asked of files that show later, while the order can't be read", async () => {
+  const dir = join(tempDir("removed-file-"), "waiting-files");
+  const app = await start(dir);
+  await app.addElsewhere("plan.txt", "The old plan.");
+  await app.addElsewhere("beds.txt", "Beds first.");
+  kept.set(ORDER, "[]");
+  await app.type("Water these");
+  await app.add("pond.txt", "The pond last.");
+  await waitUntil(() => named().length === 3 && named().every(({ id }) => app.has(id)), "saved");
+  await settled();
+  expect(app.chips()).toHaveLength(1);
+
+  const readable = unreadable((name) => name === ORDER);
+  await app.reopenChat();
+  readable();
+  expect(app.chips()).toHaveLength(3);
+  await app.press();
+  expect(app.sent).toEqual([]);
+  expect(app.lost()).toEqual([CHECK]);
+  await app.takeOff("plan.txt");
+  await app.keepThese();
+  await app.press();
+  expect(app.sent[0]!.files.toSorted()).toEqual(["Beds first.", "The pond last."]);
+  await app.exit();
 });
 
 it("#8608: files the person keeps go also while the storage can't be read", async () => {

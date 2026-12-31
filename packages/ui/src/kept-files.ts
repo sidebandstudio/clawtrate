@@ -329,6 +329,8 @@ const remember = (key: string, { files, asks }: Saved): void =>
   void seen.set(key, { ids: files.map(({ id }) => id), asks });
 /** The files a person kept while the storage couldn't be read: they aren't held back for it again. */
 const looked = new Map<string, readonly string[]>();
+/** The files that came from a read that failed in part, until a whole one says what became of them. */
+const unchecked = new Map<string, readonly string[]>();
 /**
  * What another window did to the files that show here since, ahead of anything this one writes or
  * sends of them: one that was named and isn't any more was taken off there, and where the storage
@@ -343,10 +345,13 @@ function catchUp(key: string): Saved | null {
   const ids = new Map(unsureFilesOf(key));
   for (const { id } of infosOf(kept.get(key) ?? [])) {
     const isNamedStill = saved.files.some((each) => each.id === id);
-    if (isNamedStill && asks) ids.set(id, true);
+    const isNew = unchecked.get(key)?.includes(id) === true;
+    const isAskedOf = isNew && saved.asks && !gaveWay.get(key)?.includes(id);
+    if (isNamedStill && (asks || isAskedOf)) ids.set(id, true);
     else if (isNamedStill && ids.get(id) === false) ids.delete(id);
-    else if (!isNamedStill && last?.ids.includes(id)) ids.set(id, false);
+    else if (!isNamedStill && (isNew || last?.ids.includes(id))) ids.set(id, false);
   }
+  unchecked.delete(key);
   setUnsure(key, ids);
   remember(key, saved);
   return saved;
@@ -358,7 +363,8 @@ function catchUp(key: string): Saved | null {
 export function mayHaveLeft(key: string): boolean {
   if (catchUp(key)) looked.delete(key);
   else if (hasRead) {
-    const [named, sure] = [seen.get(key)?.ids, looked.get(key)];
+    const [last, sure] = [seen.get(key)?.ids, looked.get(key)];
+    const named = last && [...last, ...(unchecked.get(key) ?? [])];
     const ids = infosOf(kept.get(key) ?? []).map(({ id }) => id);
     const asked = ids.filter((id) => !sure?.includes(id) && (!named || named.includes(id)));
     setUnsure(key, new Map([...asked.map((id) => [id, true] as const), ...unsureFilesOf(key)]));
@@ -440,6 +446,7 @@ export function keptFilesOf(scope: string | null | undefined, taskKey: string): 
   // Known here from now on, so a change this window makes (taken off, sent, moved) counts for them.
   const order = saved?.order ?? orderIn(valuesAt([ORDER + key])?.[0]);
   const found = infosOf(stored);
+  if (!saved) unchecked.set(key, [...(unchecked.get(key) ?? []), ...found.map(({ id }) => id)]);
   if (asks)
     setUnsure(key, new Map([...unsureFilesOf(key), ...found.map(({ id }) => [id, true] as const)]));
   // Once what called this is through: a box is being drawn with them. One open already shows them
@@ -665,7 +672,7 @@ onDropped((which, dropped) => {
   for (const key of [...stuck.keys()]) if (which(key)) setStuck(key, []);
   for (const key of [...refused.keys()]) if (which(key)) setRefused(key, []);
   for (const key of [...unsure.keys()]) if (which(key)) setUnsure(key, SURE);
-  for (const all of [seen, looked])
+  for (const all of [seen, looked, unchecked])
     for (const key of [...all.keys()]) if (which(key)) all.delete(key);
   for (const [key, files] of [...kept]) {
     if (!which(key)) continue;
