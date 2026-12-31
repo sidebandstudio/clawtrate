@@ -321,6 +321,7 @@ export function alreadyBack(send: KeptSend, words: string): boolean {
 }
 
 function put(name: string, send: KeptSend): boolean {
+  stale.delete(name);
   try {
     const isPrivate = send.files.some(({ besideSecret }) => besideSecret);
     const stored = JSON.stringify(isPrivate ? withoutNames(send) : send);
@@ -333,15 +334,53 @@ function put(name: string, send: KeptSend): boolean {
   }
 }
 
+/**
+ * Those that are over while the storage doesn't let go of them: a start would give each back once more
+ * (#8642). None counts here any more, and each is tried again.
+ */
+const stale = new Set<string>();
+export const endStale = (): void => {
+  for (const name of [...stale]) remove(name);
+};
+
 function remove(name: string, retrying = false): void {
-  if (!retrying) holdUpload(name);
+  if (!retrying) {
+    holdUpload(name);
+    stale.add(name);
+  }
   whole.delete(name);
   try {
     storage().removeItem(name);
-    removed();
+    stale.delete(name);
   } catch {
-    // Storage may be unavailable: then none is kept there.
+    if (retrying) return;
+    try {
+      // No message, and shorter than any: a full storage takes it, and the next start finds none.
+      storage().setItem(name, "null");
+    } catch {
+      return;
+    }
   }
+  removed();
+}
+
+/**
+ * The person takes `file` off the draft `key`: a copy of a message that is back there must not put it
+ * on again (#8642). False where one that the storage doesn't let change would.
+ */
+export function leavesSends(key: string, { id, fileName }: AttachmentInfo): boolean {
+  endStale();
+  const isIt = ({ info, held }: KeptSendFile) => (info ?? held)?.id === id;
+  // The engine names a file it gives back by an id of its own, so its name counts as well.
+  let leaves = ![...stale].some(
+    (name) =>
+      name.startsWith(`${START}${key}|`) &&
+      read(name)?.files.some((file) => isIt(file) || file.name === fileName),
+  );
+  for (const { name, send } of keptFor([key]))
+    if (send.files.some(isIt))
+      leaves = put(name, { ...send, files: send.files.filter((file) => !isIt(file)) }) && leaves;
+  return leaves;
 }
 /** One is kept no more: another that Edit took out may have waited for it to go first (`isBehind`). */
 function removed(): void {
@@ -383,7 +422,7 @@ function keptWhere(is: (name: string) => boolean): { name: string; send: KeptSen
   try {
     const store = storage();
     return Array.from({ length: store.length }, (_, at) => store.key(at) ?? "")
-      .filter((name) => isKeptSend(name) && is(name))
+      .filter((name) => isKeptSend(name) && !stale.has(name) && is(name))
       .flatMap((name) => {
         const send = read(name);
         return send === null ? [] : [{ name, send }];
@@ -436,18 +475,8 @@ export function endSends(start: string, gone: (send: KeptSend, key: string) => b
 }
 
 /** Whether the browser keeps the message of the id `id`, whichever draft it was. */
-export function keepsSend(id: string): boolean {
-  try {
-    const store = storage();
-    for (let at = 0; at < store.length; at += 1) {
-      const name = store.key(at) ?? "";
-      if (isKeptSend(name) && name.endsWith(`|${id}`)) return true;
-    }
-  } catch {
-    // Storage may be unavailable: then none is kept there.
-  }
-  return false;
-}
+export const keepsSend = (id: string): boolean =>
+  keptWhere((name) => name.endsWith(`|${id}`)).length > 0;
 
 /**
  * Those whose engine is to say what became of them, by id: how long it hasn't, how long of that
@@ -629,10 +658,13 @@ async function recoverOnce(
   const over = async (name: string, kept: KeptSend): Promise<boolean> => {
     // One known already, with no room to say it: its engine isn't asked again.
     const known = kept.said ?? unwritten.get(kept.id);
-    const send: KeptSend = known ? { ...kept, emptied: true, said: known } : kept;
-    const became: Became = known || send.newTask ? { found: "unsure" } : await askFor(send, ask);
+    const was: KeptSend = known ? { ...kept, emptied: true, said: known } : kept;
+    const became: Became = known || was.newTask ? { found: "unsure" } : await askFor(was, ask);
+    const now = read(name);
     // Gone meanwhile: with its chat, or given back in another window.
-    if (read(name) === null) return true;
+    if (now === null) return true;
+    // Without a file that was taken off the box meanwhile.
+    const send: KeptSend = { ...was, files: now.files };
     if (kept.request && became.found === "unsure") {
       const repeats = became.repeats === true;
       if (!kept.unsure || (repeats && !kept.repeats))
