@@ -19,7 +19,7 @@ import {
   type BridgeSession,
 } from "@clawtrate/core";
 import { UnansweredError, type LateAnswer, type ScriptStep } from "@clawtrate/agents";
-import type { AgentRequest, WorkItem } from "@clawtrate/engine/wire";
+import type { AgentRequest, Turn, WorkItem } from "@clawtrate/engine/wire";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { routineWords } from "../../ui/src/message-words.ts";
@@ -583,7 +583,7 @@ describe("Send again on a run stopped before its bot had the message", () => {
     const turn = me.client.record(key)!.turns.find((each) => each.messageId === messageId)!;
     const { handed, ...silent } = turn;
     expect(handed).toBe(false);
-    expect(foldedRun(silent, [], [], null)).not.toHaveProperty("notGiven");
+    expect(foldedRun(silent as Turn, [], [], null)).not.toHaveProperty("notGiven");
   });
 
   it("#8692: one with a step or a card is never said not to have reached the bot", async () => {
