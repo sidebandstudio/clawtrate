@@ -377,9 +377,87 @@ describe("the search screen on the engine", () => {
     expect(options(renderer)).toEqual(["Bot Moss, on Forge"]);
     await press(one(renderer, "search-option-bot:-1:moss"));
     expect(opened[1]).toEqual({ kind: "away", machine: other, botId: "moss" });
-    // Away, it can't be opened, so it isn't offered.
-    await act(async () => store.set({ ...store.get(), connection: initialState.connection }));
+    // Away, it can't be opened, so it isn't offered, nor is a press that came first taken.
+    await act(async () => {
+      const late = one(renderer, "search-option-bot:-1:moss").props.onPress;
+      store.set({ ...store.get(), connection: initialState.connection });
+      late({ nativeEvent: {} });
+    });
+    expect(opened).toHaveLength(2);
     expect(options(renderer)).toEqual([]);
+
+    // Its last chats come: nothing in the lists has changed, but all of them were looked through.
+    const discovery = { ...initialState.discovery, status: "loading", partial: true } as const;
+    await act(async () => store.set({ ...store.get(), connection: forge, discovery }));
+    await type(renderer, "zebra");
+    await act(() => sleep(PAUSE_MS + 500));
+    expect(textOf(one(renderer, "search-status"))).toBe("Searching…");
+    await act(async () =>
+      store.set({ ...store.get(), discovery: { ...discovery, status: "ready", partial: false } }),
+    );
+    expect(textOf(one(renderer, "search-status"))).toContain("No results for “zebra”.");
+  });
+
+  it("#8910: a settled chat that reopens after the words changed, or after Cancel, doesn't open", async () => {
+    const { chat, renderer, opened } = await searchOn();
+    const { botId, key, me, session } = chat;
+    const listed = () => me.client.state.tasksByBot[botId]!.some((task) => task.key === key);
+    const settleChat = () =>
+      act(async () => {
+        await session.apply({ type: "archiveTask", key, stop: false, stamp: stamp(me.client) });
+        await until(() => !listed());
+      });
+    await act(async () => session.apply({ type: "closeSession", key }));
+    const row = `search-option-task:${key}`;
+    const command = me.client.command.bind(me.client);
+    let go = () => {};
+    vi.spyOn(me.client, "command").mockImplementation(async (kind, ...rest) => {
+      if (kind === "task.restore") await new Promise<void>((resolve) => (go = resolve));
+      return command(kind, ...rest);
+    });
+    for (const leave of [
+      () => one(renderer, "search-field").props.onChangeText("almost fu"),
+      () => one(renderer, "search-cancel").props.onPress({ nativeEvent: {} }),
+    ]) {
+      await settleChat();
+      await type(renderer, "almost full");
+      await settle(() => all(renderer, row).length === 1);
+      await press(one(renderer, row));
+      // In one act, so React hasn't drawn the change yet when the chat is back.
+      await act(async () => {
+        leave();
+        go();
+        await until(listed);
+        await sleep(20);
+      });
+      expect(opened).toEqual([]);
+    }
+  });
+
+  it("#8910: Show more settled chats shows them", async () => {
+    const { chat, renderer } = await searchOn();
+    const { botId, me } = chat;
+    const page = (from: number, next: object | null) => ({
+      tasks: [1, 2, 3, 4].map((n) => ({
+        ...{ id: `old-${from + n}`, botId, title: `Attic ${from + n}` },
+        ...{ archivedAt: 1, updatedAt: 1 },
+      })),
+      next,
+    });
+    const read = me.client.read.bind(me.client);
+    vi.spyOn(me.client, "read").mockImplementation(async (kind, payload, ...rest) =>
+      kind !== "tasks.archived"
+        ? read(kind, payload, ...rest)
+        : (payload as { after?: object }).after
+          ? page(4, null)
+          : page(0, { at: 1, id: "old-4" }),
+    );
+    await type(renderer, "attic");
+    await settle(() => all(renderer, "search-option-tasks:more").length === 1);
+    expect(startsWith(renderer, "search-option-task:")).toHaveLength(3);
+    await press(one(renderer, "search-option-tasks:more"));
+    await settle(() => startsWith(renderer, "search-option-task:").length === 8);
+    expect(all(renderer, "search-option-tasks:all")).toEqual([]);
   });
 
   it("#8910: says why a settled chat didn't reopen, and tries again", async () => {

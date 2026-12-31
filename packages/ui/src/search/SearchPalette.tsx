@@ -1768,7 +1768,7 @@ export function SearchPalette({
     out.push(filesGroup());
 
     const linkRows: Row[] = links
-      .filter((link) => link.address.toLowerCase().includes(query.toLowerCase()))
+      .filter((link) => findIn(link.address, query))
       .map((link) => {
         const task = taskByKey.get(link.sessionKey);
         const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";

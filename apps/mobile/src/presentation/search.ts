@@ -28,6 +28,7 @@ import { canOperate } from "../../../../packages/ui/src/access.ts";
 import {
   gatewayLabel,
   engineMachine,
+  joinNames,
   rowTime,
   stampTime,
 } from "../../../../packages/ui/src/format.ts";
@@ -395,9 +396,9 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     for (const away of elsewhere)
       for (const bot of listedBots(away.state, null)) {
         const { generation: machine, on, redact } = away;
-        const mark = findIn(bot.name, query);
-        if (!mark) continue;
         const name = redact(bot.name);
+        const mark = findIn(name, query);
+        if (!mark) continue;
         const label = bot.theme ? redact(bot.theme) : null;
         rows.push({
           key: `bot:${machine}:${bot.id}`,
@@ -405,7 +406,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
           botId: bot.id,
           away,
           first: name,
-          mark: findIn(name, query),
+          mark,
           address: null,
           second: label ? `${label} · ${on}` : on,
           spoken: `${botRowName({ name, theme: label })}, on ${on}`,
@@ -488,6 +489,8 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
           const named = teamTitle(state.botTeams, task);
           if (!findIn(named, query)) continue;
           const title = redactExcerpt(named);
+          const mark = findIn(title, query);
+          if (!mark) continue;
           const owner = state.bots.find((bot) => bot.id === task.botId)?.name ?? task.botId;
           const bot = redact(owner);
           const when = rowTime(task.updatedAt, now);
@@ -497,7 +500,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
             botId: task.botId,
             away,
             first: title,
-            mark: findIn(title, query),
+            mark,
             address: null,
             second: `${bot} · ${on}`,
             time: when,
@@ -510,28 +513,34 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     const answer = asks && messages.status === "done" ? messages : null;
     const settled = (answer?.reply.settled ?? [])
       .filter((task) => !task.cantChange && !taskByKey.has(task.key))
-      .map(({ key, botId, title: named, updatedAt }): SearchRow => {
+      .flatMap(({ key, botId, title: named, updatedAt }): SearchRow[] => {
         const title = redactExcerpt(named);
+        // The engine matched the title before it was scrubbed.
+        const mark = findIn(title, query);
+        if (!mark) return [];
         const when = rowTime(updatedAt, now);
         const second = `${botName(botId)} · ${SEARCH_WORDS.settled}`;
-        return {
-          key: `task:${key}`,
-          kind: "task",
-          botId,
-          first: title,
-          mark: findIn(title, query),
-          address: null,
-          second,
-          time: when,
-          spoken: taskRowName(SEARCH_WORDS.settledTitle(title), botName(botId), when),
-          note: null,
-          open: { kind: "task", botId, key, settled: title },
-        };
+        return [
+          {
+            key: `task:${key}`,
+            kind: "task",
+            botId,
+            first: title,
+            mark,
+            address: null,
+            second,
+            time: when,
+            spoken: taskRowName(SEARCH_WORDS.settledTitle(title), botName(botId), when),
+            note: null,
+            open: { kind: "task", botId, key, settled: title },
+          },
+        ];
       });
+    const awayToCome = !unread && elsewhere.some(({ state }) => tasksToCome(state));
     const more = answer?.reply.settledNext && answer.settledMore !== "loading";
     facts("tasks", {
       count: rows.length + settled.length,
-      partial: toCome || !!answer?.reply.settledNext,
+      partial: toCome || awayToCome || !!answer?.reply.settledNext,
       lines: [
         ...(discoveryFailed ? [SEARCH_WORDS.tasksStale] : []),
         ...(answer?.settledMore === "failed" ? [SEARCH_WORDS.settledFailed] : []),
@@ -540,7 +549,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
       actions: more
         ? [action("tasks:more", SEARCH_WORDS.moreSettled, { kind: "more-settled" })]
         : [],
-      searching: (toCome && online) || answer?.settledMore === "loading",
+      searching: (toCome && online) || awayToCome || answer?.settledMore === "loading",
     });
   }
 
@@ -689,7 +698,7 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
       // Scrubbed as an action's text is (`scrubText`), so an address that carries a credential
       // percent-encoded goes whole before it is matched, drawn or said.
       const address = scrubText(link.address, redact);
-      if (!address.toLowerCase().includes(query.toLowerCase())) return [];
+      if (!findIn(address, query)) return [];
       const task = taskByKey.get(link.sessionKey);
       const botId = task?.botId ?? link.sessionKey.split(":")[1] ?? "";
       const title =
@@ -806,8 +815,14 @@ export function searchView(input: SearchInput, titles = createKept<Task, string>
     gatewayName: gatewayLabel(state.connection.gatewayUrl),
   }).map(redact);
   if (cutShort) status.push(LIST_WORDS.partial);
-  if (input.others && engine && asks && online && !pending)
-    status.push(redact(SEARCH_WORDS.onlyOn(engine, sources.toLowerCase())));
+  if (input.others && engine && asks && online && !pending) {
+    const searched = [
+      "messages",
+      ...(all && input.files && input.files !== "unavailable" ? ["files"] : []),
+      ...(all && !routinesUnavailable ? ["routines"] : []),
+    ];
+    status.push(redact(SEARCH_WORDS.onlyOn(engine, joinNames(searched))));
+  }
   if (below && !older.reading) status.push(below.line || below.action.label);
   if (engine && asks && from.status !== "connected")
     status.push(redact(SEARCH_WORDS.notConnectedOn(engine, sources)));

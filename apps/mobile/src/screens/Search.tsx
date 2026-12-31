@@ -112,6 +112,7 @@ function useElsewhere(others: readonly Runtime[]): readonly Elsewhere[] {
       return was &&
         was.state.bots === state.bots &&
         was.state.tasksByBot === state.tasksByBot &&
+        was.state.discovery === state.discovery &&
         was.state.connection === state.connection
         ? [was]
         : [{ generation, on: machineLabel(machine), state, redact, redactExcerpt }];
@@ -239,6 +240,10 @@ export function Search({
     asked.current = open;
     setPending(open);
   };
+  /** The query or connection it was asked for is gone, which React may not have drawn yet. */
+  const outdated = (open: Opening) =>
+    open.generation !== search.get().generation ||
+    !sameConnection(open.from, client.store.get().connection);
   /** Another result takes the screen, or the search moved on: a pending open never lands. */
   const cancelOpening = () => {
     showOpening(null);
@@ -311,6 +316,7 @@ export function Search({
         onSearchButtonPress: () => systemField.current?.blur(),
         onCancelButtonPress: () => {
           closed.current = true;
+          asked.current = null;
           setClosing(true);
           // A frame later, once the hidden row is drawn: going in the same commit takes the page
           // out of React before it is, and iOS slides the page out as it last was.
@@ -395,12 +401,8 @@ export function Search({
   // bot, its task under that bot and the session the result came from are all still there.
   const finishOpening = (open: Opening) => {
     if (asked.current !== open || open.reread) return;
+    if (outdated(open)) return cancelOpening();
     const current = client.store.get();
-    if (
-      open.generation !== search.get().generation ||
-      !sameConnection(open.from, current.connection)
-    )
-      return cancelOpening();
     const place = placeLine(current, botName, open.hit);
     if (place) {
       letGo();
@@ -511,7 +513,11 @@ export function Search({
     };
     showOpening(open);
     send({ type: "restoreTask", key: hit.key, stamp }).then(
-      () => asked.current === open && then(),
+      () => {
+        if (asked.current !== open) return;
+        if (outdated(open)) return cancelOpening();
+        then();
+      },
       (error: unknown) => {
         if (asked.current === open)
           showOpening({
@@ -521,6 +527,11 @@ export function Search({
           });
       },
     );
+  };
+
+  const leave = () => {
+    cancelOpening();
+    onCancel();
   };
 
   const press = (row: SearchRow) => {
@@ -583,6 +594,7 @@ export function Search({
         const there = machine?.client.store.get();
         if (
           !machine ||
+          !sameConnection(row.away!.state.connection, there!.connection) ||
           (key === undefined
             ? !there!.bots.some((bot) => bot.id === botId)
             : !there!.tasksByBot[botId]?.some((task) => task.key === key))
@@ -632,6 +644,9 @@ export function Search({
       case "older":
         return search.older();
       case "more-settled":
+        // All shows only a group's first rows, so the rest are shown in the tasks' own scope.
+        if (scope === "all") search.choose("messages");
+        setExpanded({ generation, groups: new Set([...shown, "tasks"]) });
         return void search.moreSettled();
       case "messages": {
         const { action } = open;
@@ -758,11 +773,11 @@ export function Search({
             />
           </View>
           {large ? (
-            <RoundButton testID="search-cancel" label={W.cancel} onPress={onCancel}>
+            <RoundButton testID="search-cancel" label={W.cancel} onPress={leave}>
               <CloseIcon color={c.text} />
             </RoundButton>
           ) : (
-            <Button testID="search-cancel" label={W.cancel} variant="quiet" onPress={onCancel} />
+            <Button testID="search-cancel" label={W.cancel} variant="quiet" onPress={leave} />
           )}
         </ClockRow>
       )}
