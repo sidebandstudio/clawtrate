@@ -194,7 +194,10 @@ export function computerView(
       held = hold;
       try {
         // `held` stops new bot input. This ends what is on its way, and waits until the Mac has.
-        await pause();
+        if ((await pause()) === "unconfirmed")
+          return {
+            refused: "The Mac couldn't confirm that the keys and mouse buttons were released.",
+          };
         if (held !== hold || over(payload)) return refused;
         if (hold.remote) {
           // Bind this driver's pixel coordinates once. Keep only the size. Subsequent frames

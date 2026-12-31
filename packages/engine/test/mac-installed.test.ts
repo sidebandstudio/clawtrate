@@ -37,6 +37,13 @@ ${source}`,
   stub(
     "ClawtrateConsole",
     `
+if (args.length === 1 && args[0] === "release") {
+  const bytes = fs.readFileSync(0);
+  record("release " + [...bytes].join(","));
+  if (status() === "refused") process.exit(1);
+  if (status() === "timeout") { setInterval(() => {}, 1000); return; }
+  process.exit(0);
+}
 if (args[0] !== "--paired" || args.length !== 2) process.exit(1);
 const role = args[1];
 if (role === "session") {
@@ -70,7 +77,7 @@ process.stdin.on("data", data => {
   record(command);
   if (status() === "waiting" && command === "s") return;
   if (status() === "dialog" && command === "i") return console.log("dialog");
-  console.log(["dialog", "during", "confirmation", "failure", "front", "used"].includes(status()) ? "ready" : status());
+  console.log(["holding", "dialog", "during", "confirmation", "failure", "front", "used"].includes(status()) ? "ready" : status());
 });`,
   );
   stub(
@@ -98,6 +105,7 @@ if (args[0] === "serve") {
     let result = {protocolVersion:params.protocolVersion, capabilities:{tools:{}}, serverInfo:{name:"test",version:"1"}};
     if (method === "tools/call") {
       record(params.name);
+      if (status() === "holding" && ["drag", "click", "press_key", "type_text"].includes(params.name)) return;
       if (params.name === "get_screen_size" && status() === "during") fs.writeFileSync(state, "dialog");
       if (params.name === "get_desktop_state" && ["failure","confirmation"].includes(status())) {
         const reason = status() === "confirmation" ? "direct_capture_consent_required: " : "";
@@ -115,14 +123,15 @@ if (args[0] === "serve") {
 } else process.exit(1);`,
   );
   const stop = vi.fn();
+  const warn = vi.fn();
   const show = vi.fn();
   const host = windowlessComputer(
-    (end) => installedComputer("test.desktop", folder, end, held),
+    (end) => installedComputer("test.desktop", folder, end, held, warn),
     show,
   );
   const begin = () => host.activity!({ kind: "bot", name: "Bo", stop });
   onTestFinished(() => host.activity!(null));
-  return { commands, change, stop, show, host, begin };
+  return { commands, change, stop, warn, show, host, begin };
 }
 
 describe.runIf(process.platform !== "win32")(
@@ -313,6 +322,88 @@ describe.runIf(process.platform !== "win32")(
       },
       15000,
     );
+
+    it.each([
+      ["drag", { action: "drag", x: 2, y: 2, to: { x: 8, y: 7 } }, "128"],
+      ["click", { action: "right_click", x: 4, y: 3 }, "129"],
+      ["press_key", { action: "key", key: "tab", modifiers: ["cmd", "shift"] }, "48,56,55"],
+      ["type_text", { action: "type", text: "Private" }, "0"],
+    ] satisfies [string, ComputerAction, string][])(
+      "#7298: Take control waits for release of the interrupted %s before the next check",
+      async (name, action, codes) => {
+        const { host, change, commands, begin } = desktop();
+        begin();
+        expect(await host.perform(shot, signal)).toMatchObject({ status: "picture" });
+        change("holding");
+        const input = new AbortController();
+        const doing = host.perform(action, input.signal);
+        await vi.waitFor(() => expect(commands()).toContain(name), { timeout: 5000 });
+        input.abort();
+        await doing;
+        expect(await host.perform({ action: "check" }, signal)).toEqual({ status: "ready" });
+        expect(commands().slice(-2)).toEqual([`release ${codes}`, "?"]);
+        expect(commands().filter((each) => each.startsWith("release"))).toHaveLength(1);
+      },
+      15000,
+    );
+
+    it.each(["refused", "timeout"])(
+      "#7298: an unconfirmed release warns once and cannot confirm Take control (%s)",
+      async (why) => {
+        const { host, change, commands, begin, warn } = desktop();
+        begin();
+        await host.perform(shot, signal);
+        change("holding");
+        const input = new AbortController();
+        const doing = host.perform(
+          { action: "drag", x: 2, y: 3, to: { x: 8, y: 7 } },
+          input.signal,
+        );
+        await vi.waitFor(() => expect(commands()).toContain("drag"), { timeout: 5000 });
+        change(why);
+        input.abort();
+        await doing;
+        expect(await host.perform({ action: "check" }, signal)).toEqual({ status: "failed" });
+        expect(warn).toHaveBeenCalledOnce();
+        change("ready");
+        expect(await host.perform({ action: "check" }, signal)).toEqual({ status: "ready" });
+        expect(commands().filter((each) => each.startsWith("release"))).toEqual(["release 128"]);
+        expect(warn).toHaveBeenCalledOnce();
+      },
+      15000,
+    );
+
+    it("#7298: Stop warns of a refused release even when no one asks for control", async () => {
+      const { host, change, commands, begin, show, warn } = desktop();
+      begin();
+      await host.perform(shot, signal);
+      change("holding");
+      const doing = host.perform(key, signal);
+      await vi.waitFor(() => expect(commands()).toContain("press_key"), { timeout: 5000 });
+      change("refused");
+      show.mock.lastCall![0].stop();
+      await doing;
+      await vi.waitFor(() => expect(warn).toHaveBeenCalledOnce(), { timeout: 5000 });
+      expect(commands().filter((each) => each.startsWith("release"))).toEqual(["release 1,55"]);
+    }, 15000);
+
+    it("#7298: Stop releases a drag once and never releases a completed click", async () => {
+      const { host, change, commands, begin, show, warn } = desktop();
+      begin();
+      await host.perform(shot, signal);
+      expect(await host.perform(click, signal)).toEqual({ status: "confirmed" });
+      host.close();
+      await host.perform(shot, signal);
+      expect(commands().some((each) => each.startsWith("release"))).toBe(false);
+      change("holding");
+      const doing = host.perform({ action: "drag", x: 2, y: 3, to: { x: 8, y: 7 } }, signal);
+      await vi.waitFor(() => expect(commands()).toContain("drag"), { timeout: 5000 });
+      show.mock.lastCall![0].stop();
+      await doing;
+      await host.perform({ action: "check" }, signal);
+      expect(commands().filter((each) => each.startsWith("release"))).toEqual(["release 128"]);
+      expect(warn).not.toHaveBeenCalled();
+    }, 15000);
 
     it("#3348: stopping the paired stream cancels setup and cannot reconnect the same session", async () => {
       const { host, commands, change, begin, show, stop } = desktop();

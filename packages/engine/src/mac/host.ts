@@ -185,6 +185,7 @@ export function macComputer(
   use?: ReadInputUse,
   /** A bot looks again once another window is where its input goes. Without it that goes unseen. */
   last?: AskLast,
+  warnRelease?: () => void,
 ): ComputerHost {
   /** What the last question before an input said of the Mac's use, for the watch to take in. */
   let said: InputUse | undefined;
@@ -206,6 +207,7 @@ export function macComputer(
   let active: AbortController | undefined;
   /** Until each driver closed here is gone. */
   let leaving: Promise<unknown> | undefined;
+  let releaseFailed = false;
   // Set by a run's first action, even one that fails. A driver can start again within the run, so
   // only the end of the run clears it.
   let begun = false;
@@ -215,8 +217,13 @@ export function macComputer(
     driver?.close();
     driver = picture = undefined;
     if (!gone) return;
-    const all: Promise<void> = Promise.all([leaving, gone]).then(() => {
+    const all: Promise<void> = Promise.all([leaving, gone]).then(([, release]) => {
       if (leaving === all) leaving = undefined;
+      if (release === "unconfirmed") {
+        look = undefined;
+        releaseFailed = true;
+        warnRelease?.();
+      }
     });
     leaving = all;
   }
@@ -339,6 +346,11 @@ export function macComputer(
     async perform(action, signal, until): Promise<ComputerResult> {
       // An answer after a stop says that nothing more goes in: whoever stopped it waits for one.
       if (leaving) await leaving;
+      // Take control asks for a check after interrupting the driver. Refuse that handoff.
+      if (releaseFailed) {
+        releaseFailed = false;
+        return { status: "failed" };
+      }
       if (active || signal.aborted) return { status: "failed" };
       active = new AbortController();
       const stop = AbortSignal.any([signal, active.signal]);
@@ -645,6 +657,7 @@ export function appComputer(
   open: (url: string) => Promise<void>,
   userStopped?: () => void,
   held?: HeldKeyboard,
+  warnRelease?: () => void,
 ): ComputerHost {
   const preview = screenPreview(join(helpers, "ClawtrateConsole"), userStopped);
   const helper = macPipe(join(helpers, "ClawtrateConsole"), "input");
@@ -676,6 +689,7 @@ export function appComputer(
     keyboardOf(held, helper),
     inputUse(helper),
     askLast(helper),
+    warnRelease,
   );
   return {
     perform: host.perform,

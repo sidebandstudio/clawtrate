@@ -459,7 +459,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
    * Mac may not have heard of it and still be typing.
    */
   let unconfirmed = false;
-  let halting: Promise<void> | undefined;
+  let halting: Promise<void | "unconfirmed"> | undefined;
   /** The task whose bot waits while the person uses the Mac. Never in the record. */
   const person = keptTask();
   /** The task whose bot has the Mac: from its first use a run may make until that is stopped. */
@@ -518,28 +518,33 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
   }
   /**
    * Ends the bot's input, and resolves once the Mac has said so or can't act for the bot any more.
-   * What is sent to the Mac arrives in order, so any answer to a question asked after the stop is
-   * that: the app of an earlier release gives it too. A Mac that doesn't answer in time loses the
-   * session, as by Stop computer use.
+   * What is sent to the Mac arrives in order. The check after the stop waits for the driver to
+   * exit and the helper to check its releases. A failed check or a timeout ends the handoff.
    */
-  async function halt(): Promise<void> {
+  async function halt(): Promise<void | "unconfirmed"> {
     const late = new AbortController();
     const confirm = async () => {
       await dispatch?.catch(() => undefined);
       if (!host || !unconfirmed) return;
-      await host.perform({ action: "check" }, late.signal).catch(() => undefined);
-      if (!late.signal.aborted) unconfirmed = false;
+      const check = await host.perform({ action: "check" }, late.signal).catch(() => undefined);
+      if (late.signal.aborted) return;
+      if (!check || check.status === "failed") {
+        (activity?.stop ?? stopUse)();
+        return "unconfirmed" as const;
+      }
+      unconfirmed = false;
     };
+    const { promise: over, resolve } = Promise.withResolvers<void | "unconfirmed">();
     const timer = setTimeout(() => {
       // Something that sends no input, as a picture, is no reason to end the session.
-      if (inFlight || unconfirmed) (activity?.stop ?? stopUse)();
+      const unknown = !!inFlight || unconfirmed;
+      if (unknown) (activity?.stop ?? stopUse)();
+      resolve(unknown ? "unconfirmed" : undefined);
       late.abort();
     }, HALT_MS);
-    const over = new Promise<void>((resolve) =>
-      late.signal.addEventListener("abort", () => resolve(), { once: true }),
-    );
-    await Promise.race([confirm(), over]);
+    const result = await Promise.race([confirm(), over]);
     clearTimeout(timer);
+    return result;
   }
   const view = computerView(
     host,
