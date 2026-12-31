@@ -208,6 +208,13 @@ export function changedText(
 ): ChangedText | undefined {
   if (now === undefined || given === givenAfter(given, now)) return undefined;
   const had = hashesOf(given);
+  // Kept before the line of what was left out had a hash of its own, the profile's has it.
+  const [profileAt, leftAt] = [PARTS.indexOf("personal"), PARTS.indexOf(LEFT_OUT)];
+  const left = hashOf(now.parts[LEFT_OUT] ?? "");
+  if (had[leftAt] === undefined && had[profileAt] === left) {
+    had[profileAt] = hashOf("");
+    had[leftAt] = left;
+  }
   const differs = (name: string) => {
     const text = now.parts[name];
     const hash = had[PARTS.indexOf(name)];

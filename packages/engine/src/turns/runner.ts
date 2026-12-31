@@ -1373,8 +1373,6 @@ interface Running {
   answered: boolean;
   /** What the session knows once the agent has taken this turn and its note. */
   told?: Told;
-  /** What the session knew before that. */
-  toldBefore?: Told | undefined;
   /** Its note has what changed of the bot's own text: its conversation has it once it answers. */
   tellsText?: boolean;
   whenStarted: Promise<void>;
@@ -2287,9 +2285,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (status === "finished" && held?.sessionId && held.told?.others !== undefined)
         lastTold.set(turn.taskId, { conversation: held.sessionId, told: held.told });
       else lastTold.delete(turn.taskId);
-      // Compacted meanwhile, it has its start text's.
+      // One that started may have what its note told, or not. Compacted meanwhile, it has its
+      // start text's.
       if (status !== "finished" && held !== undefined && held.told === turn.told)
-        held.told = turn.toldBefore;
+        held.told = undefined;
     }
     if (held?.ownFolder !== undefined) void closeSession(turn.taskId, held);
     else if (held !== undefined && sessions.get(turn.taskId) === held) {
@@ -2432,7 +2431,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     delete turn.session;
     delete turn.settings;
     delete turn.told;
-    delete turn.toldBefore;
     delete turn.tellsText;
     turn.sending = false;
     const { markStarted, markEnded } = turn;
@@ -3276,7 +3274,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     switch (event.type) {
       case "turn_started":
-        turn.toldBefore = held.told;
         if (turn.told !== undefined) held.told = turn.told;
         turn.markStarted();
         // A Stop sent as it started is given again: a program may take one only once it has the turn.

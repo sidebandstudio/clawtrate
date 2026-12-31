@@ -277,10 +277,12 @@ describe("previewing a task's next turn", () => {
       await turn(peer, taskId, "Hello");
       await command(peer, "task.rename", { taskId, title: "Trip" });
       await turn(peer, taskId, "Again");
+      // Back to what an earlier run told: the conversation may still have the other name.
+      await command(peer, "task.rename", { taskId, title: "Plan" });
       await turn(peer, taskId, "Once more");
       expect(agent.opened).toHaveLength(1);
       expect(agent.started[1]?.context).toContain('This task is now "Trip".');
-      expect(agent.started[2]?.context).toContain('"Trip"');
+      expect(agent.started[2]?.context).toContain('"Plan"');
     });
 
     it("is told again what changed since its start text once Claude Code compacted it", async () => {
@@ -632,8 +634,10 @@ describe("previewing a task's next turn", () => {
       ] as const)
         expect(changedText(before.hash, now, false)).toEqual({});
       // Kept before that line had a hash of its own.
-      const older = fits.hash.split(".").slice(0, -1).join(".");
-      expect(changedText(older, fits)).toEqual({});
+      const older = (hash: string) => hash.split(".").slice(0, -1);
+      expect(changedText(older(fits.hash).join("."), fits)).toEqual({});
+      const combined = older(trimmed.hash).with(-4, trimmed.hash.split(".").at(-1)!);
+      expect(changedText(combined.join("."), trimmed)).toEqual({});
     });
 
     it("#8796: a conversation on Codex is told only the part of its memory that changed", async () => {
