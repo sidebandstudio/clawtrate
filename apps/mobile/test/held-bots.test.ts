@@ -37,6 +37,7 @@ import * as taskActions from "../src/components/TaskActions.tsx";
 import { homeWork } from "../src/lists.ts";
 import { LIGHT } from "../src/theme/tokens.ts";
 import { Dot } from "../src/components/ui.tsx";
+import { LIST_WORDS, TASK_WORDS } from "../src/presentation/summary.ts";
 import { stripFor } from "../src/presentation/strip.ts";
 import { Home } from "../src/screens/Home.tsx";
 import { VerticalBarHost, type BarProps } from "../src/components/VerticalBar.tsx";
@@ -1241,4 +1242,26 @@ describe("#3475: Home's top in the system's navigation bar", () => {
     expect(sampleSystem!.badge).toBeUndefined();
     expect(await vertical({ sample: true })).not.toHaveProperty("badge");
   });
+});
+
+/** Only the newest tasks came, on a connection that then broke or didn't. */
+const partly = (made: Phone, status: ClawtrateState["connection"]["status"]) =>
+  act(async () =>
+    made.chat.me.client.store.update((state) => ({
+      ...state,
+      connection: { ...state.connection, status },
+      discovery: { ...state.discovery, status: "loading", partial: true, tasksRead: null },
+    })),
+  );
+
+it("#8767: with only the newest tasks here, Home says that the others load while connected, and offline that these are the most recent", async () => {
+  const made = await phone();
+  const drawn = await draw(made);
+  const says = (words: string) =>
+    drawn.renderer.root.findAll((node) => String(node.type) === "Text" && textOf(node) === words)
+      .length;
+  await partly(made, "connected");
+  expect([says(TASK_WORDS.loading), says(LIST_WORDS.partial)]).toEqual([1, 0]);
+  await partly(made, "reconnecting");
+  expect([says(TASK_WORDS.loading), says(LIST_WORDS.partial)]).toEqual([0, 1]);
 });

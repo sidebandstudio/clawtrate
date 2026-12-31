@@ -271,7 +271,7 @@ import {
   FOLLOW_SCOPE,
   readScope,
 } from "./wire/scopes.ts";
-import { markOf, sinceHeld } from "./shell-marks.ts";
+import { markOf, marksIn, sinceHeld } from "./shell-marks.ts";
 import type { MachineHub, MachineLink } from "./remote.ts";
 import { isComputerName, type NotPutBack, putNameBack, renameOf } from "./computer-renames.ts";
 import { cardSetting, settingCommand } from "./setting-changes.ts";
@@ -309,6 +309,16 @@ const CHANGES_ONE: ReadonlySet<string> = new Set([
  * (`connection.understands` with `parts`): each is a sign that the engine is still there.
  */
 export const PART_CHARS = 64 * 1024;
+/**
+ * A list taken in parts (`follow` with `pages`) comes about this many characters of its rows at a
+ * time: under two seconds at 200 kbit/s, and with the rest of the shell still one frame.
+ */
+export const SHELL_PART_CHARS = 40 * 1024;
+/**
+ * The next part is twice as long when the app had the last one and asked on in this time, so a long
+ * list takes few parts on a fast connection. Any slower, and it is `SHELL_PART_CHARS` again.
+ */
+const QUICK_PART_MS = 300;
 /**
  * A reply's pieces go to a window at most this often (#7204), each the whole text so far. The Mac's
  * chat shows only that it is being written; the iPhone's draws the words, in these steps.
@@ -774,6 +784,15 @@ interface Connection {
   holds: string | undefined;
   /** How many shells it was sent since the whole one (`ShellChanges`). */
   nth: number;
+  /** The tasks it was sent of a list it takes in parts; undefined once it has all, or takes it whole. */
+  part: Set<string> | undefined;
+  /** It asked for the next part. */
+  more: boolean;
+  /** How many characters of rows that part has, and when the one before was sent. */
+  room: number;
+  partAt: number;
+  /** The record's sequence as it began to follow: a task with a later one is news, not a rest. */
+  since: number;
   /** The tasks in which a run ended or a request opened since the last of them. */
   news: Set<string>;
   /** Last sequence sent, or the follows still waiting for their page or replay. */
@@ -2757,6 +2776,34 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /** Each view's shell, until something in it changes: slow connections share it. */
   const shellViews = new Map<string, ShellView>();
+  /** The tasks `connection` is sent of `all` while it takes the list in parts, in their order. */
+  const sentOf = (
+    { holds, more, room: asked, since }: Connection,
+    part: Set<string>,
+    { tasks: all, botTeams, apps, serviceLinks }: ShellFrame,
+    rows: ReadonlyMap<string, string>,
+  ): ShellTask[] => {
+    if (holds) {
+      const held = new Set(marksIn(holds));
+      for (const { id } of all) if (held.has(markOf(rows.get(id)!))) part.add(id);
+    }
+    // What the app opens a bot, a team or an app at, and what it says how it stands now.
+    const now = new Set([
+      ...(botTeams ?? []).map(({ chatId }) => chatId),
+      ...(apps ?? []).map(({ taskId }) => taskId),
+      ...(serviceLinks?.waiting ?? []).map(({ taskId }) => taskId),
+    ]);
+    for (const { id, isMain, running, status, lastSequence, askedFromChat } of all)
+      if (isMain || running || ["queued", "waiting"].includes(status) || lastSequence > since)
+        now.add(id).add(askedFromChat ?? null);
+    let room = more ? asked : 0;
+    for (const { id } of all) {
+      if (part.has(id) || (room <= 0 && !now.has(id))) continue;
+      part.add(id);
+      room -= rows.get(id)!.length;
+    }
+    return all.filter(({ id }) => part.has(id));
+  };
   /** The shell `connection` is sent next: whole, or what changed since the one before (`changes`). */
   const nextShell = (connection: Connection, shell?: ReturnType<typeof readShell>): string => {
     const apart = apartFor(connection);
@@ -2770,28 +2817,47 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.widgetVersion = version;
     const told = [...connection.news];
     connection.news.clear();
-    if (connection.changes)
-      connection.rows = view.rows ??= new Map(
+    let listed = frame.tasks;
+    let more: boolean | undefined;
+    if (connection.changes) {
+      const all = (view.rows ??= new Map(
         frame.tasks.map((task) => [task.id, JSON.stringify(task)]),
-      );
+      ));
+      connection.rows = all;
+      const { part } = connection;
+      if (part) {
+        listed = sentOf(connection, part, frame, all);
+        connection.rows = new Map(listed.map(({ id }) => [id, all.get(id)!]));
+        if (connection.more) {
+          more = listed.length < frame.tasks.length;
+          connection.partAt = clock.now();
+        }
+        connection.more = false;
+        // Said to be the last one: `more` is only in a shell that was asked for.
+        if (more === false) connection.part = undefined;
+      }
+    }
     const { rows, holds } = connection;
     const marked = (tasks: readonly { id: string }[]) =>
       holds === undefined ? [] : tasks.map(({ id }) => markOf(rows?.get(id) ?? ""));
-    const back = held === undefined && holds ? sinceHeld(marked(frame.tasks), holds) : undefined;
+    const back = held === undefined && holds ? sinceHeld(marked(listed), holds) : undefined;
     if (holds) connection.holds = "";
+    const whole = () =>
+      JSON.stringify({
+        ...{ ...frame, tasks: listed },
+        ...(holds !== undefined && { marks: marked(listed).join("") }),
+        ...(more !== undefined && { more }),
+      });
     if (rows === undefined || (held === undefined && back === undefined))
-      return (view.whole ??= JSON.stringify({
-        ...frame,
-        ...(holds !== undefined && { marks: marked(frame.tasks).join("") }),
-      }));
+      return more === undefined ? (view.whole ??= whole()) : whole();
     const nth = (connection.nth += 1);
     const at =
       back?.at ??
-      [...frame.tasks.keys()].filter(
-        (place) => rows.get(frame.tasks[place]!.id) !== held?.get(frame.tasks[place]!.id),
+      [...listed.keys()].filter(
+        (place) => rows.get(listed[place]!.id) !== held?.get(listed[place]!.id),
       );
     const gone = [...(held?.keys() ?? [])].filter((id) => !rows.has(id));
-    const tasks = at.map((place) => frame.tasks[place]!);
+    const tasks = at.map((place) => listed[place]!);
     const news = told.filter((id) => rows.has(id));
     const changed = {
       ...{ nth, at, gone, of: rows.size },
@@ -2801,6 +2867,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     return JSON.stringify({
       ...{ ...frame, tasks, changed },
       ...(holds !== undefined && { marks: marked(tasks).join("") }),
+      ...(more !== undefined && { more }),
       ...(lostWidgets && { widgets: [] }),
     });
   };
@@ -4234,6 +4301,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       connection.rows = undefined;
       connection.holds = frame.holds;
       connection.nth = 0;
+      connection.part = frame.pages && new Set(frame.pages);
+      connection.more = frame.pages !== undefined;
+      connection.room = SHELL_PART_CHARS;
+      connection.since = record.sequence;
       shellViews.clear();
       if (takesShell(connection)) sendShell(connection);
       return lookAround();
@@ -4853,6 +4924,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       widgets: true as const,
       shellChanges: true,
       shellMarks: true,
+      shellPages: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.
       ...(scopes.includes("work") && {
@@ -5265,6 +5337,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         return;
       case "ping":
         return send(connection, { t: "pong" });
+      case "more":
+        if (connection.part === undefined) return;
+        connection.more = true;
+        connection.room =
+          clock.now() - connection.partAt < QUICK_PART_MS ? connection.room * 2 : SHELL_PART_CHARS;
+        if (takesShell(connection)) sendShell(connection);
+        return;
       case "leave":
         // Only a machine leaves; its socket is told `revoked` and closed, as a removal's is.
         if (deviceId === undefined || !scopes.includes("work")) {
@@ -5322,6 +5401,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       rows: undefined,
       holds: undefined,
       nth: 0,
+      part: undefined,
+      more: false,
+      room: 0,
+      partAt: 0,
+      since: 0,
       news: new Set(),
       tasks: new Map(),
       live: new Map(),

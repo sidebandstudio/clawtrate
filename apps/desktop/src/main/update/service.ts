@@ -15,7 +15,7 @@ import { clearUpdateDirectory, prepareUpdateDirectory } from "../private-update-
 import { checkFeedAddress, type LoopbackHttpForTests } from "./address.ts";
 import { watchUpdateFile } from "../update-file-watch.ts";
 import { UpdateEngine } from "./engine.ts";
-import type { UpdateInstaller } from "./install.ts";
+import type { UpdateInstaller, VerifiedArtifact } from "./install.ts";
 import { readAttempt, attemptOutcome, type UpdateQuit } from "./attempt.ts";
 import { readCheck, type StoredUpdatePreferences } from "./preferences.ts";
 import { whatsNewView, type BuildNotes } from "./whats-new.ts";
@@ -65,6 +65,8 @@ export interface UpdateServiceOptions {
   ) => Promise<void | boolean>;
   /** Whether installing asks for an administrator's password: then nothing installs by itself. */
   asksPassword?: () => boolean;
+  /** Whether the drives have room for this update. With `false`, the person has been told. */
+  hasRoom?: (file: VerifiedArtifact) => Promise<boolean>;
   loopbackHttpForTests?: LoopbackHttpForTests;
 }
 
@@ -1243,7 +1245,8 @@ export class DesktopUpdateService {
       if (this.closed) return this.reply("superseded");
       if (!this.fileWatch?.current()) return fail("artifact-changed");
     }
-    if (ready && !(await ready())) {
+    const room = await this.options.hasRoom?.(file).catch(() => true);
+    if (room === false || (ready && !(await ready()))) {
       if (this.closed) return this.reply("superseded");
       this.pendingInstall = install;
       this.publish(state);
