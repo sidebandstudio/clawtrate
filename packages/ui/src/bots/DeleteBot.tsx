@@ -20,10 +20,10 @@ import {
   type GatewayStamp,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { useMinuteClock } from "../cards/context.tsx";
 import { atStart, engineMachine } from "../format.ts";
-import { leavesHere } from "../gone-chat.ts";
+import { isListed, leavesHere } from "../gone-chat.ts";
 import { CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
@@ -55,6 +55,7 @@ import { Dialog } from "./Dialog.tsx";
 import { forgetBot, forgetBotLater } from "./forget-typed.ts";
 import { taskDeleted } from "../unsent-here.ts";
 import { Note, Wait } from "./parts.tsx";
+import { ranOnComputer } from "./works-on-words.ts";
 
 type Phase =
   | { at: "reading" }
@@ -115,6 +116,12 @@ export function DeleteBot({
   const origin = useRef<GatewayStamp>(gatewayStamp(connection));
   // On the engine, the machine the bot lives on, named where the gateway was.
   const on = engineMachine(connection);
+  // The other computer it works on, whose folder no delete here touches.
+  const worksOn = useClawtrateSelector(
+    (state) => state.bots.find((each) => each.id === bot.id)?.worksOn,
+  );
+  const machines = useClawtrateSelector((state) => state.workMachines);
+  const works = worksOn === undefined ? undefined : ranOnComputer(machines, worksOn);
   const [elsewhere, setElsewhere] = useState<"gateway" | "connection" | null>(null);
   const fromElsewhere = useCallback((facts: BotDeleteRead) => {
     const opened = origin.current;
@@ -172,6 +179,8 @@ export function DeleteBot({
     load();
   };
 
+  /** The bot stays after all: a chat of it that another device takes away later is told as that. */
+  const botStays = useRef(() => {});
   // Check again after a result only reads the bot list. An answer that never came is followed
   // by a fresh confirmation while the bot is listed; otherwise the outcome stays, with the list.
   const recheck = (facts: BotDeleteRead, outcome: BotDeleteOutcome) => {
@@ -188,6 +197,7 @@ export function DeleteBot({
       (fresh) => {
         if (!live.current || !newest() || fromElsewhere(fresh)) return;
         if (outcome.kind === "unconfirmed" && fresh.listed) {
+          botStays.current();
           // A bot that is now the Main Bot isn't offered again: the line says why, not "again".
           const who = on === undefined ? "The gateway" : atStart(on);
           const line = fresh.main
@@ -255,6 +265,7 @@ export function DeleteBot({
     const tasks = bridge.getState().tasksByBot[bot.id] ?? [];
     setPhase({ at: "deleting", read: facts });
     const stays = leavesHere(facts.stamp.gatewayId, [bot.id]);
+    botStays.current = stays;
     bridge
       .invoke({
         type: "deleteBot",
@@ -277,6 +288,9 @@ export function DeleteBot({
             for (const key of keys) taskDeleted(gatewayId, key, bot.id);
             const back = undo && outcome.kind === "answered" && live.current;
             (back ? forgetBotLater : forgetBot)(gatewayId, bot.id, keys);
+          } else if (outcome.kind === "not-sent") {
+            // Its folder can be refused once the bot has left the list: that was this press.
+            stays(isListed(bridge.getState()));
           } else if (outcome.kind !== "unconfirmed") stays();
           if (!live.current) return;
           if (outcome.kind === "not-sent") {
@@ -494,7 +508,7 @@ export function DeleteBot({
     const option = folderOption(name, facts, on);
     const ticked = removeFolder && option.enabled;
     const undo = undoable(facts, ticked, on);
-    const lines = deleteLines(name, facts, ticked, on, undo);
+    const lines = deleteLines(name, facts, ticked, on, undo, works, "lead");
     const blocked = facts.main || !facts.listed;
     // Typed exactly, case and all.
     const target = facts.confirm;
@@ -518,9 +532,10 @@ export function DeleteBot({
     title = `Delete ${name}?`;
     body = (
       <>
-        <p className="b-delete-lead" id="b-delete-lead">
-          {undoLine(name, undo, facts.arriving)}
-        </p>
+        <div id="b-delete-lead">
+          <p className="b-delete-lead">{undoLine(name, undo, facts.arriving)}</p>
+          {!blocked && lines.savedApps && <p className="b-delete-lead">{lines.savedApps}</p>}
+        </div>
         {teamsShown && (
           <div id="b-delete-teams" data-testid="delete-teams">
             {teamLines.map((line, n) => (

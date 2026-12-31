@@ -305,6 +305,16 @@
   color: var(--text-faint);
 }
 
+.r-view .r-next dd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  padding: var(--space-2) 0;
+  overflow: visible;
+}
+
 .r-older {
   margin: var(--space-3) 4px 0;
 }
@@ -547,6 +557,11 @@
   color: var(--danger);
 }
 
+.r-row-note[data-tone="plain"],
+.r-run-note[data-tone="plain"] {
+  color: var(--text);
+}
+
 .r-tz-line {
   display: flex;
   align-items: center;
@@ -733,6 +748,15 @@
   font-size: var(--text-sm);
 }
 
+.r-file-choice .button[data-size="sm"] {
+  height: auto;
+  min-height: 30px;
+  max-width: 100%;
+  padding-block: 5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .r-file-choice p {
   flex-basis: 100%;
   margin: 0;
@@ -871,6 +895,13 @@
   line-height: 1.22;
   letter-spacing: -0.035em;
   font-weight: var(--weight-semibold, 600);
+}
+
+.r-head h1 .r-where {
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+  letter-spacing: normal;
+  color: var(--text-muted);
 }
 
 .r-view:not(:has(.r-titles)) .r-back {
@@ -1533,6 +1564,21 @@
   color: var(--text-muted);
 }
 
+/* A skipped run: dimmed, with "Skipped" right behind its name. */
+.r-event[data-skipped] :is(strong, .r-event-time) {
+  color: var(--text-faint);
+}
+
+.r-event[data-skipped] .avatar {
+  opacity: 0.5;
+}
+
+.r-event[data-skipped] small {
+  flex: none;
+  max-width: none;
+  margin: 0 auto 0 0;
+}
+
 .r-event [data-tone="danger"] {
   color: var(--danger);
 }
@@ -1945,6 +1991,16 @@
 }
 
 @container main (max-width: 520px) {
+  .r-view .facts > .r-next {
+    display: block;
+    padding-top: var(--space-2);
+  }
+
+  .r-view .r-next dd {
+    text-align: left;
+    justify-content: space-between;
+  }
+
   .r-view {
     --r-edge: 17px;
     --r-row: 72px;
@@ -2049,7 +2105,7 @@
     display: none;
   }
 
-  .r-event[data-waits] small,
+  .r-event:is([data-waits], [data-skipped]) small,
   .r-event .r-event-text small {
     display: block;
   }
@@ -2057,6 +2113,10 @@
   .r-event strong {
     flex: 1;
     font-size: 14px;
+  }
+
+  .r-event[data-skipped] strong {
+    flex: 0 1 auto;
   }
 
   .r-week {
@@ -2079,6 +2139,26 @@
 
   .r-log time {
     font-size: 13px;
+  }
+}
+
+/* On a small phone the skipped date needs the avatar's column too. Keep the
+   avatar below the time until the narrowest layout leaves it out. */
+@container main (365px < width <= 430px) {
+  .r-schedule .r-row-main:has(.r-row-skip) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 1fr 1fr;
+    grid-auto-flow: column;
+    row-gap: 4px;
+  }
+
+  .r-schedule .r-row-main:has(.r-row-skip) .r-face {
+    justify-self: center;
+  }
+
+  .r-schedule .r-row-main:has(.r-row-skip) :is(.r-row-text, .r-row-chevron) {
+    grid-row: span 2;
   }
 }
 

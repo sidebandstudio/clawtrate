@@ -13,7 +13,7 @@ import {
 } from "@clawtrate/core";
 import { actionKey } from "../../../../packages/ui/src/actions/view-state.ts";
 import { clawtrateToolRow } from "../../../../packages/ui/src/live.ts";
-import { rememberedItem } from "../../../../packages/ui/src/memory/memory-groups.ts";
+import { NOTHING_SAVED, rememberedItem } from "../../../../packages/ui/src/memory/memory-groups.ts";
 import {
   differsLine,
   receiptLine,
@@ -23,7 +23,7 @@ import {
 
 export const MEMORY_WORDS = {
   title: "Memory",
-  nothing: "Nothing saved yet.",
+  nothing: NOTHING_SAVED,
   /** A task's notes whose task the app no longer lists, as the Mac names it. */
   aConversation: "A conversation",
   count: (n: number) => (n === 1 ? "1 memory" : `${n} memories`),
@@ -32,7 +32,7 @@ export const MEMORY_WORDS = {
   add: "Add",
   addAboutYou: "Add something about you",
   addRemembers: (bot: string) => `Add something ${bot} remembers`,
-  save: "Save",
+  save: "Save memory",
   cancel: "Cancel",
   forgot: "Forgot",
   undo: "Undo",
@@ -55,7 +55,13 @@ export function forgetTarget(
 /** Where a chat keeps that the person forgot a call's memory from its card (`view-state.ts`). */
 export const forgotKey = (call: ActionCall) => `forgot:${actionKey(call)}`;
 
-const SHARED_TOOLS = new Set(["remember", "forget", "save_gmail_draft"]);
+const SHARED_TOOLS = new Set([
+  "remember",
+  "forget",
+  "save_gmail_draft",
+  "make_widget",
+  "update_widget",
+]);
 
 /**
  * A call's line, with the Clawtrate tool row's words for the engine's memory tools and a Gmail

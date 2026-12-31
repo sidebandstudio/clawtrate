@@ -80,6 +80,7 @@ export function toMessage(
   if (role !== "user" && role !== "assistant" && role !== "toolResult") return undefined;
   const at = Date.parse(String(event.timestamp)) || time(message.timestamp) || rowTime;
   const out: SaidMessage = { source, role, at, text: "", toolCalls: [], skipped: [] };
+  if (typeof event.id === "string" && event.id) out.eventId = event.id;
   const texts: string[] = [];
   const leave = (what: string) => {
     const counted = out.skipped.find((each) => each.what === what);

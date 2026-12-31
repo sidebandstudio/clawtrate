@@ -11,5 +11,5 @@ export const NOTIFICATIONS_PAGE_WORDS = {
   phoneQuietLine: "Pauses notifications during these hours. What needs you waits in Clawtrate.",
   iphone: "Your iPhone",
   iphoneRow: "Phone notifications",
-  iphoneLine: "Set on the iPhone, in Clawtrate's Settings.",
+  iphoneLine: "You control these notifications on your iPhone.",
 } as const;

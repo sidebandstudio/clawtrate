@@ -124,7 +124,7 @@
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - group "You":
       - paragraph: Can you read the attached backup log?
-    - alert:
+    - group:
       - paragraph: The gateway couldn't run this message
       - button "Dismiss this error"
       - paragraph: The gateway's reason is under Details.

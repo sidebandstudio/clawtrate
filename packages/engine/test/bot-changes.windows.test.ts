@@ -28,6 +28,7 @@ import {
 } from "../src/bots/changes.ts";
 import { linkBotSkills } from "../src/bots/index.ts";
 import { junctionsEnded } from "../src/bots/junctions.ts";
+import { keptAlways } from "../src/bots/kept-always.ts";
 import { engine, instructs, KITS, ME, OWNERS, skill, THEOS } from "./changed-bots.ts";
 import type { Frame } from "./socket.ts";
 
@@ -35,8 +36,10 @@ import type { Frame } from "./socket.ts";
  * Files and folders another program has open, so they can't be opened: a stand-in for Windows' refusal. Each is
  * named as the engine opens it, with this system's separators, and `refused` says that it was.
  */
-const { open, refused, turning } = vi.hoisted(() => ({
+const { open, once, refused, turning } = vi.hoisted(() => ({
   open: new Set<string>(),
+  /** Those let go again as soon as one was refused. */
+  once: new Set<string>(),
   refused: new Set<string>(),
   /** What happens at a path once it was looked up so many times more. */
   turning: new Map<string, { lookups: number; turn: () => void }>(),
@@ -46,6 +49,10 @@ const holds = (path: string): string => {
   onTestFinished(() => void open.delete(path));
   refused.delete(path);
   return path;
+};
+/** What opening or looking up something another program has open ends in. */
+const busy = () => {
+  throw Object.assign(new Error("busy"), { code: "EBUSY" });
 };
 /** Waits until what is written now is given a later time than the file's: a disk's clock has steps. */
 const later = async (file: string): Promise<void> => {
@@ -61,7 +68,7 @@ const later = async (file: string): Promise<void> => {
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof fs>();
   const refuses = (path: unknown) => {
-    if (!open.has(String(path))) return;
+    if (!open.has(String(path)) && !once.delete(String(path))) return;
     refused.add(String(path));
     throw Object.assign(new Error("busy"), { code: "EBUSY" });
   };
@@ -369,9 +376,6 @@ it.each(["a skill's folder can't be opened", "a skill's SKILL.md can't be looked
     const { turnId } = e.begins(KITS);
     const told = await e.changes(e.me);
     const folder = holds(e.file("skills/invoices"));
-    const busy = () => {
-      throw Object.assign(new Error("busy"), { code: "EBUSY" });
-    };
     e.itself(turnId, () => {
       e.write(".mcp.json", "{}");
       if (how.includes("folder")) open.add(folder);
@@ -982,6 +986,274 @@ it("#6174: instructions changed by hand in a folder that was shut as other instr
   e.runs(THEOS).ends();
   expect(await e.changes(e.me)).toMatchObject([{ what: "instructions", outside: true }]);
 });
+
+/** Each kept change of `what`, oldest first: who it is from, and how it was found. */
+const rowsOf = ({ db }: Awaited<ReturnType<typeof engine>>, what: string) =>
+  db
+    .prepare("SELECT person_id AS person, found FROM bot_changes WHERE what = ? ORDER BY sequence")
+    .all(what)
+    .map(({ person, found }) => [person, ["made", "found in a run", "outside"][Number(found)]]);
+
+it("#6174: what a run changes is told beside an older change by hand of the same part, in a folder that was shut as it began", async () => {
+  const e = await engine();
+  mkdirSync(e.file(".claude/commands"), { recursive: true });
+  e.write(".claude/commands/go.md", "Go.\n");
+  e.looks();
+  const folder = holds(e.file(".claude/commands"));
+  await later(folder);
+  writeFileSync(join(folder, "more.md"), "By hand.\n");
+  open.add(folder);
+  const run = e.runs(THEOS);
+  open.clear();
+  e.write("AGENTS.md", "By the run.\n");
+  run.ends();
+  expect(rowsOf(e, "instructions")).toEqual([
+    ["", "outside"],
+    ["theo", "found in a run"],
+  ]);
+});
+
+it("#6174: what a run changes is told beside someone's save of the same skill, whose folder was shut right after", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  e.looks();
+  const run = e.runs(THEOS);
+  const folder = holds(e.file("skills/invoices"));
+  const wrote = "skills/invoices/SKILL.md";
+  const save = () => e.write(wrote, "By Kit.\n");
+  e.saves(KITS, save, () => open.add(folder), { wrote });
+  open.clear();
+  e.write("skills/invoices/other.md", "By the run.\n");
+  run.ends();
+  expect(rowsOf(e, "skill").slice(1)).toEqual([
+    ["kit", "made"],
+    ["theo", "found in a run"],
+  ]);
+});
+
+it("#6174: what the later of two runs changed isn't told as the earlier one's, when each ended with the folder shut", async () => {
+  const e = await engine();
+  await skill(e, e.me, "invoices");
+  mkdirSync(e.file("memory"));
+  e.write("memory/house.md", "Before.\n");
+  e.looks();
+  const [folder, memory] = [holds(e.file("skills/invoices")), holds(e.file("memory"))];
+  const first = e.runs(THEOS);
+  open.add(folder);
+  first.ends();
+  const second = e.runs(KITS);
+  open.clear();
+  e.write("skills/invoices/SKILL.md", "By Kit's run.\n");
+  // One place more than the first one waits for.
+  open.add(folder).add(memory);
+  second.ends();
+  open.clear();
+  e.looks();
+  const [told] = await e.changes(e.me);
+  expect(told).toMatchObject({ what: "skill", run: {} });
+  expect(told!.run).not.toHaveProperty("by");
+});
+
+it("#6174: an Always allow the owner takes away during someone's run is the owner's change, also when its folder was shut as they did", async () => {
+  const e = await engine();
+  e.db.prepare("UPDATE bots SET kept_always_json = ?").run('["claude"]');
+  mkdirSync(e.file(".claude"));
+  const allow = ["Bash(ls)", "Bash(date)"];
+  e.write(".claude/settings.local.json", JSON.stringify({ permissions: { allow } }));
+  e.looks();
+  const run = e.runs(THEOS);
+  const { hash } = keptAlways(join(e.botsRoot, e.otto))!;
+  // Shut for the look before the save, and for no other.
+  once.add(holds(e.file(".claude")));
+  await e.ask(e.me, "call", "bot.kept-always.remove", { index: 1, hash });
+  expect(once.size).toBe(0);
+  run.ends();
+  expect(await e.changes(e.me)).toMatchObject([{ what: "allowed", by: ME }]);
+});
+
+it("#6174: what a run changes in the instructions of a folder further down, that was shut as it began and was never looked at, is found in it", async () => {
+  const e = await engine();
+  mkdirSync(e.file("projects/x"), { recursive: true });
+  e.write("projects/x/AGENTS.md", "Before.\n");
+  e.record.keepLastLook(e.otto, null);
+  const folder = holds(e.file("projects/x"));
+  open.add(folder);
+  const run = e.runs(THEOS);
+  expect(refused).toContain(folder);
+  open.clear();
+  e.write("projects/x/AGENTS.md", "By the run.\n");
+  run.ends();
+  expect(rowsOf(e, "instructions")).toEqual([["theo", "found in a run"]]);
+  e.looks();
+  e.runs(KITS).ends();
+  expect(rowsOf(e, "instructions")).toEqual([["theo", "found in a run"]]);
+});
+
+/** `peer` asks for a save that is refused, as what it was made from isn't what is there now. */
+const isRefused = async (
+  { otto }: Awaited<ReturnType<typeof engine>>,
+  peer: Awaited<ReturnType<typeof engine>>["me"],
+  kind: string,
+  payload: Frame,
+) => {
+  peer.send({ t: "call", id: "refused", kind, payload: { botId: otto, ...payload } });
+  let answer = await peer.next();
+  while (answer.id !== "refused") answer = await peer.next();
+  expect(answer).toMatchObject({ ok: false });
+};
+
+it("#6174: only a save that went through is told as that person's change: an Always allow a run added is found in it, when the owner's removal was refused", async () => {
+  const e = await engine();
+  e.db.prepare("UPDATE bots SET kept_always_json = ?").run('["claude"]');
+  mkdirSync(e.file(".claude"));
+  const allows = (...allow: string[]) =>
+    e.write(".claude/settings.local.json", JSON.stringify({ permissions: { allow } }));
+  allows("Bash(ls)");
+  e.looks();
+  const { hash } = keptAlways(join(e.botsRoot, e.otto))!;
+  const run = e.runs(THEOS);
+  allows("Bash(ls)", "Bash(date)");
+  // Shut for the look before the save, and for no other.
+  once.add(holds(e.file(".claude")));
+  await isRefused(e, e.me, "bot.kept-always.remove", { index: 0, hash });
+  expect(once.size).toBe(0);
+  run.ends();
+  expect(rowsOf(e, "allowed")).toEqual([["theo", "found in a run"]]);
+});
+
+it.each([
+  { known: "known", changes: false },
+  { known: "known", changes: true },
+  { known: "not known", changes: false },
+  { known: "not known", changes: true },
+])(
+  "#6174: a refused save of a skill in a shut folder is no change of that person's, with the folder $known before and a run that changes it: $changes",
+  async ({ known, changes }) => {
+    const e = await engine();
+    await skill(e, e.me, "invoices");
+    e.looks();
+    const before = rowsOf(e, "skill");
+    if (known !== "known") e.record.keepLastLook(e.otto, null);
+    const name = "skills/invoices/SKILL.md";
+    const folder = holds(e.file("skills/invoices"));
+    open.add(folder);
+    const run = changes ? e.runs(THEOS) : undefined;
+    await isRefused(e, e.kit, "bot.file.write", { name, text: "Kit's.\n", hash: "0".repeat(64) });
+    open.clear();
+    if (changes) e.write(name, "By the run.\n");
+    run?.ends();
+    e.looks();
+    const found = changes ? [["theo", "found in a run"]] : [];
+    expect(rowsOf(e, "skill")).toEqual([...before, ...found]);
+  },
+);
+
+it.each(["was told as changed already", "was never looked at"])(
+  "#6174: what a run changes in a folder that was shut as it began and %s is found in it",
+  async (how) => {
+    const e = await engine();
+    await skill(e, e.me, "invoices");
+    const folder = holds(e.file("skills/invoices"));
+    if (how.startsWith("was told")) {
+      e.looks();
+      const run = e.runs(KITS);
+      await later(folder);
+      writeFileSync(join(folder, "more.md"), "More.\n");
+      open.add(folder);
+      run.ends();
+      e.later(61_000);
+      e.looks();
+      expect((await e.changes(e.me))[0]).toMatchObject({ run: { by: { name: "kit" } } });
+    } else {
+      e.record.keepLastLook(e.otto, null);
+      open.add(folder);
+    }
+    const run = e.runs(THEOS);
+    open.clear();
+    e.write("skills/invoices/SKILL.md", "By Theo's run.\n");
+    run.ends();
+    expect((await e.changes(e.me))[0]).toMatchObject({
+      what: "skill",
+      run: { by: { name: "theo" } },
+    });
+  },
+);
+
+/** How often a change of the bot's instructions was told. */
+const timesTold = ({ db }: Awaited<ReturnType<typeof engine>>) =>
+  db
+    .prepare("SELECT payload_json AS payload FROM events WHERE kind = 'bot.changed'")
+    .all()
+    .filter(({ payload }) => String(payload).includes('"instructions"')).length;
+
+it("#6174: what a run changes is told beside someone's save that was told late, also when another run began meanwhile", async () => {
+  const e = await engine();
+  mkdirSync(e.file(".claude/commands"), { recursive: true });
+  e.write(".claude/commands/go.md", "Go.\n");
+  e.looks();
+  const run = e.runs(THEOS);
+  const folder = holds(e.file(".claude/commands"));
+  const wrote = ".claude/commands/go.md";
+  const save = () => e.write(wrote, "By Kit.\n");
+  e.saves(KITS, save, () => open.add(folder), { wrote });
+  e.write("AGENTS.md", "By Theo's run.\n");
+  const other = e.runs(KITS);
+  open.clear();
+  run.ends([other.turnId]);
+  other.ends([run.turnId]);
+  // Either run may have written it, so nobody is named for it.
+  expect(rowsOf(e, "instructions")).toEqual([
+    ["kit", "made"],
+    ["", "found in a run"],
+  ]);
+});
+
+it("#6174: a run's change that was told already isn't told again after someone's save that was told late", async () => {
+  const e = await engine();
+  mkdirSync(e.file(".claude/commands"), { recursive: true });
+  e.write(".claude/commands/go.md", "Go.\n");
+  e.looks();
+  const run = e.runs(THEOS);
+  const other = e.runs(KITS);
+  e.write("AGENTS.md", "By one of them.\n");
+  other.ends([run.turnId]);
+  expect(timesTold(e)).toBe(1);
+  const folder = holds(e.file(".claude/commands"));
+  // A new file that comes before the others there.
+  const wrote = ".claude/commands/a.md";
+  const save = () => e.write(wrote, "By Kit.\n");
+  e.saves(KITS, save, () => open.add(folder), { wrote });
+  open.clear();
+  run.ends([other.turnId]);
+  expect(rowsOf(e, "instructions")).toEqual([
+    ["", "found in a run"],
+    ["kit", "made"],
+  ]);
+  expect(timesTold(e)).toBe(2);
+});
+
+it.each(["as it began", "as it began and right after"])(
+  "#6174: what someone saves during another's run is theirs, in a folder nothing was known of that was shut %s",
+  async (how) => {
+    const e = await engine();
+    mkdirSync(e.file(".claude/commands"), { recursive: true });
+    e.write(".claude/commands/go.md", "Go.\n");
+    const folder = holds(e.file(".claude/commands"));
+    e.record.keepLastLook(e.otto, null);
+    open.add(folder);
+    const run = e.runs(THEOS);
+    const wrote = ".claude/commands/go.md";
+    const save = () => {
+      open.clear();
+      e.write(wrote, "By Kit.\n");
+    };
+    const shut = how.endsWith("after") ? () => void open.add(folder) : undefined;
+    e.saves(KITS, save, shut, { wrote });
+    open.clear();
+    run.ends();
+    expect(rowsOf(e, "instructions")).toEqual([["kit", "made"]]);
+  },
+);
 
 it("#6174: however many runs end while a folder can't be opened, what waits stays small, and nobody is named for it", async () => {
   const e = await engine();

@@ -28,7 +28,12 @@ function setUp(file: File, content: string) {
   let ids = 0;
   // The first new id is the chat's.
   const record = testRecord(path, { newId: () => (ids++ === 0 ? TASK : `id-${ids}`) });
-  const { id: botId } = createBot(botsRoot, { name: "Planner", job: "Plans.", agent: "codex" });
+  const { id: botId } = createBot(botsRoot, {
+    name: "Planner",
+    job: "Plans.",
+    agent: "codex",
+    at: 0,
+  });
   const db = new DatabaseSync(path);
   db.prepare(
     `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)
@@ -149,6 +154,53 @@ describe("#6390: Undo of a Forget", () => {
     expect(e.undo(cut)).toEqual({ value: {} });
     expect(e.text()).toBe(content);
   });
+
+  it.each(FILES)("#7911: an old Undo leaves a second Forget in %s alone", (file) => {
+    const content = "- Likes tea.\n- Runs.\n";
+    const e = setUp(file, content);
+    const first = e.forget(e.notes()[0]!);
+    expect(e.undo(first)).toEqual({ value: {} });
+    const events = e.record.eventsAfter(0).length;
+    expect(e.undo(first)).toEqual({ value: {} });
+    expect(e.record.eventsAfter(0)).toHaveLength(events);
+    expect(e.text()).toBe(content);
+
+    const second = e.forget(e.notes()[0]!);
+    expect(e.undo(first)).toEqual(CHANGED);
+    expect(e.text()).toBe("- Runs.\n");
+    expect(e.undo(second)).toEqual({ value: {} });
+    expect(e.text()).toBe(content);
+  });
+
+  it.each(
+    (["USER.md", "MEMORY.md"] as const).flatMap((file) =>
+      (["bot.memory.remove", "bot.memory.item", "the bot"] as const).map(
+        (by) => [file, by] as const,
+      ),
+    ),
+  )(
+    "#8465: an unused Undo of a note in %s is refused once the note was saved and forgotten again by %s",
+    (file, by) => {
+      const e = setUp(file, "* Likes tea.\n");
+      const first = e.forget(e.notes()[0]!);
+      let second: Cut | undefined;
+      if (by === "the bot") {
+        e.bySelf("- Likes tea.\n", "turn-1");
+        e.bySelf("", "turn-2");
+      } else {
+        // A new note goes to MEMORY.md, wherever the forgotten one was.
+        e.ask("bot.memory.write", { scope: "bot", text: "Likes tea." });
+        const [note] = e.notes();
+        if (by === "bot.memory.remove") second = e.forget(note!);
+        else expect(e.old(note!.id)).toEqual({ value: {} });
+      }
+      expect(e.undo(first)).toEqual(CHANGED);
+      expect(e.notes()).toEqual([]);
+      if (second === undefined) return;
+      expect(e.undo(second)).toEqual({ value: {} });
+      expect(e.notes().map((note) => note.text)).toEqual(["Likes tea."]);
+    },
+  );
 
   it("#6390: other words than the forgotten ones are never put in", () => {
     const e = setUp("MEMORY.md", "- Likes tea.\n- Runs.\n");

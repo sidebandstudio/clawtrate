@@ -17,7 +17,7 @@ const taskRow = (page: Page, title: string) =>
 async function reach(page: Page, title: string) {
   if (await taskRow(page, title).isVisible()) return;
   await page
-    .getByRole("button", { name: /^Show \d+ more$/ })
+    .getByRole("button", { name: /^Show \d+ more/ })
     .first()
     .click();
 }
@@ -329,7 +329,7 @@ for (const size of SIZES) {
           await page.getByRole("menuitem", { name: "Delete…" }).click();
           const dialog = page.getByRole("dialog", { name: /^Delete/ });
           await expect(dialog).toContainText(
-            "An app made here that you haven't saved goes too, with everything kept in it.",
+            "1 app made here that you haven't saved goes too, with everything kept in it. Saved apps stay in Apps.",
           );
           await expect(dialog).toHaveScreenshot(`rail-delete-app-dark-${size.name}.png`);
         });

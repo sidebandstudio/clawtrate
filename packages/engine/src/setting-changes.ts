@@ -46,6 +46,7 @@ import type {
   Turn,
 } from "./types.ts";
 import { type BotAgent, SETTING_CARD, type SettingChange } from "./wire/frames.ts";
+import { settingRefusal } from "./setting-refusal.ts";
 import { AGENT_NAMES } from "./wire/subscription-name.ts";
 
 /** Why an Undo is refused, in the words the other lines' Undo uses. */
@@ -59,9 +60,23 @@ const NOT_ASKED = {
 };
 const RUN_OVER = { refused: "That run was stopped or ended, so it changes nothing." };
 /** As a subscription a bot adds (`ADD_REFUSALS.notTheOwner`): the original owner's alone to ask for. */
-export const settingNotTheOwner = (place: string) =>
-  "Only the owner can have this changed here: by asking for it in a message of their own, with " +
-  `nobody else's words in the run, or in ${place}.`;
+export const settingNotTheOwner = (_place: string) =>
+  "Only the owner can ask for this change in a run with nobody else's words.";
+
+/** The request itself must not reveal whether a subscription exists. */
+export function ownerChangeRefusal(setting: string) {
+  const refused = settingNotTheOwner(SETTINGS[setting]!.place);
+  if (
+    setting === "new-bots-start" ||
+    setting === "subscription-name" ||
+    setting === "subscription-removed"
+  )
+    return settingRefusal(refused, { place: "subscriptions" });
+  if (setting === "messages-from") return settingRefusal(refused, { part: "messages" });
+  if (setting === "asks-first") return settingRefusal(refused, { part: "rules" });
+  if (setting === "uses-mac") return settingRefusal(refused, { part: "mac-level" });
+  return { refused };
+}
 
 /** What a change's sentences say, with each name as it is when they are read. */
 export interface SettingWords {
@@ -83,7 +98,7 @@ export interface SettingWords {
 export interface SettingEntry {
   /** The command a person's own button sends: its scope is the right a change and its Undo need. */
   readonly command: string;
-  /** Where a person changes it, as the refusal of anyone but the owner names it. */
+  /** Where a person changes it. */
   readonly place: string;
   /** What the setting `of` is now; undefined when there is no such one. */
   read(state: StateView, of: string): unknown;
@@ -439,7 +454,7 @@ export const settingChangeBot =
         ? SETTINGS[setting]
         : undefined;
     if (entry === undefined || typeof of !== "string") return NO_SUCH_SETTING;
-    if (!ownersTurn(state, turn.id)) return { refused: settingNotTheOwner(entry.place) };
+    if (!ownersTurn(state, turn.id)) return ownerChangeRefusal(String(setting));
     const refused = unasked(state, entry, turn);
     if (refused !== undefined) return refused;
     const from = entry.read(state, of);
@@ -504,12 +519,15 @@ export const SETTING_CHANGE_DECIDERS: Record<string, Decider> = {
       const { change, messageId, taskId } = found;
       if (change.replacedBy !== undefined) return { refused: SETTING_CHANGE_CHANGED_SINCE };
       if (change.undone || putBack !== true) return { refused: SETTING_CHANGE_NOTHING_TO_UNDO };
-      const payload = { changeId, messageId, undoneText: putElsewhere(change, state) };
       const skill = isOwnSkillKey(change.setting) ? skillMoved(change) : undefined;
+      const keptOther = skill?.back === true && command.payload.keptOther === true;
+      const payload = { changeId, messageId, undoneText: putElsewhere(change, state, keptOther) };
       return {
         events: [
           { kind: "setting.undone", taskId, payload },
-          ...(skill?.back ? [skillGone(change.botId, skill.name)] : []),
+          ...(skill?.back && !(keptOther && state.bot(change.botId)?.agent === "codex")
+            ? [skillGone(change.botId, skill.name)]
+            : []),
         ],
         effects: [],
       };

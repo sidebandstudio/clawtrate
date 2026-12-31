@@ -3304,7 +3304,9 @@ const QUESTION_AT: Record<AvatarFamily, { x: number; y: number; scale: number; f
 function question(family: AvatarFamily): AvatarShape {
   const { x, y, scale, flip } = QUESTION_AT[family];
   const side = flip ? -1 : 1;
-  return group(
+  // The place is a group of its own: a browser also applies a transform about its shape's `origin`,
+  // which would move the question away from the bot.
+  const placed = group(
     [
       {
         kind: "path",
@@ -3324,15 +3326,15 @@ function question(family: AvatarFamily): AvatarShape {
       },
       circle(0, 3.4, 0.92, { fill: "#332105" }),
     ],
-    {
-      transform: `translate(${x} ${y})${scale === 1 ? "" : ` scale(${scale})`}`,
-      // The bottom middle of its box, tail included.
-      origin: [round2(x + side * 0.36 * scale), round2(y + 4.42 * scale)],
-      motion: "hello",
-      delay: 110,
-      part: "question",
-    },
+    { transform: `translate(${x} ${y})${scale === 1 ? "" : ` scale(${scale})`}` },
   );
+  return group([placed], {
+    // The bottom middle of its box, tail included.
+    origin: [round2(x + side * 0.36 * scale), round2(y + 4.42 * scale)],
+    motion: "hello",
+    delay: 110,
+    part: "question",
+  });
 }
 
 const SPARKS: Record<AvatarFamily, string> = {
