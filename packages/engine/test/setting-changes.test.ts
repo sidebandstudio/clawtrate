@@ -1387,7 +1387,7 @@ describe("#3873: a bot changes its own access", () => {
       }
     });
 
-    it("#5129: asked to take one off, or for another bot's list, it says where the person does that", async () => {
+    it("#5129: only the person can remove a rule or change another bot's list", async () => {
       const s = setting();
       const askFirst = [own("message_bot")];
       for (const botId of ["ada", "kit"]) s.ok("bot.update", { botId, askFirst });
@@ -1395,14 +1395,13 @@ describe("#3873: a bot changes its own access", () => {
       const asks = (more: Record<string, unknown>, name = "message_bot") =>
         s.call(askBeforeEachUse, { name, ...more });
       const off = {
-        refused: `You can only add to this list. The person can take one off in Bot settings, then Rules.${NOTHING}`,
+        refused: `You can only add to this list. Only the person can take one off.${NOTHING}`,
       };
       expect(await asks({ on: false })).toEqual(off);
       expect(await asks({ on: false, bot: "Ada" }, "send_file")).toEqual(off);
       for (const on of [true, false, undefined])
         expect(await asks({ on, bot: "Kit" }, "send_file")).toEqual({
-          refused:
-            "You can only add to your own list. For Kit, the person opens Kit's Bot settings, then Rules.",
+          refused: "You can only add to your own list. Only the person can change Kit's list.",
         });
       expect(await asks({ bot: "Nobody" })).toEqual({
         refused: `No bot of the person's has that name.${NOTHING}`,

@@ -2820,6 +2820,8 @@ export type ClawtrateState = {
   reviewsStarts?: true;
   /** On the engine, the import running there, while one runs. */
   engineImport?: EngineImport;
+  /** A hint to read the result when no progress reached this window. */
+  lastEndedImportId?: string;
   /** On an engine that moves this computer's bots to another it joined: whether it has, and the move. */
   engineWork?: EngineWork;
   /**

@@ -299,6 +299,55 @@ describe("refreshing messages", () => {
   });
 });
 
+describe("rare cases of an open search", () => {
+  it("#8485: a refresh from before Try again leaves what it found in place", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    asked[0]!.refuse(new Error("busy"));
+    await flush();
+    search.refreshMessages();
+    await flush();
+    search.retry();
+    asked[1]!.answer({ ...reply("kept"), truncated: true, searchedTo: { at: 1, id: "m-kept" } });
+    await flush();
+    const rest = asked.slice(2);
+    rest
+      .find((request) => !request.after)!
+      .answer({ ...REPLY, hits: ["new", "kept"].flatMap((word) => reply(word).hits) });
+    await flush();
+    rest.find((request) => request.after)?.answer(REPLY);
+    await flush();
+    const now = search.get().messages;
+    expect(now.status === "done" && now.reply.hits.map((hit) => hit.snippet)).toEqual([
+      "new",
+      "kept",
+    ]);
+  });
+
+  it("#8485: a bot's own newer reply decides what the first search found in it, until a refresh finds more", async () => {
+    const { search, asked } = searching();
+    search.type("disk");
+    await vi.advanceTimersByTimeAsync(PAUSE_MS);
+    const first = ["taken back", "edited"].flatMap((word) => reply(word).hits);
+    asked[0]!.answer({ ...REPLY, hits: first, truncated: true });
+    await flush();
+    const shown = () => {
+      const group = messagesGroup(search.get().messages, ["otto"], (id) => id);
+      return group.drawn === "yes" && group.sections.flatMap((s) => s.hits.map((h) => h.snippet));
+    };
+    search.searchEach(["otto"]);
+    asked[1]!.answer({ ...REPLY, hits: [{ ...first[1]!, snippet: "newer words" }] });
+    await flush();
+    expect(shown()).toEqual(["newer words"]);
+    search.refreshMessages();
+    await flush();
+    asked[2]!.answer({ ...reply("zebra"), truncated: true });
+    await flush();
+    expect(shown()).toEqual(["zebra", "newer words"]);
+  });
+});
+
 describe("the scopes", () => {
   it("#6366: queued searches wait for a scope that displays messages", async () => {
     const { search, asked } = searching();

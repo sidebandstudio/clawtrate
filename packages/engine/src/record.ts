@@ -924,22 +924,27 @@ export class EngineRecord {
     });
   }
 
-  /** The person took the file `name` back: it is no longer theirs, and the row says when. */
-  takeReference(botId: string, name: string, at: number): void {
-    this.#db
-      .prepare(
-        "UPDATE bot_references SET removed_at = ? WHERE bot_id = ? AND name = ? AND removed_at IS NULL",
-      )
-      .run(at, botId, name);
-  }
-
-  /** A removal of `name` that took it back at `at` failed: it is theirs again, as it was. */
-  untakeReference(botId: string, name: string, at: number): void {
-    this.#db
-      .prepare(
-        "UPDATE bot_references SET removed_at = NULL WHERE bot_id = ? AND name = ? AND removed_at = ?",
-      )
-      .run(botId, name, at);
+  /**
+   * The person took the file `name` back: it is no longer theirs, and the row says when. Only the
+   * one given at `addedAt`, where that is known. `remove` takes the file itself out: when it throws,
+   * or the engine stops before it is done, the row stays as it was.
+   */
+  takeReference(
+    botId: string,
+    name: string,
+    addedAt: number | undefined,
+    at: number,
+    remove: () => void,
+  ): void {
+    transaction(this.#db, () => {
+      this.#db
+        .prepare(
+          `UPDATE bot_references SET removed_at = ?
+           WHERE bot_id = ? AND name = ? AND added_at = ifnull(?, added_at) AND removed_at IS NULL`,
+        )
+        .run(at, botId, name, addedAt ?? null);
+      remove();
+    });
   }
 
   /** The machines some bot works on, or was allowed something for good on, by their sessions' ids. */
@@ -1034,11 +1039,16 @@ export class EngineRecord {
    * are thrown away. The commit still decides, as the state can change before it.
    */
   refusal(command: Command): string | undefined {
+    return this.refusalOf(command)?.refused;
+  }
+
+  /** The full refusal for a caller that needs the same detail before asking as after a commit. */
+  refusalOf(command: Command) {
     const decide = this.#deciders[command.kind];
     if (decide === undefined) throw new Error(`No decider for ${command.kind}`);
     return this.view((state) => {
       const decision = decide(state, command, randomUUID);
-      return "refused" in decision ? decision.refused : undefined;
+      return "refused" in decision ? decision : undefined;
     });
   }
 

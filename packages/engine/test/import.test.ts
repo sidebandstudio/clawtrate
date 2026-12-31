@@ -44,6 +44,7 @@ import {
   writeEvents,
   type MadeHome,
 } from "../../import/test/make-home.ts";
+import { Forward } from "../../import/src/streams.ts";
 import { makeHermesHome } from "../../import/test/hermes/make-hermes-home.ts";
 import {
   begunAnewLine,
@@ -1157,6 +1158,47 @@ describe("bringing bots over", () => {
     });
   });
 
+  it("#8006: messages added during a file import are reported and come over once on retry", async () => {
+    const made = makeHome();
+    const sessions = join(made.dir, "agents/main/sessions");
+    write(
+      join(sessions, "sessions.json"),
+      JSON.stringify({ "agent:main:later": { sessionId: "f-1", label: "Later" } }),
+    );
+    const file = join(sessions, "f-1.jsonl");
+    const initial = Array.from({ length: CHAT_BATCH_MESSAGES + 1 }, (_, i) =>
+      message(`q${i}`, "user", `Question ${i}`),
+    );
+    const encode = (events: object[]) =>
+      events.map((event) => JSON.stringify(event)).join("\n") + "\n";
+    write(file, encode([{ type: "session", version: 3, id: "f-1" }, ...initial]));
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const extra = encode([
+      { type: "model_change", id: "change" },
+      message("a1", "assistant", "One more"),
+      message("a2", "user", "Thank you"),
+    ]);
+    const before = readFileSync(file, "utf8");
+    const stop = e.record.subscribe((event) => {
+      if (event.kind !== "import.messages") return;
+      if (e.record.view((state) => state.task(event.taskId as string)?.title) !== "Later") return;
+      stop();
+      writeFileSync(file, extra, { flag: "a" });
+    });
+    const first = await importAll(e);
+    expect(first.bots[0]?.left.messagesNotReadYet).toBe(2);
+    const chat = () => tasksOf(e).find((task) => task.title === "Later")!.messages;
+    expect(chat()).not.toContain("bot: One more");
+    const second = await importAll(e);
+    expect(second.bots[0]?.came.messages).toBe(2);
+    expect(second.bots[0]?.left.messagesNotReadYet).toBeUndefined();
+    expect((await importAll(e)).bots[0]?.came.messages).toBeUndefined();
+    expect(
+      chat().filter((line) => line === "bot: One more" || line === "person: Thank you"),
+    ).toEqual(["bot: One more", "person: Thank you"]);
+    expect(readFileSync(file, "utf8")).toBe(before + extra);
+  });
+
   it("keeps what came over before a stop or a restart, and a second run finishes it once", async () => {
     const made = makeHermesHome();
     const from = { home: made.root, env: {} };
@@ -1215,6 +1257,66 @@ describe("bringing bots over", () => {
     expect(sorted(tasksOf(after))).toEqual(sorted(expected));
   });
 
+  it("#7995: a damaged entry in a file or database is listed once beside the readable messages", async () => {
+    const made = makeHome();
+    const sessions = join(made.dir, "agents/main/sessions");
+    write(
+      join(sessions, "sessions.json"),
+      JSON.stringify({ "agent:main:file": { sessionId: "f-1", label: "File" } }),
+    );
+    const first = message("m1", "user", "First");
+    const last = { ...message("m3", "assistant", "Last"), parentId: "m1" };
+    write(
+      join(sessions, "f-1.jsonl"),
+      [
+        JSON.stringify({ type: "session", version: 3, id: "f-1" }),
+        JSON.stringify(first),
+        "{damaged content",
+        JSON.stringify(last),
+      ].join("\n"),
+    );
+    const db = new DatabaseSync(join(made.dir, "agents/main/agent/openclaw-agent.sqlite"), {
+      enableForeignKeyConstraints: false,
+    });
+    try {
+      writeChat(db, "agent:main:db", { sessionId: "d-1", label: "Database" }, [
+        {
+          id: "d-1",
+          rows: [
+            { seq: 1, event: first },
+            { seq: 2, event: message("m2", "assistant", "Middle") },
+            { seq: 3, event: last },
+          ],
+        },
+      ]);
+      db.exec(
+        "UPDATE transcript_events SET event_json = '{damaged content' WHERE session_id = 'd-1' AND seq = 2",
+      );
+    } finally {
+      db.close();
+    }
+    const before = treeHash(made.root);
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    const row = await importAll(e);
+    expect(row.status).toBe("done");
+    const bot = row.bots[0]!;
+    expect(bot.left.unreadableEvents).toBe(2);
+    expect(
+      bot.items?.filter((item) => item.code === "unreadableEvents").map((item) => item.where),
+    ).toEqual([
+      expect.stringContaining("(agent:main:db) #2"),
+      expect.stringContaining("f-1.jsonl #3"),
+    ]);
+    expect(JSON.stringify(row)).not.toContain("damaged content");
+    for (const title of ["File", "Database"])
+      expect(tasksOf(e).find((task) => task.title === title)?.messages).toEqual([
+        "person: First",
+        "bot: Last",
+        BROUGHT,
+      ]);
+    expect(treeHash(made.root)).toEqual(before);
+  });
+
   it("writes a long chat a page at a time, as the reader gives it", async () => {
     const made = makeHermesHome();
     const db = new DatabaseSync(join(made.dir, "state.db"));
@@ -1250,6 +1352,29 @@ describe("bringing bots over", () => {
     expect(Math.max(...pages)).toBeLessThanOrEqual(CHAT_BATCH_MESSAGES);
     expect(pages.filter((size) => size === CHAT_BATCH_MESSAGES).length).toBe(16);
   }, 20_000);
+
+  it("#2594: only a window allowed to read the report learns the last ended import", async () => {
+    const made = makeHome();
+    const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+    expect(e.record.shell().lastEndedImportId).toBeUndefined();
+    const first = await importAll(e);
+    expect(e.record.shell().lastEndedImportId).toBe(first.id);
+    const second = await importAll(e);
+    expect(second.id).not.toBe(first.id);
+    e.peer.send({ t: "follow", stream: "shell" });
+    expect(await e.peer.next()).toMatchObject({ t: "shell", lastEndedImportId: second.id });
+
+    scopes.drop = ["manage", "owner"];
+    onTestFinished(() => void (scopes.drop = []));
+    const { port } = await serve(e.record);
+    const reader = await connect(port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    expect(await reader.next()).toMatchObject({ t: "welcome", scopes: ["read", "operate"] });
+    reader.send({ t: "follow", stream: "shell" });
+    const frame = await reader.next();
+    expect(frame.t).toBe("shell");
+    expect(frame).not.toHaveProperty("lastEndedImportId");
+  });
 
   it("lets only a caller with manage look or start, and never the import's own commands", async () => {
     const made = makeHermesHome();
@@ -3872,6 +3997,50 @@ describe("a bot's main chat", () => {
     return { made, e, mainOfBot, after, stopImport };
   }
   const all = 3 + CHAT_BATCH_MESSAGES + 20;
+
+  it("#8074: a rewritten file chat gets its closing line only after the missing messages arrive", async () => {
+    const root = tempDir("file-chat-");
+    const dir = join(root, "source");
+    write(join(dir, "workspace/SOUL.md"), "# Soul\n");
+    const sessions = join(dir, "agents/main/sessions");
+    write(
+      join(sessions, "sessions.json"),
+      JSON.stringify({ "agent:main:main": { sessionId: "f" } }),
+    );
+    const file = join(sessions, "f.jsonl");
+    const transcript = (reply: string) =>
+      [
+        { type: "session", id: "f", version: 3 },
+        message("m1", "user", "When?"),
+        message("m2", "assistant", reply),
+        message("m3", "user", "Thanks"),
+      ]
+        .map((event) => JSON.stringify(event) + "\n")
+        .join("");
+    write(file, transcript("Friday"));
+    const e = await engine({ home: root, env: { OPENCLAW_STATE_DIR: dir } });
+    // The longer reply pushes the last message past the old end, but it isn't an append.
+    const changed = "Saturday. " + "More details. ".repeat(40) + "See you there.";
+    const take = Forward.prototype.take;
+    const spy = vi.spyOn(Forward.prototype, "take").mockImplementationOnce(function (
+      this: Forward<unknown>,
+      wanted,
+    ) {
+      writeFileSync(file, transcript(changed));
+      return take.call(this, wanted);
+    });
+    const first = await importAll(e).finally(() => spy.mockRestore());
+    expect(first.bots[0]?.left.messagesNotReadYet).toBe(2);
+    expect(first.bots[0]?.left.chatsCutShort).toBeUndefined();
+    const chat = () => mainOf(e, first.bots[0]!.botId!).messages;
+    expect(chat()).toEqual(["person: When?"]);
+    const complete = ["person: When?", `bot: ${changed}`, "person: Thanks", BROUGHT];
+    await importAll(e);
+    expect(chat()).toEqual(complete);
+    await importAll(e);
+    expect(chat()).toEqual(complete);
+    expect(readFileSync(file, "utf8")).toBe(transcript(changed));
+  });
 
   it("adds the line once the main chat is whole, after a stop between its pages", async () => {
     const { e, mainOfBot, after, stopImport } = await twoPages();

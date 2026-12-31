@@ -34,6 +34,8 @@ export type Attached = {
   unkept?: "full" | "other" | undefined;
   /** Nothing is left of it to send: gone from where it was kept, or sent with another message. */
   missing?: "gone" | "sent";
+  /** Up left a place for this sent file. Only its own message can supply a private name again. */
+  recalled?: { message: string; index: number };
   /** It could not be read, so the host never got it: only the person can choose it again. */
   unreadable?: true;
   /** Why the host did not take it. The gateway's limits are checked as the chip is drawn. */
@@ -77,10 +79,17 @@ export function restoredReading(value: unknown): Pick<Attached, "reading" | "mis
 }
 
 /** What is kept of a file, with the time that tells it from another of its name (#6575). */
-export type StoredFile = SavedFile & Pick<Attached, "changed" | "reading" | "missing">;
+export type StoredFile = SavedFile & Pick<Attached, "changed" | "recalled" | "reading" | "missing">;
 function storedFileOf(value: unknown): StoredFile {
   const info = attachmentInfoOf(value);
-  const { besideSecret, changed, reading, missing } = value as StoredFile;
+  const { besideSecret, changed, recalled, reading, missing } = value as StoredFile;
+  if (
+    recalled &&
+    typeof recalled.message === "string" &&
+    Number.isSafeInteger(recalled.index) &&
+    recalled.index >= 0
+  )
+    return { ...info, recalled, ...(besideSecret === true && { besideSecret }) };
   if (besideSecret === true) return { ...info, besideSecret };
   return {
     ...info,
@@ -108,7 +117,9 @@ export const keysWithFiles = (start: string): string[] => [
     storedNames(list + start)
       // A reading in the unread list restores as missing even without a saved reason.
       .filter((name) =>
-        storedAt(name).some((file) => !file.missing && !(list === UNREAD && file.reading)),
+        storedAt(name).some(
+          (file) => !file.recalled && !file.missing && !(list === UNREAD && file.reading),
+        ),
       )
       .map((name) => name.slice(list.length)),
   ),

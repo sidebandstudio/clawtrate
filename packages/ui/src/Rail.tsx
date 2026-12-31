@@ -142,7 +142,7 @@ import { useNamesFirst } from "./rail-width.ts";
 import { draftGoesElsewhere, takeBackBeforeSettling } from "./settle-waiting.ts";
 import { fromSidebar, type Arrangement } from "./arrangement.ts";
 import { arrange, readRoster, rosterScope, SORT_ORDERS, startOrder, useRoster } from "./roster.ts";
-import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
+import { edgeWords, OWN_ORDER, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
 import {
   holdRowPlaces,
   holdRowsUntil,
@@ -2574,7 +2574,8 @@ export const Rail = memo(function Rail({
   /**
    * Move a bot to a place in its group, the pinned bots or the list, as shown (F-624). Moved in the
    * list from another sort, the list is in the person's own order from then on, starting from the
-   * order shown. Said to a screen reader: the bot's new place, or that it is already at the end.
+   * order shown, which takes the place of one they made before: Undo brings that back (#7424). Said
+   * to a screen reader: the bot's new place, or that it is already at the end.
    */
   const moveBot = (id: string, group: DragGroup, toIndex: number) => {
     const shown = (group === "pinned" ? arranged.pinned : arranged.list).map((bot) => bot.id);
@@ -2597,6 +2598,8 @@ export const Rail = memo(function Rail({
         .querySelector(`[data-drag-id="${CSS.escape(id)}"]`)
         ?.closest<HTMLElement>(".bot-list") ?? null;
     holdRowPlaces(root);
+    const was = roster.prefs;
+    const started: (() => void)[] = [];
     if (restart) {
       const there = [...combined.list, ...combined.sections.flatMap((each) => each.bots)];
       for (const home of botHomes ?? []) {
@@ -2607,7 +2610,7 @@ export const Rail = memo(function Rail({
         )
           continue;
         const ids = there.filter((bot) => homes.get(bot) === home).map((bot) => bot.id);
-        startOrder(`gateway:${home.gatewayId}`, ids);
+        started.push(startOrder(`gateway:${home.gatewayId}`, ids));
       }
       roster.setSort("manual");
     }
@@ -2625,6 +2628,20 @@ export const Rail = memo(function Rail({
       write,
     );
     void runner.run(`move ${name}`, () => write);
+    if (restart && !roster.synced)
+      runner.show({
+        text: OWN_ORDER,
+        tone: "info",
+        action: {
+          label: "Undo",
+          undo: true,
+          onSelect: () => {
+            holdRowPlaces(listRef.current);
+            for (const takeBack of started) takeBack();
+            roster.putBack(was);
+          },
+        },
+      });
   };
   /** The group a bot can be moved in, with its place there, or null: in a section, hidden or searched. */
   const groupOf = (id: string): { group: DragGroup; index: number; count: number } | null => {

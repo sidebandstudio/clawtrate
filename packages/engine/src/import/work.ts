@@ -1145,7 +1145,11 @@ export function importEffectHandlers(options: {
             whole = false;
             break;
           }
-          if (next.done) break;
+          if (next.done) {
+            // A rewritten file can end the read early with the exact count already recorded.
+            whole = !chat.skipped.some((entry) => entry.interrupted);
+            break;
+          }
           const entries = entriesOf(next.value, product, (code, by) =>
             leave(result, code, named, by),
           );

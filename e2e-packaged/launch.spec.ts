@@ -322,6 +322,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "setBackground",
     "setBadge",
     ...(process.platform === "darwin" ? ["setUnsent"] : []),
+    "showPicture",
     "storageWritten",
     "undoInPage",
     "windowMenu",

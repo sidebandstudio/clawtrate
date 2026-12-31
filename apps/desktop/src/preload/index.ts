@@ -20,6 +20,7 @@ import type { DesktopHostApi } from "./host-api.ts";
 import { desktopCall } from "./call.ts";
 import { desktopSpeech, dictatePress } from "./dictate.ts";
 import { desktopServices } from "./speech-services.ts";
+import type { PageEdits } from "../page-edits.ts";
 import { CHAT_UPDATES } from "../main/chat-updates.ts";
 import type { MenuShortcut } from "../main/application-menu.ts";
 
@@ -233,6 +234,7 @@ const api: DesktopHostApi = {
   saveWorkFile: (file) => ipcRenderer.invoke("clawtrate:saveWorkFile", file),
   saveHandedFiles: (files) => ipcRenderer.invoke("clawtrate:saveHandedFiles", files),
   openPicture: (file) => ipcRenderer.invoke("clawtrate:openPicture", file),
+  showPicture: (id) => ipcRenderer.invoke("clawtrate:showPicture", id),
   pasteSetupLink: () => ipcRenderer.invoke("clawtrate:pasteSetupLink"),
   chooseFolder: () => ipcRenderer.invoke("clawtrate:chooseFolder"),
   gatewayWelcomeSeen: () => ipcRenderer.invoke("clawtrate:gatewayWelcomeSeen"),
@@ -333,8 +335,12 @@ const api: DesktopHostApi = {
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
-        setUnsent: (unsent: boolean | number, lost: readonly string[], entries: number) =>
-          ipcRenderer.send("clawtrate:unsent", unsent, lost, entries),
+        setUnsent: (
+          unsent: boolean | number,
+          lost: readonly string[],
+          entries: number,
+          edits: PageEdits,
+        ) => ipcRenderer.send("clawtrate:unsent", unsent, lost, entries, edits),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
           open: (permission: MacPermission) =>

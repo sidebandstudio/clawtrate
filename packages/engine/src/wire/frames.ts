@@ -4792,6 +4792,8 @@ export interface Shell {
   widgetVersion?: { startedAt: number; revision: number };
   /** The running import's counts, while one runs. */
   import?: ShellImport;
+  /** Wakes a window that missed progress. Only import.result says what arrived. */
+  lastEndedImportId?: string;
   /** Every subscription, the defaults first, with the limits each last reported. */
   subscriptions: ShellSubscription[];
   /** Account metadata and bot grants, for the owner alone. */
@@ -5874,3 +5876,10 @@ function name(value: unknown): string {
 function bad(message: string): never {
   throw new MalformedFrameError(message);
 }
+
+export {
+  parseSettingAddress,
+  settingAddress,
+  SETTING_LABELS,
+  type SettingLink,
+} from "./setting-link.ts";

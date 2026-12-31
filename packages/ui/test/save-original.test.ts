@@ -72,6 +72,7 @@ beforeEach(() => {
   vi.stubGlobal("innerHeight", 900);
   vi.stubGlobal("addEventListener", () => {});
   vi.stubGlobal("removeEventListener", () => {});
+  vi.stubGlobal("HTMLElement", class {});
   vi.mocked(browserDownload).mockClear();
   state = { ...initialState, transcripts: { t1: OPENED, "team-1": OPENED } };
   connection({ status: "connected", engine: true, gatewayId: "one", target: 1, connectedAt: 1 });

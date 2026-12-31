@@ -261,7 +261,9 @@ export function RenameField({
   const [value, setValue] = useState(opened);
   const [seen, setSeen] = useState(opened);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | { renamed: string } | null>(null);
+  /** The keyboard is somewhere else, where Return and Escape aren't this field's (#8404). */
+  const [away, setAway] = useState(false);
   const settled = useRef(false);
 
   useEffect(() => {
@@ -279,9 +281,7 @@ export function RenameField({
     }
     if (seen !== task.title) {
       setSeen(task.title);
-      setError(
-        `The name changed to “${task.title}”. Press Return to use your name or Escape to cancel.`,
-      );
+      setError({ renamed: task.title });
       // Only while nothing else has it: a click may be on its way to the message box (#7422).
       focusNextFrame(() => ref.current);
       return;
@@ -300,10 +300,20 @@ export function RenameField({
     }
   };
 
+  const line =
+    error === null || typeof error === "string"
+      ? error
+      : `The name changed to “${error.renamed}”. ${
+          away
+            ? "Click here and press Return to use your name, or Escape to cancel."
+            : "Press Return to use your name or Escape to cancel."
+        }`;
+
   return (
     <div className="task-rename" data-testid="task-rename">
       <input
         ref={ref}
+        id={`rename-${task.key}`}
         type="text"
         value={value}
         maxLength={512}
@@ -329,13 +339,16 @@ export function RenameField({
             onDone(true);
           }
         }}
+        onFocus={() => setAway(false)}
         onBlur={() => {
+          setAway(true);
           if (!error) void commit(true);
         }}
       />
       {error && (
         <p className="task-rename-error" id={`rename-error-${task.key}`} role="alert">
-          {error}
+          {/* A click on the line is one in the field. */}
+          <label htmlFor={`rename-${task.key}`}>{line}</label>
         </p>
       )}
     </div>

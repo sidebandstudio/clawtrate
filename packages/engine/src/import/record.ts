@@ -704,12 +704,19 @@ export function importView(db: DatabaseSync): ImportView {
   return view;
 }
 
-/** The running import as the shell carries it, or nothing when none is running. */
-export function shellImport(db: DatabaseSync): { import?: ShellImport } {
+/** Only one import runs at a time, so the newest ended row is the last to finish. */
+export function shellImport(db: DatabaseSync): {
+  import?: ShellImport;
+  lastEndedImportId?: string;
+} {
+  const last = db
+    .prepare("SELECT id FROM imports WHERE status != 'running' ORDER BY rowid DESC LIMIT 1")
+    .get();
+  const ended = last === undefined ? {} : { lastEndedImportId: String(last.id) };
   const row = db.prepare(RUNNING).get();
-  if (row === undefined) return {};
+  if (row === undefined) return ended;
   const { id, product, progress } = toImport(row);
-  return { import: { id, product, ...progress } };
+  return { ...ended, import: { id, product, ...progress } };
 }
 
 const NOTHING: Decision = { events: [], effects: [] };

@@ -93,6 +93,7 @@ import {
 } from "./history.ts";
 import { useShowCommands } from "./preferences.ts";
 import { quietOnCall, type HiddenTask } from "./unread.ts";
+import { TellInRail } from "./newest-change.ts";
 import { arriveAtCard, botOnScreen, noticeOpening } from "./notify.ts";
 import { useChatCovered } from "./open-over-window.ts";
 import { leavingLoses } from "./typed-words.ts";
@@ -4059,5 +4060,9 @@ export function Shell({
       </div>
     </KeptPages>
   );
-  return <ChatOrigin.Provider value={captureChat}>{content}</ChatOrigin.Provider>;
+  return (
+    <ChatOrigin.Provider value={captureChat}>
+      <TellInRail.Provider value={themeNotice.tell}>{content}</TellInRail.Provider>
+    </ChatOrigin.Provider>
+  );
 }

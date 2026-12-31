@@ -392,6 +392,23 @@ test.describe("a picture's menu", () => {
     });
   });
 
+  test("#7508: opening a picture shows where the copy was saved and offers to reveal it", async ({
+    page,
+  }) => {
+    await open(page, "pictures-sent");
+    await drawn(page, MINE);
+    await picture(page, MINE).click({ button: "right" });
+    await item(page, MINE, "Open in default app").click();
+    const saved = page.getByTestId("picture-saved");
+    await expect(saved.getByText("Saved in Downloads", { exact: true })).toBeVisible();
+    const show = page.getByRole("button", { name: "Show in Finder" });
+    await expect(show).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(show).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(saved).toHaveCount(0);
+  });
+
   test("#1385: Open in default app hands the host a PNG the page drew of the picture on screen, never the file as it came; the web host has no such item and saves as a download", async ({
     page,
   }) => {

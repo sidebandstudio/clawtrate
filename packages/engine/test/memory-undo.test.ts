@@ -167,6 +167,36 @@ describe("#6390: Undo of a Forget", () => {
     expect(e.text()).toBe(content);
   });
 
+  it.each(
+    (["USER.md", "MEMORY.md"] as const).flatMap((file) =>
+      (["bot.memory.remove", "bot.memory.item", "the bot"] as const).map(
+        (by) => [file, by] as const,
+      ),
+    ),
+  )(
+    "#8465: an unused Undo of a note in %s is refused once the note was saved and forgotten again by %s",
+    (file, by) => {
+      const e = setUp(file, "* Likes tea.\n");
+      const first = e.forget(e.notes()[0]!);
+      let second: Cut | undefined;
+      if (by === "the bot") {
+        e.bySelf("- Likes tea.\n", "turn-1");
+        e.bySelf("", "turn-2");
+      } else {
+        // A new note goes to MEMORY.md, wherever the forgotten one was.
+        e.ask("bot.memory.write", { scope: "bot", text: "Likes tea." });
+        const [note] = e.notes();
+        if (by === "bot.memory.remove") second = e.forget(note!);
+        else expect(e.old(note!.id)).toEqual({ value: {} });
+      }
+      expect(e.undo(first)).toEqual(CHANGED);
+      expect(e.notes()).toEqual([]);
+      if (second === undefined) return;
+      expect(e.undo(second)).toEqual({ value: {} });
+      expect(e.notes().map((note) => note.text)).toEqual(["Likes tea."]);
+    },
+  );
+
   it("#6390: other words than the forgotten ones are never put in", () => {
     const e = setUp("MEMORY.md", "- Likes tea.\n- Runs.\n");
     const cut = e.forget(e.notes()[0]!);

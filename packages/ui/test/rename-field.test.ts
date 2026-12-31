@@ -91,3 +91,58 @@ it.each([
     await act(() => tree.unmount());
   },
 );
+
+it.each(["left as it is said", "said before it is left"])(
+  "#8404: the name field says how to use your name from where the keyboard is: %s",
+  async (order) => {
+    const page = document as unknown as { activeElement: unknown };
+    let frame = () => {};
+    vi.stubGlobal("requestAnimationFrame", (run: () => void) => ((frame = run), 0));
+    onTestFinished(() => {
+      page.activeElement = null;
+      vi.unstubAllGlobals();
+    });
+    const onCommit = vi.fn(async () => {});
+    const onDone = vi.fn();
+    const focus = vi.fn();
+    const draw = (title: string) =>
+      createElement(RenameField, { task: { key: "t1", title } as Task, onCommit, onDone });
+    let tree!: Renderer;
+    await act(() => {
+      tree = create(draw("Garden"), { createNodeMock: () => ({ focus, select() {} }) });
+    });
+    const field = () => tree.root.findAll((node) => node.type === "input")[0]!.props;
+    const line = () => textOf(tree.root.findAllByProps({ role: "alert" })[0]!);
+    const enter = () =>
+      act(() =>
+        (field().onKeyDown as (event: object) => void)({
+          ...{ key: "Enter", nativeEvent: {}, preventDefault() {}, stopPropagation() {} },
+        }),
+      );
+    const here = "The name changed to “Plants”. Press Return to use your name or Escape to cancel.";
+    await act(() => (field().onChange as (event: object) => void)({ target: { value: "Beds" } }));
+    await act(() => tree.update(draw("Plants")));
+    focus.mockClear();
+    if (order === "said before it is left") {
+      await enter();
+      expect(line()).toBe(here);
+    }
+    await act(() => (field().onBlur as () => void)());
+    // The message box has the keyboard, and keeps it.
+    page.activeElement = { closest: () => null };
+    frame();
+    expect(focus).not.toHaveBeenCalled();
+    expect(line()).toBe(
+      "The name changed to “Plants”. Click here and press Return to use your name, or Escape to cancel.",
+    );
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
+    // "Here" is the line as well as the field.
+    expect(tree.root.findAll((node) => node.type === "label")[0]!.props.htmlFor).toBe(field().id);
+    await act(() => (field().onFocus as () => void)());
+    expect(line()).toBe(here);
+    await enter();
+    expect(onCommit).toHaveBeenCalledExactlyOnceWith("Beds", "Plants");
+    await act(() => tree.unmount());
+  },
+);
