@@ -3601,6 +3601,15 @@ button.reaction {
   clip-path: inset(50%);
 }
 
+/* What a save said, and the button that shows the file in its folder. */
+.saved-line {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  overflow-wrap: anywhere;
+}
+
 .bot-file {
   position: relative;
 }

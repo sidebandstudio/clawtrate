@@ -260,8 +260,8 @@ export function pictureTypeOf(bytes: Uint8Array): string | null {
   return Object.keys(SIGNATURES).find((type) => matchesType(type, bytes)) ?? null;
 }
 
-/** The most picture locations the host remembers for Show in Finder (#7508). */
-export const MAX_OPENED_PICTURES = 20;
+/** The most saves the host remembers for Show in Finder, of pictures and files (#7508, #8996). */
+export const MAX_OPENED_PICTURES = 100;
 /** The most requests to open a picture in the default app that may wait at once; one more is refused. */
 export const MAX_WAITING_PICTURE_OPENS = 2;
 /** The widest or tallest picture, in pixels, the desktop host writes for the default app. */

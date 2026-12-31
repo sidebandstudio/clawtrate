@@ -22,7 +22,7 @@ import {
   pictureFileName,
   toBase64,
   type ClawtrateBridge,
-  type SavedPicture,
+  type SavedPlace,
 } from "@clawtrate/core";
 import {
   useCallback,
@@ -129,7 +129,7 @@ function pictureEntries(
   name: string | null,
   announce: (text: string) => void,
   fail: (text: string) => void,
-  saved: (copy: SavedPicture, error?: string) => void,
+  saved: (place: SavedPlace, text: string) => void,
   done: () => void,
   open: (() => void) | null,
   original: (OriginalPicture & { failed: boolean; onFailed: () => void }) | undefined,
@@ -165,7 +165,10 @@ function pictureEntries(
       onSelect: () => {
         done();
         void run().then((outcome) => {
-          if (outcome?.ok) return announce(outcome.announcement);
+          if (outcome?.ok)
+            return outcome.place
+              ? saved(outcome.place, outcome.announcement)
+              : announce(outcome.announcement);
           if (!outcome) return;
           fail(`${outcome.announcement} ${outcome.detail ?? ""}`.trim());
           if (!outcome.busy) onFailed?.();
@@ -196,8 +199,12 @@ function pictureEntries(
                 result.status === "failed"
                   ? `Couldn't open ${pngName}. ${result.message}`
                   : undefined;
-              if (result.saved) saved(result.saved, error);
-              else if (error) fail(error);
+              if (result.saved) {
+                const where = result.saved.downloads
+                  ? "Saved in Downloads"
+                  : "Saved in the folder you chose";
+                saved(result.saved, error ? `${where}. ${error}` : where);
+              } else if (error) fail(error);
             },
             (error: unknown) =>
               fail(
@@ -639,9 +646,7 @@ export function OpenablePicture({
           announce(text);
           setNotice({ at, text });
         },
-        (copy, error) => {
-          const where = copy.downloads ? "Saved in Downloads" : "Saved in the folder you chose";
-          const text = error ? `${where}. ${error}` : where;
+        (place, text) => {
           announce(text);
           const missing = () => {
             const reason = "Couldn’t find the saved picture.";
@@ -652,10 +657,10 @@ export function OpenablePicture({
             at,
             text,
             reveal: {
-              label: copy.showLabel,
+              label: place.showLabel,
               show: () => {
                 if (!bridge?.showPicture) return;
-                void bridge.showPicture(copy.id).then((found) => {
+                void bridge.showPicture(place.id).then((found) => {
                   if (!found) missing();
                 }, missing);
               },

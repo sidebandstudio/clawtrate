@@ -36,6 +36,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import type { Root as MarkdownRoot } from "mdast";
 import { Markdown } from "../Markdown.tsx";
 import { Menu, type MenuEntry } from "../Menu.tsx";
+import { FileNoteLine, saveNote, type FileNote } from "../SavedPlace.tsx";
 import { screenStamp } from "../stamp.ts";
 import { isMac, shortcutKeys } from "../shortcut-keys.ts";
 import {
@@ -445,7 +446,7 @@ export function ArtifactReader({
     };
   }, [load]);
 
-  const [actionNote, setActionNote] = useState<string | null>(null);
+  const [actionNote, setActionNote] = useState<FileNote>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   // A preview that goes while it has focus (a file that fails after it was drawn): focus to Back,
@@ -667,11 +668,7 @@ export function ArtifactReader({
       }
     } else return;
     if (!result) return;
-    setActionNote(
-      result.ok
-        ? null
-        : `${result.announcement} ${"detail" in result ? (result.detail ?? "") : ""}`,
-    );
+    setActionNote(saveNote(result));
     announce(result.announcement);
   };
 
@@ -787,7 +784,7 @@ export function ArtifactReader({
             onView={setView}
             wide={wide}
             backLabel={backLabel}
-            actionNote={actionNote}
+            actionNote={<FileNoteLine note={actionNote} announce={announce} />}
             placeNote={placeNote}
             headingRef={headingRef}
             bodyRef={bodyRef}
@@ -889,7 +886,7 @@ export function ArtifactView({
   onView: (view: "preview" | "source") => void;
   wide: boolean;
   backLabel: string;
-  actionNote: string | null;
+  actionNote: ReactNode;
   /** The row or page an answer named that the file doesn't have (#3880). */
   placeNote?: string | null;
   headingRef?: React.RefObject<HTMLHeadingElement | null>;
@@ -1054,11 +1051,7 @@ export function ArtifactView({
           )}
         </>
       )}
-      {actionNote && (
-        <p className="files-alert" role="status">
-          {actionNote}
-        </p>
-      )}
+      {actionNote}
       {content && hasViews(content) && compare === null && (
         <div className="seg reader-views" role="tablist" aria-label="View">
           {(["preview", "source"] as const).map((each) => (

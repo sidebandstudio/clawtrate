@@ -176,6 +176,9 @@ describe("saving a message's files", () => {
     } as unknown as ClawtrateBridge;
     return { bridge, given };
   }
+  /** How it ended, in words. */
+  const ends = async (...given: Parameters<typeof saveMessageFiles>) =>
+    (await saveMessageFiles(...given))?.words ?? null;
   const saved = (name: string) => ({ status: "saved" as const, name });
   const failed = { status: "failed" as const, message: "There isn't enough room on the disk." };
   afterEach(() => vi.unstubAllGlobals());
@@ -231,7 +234,7 @@ describe("saving a message's files", () => {
       status: "done",
       files: [saved("plan.pdf"), failed, saved("costs.pdf")],
     });
-    expect(await saveMessageFiles(bridge, "task-1", three, SHOWN)).toBe(
+    expect(await ends(bridge, "task-1", three, SHOWN)).toBe(
       "Saved 2 of 3 files. Couldn't save notes.pdf. There isn't enough room on the disk.",
     );
     expect(given).toEqual([
@@ -245,7 +248,7 @@ describe("saving a message's files", () => {
 
   it("#4313: a closed picker says nothing, a save still running says so, a refused one that none was saved", async () => {
     const ended = (result: HandedFilesSaveResult | Error) =>
-      saveMessageFiles(mac(result).bridge, "task-1", three, SHOWN);
+      ends(mac(result).bridge, "task-1", three, SHOWN);
     expect(await ended({ status: "cancelled" })).toBeNull();
     expect(await ended({ status: "busy", message: "This file is already being saved." })).toBe(
       "This file is already being saved.",
@@ -258,7 +261,7 @@ describe("saving a message's files", () => {
   it("#7129: the message menu distinguishes an identical copy from a different file", async () => {
     const save = (target: "saved-anyway" | "unchanged" | "unknown") => {
       const { bridge } = mac({ status: "cancelled" });
-      return saveMessageFiles(
+      return ends(
         {
           ...bridge,
           saveHanded: async () => ({ status: "failed", message: "The file changed.", target }),
@@ -279,9 +282,7 @@ describe("saving a message's files", () => {
 
   it("#4313: one file is saved as its row saves it, under the name it took", async () => {
     const { bridge, given } = mac({ status: "cancelled" });
-    expect(await saveMessageFiles(bridge, "task-1", three.slice(0, 1), SHOWN)).toBe(
-      "Saved plan 2.pdf",
-    );
+    expect(await ends(bridge, "task-1", three.slice(0, 1), SHOWN)).toBe("Saved plan 2.pdf");
     expect(given).toEqual([
       {
         taskId: "task-1",
@@ -322,14 +323,12 @@ describe("saving a message's files", () => {
               },
         send: async () => {},
       }) as unknown as ClawtrateBridge;
-    expect(await saveMessageFiles(browser(null), "task-1", three, SHOWN)).toBe(
-      "Downloaded 3 files",
-    );
+    expect(await ends(browser(null), "task-1", three, SHOWN)).toBe("Downloaded 3 files");
     expect(downloads).toEqual(["plan.pdf", "notes.pdf", "costs.pdf"]);
-    expect(await saveMessageFiles(browser("notes"), "task-1", three, SHOWN)).toBe(
+    expect(await ends(browser("notes"), "task-1", three, SHOWN)).toBe(
       "Downloaded 2 of 3 files. Couldn't save notes.pdf. The file didn't load.",
     );
-    expect(await saveMessageFiles(browser("plan"), "task-1", three.slice(0, 1), SHOWN)).toBe(
+    expect(await ends(browser("plan"), "task-1", three.slice(0, 1), SHOWN)).toBe(
       "Couldn't save plan.pdf. The file didn't load.",
     );
   });

@@ -123,6 +123,7 @@ import {
   botFilesSaveHanded,
   botFileScene,
   isBotFileScene,
+  SAVED_PLACE,
   type SavedFile,
 } from "./bot-files.ts";
 import { BOT_PAGE_SCENES, botPageAnswer, botPageScene, isBotPageScene } from "./bot-pages.ts";
@@ -2003,12 +2004,12 @@ export function createFixtureBridge(
             openedPictures.push({ name: file.name, data: btoa(binary) });
             return {
               status: "opened" as const,
-              saved: { id: "picture", downloads: true, showLabel: "Show in Finder" },
+              saved: { ...SAVED_PLACE, downloads: true },
             };
           },
-          showPicture: async (id: string) => id === "picture",
         }
       : {}),
+    showPicture: async (id: string) => id === SAVED_PLACE.id,
     savedFiles,
     openedPictures,
     attach: async (file) => {

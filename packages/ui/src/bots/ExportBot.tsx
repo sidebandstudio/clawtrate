@@ -30,6 +30,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { sameShown } from "../stamp.ts";
 import { useBridge } from "../bridge.tsx";
 import { featureUpdate } from "../feature-update.tsx";
+import { Saved } from "../SavedPlace.tsx";
 import { CloseIcon, ChevronIcon } from "../icons.tsx";
 import { newestOnly } from "./delete-words.ts";
 import { pictureAgain } from "./AvatarPicker.tsx";
@@ -408,7 +409,13 @@ export function ExportBot({
     );
   } else if (phase.at === "saved") {
     title = phase.view.title;
-    body = phase.view.line ? <p className="b-delete-lead">{phase.view.line}</p> : null;
+    const { line, place } = phase.view;
+    body =
+      line || place ? (
+        <p className="b-delete-lead">
+          <Saved words={line ?? ""} place={place} announce={setSaid} />
+        </p>
+      ) : null;
     foot = (
       <div className="b-actions b-delete-actions">
         {phase.view.done ? (

@@ -53,6 +53,8 @@
   - banner:
     - heading "Saved pip.clawtrate-bot.json, 1 KB" [level=2]
     - button "Close"
+  - paragraph:
+    - button "Show in Finder"
   - contentinfo:
     - button "Done"
   - status: Saved pip.clawtrate-bot.json, 1 KB

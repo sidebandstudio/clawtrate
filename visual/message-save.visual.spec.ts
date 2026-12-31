@@ -145,7 +145,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await openMenu(page, reply(page, "Here is the plan."));
       await expect(page).toHaveScreenshot(`message-save-several-dark-${size.name}.png`);
       await menu(page).getByRole("menuitem", { name: "Save 3 files" }).click();
-      await expect(page.getByTestId("files-saved")).toHaveText("Saved 3 files");
+      await expect(page.getByTestId("files-saved")).toHaveText("Saved 3 filesShow in Finder");
       expect(await saved(page)).toEqual([REPORT, "save-1", "save-2"]);
       await page.getByTestId("files-saved").scrollIntoViewIfNeeded();
       await settle(page);
@@ -192,7 +192,7 @@ test.describe("saving a message's files with the keyboard", () => {
     await page.keyboard.press("Enter");
     await expect(menu(page).getByRole("menuitem", { name: "Save 3 files" })).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(page.getByTestId("files-saved")).toHaveText("Saved 3 files");
+    await expect(page.getByTestId("files-saved")).toHaveText("Saved 3 filesShow in Finder");
     await expect(more(files(page))).toBeFocused();
   });
 
@@ -243,7 +243,7 @@ test.describe("saving a message's files by touch", () => {
     await expect(menu(page)).toBeVisible();
     await expect(reader(page)).toHaveCount(0);
     await menu(page).getByRole("menuitem", { name: "Save 3 files" }).tap();
-    await expect(page.getByTestId("files-saved")).toHaveText("Saved 3 files");
+    await expect(page.getByTestId("files-saved")).toHaveText("Saved 3 filesShow in Finder");
     expect(await saved(page)).toEqual([REPORT, "save-1", "save-2"]);
     await expect(reader(page)).toHaveCount(0);
     await row(page, "plan.zip").tap();

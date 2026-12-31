@@ -30,6 +30,7 @@ import {
   type CopyPlan,
   type CopyRow,
 } from "@clawtrate/core";
+import { SAVED_PLACE } from "./bot-files.ts";
 
 export type BotCopyParams = {
   read: string | null;
@@ -79,7 +80,7 @@ export function exportSave(
         let binary = "";
         for (const byte of new Uint8Array(file.data)) binary += String.fromCharCode(byte);
         saved.push({ name: file.name, data: btoa(binary) });
-        resolve({ status: "saved", name: file.name });
+        resolve({ status: "saved", name: file.name, place: SAVED_PLACE });
       }),
     );
 }

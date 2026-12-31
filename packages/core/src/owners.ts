@@ -19,6 +19,7 @@
 
 import { MAX_PENDING_ATTACHMENTS } from "./attachments.ts";
 import {
+  MAX_HANDED_FILES,
   MAX_FILE_TRANSFERS,
   MAX_PENDING_SAVES,
   MAX_SAVE_BYTES,
@@ -130,11 +131,12 @@ export const SAVE_OWNERS: Record<string, Owner> = {
 };
 
 /**
- * The pictures the desktop host opens in the default app (`OpenedPictures`, #1385): recent file
- * locations for Show in Finder, each a path and a short receipt, with the files on disk; and the requests waiting their turn, each a PNG the page drew, kept as bytes.
+ * The pictures the desktop host opens in the default app (`OpenedPictures`, #1385): the recent saves
+ * for Show in Finder, each a short receipt and the paths of its files, with the files on disk; and
+ * the requests waiting their turn, each a PNG the page drew, kept as bytes.
  */
 export const OPENED_PICTURE_OWNERS: Record<string, Owner> = {
-  folders: { max: MAX_OPENED_PICTURES, each: 4096, row: null },
+  folders: { max: MAX_OPENED_PICTURES, each: MAX_HANDED_FILES * 4096, row: null },
   waiting: {
     max: MAX_WAITING_PICTURE_OPENS,
     each: N + MAX_PICTURE_BYTES,

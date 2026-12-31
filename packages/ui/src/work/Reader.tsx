@@ -26,6 +26,7 @@ import { runStepKey } from "../cards/raw-reads.ts";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
+import { FileNoteLine, saveNote, type FileNote } from "../SavedPlace.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { shortcutKeys } from "../shortcut-keys.ts";
 import {
@@ -223,7 +224,7 @@ export function Reader({
   const [loading, setLoading] = useState(!outside);
   const [loadedAt, setLoadedAt] = useState<number | null>(null);
   const [note, setNote] = useState<Note>(null);
-  const [actionNote, setActionNote] = useState<string | null>(null);
+  const [actionNote, setActionNote] = useState<FileNote>(null);
   const shownRef = useRef<Shown | null>(null);
   useEffect(() => {
     shownRef.current = shown;
@@ -607,11 +608,7 @@ export function Reader({
           stamp: await screenStamp(bridge, readOn.current),
         });
     if (!result) return;
-    setActionNote(
-      result.ok
-        ? null
-        : `${result.announcement} ${"detail" in result ? (result.detail ?? "") : ""}`,
-    );
+    setActionNote(saveNote(result));
     announce(result.announcement);
   };
 
@@ -726,11 +723,7 @@ export function Reader({
           )}
         </>
       )}
-      {actionNote && (
-        <p className="files-alert" role="status">
-          {actionNote}
-        </p>
-      )}
+      <FileNoteLine note={actionNote} announce={announce} />
       {writing && (
         <p className="reader-banner" data-testid="reader-writing">
           <span className="glyph" data-state="working" aria-hidden="true" />

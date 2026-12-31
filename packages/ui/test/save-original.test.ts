@@ -9,6 +9,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type OpenChat,
+  type SaveResult,
   type SentAttachment,
   type TeamItem,
   type Transcript,
@@ -90,9 +91,11 @@ const host = (more: object) =>
   }) as unknown as ClawtrateBridge;
 /** The desktop's saves: the original by its ids, and bytes the page holds. */
 const desktop = () => ({
-  saveHanded: vi.fn(async ({ name }: { name: string }) => ({ status: "saved" as const, name })),
-  save: vi.fn(async ({ name }: { name: string; data: ArrayBuffer }) => ({
-    ...{ status: "saved" as const, name },
+  saveHanded: vi.fn(async ({ name }: { name: string }): Promise<SaveResult> => ({
+    ...{ status: "saved", name },
+  })),
+  save: vi.fn(async ({ name }: { name: string; data: ArrayBuffer }): Promise<SaveResult> => ({
+    ...{ status: "saved", name },
   })),
 });
 
@@ -216,6 +219,38 @@ describe("#7131: Save image… saves the picture as it was sent", () => {
     expect(name).toBe("waves.webp");
     expect(new Uint8Array(data)).toEqual(COPY);
   });
+
+  it.each(["Save image…", "Save smaller preview…"])(
+    "#8996: after %s, the message says what was saved and shows where it is",
+    async (label) => {
+      const saves = desktop();
+      const place = { id: "place-1", showLabel: "Show in File Explorer" };
+      const saved = { status: "saved" as const, name: "waves.gif", place };
+      saves.saveHanded.mockResolvedValueOnce(saved);
+      saves.save.mockResolvedValueOnce(saved);
+      const showPicture = vi.fn(async (_id: string) => true);
+      keep("t1", "file-1");
+      await draw(host({ ...saves, showPicture }), bots());
+      if (label !== "Save image…") connection({ status: "reconnecting" });
+      expect(await menu()).toContain(label);
+      await press(label);
+      const line = () =>
+        tree!.root.findAll(
+          ({ type, props }) => typeof type === "string" && props["data-testid"] === "picture-saved",
+        );
+      expect(textOf(line()[0]!)).toBe("Saved waves.gifShow in File Explorer");
+      const show = () => {
+        const [button] = line()[0]!.findAll(({ type }) => type === "button");
+        return act(async () => (button!.props.onClick as () => void)());
+      };
+      await show();
+      expect(showPicture.mock.calls).toEqual([["place-1"]]);
+      showPicture.mockResolvedValueOnce(false);
+      await show();
+      expect(line()).toHaveLength(0);
+      expect(textOf(failed()[0]!)).toBe("Couldn’t find the saved picture.");
+    },
+  );
 
   it("#7131: a picture still being sent, with no file on the computer yet, says so too", async () => {
     keep("t1", "m1", 0);

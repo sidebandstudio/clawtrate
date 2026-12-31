@@ -1033,10 +1033,19 @@ const quitSaves = new AbortController();
 let writing = 0;
 const writesEnded = Promise.withResolvers<void>();
 
-async function finishSave(signal: AbortSignal, write: Promise<SaveResult>): Promise<SaveResult> {
+/** Where pictures and files were saved. The page gets a receipt for each, never the path. */
+let pictures: OpenedPictures | undefined;
+
+async function finishSave(
+  signal: AbortSignal,
+  path: string,
+  write: Promise<SaveResult>,
+): Promise<SaveResult> {
   writing++;
   try {
     const result = await write;
+    if (result.status === "saved" && pictures)
+      return { ...result, place: pictures.remember([path]) };
     return signal.aborted && result.status === "failed" ? { status: "cancelled" } : result;
   } finally {
     writing--;
@@ -1081,7 +1090,7 @@ async function saveHeld(
       markDownloaded,
       signal,
     );
-    return await finishSave(signal, write);
+    return await finishSave(signal, chosen.filePath, write);
   } finally {
     contents.removeListener("destroyed", drop);
     contents.removeListener("render-process-gone", drop);
@@ -1134,7 +1143,7 @@ async function saveHanded(
       markDownloaded,
       signal,
     );
-    return await finishSave(signal, write);
+    return await finishSave(signal, chosen.filePath, write);
   } finally {
     contents.removeListener("destroyed", drop);
     contents.removeListener("render-process-gone", drop);
@@ -1189,6 +1198,7 @@ async function saveHandedFiles(
     if (chosen.canceled || !folder || gone.signal.aborted) return { status: "cancelled" };
     const checkFolder = await chosenFolder({ stat }, folder);
     const ends: Extract<HandedFilesSaveResult, { status: "done" }>["files"] = [];
+    const paths: string[] = [];
     // A disk where marking one got stuck isn't waited for again: the rest are saved unmarked.
     let marks = true;
     const mark = async (path: string) => {
@@ -1209,11 +1219,16 @@ async function saveHandedFiles(
           checkFolder,
         );
         ends.push({ status: "saved", name });
+        paths.push(join(folder, name));
       } catch (error) {
         ends.push({ status: "failed", message: saveFailure(error) });
       }
     }
-    return { status: "done", files: ends };
+    return {
+      status: "done",
+      files: ends,
+      ...(pictures && paths.length > 0 && { place: pictures.remember(paths) }),
+    };
   } finally {
     contents.removeListener("destroyed", drop);
     contents.removeListener("render-process-gone", drop);
@@ -2287,7 +2302,7 @@ async function startInterface(): Promise<void> {
     },
   );
   // Only the host chooses a destination or knows a saved picture's path.
-  const pictures = new OpenedPictures(
+  const opened = new OpenedPictures(
     join(app.getPath("userData"), "picture-downloads"),
     {
       downloads: () => app.getPath("downloads"),
@@ -2304,6 +2319,7 @@ async function startInterface(): Promise<void> {
     },
     (path) => shell.openPath(path),
   );
+  pictures = opened;
   // The line that marks this Mac as the person's own on another computer, opened in Terminal: a file
   // of this process's making, as above, and none in the setup sandbox.
   const terminal = terminalFiles({
@@ -2392,11 +2408,11 @@ async function startInterface(): Promise<void> {
   });
   ipcMain.handle("clawtrate:openPicture", (event, raw: unknown) => {
     if (!fromAppPage(event)) throw new Error("not the app's page");
-    return pictures.open(raw);
+    return opened.open(raw);
   });
   ipcMain.handle("clawtrate:showPicture", (event, id: unknown) => {
     if (!fromAppPage(event)) throw new Error("not the app's page");
-    return pictures.show(id);
+    return opened.show(id);
   });
   // Waiting or unread tasks on the dock (macOS, Linux) or the taskbar button (Windows).
   const dot = nativeImage.createFromBitmap(Buffer.from(dotBitmap(16, [10, 110, 92])), {

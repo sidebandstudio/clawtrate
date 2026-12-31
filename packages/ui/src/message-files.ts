@@ -4,7 +4,7 @@
 // their turn are a message of their own. Only what is drawn there counts: a picture as a file, a
 // document each of its formats, an interactive page once, where it is drawn.
 
-import type { ChatFile, ClawtrateBridge, TranscriptItem } from "@clawtrate/core";
+import type { ChatFile, ClawtrateBridge, SavedPlace, TranscriptItem } from "@clawtrate/core";
 import { hostReadsSave, saveChatFile } from "./BotFiles.tsx";
 import { screenStamp, type ShownStamp } from "./stamp.ts";
 import { interactivePage } from "./work/InteractivePage.tsx";
@@ -99,6 +99,9 @@ export const STILL_SAVING = "This file is already being saved.";
 /** One of them that wasn't saved, and why. */
 type NotSaved = { name: string; why: string };
 
+/** How a save ended, in words, and where its files are when this computer saved them. */
+export type FilesEnd = { words: string; place?: SavedPlace | undefined };
+
 /**
  * How a save of several files ended: `failed` are those that weren't saved. Why is said where it is
  * the same for all of them; where it isn't, a save of one says its own.
@@ -120,19 +123,20 @@ export function savedFilesWords(
 /**
  * Save a message's files: one with the save its row has (`saveChatFile`); several into the one
  * folder the person chooses, by their ids, where the host saves them itself, and otherwise each as
- * a download. How it ended, in words; null when the person closed the dialog.
+ * a download. How it ended; null when the person closed the dialog.
  */
 export async function saveMessageFiles(
   bridge: ClawtrateBridge,
   taskKey: string,
   files: readonly ChatFile[],
   shown: ShownStamp,
-): Promise<string | null> {
+): Promise<FilesEnd | null> {
   const save = (file: ChatFile) => saveChatFile(bridge, taskKey, file, () => {}, shown);
   if (files.length === 1) {
     const end = await save(files[0]!);
     if (end === null) return null;
-    return !end.ok && end.detail ? `${end.announcement} ${end.detail}` : end.announcement;
+    if (end.ok) return { words: end.announcement, place: end.place };
+    return { words: end.detail ? `${end.announcement} ${end.detail}` : end.announcement };
   }
   if (hostReadsSave(bridge, true) && bridge.saveHandedFiles) {
     try {
@@ -142,14 +146,14 @@ export async function saveMessageFiles(
         stamp: await screenStamp(bridge, shown),
       });
       if (result.status === "cancelled") return null;
-      if (result.status === "busy") return result.message;
+      if (result.status === "busy") return { words: result.message };
       const failed = files.flatMap(({ name }, index) => {
         const end = result.files[index];
         return end?.status === "saved" ? [] : [{ name, why: end?.message ?? TRY_AGAIN }];
       });
-      return savedFilesWords(files.length, failed, "Saved");
+      return { words: savedFilesWords(files.length, failed, "Saved"), place: result.place };
     } catch {
-      return `Couldn't save the files. ${TRY_AGAIN}`;
+      return { words: `Couldn't save the files. ${TRY_AGAIN}` };
     }
   }
   const failed: NotSaved[] = [];
@@ -157,7 +161,9 @@ export async function saveMessageFiles(
     const end = await save(file);
     if (!end?.ok) failed.push({ name: file.name, why: end?.detail ?? TRY_AGAIN });
   }
-  return savedFilesWords(files.length, failed, bridge.save ? "Saved" : "Downloaded");
+  return {
+    words: savedFilesWords(files.length, failed, bridge.save ? "Saved" : "Downloaded"),
+  };
 }
 
 /** Save each page as the chat offers it, falling back past versions whose contents are gone. */
