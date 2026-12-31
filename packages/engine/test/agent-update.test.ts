@@ -1297,6 +1297,24 @@ describe("the update of an old Claude Code or Codex", () => {
     }
   });
 
+  it("#8989: one that doesn't start after its update says that the update didn't work, not that it doesn't start", async () => {
+    const here = oldOf("claude");
+    byMaker(here.home, "claude");
+    const updating = here.update();
+    await until(() => expect(here.launches).toHaveLength(1));
+    here.looks.now = { found: true, couldNotLook: true, brokenCopy: "file" };
+    here.children[0]!.exit(0);
+    let ended: unknown;
+    void updating.then((answer) => (ended = answer));
+    await until(() => {
+      here.clock.advance(START_AGAIN_MS);
+      expect(ended).toEqual(failed("installer-failed"));
+    });
+    const says = { state: "ready", checkFailed: "could-not-look", updateBroke: true };
+    expect(here.row()).toMatchObject(says);
+    expect(here.row()).not.toHaveProperty("doesntStart");
+  });
+
   it.each(["claude", "codex"] as const)(
     "#5741: %s waits for a bot at work on it, and isn't looked at while it is updated, as OpenCode",
     async (agent) => {

@@ -2774,14 +2774,16 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return { result: "started", id: going.id, way: "device", url, code, expiresAt };
   };
 
-  const subscriptionLook = (
-    target: Target,
-    { version: _v, needs: _n, copy: _c, untried: _u, onlyFree: _f, noPlanNamed, ...looked }: Looked,
-  ): SubscriptionLook => ({
+  /** By name, as every app that may read gets it: what else a look holds is the engine's alone. */
+  const subscriptionLook = (target: Target, looked: Looked): SubscriptionLook => ({
     subscription: target.id,
     agent: target.agent,
-    ...looked,
-    state: shownState(target.id, looked.state, noPlanNamed),
+    state: shownState(target.id, looked.state, looked.noPlanNamed),
+    ...(looked.plan !== undefined && { plan: looked.plan }),
+    ...(looked.signedOutBecause && { signedOutBecause: looked.signedOutBecause }),
+    ...(looked.launcherRefused && { launcherRefused: true }),
+    ...(looked.sameCopy && { sameCopy: true }),
+    ...(looked.checkFailed && { checkFailed: looked.checkFailed }),
     ...storedModels(target.id, target.agent),
     signingIn: activeOf(target.id)?.child !== undefined,
     lastSignIn: lastOf(target.id),
@@ -3003,18 +3005,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
             },
           };
         }
-        const {
-          finished: _,
-          models: _models,
-          read: _read,
-          facts: _facts,
-          chosen: _chosen,
-          askLimits: _askLimits,
-          cutOff: _cutOff,
-          noVersion: _noVersion,
-          ...state
-        } = looked;
-        return { value: subscriptionLook(target, state) };
+        return { value: subscriptionLook(target, looked) };
       },
       // It answers at once: what the programs say comes with the shell.
       async "limits.read"() {

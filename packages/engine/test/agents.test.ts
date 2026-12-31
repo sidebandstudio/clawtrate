@@ -87,13 +87,22 @@ import {
   SIGN_IN_LOOK_MS,
   startEngine,
   homeChangedLine,
+  ENGINE_PROTOCOL,
   subscriptionDeciders,
   type ShellAgent,
 } from "../src/index.ts";
 import { MODEL_DESCRIPTION_MAX_CHARS, offerUnreleased } from "../src/wire/frames.ts";
 import { callScope } from "../src/wire/scopes.ts";
-import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame } from "./socket.ts";
+import {
+  addDevice,
+  addPerson,
+  createTask,
+  recordPath,
+  sendMessage,
+  taskIdOf,
+  testRecord,
+} from "./helpers.ts";
+import { connect, manualClock, owner, SECRET, serve, type Frame, type Peer } from "./socket.ts";
 
 /** Something a check printed that must never be passed on. */
 const PRINTED = "someone@example.com";
@@ -3541,6 +3550,70 @@ describe("a look cut short", () => {
       value: { state: "ready", checkFailed: "could-not-look" },
     });
     expect(entry("claude")).toMatchObject({ state: "ready" });
+  });
+
+  it("#8989: no app is told the file of a program that doesn't start, a Member's or an Owner's", async () => {
+    const file = "2049 77 512 1 /home/someone/.local/bin/claude";
+    /** All that an app is told of one subscription's look. */
+    const TOLD =
+      "subscription agent state plan signedOutBecause launcherRefused sameCopy checkFailed " +
+      "models modelsListed modelsAt signingIn lastSignIn";
+    for (const [look, says] of [
+      [
+        { ...BROKEN, brokenCopy: file },
+        { state: "unchecked", checkFailed: "could-not-look" },
+      ],
+      [
+        { found: false, launcherRefused: true, brokenCopy: file },
+        { state: "not-found", launcherRefused: true },
+      ],
+    ] as [AgentLook, object][]) {
+      const { looks, clock, record, path, work, addSubscription } = answering();
+      const named = addSubscription("claude");
+      looks.answers = [async () => look];
+      const db = new DatabaseSync(path);
+      onTestFinished(() => db.close());
+      const credential = addDevice(record, db, "sam", ["read"]);
+      addPerson(db, "sam", "member");
+      const { port } = await serve(record, { programs: work, callers: work.callers });
+      const member = await connect(port);
+      member.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      expect(await member.next()).toMatchObject({ t: "welcome" });
+      const told: string[] = [];
+      const until = async (peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> => {
+        for (;;) {
+          const frame = await peer.next();
+          told.push(JSON.stringify(frame));
+          if (match(frame)) return frame;
+        }
+      };
+      for (const peer of [await owner(port), member])
+        for (const payload of [
+          { subscription: "claude", fresh: true },
+          { subscription: "claude" },
+          { subscription: named.id, fresh: true },
+          { subscription: named.id },
+          { fresh: true },
+        ]) {
+          const id = randomUUID();
+          let answer: Frame | undefined;
+          peer.send({ t: "call", id, kind: "agents.look", payload });
+          void until(peer, (frame) => frame.id === id).then((frame) => (answer = frame));
+          await vi.waitFor(() => {
+            // The first try is made, and its second waits.
+            if (looks.made % 2 === 1) clock.advance(START_AGAIN_MS);
+            expect(answer).toMatchObject({ ok: true });
+          });
+          if (payload.subscription === undefined) continue;
+          const value = answer!.value as Frame;
+          if (payload.fresh) expect(value).toMatchObject(says);
+          expect(Object.keys(value).filter((each) => !TOLD.split(" ").includes(each))).toEqual([]);
+        }
+      member.send({ t: "follow", stream: "shell" });
+      const shell = await until(member, (frame) => frame.t === "shell");
+      expect(shell.agents).toMatchObject([{ agent: "claude", sameCopy: true }]);
+      for (const each of told) expect(each).not.toContain("/home/someone");
+    }
   });
 
   it("keeps not signed in, or not found, through a look that does not finish", async () => {
