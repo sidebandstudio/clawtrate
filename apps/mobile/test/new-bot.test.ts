@@ -2212,9 +2212,7 @@ describe("Setting up an agent in New bot", () => {
     expect(ui.host("setup-install-codex").props.accessibilityLabel).toBe(
       "Install Codex on Garden Mac",
     );
-    expect(ui.text()).toContain(
-      "Clawtrate can't install it on Garden Mac yet. Other ways has Anthropic's command.",
-    );
+    expect(ui.text()).toContain("Clawtrate can't install it on Garden Mac.");
     expect(ui.text()).toContain("Kiro isn't signed in on Garden Mac.");
     for (const [agent, maker, command] of [
       ["codex", "OpenAI", "install codex"],
