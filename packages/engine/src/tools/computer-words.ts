@@ -79,6 +79,8 @@ export function typedCount({ count, unsure }: Typed) {
   return `${unsure ? "at least " : ""}${count} ${count === 1 ? "character" : "characters"}`;
 }
 
+export const typingStopped = (typed: Typed) => `Typing stopped after ${typedCount(typed)}.`;
+
 const heldBecause = {
   slow: "System Settings didn't answer in time",
   dialog: "a prompt needed your answer",

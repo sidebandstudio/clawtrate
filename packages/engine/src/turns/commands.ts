@@ -67,6 +67,7 @@ import { wasInstruction } from "./repeats-answer.ts";
 import { t3ClosedItem, t3LeftCalls } from "../t3code/record.ts";
 import { botNamed, MAX_REPLY_CHARS } from "../tools/message-bot.ts";
 import { retriedTurns } from "../tools/tool.ts";
+import { typingStopped } from "../tools/computer-words.ts";
 import { mailFiles, messageFiles, type NamedFile, ownFiles } from "../tools/put.ts";
 import {
   AGENT_NAMES,
@@ -2830,10 +2831,69 @@ const RUNNER: Record<string, Decider> = {
     };
   },
 
+  // The Mac's last reply belongs to this one existing call even after its turn has
+  // stopped. Use the ordinary failed call the apps already show. No message, effect
+  // or turn transition, and no text from the field or the agent program.
+  "turn.typing.stopped"(state, command) {
+    const { taskId, turnId, itemId, count, unsure } = command.payload;
+    if (
+      command.from ||
+      typeof turnId !== "string" ||
+      typeof itemId !== "string" ||
+      typeof count !== "number" ||
+      !Number.isSafeInteger(count) ||
+      count < 1 ||
+      count > 4096 ||
+      (unsure !== undefined && unsure !== true)
+    )
+      return NOTHING;
+    const turn = state.turn(turnId);
+    if (
+      !turn?.stopRequested ||
+      turn.taskId !== taskId ||
+      (turn.status !== "running" && turn.status !== "stopped")
+    )
+      return NOTHING;
+    const item = state.item(turnId, itemId);
+    if (
+      item?.kind !== "tool_call" ||
+      item.engineTool !== "computer" ||
+      (item.status !== "running" && item.status !== "interrupted")
+    )
+      return NOTHING;
+    const detail = typingStopped({ count, unsure });
+    const payload = {
+      turnId,
+      itemId,
+      kind: item.kind,
+      title: item.title,
+      engineTool: item.engineTool,
+      status: "failed",
+      detail,
+    };
+    return {
+      events: [
+        {
+          kind: "item.changed",
+          taskId: turn.taskId,
+          payload,
+          beside: { told: "Computer use stopped." },
+        },
+      ],
+      effects: [],
+    };
+  },
+
   "turn.item"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { itemId, kind, status, title, detail, input, inputCut, startedTaskId } = command.payload;
+    // The program can close an open call as interrupted just before it ends the
+    // turn. Its generic closing report cannot erase the Mac's own answer.
+    if (turn.stopRequested && kind === "tool_call" && status === "interrupted") {
+      const known = state.item(turn.id, String(itemId));
+      if (known?.engineTool === "computer" && known.status === "failed") return NOTHING;
+    }
     // A call of the engine's own tool, as the runner proved it: the tool's name, and the record's
     // title it gave, cut to the limit.
     const { engineTool, engineTitle, engineExisted, engineRefused, refusedFiles, filesRead, told } =

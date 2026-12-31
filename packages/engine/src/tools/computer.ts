@@ -15,6 +15,7 @@ import {
   macBlockedPrompt,
   macInputLine,
   typedCount,
+  typingStopped,
   type ComputerWords,
 } from "./computer-words.ts";
 import {
@@ -65,7 +66,7 @@ export const COMPUTER_RULES =
 
 /** What was already typed at Stop. A closed connection can lose the Mac's last answer. */
 function stoppedTyping({ status, typed }: ComputerResult): string | undefined {
-  if (typed?.count) return `Typing stopped after ${typedCount(typed)}.`;
+  if (typed?.count) return typingStopped(typed);
   if (typed || status === "failed")
     return "Typing stopped, but some text may already be in the field.";
   if (status === "sent" || status === "confirmed")
@@ -1056,6 +1057,26 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
         if (result.status === "stale" && action.action === "screenshot" && !signal.aborted)
           return refuse("Windows moved while the picture was taken. Take another screenshot.");
         if (signal.aborted) {
+          // Stop can end the turn before its program reports this call again. Only the
+          // engine's ticket or returned receipt can put the count on a particular item.
+          // Keep no text and never wait for the count in the Stop path.
+          if (
+            action.action === "type" &&
+            result.typed?.count &&
+            context.turnId === turn.id &&
+            typingAtStop &&
+            (context.signal.aborted || !tooMuch())
+          ) {
+            const { count, unsure } = result.typed;
+            const { commit } = context;
+            const turnId = turn.id;
+            throw new ToolRefusal(stopped, {
+              forPerson: typingAtStop,
+              placed: (itemId) => {
+                commit("turn.typing.stopped", { taskId, turnId, itemId, count, unsure });
+              },
+            });
+          }
           return cutOff(tooMuch() ? typed : "", typingAtStop);
         }
         if (
