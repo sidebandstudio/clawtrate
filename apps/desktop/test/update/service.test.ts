@@ -2070,8 +2070,8 @@ describe("a Windows restart whose question doesn't hold the app", () => {
       log.push("launch");
       return null;
     });
-    const pauseRuns = vi.fn(async (on: boolean, startsOnly?: boolean) => {
-      log.push(`pause ${on}${startsOnly ? " starts" : ""}`);
+    const pauseRuns = vi.fn(async (on: boolean, startsOnly?: boolean, holdsAnswers?: boolean) => {
+      log.push(`pause ${on}${startsOnly ? " starts" : ""}${holdsAnswers ? " and answers" : ""}`);
       if (on) return paused(startsOnly === true);
     });
     const service = await start({ installer, quitAfterLaunch, pauseRuns });
@@ -2153,7 +2153,8 @@ describe("a Windows restart whose question doesn't hold the app", () => {
     expect((await restarted).outcome).toBe("accepted");
     expect(log).toEqual([
       ...["ask", "pause true starts", "ask", "pause true starts", "ask"],
-      ...["pause true", "ask", "launch"],
+      // #8652: from the last look on, no answer sets a bot to work.
+      ...["pause true and answers", "ask", "launch"],
     ]);
     expect(quitAfterLaunch).toHaveBeenCalledOnce();
   });
@@ -2166,7 +2167,7 @@ describe("a Windows restart whose question doesn't hold the app", () => {
     await (
       await answer(undefined)
     )();
-    expect(log).toEqual(["ask", "pause true starts", "ask", "pause true", "ask"]);
+    expect(log).toEqual(["ask", "pause true starts", "ask", "pause true and answers", "ask"]);
     expect(await store().get("attempt")).not.toBeNull();
     await answer("cancel");
     expect((await restarted).outcome).toBe("accepted");
@@ -2199,6 +2200,20 @@ describe("a Windows restart whose question doesn't hold the app", () => {
       expect(quitAfterLaunch).not.toHaveBeenCalled();
     },
   );
+
+  it("#8652: an installer that doesn't start has answers work again at once", async () => {
+    const { restarted, answer, installer, log } = await asked();
+    vi.mocked(installer.launch).mockResolvedValue("installer-failed");
+    await (
+      await answer("stop")
+    )();
+    await (
+      await answer(undefined)
+    )();
+    await answer(undefined);
+    await restarted;
+    expect(log.slice(-3)).toEqual(["pause true and answers", "ask", "pause false"]);
+  });
 
   it.each([1, 2])(
     "#8609: when question %i fails the update stays ready and Restart can be pressed again",

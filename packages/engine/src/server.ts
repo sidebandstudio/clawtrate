@@ -338,6 +338,8 @@ export const PING_INTERVAL_MS = 30_000;
 /** Bound the number of request bodies kept while another program holds a file. */
 const MAX_WAITING_SAVES = 32;
 const SAVE_WAITING = "Another save is still waiting for this file. Try again.";
+/** An answer while an installer is about to end this engine. An app of any version shows it as it is. */
+export const ANSWER_AFTER_UPDATE = "Clawtrate is updating. Try again in a moment.";
 interface FileSave {
   connection: Connection;
   keys?: Set<string>;
@@ -523,6 +525,8 @@ export interface EngineServerOptions {
   ownWork?: Pick<KeptWork, "shell" | "subscribe">;
   /** Whether the engine's own update waits for turns before its restart, sent in the shell. */
   updates?: Pick<EngineUpdates, "waits" | "subscribe">;
+  /** Whether an installer is about to end this engine, so no answer is taken (`Engine.pauseRuns`). */
+  answersHeld?(): boolean;
   /** While this engine is a copy whose bots don't work here: sent in the shell, and it changes nothing. */
   copied?: {
     state(): CopiedState | undefined;
@@ -3220,6 +3224,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           payload: { checkInId: payload.checkInId, lost },
           at: clock.now(),
         });
+      // Kept nowhere, so the card stays open. A repeat of one taken before still gets its receipt.
+      if (
+        (kind === "request.answer" || kind === "request.skip") &&
+        options.answersHeld?.() &&
+        !isKept(id)
+      )
+        return { t: "result", id, ok: false, reason: ANSWER_AFTER_UPDATE };
       const sent: Command = {
         isTheirs: (device) => isTheirCall(device, scopes, deviceId),
         id,

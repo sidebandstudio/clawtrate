@@ -129,6 +129,7 @@ export interface PauseRuns {
   type: "pause-runs";
   on: boolean;
   startsOnly?: true;
+  holdsAnswers?: true;
 }
 
 /** The agents a start names; a start that names none, or something else, gets the scripted one. */
@@ -334,7 +335,7 @@ export function serveEngine(
         // An engine that didn't start is said below.
         void engine.then(
           (started) => {
-            started.pauseRuns?.(on, asked.startsOnly === true);
+            started.pauseRuns?.(on, asked.startsOnly === true, asked.holdsAnswers === true);
             if (on) main.postMessage({ type: "runs-paused" });
           },
           () => {},
