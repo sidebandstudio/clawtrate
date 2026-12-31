@@ -414,6 +414,20 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     expect(drawn.commands.some((command) => command.type === "readHistoryItem")).toBe(false);
   });
 
+  it("#8740: Copy, whole or of a selection, gives a linked file's words and not its address inside Clawtrate", async () => {
+    const link = "[the watering list](clawtrate://file/engine-1/task-1/file-1)";
+    const chat = await onEngine({ reply: `Print ${link} before Friday.` });
+    const drawn = await drawEngine(chat);
+    await press(one(drawn, "message-copy"));
+    await settle(() => native.copied.length === 1);
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    await press(one(drawn, "select-copy"));
+    await settle(() => native.copied.length === 2);
+    const words = "Print the watering list before Friday.";
+    expect(native.copied).toEqual([words, words]);
+  });
+
   it("F-243: a deleted message can't be copied from an open menu", async () => {
     const chat = await onEngine();
     const drawn = await drawEngine(chat);

@@ -299,6 +299,13 @@ export function wholeOf(
   return found ? { text: found.text, clipped: found.clipped === true } : null;
 }
 
+/** A link to a file in the chat or to a bot's setting: its address opens only in Clawtrate. */
+const OWN_LINK =
+  /!?\[((?:\\.|[^[\]\\]|\[[^[\]]*\])*)\]\((?:clawtrate:\/\/file\/|clawtrate-setting:)[^)\n]*\)/g;
+
+/** A message's text as Copy gives it to other programs: such a link is its words alone. */
+export const wordsToCopy = (text: string): string => text.replace(OWN_LINK, "$1");
+
 /**
  * What Copy takes of a message: its text, or for one drawn in part its whole text, read first.
  * Rejects with the reason, in words, when it can't be read whole: nothing shortened is copied

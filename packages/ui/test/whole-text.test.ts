@@ -20,6 +20,7 @@ import {
   WholeTextReads,
   type WholeReads,
 } from "../src/whole-text.tsx";
+import { wordsToCopy } from "../src/message-words.ts";
 import { GATEWAY_CUT_NOTE, OVERSIZED_PLACEHOLDER } from "@clawtrate/core";
 
 const WHOLE = `${"The report covers the disk, the logs and the backups. ".repeat(400)}The end.`;
@@ -457,4 +458,20 @@ describe("a person's quoted passages, drawn in part or whole (#1513)", () => {
     // A message without a quote, drawn in part, keeps the gateway's note as before.
     expect(draw(`Just words, cut here${GATEWAY_CUT_NOTE}`)).toContain("(truncated)");
   });
+});
+
+it("#8740: Copy gives a link that only Clawtrate opens as its words, and leaves every other link", () => {
+  const file = "clawtrate://file/engine-1/task-1/file-1";
+  expect(
+    wordsToCopy(
+      `Print [the **watering** list [v2]](${file}), ![a map](${file}) and [Rules](clawtrate-setting:rules/engine-1/bot-1).`,
+    ),
+  ).toBe("Print the **watering** list [v2], a map and Rules.");
+  for (const kept of [
+    "[site](https://example.com/a)",
+    "[Trail plan](clawtrate://thread/engine-1/task-1)",
+    "[notes](/srv/shared/notes.txt)",
+    "a[0](x) and [ ] open",
+  ])
+    expect(wordsToCopy(kept)).toBe(kept);
 });
