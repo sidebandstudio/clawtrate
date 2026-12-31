@@ -111,7 +111,7 @@ import {
 import { fitMemory } from "../memory/fit.ts";
 import { isFull } from "../record-copy.ts";
 import { readSkills, skillMarks, skillsChanged, type SkillMarks } from "./learned.ts";
-import { splitSkill } from "./skill-file.ts";
+import { isAgentsAlone, splitSkill } from "./skill-file.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
 import {
   readGivenFiles,
@@ -1339,7 +1339,7 @@ export const ownSkills = (root: string, id: string, names: readonly string[]): b
 
 /**
  * The bot's own skills that came or changed after `since`, all of them for null: those its agent may
- * not have listed yet. One that can't be read now is left out.
+ * not have listed yet. One that can't be read now is left out, and one that isn't run by name.
  */
 export function ownSkillsSince(root: string, id: string, since: number | null): AgentCommand[] {
   return guard(label(id), () => {
@@ -1357,6 +1357,7 @@ export function ownSkillsSince(root: string, id: string, since: number | null): 
         const changed = Math.max(lstatSync(path).ctimeMs, lstatSync(join(path, "..")).ctimeMs);
         if (since !== null && changed <= since) return [];
         const text = readOwn(folder, file, BOT_FILE_MAX_BYTES)?.text ?? "";
+        if (isAgentsAlone(text)) return [];
         const { description } = splitSkill(text);
         return [{ name: names[at] as string, kind: "skill" as const, description }];
       } catch {

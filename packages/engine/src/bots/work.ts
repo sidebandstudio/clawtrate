@@ -9,6 +9,7 @@ import { agentCommands, fromHome, leftToAsk, ownSettingsOnly } from "@clawtrate/
 import type { EngineRecord } from "../record.ts";
 import { isFull } from "../record-copy.ts";
 import type { Caller } from "../devices/devices.ts";
+import type { From } from "../turns/speaker.ts";
 import type { DirectCall } from "../server.ts";
 import type { BotSetup, TurnRunner } from "../turns/runner.ts";
 import { memoryPart } from "../turns/made-on.ts";
@@ -319,7 +320,10 @@ export function botEffectHandlers(
       if (before === undefined) checkSource();
       // Read in the same step as the source's skills are, so each row is of the files copied.
       const library = record.libraryRows();
-      const shared = library.copyIds(copyOf).map((skillId) => library.copy(skillId, copyOf));
+      const owns = library.owns(copyOf);
+      const shared = library
+        .copyIds(copyOf)
+        .map((skillId) => ({ ...library.copy(skillId, copyOf), own: owns[skillId] }));
       // A copy gets the files the person gave the source, as the record has them, that the source
       // still has. They are given from when the copy was made: what its own folder holds, so its
       // list and its files always match, also for one made before the engine stopped, or whose
@@ -350,7 +354,7 @@ export function botEffectHandlers(
               return whole(made);
             })
           : await whole(before);
-      library.duplicated(bot.id, shared, bot.createdAt);
+      library.duplicated(bot.id, shared, payload.from as From | undefined, bot.createdAt);
       const given = references.map((file) => ({ ...file, addedAt: bot.createdAt }));
       return { bot, filesFrom: copyOf, ...(given.length > 0 && { references: given }) };
     }),
@@ -1075,8 +1079,14 @@ export function botReaders(options: {
   const unlistedSkills = (botId: string, at: number | null) => {
     const bot = record.view((state) => state.bot(botId));
     if (bot?.status !== "ready" || bot.agent !== "claude" || bot.worksOn !== null) return [];
+    const library = record.libraryRows();
+    // Off, a shared skill's copy stays in the folder until the bot's next run removes it.
+    const leaving = library
+      .copyIds(botId)
+      .map((skillId) => library.copy(skillId, botId))
+      .flatMap(({ on, has }) => (on || has === null ? [] : [has.name]));
     try {
-      return ownSkillsSince(botsRoot, botId, at);
+      return ownSkillsSince(botsRoot, botId, at).filter(({ name }) => !leaving.includes(name));
     } catch {
       return [];
     }

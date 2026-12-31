@@ -58,6 +58,19 @@ function setUp() {
 const TIDE = { name: "tide-table", description: "Read the harbour's tide table", text: "Steps." };
 
 describe("a bot's own skills, changed from its settings", () => {
+  it.each([
+    ["user-invocable: false", false],
+    ['user-invocable: "false" # the agent alone', false],
+    ["user-invocable: true", true],
+    ["description: user-invocable: false", true],
+  ])("#8903: a skill with `%s` is offered by name: %s", (line, offered) => {
+    const { botsRoot, folder } = setUp();
+    mkdirSync(join(folder, "skills/tide"), { recursive: true });
+    const text = `---\nname: tide\n${line}\n---\n\nuser-invocable: false\n`;
+    writeFileSync(join(folder, "skills/tide/SKILL.md"), text);
+    expect(ownSkillsSince(botsRoot, "bot-1", null)).toHaveLength(offered ? 1 : 0);
+  });
+
   it("#8903: those that came, changed or were put back since a time are told from the others", async () => {
     const { botsRoot, call } = setUp();
     const since = (at: number | null) => ownSkillsSince(botsRoot, "bot-1", at);
