@@ -1103,7 +1103,7 @@ describe("joining an engine by its link", () => {
     }
   });
 
-  it("#0000: a computer that ends its session with this iPhone is told of, one forgotten here isn't", async () => {
+  it("#8528: a computer that ends its session with this iPhone is told of, one forgotten here isn't", async () => {
     vi.resetModules();
     const ios = (await import("../src/host/index.ts")).createIosHost();
     const before = ios.engineSessions;

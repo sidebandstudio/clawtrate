@@ -908,7 +908,7 @@ describe("the engine's connection screens", () => {
     },
   );
 
-  it("#0000: Forget says that unsent words and files in this computer's chats go with it", async () => {
+  it("#8529: Forget says that unsent words and files in this computer's chats go with it", async () => {
     const kept = memoryStorage();
     const before = createDrafts(kept);
     await before.ready;
@@ -938,7 +938,7 @@ describe("the engine's connection screens", () => {
     expect(await drafts.unsent()).toEqual({ chats: 0, unsaved: false });
   });
 
-  it("#0000: Forget says unsent words may go while the kept ones can't be read", async () => {
+  it("#8529: Forget says unsent words may go while the kept ones can't be read", async () => {
     const locked = memoryStorage();
     vi.spyOn(locked, "get").mockRejectedValue(new Error("locked"));
     const renderer = await draw(createElement(ForgetComputer, { computer: "Garden Mac" }), {

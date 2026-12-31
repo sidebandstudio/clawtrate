@@ -2528,7 +2528,7 @@ describe("F-207: a tapped notification", () => {
     return { machines, ended, other, forget };
   }
 
-  it("#0000: a computer that leaves the iPhone's list because its session ended says so, once", async () => {
+  it("#8528: a computer that leaves the iPhone's list because its session ended says so, once", async () => {
     const { machines, ended, other } = endedAndOther();
     native.base = other;
     await draw();
