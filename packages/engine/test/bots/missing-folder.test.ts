@@ -897,8 +897,9 @@ for (const platform of ["linux", "win32"])
       unavailable.file = "";
       if (by === "Check again") await recheckFolder(f.record, f.botsRoot, BOT_ID);
       else {
-        const read = botReaders(f)["bot.file"]!({ botId: BOT_ID, name: "AGENTS.md" });
-        expect(await read).toMatchObject({ value: { text: "Its own.\n" } });
+        const read = botReaders(f)["bot.file"]!;
+        const answer = await read({ botId: BOT_ID, name: "SOUL.md" }, new AbortController().signal);
+        expect(answer).toMatchObject({ value: { text: "Its own.\n" } });
       }
       expect(is()).toEqual([null, false]);
       // What it was allowed ended when its folder was gone.
