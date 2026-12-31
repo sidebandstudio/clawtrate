@@ -1,5 +1,6 @@
 import type * as nodeFs from "node:fs";
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -18,7 +19,7 @@ import {
   createBot,
   turnText,
   TURN_MEMORY_MAX_BYTES,
-  TURN_PROFILE_MAX_BYTES,
+  TURN_MEMORY_SHARE_BYTES,
 } from "../src/bots/index.ts";
 import { EVENT_RETENTION_MS } from "../src/log.ts";
 import {
@@ -1075,7 +1076,7 @@ describe("the archive of what a bot forgot", () => {
     writeFileSync(file, "- First.\n* Last.");
     forget(place, id, TASK, "bot", "Last.", { ...READER, botId: id }, 2000);
     const kept = readFileSync(archive, "utf8");
-    const saving = (_file: string, _scope: string, save: () => void) => {
+    const saving = (_saved: readonly string[], save: () => void) => {
       writeFileSync(file, "\ufeff- First.\n");
       save();
     };
@@ -1091,7 +1092,7 @@ describe("the archive of what a bot forgot", () => {
     const file = join(botsRoot, id, "MEMORY.md");
     const before = "* [Hall](https://example.com/a)\r\n- Runs.";
     writeFileSync(file, before);
-    const saving = (_file: string, _scope: string, save: () => void) => {
+    const saving = (_saved: readonly string[], save: () => void) => {
       save();
       throw new Error("After the save");
     };
@@ -1322,41 +1323,121 @@ describe("a turn's start text", () => {
 
   it("#3546: keeps the memory within one limit and says what it left out", () => {
     const { place, botsRoot, id } = setUp();
-    writeFileSync(join(botsRoot, id, "MEMORY.md"), "m".repeat(10_000));
+    writeFileSync(join(botsRoot, id, "MEMORY.md"), "m".repeat(TURN_MEMORY_SHARE_BYTES + 1));
     remember(place, id, TASK, "personal", "p".repeat(1000), PLANNER, 1000);
     writeFileSync(join(botsRoot, id, "USER.md"), "u".repeat(TURN_MEMORY_MAX_BYTES));
     remember(place, id, TASK, "task", "Draft the cover letter.", PLANNER, 1000);
     const text = turnText(botsRoot, id, { taskId: TASK, profile: place.profile });
     expect(text).toContain("p".repeat(1000));
-    expect(text).not.toContain("m".repeat(10));
-    expect(text).not.toContain("cover letter");
-    expect(text).toContain(
-      "[Left out to fit: the rest of USER.md; the rest of MEMORY.md; the rest of this task's notes.]",
-    );
+    expect(text).toContain("m".repeat(TURN_MEMORY_SHARE_BYTES));
+    expect(text).not.toContain("m".repeat(TURN_MEMORY_SHARE_BYTES + 1));
+    expect(text).toContain("cover letter");
+    expect(text).toContain("[Left out to fit: the rest of USER.md; the rest of MEMORY.md.]");
   });
 
-  it("#3546: gives the profile no more than its share, so the bot's own memory still fits", () => {
+  it("#3546: gives the profile only the room the bot's own memory leaves", () => {
     const { place, botsRoot, id, home } = setUp();
     mkdirSync(join(home, "profile"));
     writeFileSync(join(home, "profile", "USER.md"), "p".repeat(TURN_MEMORY_MAX_BYTES));
     remember(place, id, TASK, "bot", "Keeps a weekly plan.", PLANNER, 1000);
     remember(place, id, TASK, "task", "Draft the cover letter.", PLANNER, 1000);
     const text = turnText(botsRoot, id, { taskId: TASK, profile: place.profile });
-    expect(text).toContain("p".repeat(TURN_PROFILE_MAX_BYTES));
-    expect(text).not.toContain("p".repeat(TURN_PROFILE_MAX_BYTES + 1));
+    // It also takes what the bot's own leaves, and no more.
+    expect(text).toContain("p".repeat(TURN_MEMORY_MAX_BYTES - 100));
+    expect(text).not.toContain("p".repeat(TURN_MEMORY_MAX_BYTES - 40));
     expect(text).toContain("Keeps a weekly plan.");
     expect(text).toContain("Draft the cover letter.");
     expect(text).toContain("[Left out to fit: the rest of the person's profile.]");
   });
 
-  it("#3546: keeps bytes that are not text within the limit, and still says what came after was left out", () => {
+  it("#3546: keeps bytes that are not text within the limit, says so, and still gives what comes after", () => {
     const { botsRoot, id } = setUp();
     writeFileSync(join(botsRoot, id, "USER.md"), Buffer.alloc(TURN_MEMORY_MAX_BYTES, 0xff));
     writeFileSync(join(botsRoot, id, "MEMORY.md"), "- Keeps a weekly plan.\n");
     const text = turnText(botsRoot, id);
     const memory = text.slice(text.indexOf("About the person"), text.indexOf("[Left out"));
     expect(Buffer.byteLength(memory)).toBeLessThan(TURN_MEMORY_MAX_BYTES + 200);
-    expect(text).toContain("[Left out to fit: the rest of USER.md; the rest of MEMORY.md.]");
+    expect(text).toContain("- Keeps a weekly plan.");
+    expect(text).toContain("[Left out to fit: the rest of USER.md.]");
+  });
+
+  const LONG = Array.from({ length: 300 }, (_, n) => `- Note ${n}: ${"dry soil ".repeat(10)}`);
+  const numbers = (text: string) =>
+    [...text.matchAll(/Note (\d+):/g)].map((found) => Number(found[1]));
+
+  it("#8802: a full memory gives the newest notes, whole and under their heading, after a short opening", () => {
+    const { botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    writeFileSync(
+      file,
+      `# Garden\n\nAlways answer in metres.\n\n## Beds\n\n${LONG.join("\n")}\n\n## Trees\n\n- The oak is old.\n`,
+    );
+    const text = turnText(botsRoot, id);
+    const given = numbers(text);
+    expect(given.length).toBeGreaterThan(100);
+    // The newest, with none missing between.
+    expect(given).toEqual(Array.from({ length: given.length }, (_, n) => 300 - given.length + n));
+    expect(text).toContain(`${LONG[given[0]!]}\n${LONG[given[1]!]}`);
+    expect(text).toContain("# Garden\n\nAlways answer in metres.\n\n## Beds\n\n- Note ");
+    expect(text.match(/## Beds/g)).toHaveLength(1);
+    expect(text).toContain(
+      "## Trees\n\n- The oak is old.\n\n[Left out to fit: the rest of MEMORY.md.]",
+    );
+
+    // Under a later heading, the first note given still says what it is about.
+    writeFileSync(file, `- First.\n\n${"Prose. ".repeat(500)}\n\n## Beds\n\n${LONG.join("\n")}\n`);
+    expect(turnText(botsRoot, id)).toMatch(/\(this bot\):\n\n## Beds\n\n- Note /);
+  });
+
+  it("#8802: notes parted by § are given newest first too, and long prose keeps its beginning", () => {
+    const { botsRoot, id } = setUp();
+    const file = join(botsRoot, id, "MEMORY.md");
+    writeFileSync(file, LONG.map((note) => note.slice(2)).join("\n§\n"));
+    expect(numbers(turnText(botsRoot, id)).at(-1)).toBe(299);
+    writeFileSync(file, LONG.map((note) => note.slice(2)).join("\n\n"));
+    expect(numbers(turnText(botsRoot, id))[0]).toBe(0);
+    // With one note after it, both its first lines and the note are given.
+    writeFileSync(file, `${LONG.map((note) => note.slice(2)).join("\n\n")}\n\n- Likes tea.\n`);
+    const both = turnText(botsRoot, id);
+    expect(numbers(both)[0]).toBe(0);
+    expect(both).toContain("- Likes tea.");
+  });
+
+  it("#8802: a note too large by itself is left out alone, wherever it is", () => {
+    const { botsRoot, id } = setUp();
+    const large = `- ${"z".repeat(TURN_MEMORY_MAX_BYTES)}`;
+    for (const lines of [
+      ["- Likes tea.", large],
+      ["- Likes tea.", large, "- Runs."],
+      [large, "- Likes tea."],
+    ]) {
+      writeFileSync(join(botsRoot, id, "MEMORY.md"), `${lines.join("\n")}\n`);
+      const text = turnText(botsRoot, id);
+      expect(text).toContain("- Likes tea.");
+      expect(text).not.toContain("zzz");
+      expect(text).toContain("[Left out to fit: the rest of MEMORY.md.]");
+    }
+  });
+
+  it("#8802: with every file full, each still gives what was said last in it", () => {
+    const { place, botsRoot, id } = setUp();
+    mkdirSync(place.profile);
+    const full = `${LONG.join("\n")}\n`;
+    writeFileSync(join(place.profile, "USER.md"), full);
+    writeFileSync(join(botsRoot, id, "USER.md"), full);
+    writeFileSync(join(botsRoot, id, "MEMORY.md"), full);
+    mkdirSync(join(botsRoot, id, "memory", "tasks"), { recursive: true });
+    writeFileSync(join(botsRoot, id, "memory", "tasks", `${TASK}.md`), full);
+    appendFileSync(join(botsRoot, id, "USER.md"), "- Prefers trains.\n");
+    remember(place, id, TASK, "personal", "Lives in Lisbon.", PLANNER, 1000);
+    remember(place, id, TASK, "bot", "Keeps a weekly plan.", PLANNER, 1000);
+    remember(place, id, TASK, "task", "In this chat, answer in German.", PLANNER, 1000);
+    const text = turnText(botsRoot, id, { taskId: TASK, profile: place.profile });
+    for (const last of ["Prefers trains.", "Lives in Lisbon.", "a weekly plan.", "in German."])
+      expect(text).toContain(last);
+    const memory = text.slice(text.indexOf("From the person's"), text.indexOf("[Left out"));
+    // The four headings and blank lines are over the limit's count.
+    expect(Buffer.byteLength(memory)).toBeLessThan(TURN_MEMORY_MAX_BYTES + 400);
   });
 });
 
@@ -1559,7 +1640,7 @@ describe("an item a bot replaces in place", () => {
     const fixer = { ...PLANNER, botId: id, turnId: "turn-2" };
     writeFileSync(
       join(botsRoot, id, "MEMORY.md"),
-      `${"- A long note.\n".repeat(TURN_MEMORY_MAX_BYTES / 15)}- ${THURSDAY}\n`,
+      `- ${THURSDAY}\n${"- A long note.\n".repeat(TURN_MEMORY_MAX_BYTES / 15)}`,
     );
     seeMemory(place, id, TASK);
     replace(place, id, TASK, "bot", THURSDAY, FRIDAY, fixer, 2000);
