@@ -109,7 +109,7 @@ describe("#8657: Check again on a Windows computer", () => {
     ["STUDIO-PC", "If you just installed it, quit Clawtrate on STUDIO-PC and open it again."],
     // One whose name isn't known.
     [
-      "your computer",
+      "this computer",
       "If you just installed it, quit Clawtrate on your computer and open it again.",
     ],
   ])(

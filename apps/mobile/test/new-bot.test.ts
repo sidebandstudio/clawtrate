@@ -2237,13 +2237,33 @@ describe("Setting up an agent in New bot", () => {
       { agent: "opencode", state: "not-found", canInstall: false, installCommand: command },
       { agent: "claude", state: "not-found", canInstall: false, installCommand: "install claude" },
     ] as EngineAgent[]);
-    await ui.press("setup-other-ways-opencode");
+    // OpenCode's row leads with it: nothing to open first.
+    expect(ui.text()).toContain("Install OpenCode");
+    expect(ui.text()).not.toContain("setup-other-ways-opencode");
     expect(ui.text()).toContain(
       "If you don't have Node.js, install it from nodejs.org first. Then run OpenCode's command in PowerShell and press Check again.",
     );
     expect(ui.host("setup-copy-opencode").props.accessibilityLabel).toBe(`Copy ${command}`);
     await ui.press("setup-other-ways-claude");
     expect(ui.text().match(/Node\.js/gu)).toHaveLength(1);
+  });
+
+  it("#8657: each command for a Windows computer names PowerShell, a sign-in's too, and Terminal for any other", async () => {
+    const says = async (installCommand: string, state: string) => {
+      const ui = await open([
+        { ...missing, state, canInstall: false, installCommand, signInCommand: "codex login" },
+      ] as EngineAgent[]);
+      await ui.press("setup-other-ways-codex");
+      return ui.text();
+    };
+    for (const state of ["not-found", "not-signed-in"]) {
+      expect(await says("irm https://chatgpt.com/codex/install.ps1 | iex", state)).toContain(
+        "Run OpenAI's command in PowerShell, then press Check again.",
+      );
+      expect(await says("curl -fsSL https://chatgpt.com/codex/install.sh | sh", state)).toContain(
+        "Run OpenAI's command in Terminal, then press Check again.",
+      );
+    }
   });
 
   it("#8657: Check again that finds nothing on a Windows computer names the Clawtrate to open again, and only then", async () => {

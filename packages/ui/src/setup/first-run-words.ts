@@ -80,6 +80,18 @@ export const AGENT_FACTS: Readonly<
 /** Whether an install's command is npm's, which comes with Node.js. Only a Windows engine gives one. */
 export const usesNpm = (command: string): boolean => /^npm(?:\.cmd)? /u.test(command);
 
+/**
+ * An agent that isn't there and whose row leads with npm's command: OpenCode on Windows. Its maker's
+ * page there is a list of loose files, which no look finds where a person unpacks them.
+ */
+export const leadsWithCommand = (
+  row: Pick<EngineAgent, "agent" | "state" | "canInstall" | "installCommand">,
+): boolean =>
+  row.agent === "opencode" &&
+  row.state === "not-found" &&
+  !row.canInstall &&
+  usesNpm(row.installCommand ?? "");
+
 /** Whether an install's command is for Windows' PowerShell: the row says nothing else of its system. */
 export const onWindows = (command: string | null): boolean =>
   command !== null && (usesNpm(command) || /\| iex$/u.test(command));

@@ -58,6 +58,7 @@ import {
   SIGN_IN_ACCOUNTS,
   UPDATE_WITH_GET,
   usesNpm,
+  leadsWithCommand,
   installs,
   isOff,
   onWindows,
@@ -137,14 +138,22 @@ function Button({
   );
 }
 
-export function Code({ line, face }: { line: string; face?: "code" }) {
+export function Code({
+  line,
+  face,
+  primary = false,
+}: {
+  line: string;
+  face?: "code";
+  primary?: boolean;
+}) {
   const { copied, copy } = useCopied();
   return (
     <div className="fr-code" data-face={face}>
       <code>
         <CommandText command={line} />
       </code>
-      <Button primary={false} onClick={() => void copy(line)}>
+      <Button primary={primary} onClick={() => void copy(line)}>
         <CopyFace copied={copied}>{W.copy}</CopyFace>
       </Button>
     </div>
@@ -1830,7 +1839,10 @@ export function FirstRun({
       : title;
   };
 
-  const shell = computer === "this PC" ? "PowerShell" : "Terminal";
+  const shell =
+    computer === "this PC" || agents.some((each) => onWindows(each.installCommand))
+      ? "PowerShell"
+      : "Terminal";
   /** OpenCode's own sign-in, to any provider: its command behind Other ways, with `more` under it. */
   const ownSignIn = (row: EngineAgent, more?: ReactNode) =>
     row.signInCommand && (
@@ -2133,6 +2145,25 @@ export function FirstRun({
     const signedOut = state === "not-signed-in" && !off;
     const signsIn = agent === "opencode" && signedOut;
     const command = missing ? row.installCommand : signedOut && !signsIn ? row.signInCommand : null;
+    const leads = leadsWithCommand(row);
+    const how =
+      command &&
+      (usesNpm(command) ? (
+        <>
+          {W.needsNode}{" "}
+          <a
+            className="fr-link"
+            href="https://nodejs.org"
+            target="_blank"
+            rel="noreferrer noopener"
+          >
+            {W.nodeSite}
+          </a>{" "}
+          {W.afterNode(facts.maker)}
+        </>
+      ) : (
+        W.runCommand(facts.maker, shell)
+      ));
     let line: ReactNode;
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
@@ -2162,43 +2193,29 @@ export function FirstRun({
         <div className="fr-row">
           <AgentLogo logo={ENGINE_AGENT_LOGOS[agent]} className="fr-mark" />
           <div className="fr-grow">
-            <p className="fr-name">{facts.name}</p>
+            <p className="fr-name">{leads ? W.install(facts.name) : facts.name}</p>
             <p className="fr-line">{line}</p>
           </div>
           {end}
         </div>
         {(missing || signedOut) && (
           <div className="fr-by-hand">
+            {leads && command && (
+              <>
+                <p className="fr-line">{how}</p>
+                <Code line={command} primary={lead === agent} />
+              </>
+            )}
             <div className="fr-acts">
-              {missing && <GetAgent agent={agent} primary={lead === agent} />}
+              {missing && !leads && <GetAgent agent={agent} primary={lead === agent} />}
               <Button primary={!missing && lead === agent} onClick={() => checkAgain(agent)}>
                 {W.checkAgain}
               </Button>
               {signedOut && <GetHelpButton quiet={false} />}
             </div>
             {openAgain(row)}
-            {command && (
-              <OtherWays
-                key={state}
-                line={
-                  usesNpm(command) ? (
-                    <>
-                      {W.needsNode}{" "}
-                      <a
-                        className="fr-link"
-                        href="https://nodejs.org"
-                        target="_blank"
-                        rel="noreferrer noopener"
-                      >
-                        {W.nodeSite}
-                      </a>{" "}
-                      {W.afterNode(facts.maker)}
-                    </>
-                  ) : (
-                    W.runCommand(facts.maker, shell)
-                  )
-                }
-              >
+            {command && !leads && (
+              <OtherWays key={state} line={how}>
                 <Code line={command} />
               </OtherWays>
             )}
@@ -2299,7 +2316,7 @@ export function FirstRun({
           </div>
           {end}
         </div>
-        {openAgain(row)}
+        {openAgain(row) && <div className="fr-by-hand">{openAgain(row)}</div>}
         {isOpen && <ol className="fr-steps">{openSteps(row)}</ol>}
       </li>
     );

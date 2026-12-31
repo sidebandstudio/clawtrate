@@ -28,6 +28,7 @@ function run(line: string) {
       encoding: "utf8",
       env: {
         SystemRoot: process.env.SystemRoot,
+        ComSpec: join(SYSTEM, "cmd.exe"),
         Path: `${folder};${SYSTEM}`,
         PATHEXT: ".COM;.EXE;.BAT;.CMD",
       },
@@ -35,7 +36,8 @@ function run(line: string) {
     },
   );
   expect(error).toBeUndefined();
-  return { stdout: stdout.trim(), stderr };
+  // PowerShell breaks its error's lines anywhere to fit a window's width.
+  return { stdout: stdout.trim(), stderr: stderr.replace(/\s/gu, "") };
 }
 
 describe.runIf(process.platform === "win32")(

@@ -381,30 +381,52 @@ describe("#8657: an install by npm's command, on a Windows computer", () => {
       }),
     ).replaceAll("&#x27;", "'");
     const own = html.slice(html.indexOf(`data-agent="${agent}"`));
-    const ways = own.slice(own.indexOf("<details"), own.indexOf("</details>"));
-    return { ways, words: ways.replace(/<[^>]+>/gu, "") };
+    const at = own.indexOf("<details");
+    const plain = (part: string) => part.replace(/<[^>]+>/gu, "");
+    // The row as it opens, and what is folded under Other ways.
+    return at < 0
+      ? { row: own, says: plain(own), folded: "" }
+      : { row: own, says: plain(own.slice(0, at)), folded: plain(own.slice(at)) };
   };
+  const COPILOT = "npm.cmd install -g @github/copilot@1";
+  const NODE = "If you don't have Node.js, install it from nodejs.org first.";
 
-  it("#8657: says to install Node.js first, with its site as a link, then where to run the very command, also from another computer", () => {
-    for (const [agent, maker, command] of [
-      ["opencode", "OpenCode", "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1"],
-      ["copilot", "GitHub", "npm.cmd install -g @github/copilot@1"],
+  it("#8657: OpenCode's row leads with the command under Install OpenCode, with no Get, also from another computer", () => {
+    for (const command of [
+      "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
       // As an engine from before gives it.
-      ["opencode", "OpenCode", "npm install -g opencode-ai@1"],
-    ] as const)
+      "npm install -g opencode-ai@1",
+    ])
       for (const computer of ["this PC", "studio"]) {
-        const { ways, words } = shown(agent, command, computer);
-        expect(words).toContain(
-          `If you don't have Node.js, install it from nodejs.org first. Then run ${maker}'s command in PowerShell and press Check again.${command}`,
+        const { row: own, says, folded } = shown("opencode", command, computer);
+        expect(own).toContain('<p class="fr-name">Install OpenCode</p>');
+        expect(says).toContain(
+          `Clawtrate can't install it on ${computer}.${NODE} Then run OpenCode's command in PowerShell and press Check again.${command}CopyCheck again`,
         );
-        expect(ways).toContain('href="https://nodejs.org"');
+        expect(own).toContain('href="https://nodejs.org"');
+        expect(says).not.toContain("Get OpenCode");
+        expect(folded).toBe("");
       }
   });
 
-  it("#8657: a command that isn't npm's says nothing of Node.js", () => {
-    const kiro = shown("kiro", "irm 'https://cli.kiro.dev/install.ps1' | iex", "this PC").words;
-    expect(kiro).toContain("Run Kiro's command in PowerShell, then press Check again.");
-    expect(kiro).not.toContain("Node");
+  it("#8657: GitHub Copilot's says to install Node.js first too, under Other ways, and keeps Get", () => {
+    const { says, folded } = shown("copilot", COPILOT, "this PC");
+    expect(says).toContain("Get GitHub Copilot");
+    expect(folded).toContain(
+      `${NODE} Then run GitHub's command in PowerShell and press Check again.${COPILOT}`,
+    );
+  });
+
+  it("#8657: a command that isn't npm's says nothing of Node.js, and OpenCode's row on a Mac is as it was", () => {
+    for (const computer of ["this PC", "studio"]) {
+      const kiro = shown("kiro", "irm 'https://cli.kiro.dev/install.ps1' | iex", computer);
+      expect(kiro.folded).toContain("Run Kiro's command in PowerShell, then press Check again.");
+      expect(kiro.row).not.toContain("nodejs");
+    }
+    const mac = shown("opencode", "curl -fsSL https://opencode.ai/install | bash", "this Mac");
+    expect(mac.says).toContain("Get OpenCode");
+    expect(mac.row).not.toMatch(/nodejs|Install OpenCode/u);
+    expect(mac.folded).toContain("Run OpenCode's command in Terminal, then press Check again.");
   });
 });
 
