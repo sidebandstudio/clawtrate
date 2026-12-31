@@ -191,6 +191,7 @@ static void inputUse(void) {
 }
 
 #import "front-window.h"
+#import "person-dialog.h"
 
 // `k` asks about a key. `p` and a point in screen points ask about a press. `f` asks whether the
 // driver is in front. `u` asks how much the keyboard and mouse were used, and how many screen
@@ -211,10 +212,16 @@ static BOOL answerInput(int command) {
     return YES;
 }
 
+// The app's own way in. `i` asks before a bot's input whether a dialog waits for the person.
 static int answerInputs(void) {
     int command;
     while ((command = getchar()) != EOF) {
-        @autoreleasepool { if (!answerInput(command)) return 1; }
+        @autoreleasepool {
+            if (command == 'i') {
+                puts(personAnswer());
+                fflush(stdout);
+            } else if (!answerInput(command)) return 1;
+        }
     }
     return 0;
 }

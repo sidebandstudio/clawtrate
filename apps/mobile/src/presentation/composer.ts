@@ -19,12 +19,14 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import { GONE_WORDS } from "../../../../packages/ui/src/gone-chat.ts";
 import { othersChatWords } from "../../../../packages/ui/src/others-chat-words.ts";
 import {
   composerFor,
   type ComposerView,
   type EngineConnection,
 } from "../../../../packages/ui/src/live.ts";
+import { TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
 import { TOUCH } from "../theme/tokens.ts";
 
 export const COMPOSER_WORDS = {
@@ -34,6 +36,8 @@ export const COMPOSER_WORDS = {
   returned: "This may already have been sent. Look before you send it again.",
   notSent: "Couldn't send this message.",
   notStarted: "Couldn't start this task.",
+  unsentAnswer: "Unsent answer",
+  questionGone: "This question is unavailable.",
   /** Over a send that came back, though its task may hold it (`unsureSend`). */
   unsure: "Couldn't confirm this message.",
   /** Over a send the person took back while it waited for the connection (`takenBackSend`). */
@@ -123,18 +127,26 @@ export function composerView(
   return view;
 }
 
+export function chatStop(key: string, bot: string, runId: string | null, team?: string) {
+  if (team !== undefined)
+    return { name: TEAM_CHAT_WORDS.stop(team), command: { type: "stopBotTeam", key } } as const;
+  return runId === null
+    ? null
+    : ({ name: `Stop ${bot}`, command: { type: "stopRun", key, runId } } as const);
+}
+
 /**
  * Why Send waits, or null when it goes: only to the gateway the screen was opened on (`opened`),
  * once the list it shows came from that gateway. "elsewhere": another gateway is named now;
  * "naming": connected, and the gateway hasn't said who it is (Retry asks again); "waiting":
  * anything else, such as the list still on its way.
  */
-export type SendWait = "waiting" | "naming" | "elsewhere";
+export type SendWait = "waiting" | "naming" | "elsewhere" | "settled" | "unlisted";
 
 export function sendWait(
   opened: GatewayStamp,
   state: Pick<ClawtrateState, "connection" | "discovery">,
-): SendWait | null {
+): "waiting" | "naming" | "elsewhere" | null {
   const now = gatewayStamp(state.connection);
   if (sameStamp(opened, now) && sameStamp(state.discovery.tasksRead, now)) return null;
   if (elsewhere(opened, now)) return "elsewhere";
@@ -143,6 +155,8 @@ export function sendWait(
 
 /** What a waiting Send says (`sendWait`): on the engine, its machine's name. */
 export function waitWords(wait: SendWait, connection: EngineConnection): string {
+  if (wait === "settled") return GONE_WORDS.waits;
+  if (wait === "unlisted") return GONE_WORDS.unknown;
   const on = engineMachine(connection);
   if (on === undefined) return COMPOSER_WORDS[wait];
   return wait === "elsewhere"

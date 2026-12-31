@@ -20,6 +20,7 @@ import {
   type WorkspaceEntry,
 } from "@clawtrate/core";
 import {
+  FILE_CHANGED_DURING_READ as CHANGED_WHILE_READ,
   FILE_GONE,
   FILE_NOT_ALLOWED,
   FILE_UNREADABLE,
@@ -338,7 +339,15 @@ function kindOf(type: string, bytes: Uint8Array): { kind: FileKind; mimeType: st
   return { kind: "text", mimeType: "text/plain" };
 }
 
-const CHANGED_WHILE_READ = "The file changed while it was read. Try again.";
+/** An older engine gives only the size and modification time for each piece. */
+function sameWrite(first: FolderFilePiece, piece: FolderFilePiece): boolean {
+  return (
+    first.size === piece.size &&
+    first.changedAt === piece.changedAt &&
+    first.version === piece.version
+  );
+}
+
 const NOT_READ = "The file's content could not be read.";
 
 /** A whole file by its exact path, a piece at a time, as the reader takes it. */
@@ -351,6 +360,7 @@ async function readFile(
   const hold = holdHere(client);
   const parts: Uint8Array[] = [];
   let facts: FileFacts | undefined;
+  let first: FolderFilePiece | undefined;
   for (let at = 0; ;) {
     let piece: FolderFilePiece;
     try {
@@ -360,20 +370,21 @@ async function readFile(
         error instanceof EngineRefusal &&
         (error.reason === FILE_NOT_ALLOWED ||
           error.reason === FILE_GONE ||
+          error.reason === CHANGED_WHILE_READ ||
           error.reason === FILE_UNREADABLE)
       ) {
         return {
           status: "failed",
           message: error.reason,
-          retryable: error.reason === FILE_UNREADABLE,
+          retryable: error.reason === FILE_UNREADABLE || error.reason === CHANGED_WHILE_READ,
         };
       }
       throw error;
     }
     hold();
     // Pieces of a file that changed between reads would join into a file that never was.
-    if (facts && (piece.size !== facts.size || piece.changedAt !== facts.updatedAt))
-      return { status: "failed", message: CHANGED_WHILE_READ };
+    first ??= piece;
+    if (!sameWrite(first, piece)) return { status: "failed", message: CHANGED_WHILE_READ };
     facts = {
       name: shown(piece.name),
       path: asked.path!,
@@ -391,10 +402,13 @@ async function readFile(
       return { status: "cannot-show", facts, limit };
     }
     const bytes = fromBase64(piece.bytes);
-    if (bytes === null) return { status: "failed", message: NOT_READ };
+    if (bytes === null || piece.offset !== at) return { status: "failed", message: NOT_READ };
     parts.push(bytes);
     at += bytes.length;
-    if (piece.done || bytes.length === 0) break;
+    if (piece.done || bytes.length === 0) {
+      if (at !== piece.size) return { status: "failed", message: NOT_READ };
+      break;
+    }
   }
   const data = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
   let at = 0;
@@ -451,13 +465,15 @@ export async function workFileForSave(
     async *pieces() {
       for (let at = 0; ;) {
         const piece = await read(at);
-        if (piece.size !== facts.size || piece.changedAt !== facts.changedAt)
-          throw new Error(CHANGED_WHILE_READ);
+        if (!sameWrite(facts, piece)) throw new Error(CHANGED_WHILE_READ);
         const bytes = piece.bytes === null ? null : fromBase64(piece.bytes);
         if (bytes === null || piece.offset !== at) throw new Error(NOT_READ);
         if (bytes.length > 0) yield bytes;
         at += bytes.length;
-        if (piece.done || bytes.length === 0) return;
+        if (piece.done || bytes.length === 0) {
+          if (at !== facts.size) throw new Error(NOT_READ);
+          return;
+        }
       }
     },
   };

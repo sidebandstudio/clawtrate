@@ -206,6 +206,22 @@ describe("#6228: a steer Codex answered and hasn't taken", () => {
     expect(play.events.of("turn_ended").map(({ outcome }) => outcome)).toEqual(["finished"]);
   });
 
+  it("#7816: says it was taken as Codex takes it, after the run's own answer and before the next", async () => {
+    const e = await running(steered(...AFTER));
+    const order: string[] = [];
+    e.session.subscribe((event) => {
+      if (event.type === "message" && !event.streaming) order.push(event.text);
+    });
+    const text = recordedText(RECORDED, "turn/steer");
+    void e.session.steerTurn({ text, taken: () => order.push("taken") });
+    await e.play.events.until(closed);
+    expect(order).toEqual([
+      "steering fixture initial response",
+      "taken",
+      "steering fixture observed",
+    ]);
+  });
+
   it("#6228: was surely not taken when Codex ends first", async () => {
     const { at, play } = await sent(...ANSWERED, EXIT);
     await play.events.until(closed);

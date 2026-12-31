@@ -1,3 +1,4 @@
+import { SignInButton } from "../../setup/SignInButton.tsx";
 import { useMemo, useState, useSyncExternalStore } from "react";
 import { useBridge } from "../../bridge.tsx";
 import { appearanceStore } from "../store.ts";
@@ -68,7 +69,10 @@ export function ThemeExchangeRow({ turn }: { turn: ThemeExchange }) {
               {turn.undo ? (
                 <ChangedReply turn={turn} undo={turn.undo} />
               ) : (
-                <span role={turn.failed ? "alert" : "status"}>{turn.reply}</span>
+                <span role={turn.failed ? "alert" : "status"}>
+                  {turn.reply}
+                  {turn.signIn && <SignInButton subscription={turn.signIn} />}
+                </span>
               )}
             </div>
           </div>

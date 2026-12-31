@@ -2,7 +2,8 @@
 // stays, opening its own task. Made-up bots.
 import type { Bot, Task, TaskAsking } from "@clawtrate/core";
 import { createElement } from "react";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { ABOVE_WAITS_MS } from "../src/held-order.ts";
 import { needsYouRows } from "../src/needs-you/fold.ts";
 import { NeedsYou } from "../src/needs-you/NeedsYou.tsx";
 import { act, create, setUpRailWorld } from "./rail-harness.ts";
@@ -30,10 +31,11 @@ const page = () => globalThis.document as unknown as { activeElement: unknown };
 async function list() {
   const went: string[] = [];
   let left = 0;
+  const at = { pointing: false, dragging: false };
   const drawn = (moss: Task[], lark: Task[]) =>
     createElement(NeedsYou, {
       open: needsYouRows(BOTS, { moss, lark }),
-      ...{ on: undefined, asked: false },
+      ...{ on: undefined, asked: false, ...at },
       onOpen: (botId: string, key: string) => went.push(`${botId}/${key}`),
       onLeft: () => void (left += 1),
     });
@@ -66,7 +68,7 @@ async function list() {
     return at && String(at.label).split("?")[0];
   };
   return {
-    ...{ went, rows, focused, shown, left: () => left },
+    ...{ at, went, rows, focused, shown, left: () => left },
     show: (moss: Task[], others = lark) => act(() => tree.update(drawn(moss, others))),
     says: () => rows().map((row) => String(row.props["aria-label"]).split("?")[0]),
     waiting: () =>
@@ -99,6 +101,48 @@ it("#6763: the next request of the same task takes the answered one's place, and
   await show([task("moss", "done")], [task("lark", "done")]);
   expect(says()).toEqual([]);
   expect(waiting()).toEqual([]);
+});
+
+it("#7423: a request that comes or goes waits while the person points at the list, a second at most", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+  const { at, says, show } = await list();
+  const both = ["Approval: Send the shelf list to Lark", "Question: Which crate"];
+  at.pointing = true;
+  await show([task("moss", "done")]);
+  expect(says()).toEqual(both);
+  await wait(ABOVE_WAITS_MS - 1);
+  expect(says()).toEqual(both);
+  await wait(1);
+  expect(says()).toEqual(["Question: Which crate"]);
+  // One that comes waits as well, and shows at once when the pointer leaves.
+  await show([task("moss", "waiting", HANDOFF)]);
+  expect(says()).toEqual(["Question: Which crate"]);
+  at.pointing = false;
+  await show([task("moss", "waiting", HANDOFF)]);
+  expect(says()).toEqual(both);
+  // The very first one too: nothing stands above the bots until then.
+  await show([], []);
+  expect(says()).toEqual([]);
+  at.pointing = true;
+  await show([task("moss", "waiting", HANDOFF)], []);
+  expect(says()).toEqual([]);
+  await wait(ABOVE_WAITS_MS);
+  expect(says()).toEqual(both.slice(0, 1));
+});
+
+it("#7423: while a bot is dragged nothing comes or goes above the bots, however long it takes", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const { at, says, show } = await list();
+  at.dragging = true;
+  await show([]);
+  await act(() => void vi.advanceTimersByTime(ABOVE_WAITS_MS * 10));
+  expect(says()).toHaveLength(2);
+  at.dragging = false;
+  await show([]);
+  expect(says()).toEqual(["Question: Which crate"]);
 });
 
 it("#6763: when the request under the keyboard is answered elsewhere, the keyboard is on the one in its place", async () => {

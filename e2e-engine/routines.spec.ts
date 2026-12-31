@@ -555,7 +555,7 @@ test("F-190: a done run leaves later replies in its chat", async ({ page }) => {
   const composer = page.getByTestId("composer-input");
   await composer.fill("Ask a question");
   await composer.press("Enter");
-  await page.getByRole("radio", { name: /North bed/ }).click();
+  await page.getByRole("button", { name: /North bed/ }).click();
   const later = "Watered the bed you chose.";
   await expect(page.getByTestId("transcript")).toContainText(later);
   await composer.fill("hand over AGENTS.md");

@@ -17,6 +17,30 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { MACHINES_WORDS } from "../src/setup/machine-words.ts";
 import { WorkPage } from "../src/setup/WorkMachines.tsx";
 
+it("#8362: Move says which of a bot's skills and given files stay where they are, only when known", () => {
+  const lead = (stays?: { skills: boolean; files: boolean }, worksOn?: string) =>
+    moveSheet({
+      bot: { id: "otto", name: "Otto", ...(worksOn && { worksOn }) },
+      to: "m1",
+      machines: [{ id: "m1", name: "Studio", connected: true, lastSeenAt: 0 }],
+      accounts: { accounts: [], bindings: [] },
+      connection: { computer: "this Mac", canManage: true },
+      picked: undefined,
+      stays,
+    }).lead;
+  const base = lead();
+  expect(base).toMatch(/working files stay on this Mac\.$/);
+  expect(lead({ skills: false, files: false })).toBe(base);
+  expect(lead({ skills: true, files: false })).toBe(`${base} Its skills stay where they are.`);
+  expect(lead({ skills: false, files: true })).toBe(
+    `${base} The files you gave it stay where they are.`,
+  );
+  expect(lead({ skills: true, files: true })).toBe(
+    `${base} Its skills and the files you gave it stay where they are.`,
+  );
+  expect(lead({ skills: true, files: true }, "m1")).toBe(lead(undefined, "m1"));
+});
+
 const MAIL = "mcp__mail__send";
 const sheet = (bot: Partial<Bot>, tooOldToAsk?: string[]) => {
   const agent = { agent: "claude", state: "ready", ...(tooOldToAsk && { tooOldToAsk }) } as const;

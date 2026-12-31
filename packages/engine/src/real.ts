@@ -12,6 +12,7 @@ import {
 } from "@clawtrate/agents";
 import { withInstallerFolders } from "./agents/installers.ts";
 import { ENGINE_CHAT, type ChatServiceConfig } from "./chat/service-config.ts";
+import { macSerial, type ReadComputer } from "./copied.ts";
 import { pushUrlFrom } from "./devices/push.ts";
 import type { ImportFrom } from "./import/work.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -76,6 +77,8 @@ export interface RealEngineOptions {
   chat?: ChatServiceConfig;
   /** The person's Trash on this computer, where a bot deleted for good goes. */
   trash: TrashPlace;
+  /** By what the engine finds that its home was copied from another Mac; a Mac's alone. */
+  serial?: ReadComputer;
 }
 
 /**
@@ -95,5 +98,6 @@ export function realEngineOptions(env: NodeJS.ProcessEnv): RealEngineOptions {
     ...(push.url === undefined ? {} : { pushUrl: push.url }),
     ...(push.unusable && { pushUnusable: true }),
     ...(ENGINE_CHAT && { chat: ENGINE_CHAT }),
+    ...(process.platform === "darwin" && { serial: macSerial }),
   };
 }
