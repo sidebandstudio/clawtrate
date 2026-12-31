@@ -921,7 +921,7 @@ describe("the iOS app", () => {
       await picturedSteps("free-models", [
         waitFor({ id: "first-bot-name" }, 120_000),
         { runFlow: { when: { visible: "Continue" }, commands: [tap("Continue")] } },
-        waitFor(use("first-bot-free-models-use"), 60_000),
+        waitFor(use("setup-free-models-use"), 60_000),
         see(line),
         still,
         capture("free-models-first-bot", "light"),
@@ -937,7 +937,7 @@ describe("the iOS app", () => {
       // New bot is on Home's list, which a first bot isn't: one bot, on an agent not there.
       await engineBots(free.url, free.credential, ["Pip"]);
       open(false);
-      const newBotUse = use("new-bot-free-models-opencode:opencode-use");
+      const newBotUse = use("setup-free-models-use");
       await picturedSteps("free-models-new-bot", [
         waitFor({ id: "new-bot-open" }, 120_000),
         tap({ id: "new-bot-open" }),
@@ -10933,6 +10933,15 @@ describe("the iOS app", () => {
               scrollUntilVisible: {
                 element: fast,
                 direction: "DOWN",
+                timeout: SETTINGS_SCROLL_MS,
+                centerElement: true,
+              },
+            },
+            // At the largest text size a swipe down can carry it past the middle, under the header.
+            {
+              scrollUntilVisible: {
+                element: fast,
+                direction: "UP",
                 timeout: SETTINGS_SCROLL_MS,
                 centerElement: true,
               },
