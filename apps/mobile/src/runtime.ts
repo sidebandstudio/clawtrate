@@ -164,6 +164,8 @@ export const OTHER_WAY_MS = 5_000;
 let runtime: Runtime | null = null;
 let generation = 0;
 const machines = createStore<readonly Runtime[]>([]);
+/** The computer whose ended session just left the list, until the app has said so. */
+export const lostMachine = createStore<Runtime | null>(null);
 let arrangements: Arrangements;
 const phoneReads = createReadsForget(READS_STORE);
 const shownListeners = new Set<() => void>();
@@ -361,7 +363,10 @@ function createRuntime(
         .forget(joined)
         .then(() => {
           keepMachine(READS_STORE, scope!, null);
-          if (machines.get().length > 1) removeMachine(ios, shown);
+          if (machines.get().length > 1) {
+            removeMachine(ios, shown);
+            lostMachine.set(shown);
+          }
         })
         .catch(() => {
           // The list's own subscription below skips an ended machine.

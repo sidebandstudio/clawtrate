@@ -262,6 +262,7 @@ export type FirstBotDraft = {
 type KeptNewBot = { draft: NewBotDraft; v1: string | null };
 
 export type DraftPreview = { text: string; at: number };
+export type Unsent = { chats: number; unsaved: boolean };
 
 type LiveFiles = {
   boxes: ReadonlyMap<string, unknown>;
@@ -319,6 +320,11 @@ export type Drafts = {
   questions: QuestionDrafts;
   revision(): number;
   list(engineId: string | null): Map<string, DraftPreview>;
+  /**
+   * What `forget` would delete of what was typed: the chats with words or files, and whether a bot's
+   * or routine's form is open. Null while the kept drafts can't be read.
+   */
+  unsent(): Promise<Unsent | null>;
   lastBot(engineId: string | null): string | null;
   started(engineId: string, botId: string): void;
   /** Returns the field to edit. A destination's own saved draft stays separate until Back. */
@@ -1484,6 +1490,21 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
           rows.set(taskOf(key), { text, at: edited.get(key) ?? 0 });
       }
       return rows;
+    },
+    async unsent() {
+      await reload().catch(() => {});
+      if (!read && !forgotten) return null;
+      const keys = [
+        ...[...order].filter((key) => get(key).trim() || answerOf(answers.get(key))?.aside),
+        ...[...files].flatMap(([key, list]) => (list.length ? [key] : [])),
+        ...held.map(({ key }) => key),
+        ...[...edits.values()].map(({ key }) => key),
+        ...questions.kept().map(([place]) => place),
+      ];
+      return {
+        chats: new Set(keys.map((key) => fieldTask(key) ?? taskOf(key))).size,
+        unsaved: routines.size + newBots.size + firstBots.size > 0,
+      };
     },
     lastBot: (engineId) => (last?.engineId === engineId ? last.botId : null),
     started: (engineId, botId) => {

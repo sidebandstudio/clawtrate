@@ -3,6 +3,8 @@
 import type { SetupCodeProblem } from "../engine-join.ts";
 import type { ConnectionState } from "@clawtrate/core";
 import { gatewayLabel } from "../../../../packages/ui/src/format.ts";
+import { MACHINES_WORDS } from "../../../../packages/ui/src/setup/machine-words.ts";
+import type { Unsent } from "../drafts.ts";
 
 export const PRODUCT_NAME = "Clawtrate";
 export const SLOGAN = "Your agents, orchestrated.";
@@ -88,12 +90,19 @@ export const ENGINE_CODE_WORDS = {
   forget: "Forget this computer",
   forgetTitle: (computer: string) => `Forget ${computer}?`,
   forgetMessage: "This iPhone will need a new setup code to connect again.",
-  forgetEntries: (count: number | null) =>
-    count === null
-      ? " You may lose app entries waiting to be saved."
-      : count === 0
-        ? ""
-        : ` ${count} unsaved app ${count === 1 ? "entry" : "entries"} will be lost.`,
+  /** After either message, while something typed for its bots goes too; null for what can't be read. */
+  forgetTyped: (drafts: Unsent | null, entries: number | null) => {
+    const { chats, unsaved } = drafts ?? { chats: 0, unsaved: false };
+    const unread = [
+      ...(drafts === null ? ["unsent words"] : []),
+      ...(entries === null ? ["app entries waiting to be saved"] : []),
+    ];
+    return (
+      (chats || entries || unsaved
+        ? ` ${MACHINES_WORDS.removeTyped({ chats, entries: entries ?? 0, unsaved }, "this iPhone")}`
+        : "") + (unread.length ? ` You may lose ${unread.join(" and ")}.` : "")
+    );
+  },
   forgetChoice: "Forget",
   forgetting: "Forgetting…",
   forgetFailed: "Could not forget this computer",

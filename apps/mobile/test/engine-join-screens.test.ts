@@ -14,6 +14,7 @@ import {
 } from "@clawtrate/core";
 import { BackIcon } from "../src/components/icons.tsx";
 import { KeyboardPadding } from "../src/components/KeyboardPadding.tsx";
+import { createDrafts } from "../src/drafts.ts";
 import { createOpenApps } from "../src/open-apps.ts";
 import { memoryStorage } from "./fixtures/waits.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -126,6 +127,7 @@ async function draw(screen: ReactElement, runtime: Partial<Runtime>) {
         {
           value: {
             redact: (text: string) => text,
+            drafts: createDrafts(memoryStorage()),
             openApps: { waitingEntries: async () => 0 },
             ...runtime,
           } as Runtime,
@@ -862,8 +864,14 @@ describe("the engine's connection screens", () => {
   });
 
   it.each([
-    [false, "1 unsaved app entry will be lost."],
-    [true, "3 unsaved app entries will be lost."],
+    [
+      false,
+      "1 unsaved app entry will be deleted from this iPhone. To keep any, go back and copy them first.",
+    ],
+    [
+      true,
+      "3 unsaved app entries will be deleted from this iPhone. To keep any, go back and copy them first.",
+    ],
   ])(
     "#7835: Forget counts this computer's waiting entries before connecting (%s)",
     async (destructive, warning) => {
@@ -899,6 +907,49 @@ describe("the engine's connection screens", () => {
       expect(keychain.data.size).toBe(2);
     },
   );
+
+  it("#0000: Forget says that unsent words and files in this computer's chats go with it", async () => {
+    const kept = memoryStorage();
+    const before = createDrafts(kept);
+    await before.ready;
+    before.set("engine-1|beds", "Water at dawn");
+    before.setFiles("engine-1|beds", [
+      { copy: "plan", name: "plan.txt", mimeType: "text/plain", bytes: 4, at: 1 },
+    ]);
+    before.setFiles("engine-1|paths", [
+      { copy: "map", name: "map.txt", mimeType: "text/plain", bytes: 4, at: 1 },
+    ]);
+    before.set("engine-1|empty", "");
+    await before.saveBeforePairing();
+    // After a relaunch, before the computer answers.
+    const drafts = createDrafts(kept);
+    const renderer = await draw(createElement(ForgetComputer, { computer: "Garden Mac" }), {
+      ...engine,
+      drafts,
+      openApps: { waitingEntries: async () => 1 } as unknown as Runtime["openApps"],
+    });
+    await press(renderer, "forget-computer");
+    expect(sheets.shown[0]!.options.message).toBe(
+      "This iPhone will need a new setup code to connect again. Unsent words or files in 2 chats and 1 unsaved app entry will be deleted from this iPhone. To keep any, go back and copy them first.",
+    );
+    expect(forget).not.toHaveBeenCalled();
+
+    await drafts.forget();
+    expect(await drafts.unsent()).toEqual({ chats: 0, unsaved: false });
+  });
+
+  it("#0000: Forget says unsent words may go while the kept ones can't be read", async () => {
+    const locked = memoryStorage();
+    vi.spyOn(locked, "get").mockRejectedValue(new Error("locked"));
+    const renderer = await draw(createElement(ForgetComputer, { computer: "Garden Mac" }), {
+      ...engine,
+      drafts: createDrafts(locked),
+    });
+    await press(renderer, "forget-computer");
+    expect(sheets.shown[0]!.options.message).toBe(
+      "This iPhone will need a new setup code to connect again. You may lose unsent words.",
+    );
+  });
 
   it("#7835: Forget on an ended session omits entries already removed from this iPhone", async () => {
     const writes = JSON.stringify([{ id: "one", change: { values: [] } }]);
