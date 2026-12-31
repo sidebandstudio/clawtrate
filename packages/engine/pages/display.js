@@ -383,7 +383,7 @@
     const next = new Map();
     let count = 0;
     function visit(item, depth, inSvg) {
-      if (++count > 5000 || depth > 64) throw Error();
+      if (++count > (asApp ? 250_000 : 5000) || depth > 64) throw Error();
       if (typeof item === "string") return document.createTextNode(item);
       const [id, rawTag, values, children, fields] = item;
       const tag = inSvg ? svgNames.get(rawTag.toLowerCase()) : rawTag;
@@ -1264,11 +1264,12 @@
       if (msg.kept) {
         const kept = pageValuesOf(msg.kept);
         if (kept) {
-          wrote = keepsValues;
-          if (!synced) tell({ kept });
+          const full = msg.full === true;
+          if (!full) wrote = keepsValues;
+          if (!synced) tell({ kept, ...(full && { full }) });
           const field = nodes.get(msg.field);
           // shortcut: a page that writes something else as a choice changes loses that choice to a restart, ask the page itself once that happens to somebody
-          if (keepsValues && field?.matches(choice) && edits.get(field) === msg.edit)
+          if (!full && keepsValues && field?.matches(choice) && edits.get(field) === msg.edit)
             checkFields(field);
         }
       }
@@ -1318,7 +1319,7 @@
       }
       if (typeof msg.tree === "string") {
         try {
-          if (msg.tree.length > 1500000) throw Error();
+          if (msg.tree.length > (asApp ? 20_000_000 : 1_500_000)) throw Error();
           if (msg.tree !== serial) {
             draw(msg.tree);
             serial = msg.tree;

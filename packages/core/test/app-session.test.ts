@@ -6,6 +6,7 @@ import {
   hasQueuedAppWrites,
   mergePageValues,
   PAGE_CHANGED,
+  PAGE_FULL,
   PAGE_UPDATE,
   type PageValues,
   initialState,
@@ -525,6 +526,34 @@ describe("what a page writes", () => {
     session.retry();
     await settled();
     expect(engine.values).toEqual([["a", "2"]]);
+  });
+
+  it("#8782: a page without room for its last change says so until one fits", async () => {
+    const { page: here, engine, session } = await opened({}, { values: [["days", "1"]] });
+    here.frame.receive({ kept: [["days", "1"]], full: true });
+    expect(session.state.why).toBe(PAGE_FULL);
+    here.frame.receive({
+      kept: [
+        ["days", "1"],
+        ["last", "2"],
+      ],
+      full: true,
+    });
+    await settled();
+    expect(engine.values).toEqual([
+      ["days", "1"],
+      ["last", "2"],
+    ]);
+    expect(session.state.why).toBe(PAGE_FULL);
+    here.frame.receive({
+      kept: [
+        ["days", "2"],
+        ["last", "2"],
+      ],
+      full: false,
+    });
+    await settled();
+    expect(session.state).toMatchObject({ why: null, unsaved: 0 });
   });
 
   it("#6634: a short confirming read has to reach the add before the next write", async () => {
