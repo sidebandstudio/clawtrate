@@ -31,6 +31,8 @@ const ENV = {
 export interface Started {
   readonly launch: ProgramLaunch;
   exit(code: number): void;
+  /** The system wouldn't start it. */
+  refuse(): void;
   ended: number;
   /** Of one the engine talks with: prints a line, and what it was written. */
   print(line: string): void;
@@ -74,6 +76,7 @@ export function windowsComputer({
     const child: Started = {
       ...{ launch, ended: 0, written: [] },
       exit: (code) => end.resolve({ code, signal: null, started: true }),
+      refuse: () => end.resolve({ code: null, signal: null, started: false }),
       print(line) {
         const picked = pick(line);
         if (picked !== undefined) said.resolve(picked);

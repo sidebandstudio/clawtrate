@@ -51,6 +51,8 @@ export interface WindowsReady {
   failed(end: SetUpEnd): Reason | undefined;
   /** Whether it is still protected as it was checked: asked right before its start. */
   isHeld?(): boolean;
+  /** Why it failed when Windows wouldn't start it; `cannot-start` when not given. */
+  readonly notStarted?: Reason;
   /** Lets go of what kept it as it was checked: called once, after its start or if none comes. */
   release?(): void;
 }
@@ -450,7 +452,8 @@ export async function installOnWindows(
     engine.step("place");
     engine.began();
     const end = await ends;
-    if (end !== undefined) return end.started ? (got.failed(end) ?? "ran") : "cannot-start";
+    if (end !== undefined)
+      return end.started ? (got.failed(end) ?? "ran") : (got.notStarted ?? "cannot-start");
     const sure = await endAll();
     return closing.aborted ? "cannot-start" : sure ? "too-long" : "timed-out";
   } catch {

@@ -104,27 +104,31 @@ async function download(at: WindowsAttempt, { url, size }: Program, path: string
 
 /** The check's word for a program it checked and holds. */
 const HELD = "held";
-/** The words it says for a reason. Without a word, or with any other, the program isn't genuine. */
+/**
+ * The words it says for a reason. Without a word, or with any other, nothing is known of the
+ * program: this PC didn't let it be checked, and whoever manages the PC has to allow that.
+ */
 const REFUSED = new Map([
   ["broken", "download-failed"],
-  ["blocked", "blocked-by-policy"],
+  ["not-theirs", "not-genuine"],
 ] as const);
 
 /**
  * The check's code, run in the install's folder: fixed text but for the checksum, with single quotes
- * only and no path in it, as a folder can have any name. An error ends it without a word. A policy that limits PowerShell's language leaves it nothing to check with. Its input ends
+ * only and no path in it, as a folder can have any name. An error ends it without a word, and so does
+ * a policy that limits PowerShell's language, as that leaves it nothing to check with. Its input ends
  * when the engine does, however that ends, and then it lets go.
  */
 export const checkCode = (publisher: string, checksum: string): string =>
   [
     "$ErrorActionPreference='Stop'",
-    "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {'blocked'; exit}",
+    "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {exit}",
     `$file=[IO.Path]::Combine([Environment]::CurrentDirectory,'${PROGRAM}')`,
     "$open=[IO.File]::Open($file,'Open','Read','Read')",
     "$sum=[BitConverter]::ToString([Security.Cryptography.SHA256CryptoServiceProvider]::new().ComputeHash($open)).Replace('-','')",
     `if ($sum -ne '${checksum}') {'broken'; exit}`,
     "$signed=Get-AuthenticodeSignature -LiteralPath $file",
-    `if ($signed.Status -ne 'Valid' -or $signed.SignerCertificate.GetNameInfo('SimpleName',$false) -cne '${publisher}') {exit}`,
+    `if ($signed.Status -ne 'Valid' -or $signed.SignerCertificate.GetNameInfo('SimpleName',$false) -cne '${publisher}') {'not-theirs'; exit}`,
     `'${HELD}'`,
     "[void][Console]::In.ReadLine()",
   ].join("\n");
@@ -155,11 +159,13 @@ export const claudeInstall = (publisher: string): WindowsInstall => ({
     const cancel = at.after(CHECK_MS, () => void check.end());
     const said = await check.address;
     cancel();
-    if (said !== HELD) return REFUSED.get(said as "broken") ?? "not-genuine";
+    if (said !== HELD) return REFUSED.get(said as "broken") ?? "blocked-by-policy";
     return {
       launch: { command: path, args: ["install", "latest"] },
       failed: ({ code: ended }) => (ended === 0 ? undefined : "installer-failed"),
       isHeld: () => holds,
+      // It was just checked, so what keeps it from starting is this PC.
+      notStarted: "blocked-by-policy",
       release: () => void check.write("\n"),
     };
   },

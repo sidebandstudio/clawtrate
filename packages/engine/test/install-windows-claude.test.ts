@@ -67,6 +67,16 @@ async function* parts(wait?: Promise<void>, end = PROGRAM.length) {
 const computer = (made = maker()) =>
   Object.assign(windowsComputer({ installs: { claude: installClaude }, get: made.get }), { made });
 
+/** What the install answers; or what it started, when that is `program`, which it never should. */
+const unlessStarted = <Answer>(pc: ReturnType<typeof computer>, program: string, answer: Answer) =>
+  Promise.race([
+    answer,
+    pc.begun(program).then(
+      ({ launch }) => ({ started: launch.command }),
+      () => answer,
+    ),
+  ]);
+
 describe("Claude Code's install on Windows", () => {
   it("#2109: runs the maker's program itself, once Windows' check holds it, and lets go after its start", async () => {
     const pc = computer();
@@ -98,16 +108,16 @@ describe("Claude Code's install on Windows", () => {
 
   it.each([
     ["broken", "download-failed"],
-    ["blocked", "blocked-by-policy"],
-    ["NotSigned", "not-genuine"],
-    [undefined, "not-genuine"],
+    ["not-theirs", "not-genuine"],
+    ["something else", "blocked-by-policy"],
+    [undefined, "blocked-by-policy"],
   ] as const)("#2109: when the check says %s, the program never runs: %s", async (word, reason) => {
     const pc = computer();
     const answer = pc.install("claude");
     const check = await pc.begun(POWERSHELL);
     if (word === undefined) check.exit(1);
     else check.print(word);
-    expect(await answer).toEqual({ result: "failed", reason });
+    expect(await unlessStarted(pc, "claude.exe", answer)).toEqual({ result: "failed", reason });
     expect(pc.started).toHaveLength(2);
     expect(pc.left()).toEqual([]);
   });
@@ -117,7 +127,7 @@ describe("Claude Code's install on Windows", () => {
     const answer = pc.install("claude");
     const check = await pc.begun(POWERSHELL);
     pc.clock.advance(CHECK_MS);
-    expect(await answer).toEqual({ result: "failed", reason: "not-genuine" });
+    expect(await answer).toEqual({ result: "failed", reason: "blocked-by-policy" });
     expect(check.ended).toBeGreaterThan(0);
     expect(pc.started).toHaveLength(2);
   });
@@ -132,10 +142,19 @@ describe("Claude Code's install on Windows", () => {
     check.print("held");
     check.exit(1);
     looks.resolve();
-    expect(await Promise.race([answer, pc.begun("claude.exe")])).toEqual({
+    expect(await unlessStarted(pc, "claude.exe", answer)).toEqual({
       ...{ result: "failed", reason: "cannot-start" },
     });
     expect(pc.started).toHaveLength(2);
+    expect(pc.left()).toEqual([]);
+  });
+
+  it("#2109: when Windows won't start the program it checked, whoever manages the PC has to allow it", async () => {
+    const pc = computer();
+    const answer = pc.install("claude");
+    (await pc.begun(POWERSHELL)).print("held");
+    (await pc.begun("claude.exe")).refuse();
+    expect(await answer).toEqual({ result: "failed", reason: "blocked-by-policy" });
     expect(pc.left()).toEqual([]);
   });
 
@@ -144,7 +163,10 @@ describe("Claude Code's install on Windows", () => {
     const answer = pc.install("claude");
     const check = await pc.begun(POWERSHELL);
     check.print("held");
-    (await pc.begun("claude.exe")).exit(3);
+    const program = await pc.begun("claude.exe");
+    // Also when the program is there after all.
+    pc.there.add("claude");
+    program.exit(3);
     expect(await answer).toEqual({ result: "failed", reason: "installer-failed" });
     expect(pc.left()).toEqual([]);
   });
@@ -161,21 +183,49 @@ describe("Claude Code's install on Windows", () => {
     ["a size no program has", sized(2 ** 40), 2],
     ["less than its size", { [AT]: parts(undefined, 20) }, 3],
     ["more than its size", sized(PROGRAM.length - 1), 3],
-    ["another address", { [AT]: { status: 302, location: "https://elsewhere.example/x" } }, 3],
-    [
-      "a list from another address",
-      { [`${RELEASES}/latest`]: { status: 302, location: "https://elsewhere.example/latest" } },
-      1,
-    ],
   ])("#2109: with %s, nothing is checked or run", async (_, changed, asked) => {
     const pc = computer(maker(changed));
-    expect(await pc.install("claude")).toEqual({ result: "failed", reason: "download-failed" });
+    expect(await unlessStarted(pc, POWERSHELL, pc.install("claude"))).toEqual({
+      ...{ result: "failed", reason: "download-failed" },
+    });
     expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS]);
     // It asked no further, and nobody else.
     expect(pc.made.asked).toHaveLength(asked);
     expect(pc.made.asked.filter((url) => !url.startsWith(RELEASES))).toEqual([]);
     expect(pc.left()).toEqual([]);
   });
+
+  const away = { status: 302, location: "https://elsewhere.example/claude" };
+  const open = { status: 302, location: "http://downloads.claude.ai/claude-code-releases/other" };
+  const LIST = `${RELEASES}/9.8.7/manifest.json`;
+  it.each<[string, string, Record<string, Answer>, asked: string[]]>([
+    ["newest version", "another host", { [`${RELEASES}/latest`]: away }, []],
+    ["newest version", "http", { [`${RELEASES}/latest`]: open }, []],
+    ["list", "another host", { [LIST]: away }, [LIST]],
+    ["list", "http", { [LIST]: open }, [LIST]],
+    ["program", "another host", { [AT]: away }, [LIST, AT]],
+    ["program", "http", { [AT]: open }, [LIST, AT]],
+    [
+      "list, after a redirect to its maker's own address,",
+      "another host",
+      {
+        [LIST]: { status: 302, location: `${RELEASES}/moved.json` },
+        [`${RELEASES}/moved.json`]: away,
+      },
+      [LIST, `${RELEASES}/moved.json`],
+    ],
+  ])(
+    "#2109: a %s that redirects to %s isn't followed there, and nothing is checked or run",
+    async (_, _to, changed, asked) => {
+      const pc = computer(maker(changed));
+      expect(await unlessStarted(pc, POWERSHELL, pc.install("claude"))).toEqual({
+        ...{ result: "failed", reason: "download-failed" },
+      });
+      expect(pc.made.asked).toEqual([`${RELEASES}/latest`, ...asked]);
+      expect(pc.started.map(({ launch }) => launch.command)).toEqual([ICACLS]);
+      expect(pc.left()).toEqual([]);
+    },
+  );
 
   it("#2109: shows how much of the download is there, and ends one that brings nothing for a minute", async () => {
     const pc = computer(maker({ [AT]: parts(new Promise(() => {})) }));
