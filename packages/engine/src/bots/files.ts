@@ -618,7 +618,8 @@ export function writeFile(
           "unavailable",
           "this disk doesn't allow the link needed to add a file safely",
         );
-      if (entry !== undefined) {
+      // A new file can be held too: a program that looks at each new file has it open.
+      if (!fresh) {
         if (code === "EBUSY") throw new BotError("unavailable", asMessage(FILE_HELD));
         if (code === "EACCES" || code === "EPERM") {
           throw new BotError("unavailable", asMessage(FILE_MAY_BE_HELD));

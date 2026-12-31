@@ -1,4 +1,11 @@
-import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from "node:fs";
 import type * as Fs from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -18,6 +25,10 @@ const disk = vi.hoisted(() => ({
   heldOnce: undefined as string | undefined,
   /** What nothing can be looked up at. */
   closed: undefined as string | undefined,
+  /** Where no new file can be made. */
+  noNew: undefined as string | undefined,
+  /** What a link to a new file's name fails with. */
+  linking: undefined as string | undefined,
 }));
 vi.mock("node:fs", async (load) => {
   const fs = await load<typeof Fs>();
@@ -28,6 +39,8 @@ vi.mock("node:fs", async (load) => {
       return fs.lstatSync(...args);
     },
     openSync(...args: Parameters<typeof fs.openSync>) {
+      if (dirname(String(args[0])) === disk.noNew && Number(args[1]) & fs.constants.O_CREAT)
+        throw Object.assign(new Error("not allowed"), { code: "EACCES" });
       const once = args[0] === disk.heldOnce;
       if (once) disk.heldOnce = undefined;
       if (once || args[0] === disk.held) throw Object.assign(new Error("held"), { code: "EBUSY" });
@@ -36,6 +49,10 @@ vi.mock("node:fs", async (load) => {
     rmSync(...args: Parameters<typeof fs.rmSync>) {
       if (args[0] === disk.held) throw Object.assign(new Error("held"), { code: "EBUSY" });
       fs.rmSync(...args);
+    },
+    linkSync(from: Fs.PathLike, to: Fs.PathLike) {
+      if (disk.linking) throw Object.assign(new Error("no link"), { code: disk.linking });
+      fs.linkSync(from, to);
     },
     renameSync(from: Fs.PathLike, to: Fs.PathLike) {
       disk.replacing?.(String(to));
@@ -48,6 +65,8 @@ afterEach(() => {
   disk.held = undefined;
   disk.heldOnce = undefined;
   disk.closed = undefined;
+  disk.noNew = undefined;
+  disk.linking = undefined;
 });
 
 const botId = "bot-1";
@@ -194,6 +213,103 @@ it.each(["MEMORY.md", "AGENTS.md", "skills/notes/SKILL.md"])(
     expect(await saved).toMatchObject({ ok: true, value: { hash: hashText(text) } });
     expect(e.attempts).toEqual([0, 100, 200, 300]);
     expect(e.read()).toBe(text);
+  },
+);
+
+/** Names a held file: another program surely has it, or may have it. */
+const HELD = "Another program has this file open. Close it and try again.";
+const MAY_BE_HELD =
+  "Another program may have this file open. Close it and try again, or check your permission to edit it.";
+
+const NOT_KNOWN = "It isn't known whether this was done. Check before you try again.";
+
+/** `path` isn't there, and taking its place fails with each of `codes` in turn. When that was tried. */
+function newFile(e: Awaited<ReturnType<typeof setUp>>, path: string, ...codes: string[]) {
+  const attempts: number[] = [];
+  disk.replacing = (target) => {
+    if (target !== path) return;
+    expect(existsSync(path)).toBe(false);
+    attempts.push(e.clock.now());
+    const code = codes.shift();
+    if (code) throw Object.assign(new Error(`${code}: rename to ${path}`), { code });
+  };
+  return attempts;
+}
+
+it.each(["USER.md", "skills/tide/SKILL.md", "profile/USER.md"])(
+  "#6117: a new %s waits for another program to let go, and is saved once",
+  async (name) => {
+    const e = await setUp("MEMORY.md");
+    const inProfile = name === "profile/USER.md";
+    const path = inProfile ? join(e.profile, "USER.md") : join(e.botsRoot, botId, name);
+    const attempts = newFile(e, path, "EBUSY", "EPERM", "EACCES");
+    const saved = inProfile
+      ? e.peer.call("profile.memory.add", { text: "Likes tea." })
+      : e.peer.call("bot.file.write", { botId, name, text, hash: null });
+    await e.ping();
+    for (let n = 0; n < 3; n++) {
+      // Nothing half made stays beside it.
+      expect(readdirSync(dirname(path)).filter((each) => each.includes("USER.md."))).toEqual([]);
+      e.clock.advance(100);
+    }
+    expect(await saved).toMatchObject({ ok: true });
+    expect(attempts).toEqual([0, 100, 200, 300]);
+    expect(readFileSync(path, "utf8")).toBe(inProfile ? "- Likes tea.\n" : text);
+  },
+);
+
+it.each([
+  ["EBUSY", HELD],
+  ["EPERM", MAY_BE_HELD],
+  ["EACCES", MAY_BE_HELD],
+])("#6117: a new file still held with %s after half a second says so", async (code, reason) => {
+  const e = await setUp("MEMORY.md");
+  const path = join(e.botsRoot, botId, "USER.md");
+  const attempts = newFile(e, path, ...Array<string>(6).fill(code));
+  const payload = { botId, name: "USER.md", text, hash: null };
+  const saved = e.peer.call("bot.file.write", payload);
+  await e.ping();
+  for (let n = 0; n < 5; n++) e.clock.advance(100);
+  expect(await saved).toMatchObject({ ok: false, reason });
+  expect(attempts).toEqual([0, 100, 200, 300, 400, 500]);
+  expect(existsSync(path)).toBe(false);
+  expect(e.files()).toEqual(e.original);
+  expect(await e.answered(e.peer.call("bot.file.write", payload))).toMatchObject({ ok: true });
+});
+
+it("#6117: a new file in a folder that allows none, or on a full disk, is refused at once as before", async () => {
+  const e = await setUp("MEMORY.md");
+  const path = join(e.botsRoot, botId, "USER.md");
+  const save = () => e.peer.call("bot.file.write", { botId, name: "USER.md", text, hash: null });
+  const attempts = newFile(e, path, "ENOSPC");
+  disk.noNew = dirname(path);
+  expect(await e.answered(save())).toMatchObject({ ok: false, reason: "Bot bot-1: EACCES." });
+  expect(attempts).toEqual([]);
+  disk.noNew = undefined;
+  expect(await e.answered(save())).toMatchObject({
+    ok: false,
+    reason: "The computer your bots live on is full. Make some room there, then try again.",
+  });
+  expect(attempts).toEqual([0]);
+  expect(e.files()).toEqual(e.original);
+});
+
+it.each([
+  ["EPERM", "This disk doesn't allow the link needed to add a file safely."],
+  ["EBUSY", NOT_KNOWN],
+  ["EACCES", NOT_KNOWN],
+])(
+  "#6117: a file added only under a free name is refused with %s as before",
+  async (code, reason) => {
+    const e = await setUp("MEMORY.md");
+    disk.linking = code;
+    const file = { botId, name: "trip.txt", text, onlyNew: true };
+    expect(await e.answered(e.peer.call("bot.reference.add", file))).toMatchObject({
+      ok: false,
+      reason,
+    });
+    disk.linking = undefined;
+    expect(await e.answered(e.peer.call("bot.reference.add", file))).toMatchObject({ ok: true });
   },
 );
 
