@@ -9,7 +9,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { startEngine } from "../src/index.ts";
 import { MAX_TASKS_PER_TURN } from "../src/tools/tool.ts";
 import { fitHandoff, HANDOFF_MESSAGE_CHARS } from "../src/turns/handoff.ts";
-import { wordsMayManage } from "../src/turns/speaker.ts";
+import { asksForWords, carriedFrom, ownersTurn, wordsMayManage } from "../src/turns/speaker.ts";
 import { MAX_REPLY_CHARS } from "../src/tools/message-bot.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { testRecord } from "./helpers.ts";
@@ -134,10 +134,14 @@ async function engine() {
   /** The task as an app is shown it now. */
   const shown = async (taskId: string) => {
     peer.send({ t: "follow", stream: "task", taskId });
-    const { turns, messages } = await until((each) => each.t === "task.snapshot");
+    const { turns, messages, requests } = await until((each) => each.t === "task.snapshot");
     peer.send({ t: "unfollow", stream: "task", taskId });
     const cameBack = (messages as Frame[]).filter((each) => each.fromBot === "june");
-    return { turns: turns as { id: string; status: string }[], cameBack };
+    return {
+      turns: turns as { id: string; status: string }[],
+      requests: requests as Frame[],
+      cameBack,
+    };
   };
   const became = (taskId: string, turnId: string, status: string) =>
     vi.waitFor(async () =>
@@ -212,6 +216,16 @@ async function engine() {
 }
 
 const HOLD: ScriptStep = { type: "pause", ms: 1 };
+/** A command to allow, with a yes the agent's program goes on using for its session. */
+const LISTS = {
+  ...{ type: "ask", id: "lists", kind: "approval", prompt: "git status" },
+  options: [
+    { id: "accept", label: "Allow" },
+    { id: "acceptForSession", label: "Allow for this session" },
+    { id: "decline", label: "Decline" },
+  ],
+  action: { kind: "command", command: "git status", exact: true },
+} satisfies ScriptStep;
 
 /** A team's chat in which `count` answers wait: they came while Pip was at work, then a Stop. */
 async function stoppedChat(count: number) {
@@ -288,21 +302,80 @@ it("#8946: a run tried again after a usage limit is given the same answers again
   expect(await e.gives(task)).toMatchObject({ answers: [], wait: 0 });
 });
 
-it("#8946: a Member's words in an answer that waits hold the run that is given it, not the one before", async () => {
-  const { e, chat } = await stoppedChat(7);
-  await e.restart((open) => {
-    open.exec(`INSERT INTO people (id, name, role, added_at) VALUES ('kit', 'Kit', 'member', 1)`);
-    open.exec(`UPDATE messages SET person_id = 'kit', allowed = 'operate'
-      WHERE from_task IS NOT NULL AND text LIKE 'Answer 7:%'`);
-  });
-  const [before, given] = [await e.gives(chat), await e.gives(chat)];
-  expect([before.answers, given.answers]).toEqual([upTo(5), [6, 7]]);
+/** Answer 7 holds the words of Kit, a Member of the team. */
+const sevenFromKit = (open: DatabaseSync) => {
+  open.exec(`INSERT INTO people (id, name, role, added_at) VALUES ('kit', 'Kit', 'member', 1)`);
+  open.exec(`UPDATE messages SET person_id = 'kit', allowed = 'operate'
+    WHERE from_task IS NOT NULL AND text LIKE 'Answer 7:%'`);
+};
+
+/** What the words of each of these runs let it do, once the engine is closed. */
+async function limits(e: Awaited<ReturnType<typeof engine>>, turnIds: string[]) {
   await e.stop();
   const record = testRecord(join(e.home, "record.sqlite"));
   onTestFinished(() => record.close());
-  const may = ({ turnId }: { turnId: string }) =>
-    record.view((state) => wordsMayManage(state, turnId));
-  expect([may(before), may(given)]).toEqual([true, false]);
+  return turnIds.map((turnId) =>
+    record.view((state) => ({
+      manages: wordsMayManage(state, turnId),
+      asks: asksForWords(state, turnId),
+      owners: ownersTurn(state, turnId),
+      carries: carriedFrom(state, turnId)?.allowed,
+    })),
+  );
+}
+const HELD = { manages: false, asks: true, owners: false, carries: "operate" };
+const FREE = { manages: true, asks: false, owners: true, carries: "manage" };
+
+it.each(["", ", with a restart between them"])(
+  "#8946: a Member's words in an answer that waits hold the run that leaves it out as they hold the next, which is given it, with no yes that lasts%s",
+  async (how) => {
+    const { e, chat } = await stoppedChat(7);
+    await e.restart(sevenFromKit);
+    /** A run that asks to run a command, and what the person may answer there. */
+    const asks = async () => {
+      const turnId = await e.send(chat, [LISTS]);
+      const offered = await vi.waitFor(async () => {
+        const card = (await e.shown(chat)).requests.find((each) => each.turnId === turnId);
+        expect(card).toMatchObject({ status: "open" });
+        return (card!.options as Frame[]).map((each) => each.id);
+      });
+      const answer = { optionId: "accept" };
+      await e.command("request.answer", { turnId, requestId: LISTS.id, answer });
+      await e.became(chat, turnId, "finished");
+      return { turnId, offered, ...e.last() };
+    };
+    const before = await asks();
+    if (how) await e.restart();
+    const [given, after] = [await asks(), await asks()];
+    expect(before.answers).toEqual(upTo(5));
+    expect(given.answers.filter((n) => n > 5)).toEqual([6, 7]);
+    const once = ["accept", "decline"];
+    const lasting = ["accept", "acceptForSession", "decline"];
+    expect([before.offered, given.offered, after.offered]).toEqual([once, once, lasting]);
+    const turnIds = [before, given, after].map((each) => each.turnId);
+    expect(await limits(e, turnIds)).toEqual([HELD, HELD, FREE]);
+  },
+);
+
+it("#8946: a Member's words in an answer that waits hold a run tried again after a usage limit that leaves it out", async () => {
+  const e = await engine();
+  const task = await e.task();
+  const resetsAt = new Date(e.clock.now() + 2 * MINUTE).toISOString();
+  const failure = { kind: "usage_limit", resetsAt } as const;
+  const first = await e.asks(task, 7, { type: "end", outcome: "failed", failure });
+  await e.became(task, first, "failed");
+  await e.command("turn.retry.schedule", { turnId: first });
+  await e.answers(task, 7);
+  await e.restart(sevenFromKit);
+  e.clock.advance(3 * MINUTE);
+  const retry = await vi.waitFor(async () => {
+    const last = (await e.shown(task)).turns.at(-1)!.id;
+    expect(last).not.toBe(first);
+    return last;
+  });
+  await e.became(task, retry, "finished");
+  expect(e.last()).toMatchObject({ answers: upTo(5), wait: 2 });
+  expect(await limits(e, [retry])).toEqual([HELD]);
 });
 
 it("#8946: an answer of the person's that is the first of those that wait counts among those that are given", () => {
