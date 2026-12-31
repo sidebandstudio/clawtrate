@@ -13,7 +13,7 @@ import { COPILOT } from "../../src/acp/copilot.ts";
 import { KIRO } from "../../src/acp/kiro.ts";
 import type { AcpAgent } from "../../src/acp/launch.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
-import { AcpSession } from "../../src/acp/session.ts";
+import { AcpSession, CANCEL_WAIT_MS } from "../../src/acp/session.ts";
 import { type CodexProcess, spawnCodex } from "../../src/codex/transport.ts";
 import { CONFIG, flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
@@ -29,26 +29,27 @@ const PERMISSION = {
 };
 
 async function open(process: CodexProcess, agent: AcpAgent = OPENCODE) {
+  const clock = new ManualClock();
   const adapter = new AcpAdapter({
     agent,
     version: "1",
     start: () => process,
-    clock: new ManualClock(),
+    clock,
     host: { platform: "darwin", exists: () => false },
   });
   const session = await adapter.openSession(BASE);
-  return { session, heard: new Heard(session) };
+  return { session, heard: new Heard(session), clock };
 }
 
 /** A run whose prompt is out, on a scripted program. */
 async function run(agent?: AcpAgent) {
   const acp = new ScriptedAcp();
-  const { session, heard } = await open(acp.process, agent);
+  const { session, heard, clock } = await open(acp.process, agent);
   await session.startTurn({ turnId: "t1", text: "hi", files: [] });
   const { id } = await acp.next("session/prompt");
   /** The answer, read together with whatever the test sends right after it. */
   const answer = (stopReason: string) => acp.send({ jsonrpc: "2.0", id, result: { stopReason } });
-  return { acp, session, heard, answer, id };
+  return { acp, session, heard, answer, id, clock };
 }
 
 const ENDS = {
@@ -254,6 +255,65 @@ describe("#6070: what comes behind a prompt's answer", () => {
   });
 });
 
+describe("#5636: a run the person stopped", () => {
+  const STOPPED = [{ type: "turn_ended", turnId: "t1", outcome: "stopped" }];
+
+  it.each(
+    [OPENCODE, KIRO, COPILOT].flatMap((agent) =>
+      ["end_turn", "cancelled", "max_tokens"].map((reason) => [agent.name, reason, agent] as const),
+    ),
+  )(
+    "#5636: on %s is stopped when it answers %s, and the next ends as it says",
+    async (_, reason, agent) => {
+      const { acp, session, heard, answer } = await run(agent);
+      acp.say("Half");
+      const stopping = session.interruptTurn();
+      answer(reason);
+      await stopping;
+      expect(heard.of("turn_ended")).toEqual(STOPPED);
+      expect(replies(heard)).toEqual(["Half"]);
+      await session.startTurn({ turnId: "t2", text: "next", files: [] });
+      (await acp.next("session/prompt")).answer({ stopReason: "end_turn" });
+      expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
+    },
+  );
+
+  const agents = [OPENCODE, KIRO, COPILOT].map((agent) => [agent.name, agent] as const);
+  it.each(agents)("#5636: on %s is stopped when it never answers", async (_, agent) => {
+    const { session, heard, clock } = await run(agent);
+    const stopping = session.interruptTurn();
+    clock.pass(CANCEL_WAIT_MS);
+    await stopping;
+    expect(heard.of("turn_ended")).toEqual(STOPPED);
+  });
+
+  it.each([
+    ["a sign-in it needs", -32000, "Sign in first", { kind: "auth_required" }],
+    ["a limit", -32603, "Limit reached", { kind: "other", message: "Limit reached" }],
+  ])(
+    "#5636: still says %s that comes as an error after Stop",
+    async (_, code, message, failure) => {
+      const { acp, session, heard, id } = await run();
+      const stopping = session.interruptTurn();
+      acp.send({ jsonrpc: "2.0", id, error: { code, message } });
+      await stopping;
+      expect(heard.of("turn_ended")).toMatchObject([{ outcome: "failed", failure }]);
+    },
+  );
+
+  it.each([
+    ["a finished", { outcome: "finished" }],
+    ["a failed", { outcome: "failed" }],
+  ] as const)("#5636: %s run answered before Stop stays so", async (which, end) => {
+    const { acp, session, heard, id } = await run();
+    acp.say("Whole.");
+    acp.send({ jsonrpc: "2.0", id, ...ENDS[which] });
+    await session.interruptTurn();
+    expect(heard.of("turn_ended")).toMatchObject([end]);
+    expect(replies(heard)).toEqual(["Whole."]);
+  });
+});
+
 describe("#6070: what comes behind the answer still counts for the checks", () => {
   const RULES_LEFT = { outcome: "failed", failure: { kind: "other", rulesLeft: true } };
   const RAN_UNASKED = {
@@ -385,7 +445,12 @@ describe("#6070: what comes behind the answer still counts for the checks", () =
 });
 
 /** The real reading of a program's output, whose program answers a prompt with `reads`. */
-function program(reads: (lines: (...frames: object[]) => Buffer, id: unknown) => Buffer[]) {
+function program(
+  reads: (lines: (...frames: object[]) => Buffer, id: unknown) => Buffer[],
+  opening: (id: unknown) => object[] = (id) => [
+    { id, result: { sessionId: SESSION, configOptions: CONFIG } },
+  ],
+) {
   const child = Object.assign(new EventEmitter(), {
     stdin: new PassThrough(),
     stdout: new PassThrough(),
@@ -393,6 +458,7 @@ function program(reads: (lines: (...frames: object[]) => Buffer, id: unknown) =>
     signalCode: null,
     kill: () => child.emit("exit", null, "SIGTERM"),
   });
+  child.stdin.once("finish", () => child.emit("exit", 0, null));
   const lines = (...frames: object[]) =>
     Buffer.from(
       frames.map((frame) => `${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`).join(""),
@@ -406,8 +472,7 @@ function program(reads: (lines: (...frames: object[]) => Buffer, id: unknown) =>
           result: { protocolVersion: 1, agentInfo: { name: "Scripted", version: "1.19.6" } },
         }),
       );
-    if (method === "session/new")
-      child.stdout.write(lines({ id, result: { sessionId: SESSION, configOptions: CONFIG } }));
+    if (method === "session/new") child.stdout.write(lines(...opening(id)));
     if (method !== "session/prompt") return;
     for (const read of reads(lines, id)) {
       child.stdout.write(read);
@@ -419,6 +484,48 @@ function program(reads: (lines: (...frames: object[]) => Buffer, id: unknown) =>
     (() => child) as unknown as typeof spawn,
   );
 }
+
+it.each([KIRO, OPENCODE, COPILOT])(
+  "#6839: the first message on $name uses the model sent in the same write as the new session",
+  async (agent) => {
+    const settings = (sessionId: string, configOptions: typeof CONFIG) => ({
+      method: "session/update",
+      params: { sessionId, update: { sessionUpdate: "config_option_update", configOptions } },
+    });
+    let prompts = 0;
+    const process = program(
+      (lines, id) => {
+        prompts++;
+        return [lines({ id, result: { stopReason: "end_turn" } })];
+      },
+      (id) => [
+        { id, result: { sessionId: SESSION, configOptions: [] } },
+        settings(SESSION, CONFIG),
+        settings("another", []),
+      ],
+    );
+    const clock = new ManualClock();
+    const session = new AcpSession(agent, { process }, BASE, clock);
+    try {
+      const opening = session.open("1");
+      await flush();
+      if (agent.modelSettingWaitMs) clock.pass(agent.modelSettingWaitMs);
+      await opening;
+      const heard = new Heard(session);
+      expect(heard.events[0]).toMatchObject({ agentSessionId: SESSION, model: "local/small" });
+      await session.startTurn({
+        turnId: "t1",
+        text: "Hello",
+        files: [],
+        choice: { model: "local/small", fast: false },
+      });
+      expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+      expect(prompts).toBe(1);
+    } finally {
+      await session.close();
+    }
+  },
+);
 
 describe("#6070: words before the answer always show, and words behind it that come in its read", () => {
   const says = (text: string) => ({

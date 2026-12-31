@@ -19,7 +19,14 @@ import {
   SKILL_NAME_REFUSED,
 } from "../bots/skill-edits.ts";
 import { keepShared } from "../bots/changes.ts";
-import { createCopies, inShort, libraryOnUnchecked, type LibraryCopies } from "./copies.ts";
+import {
+  createCopies,
+  inShort,
+  isOwnReason,
+  LIBRARY_OWN_KEPT,
+  libraryOnUnchecked,
+  type LibraryCopies,
+} from "./copies.ts";
 import {
   LIBRARY_SKILL_FILES_MAX,
   givesWay,
@@ -202,6 +209,8 @@ export function createLibrary(options: {
   /** The store of the bytes: `library/` in the engine's home. */
   store: FileStore;
   now: () => number;
+  /** Does what clears away once a copied engine's bots work here (`copied.ts`). */
+  later?(work: () => void): void;
 }): Library {
   const { record, botsRoot, store, now } = options;
   const rows: LibraryRows = record.libraryRows();
@@ -373,9 +382,14 @@ export function createLibrary(options: {
     }
   };
   // What a crash left between bytes and record, and text past its time.
-  tidy();
-  const timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS);
-  timer.unref();
+  let timer: NodeJS.Timeout | undefined;
+  const keepTidy = () => {
+    if (!record.isOpen) return;
+    tidy();
+    timer = setInterval(tidy, LIBRARY_CLEAN_EVERY_MS).unref();
+  };
+  if (options.later) options.later(keepTidy);
+  else keepTidy();
   const copies = createCopies({ record, rows, botsRoot, store, now });
   /**
    * A call that changes what bots share: with a team, kept as a change of each bot it reaches, but
@@ -454,6 +468,8 @@ export function createLibrary(options: {
               current,
               changed,
               ...(left && { left: bringsBack(caller) ? left : inShort(left) }),
+              // As the run said it. `library.own` says it as it is now.
+              ...(left && isOwnReason(left) && { leftOwn: true as const }),
               ...(copyName && copyName !== skill.name && { copyName }),
             });
             yield;
@@ -470,15 +486,29 @@ export function createLibrary(options: {
         }
         return { skills };
       }),
-      // Each bot's own skills, or one bot's: none that is a copy of a shared one.
-      "library.own": looking(function* (payload) {
+      // Each bot's own skills, or one bot's: none that is a copy of a shared one. `waiting`: those still
+      // in its archive though the shared one they stood aside for no longer keeps them there, and why:
+      // the paths, and what a deleted skill was called, only for who may bring that one back.
+      "library.own": looking(function* (payload, caller) {
         const botId = payload.botId === undefined ? undefined : text(payload, "botId");
         const bots = botsHere(botId);
         if (botId !== undefined && bots.length === 0) throw new LibraryRefusal(NO_SUCH_BOT);
         const room = copies.lookRoom();
         const skills = [];
-        for (const each of bots) skills.push(...(yield* copies.own(each, room)));
-        return { skills };
+        const waiting = [];
+        for (const each of bots) {
+          skills.push(...(yield* copies.own(each, room)));
+          for (const one of copies.ownWaiting(each)) {
+            if (bringsBack(caller)) {
+              waiting.push(one);
+              continue;
+            }
+            const { skillId, name } = one;
+            const known = rows.skill(skillId).deleted ? {} : { skillId, name };
+            waiting.push({ botId: each, ...known, why: LIBRARY_OWN_KEPT });
+          }
+        }
+        return { skills, ...(waiting.length > 0 && { waiting }) };
       }),
       // One skill as a version holds it, its current one unless named: `text` is its `SKILL.md`.
       "library.skill": answer((payload, caller) => {
@@ -658,7 +688,16 @@ export function createLibrary(options: {
       }),
       // Off every bot at once, kept with its switches until `library.restore` or its text goes.
       "library.delete": change((payload, caller) => {
-        rows.remove(text(payload, "skillId"), caller?.from, now());
+        rows.remove(
+          text(payload, "skillId"),
+          caller?.from,
+          now(),
+          payload.versionId === undefined ? undefined : text(payload, "versionId"),
+        );
+        return {};
+      }),
+      "library.delete-checked": change((payload, caller) => {
+        rows.remove(text(payload, "skillId"), caller?.from, now(), text(payload, "versionId"));
         return {};
       }),
       "library.restore": change((payload, caller) => {

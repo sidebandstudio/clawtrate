@@ -71,6 +71,173 @@ describe("passages quoted from a reply", () => {
     expect(send(1, "Read this page").events).toEqual([]);
   });
 
+  it("#6474: a line of a paragraph can be quoted with the next as lines or as one, is recorded as one, and altered words are refused", () => {
+    const record = testRecord();
+    const twice = "Sort books by size.  Keep\r\nsets **together**\nin one box.";
+    const { taskId, answer } = answered(
+      record,
+      twice + "\n\n" + twice + "\n\nTwo  \nhard breaks.\n\n```\na = 1\nb = 2\n```\n\n`one\ntwo`",
+    );
+    const send = (at: number, text: string) =>
+      run(record, "message.send", {
+        taskId,
+        text: "",
+        quotes: [{ messageId: answer, at, text, comment: "" }],
+      });
+    const lines = "size. Keep\nsets together\nin one box.";
+    const flat = lines.replaceAll("\n", " ");
+    const second = "Sort books by size. Keep sets together in one box.".length + 1;
+    for (const start of [0, second])
+      for (const text of [lines, flat]) {
+        const at = start + "Sort books by ".length;
+        expect(send(at, text).receipt.error).toBeNull();
+        expect(record.snapshot(taskId).messages.at(-1)?.quotes).toEqual([
+          { messageId: answer, at, text: flat, comment: "", from: "Bot", cut: false },
+        ]);
+        for (const [place, altered] of [
+          [at - 1, text],
+          [at + 1, text],
+          [at, text.replace("Keep", "Take")],
+          [at, text.replace("size. Keep", "size.\nKeep")],
+          [at, text.replace("size. Keep", "size.  Keep")],
+          [at, text.replace("in one", "in\none")],
+          [at, text.replace(/Keep\s/, "Keep\n\n")],
+          [at, text.replace(/Keep\s/, "Keep\t")],
+          [at, text.replace(/Keep\s/, "Keep")],
+        ] as const)
+          expect(send(place, altered).events, JSON.stringify([place, altered])).toEqual([]);
+      }
+    // A break between blocks, a hard break and code's own lines are never a space.
+    const third = 2 * second;
+    expect(send(second - 5, "box.\nSort").receipt.error).toBeNull();
+    expect(send(second - 5, "box. Sort").events).toEqual([]);
+    expect(send(third, "Two\nhard").receipt.error).toBeNull();
+    expect(send(third, "Two hard").events).toEqual([]);
+    const code = third + "Two\nhard breaks.\n".length;
+    expect(send(code, "a = 1\nb = 2").receipt.error).toBeNull();
+    expect(send(code, "a = 1 b = 2").events).toEqual([]);
+    const inline = code + "a = 1\nb = 2\n".length;
+    expect(send(inline, "one two").receipt.error).toBeNull();
+    expect(send(inline, "one\ntwo").events).toEqual([]);
+  });
+
+  it("#6474: a changed line refuses both comments even if the original words still occur earlier", () => {
+    const record = testRecord();
+    const lines = "Keep sets\ntogether.";
+    const { taskId, turnId } = answered(record, lines);
+    const messageId = "answer-2";
+    const source = { turnId, messageId, text: lines + "\n\n" + lines };
+    run(record, "turn.message", { ...source, whole: false });
+    expect(record.snapshot(taskId).messages.at(-1)).toMatchObject({
+      id: messageId,
+      text: source.text,
+    });
+    const quotes = [
+      { messageId, at: 0, text: lines, comment: "First shelf" },
+      { messageId, at: lines.length + 1, text: lines, comment: "Second shelf" },
+    ];
+    const text = lines + "\n\nKeep books\ntogether.";
+    run(record, "turn.message", { ...source, text, whole: true });
+    const before = record.snapshot(taskId).messages;
+    expect(before.at(-1)).toMatchObject({ id: messageId, text });
+    const refused = run(record, "message.send", { taskId, text: "Check both.", quotes });
+    expect(refused.receipt.error).toBe("That passage doesn't match the reply.");
+    expect(refused.events).toEqual([]);
+    expect(record.snapshot(taskId).messages).toEqual(before);
+
+    const corrected = [quotes[0]!, { ...quotes[1]!, text: "Keep books\ntogether." }];
+    const sent = run(record, "message.send", { taskId, text: "Check both.", quotes: corrected });
+    expect(sent.receipt.error).toBeNull();
+    expect(record.snapshot(taskId).messages.at(-1)?.quotes).toEqual(
+      corrected.map((quote) => ({
+        ...{ ...quote, text: quote.text.replace("\n", " ") },
+        ...{ from: "Bot", cut: false },
+      })),
+    );
+  });
+
+  it("#6474: an app from before finds each passage where it was taken, also one sent with its lines", () => {
+    const record = testRecord();
+    const shelf = "Keep sets together.\nLeave the tall shelf empty.";
+    const { taskId, answer } = answered(
+      record,
+      `${shelf} Check it on Friday.\n\n${shelf}\n\nCount the tickets.  \nTwice.\n\nThen **stop**.`,
+    );
+    const flat = shelf.replace("\n", " ");
+    // The reply as an engine, a Mac and an iPhone from before count it. Each compares with this alone.
+    const counted = `${flat} Check it on Friday.\n${flat}\nCount the tickets.\nTwice.\nThen stop.`;
+    const found = ({ at, text }: { at: number; text: string }) => counted.startsWith(text, at);
+    const second = counted.lastIndexOf(flat);
+    const across = "empty.\nCount the tickets.\nTwice.\nThen stop.";
+    for (const text of [shelf, flat]) {
+      const quotes = [
+        { messageId: answer, at: second, text, comment: "Two low shelves" },
+        { messageId: answer, at: counted.indexOf(across), text: across, comment: "" },
+      ];
+      expect(run(record, "message.send", { taskId, text: "", quotes }).receipt.error).toBeNull();
+      const kept = record.snapshot(taskId).messages.at(-1)!.quotes!;
+      expect(kept.map(({ at, text }) => [at, text])).toEqual([
+        [second, flat],
+        [counted.indexOf(across), across],
+      ]);
+      expect(kept.every(found)).toBe(true);
+      // As it was sent, only the one with a space is there.
+      expect(quotes.map(found)).toEqual([text === flat, true]);
+    }
+    // Neither passage reaches into the other's words, whatever stands at their edges.
+    const edge = second + flat.length;
+    for (const text of ["empty. Count", "empty.\n\nCount", "empty.\nCount the tickets. Twice."])
+      expect(
+        run(record, "message.send", {
+          taskId,
+          text: "",
+          quotes: [{ messageId: answer, at: edge - "empty.".length, text, comment: "" }],
+        }).events,
+        text,
+      ).toEqual([]);
+  });
+
+  it("#6971: a quote is counted with the tags its reply shows only where it says so", () => {
+    const record = testRecord();
+    const { taskId, answer } = answered(
+      record,
+      "Put <Button> beside <kbd>Save</kbd>.\n\n<p>Hi</p>\n\nThen Save",
+    );
+    const quote = (at: number, text: string, more: object = { tags: true }) => {
+      const quotes = [{ messageId: answer, at, text, comment: "", ...more }];
+      const { receipt } = run(record, "message.send", { taskId, quotes });
+      if (receipt.error !== null) return receipt.error;
+      return record.snapshot(taskId).messages.at(-1)?.quotes?.[0];
+    };
+    const refused = "That passage doesn't match the reply.";
+    expect(quote(0, "Put <Button> beside Save.")).toMatchObject({ at: 0, tags: true });
+    expect(quote(26, "<p>Hi</p>\nThen Save")).toMatchObject({ tags: true });
+    expect(quote(4, "beside Save")).toBe(refused);
+    expect(quote(20, "<kbd>Save")).toBe(refused);
+    // As the iPhone, and an app from before, count them.
+    expect(quote(4, "beside Save.\nThen Save", {})).not.toHaveProperty("tags");
+    expect(quote(4, "beside Save", {})).toMatchObject({ at: 4, text: "beside Save" });
+    expect(quote(13, "beside Save", {})).toBe(refused);
+    expect(quote(13, "beside Save", { tags: "yes" })).toBe(refused);
+  });
+
+  it("#6971: a passage over a line break and a shown tag is recorded with the tag and a space", () => {
+    const record = testRecord();
+    const { taskId, answer } = answered(record, "Press <Save>\nbeside the shelf.");
+    const send = (text: string, more: object) =>
+      run(record, "message.send", {
+        taskId,
+        quotes: [{ messageId: answer, at: 6, text, comment: "", ...more }],
+      });
+    for (const text of ["<Save>\nbeside", "<Save> beside"]) {
+      expect(send(text, { tags: true }).receipt.error).toBeNull();
+      expect(record.snapshot(taskId).messages.at(-1)?.quotes).toMatchObject([
+        { at: 6, text: "<Save> beside", tags: true },
+      ]);
+      expect(send(text, {}).events).toEqual([]);
+    }
+  });
+
   it("F-778 refuses a quoted command before it reaches the agent", () => {
     const record = testRecord();
     const { taskId, answer } = answered(record);

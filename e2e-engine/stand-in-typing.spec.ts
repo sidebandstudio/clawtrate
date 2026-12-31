@@ -210,6 +210,75 @@ test("#3784: a file added in a new bot's stand-in chat stays with the words as i
   await expect(page.getByTestId("shelf-row")).toHaveCount(0);
 });
 
+/** The system's file picker opened from the box, for a file chosen later. */
+async function openPicker(page: Page) {
+  const opened = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "Attach files" }).click();
+  const picker = await opened;
+  return () =>
+    picker.setFiles({ name: "beds.txt", mimeType: "text/plain", buffer: Buffer.from("Left.\n") });
+}
+
+test("#6789: a file picked from a picker opened over an empty stand-in is added as its conversation arrives meanwhile, and sent once, there", async ({
+  page,
+}) => {
+  const { bridge, standIn } = await openStandIn(page, "Calamint");
+  const choose = await openPicker(page);
+  await expect.poll(() => bridge.listed("Calamint")).toBeTruthy();
+  const listed = bridge.listed("Calamint");
+
+  bridge.arrive();
+  await arrived(bridge, standIn);
+  await choose();
+  await expect(chips(page)).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Remove beds.txt" })).toBeVisible();
+  const sends = () => bridge.sent.filter((each) => each.type.startsWith("send"));
+  expect(sends()).toEqual([]);
+  await field(page).press("Enter");
+  await expect(chips(page)).toHaveCount(0);
+  await expect.poll(() => bridge.sendAnswers).toEqual([true]);
+  expect(sends().map((each) => each.key)).toEqual([listed]);
+});
+
+test("#6789: an empty stand-in's box is the same one, its focus kept, as its conversation arrives, so the next key goes in it", async ({
+  page,
+}) => {
+  const { bridge, standIn } = await openStandIn(page, "Chervil");
+  await field(page).click();
+  const box = (await field(page).elementHandle())!;
+  bridge.arrive();
+  await page.keyboard.type("W");
+  await arrived(bridge, standIn);
+  await page.keyboard.type("ater");
+  await expect(field(page)).toHaveValue("Water");
+  await expect(field(page)).toBeFocused();
+  expect(await box.evaluate((node) => node.isConnected)).toBe(true);
+  expect(bridge.sent.filter((each) => each.type.startsWith("send"))).toEqual([]);
+});
+
+test("#6789: a file picked once another bot's chat is open goes to the chat its picker was opened from, says so, and never to the one shown", async ({
+  page,
+}) => {
+  await seedBot(URL, "Bugloss");
+  const { bridge, standIn } = await openStandIn(page, "Sneezewort");
+  const choose = await openPicker(page);
+  await botRow(page, "Bugloss").click();
+  await expect.poll(() => bridge.opened().at(-1)).not.toBe(standIn);
+  await expect(field(page)).toHaveAccessibleName("Message Bugloss");
+  await choose();
+  await expect(page.getByText("beds.txt is in your message to Sneezewort.").first()).toBeVisible();
+  bridge.arrive();
+  await expect(field(page)).toHaveAccessibleName("Message Bugloss");
+  await expect(page.locator(".attachments .chip")).toHaveCount(0);
+  await botRow(page, "Sneezewort").click();
+  await expect(field(page)).toHaveAccessibleName("Message Sneezewort");
+  await expect(chips(page)).toHaveCount(1);
+  await field(page).press("Enter");
+  await expect.poll(() => bridge.sendAnswers).toEqual([true]);
+  const sends = bridge.sent.filter((each) => each.type.startsWith("send"));
+  expect(sends.map((each) => each.key)).toEqual([bridge.listed("Sneezewort")]);
+});
+
 test("#3784: words and a file typed in a new bot's stand-in chat stay across a lost connection while it waits", async ({
   page,
 }) => {
@@ -263,11 +332,12 @@ test("#3784: a draft kept for the listed conversation already is never overwritt
   const { target, own } = await page.evaluate(
     ({ standIn, listed, kept }) => {
       const key = Object.keys(localStorage).find(
-        (each) => each.startsWith("clawtrate.draft.") && each.endsWith(`|${standIn}`),
+        (each) => each.startsWith("clawtrate.draft-entry.") && each.endsWith(`|${standIn}`),
       );
       if (!key) throw new Error("The stand-in's draft was not kept");
       const name = key.slice(0, -standIn.length) + listed;
-      localStorage.setItem(name, kept);
+      // A message, as the first line of a kept draft says.
+      localStorage.setItem(name, `null\n${kept}`);
       return { target: name, own: key };
     },
     { standIn, listed, kept },
@@ -283,7 +353,7 @@ test("#3784: a draft kept for the listed conversation already is never overwritt
   await field(page).press("!");
   await expect
     .poll(() => page.evaluate((name) => localStorage.getItem(name), target))
-    .toBe(`${both}!`);
+    .toBe(`null\n${both}!`);
   // Nothing is left at the stand-in to come a second time.
   expect(await page.evaluate((name) => localStorage.getItem(name), own)).toBeNull();
   expect(bridge.sent.filter((each) => each.type.startsWith("send"))).toEqual([]);
@@ -298,7 +368,7 @@ test("#3784: an empty stand-in leaves the listed conversation's own draft as it 
   const own = await page.evaluate(async (standIn) => {
     for (let tries = 0; tries < 50; tries++) {
       const key = Object.keys(localStorage).find(
-        (each) => each.startsWith("clawtrate.draft.") && each.endsWith(`|${standIn}`),
+        (each) => each.startsWith("clawtrate.draft-entry.") && each.endsWith(`|${standIn}`),
       );
       if (key) return key;
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -370,7 +440,8 @@ async function keptAtStandIn(page: Page, standIn: string) {
     (key) =>
       Object.keys(localStorage).filter(
         (each) =>
-          (each.startsWith("clawtrate.draft.") || each.startsWith("clawtrate.draft-tasks.")) &&
+          (each.startsWith("clawtrate.draft-entry.") ||
+            each.startsWith("clawtrate.draft-tasks.")) &&
           each.endsWith(`|${key}`),
       ),
     standIn,
@@ -529,9 +600,11 @@ async function secondWindow(page: Page, bot: string) {
 const keptWordsAt = (page: Page, key: string) =>
   page.evaluate((task) => {
     const name = Object.keys(localStorage).find(
-      (each) => each.startsWith("clawtrate.draft.") && each.endsWith(`|${task}`),
+      (each) => each.startsWith("clawtrate.draft-entry.") && each.endsWith(`|${task}`),
     );
-    return name === undefined ? null : localStorage.getItem(name);
+    // The first line says what the words are for.
+    const value = name === undefined ? null : localStorage.getItem(name);
+    return value && value.slice(value.indexOf("\n") + 1);
   }, key);
 
 test("#3877: words dictated in one window's stand-in go under a draft typed for the chat in a second window, never into it", async ({
@@ -568,6 +641,27 @@ test("#3877: words dictated in one window's stand-in go under a draft typed for 
   await expect(field(other)).toHaveValue("Pick the beans");
 });
 
+test("#5866: with one chat open in two windows, a letter typed and taken out in one leaves the words of the other", async ({
+  page,
+}) => {
+  await page.goto(URL);
+  await seedBot(URL, "Gromwell");
+  const other = await page.context().newPage();
+  await other.goto(URL);
+  for (const window of [page, other]) {
+    await botRow(window, "Gromwell").click();
+    await expect(field(window)).toBeEditable();
+  }
+  await field(page).fill("Water the beds");
+  await field(other).pressSequentially("a");
+  await field(other).press("Backspace");
+  await expect(field(other)).toHaveValue("");
+  await other.reload();
+  await botRow(other, "Gromwell").click();
+  await expect(field(other)).toHaveValue("Water the beds");
+  await expect(field(page)).toHaveValue("Water the beds");
+});
+
 test("#3877: words typed for a new bot in two windows are one draft, and clearing it brings neither back", async ({
   page,
 }) => {
@@ -576,7 +670,7 @@ test("#3877: words typed for a new bot in two windows are one draft, and clearin
   const { other, bridge: second } = await secondWindow(page, "Butterbur");
   await field(page).fill("Water the beds");
   await field(other).fill("Pick the beans");
-  await expect.poll(() => keptWordsAt(other, standIn)).toBe("Pick the beans");
+  await expect.poll(() => keptWordsAt(other, standIn)).toBe("Water the beds\nPick the beans");
   bridge.arrive();
   await arrived(bridge, standIn);
   await expect(field(page)).toHaveValue("Water the beds\n\nPick the beans");

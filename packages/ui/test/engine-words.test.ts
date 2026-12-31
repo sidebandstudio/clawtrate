@@ -246,13 +246,22 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
       ...initialState.connection,
       status: "connected" as const,
       canManage,
+      retryTargets: true,
       ...MAC,
     };
     const html = renderToStaticMarkup(
       createElement(BridgeProvider, {
         bridge: {
           info: { kind: "desktop", version: "test", engine: true },
-          getState: () => ({ ...initialState, connection }),
+          getState: () => ({
+            ...initialState,
+            connection,
+            workMachines: [],
+            accounts: {
+              ...initialState.accounts,
+              bindings: [{ botId: "otto", provider: "codex", account: "codex:codex" }],
+            },
+          }),
           subscribe: () => () => {},
           send: async () => {},
           invoke: async () => undefined,
@@ -307,6 +316,19 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
     );
     expect(ending).toBe("failed");
     // Not the way it leads: sending twice is what the line warns of.
+    expect(said).toMatchObject({ reason: line, details: null, retryLeads: false });
+    expect(html).toContain(shown(line));
+    expect(html).toContain(">Try again</button>");
+  });
+
+  it("#6186: so does one whose program ended before it showed that it had them", () => {
+    const line =
+      "Claude Code stopped before Clawtrate could tell whether Otto got this. " +
+      "Check what Otto did before you send it again.";
+    const { said, html } = card(
+      { message: line, kind: "process-ended", detail: line },
+      { reportedStartAt: NOW, anchorItemId: "m1" },
+    );
     expect(said).toMatchObject({ reason: line, details: null, retryLeads: false });
     expect(html).toContain(shown(line));
     expect(html).toContain(">Try again</button>");
@@ -471,7 +493,7 @@ describe("each changed line, on the engine and on a gateway", () => {
     // Kept on disk, and still gone for the app: the keep list doesn't contradict the line above.
     const own = { ...read, workspace: null };
     expect(deleteLines("Otto", own, false, "this Mac").stays[0]).toBe(
-      "Its tasks and routines stay on this computer's disk; the app can't bring them back",
+      "Its tasks, with the files sent in them, and its routines; the app can't bring them back",
     );
     expect(deleteLines("Otto", own, false).stays[0]).toBe(
       "Its workspace folder, with its files and memory",
@@ -497,7 +519,7 @@ describe("each changed line, on the engine and on a gateway", () => {
     } as BotDeleteOutcome;
     const lines = resultView("Otto", answered, "this Mac")!.lines.map((line) => line.text);
     expect(lines).toEqual([
-      "Otto is no longer on this Mac.",
+      "Otto is no longer listed on this Mac.",
       "This Mac couldn't clear its task records.",
       "What is left has to be handled on this Mac.",
     ]);
@@ -592,11 +614,23 @@ describe("each changed line, on the engine and on a gateway", () => {
 
   it("a task's delete and model lines", () => {
     expect(deleteQuestion("Disk", "Otto", false, "this Mac").body[0]).toBe(
-      "This removes the task and its conversation from this Mac. It can't be undone. What Otto saved to memory during it stays.",
+      "This removes the task, its conversation and Otto's notes on it from this Mac, with Clawtrate's copies of the files sent in it. It can't be undone. Anything else Otto saved to its memory or folder stays.",
     );
-    expect(deleteQuestion("Disk", "Otto", false).body[0]).toMatch(/from the gateway/);
+    // Only the engine keeps copies of a chat's files.
+    expect(deleteQuestion("Disk", "Otto", false).body[0]).toBe(
+      "This removes the task and its conversation from the gateway. It can't be undone. What Otto saved to memory during it stays.",
+    );
     expect(unconfirmed("this Mac")).toBe("Couldn't confirm the change. Showing what this Mac has.");
     expect(unconfirmed()).toBe(UNCONFIRMED);
+  });
+
+  it("#7291: an answered engine card draws no conclusion about the sending device from missing gateway events", () => {
+    for (const on of ["this Mac", "Studio"])
+      expect(settlingRaw(true, [], [], on)).toEqual({ events: [], notes: [] });
+    expect(settlingRaw(true, [], []).notes).toEqual([
+      "This app did not receive the gateway's record of how it was settled.",
+      "This app sent nothing to settle it.",
+    ]);
   });
 
   it("approvals and their Raw", () => {
@@ -619,9 +653,6 @@ describe("each changed line, on the engine and on a gateway", () => {
     const closed = { ...(card as object), status: "closed", decision: null } as never;
     expect(resolvedView(closed, [], undefined, undefined, "this Mac").sentence).toBe(
       "This request was settled while this app was not watching. How it was settled wasn't recorded.",
-    );
-    expect(settlingRaw(true, [], [], "this Mac").notes[0]).toBe(
-      "This app did not receive this Mac's record of how it was settled.",
     );
     expect(rawPlace("this Mac")).toEqual({
       region: "What this Mac sent",

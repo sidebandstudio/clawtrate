@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { keepChanges, lookAt, lookOutside } from "../src/bots/changes.ts";
+import { keepBefore, keepChanges, keepRun, lookAt, lookOutside } from "../src/bots/changes.ts";
 import { createBot } from "../src/bots/index.ts";
 import { botCallers, botEffectHandlers } from "../src/bots/work.ts";
 import { localPerson } from "../src/connections/record.ts";
@@ -99,6 +99,31 @@ export async function engine({ team = true, account = true } = {}) {
     work();
     keepChanges(record, botsRoot, before, { turnId, beside, found: true }, ++at);
   };
+  /** A run of the bot, as the engine has one: what it changed is looked at once it ends. */
+  const runs = (from: From) => {
+    const { turnId } = begins(from);
+    const before = keepBefore(record, turnId, lookOutside(record, botsRoot, otto, ++at));
+    return {
+      turnId,
+      ends: (beside: string[] = []) => {
+        keepRun(record, botsRoot, before, { turnId, beside }, ++at);
+        end(turnId);
+      },
+    };
+  };
+  /** `from` saves something in Settings: `work`, with `shut` right after it. */
+  const saves = (
+    from: From,
+    work: () => void,
+    shut?: () => void,
+    { added, wrote }: { added?: string; wrote?: string } = {},
+  ) => {
+    const before = lookOutside(record, botsRoot, otto, ++at);
+    work();
+    shut?.();
+    const sure = added === undefined ? undefined : { name: added, removed: false };
+    keepChanges(record, botsRoot, before, { from }, ++at, sure, wrote);
+  };
   const file = (name: string) => join(botsRoot, otto, name);
   const write = (name: string, text: string) => writeFileSync(file(name), text);
   /** Time goes by for what is committed next. */
@@ -153,6 +178,8 @@ export async function engine({ team = true, account = true } = {}) {
     begins,
     end,
     itself,
+    runs,
+    saves,
     file,
     write,
     later,

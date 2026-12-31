@@ -13,11 +13,18 @@ type Call = readonly [tool: string, input: object];
 const written = (calls: readonly Call[]) =>
   calls.map(([tool, input]) => `#call ${tool} ${JSON.stringify(input)}`).join("\n");
 
-/** The owner's app on `page`, in the chat of Pip, who asks before changes with `asks`; `more` bots are there too. */
+/**
+ * The owner's app on `page`, in the chat of Pip, who asks before changes with `asks`; `more` bots are
+ * there too. With `paired`, it is an app on another computer instead.
+ */
 export async function askingPip(
   page: Page,
   engine: Engine,
-  { asks = false, more = [] }: { asks?: boolean; more?: readonly string[] } = {},
+  {
+    asks = false,
+    more = [],
+    paired = false,
+  }: { asks?: boolean; more?: readonly string[]; paired?: boolean } = {},
 ) {
   let calls = 0;
   engine.plays.push((text, context = "") => {
@@ -30,7 +37,7 @@ export async function askingPip(
       input: JSON.parse(input!) as Record<string, unknown>,
     }));
   });
-  const url = await engine.openAsOwner(page);
+  const { url } = paired ? await engine.openPaired(page) : { url: await engine.openAsOwner(page) };
   const ids: Record<string, string> = {};
   for (const name of ["Pip", "Kit", ...more])
     ({ botId: ids[name] } = await command<{ botId: string }>(url, ({ connection }) => ({

@@ -113,6 +113,11 @@ export interface StartedProgram {
    * once it was refused there, with the bot told why.
    */
   readonly openQuestion?: (id: string, callId: string) => Promise<string | undefined>;
+  /**
+   * Tells it that the person said no to the call `callId`, with the reason that lets it go on
+   * (`AcpAgent.saysNo`). The ordinary no follows, also when it fails.
+   */
+  readonly refuse?: (id: string, callId: string) => Promise<void>;
 }
 
 /**
@@ -219,6 +224,7 @@ export class AcpSession implements AgentSession {
   #freeLimit: StartedProgram["freeLimit"];
   #rulesInForce: StartedProgram["rulesInForce"];
   #openQuestion: StartedProgram["openQuestion"];
+  #refuse: StartedProgram["refuse"];
   /** What the bot does without while it asks first, as its program said last. */
   #without: readonly AskPart[] = [];
   /** Asked once, as the first program takes up the conversation. */
@@ -293,6 +299,7 @@ export class AcpSession implements AgentSession {
     this.#freeLimit = started.freeLimit;
     this.#rulesInForce = started.rulesInForce;
     this.#openQuestion = started.openQuestion;
+    this.#refuse = started.refuse;
     this.#otherFolder = started.otherFolder;
     this.#gone = started.gone;
     this.#secrets = this.#secretsWith(started.secret);
@@ -333,10 +340,8 @@ export class AcpSession implements AgentSession {
     this.#version = version;
     try {
       await this.#handshake();
-      const updatesBefore = this.#configUpdates;
-      const { setup, gone } = await this.#startConversation();
+      const { gone } = await this.#startConversation();
       this.#resumed = Boolean(this.#input.resumeSessionId) && !gone;
-      this.#settled(setup, updatesBefore);
       await this.#lateModel();
       if (this.#isClosed()) throw new Error("the session was closed");
       const model = this.#settings.model?.current;
@@ -467,6 +472,7 @@ export class AcpSession implements AgentSession {
       this.#freeLimit = freeLimit;
       this.#rulesInForce = rulesInForce;
       this.#openQuestion = openQuestion;
+      this.#refuse = started.refuse;
       this.#secrets = this.#secretsWith(secret);
       this.#rpc = this.#connect(this.#process);
       await this.#handshake();
@@ -480,13 +486,9 @@ export class AcpSession implements AgentSession {
       if (method === undefined) throw new Error("it no longer offers to load or resume");
       const { cwd } = this.#input;
       const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt(), sessionId };
-      const updatesBefore = this.#configUpdates;
       this.#input.beforeActing?.();
-      const setup = await this.#rpc.request<SessionSetup>(method, params);
+      await this.#requestSetup(method, params);
       if (this.#isClosed()) throw new Error("the session was closed");
-      // Only what the new process says counts: its answer, else its updates while it opened,
-      // else nothing; never what the old one reported.
-      this.#settled(setup, updatesBefore);
       await this.#lateModel();
       if (this.#isClosed()) throw new Error("the session was closed");
       const model = this.#settings.model?.current;
@@ -525,13 +527,19 @@ export class AcpSession implements AgentSession {
   }
 
   /**
-   * The settings a new, loaded or resumed conversation's answer says. An answer that says none
-   * leaves those its updates said while it opened, from `updatesBefore` on, or none at all.
+   * Record the session and its settings as the answer is read. A model update can follow in
+   * the same read, before the request promise runs, and must see this id and win over this answer.
    */
-  #settled(setup: SessionSetup | undefined, updatesBefore: number) {
-    const carries = isRecord(setup) && (Array.isArray(setup.configOptions) || setup.models != null);
-    if (carries) this.#settings = readSettings(setup, this.#agent.settingIds);
-    else if (this.#configUpdates === updatesBefore) this.#settings = {};
+  #requestSetup(method: "session/new" | "session/load" | "session/resume", params: unknown) {
+    const updatesBefore = this.#configUpdates;
+    return this.#rpc.request<SessionSetup>(method, params, (answer) => {
+      const setup = isRecord(answer) ? answer : undefined;
+      if (method === "session/new") this.#sessionId = text(setup?.sessionId) ?? null;
+      // A load with no settings keeps only updates heard while opening, never the old process's.
+      if (method === "session/new" || Array.isArray(setup?.configOptions) || setup?.models != null)
+        this.#settings = readSettings(setup, this.#agent.settingIds);
+      else if (this.#configUpdates === updatesBefore) this.#settings = {};
+    });
   }
 
   /**
@@ -710,21 +718,39 @@ export class AcpSession implements AgentSession {
       prompt[0] = { ...first!, text: `${WORDS_LEAD}${first!.text}` };
     turn.dispatched = true;
     const params = { sessionId: this.#sessionId, prompt };
+    // Whether Stop was sent before the answer was read: then the run is stopped, whatever end the
+    // program names, as OpenCode can name an ordinary one. An error still says what went wrong.
+    let stopped = false;
     const answered = (answer?: unknown) => {
       const ending = this.#ending(answer);
       const finished = "outcome" in ending && ending.outcome === "finished";
       turn.answered = finished ? "finished" : "over";
+      stopped = turn.stopping;
     };
+    // Opening settings can differ from the prompt's. Read the confirmed values before
+    // any later update, and report them only for this prompt.
+    const model = this.#settings.model?.current;
+    const effort = this.#settings.effort?.current;
     // A question asked once has no run to show: a step behind its answer fails it as any other.
     const asked = this.#rpc.request<unknown>(
       "session/prompt",
       params,
       question ? undefined : answered,
     );
+    if (model !== undefined) {
+      this.#emit({
+        type: "turn_settings",
+        turnId: turn.id,
+        model,
+        ...(effort !== undefined && { effort }),
+      });
+    }
     asked.then(
       async (answer) => {
         turn.costKept = true;
-        const ending = this.#endingOf(turn, this.#ending(answer));
+        const ending: Ending = stopped
+          ? { outcome: "stopped" }
+          : this.#endingOf(turn, this.#ending(answer));
         // An older OpenCode ends the turn of a conversation it doesn't have like any other.
         if (turn.heard === 0 && "outcome" in ending && ending.outcome === "finished") {
           const message = `${this.#agent.name} doesn't have this conversation any more. Send your message again to go on with what's in this chat.`;
@@ -839,9 +865,39 @@ export class AcpSession implements AgentSession {
     readonly answer: RequestAnswer;
   }): Promise<void> {
     this.#input.beforeActing?.();
-    const { event, reply } = this.#asks.answer(input.requestId, input.answer);
+    const { event, dismissed, reply, refused } = this.#asks.answer(input.requestId, input.answer);
+    const turn = this.#turn;
+    const callId = refused?.toolCallId;
+    // What it writes on after a no is a message of its own, so the record says when it began.
+    if (refused && turn) for (const each of turn.updates.finish()) this.#emit(each);
+    if (reply && refused && turn && callId !== undefined && this.#refuse) {
+      // Taken for good from here: it shows at once, and nothing below makes it another answer.
+      this.#emit(event);
+      return this.#sayNo(turn, reply, refused, callId, this.#refuse);
+    }
     if (reply) this.#rpc.respond(reply.id, reply.result);
     this.#emit(event);
+    for (const each of dismissed ?? []) this.#emit(each);
+  }
+
+  /** The person's no: with its reason over the program's own port first, then the ordinary one. */
+  async #sayNo(
+    turn: Turn,
+    reply: { readonly id: RpcId; readonly result: unknown },
+    ask: AcpAsk,
+    callId: string,
+    refuse: NonNullable<StartedProgram["refuse"]>,
+  ): Promise<void> {
+    const rpc = this.#rpc;
+    // Until the program has it, its call may no more run than while the question was open.
+    turn.lookingUp.add(callId);
+    try {
+      await refuse(this.#sessionId!, callId);
+    } catch {
+      // The reason didn't get there. The no itself still does.
+    }
+    turn.lookingUp.delete(callId);
+    rpc.respond(reply.id, turn.stopping ? ask.cancelled : reply.result);
   }
 
   /**
@@ -893,7 +949,7 @@ export class AcpSession implements AgentSession {
     this.#emit({ ...this.#state, status: "closed" });
   }
 
-  async #startConversation(): Promise<{ setup: SessionSetup; gone: boolean }> {
+  async #startConversation(): Promise<{ gone: boolean }> {
     const { cwd, resumeSessionId } = this.#input;
     const caps = this.#capabilities;
     const params = { cwd, mcpServers: this.#toolServers(), ...this.#systemPrompt() };
@@ -909,12 +965,12 @@ export class AcpSession implements AgentSession {
         throw new Error(`${this.#agent.name} does not offer to load or resume a conversation`);
       this.#input.beforeActing?.();
       try {
-        const setup = await this.#rpc.request<SessionSetup>(method, {
+        await this.#requestSetup(method, {
           ...params,
           sessionId: resumeSessionId,
         });
         // One the program goes on with in another folder is left as it is, for a new one in this.
-        if (!(await this.#isElsewhere(resumeSessionId))) return { setup, gone: false };
+        if (!(await this.#isElsewhere(resumeSessionId))) return { gone: false };
       } catch (error) {
         if (!(error instanceof AcpRpcError)) throw error;
         // Any other error is one only while the program doesn't say itself that it has none.
@@ -923,11 +979,9 @@ export class AcpSession implements AgentSession {
       }
     }
     this.#input.beforeActing?.();
-    const setup = await this.#rpc.request<SessionSetup>("session/new", params);
-    const sessionId = text(setup?.sessionId);
-    if (!sessionId) throw new Error(`${this.#agent.name} started no conversation`);
-    this.#sessionId = sessionId;
-    return { setup, gone: Boolean(resumeSessionId) };
+    await this.#requestSetup("session/new", params);
+    if (!this.#sessionId) throw new Error(`${this.#agent.name} started no conversation`);
+    return { gone: Boolean(resumeSessionId) };
   }
 
   /** Whether the program goes on with the conversation `id` in another folder, as far as it says. */
@@ -1233,14 +1287,9 @@ export class AcpSession implements AgentSession {
     return `${this.#agent.name} did not confirm the ${name} ${shownId(value)}; it says ${says}`;
   }
 
-  /**
-   * How `turn` ends by its program's own doing. Once it said why it can't go on, that is why,
-   * whatever it ends with: only a Stop is still one.
-   */
+  /** How `turn` ends by its program's own doing: once it said why it can't go on, that is why. */
   #endingOf({ failing }: Turn, ending: Ending): Ending {
-    if (failing === undefined || ("outcome" in ending && ending.outcome === "stopped"))
-      return ending;
-    return { failure: failing.failure };
+    return failing === undefined ? ending : { failure: failing.failure };
   }
 
   #ending(answer: unknown): Ending {

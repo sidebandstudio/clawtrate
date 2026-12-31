@@ -104,6 +104,7 @@ const { CardEnvContext } = await import("../src/cards/context.tsx");
 const { Conversation } = await import("../src/Conversation.tsx");
 const { Settings } = await import("../src/Settings.tsx");
 const { BotSettings } = await import("../src/bots/BotSettings.tsx");
+const { focusNextFrame } = await import("../src/chat-focus.ts");
 const { Choice } = await import("../src/usage/parts.tsx");
 
 /** A control on the page: focusing it gives it the keyboard. */
@@ -370,6 +371,16 @@ it("#531: arrows focus the chosen Usage range unless the person has already tabb
   nextFrames();
   expect(button("7d").props["aria-checked"]).toBe(true);
   expect(page.activeElement).toBe(elsewhere);
+});
+
+it("#531: of two presses before the page draws, the second says where the keyboard goes", () => {
+  const [first, second] = ["First", "Second"].map((name) =>
+    control({ type: "button", props: { "aria-label": name } }),
+  );
+  focusNextFrame(() => first as never);
+  focusNextFrame(() => second as never);
+  nextFrames();
+  expect(page.activeElement).toBe(second);
 });
 
 describe("#531: Back in Settings", () => {

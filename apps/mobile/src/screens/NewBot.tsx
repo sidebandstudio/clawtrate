@@ -1,11 +1,14 @@
 import {
   cleanJob,
   isProposalRefused,
+  jobProblem,
   NEEDS_A_JOB,
+  newNameProblem,
+  randomId,
   sameStamp,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { Fragment, useEffect, useRef, useState, type ComponentRef } from "react";
+import { Fragment, use, useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
   Keyboard,
@@ -16,16 +19,21 @@ import {
   useWindowDimensions,
   View,
 } from "react-native";
+import { AskFirstChoice, RadioRow } from "../components/AskFirstChoice.tsx";
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import type Svg from "react-native-svg";
 import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src/bots/setup-ask.ts";
-import { createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
+import { createCommand, createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
+import {
+  asksNotYetFact,
+  asksNotYetLine,
+  notYetOn,
+} from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import { DECIDES_WORDS, decidesItself } from "../../../../packages/ui/src/bots/decides-itself.ts";
 import { agentWord } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import {
   accountGroups,
   accountLine,
-  ASK_FIRST_CHOICES,
   ASK_FIRST_LABEL,
   accountParts,
   defaultRef,
@@ -37,7 +45,10 @@ import {
   gatewayLine,
   levelWord,
   providerName,
+  stillLooking,
 } from "../../../../packages/ui/src/bots/words.ts";
+import { useAgentSignIn } from "../agent-sign-in.ts";
+import { AgentSetup } from "../components/AgentSetup.tsx";
 import { Access } from "../components/Access.tsx";
 import { BotJobInput } from "../components/BotJobInput.tsx";
 import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
@@ -51,7 +62,7 @@ import {
   PictureForCapture,
   PICKER_VARIATION,
 } from "../components/CreaturePicker.tsx";
-import { BackIcon, CheckIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
+import { BackIcon, ChevronIcon, CloseIcon } from "../components/icons.tsx";
 import { Button, PageTitle, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { useOpenedOn } from "../gateway-read.ts";
 import {
@@ -61,7 +72,6 @@ import {
   createFailedWords,
   useRefreshAccounts,
   drawBotPicture,
-  engineCreate,
   firstLook,
   newBotFoot,
   newBotSetup,
@@ -132,39 +142,9 @@ export function NewBotSheet({
   /** A full-screen screen on the app's stack, not a modal of its own. */
   onStack?: boolean;
 }) {
-  return (
-    <NewBot
-      onStack={onStack}
-      state={state}
-      draft={draftState.draft}
-      setDraft={draftState.patch}
-      onClose={onClose}
-      {...(onImport && { onImport })}
-      onCreated={(botId, ask) => {
-        draftState.reset();
-        onCreated(botId, ask);
-      }}
-    />
-  );
-}
-
-function NewBot({
-  state,
-  draft,
-  setDraft,
-  onClose,
-  onCreated,
-  onImport,
-  onStack,
-}: {
-  state: ClawtrateState;
-  draft: NewBotDraft;
-  setDraft: (patch: Partial<NewBotDraft>) => void;
-  onClose: () => void;
-  onCreated: (botId: string, ask?: SetupAsk) => void;
-  onImport?: () => void;
-  onStack: boolean;
-}) {
+  const runtime = useRuntime();
+  use(runtime.drafts.ready);
+  const { draft, patch } = draftState;
   const { c } = useTheme();
   const sheet = useSheetAnimation();
   const { fontScale, width, height } = useWindowDimensions();
@@ -176,25 +156,27 @@ function NewBot({
   const importButton = onImport && (
     <Button label="Import a bot file…" testID="new-bot-import" onPress={onImport} />
   );
-  const runtime = useRuntime();
   const { send, client, redact, engine, simulator } = runtime;
   const machine = sharedMachineLabel(runtime);
-  const { accounts, bots, connection } = state;
+  const { bots, connection } = state;
   const stamp = useOpenedOn(connection);
   const same = sameStamp(stamp, connection);
   const connected = same && connection.status === "connected";
   const admin = connected && connection.canManage;
   const hasJob = jobGiven(draft.job);
-  const onAccount = draft.step === "account" && hasJob;
+  const creation = same ? state.accounts.creation : null;
+  const partial = creation?.status === "partial" ? creation : null;
+  const onAccount =
+    !!partial ||
+    (draft.step === "account" && jobProblem(draft.job) === null && draft.name.trim() !== "");
   const [startLook] = useState(() => firstLook(simulator));
   const picture = draft.picture ?? startLook;
-  // Kept in the draft, so New bot reopens on the same look.
-  useEffect(() => {
-    if (!draft.picture) setDraft({ picture: startLook });
-  }, [draft.picture, setDraft, startLook]);
+  // The automatic picture alone isn't a draft.
+  const setDraft = (change: Partial<NewBotDraft>) => patch({ picture, ...change });
   const [looking, setLooking] = useState(false);
   const name = draft.name.trim() || "New bot";
   const svg = useRef<Svg>(null);
+  const nameField = useRef<ComponentRef<typeof TextInput>>(null);
   const jobField = useRef<ComponentRef<typeof TextInput>>(null);
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const jobGroup = useRef<ComponentRef<typeof View>>(null);
@@ -210,9 +192,10 @@ function NewBot({
   const pending = useRef(false);
   const handledCreation = useRef(false);
   const active = useRef(false);
-  const autoChosen = useRef(false);
   const [working, setWorking] = useState(false);
   const [jobMissing, setJobMissing] = useState(false);
+  /** What Next found wrong with the name, until it is edited. */
+  const [nameProblem, setNameProblem] = useState<string | null>(null);
   /** What the last press's failure says, its picture's or its Create's. */
   const [problem, setProblem] = useState<string | null>(null);
   const { readingAccounts, refresh } = useRefreshAccounts(send, connected, connection.connectedAt);
@@ -222,35 +205,48 @@ function NewBot({
       active.current = false;
     };
   }, []);
-  const { currentRead, failed, ready, shared, on, answering } = botAccounts(state, stamp);
+  const signIn = useAgentSignIn(state);
+  const { accounts, currentRead, failed, ready, shared, on, answering, setup } = botAccounts(
+    state,
+    stamp,
+    signIn.busy,
+  );
   const named =
     on === undefined
       ? firstNewBotAccount(accounts, shared)
-      : answering.length === 1
+      : answering.length === 1 && !shared.some(stillLooking)
         ? answering[0]!.id
         : null;
   useEffect(() => {
-    if (onAccount && !autoChosen.current && draft.account === null && named) {
-      autoChosen.current = true;
-      setDraft({ account: named });
-    }
-  }, [draft.account, named, onAccount, setDraft]);
-  const plan = currentRead ? accountPlan(accounts, draft.account) : null;
+    if (draft.suggested && !draft.picture) void patch({ picture });
+    // An automatic replacement loses permission to work without asking, never the receipt id.
+    if (
+      ready &&
+      on &&
+      draft.account &&
+      !shared.some((a) => a.id === draft.account && a.status !== "not-found")
+    )
+      void setDraft({ account: null, permissions: "ask", tried: draft.tried });
+    else if (!partial && onAccount && draft.account === null && named)
+      void setDraft({ account: named, tried: draft.tried });
+  });
+  const plan = currentRead && !setup ? accountPlan(accounts, draft.account) : null;
   // Only the engine keeps it; an agent it can't hold to ask first keeps working without asking.
   const canAskFirst = !decidesItself(state.engineAgents, plan?.provider);
   const permissions = canAskFirst ? (draft.permissions ?? "ask") : "full";
+  // Where its agent's bots can't ask yet, whether it works without asking is the person's to choose.
+  const notYet = canAskFirst && engine ? notYetOn(state, plan?.provider, null) : null;
+  const unchosen = notYet !== null && permissions === "ask";
   // On the engine, why the account chosen can't answer: Create stays off, and the line under it says.
   const chosen = on === undefined ? undefined : shared.find((a) => a.id === draft.account);
   const cantRun = chosen && on ? engineCreateLine(chosen, answering.length > 0, on) : null;
-  const creation = same ? accounts.creation : null;
-  const partial = creation?.status === "partial" ? creation : null;
   // Finish and a check after an uncertain Create use the original creation plan.
   const canGoBack = !partial && !creation?.uncertain;
   const foot = newBotFoot(
     creation,
     working,
     problem,
-    admin && !!plan && hasJob && cantRun === null,
+    admin && !!plan && hasJob && cantRun === null && !unchosen,
     on,
   );
   const live = () => {
@@ -270,6 +266,7 @@ function NewBot({
     handledCreation.current = true;
     void send({ type: "dismissBotCreation" }).catch(() => {});
     announce(`Created ${redact(name)}`);
+    void draftState.reset();
     onCreated(botId, job ? newBotSetup(botId, job, stamp, automatic, engine === true) : undefined);
   };
   useEffect(() => {
@@ -287,15 +284,25 @@ function NewBot({
   });
   const changeStep = (step: NewBotDraft["step"]) => {
     if (foot.busy || (step === "look" && !canGoBack)) return;
-    if (step === "account" && !hasJob) {
-      setJobMissing(true);
-      const field = jobField.current;
-      if (field) {
-        field.focus();
-        AccessibilityInfo.sendAccessibilityEvent(field, "focus");
+    if (step === "account") {
+      // The bot of a Create whose answer never came can have the name already.
+      const nameWrong = newNameProblem(
+        creation?.uncertain || draft.submittedJob?.name === name ? [] : bots,
+        draft.name,
+      );
+      const jobWrong = jobProblem(draft.job);
+      setNameProblem(nameWrong && redact(nameWrong));
+      setJobMissing(!hasJob);
+      const wrong = nameWrong ?? jobWrong;
+      if (wrong !== null) {
+        const field = (nameWrong === null ? jobField : nameField).current;
+        if (field) {
+          field.focus();
+          AccessibilityInfo.sendAccessibilityEvent(field, "focus");
+        }
+        announce(redact(wrong));
+        return;
       }
-      announce(NEEDS_A_JOB);
-      return;
     }
     setDraft({ step });
   };
@@ -310,6 +317,7 @@ function NewBot({
       (finish === undefined && (foot.disabled || !plan))
     )
       return;
+    const commandId = draft.tried ?? randomId();
     pending.current = true;
     setWorking(true);
     setProblem(null);
@@ -332,12 +340,10 @@ function NewBot({
       const submission = resuming
         ? retainedSubmission
         : { text: cleanJob(draft.job), gatewayId: stamp.gatewayId, name, botId: null };
-      if (!resuming) setDraft({ submittedJob: submission });
       const job = submission?.text ?? cleanJob(draft.job);
       const made =
         !finish && engine && plan?.account
-          ? engineCreate(
-              draft.tried,
+          ? createCommand(
               {
                 ...plan,
                 account: plan.account,
@@ -347,15 +353,19 @@ function NewBot({
                 permissions,
                 ...(draft.suggested && { proposal: draft.suggested }),
               },
-              picture,
               stamp,
+              commandId,
             )
           : null;
-      if (made) setDraft({ tried: made.tried });
+      if (made) {
+        // Keep the id before the engine can make a bot whose answer the phone never sees.
+        await setDraft({ submittedJob: submission, tried: commandId });
+        if (!live()) return;
+      } else if (!resuming) void setDraft({ submittedJob: submission });
       const result = finish
         ? await send({ type: "finishBot", botId: finish, stamp })
         : await send(
-            made?.command ?? {
+            made ?? {
               type: "createBot",
               name: draft.name.trim(),
               job,
@@ -376,68 +386,45 @@ function NewBot({
         else if (submission) setDraft({ submittedJob: { ...submission, botId: result.botId } });
       }
     } catch (error) {
+      if (!active.current || !sameStamp(stamp, client.store.get().connection)) return;
       // Refused: the next press is a new Create.
-      if (createOutcome(error) === "refused") setDraft({ tried: null });
-      // Its card can't be used any more: what is filled in stays, as the person's own, and the next
-      // press makes an ordinary bot of it.
+      if (createOutcome(error) === "refused")
+        setDraft({ tried: null, ...(engine && { submittedJob: null }) });
       const said = error instanceof Error ? error.message : String(error);
-      if (draft.suggested && isProposalRefused(said)) setDraft({ suggested: undefined });
+      if (draft.suggested && isProposalRefused(said)) setDraft({ suggested: null });
       if (live()) {
         setProblem(engine ? createFailedWords(name, error, redact) : COULD_NOT_CREATE);
         announce("Could not create the bot");
       }
     } finally {
       pending.current = false;
+      draftState.ended(commandId);
       if (active.current) setWorking(false);
     }
   };
-  /** An account's choice, unless `picked` says what else it chooses. */
+  /** An account's choice. */
   const radio = (
     id: string,
     title: string,
     detail: string | null,
     accountId?: string,
     warn?: string,
-    picked?: { checked: boolean; onPress: () => void },
   ) => {
-    const checked = picked?.checked ?? draft.account === id;
     // On the engine, an account that can't answer says why and can't be chosen.
-    const unready = !picked && on !== undefined && !answering.some((a) => a.id === id);
+    const unready = on !== undefined && !answering.some((a) => a.id === id);
     const disabled = !admin || foot.busy || partial !== null || unready;
     return (
-      <Pressable
+      <RadioRow
         key={id}
-        testID={picked ? id : id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
-        accessibilityRole="radio"
-        accessibilityLabel={[title, accountId, detail].filter(Boolean).join(", ")}
-        accessibilityState={{ checked, disabled }}
+        id={id === GATEWAY_CHOICE ? "new-bot-gateway-choice" : "new-bot-account"}
+        title={title}
+        under={accountId}
+        detail={detail}
+        warn={warn !== undefined}
+        checked={draft.account === id}
         disabled={disabled}
-        onPress={() => (picked ? picked.onPress() : setDraft({ account: id }))}
-        style={{
-          minHeight: 44,
-          flexDirection: "row",
-          alignItems: "center",
-          gap: 12,
-          backgroundColor: checked ? c["bg-selected"] : c["bg-bubble"],
-          borderRadius: 14,
-          padding: 12,
-        }}
-      >
-        <View style={{ flex: 1 }}>
-          <Txt weight="medium">{title}</Txt>
-          {!!accountId && (
-            <Txt size={13} style={{ fontFamily: FONTS.mono }}>
-              {accountId}
-            </Txt>
-          )}
-          {detail !== null && (
-            <Txt size={13} color={warn ? "warn" : "text-muted"}>
-              {detail}
-            </Txt>
-          )}
-        </View>
-        {checked && <CheckIcon color={c.text} />}
-      </Pressable>
+        onPress={() => setDraft({ account: id })}
+      />
     );
   };
   const gw = currentRead ? defaultRef(accounts) : null;
@@ -502,7 +489,9 @@ function NewBot({
               </Pressable>
             )
           )}
-          {onAccount ? (
+          {onAccount && setup ? (
+            <AgentSetup state={state} setup={{ ...setup, ...signIn }} />
+          ) : onAccount ? (
             <>
               <Txt style={{ textAlign: "center" }}>
                 Choose the account {redact(name)} runs on.
@@ -622,21 +611,19 @@ function NewBot({
                 </View>
               )}
               {engine && plan && canAskFirst && (
-                <View
-                  accessibilityRole="radiogroup"
-                  accessibilityLabel={ASK_FIRST_LABEL}
-                  style={{ gap: 4 }}
-                >
-                  <Txt accessibilityRole="header" size={13} color="text-muted">
-                    {ASK_FIRST_LABEL}
-                  </Txt>
-                  {ASK_FIRST_CHOICES.map(({ id, name }) =>
-                    radio(`new-bot-ask-first-${id}`, name, null, undefined, undefined, {
-                      checked: permissions === id,
-                      onPress: () => setDraft({ permissions: id }),
-                    }),
-                  )}
-                </View>
+                <AskFirstChoice
+                  id="new-bot"
+                  value={permissions}
+                  why={
+                    notYet === null
+                      ? null
+                      : unchosen
+                        ? asksNotYetLine(notYet, redact(draft.name.trim()) || undefined)
+                        : asksNotYetFact(notYet)
+                  }
+                  disabled={!admin || foot.busy || partial !== null}
+                  onChoose={(permissions) => setDraft({ permissions })}
+                />
               )}
             </>
           ) : (
@@ -647,6 +634,7 @@ function NewBot({
                 </View>
               )}
               <TextInput
+                ref={nameField}
                 testID="new-bot-name"
                 accessibilityLabel="Name"
                 // At accessibility text sizes the keyboard can cover the picker's scroll area.
@@ -654,7 +642,12 @@ function NewBot({
                 placeholder="Name"
                 placeholderTextColor={c["text-faint"]}
                 value={draft.name}
-                onChangeText={(name) => setDraft({ name })}
+                onChangeText={(name) => {
+                  setDraft({ name });
+                  setNameProblem(null);
+                  // It named the bot by the name it had.
+                  setProblem(null);
+                }}
                 returnKeyType="next"
                 submitBehavior="submit"
                 onSubmitEditing={() => (hasJob ? changeStep("account") : jobField.current?.focus())}
@@ -669,6 +662,11 @@ function NewBot({
                   paddingHorizontal: 16,
                 }}
               />
+              {nameProblem !== null && (
+                <Txt testID="new-bot-name-error" color="danger" accessibilityRole="alert">
+                  {nameProblem}
+                </Txt>
+              )}
               <View ref={jobGroup} style={{ gap: 6 }}>
                 <Txt weight="medium" accessibilityElementsHidden>
                   {JOB_PROMPT}
@@ -700,6 +698,12 @@ function NewBot({
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={{ padding: 16, gap: 8 }}
         >
+          {draftState.unsaved && (
+            <Txt accessibilityLiveRegion="polite" color="danger">
+              Couldn't save this draft on this iPhone. Check your bots before trying again if the
+              app closes.
+            </Txt>
+          )}
           {!onAccount ? (
             <ClockRow clear={wide}>
               <View style={{ gap: 8 }}>
@@ -765,7 +769,8 @@ function NewBot({
                   onPress={() => void create()}
                 />
               )}
-              {draft.account === null &&
+              {!setup &&
+                draft.account === null &&
                 !foot.busy &&
                 (on === undefined || shared.length > 0) &&
                 // At the accessibility sizes the page's own sentence says to choose: only a

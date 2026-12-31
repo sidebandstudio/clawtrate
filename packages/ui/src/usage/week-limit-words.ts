@@ -8,6 +8,7 @@ import {
   type BotWeek,
   type UsageHistory,
   type WeekLimit,
+  type WeekLimitAsked,
   type WeekLimitRefused,
 } from "@clawtrate/core";
 import { clockTime } from "../format.ts";
@@ -22,6 +23,8 @@ export const WEEK_LIMIT_WORDS = {
   cancel: "Cancel",
   title: (bot: string) => `Limit ${bot}`,
   week: "Current week",
+  /** What the week and the limit count, whichever subscription Usage shows. */
+  across: "across all its subscriptions",
   field: "Tokens a week",
   atLimit: "At the limit",
   pause: "Pause new work",
@@ -43,7 +46,32 @@ export const WEEK_LIMIT_WORDS = {
   pausedAlready: "New work is paused.",
   dailyLimit: "daily run limit",
   changed: "Its limit was changed since.",
+  /** In place of Undo's work, once the week of a limit for this week only is over. */
+  weekOver: "That limit was for one week only, and that week is over.",
+  /** Before a message goes again at its plan's reset, `at`, with the pause still on then. */
+  outlasts: (bot: string, until: number, at: string): string =>
+    `${bot} has reached its weekly limit ${WEEK_LIMIT_WORDS.across} and is paused until ${weekEnds(until)}, so it can't try again at ${at} unless that limit changes.`,
+  /** Why one didn't, for as long as the pause lasts; `hadReached` once it is over. */
+  reached: (bot: string, tokens: number, until: number): string =>
+    `${bot} has used its ${fullCount(tokens)} tokens this week ${WEEK_LIMIT_WORDS.across}. New work can start on ${weekEnds(until)}.`,
+  hadReached: (bot: string) => `${bot} had reached its weekly limit`,
 } as const;
+
+/** A limit as a person would set it again; null for none. */
+export const askedOf = (limit: WeekLimit | null): WeekLimitAsked | null =>
+  limit && { tokens: limit.tokens, pause: limit.pause, once: limit.until !== undefined };
+
+export const sameLimit = (a: WeekLimitAsked | null, b: WeekLimitAsked | null) =>
+  a === b ||
+  (a !== null && b !== null && a.tokens === b.tokens && a.pause === b.pause && a.once === b.once);
+
+/** The same limit as the engine keeps it: one week's is another once set again in the next. */
+export const sameKeptLimit = (a: WeekLimit | null, b: WeekLimit | null) =>
+  sameLimit(askedOf(a), askedOf(b)) && a?.until === b?.until;
+
+/** Where no number is set or typed yet. */
+const choose = (name: string) =>
+  `Choose how many tokens ${name} can use in a week ${WEEK_LIMIT_WORDS.across}.`;
 
 export const TOKENS_REFUSED = `Use a whole number from ${fullCount(WEEK_TOKENS_MIN)} to ${fullCount(WEEK_TOKENS_MAX)}.`;
 
@@ -81,12 +109,26 @@ export const pausedNow = (limit: WeekLimit | null, week: Pick<BotWeek, "used"> |
   limit !== null && limit.held && limit.pause && past(week, limit.tokens);
 
 /**
+ * When the pause the bot is in at its weekly limit ends, where that is after `at`. Null for a bot
+ * that isn't paused, one whose week turns by then, and while its week isn't known.
+ */
+export function pausedPast(
+  bot: Pick<Bot, "weekLimit">,
+  week: BotWeek | null,
+  at: number,
+  now: number,
+): number | null {
+  if (week === null || now >= week.resetsAt || week.resetsAt <= at) return null;
+  return pausedNow(limitNow(bot, week, now), week) ? week.resetsAt : null;
+}
+
+/**
  * Whether a refusal at a weekly limit no longer stands: the week turned, or the limit was raised,
  * removed or set to warn since. `limit` is the bot's as the list has it now, and `first` as it had
  * it (as JSON) when the refusal came, which may be a moment behind the refusal.
  */
 export function refusalOver(
-  refused: WeekLimitRefused,
+  refused: Pick<WeekLimitRefused, "tokens" | "resetsAt">,
   limit: WeekLimit | null | undefined,
   first: string | undefined,
   now: number,
@@ -94,6 +136,25 @@ export function refusalOver(
   if (now >= refused.resetsAt) return true;
   if (limit === undefined || JSON.stringify(limit) === first) return false;
   return limit === null || !limit.pause || !limit.held || limit.tokens > refused.tokens;
+}
+
+/**
+ * What a task says once its bot has reached its weekly limit: that its new work is paused, and until
+ * when, or that it can go on, as the engine's line in its main chat says. Null below the limit, once
+ * the week has turned, and where the limit isn't held or the week isn't known.
+ */
+export function limitReachedNote(
+  bot: Pick<Bot, "name" | "weekLimit">,
+  week: BotWeek | null,
+  now: number,
+): string | null {
+  const limit = limitNow(bot, week, now);
+  if (limit === null || !limit.held || week === null) return null;
+  if (now >= week.resetsAt || !past(week, limit.tokens)) return null;
+  const then = limit.pause
+    ? `New work is paused until ${weekEnds(week.resetsAt)}.`
+    : "It can go on: this is only a warning.";
+  return `${bot.name} has used its ${fullCount(limit.tokens)} tokens this week ${WEEK_LIMIT_WORDS.across}. ${then}`;
 }
 
 /** Runs this week that couldn't be counted, whole or in part. */
@@ -119,7 +180,7 @@ export function limitRow(name: string, limit: WeekLimit | null, week: BotWeek | 
   if (limit === null)
     return {
       title: "No weekly limit",
-      line: `Choose how many tokens ${name} can use in a week.`,
+      line: choose(name),
       paused: false,
     };
   const paused = pausedNow(limit, week);
@@ -133,7 +194,7 @@ export function limitRow(name: string, limit: WeekLimit | null, week: BotWeek | 
         : limit.until !== undefined
           ? WEEK_LIMIT_WORDS.once
           : "Weekly limit",
-    line: `${week ? `${atLeast(week)}${shortCount(week.used)} of ${tokens}` : `Up to ${tokens}`} tokens · ${does}`,
+    line: `${week ? `${atLeast(week)}${shortCount(week.used)} of ${tokens}` : `Up to ${tokens}`} tokens ${WEEK_LIMIT_WORDS.across} · ${does}`,
     paused,
   };
 }
@@ -141,6 +202,7 @@ export function limitRow(name: string, limit: WeekLimit | null, week: BotWeek | 
 /** This week's row on the bot's own page. */
 export const weekRow = (week: BotWeek) => ({
   line: [
+    "Across all its subscriptions",
     `Resets ${weekEnds(week.resetsAt)}`,
     uncountedWords(week),
     week.countedFrom === null ? null : `Counted from ${weekEnds(week.countedFrom)}`,
@@ -163,7 +225,7 @@ export function limitReadout(
 ) {
   const says =
     tokens === null
-      ? { before: `Choose how many tokens ${name} can use in a week.`, tokens: null }
+      ? { before: choose(name), tokens: null }
       : {
           before: pause ? `${name} can use up to ` : `Warn me when ${name} reaches `,
           tokens: `${fullCount(tokens)} tokens`,

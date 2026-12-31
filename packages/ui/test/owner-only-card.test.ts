@@ -284,6 +284,11 @@ it.each([
     expect(whoAllows({ action, canAnswer: second }, "studio")).toBe(
       "Only an Owner can allow this.",
     );
+    // One more look at it is the same people's, and allows nothing.
+    const look = { kind: "access", macBlocked: "locked" } as const;
+    expect(whoAllows({ action: look, canAnswer: second }, "studio")).toBe(
+      "Only an Owner can check again.",
+    );
     // A Manager can allow anything else, and is named by their role.
     expect(whoAllows({ canAnswer: second }, "studio")).toBe(ROLES);
     // One for the owner alone names them, however many Owners there are.
@@ -315,8 +320,42 @@ it.each([
   expect(command.buttons).toEqual(["allow-once", "allow-always", "deny"]);
   expect(command.lines).toEqual([]);
   await command.close();
-  const mac = await shown(request({ ...MAC, ...says }), OWNER);
-  expect(mac).toMatchObject({ words: ["Allow for this task", "Always allow"], lines: [] });
+  const mac = await shown(
+    request({
+      ...MAC,
+      ...says,
+      options: [
+        { id: "allow_once", label: "Allow for this task" },
+        { id: "always_allow", label: "Always allow" },
+      ],
+    }),
+    OWNER,
+  );
+  expect(mac).toMatchObject({
+    words: ["Allow for this task", "Always allow", "Don't allow"],
+    lines: [],
+  });
+  await mac.close();
+});
+
+it.each([
+  ["one person", {}],
+  ["an owner on a team", { you: BOTH }],
+])("#6456: a one-run request offers %s only that run and a refusal", async (_, says) => {
+  const mac = await shown(
+    request({
+      ...MAC,
+      ...says,
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Don't allow" },
+      ],
+    }),
+    OWNER,
+  );
+  expect(mac.words).toEqual(["Allow for this run", "Don't allow"]);
+  await mac.pressWord("Allow for this run");
+  expect(mac.sent).toEqual(["allow-once"]);
   await mac.close();
 });
 

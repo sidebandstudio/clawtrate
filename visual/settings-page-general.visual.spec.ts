@@ -198,7 +198,7 @@ test.describe("settings page general, about you", () => {
       const invoke = host.invoke.bind(host);
       const held = new Promise<void>((resolve) => (all.answerForget = resolve));
       host.invoke = async (command) => {
-        if (command.type === "changeProfileItem") await held;
+        if (command.type === "removeMemoryItem") await held;
         return invoke(command);
       };
     });

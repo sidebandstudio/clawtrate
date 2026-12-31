@@ -17,10 +17,13 @@ import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import {
   backTo,
   exchangeSignal,
+  olderMessages,
+  replyGone,
+  withEarlier,
   withNewest,
-  type ExchangeRequest,
   type HeldExchange,
-} from "../cards/exchange.ts";
+} from "../cards/exchange-pages.ts";
+import type { ExchangeRequest } from "../cards/exchange.ts";
 import { MessageWords } from "../cards/MessagedCard.tsx";
 import { MessageFiles } from "../cards/MessageFiles.tsx";
 import { botFor } from "../cards/model.ts";
@@ -30,6 +33,7 @@ import { CUT_WORDS } from "../message-words.ts";
 import { shownStamp } from "../stamp.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
 import type { ArtifactRequest } from "./artifact-request.ts";
+import { fileSender, senderName } from "./file-sender.ts";
 import { choose, WorkLinksContext, type WorkLinks } from "./links.tsx";
 import { useFocusAfterLoss } from "./open-focus.ts";
 import { ReadingContext } from "./reading.ts";
@@ -56,7 +60,7 @@ export function ExchangePage({
   const [held, setHeld] = useState<HeldExchange | null>(null);
   const [failed, setFailed] = useState<Failed>(null);
   const [said, setSaid] = useState("");
-  const [file, setFile] = useState<{ request: ArtifactRequest; bot: string } | null>(null);
+  const [file, setFile] = useState<ArtifactRequest | null>(null);
   const titleRef = useRef<HTMLHeadingElement>(null);
   const fileTitleRef = useRef<HTMLHeadingElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -119,11 +123,7 @@ export function ExchangePage({
         const row = listRef.current?.querySelector("ol > li");
         kept.current = row ? { row, top: row.getBoundingClientRect().top } : null;
         setFailed(null);
-        setHeld((now) => {
-          const has = new Set(now?.messages.map((each) => each.id));
-          const older = page.messages.filter((each) => !has.has(each.id));
-          return { ...page, messages: [...older, ...(now?.messages ?? [])] };
-        });
+        setHeld((now) => withEarlier(now, page));
       },
       () => setFailed("earlier"),
     );
@@ -141,10 +141,9 @@ export function ExchangePage({
   useFocusAfterLoss(retryRef, () => titleRef.current);
   useFocusAfterLoss(earlierRef, () => titleRef.current);
 
-  // A file takes the list's place, read from its message's task; Back returns to the list where it
+  // A file takes the list's place, read through this task; Back returns to the list where it
   // was, on the file.
   const left = useRef<{ top: number; from: HTMLElement | null } | null>(null);
-  const messages = held?.messages;
   const links = useMemo<WorkLinks>(
     () => ({
       filesOf: () => null,
@@ -157,22 +156,10 @@ export function ExchangePage({
         const pressed = document.activeElement;
         const from = pressed instanceof HTMLElement && row?.contains(pressed) ? pressed : row;
         left.current = { top: listRef.current?.scrollTop ?? 0, from };
-        const { artifactId } = asked.file;
-        const message = messages?.find(
-          ({ taskKey, files }) =>
-            taskKey === asked.taskKey && files.some((each) => each.artifactId === artifactId),
-        );
-        setFile({
-          bot: message?.botId === me.id ? me.name : other.name,
-          request: {
-            ...asked,
-            openedOn: shownStamp(bridge.getState().connection),
-            nonce: 0,
-          },
-        });
+        setFile({ ...asked, openedOn: shownStamp(bridge.getState().connection), nonce: 0 });
       },
     }),
-    [bridge, messages, me, other],
+    [bridge],
   );
   useLayoutEffect(() => {
     if (file) return fileTitleRef.current?.focus({ preventScroll: true });
@@ -235,10 +222,11 @@ export function ExchangePage({
           {/* The pane keeps its width: only a file open in Library asks for the reading one. */}
           <ReadingContext.Provider value={nothing}>
             <ArtifactReader
-              key={file.request.file.artifactId}
+              key={file.file.artifactId}
               bridge={bridge}
-              request={file.request}
-              bot={file.bot}
+              request={file}
+              bot={other.name}
+              sender={senderName(file.sender, other.name, bots)}
               backLabel="Back to the exchange"
               onBack={() => setFile(null)}
               announce={setSaid}
@@ -275,11 +263,7 @@ export function ExchangePage({
                     Show earlier messages
                   </button>
                 )}
-            {held.older && (
-              <p className="exchange-older">
-                {`Earlier messages aren't shown here. You can find them in ${other.name}'s tasks.`}
-              </p>
-            )}
+            {held.older && <p className="exchange-older">{olderMessages(other.name)}</p>}
             <WorkLinksContext.Provider value={links}>
               <ol aria-label={`Messages between ${title} in this task`}>
                 {held.messages.map((message) => {
@@ -303,7 +287,9 @@ export function ExchangePage({
                           {message.cut && <p className="exchange-cut">{CUT_WORDS.notice}</p>}
                           <MessageFiles
                             taskKey={message.taskKey}
+                            openTask={taskKey}
                             files={message.files}
+                            sender={fileSender(from.id, from.name)}
                             sentAt={message.at}
                           />
                         </div>
@@ -311,9 +297,7 @@ export function ExchangePage({
                       {message.replyGone && (
                         <li>
                           <Avatar bot={botFor(bots, other.id, other.name)} />
-                          <p className="exchange-gone">
-                            {`${other.name} replied, but that task is no longer here, so the reply can't be shown.`}
-                          </p>
+                          <p className="exchange-gone">{replyGone(other.name)}</p>
                         </li>
                       )}
                     </Fragment>

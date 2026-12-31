@@ -8,6 +8,7 @@ import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { COPILOT, copilotFailure, copilotModels } from "../../src/acp/copilot.ts";
 import type { AcpAgent } from "../../src/acp/launch.ts";
 import { NO_CONVERSATION, ownCommandIn, type AcpSession } from "../../src/acp/session.ts";
+import { GONE, KEPT, otherFolder } from "../other-folder.ts";
 import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
 /** Copilot's handshake, as 1.0.86 gives it. */
@@ -184,14 +185,14 @@ describe("a Copilot session", () => {
         kind: "approval",
         options: [
           { id: "allow_once", label: "Allow once" },
-          { id: "reject_once", label: "Deny" },
+          { id: "decline", label: "Don't allow" },
         ],
       },
     ]);
     await expect(
       session.respond({ requestId: "acp:7", answer: { optionId: "allow_always" } }),
     ).rejects.toThrow("does not take that answer");
-    await session.respond({ requestId: "acp:7", answer: { optionId: "reject_once" } });
+    await session.respond({ requestId: "acp:7", answer: { optionId: "decline" } });
     expect((await answered).result).toEqual({
       outcome: { outcome: "selected", optionId: "reject_once" },
     });
@@ -378,18 +379,21 @@ describe("a Copilot plan that is used up", () => {
     },
   );
 
-  it("#3061: a stopped run stays stopped, and the next one isn't at the limit", async () => {
-    const { acp, session, heard, end } = await asked();
-    acp.send(sessionError(USED_UP));
-    void session.interruptTurn();
-    expect(await end("cancelled")).toMatchObject({ outcome: "stopped" });
-    // Once more too late, while the next message is on its way out.
-    const next = session.startTurn({ turnId: "t2", text: "Again", files: [] });
-    acp.send(sessionError(USED_UP));
-    await next;
-    (await acp.next("session/prompt")).answer({ stopReason: "end_turn" });
-    expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
-  });
+  it.each(["cancelled", "end_turn"])(
+    "#3061: a stopped run that ends with %s stays stopped, and the next one isn't at the limit",
+    async (reason) => {
+      const { acp, session, heard, end } = await asked();
+      acp.send(sessionError(USED_UP));
+      void session.interruptTurn();
+      expect(await end(reason)).toMatchObject({ outcome: "stopped" });
+      // Once more too late, while the next message is on its way out.
+      const next = session.startTurn({ turnId: "t2", text: "Again", files: [] });
+      acp.send(sessionError(USED_UP));
+      await next;
+      (await acp.next("session/prompt")).answer({ stopReason: "end_turn" });
+      expect(await heard.ended("t2")).toMatchObject({ outcome: "finished" });
+    },
+  );
 
   it("#3061: only an error of the kind Copilot calls quota is one", () => {
     const read = (data: unknown) => copilotFailure({ type: "session.error", data });
@@ -483,3 +487,39 @@ describe("a look at Copilot", () => {
     expect(await adapter.look(lookOf())).toBe(COULD_NOT_LOOK);
   });
 });
+
+it.each([
+  ["with full access", "full-access", false],
+  ["asking before changes", "ask", true],
+] as const)(
+  "#6589: Copilot holds a command that deletes another folder until the person answers: %s",
+  async (_, permissionMode, holds) => {
+    const { command, deletes, there } = otherFolder();
+    // It can't be made to ask about commands alone.
+    await expect(open({ permissionMode, askFirst: ["shell"] })).rejects.toMatchObject({
+      name: "RulesNotHeldError",
+    });
+    const { session, heard, acp, launches } = await open({ permissionMode });
+    await session.startTurn({ turnId: "t1", text: "Tidy up", files: [] });
+    await acp.next("session/prompt");
+    const asksHere = !launches[0]!.args.includes("--allow-all");
+    expect(asksHere).toBe(holds);
+    if (!asksHere) {
+      deletes();
+      await flush();
+      expect([heard.of("request"), there()]).toEqual([[], GONE]);
+      return;
+    }
+    const toolCall = { ...PERMISSION.toolCall, title: command };
+    const answered = acp.ask("session/request_permission", { ...PERMISSION, toolCall }, 7);
+    await flush();
+    expect(heard.of("request")).toMatchObject([
+      { id: "acp:7", kind: "approval", status: "open", prompt: command },
+    ]);
+    expect([acp.answered(7), there()]).toEqual([false, KEPT]);
+    await session.respond({ requestId: "acp:7", answer: { optionId: "decline" } });
+    const { outcome } = (await answered).result as { outcome: { optionId?: string } };
+    if (outcome.optionId !== "reject_once") deletes();
+    expect([outcome.optionId, there()]).toEqual(["reject_once", KEPT]);
+  },
+);

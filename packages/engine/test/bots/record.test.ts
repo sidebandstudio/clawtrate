@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { PICTURE_REFUSED } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
@@ -51,7 +52,7 @@ import {
   type TrashPlace,
 } from "../../src/index.ts";
 import { checkInstructions, findBots, repairBot } from "../../src/bots/index.ts";
-import { BOT_LABEL_CHANGED, BOT_NAME_CHANGED } from "../../src/wire/frames.ts";
+import { BOT_LABEL_CHANGED, BOT_NAME_CHANGED, BOT_REPLACED } from "../../src/wire/frames.ts";
 import type * as Scopes from "../../src/wire/scopes.ts";
 import {
   BEFORE_CLOSED_TO,
@@ -349,6 +350,20 @@ describe("F-026, F-038, F-039: a name or label held to the one its field opened 
     expect(await e.settle("notes")).toMatchObject({ label: "Mine" });
     expect(await label("Mine", null)).toMatchObject({ ok: true });
     expect(await e.settle("notes")).toMatchObject({ label: null });
+  });
+
+  it("#6490: refuses a setting chosen for a bot made at another time, and writes nothing", async () => {
+    const e = await engine();
+    await e.ready();
+    const bot = () => e.record.shell().bots.find((each) => each.id === "notes")!;
+    const { createdAt, permissions } = bot();
+    const to = permissions === "ask" ? "full" : "ask";
+    const choose = (madeAt: number) =>
+      e.command("bot.update", { botId: "notes", permissions: to, madeAt });
+    expect(await choose(createdAt - 1)).toMatchObject({ ok: false, reason: BOT_REPLACED });
+    expect(bot().permissions).toBe(permissions);
+    expect(await choose(createdAt)).toMatchObject({ ok: true });
+    expect(bot().permissions).toBe(to);
   });
 
   it("holds each field to its own: a name and a label changed apart are both kept", async () => {
@@ -1229,6 +1244,37 @@ describe("bots in the record", () => {
     expect(JSON.parse(readFileSync(join(botsRoot, botId, "bot.json"), "utf8")).model).toBe("m-2");
   });
 
+  it("#6327: a missing folder inside the person's own is shown in short, in the refusals and to every app, and the real one is looked at", async () => {
+    const home = tempDir("person-");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    onTestFinished(() => void vi.unstubAllEnvs());
+    const botsRoot = join(home, "bots");
+    mkdirSync(botsRoot);
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    const folder = join(botsRoot, botId);
+    const sign = process.platform === "win32" ? "%USERPROFILE%" : "~";
+    const short = join(sign, "bots", botId);
+    const reason = `Bot's folder is missing. Put it back at ${short}, or remove Bot.`;
+    commit(record, "bot.update", { botId, model: "m-1" });
+    expect(createBotResolver({ record, botsRoot, rules: "" }).missing(botId)).toBe(reason);
+
+    const read = botReaders({ record, botsRoot })["bot.file"]!;
+    const check = () => read({ botId, name: "AGENTS.md" }, new AbortController().signal);
+    expect(await check()).toEqual({ refused: reason });
+    await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
+    const shown = () => record.shell().bots.find((bot) => bot.id === botId);
+    // An app puts this in its own sentence, and knows the refusal by the two being alike.
+    expect(shown()).toMatchObject({ status: "failed", missingFolder: short });
+
+    // The folder itself is still found where it is, never at its short form.
+    createBot(botsRoot, { id: botId, name: "Bot", job: "", agent: "codex", at: 0 });
+    expect(existsSync(folder)).toBe(true);
+    expect(await check()).not.toHaveProperty("refused");
+    expect(shown()?.missingFolder).toBeUndefined();
+  });
+
   it.each([
     [
       "stays missing when both find the folder gone",
@@ -1777,6 +1823,17 @@ describe("a bot's picture count", () => {
   const png = (last: number) => ({ bytes: Buffer.from([...PNG, last]).toString("base64") });
   const rev = async (e: Awaited<ReturnType<typeof engine>>, id = "notes") =>
     (await e.settle(id))?.pictureRev;
+
+  it("#8327: a picture already being written holds its place until the count goes up", async () => {
+    const e = await engine();
+    await e.ready();
+    const save = { botId: "notes", was: 0 };
+    const first = commit(e.record, "bot.picture", { ...save, picture: png(1) }, "first");
+    const late = commit(e.record, "bot.picture", { ...save, picture: png(2) }, "late");
+    expect(first.receipt.status).toBe("accepted");
+    expect(late.receipt.error).toBe(PICTURE_REFUSED["picture-changed"]);
+    expect(await rev(e)).toBe(1);
+  });
 
   it("goes up as the picture is set, replaced under the same name and cleared, in the shell and the event", async () => {
     const e = await engine();
@@ -2582,7 +2639,124 @@ describe("a copy of a bot", () => {
     expect(readdirSync(w.root).sort()).toEqual([...folders, "later"].sort());
   });
 
-  it("refuses a source that works on another computer and leaves nothing, and copies it once it is back", async () => {
+  it("#6247: a copy works on the same computer from reservation, even on a retry", async () => {
+    const w = worked();
+    await w.source({ ...NOTES, instructions: "Keep it short.\n" });
+    const there = { known: true, runs: true, connected: true, reported: true, ready: ["codex"] };
+    const on = { botId: "notes", worksOn: "air", subscription: "codex", there };
+    expect(commit(w.record, "bot.relocate", on).receipt.status).toBe("accepted");
+    const { createdAt, botSequence } = w.record.view((state) => state.bot("notes")!);
+    const copySource = { createdAt, botSequence };
+    const copy = { botId: "notes", name: "Copy", worksOn: "air", there, copySource };
+    const first = commit(w.record, "bot.duplicate", copy, "copy-on-air");
+    expect(first.receipt.status).toBe("accepted");
+    const copied = () => w.record.view((state) => state.bot("copy"));
+    expect(copied()).toMatchObject({
+      worksOn: "air",
+      status: "creating",
+      subscriptionChosen: false,
+    });
+    await w.worker.drain();
+    expect(copied()).toMatchObject({ worksOn: "air", status: "ready", subscription: "codex" });
+    expect(readFileSync(join(w.root, "copy", "AGENTS.md"), "utf8")).toBe("Keep it short.\n");
+    const back = { ...on, worksOn: null };
+    expect(commit(w.record, "bot.relocate", back, "back").receipt.status).toBe("accepted");
+    expect(commit(w.record, "bot.duplicate", copy, "copy-on-air").receipt).toEqual(first.receipt);
+    expect(w.duplicate({ ...copy, name: "Late" }).receipt.status).toBe("refused");
+    expect(copied()?.worksOn).toBe("air");
+    expect(w.record.view((state) => state.bot("late"))).toBeUndefined();
+  });
+
+  it("#6247: refuses a copy after another bot takes the same id on the same computer", async () => {
+    const w = worked();
+    await w.source();
+    const there = { known: true, runs: true, connected: true, reported: true, ready: ["codex"] };
+    const on = { botId: "notes", worksOn: "air", subscription: "codex", there };
+    expect(commit(w.record, "bot.relocate", on).receipt.status).toBe("accepted");
+    const { createdAt, botSequence } = w.record.view((state) => state.bot("notes")!);
+    const copySource = { createdAt, botSequence };
+    for (const kind of ["bot.remove", "bot.purge"]) {
+      expect(commit(w.record, kind, { botId: "notes" }).receipt.status).toBe("accepted");
+      await w.worker.drain();
+    }
+    w.record.commit({
+      id: "replacement",
+      kind: "bot.create",
+      payload: { ...NOTES, instructions: "Replacement bot instructions." },
+      at: createdAt + 1,
+    });
+    await w.worker.drain();
+    expect(commit(w.record, "bot.relocate", on, "again").receipt.status).toBe("accepted");
+    const copy = { botId: "notes", name: "Copy", worksOn: "air", there, copySource };
+    expect(w.duplicate(copy).receipt.status).toBe("refused");
+    expect(w.status("copy")).toBeUndefined();
+    expect(
+      w.duplicate({ ...copy, copySource: w.record.view((state) => state.bot("notes")!) }).receipt
+        .status,
+    ).toBe("accepted");
+    await w.worker.drain();
+    expect(readFileSync(join(w.root, "copy", "AGENTS.md"), "utf8")).toBe(
+      "Replacement bot instructions.",
+    );
+  });
+
+  it("#6247: refuses a remote copy without the source creation time", async () => {
+    const w = worked();
+    await w.source();
+    const there = { known: true, runs: true, connected: true, reported: true, ready: ["codex"] };
+    const on = { botId: "notes", worksOn: "air", subscription: "codex", there };
+    expect(commit(w.record, "bot.relocate", on).receipt.status).toBe("accepted");
+    expect(w.duplicate({ ...on, name: "Copy" }).receipt.status).toBe("refused");
+    expect(w.status("copy")).toBeUndefined();
+  });
+
+  it("#6247: drops a reserved copy if another bot takes the source folder before the worker reads it", async () => {
+    const w = worked();
+    const from = await w.source();
+    const tasks = w.record.shell().tasks;
+    w.hook.before = () => {
+      renameSync(from, join(w.root, ".original"));
+      createBot(w.root, { name: "Notes", agent: "codex", at: 1001, instructions: "Replacement." });
+    };
+    expect(w.duplicate({ botId: "notes", name: "Copy" }).receipt.status).toBe("accepted");
+    await w.worker.drain();
+    expect(w.failed("copy")).toEqual({ failure: "changed" });
+    expect(w.record.shell().tasks).toEqual(tasks);
+    expect(readdirSync(w.root).sort()).toEqual([".original", "notes"]);
+  });
+
+  it("#6247: a different or unavailable computer leaves no copy, task or folder", async () => {
+    const w = worked();
+    await w.source();
+    const there = { known: true, runs: true, connected: true, reported: true, ready: ["codex"] };
+    const on = { botId: "notes", worksOn: "air", subscription: "codex", there };
+    expect(commit(w.record, "bot.relocate", on).receipt.status).toBe("accepted");
+    const { createdAt, botSequence } = w.record.view((state) => state.bot("notes")!);
+    const copySource = { createdAt, botSequence };
+    const copy = { ...on, name: "Copy", copySource };
+    const before = w.record.shell();
+    const folders = readdirSync(w.root).sort();
+    for (const change of [
+      { worksOn: "studio" },
+      { there: undefined },
+      ...[
+        { runs: false },
+        { connected: false },
+        { two: true },
+        { known: false },
+        { reported: false },
+        { ready: [] },
+      ].map((part) => ({ there: { ...there, ...part } })),
+    ]) {
+      expect(w.duplicate({ ...copy, ...change }).receipt.status).toBe("refused");
+    }
+    await w.worker.drain();
+    expect(w.record.shell().tasks).toEqual(before.tasks);
+    expect(w.record.shell().bots).toEqual(before.bots);
+    expect(readdirSync(w.root).sort()).toEqual(folders);
+  });
+
+  it("#6247: an older app never duplicates a bot on another computer and copies it once it is back", async () => {
     const w = worked();
     await w.source();
     const there = {

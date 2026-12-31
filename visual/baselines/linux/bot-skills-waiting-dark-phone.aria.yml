@@ -1,0 +1,9 @@
+- heading "Skills" [level=3]
+- button "backup-check Otto's own"
+- button "disk-report Otto's own"
+- button "tide-table Otto's own"
+- term: tide-table The bot's own skill is still in its archive, because something else is at skills/tide-table and at .agents/skills/tide-table in the bot's folder. Move or delete them, and the bot's next run puts the skill back. Codex doesn't see the newer skill now.
+- definition: Otto's own
+- term: harbor-guide The bot's own skill is still in its archive, because Clawtrate can't check .claude/skills in the bot's folder. It may be a file, a link, or a folder that can't be opened. The bot's next run tries again.
+- definition: Otto's own
+- button "Add skill"

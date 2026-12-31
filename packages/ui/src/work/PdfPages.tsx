@@ -140,7 +140,7 @@ export function PdfPages({
 }: {
   data: Uint8Array;
   name: string;
-  /** pdf.js couldn't read the file: the pane says there's no preview, with Download. */
+  /** pdf.js couldn't open the file: the pane says the PDF can't be shown, with Save. */
   onFail: () => void;
   zoom?: PdfZoom;
   open?: (bytes: Uint8Array, signal: AbortSignal) => Promise<PdfFile>;
@@ -758,6 +758,11 @@ export function PdfPageList({
 
   return (
     <>
+      {file.hasForm && (
+        <p className="reader-why artifact-cut">
+          Some form fields may be missing. Find, Copy and quotes skip form fields.
+        </p>
+      )}
       {total > shown && (
         <p className="reader-why artifact-cut" data-testid="artifact-cut">
           {ARTIFACT_WORDS.pagesCut(total)}

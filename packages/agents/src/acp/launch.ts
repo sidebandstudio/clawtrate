@@ -105,6 +105,8 @@ export interface AcpAgent {
    * say, and a session given a mode is refused.
    */
   readonly permissionModes?: readonly PermissionMode[];
+  /** The systems where it offers no `ask` yet: there the mode is left out, and refused. */
+  readonly asksNotOn?: readonly NodeJS.Platform[];
   /**
    * For a program that runs each conversation as one of several agents, offered as its session's
    * mode: for a permission mode, the one every prompt goes out in, set and confirmed before it, in
@@ -309,6 +311,17 @@ export interface AcpAgent {
       callId: string,
     ) => { readonly says?: string; readonly refuse?: string };
     /** What is sent there: a no, with what the bot is told. */
+    readonly refusal: object;
+  };
+  /**
+   * For a program that ends its run on a no with no reason, and takes one on its own port: where
+   * its open questions stand for the folder `cwd`, where the one about the call `callId` in the
+   * conversation `id` is refused by that answer, and what is sent there. Not given: it hears a no
+   * over the protocol alone.
+   */
+  readonly saysNo?: {
+    readonly path: (cwd: string) => string;
+    readonly read: (answer: unknown, cwd: string, id: string, callId: string) => string | undefined;
     readonly refusal: object;
   };
   /**

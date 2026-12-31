@@ -1,7 +1,7 @@
 // A new bot's draft with two windows open or the browser's storage full (#3877), and passages over a
 // restart (#1564). Two windows are two copies of the modules over one storage, which holds only so
 // much, as a browser's does. Every text is invented.
-import type { Quote } from "@clawtrate/core";
+import type { Quote, Task } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const kept = new Map<string, string>();
@@ -32,13 +32,16 @@ afterEach(() => vi.unstubAllGlobals());
 /** A window: the modules as it loads them, its memory its own. Also the same window started again. */
 async function openWindow() {
   vi.resetModules();
-  const [composer, drafts, quotes, forget] = [
+  const [composer, drafts, quotes, forget, unsent] = [
     await import("../src/Composer.tsx"),
     await import("../src/kept-drafts.ts"),
     await import("../src/quotes.ts"),
     await import("../src/bots/forget-typed.ts"),
+    await import("../src/unsent-message.ts"),
   ];
-  return { ...composer, ...drafts, ...quotes, ...forget };
+  // As its message box writes what is typed.
+  const writeDraft = (key: string, words: string) => drafts.writeEntry(key, words, false, "", null);
+  return { ...composer, ...drafts, ...quotes, ...forget, ...unsent, writeDraft };
 }
 
 const ENGINE = "e1";
@@ -52,6 +55,26 @@ const arrive = (window: Window) => window.followDraft(SCOPE, ENGINE, STAND_IN, L
 /** What the arrived chat's box shows as it is drawn. */
 const shown = (window: Window) => window.readDraft(window.draftHome(TO));
 
+it("#6634: settling two messages for different apps keeps the words without either tag", async () => {
+  const window = await openWindow();
+  const place = { gatewayId: ENGINE, taskKey: LISTED };
+  for (const app of ["garden", "workouts"])
+    window.keepTakenBack(SCOPE, place, { id: app }, { text: app, app, attachments: [] });
+  expect(shown(window)).toBe("workouts\n\ngarden");
+  expect(window.readDraftApp(TO)).toBe("");
+});
+
+it("#6634: an app tag kept only in memory follows the words to the listed chat", async () => {
+  const window = await openWindow();
+  window.writeDraft(FROM, "Add a chart");
+  room = used();
+  window.writeDraftApp(FROM, "garden");
+  room = Infinity;
+  arrive(window);
+  expect(shown(window)).toBe("Add a chart");
+  expect(window.readDraftApp(TO)).toBe("garden");
+});
+
 describe("#3877: a new bot's draft with two windows open", () => {
   it("#3877: the words of both windows are one draft, the shown one first, and clearing it brings neither back", async () => {
     const [a, b] = [await openWindow(), await openWindow()];
@@ -61,11 +84,40 @@ describe("#3877: a new bot's draft with two windows open", () => {
     expect(arrive(b)).toBe(false);
     for (const window of [a, b, await openWindow()])
       expect(shown(window)).toBe("Water the beds\n\nPick the beans");
-    expect(kept.has(`clawtrate.draft.${FROM}`)).toBe(false);
+    expect(kept.has(`clawtrate.draft-entry.${FROM}`)).toBe(false);
     b.writeDraft(TO, "");
     for (const window of [b, await openWindow()]) {
-      expect(arrive(window)).toBe(false);
+      // Empty at both, so the box stays as it is.
+      expect(arrive(window)).toBe(true);
       expect(shown(window)).toBe("");
+    }
+  });
+
+  it("#6928: the words of both windows are there once each, wherever the app ends in the move", async () => {
+    const [a, b] = [await openWindow(), await openWindow()];
+    for (const window of [a, b]) window.drawnWith(FROM, "");
+    a.writeDraft(FROM, "Water the beds");
+    b.writeDraft(FROM, "Pick the beans");
+    const ends = [new Map(kept)];
+    const { setItem, removeItem } = globalThis.localStorage;
+    globalThis.localStorage.setItem = (key, value) => {
+      setItem(key, value);
+      ends.push(new Map(kept));
+    };
+    globalThis.localStorage.removeItem = (key) => {
+      removeItem(key);
+      ends.push(new Map(kept));
+    };
+    arrive(a);
+    Object.assign(globalThis.localStorage, { setItem, removeItem });
+    expect(ends.length).toBeGreaterThan(2);
+    for (const [at, end] of ends.entries()) {
+      kept.clear();
+      for (const [key, value] of end) kept.set(key, value);
+      const again = await openWindow();
+      arrive(again);
+      const lines = shown(again).split("\n").filter(Boolean);
+      expect(lines, `change ${at}`).toEqual(["Water the beds", "Pick the beans"]);
     }
   });
 
@@ -77,7 +129,7 @@ describe("#3877: a new bot's draft with two windows open", () => {
     b.writeDraft(FROM, "Water the beds on the left");
     expect(arrive(b)).toBe(true);
     expect(shown(b)).toBe("Water the beds on the left");
-    expect(kept.get(`clawtrate.draft.${TO}`)).toBe("Water the beds on the left");
+    expect(b.keptDraft(TO)).toBe("Water the beds on the left");
     // Shortened there later, the longer words don't come back.
     b.writeDraft(TO, "Water");
     expect(arrive(b)).toBe(false);
@@ -159,7 +211,7 @@ describe("#3877: a new bot's draft with storage full", () => {
     room = used();
     expect(arrive(window)).toBe(true);
     expect(shown(window)).toBe("Water the beds");
-    expect([...kept.values()]).toEqual(["Water the beds"]);
+    expect([...kept.values()]).toEqual([window.entryValue("Water the beds", null)]);
     // Shorter now, so storage takes it.
     window.writeDraft(window.draftHome(TO), "Water it");
     const later = await openWindow();
@@ -170,8 +222,8 @@ describe("#3877: a new bot's draft with storage full", () => {
     room = Infinity;
     const last = await openWindow();
     expect(arrive(last)).toBe(true);
-    expect(kept.get(`clawtrate.draft.${TO}`)).toBe("Water it");
-    expect(kept.has(`clawtrate.draft.${FROM}`)).toBe(false);
+    expect(last.keptDraft(TO)).toBe("Water it");
+    expect(kept.has(`clawtrate.draft-entry.${FROM}`)).toBe(false);
   });
 
   it("#3877: a draft left where it was stays shown over a restart with a passage quoted in the arrived chat", async () => {
@@ -192,14 +244,15 @@ describe("#3877: a new bot's draft with storage full", () => {
     }
   });
 
-  it("#3877: words storage neither moves nor takes back stay in their window, and count as not kept", async () => {
+  it("#3877: words stay saved at the stand-in when storage refuses every new write", async () => {
     const window = await openWindow();
     window.writeDraft(FROM, "Water the beds");
-    // Every write is refused from here on, one that puts back what stood there too.
+    // There is no room even to put the original back if the move deletes it.
     room = 0;
     expect(arrive(window)).toBe(true);
     expect(shown(window)).toBe("Water the beds");
-    expect(window.unkeptDrafts().get(FROM)).toBe(Infinity);
+    expect(window.unkeptDrafts().has(FROM)).toBe(false);
+    expect((await openWindow()).keptDraft(FROM)).toBe("Water the beds");
   });
 
   it("#3877: a draft kept in the arrived chat after storage refused a move has the other joined to it", async () => {
@@ -221,11 +274,61 @@ describe("#3877: a new bot's draft with storage full", () => {
     room = used();
     arrive(window);
     window.writeDraft(window.draftHome(TO), "");
-    expect(arrive(window)).toBe(false);
+    expect(arrive(window)).toBe(true);
     expect(shown(window)).toBe("");
     const later = await openWindow();
-    expect(arrive(later)).toBe(false);
+    expect(arrive(later)).toBe(true);
     expect(shown(later)).toBe("");
+  });
+});
+
+describe("#7819: a passage whose comment was changed in another window", () => {
+  const place = { gatewayId: ENGINE, taskKey: LISTED };
+  const chat = { gatewayId: ENGINE, task: { key: LISTED } as Task };
+  const comments = (window: Window) => window.quotesAt(place).map(({ reply }) => reply?.comment);
+  /** Two windows that show the same two passages, the comments on both changed in the other one. */
+  async function changedThere() {
+    const a = await openWindow();
+    for (const comment of ["one", "two"]) {
+      const reply = { at: 0, messageId: comment, comment };
+      a.addQuote(place, { title: "Sorrel", text: comment, where: null, cut: false, reply });
+    }
+    const b = await openWindow();
+    for (const { id, reply } of b.quotesAt(place)) b.editQuote(place, id, `${reply!.comment} more`);
+    expect(comments(a)).toEqual(["one", "two"]);
+    return a;
+  }
+  const NEWER = ["one more", "two more"];
+
+  it("Remove leaves it and shows the newer comment, and the next Remove takes it", async () => {
+    const a = await changedThere();
+    const [first] = a.quotesAt(place);
+    a.removeQuote(place, first!.id);
+    expect(comments(a)).toEqual(NEWER);
+    expect(comments(await openWindow())).toEqual(NEWER);
+    a.removeQuote(place, first!.id);
+    expect(comments(await openWindow())).toEqual(["two more"]);
+  });
+
+  it("Send takes it as it was shown, and the newer comment stays to be sent next", async () => {
+    const a = await changedThere();
+    const send = a.takeQuotes(place)!;
+    expect(send.quotes.map(({ reply }) => reply?.comment)).toEqual(["one", "two"]);
+    expect(comments(a)).toEqual(NEWER);
+    expect(comments(await openWindow())).toEqual(NEWER);
+    // It didn't go: each comes back as a passage of its own.
+    send.settle(false);
+    expect(comments(a)).toEqual(["one", "two", ...NEWER]);
+    expect(new Set(a.quotesAt(place).map(({ id }) => id)).size).toBe(4);
+  });
+
+  it("Discard leaves every one that was changed", async () => {
+    const a = await changedThere();
+    a.discard(chat, a.unsentOf(chat));
+    expect(comments(a)).toEqual(NEWER);
+    expect(comments(await openWindow())).toEqual(NEWER);
+    a.discard(chat, a.unsentOf(chat));
+    expect(comments(await openWindow())).toEqual([]);
   });
 });
 

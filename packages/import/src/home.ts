@@ -19,6 +19,7 @@ import { homeId as homeIdOf } from "./home-ids.ts";
 import { readSchedules } from "./schedules.ts";
 import { sameFolder } from "./same-folder.ts";
 import { readSkills } from "./skills.ts";
+import { limitsOf } from "./tool-limits.ts";
 import type {
   GoneReason,
   LeftReason,
@@ -111,7 +112,8 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     },
     gaveUp,
   );
-  if ("why" in read && read.why !== WHY.missing) {
+  const unchecked = "why" in read && read.why !== WHY.missing;
+  if (unchecked) {
     skipped.push({ what: "database", where: join(dir, STATE_DB), why: read.why });
   }
   if (!("why" in read)) skipped.push(...read.left);
@@ -140,7 +142,11 @@ export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenCl
     ...(defaultId === undefined ? {} : { defaultBot: defaultId }),
     skipped,
   };
-  return { ...home, summary: summarize(home) };
+  const summary = summarize(home);
+  const withoutBot = summary.noBot.schedules + summary.noBot.scheduleKinds;
+  if (unchecked) return { ...home, summary, routineWarning: "unchecked" };
+  if (withoutBot > 0) return { ...home, summary, routineWarning: { withoutBot } };
+  return { ...home, summary };
 }
 
 /**
@@ -181,14 +187,17 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
     const owns = (agent: string | undefined) => ownerOf(agent) === bot.id;
     const left: Record<LeftReason, number> = {
       archivedMessages: 0,
+      unreadableEvents: 0,
       unreadableChats: 0,
       unreadableStores: 0,
       storesFromNewer: 0,
       scheduleKinds: 0,
       linkedFiles: 0,
+      filesBeside: 0,
       messagesNotReadYet: 0,
       eventsOverLimit: 0,
       workspacesNotFound: 0,
+      filesUnreadable: 0,
     };
     const counted = [
       ...skipped.filter((entry) => owns(entry.bot)),
@@ -271,7 +280,10 @@ function readBots(
     if (id === gatewayBot && roster.size > 1 && bot.chats.length === 0 && !chatsLeft)
       hidden = { id, from: mark, to: skipped.length };
     const model = entry.model ?? config.defaultModel;
-    bots.push(model === undefined ? bot : { ...bot, model });
+    const limits = limitsOf(config.policy, entry.policy);
+    if (limits.length) bot.limits = limits;
+    if (model !== undefined) bot.model = model;
+    bots.push(bot);
   }
   reportRemovedBots(context, roster);
   return {
@@ -354,7 +366,7 @@ function readBot(
     skipped,
   );
   const owner = { home: context.homeId, agent: id };
-  const files = workspace ? readWorkspaceFiles(workspace, skipped) : [];
+  const files = workspace ? readWorkspaceFiles(workspace, skipped, picture) : [];
   // Chat keys and window ids in the database: a file chat among them is not read twice.
   const ids = { keys: new Set<string>(), windows: new Set<string>() };
   // A bot whose settings move its agent folder keeps its database there (`<agentDir>/

@@ -15,7 +15,7 @@ import {
   RUNS_FROM,
 } from "../../src/claude/version.ts";
 import { CantAskEveryTimeError, ClaudeAdapter, ProgramNeedsError } from "../../src/index.ts";
-import { claude, saysVersion, Watched } from "./harness.ts";
+import { claude, OWN, saysVersion, Watched } from "./harness.ts";
 
 // No test may start Claude Code: the SDK's own `query` throws if anything reaches it.
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -68,7 +68,7 @@ function standIn(version: string | (() => Promise<string>)) {
     },
   });
   const input: OpenSessionInput = {
-    ...{ cwd: "/tmp", instructions: "", env: { PATH: claude.dir } },
+    ...{ ...OWN, instructions: "" },
     toolServer: { url: "http://127.0.0.1:1/tools", bearerToken: "stand-in" },
   };
   const open = async (more: Partial<OpenSessionInput> = {}) =>

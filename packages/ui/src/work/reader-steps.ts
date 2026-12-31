@@ -16,8 +16,8 @@ import type { ArtifactRequest } from "./ArtifactReader.tsx";
 import { isGone } from "./cited-place.ts";
 import type { ChatDocumentGroup } from "./sent-in-chat.ts";
 
-/** A file a bot handed over, with when its message was sent, as its row opens it. */
-export type Handed = { file: ChatFile; sentAt: number | null };
+/** A file as its row opens it. A citation of your own document has no bot as its sender. */
+export type Handed = { file: ChatFile; sentAt: number | null; sender?: null };
 
 /**
  * The documents of several formats in a conversation's loaded messages, by each of their files:
@@ -179,6 +179,7 @@ export function currentRow(
  * The place an answer named belongs to the file it was named for: it never moves on (#3880).
  */
 export function steppedRequest(request: ArtifactRequest, to: Handed): ArtifactRequest {
-  const { at: _named, ...rest } = request;
+  // The files stepped through are the task's own bot's, whoever sent the one it began at.
+  const { at: _named, sender: _sender, ...rest } = request;
   return { ...rest, file: to.file, sentAt: to.sentAt, rowId: rows.get(to.file) ?? "" };
 }

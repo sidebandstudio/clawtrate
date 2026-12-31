@@ -148,6 +148,81 @@ test("F-191: the list shows each routine by its next run with its schedule in wo
   await expect(row(page, digest.name)).toBeVisible();
 });
 
+test("#6513: skip the time shown and undo after reopening, even if the device clock jumps", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Sage");
+  const { id, name, nextRunAt } = await seedRoutine(url(), {
+    botId,
+    name: "Water the herbs",
+    schedule: HOURLY,
+  });
+  const facts = view(page).getByTestId("routine-facts");
+  const skip = facts.getByRole("button", { name: "Skip next run" });
+  await openRoutines(page);
+  await openPage(page, name);
+  await expect(skip).toBeVisible();
+
+  // The clock on the device jumps after the engine offered the time.
+  await page.clock.setFixedTime(nextRunAt! + 1);
+  await skip.focus();
+  await skip.press("Enter");
+  await expect
+    .poll(() => readBack(id))
+    .toMatchObject({
+      skipAt: nextRunAt,
+      nextRunAt: nextRunAt! + 3_600_000,
+      enabled: true,
+    });
+  const undo = facts.getByRole("button", { name: "Undo skip", exact: true });
+  await expect.soft(undo).toBeFocused();
+  await openRoutines(page);
+  await openPage(page, name);
+  await expect(undo).toBeVisible();
+  await undo.press("Space");
+  await expect(skip).toBeFocused();
+  await page.clock.setFixedTime(Date.now());
+  expect(await readBack(id)).toMatchObject({ nextRunAt, enabled: true });
+  expect((await runsOf(id)).runs).toHaveLength(0);
+});
+
+test("#6513: a skipped run is one line in the list, and in Calendar it opens the page with Undo", async ({
+  page,
+}) => {
+  const botId = await seedBot(url(), "Rue");
+  const { name, nextRunAt } = await seedRoutine(url(), {
+    botId,
+    name: "Water the thyme",
+    schedule: schedule({ kind: "cron", expr: "45 10 * * *", tz: NY }),
+  });
+  const undo = view(page)
+    .getByTestId("routine-facts")
+    .getByRole("button", { name: "Undo skip", exact: true });
+  await openRoutines(page);
+  await openPage(page, name);
+  await view(page).getByRole("button", { name: "Skip next run" }).click();
+  await expect(undo).toBeVisible();
+  // Before 10:45 the shorter "today" would pass even if the full date wrapped.
+  await page.clock.setFixedTime(nextRunAt! - 86_400_000);
+  await openRoutines(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+  const line = row(page, name).getByText(/^Skipping \w{3} \w{3} \d+(?:, \d{4})? at 10:45\sAM$/u);
+  const lines = (node: Element) => {
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return new Set([...range.getClientRects()].map(({ top }) => top)).size;
+  };
+  expect(await line.evaluate(lines)).toBe(1);
+  expect(await line.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+
+  await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
+  await view(page).getByRole("radio", { name: "3 days" }).click();
+  const skipped = view(page).getByRole("button", { name: /^Water the thyme, Rue, .*, Skipped$/u });
+  await expect(skipped.getByText("Skipped", { exact: true })).toBeVisible();
+  await skipped.click();
+  await expect(undo).toBeVisible();
+});
+
 test("F-188 F-353: a routine's page shows its instruction, when it runs in words with its zone and next run, and where its runs go", async ({
   page,
 }) => {
@@ -205,11 +280,11 @@ test.describe(() => {
     await expect(view(page).getByTestId("routine-facts")).not.toContainText(
       "The gateway's own time zone",
     );
-    const yours = new Intl.DateTimeFormat("en-US", {
-      timeZone: ELSEWHERE,
-      hour: "numeric",
-      minute: "2-digit",
-    }).format(made.nextRunAt!);
+    const inZone = (timeZone: string, options: Intl.DateTimeFormatOptions) =>
+      new Intl.DateTimeFormat("en-US", { timeZone, ...options }).format(made.nextRunAt!);
+    // The viewer's day is said only where it isn't the schedule's.
+    const day = inZone(ELSEWHERE, { weekday: "short" });
+    const yours = `${day === inZone(HERE, { weekday: "short" }) ? "" : `${day} `}${inZone(ELSEWHERE, { hour: "numeric", minute: "2-digit" })}`;
     await expect(view(page).getByTestId("routine-next")).toHaveText(
       `${spelled(made.nextRunAt!, HERE)}${yours} your time`,
     );
@@ -266,9 +341,9 @@ test("a pause and a delete are said with Undo, and Undo puts each back: the dele
   const notice = view(page).getByTestId("rail-notice");
   // Paused from its switch; Undo turns it on again, on the engine.
   await row(page, made.name).getByRole("switch").click();
-  await expect(notice).toContainText("Paused “Burnet log”");
+  await expect(notice).toContainText("Paused “Burnet log” for Burnet");
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log”");
+  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log” for Burnet");
   await expect.poll(async () => (await readBack(made.id))?.enabled).toBe(true);
   // Deleted from its row's menu at once, with no confirmation: the engine keeps it, so Undo is
   // offered and puts it back.
@@ -277,9 +352,9 @@ test("a pause and a delete are said with Undo, and Undo puts each back: the dele
   await expect(page.getByTestId("routine-delete")).toHaveCount(0);
   await expect(row(page, made.name)).toHaveCount(0);
   expect(await readBack(made.id)).toBeNull();
-  await expect(notice).toContainText("Deleted “Burnet log”");
+  await expect(notice).toContainText("Deleted “Burnet log” for Burnet");
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log”");
+  await expect(page.getByTestId("b-announcer")).toHaveText("Put back “Burnet log” for Burnet");
   await expect(row(page, made.name)).toBeVisible();
   expect(await readBack(made.id)).toMatchObject({ name: made.name, enabled: true });
   expect((await runsOf(made.id)).runs).toHaveLength(1);
@@ -294,7 +369,7 @@ test("a pause's Undo leaves the routine paused once another viewer resumed and p
   const notice = view(page).getByTestId("rail-notice");
   const toggle = row(page, made.name).getByRole("switch");
   await toggle.click();
-  await expect(notice).toContainText("Paused “Hollowmere hour”");
+  await expect(notice).toContainText("Paused “Hollowmere hour” for Hollowmere");
   // Another viewer resumes it, then pauses it again: the same state, but that viewer's pause.
   expect((await act("setRoutineEnabled", { id: made.id, enabled: true })).status).toBe("saved");
   await expect(toggle).toHaveAttribute("aria-checked", "true");
@@ -302,7 +377,9 @@ test("a pause's Undo leaves the routine paused once another viewer resumed and p
   await expect(toggle).toHaveAttribute("aria-checked", "false");
   await notice.getByRole("button", { name: "Undo" }).click();
   await expect(
-    notice.getByText("Couldn't resume: it changed meanwhile.", { exact: true }),
+    notice.getByText("Couldn't resume “Hollowmere hour” for Hollowmere: it changed meanwhile.", {
+      exact: true,
+    }),
   ).toBeVisible();
   expect((await readBack(made.id))?.enabled).toBe(false);
   await expect(toggle).toHaveAttribute("aria-checked", "false");
@@ -317,7 +394,7 @@ test("a delete's Undo can't put back another viewer's delete, once that viewer p
   const notice = view(page).getByTestId("rail-notice");
   await row(page, made.name).locator(".r-row-main").click({ button: "right" });
   await page.getByRole("menu").getByRole("menuitem", { name: "Delete routine" }).click();
-  await expect(notice).toContainText("Deleted “Bramblefen hour”");
+  await expect(notice).toContainText("Deleted “Bramblefen hour” for Bramblefen");
   // Another viewer puts it back, then deletes it again.
   const other = await seedCommand<{ status: string }>(url(), (stamp, state) => ({
     type: "restoreRoutine",
@@ -330,7 +407,9 @@ test("a delete's Undo can't put back another viewer's delete, once that viewer p
   expect((await act("removeRoutine", { id: made.id })).status).toBe("removed");
   await expect(row(page, made.name)).toHaveCount(0);
   await notice.getByRole("button", { name: "Undo" }).click();
-  await expect(notice).toContainText("Couldn't put back “Bramblefen hour”: it changed meanwhile.");
+  await expect(notice).toContainText(
+    "Couldn't put back “Bramblefen hour” for Bramblefen: it changed meanwhile.",
+  );
   expect(await readBack(made.id)).toBeNull();
   await expect(row(page, made.name)).toHaveCount(0);
 });
@@ -476,7 +555,7 @@ test("F-190: a done run leaves later replies in its chat", async ({ page }) => {
   const composer = page.getByTestId("composer-input");
   await composer.fill("Ask a question");
   await composer.press("Enter");
-  await page.getByRole("radio", { name: /North bed/ }).click();
+  await page.getByRole("button", { name: /North bed/ }).click();
   const later = "Watered the bed you chose.";
   await expect(page.getByTestId("transcript")).toContainText(later);
   await composer.fill("hand over AGENTS.md");

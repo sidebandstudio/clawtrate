@@ -9,6 +9,6 @@ it("#4322: who sees what is said of a chat by how its bots talk, and names both 
   );
   expect(sees("Pip", false, "lead")).toContain("only what it's asked and its own part.");
   expect(sees("Pip", true, "open")).toBe(
-    "Your messages go to Pip, or to the bot you name with @. Everyone on the team reads what is said here, including what a bot found in your accounts. Joining shares no logins, accounts, memory or other chats.",
+    "Your messages go to Pip, or to the bot you name with @. Any bot on the team may see messages here, including details from your accounts. Helpers may get only part of the chat. Joining shares no logins, accounts, memory or other chats.",
   );
 });

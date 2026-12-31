@@ -13,13 +13,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CALLS_A_DAY,
   HELD_A_DAY,
-  HOLD_MS,
   MAX_HELD,
   MAX_OPEN_DELIVERIES,
   SAY_MS,
 } from "../src/engine-room.ts";
 import { Awake, EngineRoom, type Kept, type Parts, type RoomSocket } from "../src/handler.ts";
-import { DAY, type Delivered, type HeldRun, type InstallationPort } from "../src/room.ts";
+import { DAY, HOLD_MS, type Delivered, type HeldRun, type InstallationPort } from "../src/room.ts";
 import { engineKey } from "./stand-ins.ts";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -166,6 +165,32 @@ describe("a question whose computer can't be reached", () => {
     await passes(5 * HOLD_MS);
     expect(told).toHaveLength(2);
   });
+
+  it.each(["direct", "mention"])(
+    "#6435: that Discord's listener brought late waits only for what is left of its two minutes (%s)",
+    async (unsigned) => {
+      const { connects, kept, passes, room, told } = createRoom();
+      const written = (eventId: string, seconds: number) => {
+        const sentAt = Date.now() - seconds * SECOND;
+        return question(eventId, { service: "discord", unsigned, threadId: eventId, sentAt });
+      };
+      expect(await room.deliver(written("e1", 90))).toBe("held");
+      // The ten seconds until its person reads that it waits are over as well.
+      await passes(0);
+      expect(told).toEqual([["e1", "held"]]);
+      await passes(30 * SECOND - 1);
+      expect(told).toHaveLength(1);
+      await passes(1);
+      expect(told.at(-1)).toEqual(["e1", "away"]);
+      expect(await room.deliver(written("e2", 120))).toBe("away");
+      expect(kept.has("held")).toBe(false);
+      // A clock of Discord's that is ahead gives it no more than two minutes from now.
+      expect(await room.deliver(written("e3", -60))).toBe("held");
+      await passes(HOLD_MS);
+      expect(told.at(-1)).toEqual(["e3", "away"]);
+      expect((await connects()).events).toEqual([]);
+    },
+  );
 
   it("#5721: isn't handed over after two minutes by a room whose alarm is late", async () => {
     const { connects, room, told } = createRoom();
@@ -333,6 +358,93 @@ describe("a question whose computer can't be reached", () => {
     expect(events).toEqual(["e1", "e2", "e3"]);
   });
 
+  it("#5896: overlapping handoffs share one question and the same answer", async () => {
+    const { connects, room } = createRoom();
+    const { events, say } = await connects(() => null);
+    const one = question("e1");
+    const first = room.deliver(one);
+    const again = room.deliver({ ...one });
+    expect(events).toEqual(["e1"]);
+    await say({ t: "got", linkId: one.linkId, eventId: one.eventId, result: "running" });
+    expect(await Promise.all([first, again])).toEqual(["running", "running"]);
+  });
+
+  it("#5896: a repeated question waits once and keeps its original deadline", async () => {
+    for (const back of [true, false]) {
+      const { connects, kept, passes, room, told, written } = createRoom();
+      const one = question("e1");
+      expect(await room.deliver(one)).toBe("held");
+      await passes(SAY_MS);
+      const before = written();
+      expect(await room.deliver({ ...one })).toBe("held");
+      expect(written()).toBe(before);
+      expect(kept.get("held")).toHaveLength(1);
+      if (!back) await passes(HOLD_MS - SAY_MS);
+      expect((await connects()).events).toEqual(back ? ["e1"] : []);
+      expect(kept.has("held")).toBe(false);
+      expect(told).toEqual([
+        ["e1", "held"],
+        ["e1", back ? "running" : "away"],
+      ]);
+    }
+  });
+
+  it.each(["Stop", "a new chat", "two minutes", "a deletion"])(
+    "#5896: a question handed over again after %s ended its wait stays over",
+    async (end) => {
+      const { connects, kept, passes, room, told, written } = createRoom();
+      const one = question("e1");
+      expect(await room.deliver(one)).toBe("held");
+      if (end === "Stop") {
+        const {
+          files: _,
+          text: _text,
+          ...stop
+        } = question("e2") as unknown as Record<string, unknown>;
+        await room.deliver({ ...stop, kind: "stop" } as unknown as ChatDelivery);
+      }
+      if (end === "a new chat")
+        await room.deliver(question("e2", { text: "new chat", files: [], sentAt: one.sentAt + 1 }));
+      if (end === "a deletion") await room.takeBack(one.linkId, { sentAt: one.sentAt });
+      if (end === "two minutes") {
+        await passes(SAY_MS);
+        await passes(HOLD_MS - SAY_MS);
+      }
+      const now = () => [written(), told.length, kept.get("held")];
+      const before = now();
+      expect(await room.deliver({ ...one })).toBe("held");
+      expect(now()).toEqual(before);
+      expect((await connects()).events).not.toContain("e1");
+    },
+  );
+
+  it("#5896: a question the engine took keeps that answer when it is handed over again", async () => {
+    const { connects, kept, room } = createRoom();
+    const { events } = await connects((it) => (it.eventId === "e1" ? "running" : null));
+    const one = question("e1");
+    expect(await room.deliver(one)).toBe("running");
+    // As many as the engine may leave without a word at once.
+    for (let i = 0; i < MAX_OPEN_DELIVERIES; i += 1)
+      void room.deliver(question(`open-${i}`, { threadId: `open-${i}` }));
+    expect(await room.deliver(question("more", { threadId: "more" }))).toBe("full");
+    expect(await room.deliver({ ...one })).toBe("running");
+    expect(events.filter((id) => id === "e1")).toHaveLength(1);
+    expect(kept.has("held")).toBe(false);
+  });
+
+  it("#5896: a room that forgot the words of a waiting question gives it up once", async () => {
+    const first = createRoom();
+    const one = question("e1");
+    await first.room.deliver(one);
+    const { room, kept, connects, told, written } = createRoom(first.kept);
+    const before = written();
+    expect(await room.deliver(one)).toBe("held");
+    expect(written()).toBe(before);
+    expect(kept.get("held")).toHaveLength(1);
+    expect((await connects()).events).toEqual([]);
+    expect(told).toEqual([["e1", "away"]]);
+  });
+
   it("#5721: keeps its place when the engine only fell silent", async () => {
     const { connects, passes, room } = createRoom();
     const first = await connects(() => null);
@@ -435,6 +547,72 @@ describe("a question whose computer can't be reached", () => {
     expect(frames).toContainEqual({ t: "late", linkId: "link-1", eventId: "e1" });
   });
 
+  it.each(["slack", "discord"] as const)(
+    "#5896: a deletion can arrive first on %s and lasts two minutes and two seconds in this room",
+    async (service) => {
+      const { connects, kept, passes, room, told, written } = createRoom();
+      const sentAt = Date.now() + 0.25;
+      const one = question("e1", { service, sentAt });
+      const deletion = service === "slack" ? { sentAt } : { eventId: "e1" };
+      const before = written();
+      await room.takeBack(one.linkId, deletion);
+      expect(await room.deliver(one)).toBe("taken-back");
+      await passes(SAY_MS);
+      await passes(HOLD_MS + CHAT_GOT_MS - SAY_MS - 1);
+      expect(await room.deliver(one)).toBe("taken-back");
+      expect(kept.has("held")).toBe(false);
+      expect(written()).toBe(before);
+      expect(told).toEqual([]);
+      const { events } = await connects();
+      expect(events).toEqual([]);
+      expect(await room.deliver({ ...one, linkId: "link-2" })).toBe("running");
+      expect(
+        await room.deliver(question("e2", { service, threadId: "2", sentAt: sentAt + 0.25 })),
+      ).toBe("running");
+      await passes(1);
+      expect(await room.deliver(one)).toBe("running");
+      expect(events).toEqual(["e1", "e2", "e1"]);
+    },
+  );
+
+  it("#5896: a deleted new chat leaves the earlier question waiting", async () => {
+    const { connects, room } = createRoom();
+    await room.deliver(question("e1"));
+    const sentAt = Date.now() + 1;
+    await room.takeBack("link-1", { sentAt });
+    expect(await room.deliver(question("e2", { sentAt, text: "new chat", files: [] }))).toBe(
+      "taken-back",
+    );
+    expect((await connects()).events).toEqual(["e1"]);
+  });
+
+  it("#6548: a new chat deleted while its engine says nothing tells that the question before it is over", async () => {
+    const { connects, kept, passes, room, told } = createRoom();
+    await room.deliver(question("e1"));
+    await passes(SAY_MS);
+    expect(told).toEqual([["e1", "held"]]);
+    // It has the question, and says no more.
+    const { events } = await connects(() => null);
+    const sentAt = Date.now() + 1;
+    const reset = room.deliver(question("e2", { sentAt, text: "new chat", files: [] }));
+    await room.takeBack("link-1", { sentAt });
+    await passes(CHAT_GOT_MS);
+    expect(await reset).toBe("taken-back");
+    expect(events).toEqual(["e1", "e2"]);
+    expect(kept.has("held")).toBe(false);
+    await passes(0);
+    expect(told.slice(1)).toEqual([["e1", "ended"]]);
+  });
+
+  it("#5896: a deletion during handoff keeps the question out of the waiting list", async () => {
+    const { room, kept } = createRoom();
+    const one = question("e1");
+    const result = room.deliver(one);
+    await room.takeBack(one.linkId, { sentAt: one.sentAt });
+    expect(await result).toBe("taken-back");
+    expect(kept.has("held")).toBe(false);
+  });
+
   it("#5721: is over once it is deleted, and only that one", async () => {
     const { connects, room, told } = createRoom();
     const [first, second] = [question("e1"), question("e2", { sentAt: Date.now() + 1 })];
@@ -450,24 +628,62 @@ describe("a question whose computer can't be reached", () => {
     expect(told.filter(([, now]) => now === "taken-back")).toHaveLength(1);
   });
 
+  it("#5895: a mention before new chat keeps both questions waiting in that thread", async () => {
+    const { connects, room } = createRoom();
+    await room.deliver(question("e1", { sentAt: Date.now() - 1 }));
+    await room.deliver(question("e2", { text: "<@U0SAM> new chat", files: [] }));
+    expect((await connects()).events).toEqual(["e1", "e2"]);
+  });
+
+  it.each(["slack", "discord"] as const)(
+    "#5896: new chat ends only questions sent earlier in that chat on %s",
+    async (service) => {
+      const { connects, passes, room, told } = createRoom();
+      const sentAt = Date.now();
+      const threadId = service === "discord" ? "2" : "1";
+      await room.deliver(question("later", { service, threadId, sentAt: sentAt + 1 }));
+      await passes(SAY_MS);
+      expect(told).toContainEqual(["later", "held"]);
+      await passes(SECOND);
+      await room.deliver(question("earlier", { service, threadId, sentAt: sentAt - 1 }));
+      await room.deliver(question("tied", { service, threadId, sentAt }));
+      await room.deliver(question("other", { service, linkId: "link-2", sentAt: sentAt - 2 }));
+      if (service === "slack")
+        await room.deliver(question("beside", { service, threadId: "2", sentAt: sentAt - 3 }));
+      const reset = question("reset", { service, sentAt, text: "new chat", files: [] });
+      expect(await room.deliver(reset)).toBe("held");
+      const { events } = await connects((one) =>
+        one.eventId === "reset" ? "duplicate" : "running",
+      );
+      expect(events).toEqual([
+        ...(service === "slack" ? ["beside"] : []),
+        "other",
+        "tied",
+        "reset",
+        "later",
+      ]);
+    },
+  );
+
   it("#5721: is over with a Stop or a new chat in its own chat, and in no other", async () => {
     for (const [what, more] of [
       ["stop", { kind: "stop", text: undefined, files: undefined }],
-      ["new chat", { text: "<@U0BOT> new chat", files: [] }],
+      ["new chat", { text: "new chat", files: [] }],
       ["press", { kind: "press", press: "new-chat", card: "c1", text: undefined }],
     ] as const) {
       const { connects, room } = createRoom();
       await room.deliver(question("e1"));
       await room.deliver(question("e2", { threadId: "2" }));
+      const last = question("e3", { ...more, sentAt: Date.now() + (what === "stop" ? -1 : 1) });
       const {
         files: _,
         text: _text,
         ...bare
-      } = question("e3", more) as unknown as {
+      } = last as unknown as {
         files?: unknown;
         text?: unknown;
       };
-      await room.deliver((what === "new chat" ? question("e3", more) : bare) as ChatDelivery);
+      await room.deliver((what === "new chat" ? last : bare) as ChatDelivery);
       const { events } = await connects();
       expect(events, what).toEqual(what === "new chat" ? ["e2", "e3"] : ["e2"]);
     }

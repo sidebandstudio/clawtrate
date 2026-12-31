@@ -15,7 +15,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { sendSetup, setupAskFor } from "../src/bots/setup-ask.ts";
+import { setupAskFor } from "../src/bots/setup-ask.ts";
+import { sendSetup } from "../src/bots/send-setup.ts";
 import { Conversation } from "../src/Conversation.tsx";
 
 // The server renderer can't draw Conversation's composer portal (#2011): draw it in place.

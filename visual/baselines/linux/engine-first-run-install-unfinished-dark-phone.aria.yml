@@ -12,7 +12,7 @@
     - listitem:
       - paragraph: Claude Code
       - paragraph: Needs a paid Claude plan. Not on this Mac.
-      - button "Set up"
+      - button "Set up Claude Code": Set up
     - listitem:
       - paragraph: Codex
       - paragraph: Step 1 of 2
@@ -25,5 +25,5 @@
         - listitem:
           - paragraph: Sign in
   - button "Skip for now"
-  - button "Start" [disabled]
+  - button "Set up your first bot" [disabled]
 - status

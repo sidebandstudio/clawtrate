@@ -39,6 +39,9 @@
     - note: When on, each action shows as a card with its command or call, in the chat and in the Computer tab.
   - group "About Clawtrate":
     - heading "About Clawtrate" [level=4]
+    - text: Clawtrate Help
+    - link "Read the guide":
+      - /url: https://clawtrate.dev/docs/
     - button "Credits and licenses"
   - status
 - status

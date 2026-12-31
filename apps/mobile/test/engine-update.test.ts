@@ -2,6 +2,8 @@
 // connection says the update's restart instead. Settings' row and sheet are in settings.test.ts.
 import {
   initialState,
+  longRestartLine,
+  notBackLine,
   type ClawtrateState,
   type ConnectionState,
   type EngineUpdateState,
@@ -66,6 +68,24 @@ describe("#3737: iPhone update words name the computer and Clawtrate", () => {
     ])
       for (const words of [view?.title, view?.line, view?.primary?.label])
         expect(words ?? "").not.toMatch(/\bengine\b/i);
+  });
+});
+
+describe("#5984: on iPhone, a long restart after an update", () => {
+  const on = { computer: "Garden Mac", working: [], connected: true };
+  it("says nothing more before the restart is long", () => {
+    expect(updateView({ phase: "restarting" }, on).line).toBeUndefined();
+  });
+  it("says what the Mac says once the restart is long", () => {
+    expect(updateView({ phase: "restarting", long: true }, on)).toMatchObject({
+      title: "Garden Mac is restarting Clawtrate…",
+      line: longRestartLine(),
+    });
+  });
+  it("says what the Mac says once the wait is over", () => {
+    expect(updateView({ phase: "failed", reason: "not-running", asked: true }, on).line).toBe(
+      notBackLine("Clawtrate on Garden Mac"),
+    );
   });
 });
 

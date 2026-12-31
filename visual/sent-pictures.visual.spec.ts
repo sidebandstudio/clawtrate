@@ -141,7 +141,7 @@ test.describe("sent pictures behaviour", () => {
     const notes = page.getByTestId("transcript-turn").filter({ hasText: "here are my notes" });
     // A video, a PDF, a text file, and a file named as a picture whose bytes aren't one: each a
     // named file. Every file sits above the words, once, in the order chosen.
-    await expect(notes.locator(".sent-picture, .sent-file, .bubble")).toHaveText([
+    await expect(notes.locator(".sent-picture, .sent-file, .bot-file-text, .bubble")).toHaveText([
       /^recording\.mp4\s*4\.5 MB$/,
       /^report\.pdf\s*86 KB$/,
       /^notes\.txt\s*2 KB$/,
@@ -193,12 +193,12 @@ test.describe("sent pictures behaviour", () => {
     await expect(turn("the calendar from this morning")).toHaveAttribute("data-state", "shown");
     await expect(turn("the flyer from last month")).toHaveAttribute("data-state", "gone");
     await expect(turn("the flyer from last month")).toContainText(
-      "flyer.png1 KBThis Mac no longer keeps this picture.",
+      "flyer.png623 BThis Mac no longer keeps this picture.",
     );
     await expect(turn("the flyer from last month").getByRole("button")).toHaveCount(0);
     const failed = turn("my boarding pass");
     await expect(failed).toHaveAttribute("data-state", "failed");
-    await expect(failed).toContainText("pass.png1 KBThe picture didn't load.Try again");
+    await expect(failed).toContainText("pass.png623 BThe picture didn't load.Try again");
     const late = turn("and the map");
     await expect(late).toHaveAttribute("data-state", "loading");
     await expect(late).toHaveAttribute("aria-busy", "true");
@@ -468,6 +468,46 @@ for (const [size, theme] of [
 
 test.describe("sent pictures with other files", () => {
   test.use(contextFor(WIDE));
+  test("#6484: pictures of one name keep their positions and Save image uses each original file", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=pictures-sent-back&${OTTO_DISK}&panel=closed&pictures=desktop`);
+    const files = [calendar, { ...landscape, fileName: calendar.fileName }];
+    const pair = { name: "pair", files, text: "Both dates" };
+    for (const sending of [true, false]) {
+      await captioned(page, pair, sending);
+      const turn = page
+        .getByTestId(sending ? "outgoing" : "transcript-turn")
+        .filter({ hasText: pair.text });
+      await expect(turn.locator(".sent-picture figcaption")).toHaveText([
+        "calendar.png1 of 2 · 623 B",
+        "calendar.png2 of 2 · 887 B",
+      ]);
+    }
+    const expected = [];
+    for (const index of [1, 0]) {
+      const name = `Your picture: calendar.png, ${index + 1} of 2`;
+      await drawn(page, name);
+      const image = page.getByRole("img", { name });
+      const data = await image.evaluate((img: HTMLImageElement) => img.src.split(",")[1]);
+      expect(await image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(
+        index === 0 ? 240 : 256,
+      );
+      expected.push({ name: calendar.fileName, data });
+      await image.click({ button: "right" });
+      await page.getByRole("menuitem", { name: "Save image…" }).click();
+    }
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (window as unknown as { clawtrateFixture: { savedFiles: unknown[] } }).clawtrateFixture
+              .savedFiles,
+        ),
+      )
+      .toEqual(expected);
+  });
+
   test("#4640: a video, a picture, a PDF and another file stay above the words in the order chosen while sending, once delivered and on reopening; the picture keeps its attachment index", async ({
     page,
   }) => {

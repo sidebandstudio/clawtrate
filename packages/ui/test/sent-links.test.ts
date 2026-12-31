@@ -157,6 +157,7 @@ describe("Unlink on a sent message's link chip, on the engine", () => {
       leftAt: 1,
       createdAt: 1,
       error: null,
+      attachments: [],
     } as OutgoingMessage;
     const row = inConversation(
       createElement(ShelfRow, {

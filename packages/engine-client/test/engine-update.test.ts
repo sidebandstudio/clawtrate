@@ -6,6 +6,8 @@ import {
   botMainConversation,
   createStore,
   initialState,
+  LONG_RESTART_MS,
+  RESTART_WAIT_MS,
   type ClawtrateState,
   type EngineUpdateState,
   type Task,
@@ -18,12 +20,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl } from "../../engine/src/control.ts";
 import { UPDATE_WAITS } from "../../engine/src/update.ts";
 import { RESTART_RETRY_MS, RETRY_FIRST_MS, RETRY_MAX_MS, retryWait } from "../src/clock.ts";
-import {
-  createEngineUpdates,
-  RESTART_WAIT_MS,
-  TURNS_WAIT_MS,
-  WAIT_AGAIN_MS,
-} from "../src/engine-update.ts";
+import { createEngineUpdates, TURNS_WAIT_MS, WAIT_AGAIN_MS } from "../src/engine-update.ts";
 import { NotAvailable, OutcomeUnknownError } from "../src/errors.ts";
 import { createEngineClient, type EngineSocket } from "../src/index.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../src/requests.ts";
@@ -328,9 +325,70 @@ describe("updating", () => {
     s.calls[0]!.fail(new OutcomeUnknownError());
     await s.settle();
     s.clock.advance(RESTART_WAIT_MS - 1);
-    expect(s.shown()).toEqual({ phase: "restarting" });
+    expect(s.shown()).toEqual({ phase: "restarting", long: true });
     s.clock.advance(1);
     expect(s.shown()).toEqual({ phase: "failed", reason: "not-running", asked: true });
+  });
+
+  it("#5984: a restart that has gone on for five minutes is a long one, until the engine is back", async () => {
+    const s = stand();
+    s.updates.update(true);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.clock.advance(LONG_RESTART_MS - 1);
+    expect(s.shown()).toEqual({ phase: "restarting" });
+    s.clock.advance(1);
+    expect(s.shown()).toEqual({ phase: "restarting", long: true });
+    s.welcome("start-2", "2.0.0");
+    expect(s.shown()).toEqual({ phase: "updated", from: "1.0.0", to: "2.0.0" });
+    // One that is back sooner is never called long.
+    const quick = stand();
+    quick.updates.update(true);
+    quick.calls[0]!.fail(new OutcomeUnknownError());
+    await quick.settle();
+    quick.clock.advance(LONG_RESTART_MS - 1);
+    quick.welcome("start-2", "2.0.0");
+    quick.clock.advance(LONG_RESTART_MS);
+    expect(quick.shown()).toEqual({ phase: "updated", from: "1.0.0", to: "2.0.0" });
+  });
+
+  it("#5984: the five minutes count from when the restart began, not from the drop of the connection", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.updates.waits(true);
+    s.clock.advance(LONG_RESTART_MS);
+    expect(s.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    // Its wait for the bots ended: the restart is next, and the connection goes a minute later.
+    s.updates.waits(false);
+    s.clock.advance(60_000);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.clock.advance(LONG_RESTART_MS - 60_001);
+    expect(s.shown()).toEqual({ phase: "restarting" });
+    s.clock.advance(1);
+    expect(s.shown()).toEqual({ phase: "restarting", long: true });
+    // Asked for now while it waited, the same.
+    const now = stand();
+    now.updates.update(false);
+    now.updates.waits(true);
+    now.updates.update(true);
+    now.clock.advance(LONG_RESTART_MS - 1);
+    expect(now.shown()).toEqual({ phase: "restarting" });
+    now.clock.advance(1);
+    expect(now.shown()).toEqual({ phase: "restarting", long: true });
+  });
+
+  it("#8340: a later version replaces an unseen update result on another computer", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.welcome("start-2", "2.0.0");
+    s.welcome("start-3", "2.0.0");
+    expect(s.shown()).toEqual({ phase: "updated", from: "1.0.0", to: "2.0.0" });
+    s.welcome("start-4", "1.0.0");
+    expect(s.shown()).toBeUndefined();
+    expect(s.calls).toHaveLength(1);
   });
 
   it("#5465: puts away how an update ended once the engine is on another version, updated another way", async () => {
@@ -819,6 +877,69 @@ describe("through the session", () => {
     expect(answers).toHaveLength(1);
   });
 
+  it("#6560: asked twice before the engine answers, an update leaves the bot at work and is made once, after it", async () => {
+    const programs: ((printed: string) => void)[] = [];
+    const work = Promise.withResolvers<void>();
+    const { address } = await engine(
+      [
+        [
+          { type: "pause", ms: 1 },
+          { type: "say", pieces: ["Sorted."] },
+        ],
+      ],
+      {
+        agent: { clock: { sleep: () => work.promise } },
+        update: () => new Promise((resolve) => programs.push(resolve)),
+      },
+    );
+    const other = await peer(address);
+    const ada = await bot(other);
+    const chat = botMainConversation(ada, other.client.state.tasksByBot[ada] ?? []).key;
+    await other.apply({ type: "openSession", key: chat });
+    const me = await peer(address);
+    await until(me.client, (state) => state.bots.length > 0);
+    const asked = () =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === "engine.update")
+        .map((frame) => frame.payload);
+    const run = () => other.client.state.transcripts[chat]?.runs[0]?.state;
+
+    // Nothing the engine says reaches this app: neither that Ada works, nor its answer.
+    me.hold.when = () => true;
+    await other.apply({
+      ...{ type: "sendMessage", key: chat, text: "Sort the seeds" },
+      ...{ mode: "auto", attachmentIds: [] },
+    });
+    await until(other.client, () => run() === "running");
+    await Promise.all([me.apply({ type: "updateEngine" }), me.apply({ type: "updateEngine" })]);
+    await expect
+      .poll(() => JSON.stringify(me.hold.frames.map(({ frame }) => frame)))
+      .toContain("turns-running");
+    expect(asked()).toEqual([{}]);
+
+    // Its answer arrives: one update waits, and a press sent before the wait showed adds none.
+    me.hold.when = null;
+    for (const { deliver } of me.hold.frames.splice(0)) deliver();
+    await until(me.client, (state) => state.engineUpdate?.phase === "waiting");
+    await until(me.client, (state) => state.tasksByBot[ada]?.some((t) => t.status === "running"));
+    await me.apply({ type: "updateEngine" });
+    expect(me.client.state.engineUpdate).toEqual({ phase: "waiting" });
+    expect(asked()).toEqual([{}]);
+    expect(programs).toEqual([]);
+    expect(run()).toBe("running");
+
+    // Ada finishes, and the update is made: once, whatever is pressed while it runs.
+    work.resolve();
+    await expect.poll(() => programs.length).toBe(1);
+    expect(run()).toBe("completed");
+    await Promise.all([me.apply({ type: "updateEngine" }), me.apply({ type: "updateEngine" })]);
+    programs[0]!('{"updated":true,"from":"1.0.0","to":"2.0.0"}\n');
+    await until(me.client, (state) => state.engineUpdate?.phase === "updated");
+    expect(asked()).toEqual([{}, {}]);
+    expect(programs).toHaveLength(1);
+  });
+
   it("joins the update still running after a drop that was not the restart", async () => {
     const answers: ((printed: string) => void)[] = [];
     const first = await engine([], {
@@ -852,4 +973,21 @@ describe("through the session", () => {
       .filter((frame) => frame.kind === "engine.update");
     expect(sent.map((frame) => frame.payload)).toEqual([{ now: true }, { now: true }]);
   });
+});
+
+it("#8164: a released app can still check and start an update against a newer engine", async () => {
+  const s = stand();
+  s.welcome("new-start", "0.2.258");
+  s.updates.check();
+  s.calls[0]!.answer({ result: "available", current: "0.2.258", newest: "0.2.259" });
+  await s.settle();
+  expect(s.shown()).toMatchObject({ phase: "available", newest: "0.2.259" });
+  s.updates.update(false);
+  expect(s.calls.map(({ kind, payload }) => [kind, payload])).toEqual([
+    ["engine.update.check", {}],
+    ["engine.update", {}],
+  ]);
+  s.calls[1]!.answer({ result: "updated", from: "0.2.258", to: "0.2.259" });
+  await s.settle();
+  expect(s.shown()).toMatchObject({ phase: "updated", atNextStart: true });
 });

@@ -97,7 +97,10 @@ test.describe("F-588: Refresh in the Model menu", () => {
         "New: gpt-6.2-sol, gpt-6.2-astra, gpt-6.2-luna, gpt-6.2-terra, gpt-6.2-nova and 2 more.",
       ],
       ["none", "Nothing new."],
-      ["error", "Couldn't refresh: The engine didn't confirm it."],
+      [
+        "error",
+        "Couldn't refresh: Your bots' computer didn't confirm this. Check whether it changed before you try again.",
+      ],
     ];
     for (const [refresh, words] of cases) {
       await openMenu(page, `${SETTINGS}&refresh=${refresh}`);
@@ -211,6 +214,7 @@ test.describe("F-588: Refresh in the Model menu", () => {
     await openFixture(page, `scene=main&${OTTO_DISK}&access=admin&refresh=new`, "light");
     await onEngine(page, { listed: true });
     await page.keyboard.press("ControlOrMeta+n");
+    await page.getByRole("textbox", { name: "Name" }).fill("Viral");
     await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
     await page.getByRole("button", { name: "Next" }).click();
     await page.getByRole("radio", { name: /^Codex/ }).click();
