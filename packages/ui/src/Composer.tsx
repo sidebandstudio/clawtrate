@@ -158,6 +158,7 @@ import {
   letGoIds,
   limitPreviews,
   onFilesChanged,
+  restoredReading,
   savingFile,
   type Attached,
   storeFilesAgain,
@@ -1711,7 +1712,7 @@ export function Composer({
     text.length > 0 ||
     tokens.length > 0 ||
     taskKeys.length > 0 ||
-    files.some((file) => !isOnlyHere(file));
+    files.some((file) => !file.missing && !isOnlyHere(file));
   const [reminder, setReminder] = useState(() =>
     fileReminder(hasDraft ? readDraftList(namesKey) : [], files),
   );
@@ -2096,19 +2097,22 @@ export function Composer({
           name,
           mimeType,
           bytes,
+          reading: original,
           missing = "gone",
         }): Attached => {
-          const secret = besideSecret && { besideSecret };
-          if (info) return { ...attachedAs(info), onEngine: true, ...secret };
+          const context = besideSecret
+            ? { besideSecret: true as const }
+            : restoredReading(original);
+          if (info) return { ...attachedAs(info), onEngine: true, ...context };
           // The host says right after whether it is there still.
           if (held)
             return {
               ...attachedAs(held),
-              ...secret,
+              ...context,
               ...(unkept ? { unkept } : !besideSecret && { wasNamed: true as const }),
             };
           const lost = { id: randomId(), fileName: name, mimeType, sizeBytes: bytes };
-          return { ...attachedAs(lost), info: null, missing, ...secret };
+          return { ...attachedAs(lost), info: null, missing, ...context };
         },
       );
       changeFiles((current) => {
@@ -3133,6 +3137,7 @@ export function Composer({
       const asKept = (file: Attached): KeptSendFile => ({
         ...{ name: file.name, mimeType: file.mimeType, bytes: file.bytes },
         info: file.onEngine && !file.missing ? file.info : null,
+        ...(!file.besideSecret && file.reading && { reading: file.reading }),
         ...(isHere(file) && file.info && { held: file.info }),
         ...(file.besideSecret && { besideSecret: true as const }),
         ...(isHere(file) && file.unkept && { unkept: file.unkept }),
@@ -3160,7 +3165,15 @@ export function Composer({
               files: [
                 ...files.map(asKept),
                 ...(withIt
-                  ? [{ name: withIt.name, mimeType: withIt.type, bytes: withIt.bytes, info: null }]
+                  ? [
+                      {
+                        name: withIt.name,
+                        mimeType: withIt.type,
+                        bytes: withIt.bytes,
+                        info: null,
+                        reading: { key: withIt.key, page },
+                      },
+                    ]
                   : []),
               ],
               quotes: send.quotes,

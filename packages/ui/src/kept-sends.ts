@@ -28,6 +28,8 @@ export type KeptSendFile = {
   mimeType: string;
   bytes: number;
   info: AttachmentInfo | null;
+  /** The reading view's file and optional page, including while a refusal waits beside the box. */
+  reading?: { key: string; page: number | null };
   /** The app holds it under this id, on this device, while the engine doesn't have it. */
   held?: AttachmentInfo;
   /** Added while a secret was asked for: `held` in memory alone, and kept without its name. */

@@ -15,6 +15,7 @@ import { afterEach, beforeEach, expect, it, onTestFinished, vi } from "vitest";
 import { ENGINE_ATTACHMENTS } from "../../engine-client/src/index.ts";
 import { forgetBot, forgetComputer } from "../src/bots/forget-typed.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { setReadingAsk } from "../src/work/reading-ask.ts";
 import { Composer, type AttachFiles } from "../src/Composer.tsx";
 import { forgetWords, writeDraft } from "../src/kept-drafts.ts";
 import { followHeldFiles } from "../src/kept-files.ts";
@@ -259,6 +260,43 @@ async function box(
     close: () => act(() => tree.unmount()),
   };
 }
+
+it.each([3, null])(
+  "#8066: adding a missing PDF again keeps its page choice (%s) and sends no other open file",
+  async (page) => {
+    const [engine, host] = [engineId(), hostOf()];
+    const key = `engine:${engine}|t1`;
+    writeDraft(key, "Explain this.");
+    const file = { id: "lost", fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 2 };
+    kept.set(
+      `clawtrate.draft-unread-files.${key}`,
+      JSON.stringify([{ ...file, reading: { key: "plan", page } }]),
+    );
+    const attach = vi.fn(async () => ({ ...file, fileName: "other.pdf", id: "other" }));
+    setReadingAsk({
+      gatewayId: engine,
+      taskKey: "t1",
+      page: 8,
+      chip: true,
+      slot: null,
+      file: { key: "other", name: "other.pdf", type: file.mimeType, bytes: 2 },
+      attach,
+      onSent: none,
+    });
+    const at = await box(engine, host);
+    try {
+      await at.add(file.fileName, "ok", file.mimeType);
+      await at.press();
+      expect(host.messages()).toMatchObject([
+        { text: page ? "Page 3\n\nExplain this." : "Explain this.", attachmentIds: host.holds() },
+      ]);
+      expect(attach).not.toHaveBeenCalled();
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+  },
+);
 
 it("#7449: Up names every sent file and Return waits until each is added again or removed", async () => {
   const host = hostOf();
