@@ -367,6 +367,8 @@ export type ConnectionState = {
   savedAnswers?: number;
   /** `Bot.filesRev` for the person's profile, for whoever may see it. */
   profileRev?: number;
+  /** The shell identifies this device's person on an engine shared by a team. */
+  hasTeam?: true;
   /** On an engine with a team: this person's role may not change the turn limit. */
   cantSetTurnLimit?: true;
   /**

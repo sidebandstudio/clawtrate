@@ -244,6 +244,34 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(sheet.getByTestId("other-leads")).toBeVisible();
     });
 
+    test("#8669: Where do I get one on Windows names the tray", async ({ page }) => {
+      await open(page);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: {
+            ...state.connection,
+            computer: "this PC",
+            ...(state.connection.otherComputer && {
+              otherComputer: { ...state.connection.otherComputer, here: "this PC" },
+            }),
+          },
+        }));
+      });
+      await pasteSheet(page);
+      const sheet = page.getByTestId("other-computer");
+      await sheet.getByRole("button", { name: "Where do I get one?" }).click();
+      await expect(
+        sheet.getByText(
+          "On that computer, click Clawtrate in the tray, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.",
+        ),
+      ).toBeVisible();
+      await picture(sheet, `other-computer-where-pc-dark-${size.name}.png`);
+    });
+
     test("#5452: 3: Where do I get one? says where Clawtrate makes one, then SSH, and has the command under Other ways", async ({
       page,
     }) => {
@@ -1018,7 +1046,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await sheet.getByRole("button", { name: "Connect" }).click();
       await expect(
         sheet.getByText(
-          "This code couldn't be used. It may have expired or been used already. Make a new one on that computer.",
+          "This code couldn't be used. It may have expired or been used already. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.",
         ),
       ).toBeVisible();
       await picture(page, `other-computer-used-dark-${size.name}.png`);

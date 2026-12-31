@@ -505,7 +505,13 @@ function AwayCard({
   /** Its engine didn't show its key: it takes the same button, and says why in its own words. */
   const keyed =
     machine.keyFound && !ended && !again.connecting && !checked && !failed
-      ? KEY_FOUND.words(machine.keyFound, homeInside(machine), machine.kind === "ssh", machine.name)
+      ? KEY_FOUND.words(
+          machine.keyFound,
+          homeInside(machine),
+          machine.kind === "ssh",
+          machine.name,
+          here,
+        )
       : null;
   const locked =
     machine.state === "offline" && machine.passphrase && !again.connecting && !checked

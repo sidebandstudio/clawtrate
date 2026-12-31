@@ -6,6 +6,7 @@
 // app as this Mac's engine's owner (`?wifi=`, the fixture's `phone-wifi.ts`); every address, code
 // and pin is made up.
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -44,6 +45,22 @@ async function sheet(page: Page, wifi: string, theme: Theme) {
   return shown;
 }
 
+const connectDevice = (page: Page) =>
+  page.evaluate(() => {
+    const fixture = (window as unknown as { clawtrateFixture: { connectDevice(): void } })
+      .clawtrateFixture;
+    fixture.connectDevice();
+  });
+
+const codeRequests = (page: Page) =>
+  page.evaluate(() => {
+    const fixture = (window as unknown as { clawtrateFixture: { sent: { type: string }[] } })
+      .clawtrateFixture;
+    return fixture.sent
+      .map(({ type }) => type)
+      .filter((type) => type === "phoneWifiCode" || type === "phoneTailscaleCode");
+  });
+
 const UNREADABLE =
   "Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.";
 
@@ -54,6 +71,87 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     const name = (scene: string) => `this-mac-phone-${scene}-${theme}-${size.name}.png`;
     test.describe(`A phone on the same Wi-Fi, ${theme}, at ${size.name}`, () => {
       test.use(contextFor(size, theme));
+
+      if (theme === "dark") {
+        for (const [device, route, command] of [
+          ["mac", "wifi=on&tailscale=off", "phoneWifiCode"],
+          ["pc", "tailscale=on", "phoneTailscaleCode"],
+        ] as const) {
+          test(`#8669: Connect a device on ${device} opens one code over the chat even if pressed while making it or showing it`, async ({
+            page,
+          }) => {
+            await openFixture(
+              page,
+              `scene=main&${OTTO_DISK}&access=admin&panel=closed&${route}`,
+              theme,
+            );
+            await hold(page);
+            await connectDevice(page);
+            const shown = page.getByTestId("this-mac-phone-sheet");
+            await expect(shown).toBeVisible();
+            await connectDevice(page);
+            await release(page);
+            await expect(
+              shown.getByRole("img", { name: "QR code of the setup code" }),
+            ).toBeVisible();
+            await connectDevice(page);
+            await expect(shown.getByRole("button", { name: "Copy code" })).toBeVisible();
+            await expect(settingsPage(page)).toHaveCount(0);
+            await picture(shown, name(`menu-${device}`));
+            expect(await codeRequests(page)).toEqual([command]);
+            await page.keyboard.press("Escape");
+            await expect(shown).toHaveCount(0);
+            await connectDevice(page);
+            await expect(shown.getByRole("button", { name: "Copy code" })).toBeVisible();
+            expect(await codeRequests(page)).toEqual([command, command]);
+          });
+        }
+        test("#8669: a team joining while the menu code is being made closes the sheet and drops the late answer", async ({
+          page,
+        }) => {
+          await openFixture(
+            page,
+            `scene=main&${OTTO_DISK}&access=admin&panel=closed&wifi=on`,
+            theme,
+          );
+          await hold(page);
+          await connectDevice(page);
+          const shown = page.getByTestId("this-mac-phone-sheet");
+          await expect(shown).toBeVisible();
+          await expect.poll(() => codeRequests(page)).toEqual(["phoneWifiCode"]);
+          await page.evaluate(() => {
+            const { clawtrateFixture } = window as unknown as {
+              clawtrateFixture: {
+                setState(change: (state: ClawtrateState) => ClawtrateState): void;
+              };
+            };
+            clawtrateFixture.setState((state) => ({
+              ...state,
+              connection: { ...state.connection, hasTeam: true },
+            }));
+          });
+          await expect(shown).toHaveCount(0);
+          await release(page);
+          await connectDevice(page);
+          await expect(shown).toHaveCount(0);
+          expect(await codeRequests(page)).toEqual(["phoneWifiCode"]);
+        });
+        test("#8669: with sharing off Connect a device waits for Turn on before making a code", async ({
+          page,
+        }) => {
+          await openFixture(
+            page,
+            `scene=main&${OTTO_DISK}&access=admin&panel=closed&wifi=off`,
+            theme,
+          );
+          await connectDevice(page);
+          const shown = page.getByTestId("this-mac-phone-sheet");
+          await expect(shown.getByRole("button", { name: "Turn on" })).toBeVisible();
+          expect(await codeRequests(page)).toEqual([]);
+          await shown.getByRole("button", { name: "Turn on" }).click();
+          await expect(shown.getByTestId("phone-leads")).toHaveText(LEADS);
+        });
+      }
 
       test("#4654: Your iPhone on Computers, with nothing paired, opens the code sheet in one step, over this Mac's page", async ({
         page,

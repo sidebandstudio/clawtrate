@@ -3137,6 +3137,8 @@ export type ClawtrateBridge = {
    * receives none: the web preview. The fixture mode's come from its `openLink`.
    */
   onChatLink?(listener: (link: ChatLinkDelivery) => void): () => void;
+  /** The person chose Connect a device in this computer's native menu. */
+  onConnectDevice?(listener: () => void): () => void;
   /**
    * The host's system notifications (docs/design/notifications.md): each bot's switch, the
    * system's answer, and the task a chosen notification opens. Absent where the host shows none:

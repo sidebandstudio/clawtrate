@@ -1303,7 +1303,8 @@ for (const theme of ["dark", "light"] as const) {
         await expect(away.getByTestId("machine-state")).toHaveText("Connecting…");
         await answer({ kind: "expired" });
         const why = away.getByTestId("again-failed");
-        const line = "This code has expired. Make a new one on that computer.";
+        const line =
+          "This code has expired. On that computer, click Clawtrate in the menu bar, then Connect a device. For a team, an Owner can choose that computer in Settings › Computers and click Make a code.";
         await expect(why).toHaveText(line);
         await expect(settings.getByTestId("b-announcer")).toHaveText(line);
         await expect(away.getByTestId("machine-state")).toHaveText("Not connected");

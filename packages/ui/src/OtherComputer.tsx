@@ -66,6 +66,7 @@ import { JOIN_WORDS, waitingJoin } from "./join-words.ts";
 import { JoinButtons, JoinWaiting, OpenedLinkTaker } from "./JoinWait.tsx";
 import {
   KEY_FOUND,
+  whereToMakeCode,
   keyByHand,
   MACHINE_WORDS,
   MACHINES_WORDS,
@@ -104,8 +105,6 @@ export const OTHER_WORDS = {
   leadsThere: "It leads to the computer that made it.",
   thatComputer: "that computer",
   where: "Where do I get one?",
-  openThere: "Clawtrate is open on that computer",
-  openThereLine: "In Connect a phone or computer, press Make a code, then Copy code.",
   phones: "Phones and other computers",
   phone: "Connect a phone or computer",
   phoneLine: (name: string) => `Makes a setup code for ${name}.`,
@@ -163,8 +162,8 @@ export const OTHER_WORDS = {
   problems: {
     invalid: "That isn't a setup code Clawtrate can use.",
     newer: "This code needs a newer Clawtrate. Update Clawtrate, then try again.",
-    expired: "This code has expired. Make a new one on that computer.",
-    used: "This code couldn't be used. It may have expired or been used already. Make a new one on that computer.",
+    expired: "This code has expired.",
+    used: "This code couldn't be used. It may have expired or been used already.",
     phone: "Clawtrate couldn't make a code.",
   },
   /** A link another computer made for itself, which only a connection to that computer can use. */
@@ -395,7 +394,10 @@ export function connectProblem(
       return { line: MACHINES_WORDS.gone(again?.listed ?? "") };
     case "not-let-in": {
       if (answer.ended !== "nobody")
-        return { line: JOIN_WORDS.ended[answer.ended], reason: JOIN_WORDS.codeUsed };
+        return {
+          line: JOIN_WORDS.ended[answer.ended],
+          reason: `${JOIN_WORDS.codeUsed} ${whereToMakeCode(here)}`,
+        };
       const { title, line } =
         again?.thisMac || isOwnAddress(name)
           ? JOIN_WORDS.nobody.here
@@ -410,7 +412,7 @@ export function connectProblem(
         ...(answer.lan && lanCheck(answer.heldBack, here, OTHER_WORDS.connect)),
       };
     case "key":
-      return KEY_FOUND.sheet[answer.found](answer.name);
+      return KEY_FOUND.sheet[answer.found](answer.name, here);
     case "not-reached":
       return { line: OTHER_WORDS.notReached, reason: OTHER_WORDS.notReachedLine };
     case "added":
@@ -427,6 +429,9 @@ export function connectProblem(
         line: OTHER_WORDS.failed(answer.name),
         ...(answer.reason ? { reason: answer.reason } : {}),
       };
+    case "expired":
+    case "used":
+      return { line: `${OTHER_WORDS.problems[answer.kind]} ${whereToMakeCode(here)}` };
     default:
       return { line: OTHER_WORDS.problems[answer.kind] };
   }
@@ -574,7 +579,7 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
     }
     case "key": {
       const ssh = connection.machine?.kept?.current === true;
-      const { line, ...words } = KEY_FOUND.words(gaveUp.found, name, ssh, other.name);
+      const { line, ...words } = KEY_FOUND.words(gaveUp.found, name, ssh, other.name, here);
       return { ...words, line: [line], key: true };
     }
   }
@@ -1923,7 +1928,11 @@ export function ConnectOtherBody({
           {shown.settings && <LocalNetworkButton />}
         </div>
       )}
-      {adds ? <CodeFirst onSsh={onSsh} /> : where && <WhereCode onSsh={onSsh} />}
+      {adds ? (
+        <CodeFirst here={here} onSsh={onSsh} />
+      ) : (
+        where && <WhereCode here={here} onSsh={onSsh} />
+      )}
       <div className="b-actions other-sheet-foot">
         {!where && !adds && (
           <button

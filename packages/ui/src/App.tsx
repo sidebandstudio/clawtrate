@@ -1,6 +1,7 @@
 import {
   type ChatServiceName,
   connectionEnded,
+  offersDeviceCode,
   type ConnectionError,
   type HelpSubject,
   type HostInfo,
@@ -26,8 +27,10 @@ import {
 } from "react";
 import { DraftReturn } from "./draft-return.ts";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
+import { hereOf } from "./format.ts";
 import { modalOver } from "./bots/on-top.ts";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
+import { DeviceMenuSheet, phoneSheetKey } from "./ThisMacPhone.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { connectionsAsked } from "./chat-links.ts";
 import { answerAppSetting } from "./app-settings.ts";
@@ -453,7 +456,7 @@ export function App({
       onWatch={screen === "shell" ? watch : null}
     />
   );
-  const here = state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer";
+  const here = hereOf(state.connection, info.setup?.platform);
   return (
     <OtherComputerSheetProvider here={here} onSsh={addOverSsh} settingsOpen={settingsOpen}>
       <WaitPressProvider>
@@ -472,6 +475,12 @@ export function App({
                       windowMenu={windowMenu}
                       setupPage={setupPage}
                       bare={drawn !== "shell"}
+                    />
+                  )}
+                  {bridge.onConnectDevice && offersDeviceCode(state) && (
+                    <DeviceMenuSheet
+                      key={phoneSheetKey(state.connection, state.botHomeId ?? here)}
+                      connection={state.connection}
                     />
                   )}
                   <UpdateAnnouncer reading={updated} />

@@ -2405,7 +2405,7 @@ describe("a Mac session in the menu bar", () => {
     const { createMenuBarItem } = await import("../src/main/menu-bar-item.ts");
     const { windowlessComputer } = await import("@clawtrate/engine/mac");
     const ended = vi.fn();
-    const item = createMenuBarItem(() => false, ended);
+    const item = createMenuBarItem("icon.png", () => false, ended);
     let systemStop!: () => void;
     const perform = vi.fn(async () => ({ status: "ready" as const }));
     const host = windowlessComputer((stop) => {
@@ -2611,7 +2611,7 @@ describe("a Mac session in the menu bar", () => {
     Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
     const { createMenuBarItem } = await import("../src/main/menu-bar-item.ts");
     const ended = vi.fn();
-    const item = createMenuBarItem(() => false, ended);
+    const item = createMenuBarItem("icon.png", () => false, ended);
     item.activity({ kind: "bot", name: "Otto", stop: vi.fn() });
     await menu("menu-will-show");
     item.activity(null);

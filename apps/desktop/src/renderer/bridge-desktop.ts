@@ -282,6 +282,10 @@ export async function createDesktopBridge(
     pasteSetupLink: () => api.pasteSetupLink(),
     chooseFolder: () => api.chooseFolder(),
     gatewayWelcomeSeen: () => api.gatewayWelcomeSeen(),
+    onConnectDevice: (listener) =>
+      api.onConnectDevice((origin) => {
+        if (origin === originOf(state!)) listener();
+      }),
     onChatLink: (listener) => api.onChatLink(listener),
     notifications: api.notifications,
     ...(api.speech ? { speech: api.speech } : {}),
