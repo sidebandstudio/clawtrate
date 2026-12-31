@@ -1554,13 +1554,13 @@ export function lateReply(
  * wait on, sent to the task that started it as a message from the bot it went to, keeping the task
  * it came from, which starts a turn there. Its words are the turn's own messages, cut as a waiting
  * call cuts them. One whose call's wait ended first comes back with no turn (`lateReply`), and so
- * does one that finds a retry waiting in that task, or whose bot can't run. Nothing for a turn with
- * no words, or a task that started it that is gone or archived.
+ * does one of a run the person stopped, one that finds a retry waiting in that task, or one whose
+ * bot can't run. Nothing for a turn with no words, or a task that started it that is gone or
+ * archived.
  *
  * A run that ended without finishing is told the same way: once, not while a call waits, which is
  * told its end itself, and never one the person stopped. In a bot team's chat (`askedInTeam`) the
- * answer of a retry after its plan's limit comes back too, and one of a run they stopped starts no
- * turn.
+ * answer of a retry after its plan's limit comes back too.
  */
 function repliedBack(
   state: StateView,
@@ -1571,17 +1571,14 @@ function repliedBack(
   failureKind?: unknown,
 ): Decided {
   const none = { events: [], effects: [] };
-  const stopped = turn.stopRequested && turn.stopReason === null;
   if (status !== "finished") {
     const from = attemptOf(state, turn, "message_bot");
     if (from === undefined || !(from.replyBack || from.replyLate)) return none;
     return unfinishedBack(state, from, turn, newId, failureKind);
   }
   const asked = askedInTeam(state, turn);
-  if (asked && (stopped || asked.turnId !== turn.id)) {
-    // A call that still waits is given the answer itself.
-    if (asked.turnId === turn.id && !asked.replyBack && !asked.replyLate) return none;
-    return stopped || asked.replyLate
+  if (asked && asked.turnId !== turn.id) {
+    return asked.replyLate
       ? { events: lateReply(state, asked, turn, newId), effects: [] }
       : replyRun(state, asked, turn, newId);
   }
@@ -1617,14 +1614,15 @@ export function unfinishedBack(
   newId: () => string,
   failureKind: unknown,
 ): Decided {
-  if (asked.turnId !== turn.id || (turn.stopRequested && turn.stopReason === null)) {
-    return { events: [], effects: [] };
-  }
+  if (asked.turnId !== turn.id || stoppedByPerson(turn)) return { events: [], effects: [] };
   const line = unfinishedLine(state, turn, failureKind);
   return asked.replyLate || (asked.gaveUp && isStopping(state, asked))
     ? { events: lateReply(state, asked, turn, newId, line), effects: [] }
     : replyRun(state, asked, turn, newId, line);
 }
+
+/** Whether the person stopped the run: no time limit did, or they did too. */
+const stoppedByPerson = (turn: Turn): boolean => turn.stopRequested && turn.stopReason === null;
 
 /** Whether the run that made the handoff's call, or a retry of it, is being stopped. */
 function isStopping(state: StateView, { sourceTaskId, sourceTurnId }: Handoff): boolean {
@@ -1655,6 +1653,8 @@ export function replyRun(
     events: lateReply(state, handoff, turn, newId, unfinished),
     effects: [],
   });
+  // It finished all the same: nothing starts after a Stop.
+  if (stoppedByPerson(turn)) return late();
   // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.
   if (state.pendingRetries({ taskId: source.id }).length > 0) return late();
   // The routine that asked may not go on in that chat.

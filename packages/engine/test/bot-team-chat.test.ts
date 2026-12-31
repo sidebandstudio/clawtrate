@@ -1065,6 +1065,146 @@ describe("a helper's run that didn't finish", () => {
     expect(heard(e, plain)).toMatchObject([{ text: "Three flats", told: false }]);
     expect(e.atWork()).toEqual([]);
   });
+
+  /** Pip asked June and Otto in an ordinary chat, or in `chat`, and all three are at work. */
+  const both = (e: ReturnType<typeof homes>, more: Given = {}, chat?: string) => {
+    const at = chat ?? String(e.commit("task.create", { botId: "pip" }).events[0]?.taskId);
+    const lead = e.says(at);
+    const [june, otto] = [e.asks(lead, "june", more), e.asks(lead, "otto", more)];
+    for (const { botId, taskId } of [june, otto]) e.begin(botId, taskId);
+    return { chat: at, lead, june, otto };
+  };
+  const words = (e: ReturnType<typeof homes>, chat: string) =>
+    heard(e, chat).map(({ text }) => text);
+  /** The answers that go with the person's next message in the chat. */
+  const withNext = (e: ReturnType<typeof homes>, chat: string) => {
+    const { turnId } = e.says(chat, "pip", "And?");
+    return e.record().view((state) => state.lateReplies(turnId).map(({ text }) => text));
+  };
+
+  it.each([
+    { how: "of the run that asked", stop: "lead", over: false },
+    { how: "of its own run", stop: "june", over: false },
+    { how: "of its own run, asked by one that is over", stop: "june", over: true },
+  ] as const)(
+    "#8913: a bot that finishes all the same after Stop $how starts nothing, and its answer goes with the next message",
+    ({ stop, over }) => {
+      const e = homes();
+      const { chat, lead, june, otto } = both(e);
+      e.commit("turn.stop", { turnId: otto.turnId });
+      e.ends(otto, "stopped");
+      if (over) e.ends(lead, "finished");
+      e.commit("turn.stop", { turnId: (stop === "lead" ? lead : june).turnId });
+      e.answers(june, "Two flats");
+      if (!over) e.ends(lead, stop === "lead" ? "stopped" : "finished");
+      expect(e.atWork()).toEqual([]);
+      expect(e.turns(chat)).toHaveLength(1);
+      expect(heard(e, chat)).toEqual([
+        { text: "Two flats", fromBot: "june", fromTask: june.taskId, told: false },
+      ]);
+      expect(withNext(e, chat)).toEqual(["Two flats"]);
+    },
+  );
+
+  it.each(["stopped", "failed"])(
+    "#8913: a run that ends %s by itself after Stop tells the bot that asked nothing and starts nothing",
+    (status) => {
+      const e = homes();
+      const { chat, lead, june } = both(e);
+      e.ends(lead, "finished");
+      e.commit("turn.stop", { turnId: june.turnId });
+      e.ends(june, status, status === "failed" ? BROKE : {});
+      expect(heard(e, chat)).toEqual([]);
+      expect(e.turns(chat)).toHaveLength(1);
+    },
+  );
+
+  it("#8913: a restart between Stop and the end of the run tells and starts nothing, and an answer from before it still goes with the next message", () => {
+    const e = homes();
+    const { chat, lead, june, otto } = both(e);
+    e.ends(lead, "finished");
+    for (const { turnId } of [june, otto]) {
+      e.commit("turn.hand", { turnId, told: [] });
+      e.commit("turn.stop", { turnId });
+    }
+    e.answers(june, "Two flats");
+    e.restart();
+    expect(e.turns(otto.taskId)).toMatchObject([{ status: "stopped" }]);
+    expect(e.atWork()).toEqual([]);
+    expect(words(e, chat)).toEqual(["Two flats"]);
+    expect(withNext(e, chat)).toEqual(["Two flats"]);
+  });
+
+  it("#8913: an answer nobody stopped still starts a run, also beside a stopped bot's and after a stopped run in that chat", () => {
+    const e = homes();
+    const { chat, lead, june, otto } = both(e);
+    e.ends(lead, "finished");
+    e.commit("turn.stop", { turnId: june.turnId });
+    e.answers(june, "Two flats");
+    expect(e.atWork()).toEqual(["otto"]);
+    e.answers(otto, "Booked");
+    expect(e.atWork()).toEqual(["pip"]);
+    const run = e.begin("pip", chat);
+    // The stopped bot's answer goes with it.
+    const late = e.record().view((state) => state.lateReplies(run.turnId));
+    expect(late.map(({ text }) => text)).toEqual(["Two flats"]);
+    e.commit("turn.stop", { turnId: run.turnId });
+    e.ends(run, "stopped");
+    const next = both(e, {}, chat);
+    e.ends(next.lead, "finished");
+    e.answers(next.june, "One more");
+    expect(words(e, chat)).toEqual(["Two flats", "Booked", "One more"]);
+    expect(e.atWork()).toEqual(["otto", "pip"]);
+  });
+
+  it("#8913: Stop on a run that just finished leaves its answer to start a run", () => {
+    const e = homes();
+    const { chat, lead, june, otto } = both(e);
+    e.ends(lead, "finished");
+    e.commit("turn.stop", { turnId: otto.turnId });
+    e.ends(otto, "stopped");
+    e.answers(june, "Two flats");
+    e.tried("turn.stop", { turnId: june.turnId });
+    expect(words(e, chat)).toEqual(["Two flats"]);
+    expect(e.atWork()).toEqual(["pip"]);
+  });
+
+  it("#8913: a run the time limit ends that finishes all the same starts a run, and none once the person stops it too", () => {
+    const e = homes();
+    for (const person of [false, true]) {
+      const { chat, june } = asked(e, {}, both(e).chat);
+      e.commit("turn.limit", { turnId: june.turnId });
+      if (person) e.commit("turn.stop", { turnId: june.turnId });
+      const before = e.turns(chat).length;
+      e.answers(june, "Two flats");
+      expect(words(e, chat)).toEqual(["Two flats"]);
+      expect(e.turns(chat)).toHaveLength(before + (person ? 0 : 1));
+    }
+  });
+
+  it.each(["an ordinary chat", "a team's chat"])(
+    "#8913: in %s a call that waits is given a stopped bot's answer itself; one its program gave up on starts nothing",
+    (where) => {
+      const e = homes();
+      const { chat, june, otto } = both(
+        e,
+        { replyBack: false },
+        where === "a team's chat" ? e.chat() : undefined,
+      );
+      for (const { turnId } of [june, otto]) e.commit("turn.stop", { turnId });
+      // Given up before the answer, and after it.
+      e.commit("handoff.late", { taskId: otto.taskId, back: true });
+      e.answers(june, "Two flats");
+      expect(words(e, chat)).toEqual([]);
+      const reply = e.record().view((state) => state.messageBotReply(chat, june.taskId));
+      expect(reply.map(({ text }) => text)).toEqual(["Two flats"]);
+      e.answers(otto, "Booked");
+      expect(words(e, chat)).toEqual(["Booked"]);
+      for (let i = 0; i < 2; i++) e.commit("handoff.late", { taskId: june.taskId, back: true });
+      expect(words(e, chat)).toEqual(["Booked", "Two flats"]);
+      expect(e.turns(chat)).toHaveLength(1);
+    },
+  );
 });
 
 /** A whole engine with the team Homes: each bot's runs play its scripts, in order. */

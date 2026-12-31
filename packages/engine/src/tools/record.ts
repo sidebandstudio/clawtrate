@@ -547,9 +547,10 @@ export const TOOL_DECIDERS: Record<string, Decider> = {
    * A `message_bot` call that waited, its wait ended before the reply: the reply comes back to the
    * task the call was made in when it comes, with no turn of its own. With `back`, its program gave
    * the call up while its run went on, and the reply starts a turn there, as one not waited for
-   * does, unless that run then ends without finishing. One that came already, its task's first turn
-   * finished, comes back now, unless it is back there already. One that ended without finishing
-   * before the call heard is told now, as its end tells a call that waits no more.
+   * does, unless that run then ends without finishing or the person stopped the one asked. One that
+   * came already, its task's first turn finished, comes back now, unless it is back there already.
+   * One that ended without finishing before the call heard is told now, as its end tells a call that
+   * waits no more.
    */
   "handoff.late"(state, command, newId) {
     const taskId = typeof command.payload.taskId === "string" ? command.payload.taskId : "";
