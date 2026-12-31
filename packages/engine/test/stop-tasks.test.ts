@@ -143,7 +143,7 @@ function engine() {
 }
 
 describe("a Stop that waits for Claude Code's helpers (#4312)", () => {
-  it("#4312: a message sent meanwhile waits as any queued one, Stop on it cancels it, and the next one opens the program again", async () => {
+  it("#4312: a message sent meanwhile waits as any queued one, Cancel takes it back, and the next one opens the program again", async () => {
     const e = engine();
     e.commit("message.send", { taskId: e.taskId, text: "Research this" });
     await until(() => e.queries.length === 1 && e.query().prompts.length === 1);
@@ -174,7 +174,7 @@ describe("a Stop that waits for Claude Code's helpers (#4312)", () => {
     expect(e.turns()[0]).toMatchObject({ id: turnId, status: "running" });
     e.commit("message.send", { taskId: e.taskId, text: "Never mind" });
     expect(e.turns().map((turn) => turn.status)).toEqual(["running", "queued"]);
-    e.commit("turn.stop", { turnId: e.turns()[1]!.id });
+    e.commit("queued.cancel", { messageId: e.turns()[1]!.messageId });
     expect(e.turns().map((turn) => turn.id)).toEqual([turnId]);
     e.commit("message.send", { taskId: e.taskId, text: "Try again" });
     expect(e.turns().map((turn) => turn.status)).toEqual(["running", "queued"]);

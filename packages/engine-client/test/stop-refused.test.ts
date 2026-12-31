@@ -307,3 +307,34 @@ describe("a Stop that didn't go through", () => {
     over(run);
   });
 });
+
+it("#6218: a Stop of a run that only waits leaves its message in the chat, on each device and after a reconnect", async () => {
+  const { address, me, one, stop, ended } = await atWork();
+  const { key } = one;
+  const text = "And the roses";
+  await me.apply({ type: "sendMessage", key, text, mode: "queue", attachmentIds: [] });
+  const waits = await until(me.client, (state) =>
+    state.transcripts[key]?.runs.find((run) => run.state === "queued"),
+  );
+  const other = await peer(address);
+  await connected(other.client);
+  await other.apply({ type: "openSession", key });
+  await until(other.client, (state) => state.transcripts[key]?.runs.length === 2);
+
+  // As two apps that still show it at work.
+  const it = { key, runId: waits.id };
+  await Promise.all([stop(it), other.apply({ type: "stopRun", ...it })]);
+  expect(await ended(it)).toMatchObject({ state: "stopped" });
+  other.client.pause();
+  other.client.retry();
+  await connected(other.client);
+  for (const { client } of [me, other]) {
+    const { items, outbox } = await until(client, (state) => {
+      const chat = state.transcripts[key];
+      return chat?.runs[1]?.state === "stopped" && chat;
+    });
+    expect(outbox).toEqual([]);
+    const said = items.filter((item) => item.kind === "message" && item.role === "user");
+    expect(said).toMatchObject([{ text: "Water the ferns" }, { text }]);
+  }
+});

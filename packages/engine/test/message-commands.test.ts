@@ -770,8 +770,8 @@ function turnsRecord(path = recordPath()) {
   const taskId = taskIdOf(createTask(record));
   const other = taskIdOf(createTask(record, "create-2"));
   /** A person's message: its id and its turn's. */
-  const send = (text: string, inTask = taskId) => {
-    const sent = commit("message.send", { taskId: inTask, text });
+  const send = (text: string, inTask = taskId, carries: Frame = {}) => {
+    const sent = commit("message.send", { taskId: inTask, text, ...carries });
     return {
       messageId: String(sent.receipt.made[0]),
       turnId: String(sent.events[0]?.payload.startsTurn),
@@ -784,6 +784,101 @@ function turnsRecord(path = recordPath()) {
       .map((event) => event.payload.handed);
   return { record, commit, taskId, other, send, turnEvents };
 }
+
+describe("#6218: Stop never removes a person's message", () => {
+  /** A message with a file and a chat linked, and another that waits behind it. */
+  const sent = () => {
+    const path = recordPath();
+    const e = turnsRecord(path);
+    const { taskId, other } = e;
+    const info = { taskId, name: "notes.txt", type: "text/plain", size: 3, hash: HASH };
+    const file = (e.commit("file.put", info).events[0]?.payload.file as { id: string }).id;
+    const { messageId, turnId } = e.send("Print this", taskId, { files: [file], links: [other] });
+    const next = e.send("And that");
+    const shown = () => e.record.snapshot(taskId);
+    const steps = {
+      begins: () => e.commit("turn.begin", { turnId }),
+      // Its program, or its computer, went before it was given anything.
+      waits: () => e.commit("turn.requeue", { turnId, after: 90_000 }),
+      stop: () => e.commit("turn.stop", { turnId }),
+      ends: () => e.commit("turn.end", { turnId, status: "stopped" }),
+      /** The engine closed with every start taken, and started again. */
+      restarts() {
+        const db = new DatabaseSync(path);
+        db.exec("UPDATE effects SET status = 'running' WHERE status = 'pending'");
+        db.close();
+        e.commit("turns.recover", {});
+      },
+    };
+    const run = (...order: readonly (keyof typeof steps)[]) =>
+      order.forEach((step) => steps[step]());
+    /** The message as it was sent, its run stopped with nothing given, and the next one waiting. */
+    const isKept = () => {
+      expect(shown().turns).toMatchObject([
+        { id: turnId, status: "stopped", stopRequested: true, stopReason: null, handed: false },
+        { id: next.turnId, status: "queued" },
+      ]);
+      expect(shown().turns[0]).toMatchObject({ failureKind: null, failureMessage: null });
+      expect(shown().messages).toMatchObject([
+        { id: messageId, text: "Print this", files: [{ id: file }], links: [{ taskId: other }] },
+        { id: next.messageId, text: "And that" },
+      ]);
+    };
+    return { ...e, messageId, turnId, run, shown, isKept };
+  };
+
+  it.each([
+    ["before its program starts", ["stop"]],
+    ["before its program starts, twice", ["stop", "stop"]],
+    ["as it starts, and it ends then", ["begins", "stop", "waits", "ends"]],
+    ["just after its program ended", ["begins", "waits", "stop"]],
+    [
+      "on two devices, before and after its program ended",
+      ["begins", "stop", "waits", "stop", "ends"],
+    ],
+    ["on two devices, just after its program ended", ["begins", "waits", "stop", "stop"]],
+    ["after its program ended a second time", ["begins", "waits", "begins", "waits", "stop"]],
+    ["after a restart, before it ever began", ["restarts", "stop"]],
+    [
+      "after its program ended and the engine started again",
+      ["begins", "waits", "restarts", "stop"],
+    ],
+    ["as the engine closes, before the run's end is written", ["begins", "stop", "restarts"]],
+    ["just before the engine starts again", ["begins", "waits", "stop", "restarts"]],
+  ] as const)("#6218: Stop %s keeps the message, unsent, and the next one waiting", (_, order) => {
+    const e = sent();
+    e.run(...order);
+    e.isKept();
+    expect(e.turnEvents("turn.stopping")).toEqual([false]);
+    expect(e.turnEvents("turn.ended")).toEqual([false]);
+    // It never begins by itself, and nothing more changes it.
+    e.run("begins", "waits", "stop", "ends");
+    e.isKept();
+    expect(e.turnEvents("turn.ended")).toHaveLength(1);
+  });
+
+  it("#6218: a Cancel still takes the message back, and one after a Stop finds nothing waiting", () => {
+    for (const kind of ["queued.cancel", "queued.take-back"]) {
+      const taken = sent();
+      taken.run("begins", "waits");
+      expect(refusal(taken.commit(kind, { messageId: taken.messageId }))).toBe("accepted");
+      taken.run("stop");
+      expect(taken.shown().messages).toMatchObject([{ text: "And that" }]);
+
+      const kept = sent();
+      kept.run("begins", "waits", "stop");
+      expect(refusal(kept.commit(kind, { messageId: kept.messageId }))).toBe(NOT_WAITING);
+      kept.isKept();
+    }
+  });
+
+  it("#6218: a message kept by a Stop can be deleted, as one that never reached its bot", () => {
+    const e = sent();
+    e.run("begins", "waits", "stop");
+    expect(refusal(e.commit("message.delete", { messageId: e.messageId }))).toBe("accepted");
+    expect(e.shown().messages).toMatchObject([{ text: "And that" }]);
+  });
+});
 
 describe("whether a turn reached the agent's program", () => {
   it("is false for a turn whose program is not found, everywhere a turn is given, and its message goes", async () => {
@@ -822,20 +917,21 @@ describe("whether a turn reached the agent's program", () => {
     expect(e.message(messageId)).toBeDefined();
   });
 
-  it("is false for a turn stopped before its message was given; one stopped while queued is gone", () => {
+  it("is false for a turn stopped before its message was given, while queued too", () => {
     const { record, commit, taskId, send, turnEvents } = turnsRecord();
     const waiting = send("Waiting");
     expect(record.view((state) => state.turnOfMessage(waiting.messageId))?.handed).toBe(false);
     commit("turn.stop", { turnId: waiting.turnId });
-    expect(record.view((state) => state.message(waiting.messageId))).toBeUndefined();
-    expect(record.snapshot(taskId).turns).toEqual([]);
+    expect(turnEvents("turn.stopping")).toEqual([false]);
+    expect(turnEvents("turn.ended")).toEqual([false]);
+    expect(handedAgrees(record, taskId, waiting.messageId)).toBe(false);
 
     const starting = send("Starting");
     commit("turn.begin", { turnId: starting.turnId });
     commit("turn.stop", { turnId: starting.turnId });
     commit("turn.end", { turnId: starting.turnId, status: "stopped" });
-    expect(turnEvents("turn.stopping")).toEqual([false]);
-    expect(turnEvents("turn.ended")).toEqual([false]);
+    expect(turnEvents("turn.stopping")).toEqual([false, false]);
+    expect(turnEvents("turn.ended")).toEqual([false, false]);
     expect(handedAgrees(record, taskId, starting.messageId)).toBe(false);
   });
 

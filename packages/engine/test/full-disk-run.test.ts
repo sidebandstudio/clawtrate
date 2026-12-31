@@ -462,8 +462,8 @@ it("#5906: a Stop while nothing can be written stops the bot at once, and the ch
 });
 
 it.each([
-  // Still queued: a Stop takes such a message back, as on any day.
-  ["to begin", ["turn.begin"], { roles: [], turns: [] }],
+  // Still queued: its message stays all the same (#6218).
+  ["to begin", ["turn.begin"], { roles: ["person"], turns: [["stopped", null]] }],
   // Begun, and neither given to its bot nor queued again.
   [
     "to be given its message",

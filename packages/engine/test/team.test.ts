@@ -954,7 +954,7 @@ describe("#3617: what each role may ask for", () => {
         expect(
           await request(sam, "command", kind, { messageId, taskId: e.chat(e.ada, MEMBERS) }),
         ).toMatchObject(REFUSED);
-      // Stopping a run that waits takes its message back.
+      // After a Stop of a run that waits, its message never runs.
       expect(
         await request(sam, "command", "turn.stop", { turnId: turnOf(messageId) }),
       ).toMatchObject(REFUSED);

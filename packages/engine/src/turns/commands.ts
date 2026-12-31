@@ -1026,8 +1026,9 @@ export function firstMessage(
 
 /**
  * Stops a turn. One that has not started is removed with its message, as a cancel does: the agent
- * never had it, so it is not part of the conversation. A person's Stop of one the engine is
- * stopping already (`reason`) takes over as why it stopped, as its program is being ended anyway.
+ * never had it, so it is not part of the conversation. `turn.stop` keeps that message instead
+ * (`stopWaiting`). A person's Stop of one the engine is stopping already (`reason`) takes over as
+ * why it stopped, as its program is being ended anyway.
  */
 export function stopTurn(turn: Turn, reason?: StopReason): Decided {
   const { id: turnId, taskId } = turn;
@@ -1886,7 +1887,10 @@ const PERSON: Record<string, Decider> = {
   "turn.stop"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined) return { refused: "That turn does not exist." };
-    const stopped = stopTurn(turn);
+    // Also one that waits, a retry's aside: an app may still show it at work, as when its program
+    // ended before it was given the message. Only a Cancel or an Edit takes a message back.
+    const ends = turn.status === "queued" && turn.retryOf === undefined;
+    const stopped = ends ? stopWaiting(state, turn, command.at, newId) : stopTurn(turn);
     // A Stop of a failed turn whose retry has not run: that retry is not run.
     const retry = state.retryOf(turn.id);
     if (
@@ -1903,7 +1907,7 @@ const PERSON: Record<string, Decider> = {
         effects: [],
       };
     }
-    if (turn.status !== "running" || stopped.events.length === 0) return stopped;
+    if ((!ends && turn.status !== "running") || stopped.events.length === 0) return stopped;
     // Only a person's Stop of a turn nothing was stopping yet reaches what it started.
     const reached = turn.stopRequested ? NOTHING : stopHandoffs(state, turn);
     const by = stoppedBy(state, turn.id, command.from);
@@ -3875,7 +3879,18 @@ const waitsLeft = (state: StateView, turn: Turn): NewEvent[] =>
     })
     .map(({ taskId }) => ({ kind: "handoff.late", taskId: turn.taskId, payload: { taskId } }));
 
-/** A turn ended stopped as the engine restarting stopped it, and the handoffs it settles. */
+/** A turn that waits, ended by a person's Stop as one at work is: its message stays, never given. */
+function stopWaiting(state: StateView, turn: Turn, at: number, newId: () => string): Decided {
+  const payload = { turnId: turn.id, handed: turn.handed };
+  const ended = endedByRestart(state, { ...turn, stopRequested: true }, at, newId);
+  const stopping: NewEvent = { kind: "turn.stopping", taskId: turn.taskId, payload };
+  return { ...ended, events: [stopping, ...ended.events] };
+}
+
+/**
+ * A turn ended stopped as the engine restarting stopped it, and the handoffs it settles. One a
+ * person asked to stop ends as an ordinary stop.
+ */
 function endedByRestart(
   state: StateView,
   turn: Turn,

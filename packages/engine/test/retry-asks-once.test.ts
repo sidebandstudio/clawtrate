@@ -421,7 +421,8 @@ describe("a turn retried after a usage limit asks another bot once (#3863)", () 
     await e.call(a.taskId, a.turnId, messageBot, { bot: "Bo", message: "Check the old logs." });
     const [bo] = e.started("bo");
     // The person takes Ada's request back before Bo began, and asks something of their own there.
-    e.ok("turn.stop", { turnId: e.firstTurn(bo!.id) });
+    const { messageId } = e.record().snapshot(bo!.id).turns[0]!;
+    e.ok("queued.cancel", { messageId });
     e.ok("message.send", { taskId: bo!.id, text: ASK });
     expect(
       e
@@ -1084,7 +1085,7 @@ describe("a turn retried after a usage limit sends to its own task once (#4327)"
     const { e, a, garden, send, sent } = await gardening();
     const lastRun = () => e.record().snapshot(garden).turns.at(-1)!.id;
     await send(a.turnId, "Order the seeds.");
-    e.ok("turn.stop", { turnId: lastRun() });
+    e.ok("queued.cancel", { messageId: e.record().snapshot(garden).turns.at(-1)!.messageId });
     expect(sent()).toEqual([]);
     e.end(garden, "finished");
     await send(a.turnId);
