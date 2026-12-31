@@ -7,7 +7,8 @@
 //    an installer that fails, tried again; an installer ended for want of memory; and the
 //    service's engine started again in the middle of each install, which goes on.
 //    Then each agent's program installed by the engine's own install.
-// 3. Each sign-in the engine starts itself started and stopped, where its program is there.
+// 3. Each sign-in the engine starts itself started and stopped, where its program is there. Of what
+//    Codex's and Claude Code's print, only the page's link gets out, once, to who asked.
 // 4. `service install`, `status`, `pair`, the engine ended by its pid and started again by the
 //    system, and `service uninstall`.
 //
@@ -76,6 +77,16 @@ import {
   type ShellAgent,
 } from "../src/wire/frames.ts";
 import { streamsRefused } from "./install-streams.ts";
+import {
+  columnsHolding,
+  filesHolding,
+  heldIn,
+  linesOf,
+  notThePage,
+  placeOf,
+  telling,
+  whyNoLink,
+} from "./sign-in-output.ts";
 import {
   answered,
   installTries,
@@ -372,6 +383,8 @@ interface Started {
   refused: string | undefined;
   env: SpawnOptions["env"];
   child: ChildProcess;
+  /** All it printed on each output the engine reads: heard here beside the engine, from its start. */
+  printed: Buffer[][];
 }
 
 /** Whether it only tried an installer's lock. */
@@ -383,7 +396,10 @@ const keeping = (started: Started[], steps: Step[]): typeof spawn =>
     const { stdio, env } = options;
     const refused = streamsRefused(stdio);
     const child = spawn(command, [...args], options);
-    started.push({ command, args: [...args], stdio, refused, env, child });
+    const printed: Buffer[][] = [[], []];
+    for (const [n, output] of [child.stdout, child.stderr].entries())
+      output?.on("data", (chunk: Buffer) => printed[n]!.push(Buffer.from(chunk)));
+    started.push({ command, args: [...args], stdio, refused, env, child, printed });
     const what = onlyTried(args) ? "a try of the lock" : "an installer or a sign-in";
     const step: Step = { what, began: Date.now() };
     steps.push(step);
@@ -528,6 +544,8 @@ function keptFetch(): Fetched {
 interface Running {
   engine: Engine;
   owner: Owner;
+  /** Another app of the owner's. */
+  another(): Promise<Owner>;
   started: Started[];
   /** Its looks and its starts, in order. */
   steps: Step[];
@@ -548,13 +566,14 @@ const looked = (reached: Owner, agents: readonly BotAgent[] = KINDS): Promise<tr
 /**
  * The engine with the real options and the set-up the desktop's launch passes, and its owner.
  * `person`: the home folder of whom it installs for. `fetch`: what gives it each installer, made
- * from the kept fetch.
+ * from the kept fetch. `log`: what is told the lines of its log.
  */
 async function startAsTheApp(
   home: string,
   started: Started[],
   person = homedir(),
   fetch: (kept: InstallerGet) => InstallerGet = (kept) => kept,
+  log?: (line: string) => void,
 ): Promise<Running> {
   const secret = randomBytes(32).toString("base64url");
   const fetched = keptFetch();
@@ -566,12 +585,14 @@ async function startAsTheApp(
     home,
     ownerSecret: secret,
     ...options,
+    ...(log && { log }),
     setUp: { home: person, start, fetch: fetch(fetched.get) },
   });
-  const reached = await owner(engine.port, { credential: secret });
+  const another = () => owner(engine.port, { credential: secret });
+  const reached = await another();
   // The first follow looks at each agent; the shell shows `looking` until it ends.
   await looked(reached);
-  return { engine, owner: reached, started, steps, fetched };
+  return { engine, owner: reached, another, started, steps, fetched };
 }
 
 async function stop({ engine, owner: reached }: Running): Promise<void> {
@@ -1417,9 +1438,28 @@ async function signingInByCode(
 }
 
 async function signingIn(home: string): Promise<void> {
-  const running = await startAsTheApp(home, []);
+  const logged: string[] = [];
+  const running = await startAsTheApp(home, [], undefined, undefined, (line) => logged.push(line));
   const { owner: reached, started } = running;
+  // Held back until nothing a sign-in printed is found in it: a job's log is read by everyone.
+  const errors = process.stderr.write.bind(process.stderr);
+  const heldBack: string[] = [];
+  process.stderr.write = (chunk: string | Uint8Array) => heldBack.push(String(chunk)) > 0;
+  /** Every app that never asks for a sign-in here, by who it is. */
+  const others = new Map<string, Owner>();
+  /** The device's name, which the record keeps: what looks for a sign-in's lines there finds it. */
+  const name = `Proof ${randomBytes(8).toString("hex")}`;
+  /** By agent, what its sign-in printed that must be nowhere, and how many lines that was. */
+  const printed = new Map<"codex" | "claude", { hidden: string[]; lines: number; link: boolean }>();
+  /** What the app that asked was sent, but for the answers to its asking. */
+  const answers = new Set<string>();
+  const missing: string[] = [];
   try {
+    others.set("the owner's other app", await running.another());
+    const made = await reached.call("device.code.create", {}, 10_000);
+    const code = (made.value as { code?: string } | undefined)?.code;
+    hold(code !== undefined, "the engine gave no code for a device");
+    others.set("a paired device", await owner(running.engine.port, { pair: { code, name } }));
     for (const agent of KINDS) {
       if (reached.row(agent)?.state === "not-found") {
         said(`no ${agent} program is on this runner, so no sign-in of it is started`);
@@ -1434,36 +1474,56 @@ async function signingIn(home: string): Promise<void> {
         await signingInByCode(reached, agent, byCode);
         continue;
       }
+      if (agent !== "codex" && agent !== "claude") continue;
       const before = started.length;
       const answer = await reached.call("agent.sign-in", { agent }, 60_000);
+      const value = (answer.value ?? {}) as Record<string, unknown>;
+      answers.add(String(answer.id));
       hold(
-        answer.ok === true && (answer.value as { result?: string }).result === "started",
-        `agent.sign-in ${agent} answered ${JSON.stringify(answer.value ?? answer.reason)}`,
+        value.result === "started",
+        `agent.sign-in ${agent} answered ${String(value.reason ?? value.result ?? answer.reason)}`,
       );
       const launches = started.slice(before);
       hold(launches.length === 1, `agent.sign-in ${agent} started ${launches.length} programs`);
-      const { child, stdio, args } = launches[0]!;
+      const { child, stdio, args, printed: outputs } = launches[0]!;
+      const linesNow = () => linesOf(outputs.map((each) => Buffer.concat(each).toString()));
+      const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
+      // Its two outputs are read for the link. Only Claude Code's page can end on a code to give it.
+      const takesCode = agent === "claude";
       hold(
-        JSON.stringify(stdio) === JSON.stringify(["ignore", "ignore", "ignore"]) &&
-          child.stdin === null &&
-          child.stdout === null &&
-          child.stderr === null,
+        JSON.stringify(stdio) === JSON.stringify([takesCode ? "pipe" : "ignore", "pipe", "pipe"]) &&
+          (child.stdin !== null) === takesCode &&
+          child.stdout !== null &&
+          child.stderr !== null,
         `the ${agent} sign-in was started with ${JSON.stringify(stdio)}`,
       );
       hold(
         child.pid !== undefined && child.exitCode === null && child.signalCode === null,
         `the ${agent} sign-in had ended at once: ${child.exitCode ?? child.signalCode}`,
       );
-      await until(`the ${agent} row showing its sign-in`, 10_000, () =>
-        reached.row(agent)?.signingIn === true ? true : undefined,
+      await until(`the ${agent} row showing its sign-in to every app`, 10_000, () =>
+        [reached, ...others.values()].every((app) => app.row(agent)?.signingIn === true)
+          ? true
+          : undefined,
       );
       hold(
         child.exitCode === null && child.signalCode === null,
         `the ${agent} sign-in ended by itself: ${child.exitCode ?? child.signalCode}`,
       );
       proved(
-        `agent.sign-in ${agent}: "${agent} ${args.join(" ")}" runs and the row shows it signing in; the engine started it with its three streams ignored and holds none of them, so nothing it prints can reach the engine`,
+        `agent.sign-in ${agent}: "${agent} ${args.join(" ")}" runs and the row shows it signing in; the engine reads its two outputs and ${takesCode ? "holds its input for a code" : "gives it no input"}`,
       );
+      const link = typeof value.link === "string" ? value.link : undefined;
+      const given = ["id", ...(link ? ["link"] : []), "result"];
+      if (link && takesCode) given.push("takesCode");
+      hold(
+        Object.keys(answer).sort().join() === "id,ok,t,value" &&
+          Object.keys(value).sort().join() === given.join(),
+        `agent.sign-in ${agent} answered with ${Object.keys(value).sort().join()}`,
+      );
+      // Also while it waits: what is kept for a moment only would be gone at the end.
+      const inUse = filesHolding(home, telling([...linesNow(), ...(link ? [link] : [])]));
+      hold(inUse.length === 0, `what ${agent} printed is in the engine's ${inUse.join(", ")}`);
 
       const ended = new Promise<void>((resolve) => {
         if (child.exitCode !== null || child.signalCode !== null) resolve();
@@ -1480,6 +1540,8 @@ async function signingIn(home: string): Promise<void> {
           throw new NotProven(`the ${agent} sign-in was still running after its stop`);
         }),
       ]);
+      // A program it started may hold its outputs: all it printed itself is in by then.
+      await Promise.race([closed, sleep(STOP_GRACE_MS)]);
       const row = await until(`the ${agent} row's return`, 30_000, () => {
         const now = reached.row(agent);
         return now?.signingIn === false && now.state === "not-signed-in" ? now : undefined;
@@ -1487,10 +1549,62 @@ async function signingIn(home: string): Promise<void> {
       proved(
         `agent.sign-in.stop ${agent}: the program is gone (${child.signalCode ?? child.exitCode}), and the row is back to not signed in, its last sign-in ${row.lastSignIn}`,
       );
+
+      const lines = linesNow();
+      const hidden = telling([...lines, ...(link ? [link] : [])]);
+      printed.set(agent, { hidden, lines: lines.length, link: link !== undefined });
+      const rest = JSON.stringify({ ...answer, value: { ...value, link: null } });
+      hold(heldIn(rest, hidden) === 0, `the answer to ${agent}'s sign-in holds more it printed`);
+      if (link === undefined) {
+        missing.push(`the ${agent} sign-in gives no link: ${whyNoLink(agent, lines)}`);
+        continue;
+      }
+      const page = new URL(link);
+      const wrong = notThePage(agent, page);
+      hold(wrong === undefined, `the ${agent} sign-in's link, ${placeOf(page)}, ${wrong}`);
+      hold(
+        lines.some((line) => URL.parse(line.slice(line.indexOf("https://")))?.href === page.href),
+        `the ${agent} sign-in's link is none it printed`,
+      );
+      proved(`the ${agent} sign-in gives its link, on its maker's sign-in page: ${placeOf(page)}`);
     }
   } finally {
-    await stop(running);
+    for (const app of others.values()) app.close();
+    try {
+      await stop(running);
+    } finally {
+      process.stderr.write = errors;
+    }
   }
+
+  // The engine has ended. What was sent, logged and kept is all there.
+  const record = join(home, "record.sqlite");
+  hold(
+    columnsHolding(record, [name]).length > 0 && filesHolding(home, [name]).length > 0,
+    "the device's name isn't found in the engine's home, so nothing else would be",
+  );
+  const asked = reached.texts.filter(
+    (text) => !answers.has(String((JSON.parse(text) as { id?: unknown }).id)),
+  );
+  const sent = [
+    ["the app that asked", asked] as const,
+    ...[...others].map(([who, app]) => [who, app.texts] as const),
+  ];
+  for (const [agent, { hidden, lines, link }] of printed) {
+    for (const [who, texts] of sent)
+      hold(heldIn(texts.join("\n"), hidden) === 0, `${who} was sent something ${agent} printed`);
+    hold(
+      heldIn([...logged, ...heldBack].join("\n"), hidden) === 0,
+      `the engine's log holds something ${agent} printed`,
+    );
+    const kept = [...filesHolding(home, hidden), ...columnsHolding(record, hidden)];
+    hold(kept.length === 0, `what ${agent} printed is in the engine's ${kept.join(", ")}`);
+    proved(
+      `of the ${lines} lines the ${agent} sign-in printed, ${link ? "only the link got out, once, in the answer to who asked" : "nothing got out"}: nothing is in any of the ${sent.map(([, texts]) => texts.length).join(", ")} other frames sent to ${sent.map(([who]) => who).join(", ")}, in the engine's log or errors, or in its home: each file, and each column of its record`,
+    );
+  }
+  if (heldBack.length > 0) errors(heldBack.join(""));
+  if (missing.length > 0) throw new NotProven(missing.join("; "));
 }
 
 // ---------------------------------------------------------------------------------------------
