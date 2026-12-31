@@ -231,6 +231,7 @@ import {
   homeLabel,
   machineName,
   sentence,
+  sessionMac,
   stampTime,
 } from "./format.ts";
 import { BudgetLine, UsageNotes } from "./usage/ConversationUsage.tsx";
@@ -886,6 +887,7 @@ const TranscriptView = memo(function TranscriptView({
   // A step that ended at once keeps its running words for a moment, in its card and in this line.
   const quick = useQuickSteps(transcript.runs, liveOptions.current);
   const waitsOn = pausedOn(task, bot, connection);
+  const inUse = task.personAtMac ? sessionMac(connection) : undefined;
   // The Mac this device may see the bot use. A virtual screen stays in the Computer tab.
   const macName = connection.virtualScreen ? undefined : availableScreen(connection, bot);
   const macChat = JSON.stringify([connection.gatewayId, task.key]);
@@ -905,7 +907,7 @@ const TranscriptView = memo(function TranscriptView({
         quiet: !commandsShown,
         thinking: thinkingShown,
         nothingNewFor,
-        personAtMac: task.personAtMac,
+        personAtMac: inUse,
         pausedOn: waitsOn,
         mac,
         announce: onAnnounce,
@@ -920,6 +922,7 @@ const TranscriptView = memo(function TranscriptView({
       leaving,
       connection.engine,
       waitsOn,
+      inUse,
       mac,
       onAnnounce,
       reading,
@@ -2238,7 +2241,7 @@ type LiveOptions = {
   /** Whole minutes the open run has sent nothing, once that is long enough to say (F-642). */
   nothingNewFor?: number | null;
   /** The bot waits while someone uses its Mac. */
-  personAtMac?: boolean | undefined;
+  personAtMac?: string | undefined;
   /** The computer the bot waits for while someone has control of it. */
   pausedOn?: string | undefined;
   /** The Mac this device may see the bot use, and this chat for what is hidden in it. */

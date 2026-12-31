@@ -186,6 +186,13 @@ export const botsElsewhere = (
   connection: Pick<ConnectionState, "scopes" | "otherComputer">,
 ): boolean => connection.otherComputer?.current === true || !connection.scopes.includes("owner");
 
+/** The same Mac in Computer use and in a chat, even on a device without a screen viewer. */
+export const sessionMac = (connection: ConnectionState): string =>
+  botsElsewhere(connection) ? machineName(connection) : "this Mac";
+
+export const waitingForMac = (mac: string) =>
+  mac === "this Mac" ? "Waiting while you use the Mac" : `Waiting while someone uses ${mac}`;
+
 /** This Mac to its owner. A paired manager needs the engine to offer its own screen. */
 export function availableMac(connection: ConnectionState): string | undefined {
   if (connection.scopes.includes("owner")) return "this Mac";

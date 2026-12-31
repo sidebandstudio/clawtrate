@@ -60,7 +60,7 @@ import {
 } from "@clawtrate/core";
 import type { FolderWords, HandoffStop, RecoveryReason } from "@clawtrate/core";
 import { RUNS_ON_WORDS } from "./bots/runs-on-words.ts";
-import { availableScreen, machineName, sentence } from "./format.ts";
+import { availableScreen, machineName, sentence, sessionMac, waitingForMac } from "./format.ts";
 import { refusalWords } from "./refusal-words.ts";
 
 /** The state avatar's states (section 4). */
@@ -636,7 +636,11 @@ export const pausedOn = (
   bot: Bot,
   connection: ConnectionState,
 ): string | undefined =>
-  task.macWaits ? (availableScreen(connection, bot) ?? machineName(connection)) : undefined;
+  !task.macWaits
+    ? undefined
+    : connection.otherComputer?.current
+      ? sessionMac(connection)
+      : (availableScreen(connection, bot) ?? machineName(connection));
 
 /**
  * The status line of a run that is running, waiting or stopping: one phrase
@@ -666,8 +670,8 @@ export function statusLineFor(
     readCall?: (call: ActionCall) => ActionCall;
     /** Whole minutes the run has sent nothing (`NothingNewWatch`), null below the bound (F-642). */
     nothingNewFor?: number | null;
-    /** The bot waits while someone uses its Mac (`Task.personAtMac`). */
-    personAtMac?: boolean | undefined;
+    /** The Mac someone is using, or just the wait flag where the name isn't given. */
+    personAtMac?: string | boolean | undefined;
     /** The computer the bot waits for while someone has control of it (`pausedOn`). */
     pausedOn?: string | undefined;
     /** The run waits while OpenCode loads the person's own tools (`Task.loadsTools`). */
@@ -734,7 +738,9 @@ export function statusLineFor(
     view = {
       state: "thinking",
       badge: null,
-      phrase: options.pausedOn ? `Paused on ${options.pausedOn}` : "Waiting while you use the Mac",
+      phrase: options.pausedOn
+        ? `Paused on ${options.pausedOn}`
+        : waitingForMac(typeof options.personAtMac === "string" ? options.personAtMac : "this Mac"),
       tone: "muted",
       startedAt: null,
       callId: null,
