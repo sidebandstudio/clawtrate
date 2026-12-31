@@ -85,6 +85,7 @@
     "test/engine-bot-profile.test.ts",
     "test/engine-setup-asks.test.ts",
     "test/engine-held-tasks.test.ts",
+    "test/gone-chat.test.ts",
     "test/engine-search.test.ts",
     "test/engine-home-arrangement.test.ts",
     "test/engine-held-bots.test.ts",

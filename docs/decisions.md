@@ -267,7 +267,7 @@ The pinned OpenClaw client package versions (`2026.10.6`) stay fixed until upgra
   - `MAX_NOTICE_LINE_CHARS` 120: a notification's title, and the task's name in its text
   - `MAX_NOTIFICATIONS_OFF` 64: bots whose notifications are off on this device
   - `MAX_NOTIFICATION_FILE_BYTES` 54,724: the file that keeps the switch for this device, the bots switched off on each machine, quiet hours and the tasks' own settings, read or written, counted after encoding
-  - `MAX_NOTIFICATION_READ_MS` 3000: the wait for that file at start, in milliseconds; past it every bot notifies for this launch
+  - `MAX_NOTIFICATION_READ_MS` 3000: the wait for that file at start, in milliseconds. The window can open after that, but notifications stay silent until the switches are known. A missing file means a first start. On recovery the app gives at most one notice for what still waits
   - `MAX_NOTIFY_BOT_ID_CHARS` 128: the id of each of those bots, letters, digits, `_`, `.` and `-` only
   - `MAX_NOTIFY_GATEWAY_ID_CHARS` 128: the gateway identity each task's own notification setting is kept for, printable characters only
   - `MAX_NOTIFY_TASK_ID_CHARS` 256: the key, and the session id, of each task with its own notification setting, printable characters only

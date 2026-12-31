@@ -866,6 +866,10 @@ function TaskRows({
       : wholeRuns
         ? placed(under.runs)
         : shortRuns;
+    // A second run with the same title, even a hidden one, makes both show their times.
+    const counts = new Map<string, number>();
+    if (runs.some((run) => run.routine?.named))
+      for (const { title } of under.runs) counts.set(title, (counts.get(title) ?? 0) + 1);
     const later = under.runs.filter((run) => !shortRuns.includes(run));
     const more = later.length;
     return [
@@ -889,7 +893,7 @@ function TaskRows({
         key: run.key,
         under,
         cut: !wholeRuns,
-        row: () => taskRow(run, under),
+        row: () => taskRow(run, under, counts.get(run.title) === 1),
       })),
       ...(open && more > 0
         ? [
@@ -975,7 +979,7 @@ function TaskRows({
       {!whole && unread && <span className="unread-dot" />}
     </button>
   );
-  const taskRow = (task: Task, under?: RoutineGroup): ReactNode => {
+  const taskRow = (task: Task, under?: RoutineGroup, unique = false): ReactNode => {
     const current = task.key === currentKey;
     const unread = unreadHere(task);
     const state = taskState(task, seenHere, onScreenHere);
@@ -986,9 +990,7 @@ function TaskRows({
     const renames = !task.isMain && offered.includes("rename");
     // Under its routine's name, a run is told by when it ran, unless it has a name of its own:
     // runs from before the engine told whose name it is all have the routine's old one.
-    const own =
-      task.routine?.named &&
-      !under?.runs.some((run) => run.key !== task.key && run.title === task.title);
+    const own = task.routine?.named && unique;
     const run = under && !own ? stampTime(task.routine!.at, now) : null;
     const title = run ?? titleOf(task);
     const name = run === null ? title : `${under!.name}, ${run}`;
@@ -1547,6 +1549,17 @@ export const Rail = memo(function Rail({
   // "All N bots": the bot list takes the rail. Not in the rail of pictures, Settings or the search.
   const allBots = useAllBots(pictures || settings || query !== null);
 
+  const draggable = !needle && !allBots.needle && roster.editable;
+  const { drag, onPointerDown: onDragDown } = useRowDrag({
+    enabled: draggable,
+    root: listRef,
+    onStart: () => {
+      setTip(null);
+      setMenu(null);
+    },
+    onDrop: (...args) => moveBot(...args),
+  });
+
   // One whose session ended isn't offline: no retry works, and its card or page connects it again.
   const offlineHomes = botHomes?.filter((home) => !home.connected && !home.ended) ?? [];
   const {
@@ -1558,6 +1571,7 @@ export const Rail = memo(function Rail({
   } = useAtList(
     offlineHomes.map((home) => home.id),
     !settings && query === null && !inert,
+    drag !== null,
   );
   const holding = atList || menu !== null;
   const recorded = useMemo(
@@ -2651,15 +2665,6 @@ export const Rail = memo(function Rail({
     const listed = arranged.list.findIndex((bot) => bot.id === id);
     return listed === -1 ? null : { group: "list", index: listed, count: arranged.list.length };
   };
-  const { drag, onPointerDown: onDragDown } = useRowDrag({
-    enabled: !matches && !allBots.needle && roster.editable,
-    root: listRef,
-    onStart: () => {
-      setTip(null);
-      setMenu(null);
-    },
-    onDrop: moveBot,
-  });
   const preview = useChatPreview(selection, settings || !!drag || inert);
   useRowMoves(listRef);
 
@@ -3402,8 +3407,6 @@ export const Rail = memo(function Rail({
     event.preventDefault();
     showBotMenu(bot, event.currentTarget, event.clientX, event.clientY);
   };
-
-  const draggable = !matches && !allBots.needle && roster.editable;
 
   /** A bot's tasks with its main conversation among them, listed or not yet. */
   const withMain = (bot: Bot) => {

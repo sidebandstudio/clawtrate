@@ -2404,6 +2404,8 @@ export type BridgeCommand =
       readsOn?: true;
       settled?: true;
       after?: SearchedTo;
+      /** Read only the next page of settled titles. */
+      settledAfter?: SearchedTo;
       stamp?: HelloStamp;
     }
   /** One page of `cron.list` matching the query. */
@@ -3025,6 +3027,8 @@ export type HostInfo = {
   gatewayBefore?: GatewayBefore;
   /** The host runs on Clawtrate's engine, from its start: no gateway, address or token is asked. */
   engine?: true;
+  /** Only after the desktop host has installed the one-use draft place handlers. */
+  draftReturn?: true;
   /**
    * The update track this build runs on, as the desktop host's update service read it at start.
    * Here so a Beta numbered with three numbers says Beta before, or without, an update reading.
@@ -7651,6 +7655,11 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stamp: phoneStampOf(command.stamp),
       };
     case "searchMessages":
+      if (
+        command.settledAfter !== undefined &&
+        (command.settled !== true || command.botId !== null || command.after !== undefined)
+      )
+        throw new Error("invalid search");
       return {
         type: "searchMessages",
         query: searchQuery(command.query),
@@ -7658,6 +7667,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.readsOn === true && { readsOn: true }),
         ...(command.settled === true && { settled: true }),
         ...(command.after === undefined ? {} : { after: searchedTo(command.after) }),
+        ...(command.settledAfter === undefined
+          ? {}
+          : { settledAfter: searchedTo(command.settledAfter) }),
         ...(command.stamp === undefined ? {} : { stamp: phoneStampOf(command.stamp) }),
       };
     case "searchRoutines":

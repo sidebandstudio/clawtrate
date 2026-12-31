@@ -103,6 +103,20 @@ it("#8480: Ask before changes chosen on the Mac stays, and the phone says it was
   expect(permissions()).toBe("ask");
 });
 
+it("#8519: folders a bot may write in, chosen on the Mac, stay when an older choice arrives late", async () => {
+  const { phone, mac, ada, cutOff } = await withBot();
+  const writes = (who: Peer, ...writeOnly: string[]) =>
+    go(who, { type: "setBotRules", botId: ada, rules: { deny: [], writeOnly } });
+  const press = cutOff(
+    () => writes(phone, "drafts", "notes"),
+    () => writes(mac, "drafts"),
+  );
+  await expect(press).rejects.toThrow(CHANGED_ELSEWHERE);
+  expect(mac.client.bot(ada)?.rules?.writeOnly).toEqual(["drafts"]);
+  expect(await ended(cutOff(() => writes(phone, "notes"), nothing))).toBe("done");
+  await until(mac.client, () => mac.client.bot(ada)?.rules?.writeOnly?.[0] === "notes");
+});
+
 it("#8480: another setting changed on the Mac doesn't hold up the press", async () => {
   const { phone, mac, ada, cutOff, asks, permissions } = await withBot();
   const press = cutOff(

@@ -59,8 +59,8 @@ export const MAX_NOTIFICATION_FILE_BYTES =
     (MAX_NOTIFY_GATEWAY_ID_CHARS + 2 * MAX_NOTIFY_TASK_ID_CHARS + TASK_CHOICE_BYTES) +
   32;
 /**
- * How long the desktop host waits for the saved switches at start, in milliseconds; past it the
- * defaults stand for this launch (every bot on).
+ * How long the desktop host waits for the saved switches at start, in milliseconds.
+ * After that the window can open, but notifications still wait for the switches.
  */
 export const MAX_NOTIFICATION_READ_MS = 3_000;
 /**
@@ -148,7 +148,12 @@ export type NoticeView = {
 /** A failed Windows notification says nothing about the system's notification setting. */
 export type SystemNotifications = "unknown" | "on" | "off" | "failed";
 
+export const NOTIFICATIONS_UNREAD =
+  "The notification settings saved on this device couldn't be read.";
+
 export type NotificationsSnapshot = {
+  /** The host is ready but the saved switches are unknown. Nothing is shown or changed. */
+  unread?: true;
   /** Notifications on this device as a whole: on by default; false silences every event here. */
   enabled: boolean;
   off: string[];
@@ -180,7 +185,8 @@ export type NotificationsSnapshot = {
 export type DesktopNotifications = {
   /** Open the system's notification controls, without changing a switch. */
   openSystem?(): Promise<boolean>;
-  get(): Promise<NotificationsSnapshot>;
+  /** Try again asks for another read if the saved switches are still unknown. */
+  get(retry?: boolean): Promise<NotificationsSnapshot>;
   setEnabled(on: boolean): Promise<NotificationsSnapshot>;
   setBot(botId: string, on: boolean): Promise<NotificationsSnapshot>;
   setQuiet(quiet: QuietHours): Promise<NotificationsSnapshot>;

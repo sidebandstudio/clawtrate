@@ -73,6 +73,7 @@ import { requireKeptEdit } from "./edit-waiting.ts";
 import { Avatar } from "./Avatar.tsx";
 import { readDraftChips, writeDraftChips } from "./draft-chips.ts";
 import { useAnswerMask } from "./answer-mask.tsx";
+import { DraftReturn } from "./draft-return.ts";
 import { useDraftsFull } from "./draft-copy.ts";
 import { arrivedAt, draftHome } from "./draft-home.ts";
 import { NextRun } from "./NextRun.tsx";
@@ -2592,6 +2593,11 @@ export function Composer({
   const secretTo = secretAnswerTo(draftKey);
   // An answer can outlive its question, including after a refusal or Undo.
   const privateAnswer = secretTo ?? secret;
+  const returning = useContext(DraftReturn);
+  useLayoutEffect(() => {
+    const field = focusRef.current;
+    if (returning && field) return returning.bind(field, draftKey, privateAnswer !== null);
+  }, [returning, focusRef, draftKey, privateAnswer]);
   const { mask, hide: hideAnswer } = useAnswerMask(
     JSON.stringify([draftKey, secret, boxAsks, privateAnswer]),
     answering || listening,

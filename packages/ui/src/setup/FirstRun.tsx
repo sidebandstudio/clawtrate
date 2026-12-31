@@ -1733,10 +1733,14 @@ export function FirstRun({
       .join(" ");
   // One is ready: a look at the others later says nothing of setting one up.
   if (ready && settingUp) setSettingUp(false);
-  /** The one white button before one is Ready: the open row's step, else the first row's. */
-  const lead = ready
-    ? null
-    : (open ?? listed.find((each) => each.state !== "looking" && !doneHere(each))?.agent);
+  // A choice beside a program in New bot goes straight to its steps. Keep the other
+  // programs available to the checks for plans and sign-ins, even when only one is shown.
+  const direct = fromNewBot && opened !== null ? find(opened) : undefined;
+  const lead = direct
+    ? direct.agent
+    : ready
+      ? null
+      : (open ?? listed.find((each) => each.state !== "looking" && !doneHere(each))?.agent);
 
   // Bring your bots over: shown when bots are found; also when OpenClaw there has none, on a
   // machine's ready page or with Choose folder on this Mac. It opens once one agent is ready.
@@ -1817,6 +1821,13 @@ export function FirstRun({
       </OtherWays>
     );
 
+  const awaitingInstall = (row: EngineAgent) =>
+    row.state === "not-found" &&
+    row.canInstall &&
+    !installs(row) &&
+    !row.installUnfinished &&
+    done[row.agent]?.install === undefined;
+
   const openSteps = (row: EngineAgent): ReactNode => {
     const { agent } = row;
     const facts = AGENT_FACTS[agent];
@@ -1835,7 +1846,25 @@ export function FirstRun({
           </OtherWays>
         );
       let first: ReactNode;
-      if (installing)
+      if (awaitingInstall(row))
+        first = (
+          <Step
+            n={1}
+            at="now"
+            title={W.install(facts.name)}
+            line={agent === "claude" ? W.notHere(computer) : toSetUp(agent, computer)}
+            action={
+              <Button
+                primary={primary}
+                label={W.install(facts.name)}
+                onClick={() => install(agent)}
+              >
+                Install
+              </Button>
+            }
+          />
+        );
+      else if (installing)
         first = (
           <Step
             n={1}
@@ -2157,16 +2186,13 @@ export function FirstRun({
       return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const setUpLabel = `${W.setUp} ${facts.name}`;
-    // A row with nothing under way and nothing to say shows its Set up again.
-    const idle =
-      state === "not-found" &&
-      row.canInstall &&
-      !installs(row) &&
-      !row.installUnfinished &&
-      mine.install === undefined;
-    // Keep the open row for a retry, but an unfinished check cannot confirm installation.
+    // In New bot, show the first step before Install is pressed. An unfinished
+    // check still needs Check again, and a missing plan is never a sign-in step.
     const isOpen =
-      open === agent && !isReady(row) && state !== "looking" && state !== "unchecked" && !idle;
+      (direct === row || (open === agent && !awaitingInstall(row))) &&
+      !doneHere(row) &&
+      state !== "looking" &&
+      state !== "unchecked";
     const step = row.state === "not-found" ? 1 : 2;
     const warning = warningFor(agent);
     let line: ReactNode;
@@ -2346,6 +2372,29 @@ export function FirstRun({
       </Dialog>
     );
   }
+
+  if (direct)
+    return (
+      <Dialog kind="page" labelledBy="first-run-title" onClose={onClose} testId="first-run">
+        <div className="fr-page">
+          <div className="fr-part">
+            <h2 id="first-run-title" tabIndex={-1} className="wbl-part">
+              {W.setUp} {AGENT_FACTS[direct.agent].name}
+            </h2>
+            {away && <span className="fr-note">{W.on(computer)}</span>}
+          </div>
+          <ul className="fr-card" ref={rows}>
+            {rowOf(direct)}
+          </ul>
+          <div className="fr-foot">
+            <span className="fr-sp" />
+            <Button primary={isReady(direct)} onClick={onClose}>
+              {W.done}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    );
 
   return (
     <Dialog kind="page" labelledBy="first-run-title" onClose={onClose} testId="first-run">

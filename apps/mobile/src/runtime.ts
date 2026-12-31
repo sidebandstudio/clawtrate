@@ -6,6 +6,7 @@ import {
   createStore,
   sha256Hex,
   utf8Bytes,
+  type BotDeleteOutcome,
   type BridgeCommand,
   type BridgeResultFor,
   type BridgeSession,
@@ -17,6 +18,7 @@ import {
 import { createContext, useCallback, useContext, useSyncExternalStore } from "react";
 import { Settings } from "react-native";
 import type { ShownStamp } from "../../../packages/ui/src/stamp.ts";
+import { leavesHere } from "../../../packages/ui/src/gone-chat.ts";
 import { createArrangements, type Arrangements } from "./arrangements.ts";
 import { createAttached, type Attached } from "./attached.ts";
 import { historyStamps } from "./bot-files.ts";
@@ -164,6 +166,8 @@ export const OTHER_WAY_MS = 5_000;
 let runtime: Runtime | null = null;
 let generation = 0;
 const machines = createStore<readonly Runtime[]>([]);
+/** The computer whose ended session just left the list, until the app has said so. */
+export const lostMachine = createStore<Runtime | null>(null);
 let arrangements: Arrangements;
 const phoneReads = createReadsForget(READS_STORE);
 const shownListeners = new Set<() => void>();
@@ -361,7 +365,10 @@ function createRuntime(
         .forget(joined)
         .then(() => {
           keepMachine(READS_STORE, scope!, null);
-          if (machines.get().length > 1) removeMachine(ios, shown);
+          if (machines.get().length > 1) {
+            removeMachine(ios, shown);
+            lostMachine.set(shown);
+          }
         })
         .catch(() => {
           // The list's own subscription below skips an ended machine.
@@ -453,7 +460,22 @@ function createRuntime(
     if (command.type === "readUsage" && current)
       return (await client.readUsage(command, command.stamp, current)) as BridgeResultFor<C>;
     const engineId = engine?.state.connection.gatewayId;
-    const result = await holds.apply(command);
+    const leaves =
+      command.type === "archiveTask" || command.type === "deleteTask"
+        ? command.key
+        : command.type === "deleteBot"
+          ? command.botId
+          : null;
+    const stays = leaves !== null && engineId ? leavesHere(engineId, [leaves]) : null;
+    const result = await holds.apply(command).catch((error: unknown) => {
+      stays?.();
+      throw error;
+    });
+    if (command.type === "deleteBot") {
+      const outcome = result as BotDeleteOutcome;
+      const listed = outcome.kind === "unconfirmed" && outcome.listed === true;
+      if (listed || ["not-sent", "unread", "changed"].includes(outcome.kind)) stays?.();
+    }
     if (command.type === "createTask" && engineId && !ended)
       drafts.started(engineId, command.botId);
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();

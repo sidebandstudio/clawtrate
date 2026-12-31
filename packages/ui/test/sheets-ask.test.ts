@@ -620,6 +620,34 @@ describe("a routine's sheet", () => {
     expect((await schedule()).value("e-text")).toBe("");
   });
 
+  it("#7562: after a restart a draft stays reachable only in its own chat when its team changes", async () => {
+    await (await schedule()).type("e-text", WORDS);
+    await restart();
+    const changed = inTeam({ leadBotId: "june", revision: 2 });
+    const at = { key: "newest" };
+    const page = await show(
+      () =>
+        createElement(TeamSchedule, {
+          key: at.key,
+          botId: "pip",
+          taskId: at.key,
+          onSaved: () => {},
+        }),
+      changed,
+    );
+    const open = "Schedule a message…";
+    expect(page.button(open)).toBeUndefined();
+    at.key = "here";
+    await page.now(changed);
+    await page.press(open);
+    expect(page.value("e-text")).toBe(WORDS);
+    expect(page.button(CREATE)!.props.disabled).toBe(true);
+    expect(madeBy(page)).toEqual([]);
+    await page.escape();
+    await page.press("Discard");
+    expect(page.button(open)).toBeUndefined();
+  });
+
   it("#6499 #7036: a create for a team's chat still out as the app closes is never sent again after the restart", async () => {
     const page = await schedule({ from: { text: WORDS } });
     await page.press(CREATE);
@@ -1150,6 +1178,35 @@ describe("a message scheduled in a bot team's chat", () => {
     for (const [when, state] of NOT_OFFERED)
       if ((await button(state)).button(OPEN)) offered.push(when);
     expect(offered).toEqual([]);
+  });
+
+  it("#8077: a switch after the receipt keeps a team routine unconfirmed until checked on the original computer", async () => {
+    let switched = false;
+    let first = true;
+    const page = await button(inTeam(), undefined, async (command) => {
+      if (command.type === "readTeamRoutine") return { guard: guardOf(command.teamRevision) };
+      if (command.type === "createTeamRoutine") throw new Error("The reply was lost.");
+      if (command.type === "readRoutineCreate") {
+        switched = first;
+        first = false;
+        return "r9";
+      }
+      if (command.type === "readRoutine") {
+        // The host changed computers after answering the receipt, before the next call.
+        if (switched && command.stamp?.gatewayId === "e1") throw new Error("Computer changed.");
+        return switched ? null : { ...ROUTINE, id: command.id };
+      }
+      return new Promise(() => {});
+    });
+    await page.press(OPEN);
+    await page.type("e-text", WORDS);
+    await page.press(CREATE);
+    await page.press("Check now");
+    expect(page.text()).toContain("Not confirmed.");
+    expect(page.value("e-text")).toBe(WORDS);
+    await page.press("Check again");
+    expect(page.byId("routine-editor")).toHaveLength(0);
+    expect(madeBy(page)).toHaveLength(1);
   });
 
   it("#6499: another chat coming on screen keeps the words for the chat they were written in, not for one with the same name", async () => {

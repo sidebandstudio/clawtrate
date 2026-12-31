@@ -549,7 +549,7 @@ it("F-005: with nothing ready, Read again keeps the text until a subscription ca
   });
   expect(p.host("send").props.disabled).toBe(true);
   await p.press("first-bot-refresh");
-  expect(p.send).toHaveBeenLastCalledWith({ type: "refreshAccounts" });
+  expect(p.send).toHaveBeenLastCalledWith({ type: "refreshAccounts", named: true });
   await p.revise({ accounts });
   expect(p.host("composer-field").props.value).toBe(text);
   expect(p.host("send").props.disabled).toBe(false);

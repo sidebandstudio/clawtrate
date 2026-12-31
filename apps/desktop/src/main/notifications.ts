@@ -11,6 +11,7 @@ import type { Notification as ElectronNotification } from "electron";
 import {
   createNotifier,
   inQuietHours,
+  lastRunFailed,
   MAX_NOTICES_SHOWN,
   MAX_NOTIFICATION_FILE_BYTES,
   MAX_NOTIFICATION_READ_MS,
@@ -19,6 +20,8 @@ import {
   MAX_NOTIFY_GATEWAY_ID_CHARS,
   MAX_NOTIFY_TASK_ID_CHARS,
   MAX_TASK_NOTIFY_CHOICES,
+  NOTIFICATIONS_UNREAD,
+  noticesBetween,
   noticeRead,
   noticeStillOpens,
   noticeTaskOver,
@@ -357,11 +360,9 @@ const countOf = ({ device, bots, tasks }: OffForAWhile) =>
   (device === null ? 0 : 1) + bots.length + tasks.length;
 
 /**
- * The settings as the file has them, each field on its own: a field that is missing, unknown, of
- * the wrong kind or out of range is as its default (or left out, for a bot id or a task's
- * entry), never the whole file. A missing, damaged or too long file is the defaults: notifications
- * on, every bot on, quiet hours off, no task's own setting. An older file without `enabled` reads
- * as on. What is off for a while has fields an app from before it leaves out, so there it is on.
+ * A first start and an older file without the device switch both start on. A file we
+ * can't read, or a damaged device switch, tells us nothing. Individual bot and task
+ * choices are still read independently, so an unknown entry leaves the rest alone.
  */
 export function readNotificationFile(text: string | null): NotificationSettings {
   const settings: NotificationSettings = {
@@ -370,13 +371,11 @@ export function readNotificationFile(text: string | null): NotificationSettings 
     quiet: QUIET_HOURS_DEFAULT,
     tasks: [],
   };
-  if (text === null || text.length > MAX_NOTIFICATION_FILE_BYTES) return settings;
-  let value: unknown;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    return settings;
-  }
+  if (text === null) return settings;
+  if (Buffer.byteLength(text) > MAX_NOTIFICATION_FILE_BYTES) throw new Error(NOTIFICATIONS_UNREAD);
+  const value: unknown = JSON.parse(text);
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error(NOTIFICATIONS_UNREAD);
   const {
     enabled,
     off,
@@ -388,7 +387,8 @@ export function readNotificationFile(text: string | null): NotificationSettings 
     until,
     offFrom,
     offFor,
-  } = (value ?? {}) as Record<string, unknown>;
+  } = value as Record<string, unknown>;
+  if (enabled !== undefined && typeof enabled !== "boolean") throw new Error(NOTIFICATIONS_UNREAD);
   const forAWhile: OffForAWhile = { device: parseEnd(until), bots: [], tasks: [] };
   const saved = parseEnd(offSavedAt);
   if (saved !== null) settings.offSavedAt = saved;
@@ -459,7 +459,7 @@ const parseBotKey = (raw: unknown, made: unknown): string | null => {
 const tasksKept = (tasks: readonly NotifyTask[], ended: readonly NotifyTask[]): number =>
   tasks.length + ended.filter((each) => !tasks.some((own) => sameTask(own, each))).length;
 
-/** The bots switched off, as the file has them: none when it is missing, damaged or too long. */
+/** The bots switched off, as the file has them. None when the file is missing. */
 export function readOff(text: string | null): string[] {
   return readNotificationFile(text).off;
 }
@@ -629,7 +629,8 @@ export function startNotifications(options: {
   let showing: string | null = null;
   let calling: string | null = null;
   let pending: { target: NoticeTarget; homeId: string | undefined } | null = null;
-  let loaded = false;
+  let unread = true;
+  let readySent = false;
   // The notifications shown and not yet chosen, closed or failed, the oldest first. Kept so each
   // stays alive for its choice. At most `MAX_NOTICES_SHOWN` count toward the bound, the oldest that
   // is up closed first. On macOS a question's or an approval's doesn't count toward it: each goes
@@ -758,7 +759,8 @@ export function startNotifications(options: {
     const now = offNow(botHomeId);
     const elsewhere = offElsewhere(botHomeId);
     return {
-      enabled,
+      enabled: !unread && enabled,
+      ...(unread && { unread: true as const }),
       off: offFor(botHomeId),
       system,
       platform,
@@ -994,7 +996,7 @@ export function startNotifications(options: {
   };
 
   const show = (notice: HomeNotice) => {
-    if (stopped || deviceOff()) return;
+    if (stopped || unread || deviceOff()) return;
     // The chat may have been read during the wait to see whether the run failed.
     const state = stateOf(notice);
     if (!state || (mac && noticeRead(notice, state))) return;
@@ -1070,12 +1072,25 @@ export function startNotifications(options: {
     trim();
   };
 
+  // The one computer question that can open by itself. It can also go away while we wait.
+  let earlyOwn: (() => void) | null = null;
   /**
    * One about the app itself, no bot or task: under this device's own switch and quiet hours, and
    * only while no window has the keyboard. What it returns takes it away; null for none shown.
    */
   const showOwn = (body: string, chosen: () => void): (() => void) | null => {
-    if (stopped || !loaded || silent() || options.focused()) return null;
+    if (stopped || silent() || options.focused()) return null;
+    if (unread) {
+      let closeLater: (() => void) | null = null;
+      const later = () => {
+        closeLater = showOwn(body, chosen);
+      };
+      earlyOwn = later;
+      return () => {
+        if (earlyOwn === later) earlyOwn = null;
+        closeLater?.();
+      };
+    }
     const id = mac ? `${OWN_ID}${randomUUID()}` : undefined;
     let handle: { close(): void } | null = null;
     let [made, over, gone, spent] = [false, false, false, false];
@@ -1228,32 +1243,43 @@ export function startNotifications(options: {
     if (known && again && missed.size > 0) oweMissed();
     return { at, tasks: state.tasksByBot, ids, missed };
   };
+  // Keep notices, never a history of whole states. The ordinary notifier still sees
+  // the new baseline, without arming one delayed completion per task before the read.
+  type EarlyNotice = TaskNotice & { homeId: string; pairing: string | undefined };
+  const early: EarlyNotice[] = [];
+  const viewOf = (id: string) => {
+    const current = !id || options.current().botHomeId === id;
+    return {
+      enabled: !deviceOff(),
+      onScreenBot: current ? showing : null,
+      calling: current ? calling : null,
+      focused: options.focused(),
+      ...settingsNow(id),
+      quiet: clockSaysQuiet(),
+      now: options.now(),
+      ...(options.clock && { clock: options.clock() }),
+    };
+  };
   const update = (id: string, state: NoticeState, live: boolean) => {
     const last = notifiers.get(id);
     if (last?.state === state) return;
+    if (unread && live && last) {
+      for (const notice of noticesBetween(last.state, state, viewOf(id))) {
+        early.push({ ...notice, homeId: id, pairing: state.connection.pairingId });
+        if (early.length > MAX_REQUESTS_KEPT) early.shift();
+      }
+    }
     const notifier =
       last?.notifier ??
       createNotifier({
-        view: () => {
-          const current = !id || options.current().botHomeId === id;
-          return {
-            enabled: !deviceOff(),
-            onScreenBot: current ? showing : null,
-            calling: current ? calling : null,
-            focused: options.focused(),
-            ...settingsNow(id),
-            quiet: clockSaysQuiet(),
-            now: options.now(),
-            ...(options.clock && { clock: options.clock() }),
-          };
-        },
+        view: () => viewOf(id),
         settling: (key) => options.settling?.(key) ?? false,
         show: (notice) => show({ ...notice, homeId: id }),
         setTimer: options.setTimer,
         clearTimer: options.clearTimer,
       });
     notifiers.set(id, { notifier, state, read: waitingRead(last?.read, id, state) });
-    notifier.update(state, live);
+    notifier.update(state, live && !unread);
     withdraw(id, state);
   };
 
@@ -1307,7 +1333,7 @@ export function startNotifications(options: {
     return states.map(([homeId, state]) => ({ homeId, state, things: waitingNotices(state) }));
   };
   const sayWaiting = () => {
-    if (owed === null || owed.due === "not yet" || stopped) return;
+    if (owed === null || owed.due === "not yet" || stopped || unread) return;
     if (silent()) {
       // The end of that has its own moment.
       owed.due = "not yet";
@@ -1355,24 +1381,14 @@ export function startNotifications(options: {
     const [only, ...more] = news.flatMap(({ homeId, first }) =>
       first.map(({ notice }) => ({ ...notice, homeId })),
     );
-    const failed = ran.filter(({ notice }) => notice.event === "failed");
-    const routines = { failed: failed.length, finished: ran.length - failed.length };
-    const summary = (requests: RequestOf[], open: () => void) => {
-      const end = showOwn(waitingWords(requests.length, news.length, routines), () => {
-        several = several.filter((each) => each.requests !== requests);
-        open();
-      });
-      if (end === null || (!mac && !requests.length)) return;
-      several.push({ requests, routines: ran.map((each) => each.notice), end });
-      if (several.length > MAX_NOTICES_SHOWN) several.shift()!.end();
-    };
+    const routines = ran.map((each) => each.notice);
     if (only === undefined) {
-      const newest = failed.at(-1) ?? ran.at(-1);
+      const newest = ran.findLast(({ notice }) => notice.event === "failed") ?? ran.at(-1);
       if (newest === undefined) return;
       // A brief alone says so itself, by its name.
       if (ran.length === 1 && newest.brief && newest.notice.event === "finished")
         show(newest.notice);
-      else summary([], () => openNotice(newest.notice));
+      else showSeveral([], news.length, routines, () => openNotice(newest.notice));
       return;
     }
     // Count requests on the computers that answered.
@@ -1389,10 +1405,29 @@ export function startNotifications(options: {
       show(only);
       return;
     }
-    summary(said, () => {
+    showSeveral(said, news.length, routines);
+  };
+  const showSeveral = (
+    requests: RequestOf[],
+    computers: number,
+    routines: HomeNotice[] = [],
+    open = () => {
       dropChoice();
       options.showWaiting?.();
+    },
+  ) => {
+    const failed = routines.filter((notice) => notice.event === "failed").length;
+    const words = waitingWords(requests.length, computers, {
+      failed,
+      finished: routines.length - failed,
     });
+    const end = showOwn(words, () => {
+      several = several.filter((each) => each.requests !== requests);
+      open();
+    });
+    if (end === null || (!mac && !requests.length)) return;
+    several.push({ requests, routines, end });
+    if (several.length > MAX_NOTICES_SHOWN) several.shift()!.end();
   };
   const endSeveral = (covered?: (each: RequestOf) => boolean) => {
     const settled = (each: RequestOf) => {
@@ -1417,6 +1452,9 @@ export function startNotifications(options: {
     removedWhileReading?.add(id);
     for (let at = waiting.length - 1; at >= 0; at--)
       if (waiting[at]!.homeId === id) waiting.splice(at, 1);
+    // What came before the switches were read goes too.
+    for (let at = early.length - 1; at >= 0; at--)
+      if (early[at]!.homeId === id) early.splice(at, 1);
     const leaving = shown.filter((each) => each.notice.homeId === id);
     takeAway(leaving);
     // Electron's close can miss a banner already in Action Center before the close event arrives.
@@ -1456,7 +1494,7 @@ export function startNotifications(options: {
       (homes && [...homes].some(([id, client]) => id !== focused && changed(id, client.state.bots)))
     ) {
       showingHome = focused;
-      options.changed(snapshot());
+      if (!unread) options.changed(snapshot());
     }
     if (!homes) {
       update("", state, live);
@@ -1478,6 +1516,65 @@ export function startNotifications(options: {
     openWaitingChoice();
     sayWaiting();
     endSeveral();
+  };
+
+  // One notice at most. Check the switches, the exact session and what still
+  // needs an answer again, as each can have changed while the file was unread.
+  const sayAfterRead = () => {
+    const computerAsk = earlyOwn;
+    earlyOwn = null;
+    const held = early.splice(0);
+    if (silent()) return;
+    const requests = new Map<string, EarlyNotice>();
+    let latest: HomeNotice | undefined;
+    for (const notice of held) {
+      const id = notice.homeId;
+      const here = notifiers.get(id);
+      const state = options.homes ? stateOf(notice) : here?.state;
+      if (!here || !state || state.connection.pairingId !== notice.pairing) continue;
+      if (!noticeStillOpens(notice, state) || !notifies(notice)) continue;
+      const view = viewOf(id);
+      if (view.focused && view.onScreenBot === notice.botId) continue;
+      const task = state.tasksByBot[notice.botId]?.find((each) => each.key === notice.taskKey);
+      if (!task) continue;
+      if (notice.card !== null) {
+        if (requestSettled(notice, state)) continue;
+        if (
+          notice.requestId === undefined &&
+          (task.status !== "waiting" || task.waitingFor !== notice.card)
+        )
+          continue;
+        here.notifier.told([notice]);
+        requests.set(requestIdOf(notice) ?? JSON.stringify([id, notice.taskKey]), notice);
+      } else {
+        const run = task.status === "waiting" && !task.asking?.live ? task.lastRun : task;
+        if (
+          notice.event === "finished" &&
+          (run?.status !== "done" ||
+            view.calling === notice.taskKey ||
+            options.settling?.(notice.taskKey))
+        )
+          continue;
+        // The time limit's end is told as a failure too (`noticeEvent`).
+        const outOfTime = task.status === "stopped" && task.endedAs === "time-limit";
+        if (
+          notice.event === "failed" &&
+          !lastRunFailed(task) &&
+          run?.status !== "failed" &&
+          !outOfTime
+        )
+          continue;
+        latest = notice;
+      }
+    }
+    const asked = [...requests.values()];
+    // A pause or quiet hours that ended while away already owe one summary
+    // of these requests. Let it include what ran during quiet hours too.
+    if (owed?.all && asked.some((notice) => notice.requestId !== undefined)) return;
+    if (asked.length > 1) showSeveral(asked, new Set(asked.map((notice) => notice.homeId)).size);
+    else if (asked[0]) show(asked[0]);
+    else if (computerAsk) computerAsk();
+    else if (latest) show(latest);
   };
 
   const takeSettings = (settings: NotificationSettings) => {
@@ -1566,8 +1663,7 @@ export function startNotifications(options: {
    * person has what waits before them. Until when quiet hours are dealt with is kept from the
    * first start on, or a file from an app before that would never say so.
    */
-  const takeFile = (text: string | null) => {
-    const settings = readNotificationFile(text);
+  const takeFile = (settings: NotificationSettings) => {
     savedAt = hasUndated(settings.off, settings.forAWhile ?? NONE_FOR_A_WHILE)
       ? (settings.offSavedAt ?? savedAt)
       : undefined;
@@ -1577,54 +1673,54 @@ export function startNotifications(options: {
     if (bound || ended || (quiet.on && settings.quietSaid === undefined)) keep();
   };
 
-  // Nothing is compared until the switches are read: a bot switched off stays off from the start.
-  // A state that comes meanwhile is the one the first after it is compared with, silently. A
-  // read that fails, or doesn't end within `MAX_NOTIFICATION_READ_MS`, leaves every bot on.
-  let early: NoticeState | null = null;
+  // The window may open on time even if the file never answers. Only a successful
+  // read, including a missing file on first launch, lets notifications through.
   let loadedNow: () => void = () => {};
   const ready = new Promise<void>((resolve) => (loadedNow = resolve));
-  const load = (text: string | null) => {
-    if (loaded) return;
-    loaded = true;
+  const signalReady = () => {
+    if (readySent) return;
+    readySent = true;
     options.clearTimer(deadline);
-    takeFile(text);
-    if (early) follow(early, false);
-    early = null;
     loadedNow();
   };
-  const deadline = options.setTimer(() => load(null), MAX_NOTIFICATION_READ_MS);
-  // The file is unread until a read of it succeeds: while the launch read is under way, after
-  // it fails, and after one past its limit. A read that ends, however late, while it is unread
-  // is taken then and shown. Only one read is under way at a time: a press after a failed read
-  // starts the next (`change`), and one past its limit is waited on again, not read anew.
-  let unread = true;
+  const deadline = options.setTimer(signalReady, MAX_NOTIFICATION_READ_MS);
+  // All presses share one read. A late answer still counts, even after a press gave up.
   let reading: Promise<void> | null = null;
-  // The reads that changed quiet hours after the window could show the defaults. The window sends
-  // quiet hours whole, so a press made before such a read would put back the times it showed.
   let quietRead = 0;
   const readFile = () =>
     (reading ??= options.file
       .read((time) => {
         savedAt = time;
       })
+      .then(readNotificationFile)
       .then(
-        (text) => {
+        (settings) => {
           reading = null;
-          unread = false;
-          if (!loaded) {
-            load(text);
-            return;
+          if (!stopped) {
+            const shown = quiet;
+            unread = false;
+            takeFile(settings);
+            if (readySent && !sameQuiet(shown, quiet)) quietRead += 1;
+            // A home first seen before the read still needs its first snapshot.
+            if (readySent || showingHome !== undefined) options.changed(snapshot());
+            sayAfterRead();
+            sayWaiting();
           }
-          const shown = quiet;
-          takeFile(text);
-          if (!sameQuiet(shown, quiet)) quietRead += 1;
-          options.changed(snapshot());
+          signalReady();
         },
         () => {
           reading = null;
-          load(null);
+          signalReady();
         },
       ));
+  const tryRead = async () => {
+    let timer: unknown;
+    const late = new Promise<void>(
+      (past) => (timer = options.setTimer(past, MAX_NOTIFICATION_READ_MS)),
+    );
+    await Promise.race([readFile(), late]);
+    options.clearTimer(timer);
+  };
   void readFile();
 
   if (mac) {
@@ -1653,16 +1749,10 @@ export function startNotifications(options: {
     const press = (presses += 1);
     const done = switching.then(async () => {
       if (unread && press > refused) {
-        let timer: unknown;
-        const late = new Promise<void>(
-          (past) => (timer = options.setTimer(past, MAX_NOTIFICATION_READ_MS)),
-        );
-        await Promise.race([readFile(), late]);
-        options.clearTimer(timer);
+        await tryRead();
         if (unread && reading) refused = presses;
       }
-      if (unread)
-        throw new Error("The notification settings saved on this device couldn't be read.");
+      if (unread) throw new Error(NOTIFICATIONS_UNREAD);
       // What ended before the press is over first, or the press would take it out unsaid.
       if (takeEnds(true)) keepEnds();
       const now = { enabled, off, quiet, tasks, quietSaid, offFrom };
@@ -1792,12 +1882,12 @@ export function startNotifications(options: {
       ),
     /** Each new state of the engine; `live` when a gateway event made it (`createNotifier`). */
     update(state: NoticeState, live: boolean): void {
-      if (loaded) follow(state, live);
-      else early = state;
+      follow(state, live);
     },
-    /** The switches and the system's answer, once the saved switches are read. */
-    async get(): Promise<NotificationsSnapshot> {
+    /** A retry reads only. It never replaces an unreadable file with the defaults. */
+    async get(retry = false): Promise<NotificationsSnapshot> {
       await ready;
+      if (retry && unread && !stopped) await tryRead();
       return snapshot();
     },
     /** Notifications on this device as a whole: kept in the file first, leaving bots, tasks and quiet hours as they were. */
@@ -1932,7 +2022,8 @@ export function startNotifications(options: {
       if (lookAtEnds !== null) options.clearTimer(lookAtEnds);
       oweNothing();
       dropChoice();
-      early = null;
+      early.length = 0;
+      earlyOwn = null;
       waiting.splice(0);
       for (const end of [...own]) end();
       for (const { notifier } of notifiers.values()) notifier.stop();
@@ -1983,8 +2074,8 @@ export function serveNotifications<Caller>(
   ipc.handle("clawtrate:notifications:system", (caller) =>
     fromAppPage(caller) ? openSystem() : null,
   );
-  ipc.handle("clawtrate:notifications:get", (caller) =>
-    fromAppPage(caller) ? notifications.get() : null,
+  ipc.handle("clawtrate:notifications:get", (caller, retry) =>
+    fromAppPage(caller) ? notifications.get(retry === true) : null,
   );
   ipc.handle("clawtrate:notifications:enabled", (caller, on) =>
     fromAppPage(caller) ? notifications.setEnabled(on) : null,
@@ -2019,20 +2110,20 @@ export function serveNotifications<Caller>(
 export function notificationFileAt(path: string): NotificationFile {
   const staged = `${path}.partial`;
   return {
-    // Opened without following a link and without waiting on a pipe; anything but an ordinary
-    // file is as no file.
+    // Only a missing file means first start. Never follow a link or wait on a pipe.
     async read(modified) {
       let file;
       try {
         file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
       } catch (error) {
         const code = (error as NodeJS.ErrnoException).code;
-        if (code === "ENOENT" || code === "ELOOP") return null;
+        if (code === "ENOENT") return null;
         throw error;
       }
       try {
         const info = await file.stat();
-        if (!info.isFile() || info.size > MAX_NOTIFICATION_FILE_BYTES) return null;
+        if (!info.isFile() || info.size > MAX_NOTIFICATION_FILE_BYTES)
+          throw new Error(NOTIFICATIONS_UNREAD);
         modified?.(Math.floor(info.mtimeMs));
         return await file.readFile("utf8");
       } finally {
