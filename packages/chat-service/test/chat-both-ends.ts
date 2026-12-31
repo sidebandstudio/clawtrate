@@ -18,7 +18,7 @@ export const POSTED = "(only you) Posted in this channel.";
 const PERSON = "<@800000000000000001>";
 const SIGNED_OUT =
   "Maple couldn't answer because it's signed out. Sign in again in Clawtrate, then ask again.";
-const UNLINKED = "No bot is linked here anymore. Link one in Clawtrate › Settings › Connections.";
+const UNLINKED = "No bot is linked here anymore. [Open Clawtrate]";
 const HELD =
   "Maple's computer can't be reached right now. If it's back within two minutes, the answer comes here.";
 const WONT =
@@ -116,9 +116,7 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     stopped: [],
     posted: "(plan.txt)",
     dont: [],
-    unlinked: [
-      "(only you) No bot of yours is linked here. You can link one in Clawtrate, in Settings.",
-    ],
+    unlinked: ["(only you) No bot of yours is linked here. [Open Clawtrate]"],
   },
   {
     name: "a message at Discord",
@@ -149,7 +147,7 @@ export const [SLACK, COMMAND, WRITTEN]: readonly [Way, Way, Way] = [
     stopped: ["No answer was posted."],
     posted: "(plan.txt)",
     dont: ["No answer was posted."],
-    unlinked: ["No bot of yours is linked here. You can link one in Clawtrate, in Settings."],
+    unlinked: ["No bot of yours is linked here. [Open Clawtrate]"],
   },
 ];
 
@@ -302,6 +300,48 @@ export function talks(way: Way): void {
         ["person: Is the light on?", `bot: ${ANSWER}`, "person: Which one?", "bot: The blue one."],
       ]);
     });
+
+    // Each command has an answer, and so a sign, of its own.
+    if (way !== COMMAND) {
+      it.each(["own", "channel"] as const)(
+        "#8589: a second question in a thread shows as at work until its answer, also once the first has its own (%s)",
+        async (where) => {
+          const { ends, person, sees } = await begins();
+          await ends.link(person, where);
+          const before = person.sees(where);
+          const first = ends.holds(ANSWER);
+          const thread = await person.types("Is the light on?", where);
+          await soon(() => expect(ends.given).toHaveLength(1));
+          const second = ends.holds("The blue one.");
+          await person.types("Which one?", where, { thread });
+          await soon(async () => expect((await ends.chats()).flat()).toHaveLength(2));
+          await ends.passes(1_000);
+          expect(person.sees(where).toSorted()).toEqual([...before, ...working[where]].toSorted());
+          first();
+          const answer = where === "own" ? [own(ANSWER)] : (ready ?? card(ANSWER));
+          await soon(() => expect(ends.given).toHaveLength(2));
+          await ends.passes(5_000);
+          await sees([...before, ...answer, ...working[where]], where);
+          second();
+          const next = where === "own" ? ["The blue one."] : (ready ?? card("The blue one."));
+          await sees([...before, ...answer, ...next], where);
+        },
+      );
+
+      it("#8589: a question that waits for its person's yes says so also below their next message", async () => {
+        const { ends, person, sees } = await begins();
+        const linkId = await ends.link(person, "own");
+        await ends.engine.call("use", { linkId, on: true });
+        ends.answer = () => ASKS;
+        const thread = await person.types("Is the light on?");
+        const waits = "Maple is waiting for you in Clawtrate. [Open Clawtrate]";
+        await sees([waits]);
+        await person.types("Hello?", "own", { thread });
+        await soon(async () => expect((await ends.chats()).flat()).toContain("person: Hello?"));
+        await ends.passes(1_000);
+        await sees([waits]);
+      });
+    }
 
     it("#4187: in a linked channel only its person sees the answer, until they press Post", async () => {
       const { ends, person, sees, looks } = await begins();

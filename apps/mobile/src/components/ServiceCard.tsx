@@ -25,7 +25,7 @@ import { elsewhere, sendWait } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, TOUCH } from "../theme/index.ts";
 import { RequestFrame } from "./QuestionCard.tsx";
-import { Button, Txt } from "./ui.tsx";
+import { Button, Txt, useSpoken } from "./ui.tsx";
 
 type Press = {
   busy?: ServiceWaitDecision;
@@ -91,6 +91,7 @@ export function ServiceCard({
         ? WORDS.changed
         : action.failed
       : null;
+  useSpoken(problem);
   const lost = problem === PRESS_LOST;
   const live = useRef<ShownWait | null>(null);
   useLayoutEffect(() => {

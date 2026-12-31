@@ -536,6 +536,13 @@ it("#7420: the guide says that quitting Clawtrate loses what is typed and not ad
   expect(MAKING).not.toMatch(/survives? (a )?restart/);
 });
 
+it("#7833: the guide clears a form and its draft as the entry is added, not once it is saved", () => {
+  expect(MAKING).toContain(
+    "Reset the form in the same press that adds, never in then or after await",
+  );
+  expect(MAKING).toMatch(/setDraft\(\{\}\) clears it\. Do that as you add too/);
+});
+
 it.skipIf(!browserPath())(
   "#6634: the check host rejects a draft that would overwrite a newer field",
   { timeout: 60_000 },

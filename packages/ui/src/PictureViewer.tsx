@@ -312,7 +312,7 @@ function PictureMessage({ at, text, reveal, onClose }: PictureNotice & { onClose
       removeEventListener("wheel", onClose, true);
     };
   }, [onClose, reveal]);
-  return createPortal(
+  return (
     <p
       ref={said}
       className={`menu rail-menu picture-menu picture-failed${reveal ? " picture-saved" : ""}`}
@@ -338,8 +338,7 @@ function PictureMessage({ at, text, reveal, onClose }: PictureNotice & { onClose
       ) : (
         text
       )}
-    </p>,
-    document.querySelector(".app") ?? document.body,
+    </p>
   );
 }
 
@@ -683,6 +682,9 @@ export function OpenablePicture({
     />
   );
   const message = notice && <PictureMessage {...notice} onClose={forget} />;
+  // A saved copy's Show button belongs to the modal dialog while the picture is enlarged.
+  const outside =
+    !open && message && createPortal(message, document.querySelector(".app") ?? document.body);
   // For a pointer and touch; a keyboard has Shift+F10 or the Menu key on the picture.
   const more = loaded && withMore && (
     <button
@@ -703,7 +705,12 @@ export function OpenablePicture({
       alt={alt}
       // A drawing's menu holds Open alone, so the view it opens has none.
       onMenu={loaded && !url.startsWith("data:image/svg+xml") ? openMenu : undefined}
-      menu={shownMenu}
+      menu={
+        <>
+          {shownMenu}
+          {message}
+        </>
+      }
       announcer={announcer}
       view={view}
       onClose={() => {
@@ -737,7 +744,7 @@ export function OpenablePicture({
         {!open && shownMenu}
         {!open && announcer}
         {viewer}
-        {message}
+        {outside}
       </>
     );
   return (
@@ -765,7 +772,7 @@ export function OpenablePicture({
       {!open && shownMenu}
       {!open && announcer}
       {viewer}
-      {message}
+      {outside}
     </>
   );
 }

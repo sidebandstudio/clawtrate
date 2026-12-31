@@ -260,14 +260,14 @@ describe("the apps open in a window", () => {
   it("#7032: a full queue never discards another window's waiting edit", async () => {
     values = [];
     const prefix = `clawtrate.app-writes.eng.${id}:`;
-    for (let n = 0; n <= 100; n++) {
+    for (let n = 0; n <= 200; n++) {
       const entry = { id: String(n), change: { values: [["name", String(n)]] } };
       kept.set(prefix + n, JSON.stringify(entry));
     }
     const app = await open();
     await settled();
-    expect(app.session.state.unsaved).toBe(100);
-    expect(kept.size).toBe(101);
+    expect(app.session.state.unsaved).toBe(200);
+    expect(kept.size).toBe(201);
     app.stop();
   });
 

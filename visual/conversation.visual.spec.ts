@@ -5,6 +5,7 @@ import { test } from "@playwright/test";
 import {
   contextFor,
   expect,
+  keysIn,
   openFixture,
   OTTO_DISK,
   paintedFinal,
@@ -43,6 +44,16 @@ for (const size of SHOWN) {
           await expect(page.getByTestId("send-sheet")).toBeVisible();
           await settle(page);
           await expect(page).toHaveScreenshot(`live-send-sheet-${theme}-${size.name}.png`);
+        });
+      } else if (theme === "dark") {
+        test("#5948: the send menu, with the keys of its rows", async ({ page }) => {
+          await openFixture(page, `scene=run-working&${OTTO_DISK}&panel=closed`, theme);
+          await page.getByTestId("composer-input").fill("Then look at the photos");
+          await page.getByRole("button", { name: "How to send: Now" }).click();
+          const menu = page.getByRole("menu", { name: "How to send" });
+          await expect(menu.locator(".menu-hint")).toHaveText(["↵", "⇧⌘↵"].map(await keysIn(page)));
+          await settle(page);
+          await expect(page).toHaveScreenshot(`live-send-menu-${theme}-${size.name}.png`);
         });
       }
     });

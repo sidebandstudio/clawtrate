@@ -58,6 +58,7 @@ import { SendAskOffered } from "./SendRow.tsx";
 import { SERVICE_NAMES, SERVICE_WORDS } from "./service-words.ts";
 import type { ServiceApp } from "./ServiceLinks.tsx";
 import { ServiceMark } from "./service-marks.tsx";
+import { GetT3Code } from "./T3Code.tsx";
 import { ACCESS_WORDS, T3_WORDS } from "./words.ts";
 
 /** How long a finished sign-in waits for its account to be listed as the engine now has it. */
@@ -71,7 +72,8 @@ const MOVED_AGAIN_MS = 200;
 
 /** What a sign-in card is for: a new account, one account again, or one permission added to it. */
 export type SignInFor =
-  | { kind: "connect" }
+  /** `asked`: what it was opened for, chosen from the start. */
+  | { kind: "connect"; asked?: readonly GoogleGroup[] }
   /** `asked`: what a new connection asked for, when it turned out to be this listed account. */
   | { kind: "reconnect"; accountId: string; asked?: readonly GoogleGroup[] }
   | { kind: "add"; accountId: string; group: GoogleGroup };
@@ -142,7 +144,9 @@ export function AddAppDialog({
       title={T3_WORDS.name}
       line={T3_WORDS.install(t3MissingOn)}
       testId="t3-code-missing"
-    />
+    >
+      <GetT3Code onGet={onClose} />
+    </SettingsRow>
   );
   return (
     <Sheet title={CONNECT_WORDS.addAnApp} testId="connections-add" onClose={onClose}>
@@ -266,7 +270,7 @@ export function SignInDialog({
   const account =
     of.kind === "connect" ? undefined : accounts.find((each) => each.id === of.accountId);
   const [step, setStep] = useState<Step>({ step: "choose" });
-  // Nothing is chosen for a new account. Signing in again starts from what the account holds and what
+  // Nothing is chosen for a new account but what it was opened for. Signing in again starts from what the account holds and what
   // was just asked for. The only one there is as the card opens is nothing to choose.
   const holds = (group: GoogleGroup) =>
     account !== undefined && heldGroups(account).includes(group);
@@ -278,7 +282,7 @@ export function SignInDialog({
         chosen: offer.groups.filter(
           (group) =>
             offer.groups.length === 1 ||
-            (of.kind === "reconnect" && (holds(group) || of.asked?.includes(group))),
+            (of.kind !== "add" && (holds(group) || of.asked?.includes(group))),
         ),
         left: [],
       },

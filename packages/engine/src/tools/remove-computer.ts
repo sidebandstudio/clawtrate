@@ -5,12 +5,17 @@
 // itself instead (`askThere`).
 import { z } from "zod";
 import { removalEnded } from "../computer-removals.ts";
-import { COMPUTER_NAME_WORDS } from "../computer-renames.ts";
 import type { ComputerOutcome } from "../computer-requests.ts";
 import { CHANGED } from "./asking.ts";
 import { addComputer, foundName } from "./add-computer.ts";
 import { askOwner, askThere, carriedThrough, mayAskApp } from "./computer-changes.ts";
-import { answerOf, COMPUTERS_WORDS, LISTED_COMPUTER_TOOLS, whileAsked } from "./computers.ts";
+import {
+  unavailableComputerApp,
+  answerOf,
+  COMPUTERS_WORDS,
+  LISTED_COMPUTER_TOOLS,
+  whileAsked,
+} from "./computers.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
 /** An id as the engine gives one (`computer-requests.ts`). */
@@ -18,12 +23,7 @@ const GIVEN_ID = /^c[0-9a-f]{12}$/;
 
 /** The app's answer, or the refusal of a request it turned away or never got. */
 function answered(outcome: ComputerOutcome, gone = COMPUTERS_WORDS.gone) {
-  if (outcome.kind === "no-app")
-    return refuse(
-      outcome.older
-        ? COMPUTER_NAME_WORDS.olderApp(outcome.mac)
-        : COMPUTER_NAME_WORDS.noApp(outcome.mac),
-    );
+  if (outcome.kind === "no-app") return refuse(unavailableComputerApp(outcome));
   if (
     outcome.kind === "answered" &&
     "refused" in outcome.answer &&

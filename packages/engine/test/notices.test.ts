@@ -285,12 +285,21 @@ describe("Claude Code's first frame and first reply, in the task", () => {
       },
     ]);
     const id = recording.metadata?.nativeSessionId;
+    const givenHash = expect.any(String);
     expect(e.sessions()).toEqual([
       // Each checked against the folder its session was opened in (none: a default subscription).
-      { agentSessionId: id, subscription: "claude", inFolder: true, begun: true, tier: "off" },
       {
         agentSessionId: id,
         subscription: "claude",
+        givenHash,
+        inFolder: true,
+        begun: true,
+        tier: "off",
+      },
+      {
+        agentSessionId: id,
+        subscription: "claude",
+        givenHash,
         inFolder: true,
         model: "claude-sonnet-5-5",
         tier: "off",

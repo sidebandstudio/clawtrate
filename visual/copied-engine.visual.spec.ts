@@ -139,7 +139,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("copied-phones")).toHaveCount(0);
     });
 
-    test("#7319: after a no the card goes, and Settings has the way to change it", async ({
+    test("#7319: after a no the question closes and the choice remains in Computers", async ({
       page,
     }) => {
       await copied(page);
@@ -185,6 +185,23 @@ test.describe("phone", () => {
     expect(asks!.y + asks!.height).toBeLessThanOrEqual(first!.y);
     await picture(page, "copied-list-phone.png");
   });
+});
+
+test("#8543: after a no, the person who can answer can let the bots work from the chat", async ({
+  page,
+}) => {
+  await copied(page);
+  await card(page).getByRole("button", { name: "Not on this Mac" }).click();
+  const paused = page.getByTestId("copied-paused").filter({ visible: true });
+  await expect(paused).toContainText("Your bots don't work on this Mac");
+  await expect(paused.getByRole("button")).toHaveCount(1);
+  const off = { state: "not-here" } as const;
+  await says(page, off, false);
+  await expect(page.getByTestId("copied-paused")).toHaveCount(0);
+  await says(page, off);
+  await paused.getByRole("button", { name: "Work here" }).click();
+  await expect(paused).toHaveCount(0);
+  expect(await answers(page)).toEqual([false, true]);
 });
 
 test("#7319: the sidebar shows Paused with a grey dot until the copied Mac can work", async ({

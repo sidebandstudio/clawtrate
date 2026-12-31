@@ -8,6 +8,7 @@ import {
   type Bot,
   type BotBinding,
   type BridgeCommand,
+  type CatalogModel,
   type ClawtrateState,
   type EngineAgent,
   type GatewayAccount,
@@ -568,6 +569,64 @@ describe("F-046: on iPhone, a bot's profile", () => {
       }),
     );
     expect(found("move-bot-cant-ask")).toEqual([]);
+  });
+});
+
+describe("#8891: on iPhone, a move to a plan that doesn't list the bot's model", () => {
+  const model = (id: string, name: string, more: Partial<CatalogModel> = {}): CatalogModel => ({
+    ...{ provider: "claude", id, name, available: true },
+    ...{ levels: ["low", "medium"], defaultLevel: "medium", ...more },
+  });
+  const own = model("default", "Claude Code picks", { today: "Sonnet" });
+  const sonnet = model("sonnet", "Sonnet");
+  const opus = model("opus", "Opus", { levels: ["low", "high"] });
+  const withPlans = (models: CatalogModel[], bot: Partial<BotBinding> = {}) =>
+    stateWith({
+      accounts: {
+        ...stateWith().accounts,
+        models: [own, opus, sonnet],
+        accounts: [account("claude:claude"), { ...account("claude:work", "Work"), models }],
+        bindings: [{ ...bound("claude", "claude:claude"), model: "opus", effort: "high", ...bot }],
+      },
+    });
+  const pick = async (state: ClawtrateState) => {
+    await draw(
+      createElement(MoveSheet, { bot: state.bots[0]!, to: null, state, onClose: vi.fn() }),
+    );
+    const choice = view!.root.findAll(
+      (node) =>
+        typeof node.type === "string" &&
+        node.props.testID === "move-bot-choice-claude" &&
+        String(labelOf(node)).includes("Work"),
+    )[0]!;
+    await act(async () => choice.props.onPress({ nativeEvent: {} }));
+  };
+  const move = () => act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
+
+  it("#8891: on iPhone, Runs on says which model the bot uses on a plan without its own, and moves it onto that one", async () => {
+    await pick(withPlans([own, sonnet]));
+    expect(textOf(byId("move-bot-model"))).toBe(
+      "Your Claude plan\u00a0·\u00a0Work doesn't list Opus, so Pip will use Sonnet there.",
+    );
+    await move();
+    expect(changes()).toEqual([
+      [expect.objectContaining({ account: "claude:work", model: "default", effort: "medium" })],
+    ]);
+  });
+
+  it("#8891: on iPhone, a model the plan lists, one typed by hand and a plan with no list yet keep the bot's own", async () => {
+    for (const state of [
+      withPlans([own, sonnet, opus]),
+      withPlans([own, sonnet], { model: "typed-model" }),
+      withPlans([own]),
+    ]) {
+      send.mockClear();
+      await pick(state);
+      expect(found("move-bot-model")).toEqual([]);
+      await move();
+      const { model: kept } = state.accounts.bindings[0]!;
+      expect(changes()).toEqual([[expect.objectContaining({ model: kept, effort: "high" })]]);
+    }
   });
 });
 

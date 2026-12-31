@@ -4,6 +4,7 @@
 import { chmodSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import {
+  answerSent,
   askControlWithin,
   checkControlPath,
   controlPath,
@@ -123,7 +124,8 @@ export async function answerControl(
   const keys = Object.keys(rest);
   const waiting = keys.length === 1 && rest.waiting === true;
   const status = kind === "status" && (keys.length === 0 || waiting);
-  if ("status" in engine) return status ? engine.status() : { ok: false, reason: "starting" };
+  if ("status" in engine)
+    return status ? answerSent(engine.status()) : { ok: false, reason: "starting" };
   const owner = engine.owner;
   if (kind === "administrator-challenge" && keys.length === 0 && terminals !== undefined) {
     return { ok: true, challenge: terminals.challenge() };
