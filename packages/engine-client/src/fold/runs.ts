@@ -485,7 +485,11 @@ export function runOf(
               ? { detail: turn.failureDetail }
               : {}),
             // The subscription it ran on, as the record kept it: never the bot's current one.
-            ...(typeof turn.subscriptionId === "string" && turn.subscriptionId !== ""
+            // A limit on another computer belongs to its own plan. Its id can name an unrelated
+            // subscription here, so show the run’s reset without a link to a local plan.
+            ...(!(turn.failureKind === "usage-limit" && turn.worksOn !== undefined) &&
+            typeof turn.subscriptionId === "string" &&
+            turn.subscriptionId !== ""
               ? { subscription: turn.subscriptionId }
               : {}),
           }
