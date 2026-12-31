@@ -626,6 +626,8 @@ export function foldShell(
   const sameLimit = minutes === undefined || minutes === state.turnLimitMinutes;
   // Whether the bots may use T3 Code. An engine from before the switch says nothing, as one with it off.
   const t3Code = shell.settings?.t3Code === true;
+  // Whether its computer is kept awake while a bot works; an engine that can't says nothing.
+  const staysAwake = shell.settings?.staysAwake;
   // Only the agents the engine offers that this app knows: a row for another is never listed here.
   const offers = offeredBy(shell);
   const agents = shell.agents?.filter((agent) => offers(agent.agent)).map(agentOf);
@@ -737,6 +739,7 @@ export function foldShell(
     sameDiscovery &&
     sameLimit &&
     state.freeModelChoice === freeModelChoice &&
+    state.staysAwake === staysAwake &&
     sameAgents &&
     shell.lastEndedImportId === state.lastEndedImportId &&
     sameImport &&
@@ -777,6 +780,7 @@ export function foldShell(
     removedAppsWithoutBot: _removed,
     widgets: _widgets,
     freeModelChoice: _choice,
+    staysAwake: _awake,
     ...rest
   } = known;
   const {
@@ -811,6 +815,7 @@ export function foldShell(
     discovery: sameDiscovery ? held : discovery,
     ...(sameLimit ? {} : { turnLimitMinutes: minutes }),
     ...(freeModelChoice !== undefined && { freeModelChoice }),
+    ...(staysAwake !== undefined && { staysAwake }),
     ...((state.t3Code === true) === t3Code ? {} : { t3Code }),
     ...(sameAgents ? {} : { engineAgents: agents }),
     ...(shell.lastEndedImportId && { lastEndedImportId: shell.lastEndedImportId }),

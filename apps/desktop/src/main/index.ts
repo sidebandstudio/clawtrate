@@ -107,6 +107,7 @@ import { movingOptions, showMoving } from "./moving-window.ts";
 import { onSessionEnd } from "./session-end.ts";
 import { slowStart, startingOptions, type SlowStart } from "./starting-window.ts";
 import { FIRST_CONTENT, type Opening, openingWindow } from "./opening-window.ts";
+import { keepsAwakeOn, stayAwake } from "./stay-awake.ts";
 import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
@@ -1305,11 +1306,15 @@ async function startOnEngine(): Promise<boolean> {
     await here?.engine?.stop();
     return false;
   }
+  const keepAwake = keepsAwakeOn(process.platform)
+    ? stayAwake(powerMonitor, powerSaveBlocker)
+    : undefined;
   const start = () => {
     if (here?.engine) return (engineProcess = here.engine).started;
     engineProcess = startDesktopEngine({
       version: app.getVersion(),
       ...(computerHost && { computerHost }),
+      ...(keepAwake && { keepAwake }),
       home,
       agents,
       // Imports from the person's home and installs and signs in there: a person's own launch alone.

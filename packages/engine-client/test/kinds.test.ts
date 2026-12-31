@@ -26,7 +26,7 @@ const EVERY: Record<Kind, 0> = {
   listPeople: 0, personCode: 0, cancelPersonCode: 0, setPersonRole: 0, removePerson: 0, setOwnerName: 0, listUnclaimedRoutines: 0, claimRoutine: 0,
   suspend: 0, retry: 0, helpCheck: 0, helpRepair: 0, helpClose: 0, openSession: 0, closeSession: 0,
   reloadSession: 0, loadEarlier: 0, keepPlace: 0,
-  sendMessage: 0, answerLateQuestion: 0, setReaction: 0, setTurnLimit: 0, answerCopied: 0, lookT3Code: 0, setT3Code: 0,
+  sendMessage: 0, answerLateQuestion: 0, setReaction: 0, setTurnLimit: 0, answerCopied: 0, lookT3Code: 0, setT3Code: 0, setStaysAwake: 0,
   undoSkillChange: 0,
   setShowChannelChats: 0,
   setShowGatewayBot: 0, readComposerMenu: 0, linkTasks: 0, attachLibrarySkill: 0,

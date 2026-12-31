@@ -222,6 +222,7 @@ import {
   MAX_ANSWER_BYTES,
   MAX_CLIENT_FRAME_BYTES,
   type ClientFrame,
+  type EngineSettings,
   type RefusedReason,
   type RequestAction,
   type SettingChange,
@@ -476,6 +477,8 @@ export interface EngineServerOptions {
   /** An installed app can accept a bot grant without sharing a viewer. */
   macComputer?: true | "access";
   virtualScreen?: true;
+  /** The host can keep this computer awake while a bot works, so the shell has that setting. */
+  keepsAwake?: true;
   /** Whether calls can be started here: `CALLS`, and only a test says otherwise. */
   calls?: boolean;
   /** Whether the people of a shared engine are managed here: `PEOPLE`, and only a test says otherwise. */
@@ -1452,6 +1455,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     return { shell, teamChats };
   };
+  /** Whether this computer is kept awake is a setting only where the host can (#6095). */
+  const settingsShown = ({ staysAwake = true, ...settings }: EngineSettings): EngineSettings => ({
+    ...settings,
+    ...(options.keepsAwake && { staysAwake }),
+  });
   /**
    * Only the owner sees accounts. A device on the local network also sees the network's
    * port and addresses. Each of these choices belongs in the cache key below.
@@ -1550,6 +1558,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       {
         t: "shell" as const,
         ...shared,
+        ...(shared.settings && { settings: settingsShown(shared.settings) }),
         ...(connection.widgets && { widgetVersion: nextWidgetVersion() }),
         // Which machine a bot works on, was allowed something on, or a run waits for or is on, goes
         // with the machines alone.

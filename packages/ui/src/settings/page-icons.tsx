@@ -38,6 +38,14 @@ export const BookIcon = (props: IconProps) => (
   </Icon>
 );
 
+/** A cup with steam over it: what keeps a computer awake. */
+export const AwakeIcon = (props: IconProps) => (
+  <Icon {...props}>
+    <path d="M3 6.75h8v3.5a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3Z" />
+    <path d="M11 7.75h.75a1.75 1.75 0 0 1 0 3.5H11M5.5 2.5v1.75M8.5 2.5v1.75" />
+  </Icon>
+);
+
 /** A small book of its own with a person on its cover. */
 export const AboutYouIcon = (props: IconProps) => (
   <Icon {...props}>

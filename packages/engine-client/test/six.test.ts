@@ -72,6 +72,31 @@ describe("OpenCode's free models, on the engine", () => {
   });
 });
 
+describe("#6095: keeping the engine's computer awake", () => {
+  it("#6095: the switch is the engine's, set from Settings, and only on one that can", async () => {
+    const e = await engine([], { keepAwake: () => {} });
+    const me = await peer(e.address);
+    await until(me.client, (state) => state.staysAwake === true);
+    const turn = (on: boolean, at = stamp(me.client)) => {
+      const { hello } = me.client.state.connection;
+      return me.apply({ type: "setStaysAwake", on, stamp: { ...at, hello } });
+    };
+    await turn(false);
+    await until(me.client, (state) => state.staysAwake === false);
+    await expect(turn(true, earlier(me))).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    await turn(true);
+    await until(me.client, (state) => state.staysAwake === true);
+    expect(frames(me, "settings.set").map((frame) => frame.payload)).toEqual([
+      { staysAwake: false },
+      { staysAwake: true },
+    ]);
+
+    const other = await task();
+    await until(other.me.client, (state) => state.turnLimitMinutes === 50);
+    expect(other.me.client.state).not.toHaveProperty("staysAwake");
+  });
+});
+
 const held = (me: Peer) => ({ ...stamp(me.client), hello: me.client.state.connection.hello });
 
 describe("the turn time limit, on the engine", () => {

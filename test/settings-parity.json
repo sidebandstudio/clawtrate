@@ -199,6 +199,7 @@
     "setPersonRole",
     "setServiceLinkRead",
     "setServiceLinkUse",
+    "setStaysAwake",
     "setT3Code",
     "shareBotsChange",
     "shareSkill",

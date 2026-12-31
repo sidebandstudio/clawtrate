@@ -683,6 +683,8 @@ export type BridgeCommand =
   | { type: "lookT3Code"; stamp: HelloStamp }
   /** Turns T3 Code on or off for every bot of the engine, its owner alone. One press, one write. */
   | { type: "setT3Code"; on: boolean; stamp: HelloStamp }
+  /** Whether the engine's computer is kept awake while a bot works on it (`staysAwake`). */
+  | { type: "setStaysAwake"; on: boolean; stamp: HelloStamp }
   /**
    * Undo a background skill review's change, the gateway's own way, on the gateway `stamp` names
    * (OpenClaw 2026.11.10, admin): the bot and the review a skill note's mark names.
@@ -2604,6 +2606,7 @@ export type BridgeResultByType = {
   answerCopied: void;
   lookT3Code: T3CodeLook;
   setT3Code: void;
+  setStaysAwake: void;
   undoSkillChange: { undone: boolean };
   setShowChannelChats: void;
   setShowGatewayBot: void;
@@ -6504,6 +6507,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       only(command, ["type", "stamp"]);
       return { type: command.type, stamp: phoneStampOf(command.stamp) };
     case "setT3Code":
+    case "setStaysAwake":
       only(command, ["type", "on", "stamp"]);
       return { type: command.type, on: flag(command.on), stamp: phoneStampOf(command.stamp) };
     case "undoSkillChange":

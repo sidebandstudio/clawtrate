@@ -2137,6 +2137,9 @@ export function liveCommand(
     case "setTurnLimit":
       set({ ...get(), turnLimitMinutes: command.minutes });
       return Promise.resolve();
+    case "setStaysAwake":
+      set({ ...get(), staysAwake: command.on });
+      return Promise.resolve();
     case "setShowChannelChats":
       set({ ...get(), showChannelChats: command.on });
       return Promise.resolve();

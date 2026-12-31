@@ -1721,6 +1721,14 @@ When a routine reaches its limit, the engine also stops the first run of each `m
 
 A helper keeps going if it is still working, has only a question open, or has heard from a person. So does a helper the routine no longer waits for, one asked without waiting, or one an earlier attempt started. Their replies can still arrive and any approval they ask for later stays open. Timeouts in ordinary chats leave their helpers alone.
 
+### Keeping the computer awake
+
+A host that can keep its computer awake gives `startEngine` `keepAwake`. The engine calls it with `true` while a run goes on here, and with `false` once none does (`keep-awake.ts`). A run that waits for the person counts, so an answer from another device still arrives. A queued run, and one on a linked computer, don't. `false` also comes when the person turns it off and as the engine closes.
+
+The shell's `settings.staysAwake` says whether it is on, which it is until `settings.set` `{ staysAwake: false }` (`manage`, and with a team an Owner's alone). An engine without `keepAwake` leaves it out, and the app then shows no switch.
+
+The Mac app holds off idle sleep only while the Mac is plugged in (`apps/desktop/src/main/stay-awake.ts`), and lets go when the engine's process ends, whether or not the engine said so. The app doesn't do this on Windows yet, and neither does an engine run by `serve` or a linked computer.
+
 ### An older step
 
 An answer to a read is at most `MAX_ANSWER_BYTES` (4 MiB); a longer one is refused with "too large" (`ANSWER_TOO_LARGE`). A page of `task.history` is measured before it is read (`tasks/page-size.ts`): the engine adds up the stored sizes of its messages' words and its steps, and halves the requested count if they cannot fit. It checks the encoded answer too and halves the count again if needed, so older apps can read on without retrying. If a single message still cannot fit, the refusal also has `oldest`, the id of the page's oldest message, so an app can read on from it as `before`. `task.history` `{ taskId, before, limit?, steps? }` with `steps: false` leaves the work items out, and each turn of the page that has some says `stepsLeftOut: true`. A page whose every message is a line this person isn't sent has `oldest` too. An app that doesn't know these fields sees no difference. The engine client (`loadEarlier`) asks for half as many messages until they fit, then for one message's run without its steps, and passes over a message that is too large even so. A line in the chat stands in place of what was left out. With an engine that doesn't have them, the chat says that earlier messages aren't shown.

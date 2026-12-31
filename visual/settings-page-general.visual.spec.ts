@@ -1,5 +1,6 @@
 // Settings › General on the engine: the Conversation group with the reply limit, and what the bots
-// remember about the person, on its row and its page, at 1440 (dark and light) and at phone width.
+// remember about the person, on its row and its page, at 1440 (dark and light) and at phone width;
+// and the switch that keeps the bots' computer awake, where its engine can (#6095).
 import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
@@ -122,6 +123,35 @@ for (const [size, theme] of [
       // Nothing can be saved to it either.
       await expect(settings.getByRole("button", { name: "Add fact" })).toHaveCount(0);
       await picture(page, `settings-page-about-you-unread-${theme}-${size.name}.png`);
+    });
+  });
+}
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`settings page general, awake ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#6095: General has the switch that keeps the computer awake while a bot works, and its card says what it doesn't do", async ({
+      page,
+    }) => {
+      await openFixture(page, ENGINE, "dark");
+      await page.evaluate(() => {
+        type Host = { setState(change: (state: object) => object): void };
+        const host = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
+        host.setState((state) => ({ ...state, staysAwake: true }));
+      });
+      const settings = await openGeneral(page);
+      const keeps = settings.getByRole("switch", {
+        name: "Keep this Mac awake while a bot works",
+      });
+      await expect(keeps).toBeChecked();
+      await settings.getByRole("button", { name: "About keeping this Mac awake" }).click();
+      await expect(settings.locator("#stays-awake-note")).toBeVisible();
+      await picture(page, `settings-page-general-awake-dark-${size.name}.png`);
+      await keeps.click();
+      await expect(keeps).not.toBeChecked();
+      await keeps.click();
+      await expect(keeps).toBeChecked();
     });
   });
 }

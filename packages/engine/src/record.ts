@@ -770,6 +770,18 @@ export class EngineRecord {
     );
   }
 
+  /** Whether a run is going on this computer, one that waits for the person too (#6095). */
+  worksHere(): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM turns WHERE ended_at IS NULL AND status = 'running' AND works_on IS NULL
+           LIMIT 1`,
+        )
+        .get() !== undefined
+    );
+  }
+
   /**
    * Whether a run on `agent`'s program is running on this computer. One that only asks a question
    * counts here: its program stays open meanwhile. A queued one has none open.

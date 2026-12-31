@@ -126,6 +126,7 @@ function supervised(
   held?: (held: { why: "failing" | "no-copy" | "no-space" }) => boolean,
   computerHost?: ComputerHost,
   reachesHome = false,
+  keepAwake?: (on: boolean) => void,
 ) {
   const { clock, move, pending } = handClock();
   const children: FakeChild[] = [];
@@ -153,6 +154,7 @@ function supervised(
     ...(portTaken === undefined ? {} : { portTaken }),
     ...(held === undefined ? {} : { held }),
     ...(computerHost && { computerHost }),
+    ...(keepAwake && { keepAwake }),
     clock,
   });
   return { engine, children, forkArgs, channels, listened, downs: () => downs, move, pending };
@@ -396,6 +398,38 @@ describe("the engine's process, from the main process", () => {
     children[0]!.emit("exit", 0);
     await closed;
     expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("#6095: lets the computer sleep once the engine's process has ended with a run open, and takes no late word from it", async () => {
+    const told: boolean[] = [];
+    const { children, move } = supervised(undefined, undefined, undefined, false, (on) =>
+      told.push(on),
+    );
+    const say = (on: unknown, child = children.at(-1)!) =>
+      child.posted[0]!.transfer[0]!.postMessage({ type: "keep-awake", on });
+    expect(children[0]!.posted[0]!.message.keepsAwake).toBe(true);
+    children[0]!.listening(4100);
+    say(true);
+    await settle();
+    expect(told).toEqual([true]);
+    children[0]!.emit("exit", 1);
+    say(true, children[0]!);
+    await settle();
+    expect(told).toEqual([true, false]);
+
+    // The engine started again says for itself whether one works.
+    await move(RETRY_FIRST_MS);
+    expect(children).toHaveLength(2);
+    say(true);
+    await settle();
+    expect(told).toEqual([true, false, true]);
+    say(false);
+    await settle();
+    expect(told.at(-1)).toBe(false);
+  });
+
+  it("#6095: an engine whose computer the app can't keep awake isn't told it can", () => {
+    expect(supervised().children[0]!.posted[0]!.message).not.toHaveProperty("keepsAwake");
   });
 
   it("on quit asks the engine to stop, and ends only its process, only past the deadline", async () => {
@@ -1325,6 +1359,59 @@ describe("the desktop app on its engine", () => {
       expect(agent.started.map((turn) => turn.text)).toEqual(["Hello"]);
     },
   );
+
+  it("#6095: windows share their engine's hold and switching it off leaves another engine alone", async () => {
+    const open = async () => {
+      const agent = new ScriptedAgent({
+        turns: [[{ type: "ask", id: "q1", kind: "question", prompt: "Which one?" }]],
+      });
+      const told: boolean[] = [];
+      const desktop = startDesktopEngine({
+        ...inProcessEngine(join(tempDir("engine-process-"), "home"), undefined, agent),
+        version: "0.2.0",
+        keepAwake: (on) => told.push(on),
+      });
+      onTestFinished(() => desktop.stop());
+      const runtime = await desktop.started;
+      await until(runtime, (state) => state.staysAwake === true);
+      const { window, botId } = await newBot(runtime);
+      await window.apply({ type: "createTask", botId, text: "Go", label: null });
+      await vi.waitFor(() => expect(told).toEqual([true]));
+      return { runtime, told, desktop };
+    };
+    const one = await open();
+    const two = await open();
+    const other = one.runtime.session({});
+    onTestFinished(() => other.dispose());
+    const { gatewayId, target, hello } = one.runtime.client.state.connection;
+    await other.apply({ type: "setStaysAwake", on: false, stamp: { gatewayId, target, hello } });
+    await vi.waitFor(() => expect(one.told).toEqual([true, false]));
+    await one.desktop.stop();
+    expect(two.told).toEqual([true]);
+    await two.desktop.stop();
+    expect(two.told.at(-1)).toBe(false);
+  });
+
+  it("#6095: keeps the computer awake from a run's start to the quit that ends it, and shows the switch", async () => {
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "ask", id: "q1", kind: "question", prompt: "Which one?" }]],
+    });
+    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"), undefined, agent);
+    const told: boolean[] = [];
+    const desktop = startDesktopEngine({
+      ...engine,
+      version: "0.2.0",
+      keepAwake: (on) => told.push(on),
+    });
+    onTestFinished(() => desktop.stop());
+    const runtime = await desktop.started;
+    await until(runtime, (state) => state.staysAwake === true);
+    const { window, botId } = await newBot(runtime);
+    await window.apply({ type: "createTask", botId, text: "Go", label: null });
+    await vi.waitFor(() => expect(told).toEqual([true]));
+    await desktop.stop();
+    expect(told.at(-1)).toBe(false);
+  });
 
   it("#8872: the engine confirms each of two pauses at once by its own id", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));

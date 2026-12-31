@@ -1,5 +1,5 @@
-// Settings › General: what the bots remember about the person, and how long a reply may run before
-// Clawtrate stops it.
+// Settings › General: what the bots remember about the person, how long a reply may run before
+// Clawtrate stops it, and whether the bots' computer stays awake while one works.
 
 import {
   CHANGED_WHILE_CHOOSING,
@@ -12,18 +12,20 @@ import { useRef, useState } from "react";
 import { useClawtrateState, useCommand } from "../bridge.tsx";
 import { TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { machineName } from "../format.ts";
+import { atStart, machineName } from "../format.ts";
 import { ABOUT_YOU, ABOUT_YOU_ROW_LINE, factsWord } from "../memory/memory-groups.ts";
 import { useNewestChange } from "../newest-change.ts";
 import { unmarkedChangeWords } from "../others-chat-words.ts";
 import { shortcutKeys } from "../shortcut-keys.ts";
-import { AboutYouIcon } from "./page-icons.tsx";
+import { AboutYouIcon, AwakeIcon } from "./page-icons.tsx";
 import {
+  RowState,
   SettingsCard,
   SettingsGroup,
   SettingsOpenRow,
   SettingsPage,
   SettingsRow,
+  SettingsSwitchRow,
 } from "./parts.tsx";
 import { validMinutes, TURN_LIMIT as T } from "./turn-limit.ts";
 import "./GeneralPage.css";
@@ -61,7 +63,78 @@ export function GeneralPage({
           <TurnLimitRow announce={announce} />
         </SettingsCard>
       </SettingsGroup>
+      <StaysAwake announce={announce} />
     </SettingsPage>
+  );
+}
+
+/**
+ * Whether the computer the bots live on stays awake while one works (#6095). It is that computer's
+ * setting, so it is named, and there is no row where its engine can't keep it awake.
+ */
+function StaysAwake({ announce }: { announce: (text: string) => void }) {
+  const send = useCommand();
+  const { staysAwake: on, connection } = useClawtrateState();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (on === undefined) return null;
+  const { gatewayId, target, hello, onlyReads } = connection;
+  const computer = machineName(connection);
+  const row = {
+    icon: <AwakeIcon />,
+    title: `Keep ${computer} awake while a bot works`,
+    info: <InfoTip id="stays-awake-note" about={`keeping ${computer} awake`} />,
+    testId: "stays-awake",
+  };
+  const turn = () => {
+    if (busy || gatewayId === null) return;
+    setBusy(true);
+    setError(null);
+    void send({ type: "setStaysAwake", on: !on, stamp: { gatewayId, target, hello } })
+      .then(
+        () =>
+          announce(
+            on
+              ? `${atStart(computer)} can sleep while a bot works`
+              : `${atStart(computer)} stays awake while a bot works`,
+          ),
+        (failure: unknown) =>
+          setError(failure instanceof Error ? failure.message : String(failure)),
+      )
+      .finally(() => setBusy(false));
+  };
+  return (
+    <SettingsGroup>
+      <SettingsCard>
+        {onlyReads || connection.cantSetTurnLimit ? (
+          <SettingsRow
+            {...row}
+            line={onlyReads ? unmarkedChangeWords(connection) : "Only the owner can change this."}
+          >
+            <RowState tone={on ? "ok" : "off"}>{on ? "On" : "Off"}</RowState>
+          </SettingsRow>
+        ) : (
+          <SettingsSwitchRow
+            {...row}
+            line="Only while it's plugged in."
+            on={on}
+            busy={busy}
+            onToggle={turn}
+            describedBy="stays-awake-note"
+          />
+        )}
+        <InfoCard id="stays-awake-note">
+          Also while a bot waits for your answer. The screen still turns off and locks, and closing
+          the lid or choosing Sleep still puts it to sleep. Another computer your bots work on isn't
+          kept awake.
+        </InfoCard>
+        {error && (
+          <div className="form-error" role="alert">
+            {error}
+          </div>
+        )}
+      </SettingsCard>
+    </SettingsGroup>
   );
 }
 

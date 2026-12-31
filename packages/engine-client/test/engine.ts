@@ -88,6 +88,7 @@ export async function engine(
     look?: AgentAdapter["look"];
     computer?: Computer;
     computerHost?: ComputerHost;
+    keepAwake?: StartEngineOptions["keepAwake"];
     control?: StartEngineOptions["control"];
     agents?: ReadonlyMap<string, AgentAdapter>;
     env?: Record<string, string>;
@@ -129,6 +130,7 @@ export async function engine(
     ...(options.importFrom === undefined ? {} : { importFrom: options.importFrom }),
     clock,
     ...(options.computerHost && { computerHost: options.computerHost }),
+    ...(options.keepAwake && { keepAwake: options.keepAwake }),
     ...(options.control && { control: options.control }),
     ...(options.computer === undefined ? {} : { computer: options.computer }),
     ...(options.trash === undefined ? {} : { trash: options.trash }),

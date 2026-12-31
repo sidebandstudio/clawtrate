@@ -23,6 +23,8 @@ export const T3_CODE_OWNER_ONLY = "Only the owner can turn this on or off.";
 
 /** Where the choice of OpenCode's free models is kept, once it is made. */
 const FREE_MODELS = "free_models";
+/** Where it is kept that the computer may sleep while a bot works (#6095), once that is chosen. */
+const MAY_SLEEP = "may_sleep";
 
 /** The settings as kept; the defaults where the row has none. */
 export function readSettings(db: DatabaseSync): EngineSettings {
@@ -34,6 +36,8 @@ export function readSettings(db: DatabaseSync): EngineSettings {
       freeModels: true as const,
       canResetFreeModels: true as const,
     }),
+    // On until turned off: the server says so to an app where the host can hold it (`shellFrame`).
+    ...(readMeta(db, MAY_SLEEP) !== undefined && { staysAwake: false as const }),
   };
 }
 
@@ -53,7 +57,7 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
    * (`Command.from.owner`), or by the engine itself once the owner allowed it on its card.
    */
   "settings.set"(state, command) {
-    const { turnLimitMinutes, t3Code, freeModels, resetFreeModels } = command.payload;
+    const { turnLimitMinutes, t3Code, freeModels, resetFreeModels, staysAwake } = command.payload;
     if (resetFreeModels !== undefined && (resetFreeModels !== true || freeModels !== undefined))
       return { refused: "Choose whether to use free models or ask again." };
     if (freeModels !== undefined && freeModels !== true)
@@ -62,13 +66,16 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
       turnLimitMinutes === undefined &&
       t3Code === undefined &&
       freeModels === undefined &&
-      resetFreeModels === undefined
+      resetFreeModels === undefined &&
+      staysAwake === undefined
     )
       return { refused: TURN_LIMIT_REFUSED };
     if (turnLimitMinutes !== undefined && !isTurnLimit(turnLimitMinutes))
       return { refused: TURN_LIMIT_REFUSED };
     if (t3Code !== undefined && typeof t3Code !== "boolean")
       return { refused: "T3 Code is on or off." };
+    if (staysAwake !== undefined && typeof staysAwake !== "boolean")
+      return { refused: "Staying awake is on or off." };
     if (t3Code !== undefined && command.from !== undefined && !command.from.owner)
       return { refused: T3_CODE_OWNER_ONLY };
     const now = state.settings();
@@ -88,6 +95,7 @@ export const SETTINGS_DECIDERS: Record<string, Decider> = {
       ...(t3Code !== undefined && (now.t3Code === true) !== t3Code && { t3Code }),
       ...(freeModels === true && now.freeModels !== true && { freeModels }),
       ...(resetFreeModels === true && now.freeModels === true && { resetFreeModels }),
+      ...(staysAwake !== undefined && (now.staysAwake !== false) !== staysAwake && { staysAwake }),
     };
     if (Object.keys(changed).length === 0) return { events: [], effects: [] };
     // A bot's line of an earlier change of the limit loses its Undo.
@@ -112,9 +120,11 @@ export const SETTINGS_PROJECTORS: Record<string, Projector> = {
   /** Each setting the event names, and no other. */
   "settings.changed"(db, event) {
     const now = readSettings(db);
-    const { turnLimitMinutes, t3Code, freeModels, resetFreeModels } = event.payload;
+    const { turnLimitMinutes, t3Code, freeModels, resetFreeModels, staysAwake } = event.payload;
     if (resetFreeModels === true) db.prepare("DELETE FROM meta WHERE key = ?").run(FREE_MODELS);
     if (freeModels === true) writeMeta(db, FREE_MODELS, 1);
+    if (staysAwake === true) db.prepare("DELETE FROM meta WHERE key = ?").run(MAY_SLEEP);
+    if (staysAwake === false) writeMeta(db, MAY_SLEEP, 1);
     db.prepare(
       `INSERT INTO settings (id, turn_limit_minutes, t3_code) VALUES (1, ?, ?)
        ON CONFLICT (id) DO UPDATE SET turn_limit_minutes = excluded.turn_limit_minutes,

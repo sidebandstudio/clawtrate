@@ -414,12 +414,14 @@ const NONE_SHOWN: SettingsShown = {
 /**
  * The Settings sections search offers, as Settings lists them here, each with the line it shows
  * and matches, if any, and the other words it is found by. On the engine, Computers stands in the
- * Gateway's place. General is found by About you where it has that row (`aboutYou`).
+ * Gateway's place. General is found by About you where it has that row (`aboutYou`), and by what
+ * keeps the computer awake where it has that one (`awake`).
  */
 export function settingEntries(
   engine: boolean,
   shown: SettingsShown = NONE_SHOWN,
   aboutYou = false,
+  awake = false,
 ): Array<[SettingsSection, string, string | null, (readonly string[])?]> {
   const before = (section: SettingsSection) =>
     [
@@ -452,7 +454,11 @@ export function settingEntries(
           ENGINE_NAME_ONLY.has(section) || line === "" ? null : line,
           [
             ...(section === "general"
-              ? [...GENERAL_FOUND_BY, ...(aboutYou ? ABOUT_YOU_FOUND_BY : [])]
+              ? [
+                  ...GENERAL_FOUND_BY,
+                  ...(aboutYou ? ABOUT_YOU_FOUND_BY : []),
+                  ...(awake ? AWAKE_FOUND_BY : []),
+                ]
               : section === "allowed"
                 ? ALLOWED_FOUND_BY
                 : section === "computer-use"
@@ -468,6 +474,8 @@ export function settingEntries(
 const GENERAL_FOUND_BY = ["time limit", "turn"];
 /** General's row about the person, and where that list was: on a bot's Memory page. */
 const ABOUT_YOU_FOUND_BY = ["about you", "memory about you", "remember"];
+/** General's row that keeps the bots' computer awake. */
+const AWAKE_FOUND_BY = ["awake while a bot works", "sleep"];
 /** The button on an approval that puts a row there. */
 const ALLOWED_FOUND_BY = ["always allow"];
 /** What a bot's own settings call it, macOS's two permissions, and the button that pauses a bot. */
@@ -1864,6 +1872,7 @@ export function SearchPalette({
         phones,
       },
       aboutYou,
+      state.staysAwake !== undefined,
     )
       .filter(
         ([, name, line, also = []]) =>

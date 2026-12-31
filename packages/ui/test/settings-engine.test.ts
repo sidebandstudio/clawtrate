@@ -98,11 +98,12 @@ function draw(
   keeps: Partial<
     Pick<
       ConnectionState,
-      "backgroundEngine" | "botTeams" | "cantSetTurnLimit" | "retryAt" | "status"
+      "backgroundEngine" | "botTeams" | "cantSetTurnLimit" | "computer" | "retryAt" | "status"
     >
   > = {},
   homes?: BotHome[],
   people?: number,
+  staysAwake?: boolean,
 ): string {
   const connection = { ...connectionOf(engine), ...keeps };
   const accounts: AccountsState = { ...ready, accounts: list };
@@ -113,6 +114,7 @@ function draw(
     ...(limits && { usage: { ...initialState.usage!, limits } }),
     ...(homes && { botHomes: homes }),
     ...(people !== undefined && { people }),
+    ...(staysAwake !== undefined && { staysAwake }),
   };
   const bridge = {
     info: host,
@@ -344,6 +346,36 @@ describe("Settings on the engine", () => {
     expect(shown).not.toMatch(/<input|<label/);
     expect(row({})).toContain('data-testid="turn-limit"');
     expect(row({})).not.toContain("Only the owner can change this.");
+  });
+
+  it("#6095: General keeps the bots' computer awake, by its name, only where its engine can", () => {
+    const page = (on?: boolean, keeps: { cantSetTurnLimit?: true; computer?: string } = {}) =>
+      draw("general", true, [CODEX], info, undefined, {}, keeps, undefined, undefined, on);
+    expect(page()).not.toContain("awake");
+    for (const on of [true, false]) {
+      expect(page(on)).toContain("Keep this Mac awake while a bot works");
+      expect(page(on)).toMatch(new RegExp(`aria-checked="${on}"[^>]*data-testid="stays-awake"`));
+    }
+    // Another computer's switch is that computer's.
+    const other = page(true, { computer: "studio" });
+    expect(other).toContain("Keep studio awake while a bot works");
+    expect(other).not.toContain("this Mac awake");
+    // Who may not change it sees how it stands, and whose it is.
+    const theirs = page(false, { cantSetTurnLimit: true }).split('data-testid="stays-awake"')[1]!;
+    expect(theirs).toContain("Only the owner can change this.");
+    expect(theirs).toContain("Off");
+    expect(theirs).not.toContain('role="switch"');
+  });
+
+  it("#6095: searching awake or sleep finds General, only where it has that row", () => {
+    const found = (awake: boolean, query: string) =>
+      settingEntries(true, ALL_SHOWN, false, awake)
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, query)))
+        .map(([section]) => section);
+    for (const query of ["awake", "sleep"]) {
+      expect(found(true, query)).toEqual(["general"]);
+      expect(found(false, query)).toEqual([]);
+    }
   });
 
   it("#4655: Usage: the plans' limits, and no figure of what bots used until it is read; no budgets", () => {

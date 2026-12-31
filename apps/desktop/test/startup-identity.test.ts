@@ -375,6 +375,7 @@ vi.mock("electron", () => {
       showErrorBox() {},
     },
     powerMonitor: app,
+    powerSaveBlocker: { start: () => 1, stop() {} },
     // Subscriptions to macOS notifications, as the Low Power Mode and screensaver watches make
     // them: none is posted here.
     systemPreferences: {

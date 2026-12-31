@@ -154,6 +154,10 @@ export const EXTRA_COMMANDS = {
     if (typeof found !== "boolean") return null;
     return { found, ...(typeof why === "string" && { why }) };
   },
+  async setStaysAwake({ stamp, on }, { client }) {
+    heldToHello(client, stamp);
+    await client.command("settings.set", { staysAwake: on });
+  },
   /** Sent once and never again: the row then shows the switch as the engine recorded it. */
   async setT3Code({ stamp, on }, { client }) {
     heldToHello(client, stamp);

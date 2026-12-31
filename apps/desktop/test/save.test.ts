@@ -180,6 +180,7 @@ vi.mock("electron", () => {
     },
     nativeTheme: { shouldUseDarkColors: false, on() {}, off() {} },
     powerMonitor: { on() {}, removeListener() {} },
+    powerSaveBlocker: { start: () => 1, stop() {} },
     // Subscriptions to macOS notifications, as the Low Power Mode watch makes them: none is posted here.
     systemPreferences: {
       isTrustedAccessibilityClient: () => false,

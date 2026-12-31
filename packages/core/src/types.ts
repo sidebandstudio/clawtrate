@@ -2829,6 +2829,11 @@ export type ClawtrateState = {
   freeModelChoice?: "chosen" | "legacy";
   /** On the engine, whether its owner lets its bots use T3 Code; absent while never on here. */
   t3Code?: boolean;
+  /**
+   * On the engine, whether its computer is kept awake while a bot works on it (#6095). Absent from
+   * one that can't keep it awake: nothing offers it there.
+   */
+  staysAwake?: boolean;
   /** On the engine, each agent's program on its computer, as the engine last looked at it. */
   engineAgents?: EngineAgent[];
   /** On the engine, to a connection that manages it: the machines bots work on. */

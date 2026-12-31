@@ -4040,6 +4040,11 @@ export interface EngineSettings {
   freeModels?: true;
   /** The engine accepts settings.set with resetFreeModels for this saved choice. */
   canResetFreeModels?: true;
+  /**
+   * Whether the engine's computer is kept awake while a bot works on it (#6095): on until turned
+   * off. Absent from an engine whose host can't keep its computer awake.
+   */
+  staysAwake?: boolean;
 }
 
 /** What `t3code.look` answers: nothing else about T3 Code, such as where it is. */
