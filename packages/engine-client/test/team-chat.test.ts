@@ -103,6 +103,33 @@ const childOf = (me: Peer, botId: string, key: string) => {
 };
 
 describe("a bot team's open chat in the app", () => {
+  it("#8692: a message stopped before the lead had it goes again once, and the old run offers it no more", async () => {
+    const { me, key } = await talking({ Pip: [[COMMAND], [say("It is.")], [say("Again.")]] });
+    const { id: runId } = await until(me.client, (state) => {
+      const run = state.transcripts[key]?.runs[0];
+      return run?.pendingCards.length === 1 && run;
+    });
+    const { messageId } = await me.apply({
+      ...{ type: "sendMessage", key, text: "And the yard?", mode: "queue", attachmentIds: [] },
+    });
+    const runOf = (id: string) =>
+      me.client.state.transcripts[key]?.runs.find((run) => run.anchorItemId === id);
+    const waits = await until(me.client, () => runOf(messageId));
+    await me.apply({ type: "stopRun", key, runId: waits.id });
+    await until(me.client, () => runOf(messageId)?.notGiven);
+
+    const press = { type: "sendAgain", key, messageId } as const;
+    const [first, second] = await Promise.all([me.apply(press), me.apply(press)]);
+    expect(second).toEqual(first);
+    await until(me.client, () => runOf(messageId)?.sentAgain);
+    await me.apply({ type: "stopRun", key, runId });
+    await until(me.client, () => runOf(first.messageId)?.state === "completed");
+    const said = me.client.record(key)!.messages.filter(({ role }) => role === "person");
+    expect(said.map(({ text }) => text)).toEqual([
+      ...["Is it a fair price?", "And the yard?", "And the yard?"],
+    ]);
+  });
+
   it("#4322: the files it knows of have a limit, the oldest go first, and those of an open chat stay", () => {
     const state = { transcripts: { chat: {} } as Record<string, object> };
     const client = { state } as unknown as EngineClient;

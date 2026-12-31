@@ -503,9 +503,11 @@ export function runOf(
     ...(turn.status === "stopped" && turn.failureKind === "engine-restarted"
       ? { restarted: true as const }
       : {}),
-    // Not one a restart or the turn limit stopped: those say so themselves.
+    // A step or a card of it says that its program had the message, by the engine's own rule. One a
+    // restart or the turn limit stopped says that itself.
     ...(turn.status === "stopped" &&
     turn.handed === false &&
+    items.length + requests.length === 0 &&
     turn.stopReason === null &&
     turn.failureKind !== "engine-restarted" &&
     turn.recovery === undefined
