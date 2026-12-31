@@ -11,6 +11,7 @@ import {
   MAX_MESSAGE_LINKS,
   type MessageQuote,
   type MessageReply,
+  firstSaidInto,
   saidInto,
 } from "../wire/frames.ts";
 import { answerBody } from "./commands.ts";
@@ -45,6 +46,32 @@ export function saidIntoRun(
     (id) => state.sentAgain(id) !== undefined,
   );
   return team ? all.filter(({ id }) => state.speakerOf(id).person === person) : all;
+}
+
+/**
+ * What whoever sends `command` said into the failed or stopped run that `message` went into, where a
+ * routine or another bot began that run, and the message that did, which doesn't go. Undefined for
+ * any other run and for someone else's message.
+ */
+export function saidIntoOthers(
+  state: StateView,
+  { from }: Pick<Command, "from">,
+  message: Message,
+): { said: Message[]; began: string } | undefined {
+  const into = message.turnId === null ? undefined : state.turn(message.turnId);
+  const began = into && state.message(into.messageId);
+  if (began?.commandId !== null || began.via !== undefined) return undefined;
+  const turns = state.turnsOfMessage(began.id);
+  const status = turns.at(-1)?.status;
+  if (status !== "failed" && status !== "stopped") return undefined;
+  const sender = from?.owner ? state.ownerPerson() : (from?.person ?? null);
+  const theirs = ({ id }: Message) => !state.team() || state.speakerOf(id).person === sender;
+  const ids = new Set(turns.map(({ id }) => id));
+  const messages = state.messages(message.taskId).filter(theirs);
+  const first = firstSaidInto(ids, messages);
+  if (first === undefined || !theirs(message)) return undefined;
+  const went = (id: string) => state.sentAgain(id) !== undefined;
+  return { said: saidInto(first, ids, messages, went), began: began.id };
 }
 
 /** Whether they go from the record: several, or one that was several and holds more than a message may. */
@@ -106,7 +133,9 @@ export function asOne(
   const words = said.map((message) => {
     const { answers, quotes, text } = message;
     const asked = answers && state.request(answers.turnId, answers.requestId);
-    if (message !== first && asked) return answerBody(asked, { text });
+    // In the run that asked, or in one of its own, where it says that already.
+    if (answers && asked && (message !== first || message.turnId === answers.turnId))
+      return answerBody(asked, { text });
     // A command stands first or isn't one.
     if (message === first && runsCommand(state, task.botId, text)) return text;
     const { app: about, replyTo: replied, ...plain } = message;

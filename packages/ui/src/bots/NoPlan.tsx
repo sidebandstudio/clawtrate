@@ -12,7 +12,7 @@ import { NO_PLAN_WORDS as N, type WayOn } from "./no-plan.ts";
 import { requestProvidersPage } from "./providers-page.ts";
 import { RunsOnSheet } from "./RunsOnSubscription.tsx";
 import { agentName, providerName, RUNS_ON_WORDS as W } from "./runs-on-words.ts";
-import type { Retry } from "./UsedUp.tsx";
+import { type Retry, SendsAll } from "./UsedUp.tsx";
 import { ENGINE_AGENT_NAMES } from "./words.ts";
 
 export function NoPlan({
@@ -27,6 +27,7 @@ export function NoPlan({
   retry,
   retryUpdate,
   runNow,
+  sendsAll,
   help,
 }: {
   runId: string;
@@ -42,6 +43,8 @@ export function NoPlan({
   retry: Retry | null;
   retryUpdate: ReactNode;
   runNow?: RunNowParts | undefined;
+  /** What is said by its Try again (`SendsAll`). */
+  sendsAll?: string | undefined;
   help: ReactNode;
 }) {
   const [asking, setAsking] = useState<GatewayAccount | null>(null);
@@ -49,14 +52,14 @@ export function NoPlan({
     binding.account === from.id
       ? undefined
       : accounts.accounts.find((each) => each.id === binding.account);
-  const again = runNow === undefined && !retryUpdate ? retry : null;
+  const again = !retryUpdate ? retry : null;
   const tryAgain = again && !again.refusing && (
     <button
       ref={again.button}
       type="button"
       className="button"
       data-size="sm"
-      data-variant={movedTo && "primary"}
+      data-variant={movedTo && !runNow?.button ? "primary" : undefined}
       disabled={again.busy || again.held === true}
       onClick={again.send}
     >
@@ -81,6 +84,7 @@ export function NoPlan({
         </p>
       )}
       {retryUpdate && <p className="fr-line">{retryUpdate}</p>}
+      {tryAgain && <SendsAll words={sendsAll} className="fr-line" />}
       {again?.atLimit}
       {runNow?.button && <div className="fr-acts">{runNow.button}</div>}
       {runNow?.under}

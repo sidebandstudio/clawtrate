@@ -585,6 +585,62 @@ describe("Try again on a run given several messages", () => {
   });
 });
 
+describe("a message sent into a run that a routine began", () => {
+  /** A routine's run that is given "Two" and "Three" and then ends as `end` has it. */
+  async function into(end: ScriptStep[], status: string) {
+    const held = Promise.withResolvers<void>();
+    const { address, agent } = await engine([[{ type: "pause", ms: 1 }, ...end], ANSWER], {
+      agent: { clock: { sleep: () => held.promise }, capabilities: { canSteer: true } },
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { made } = await me.client.command("checkin.create", {
+      ...{ botId, name: "Morning", text: "Plan the day.", target: "one-task" },
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+    });
+    const known = new Set(me.client.state.tasksByBot[botId]?.map((task) => task.key));
+    await me.client.command("checkin.run", { checkInId: made[0]! });
+    const { key } = await until(me.client, (state) =>
+      state.tasksByBot[botId]?.find((task) => !known.has(task.key)),
+    );
+    await me.apply({ type: "openSession", key });
+    await until(me.client, () => me.client.record(key)?.turns[0]?.canSteer);
+    const send = (text: string) =>
+      me.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+    const { messageId } = await send("Two");
+    await send("Three");
+    await vi.waitFor(() => expect(agent.steered).toEqual(["Two", "Three"]));
+    held.resolve();
+    await until(me.client, () => me.client.record(key)?.turns[0]?.status === status);
+    const run = (on: Peer) => on.client.state.transcripts[key]!.runs[0]!;
+    return { address, agent, me, key, messageId, run };
+  }
+
+  it("#6288: is offered with the others said there once that run fails, and goes once, by a press", async () => {
+    const { address, agent, me, key, messageId, run } = await into(FAIL, "failed");
+    expect(me.client.state.connection.sendsSaidAgain).toBe(true);
+    await until(me.client, () => run(me).said);
+    expect(run(me).said).toEqual({ messageId, count: 2 });
+    expect(agent.started).toHaveLength(1);
+    const shown = vi.spyOn(me.client, "sending");
+    await me.apply({ type: "sendAgain", key, messageId });
+    await answered(me, key);
+    expect(shown.mock.calls.at(-1)![1]).toMatchObject({ text: "Two\n\nThree" });
+    expect(agent.started.slice(1).map(({ text }) => text)).toEqual(["Two\n\nThree"]);
+    expect(run(me)).not.toHaveProperty("said");
+    // Nor does a device that opens the chat later offer it.
+    const later = await peer(address);
+    await later.apply({ type: "openSession", key });
+    await until(later.client, () => later.client.state.transcripts[key]?.runs.length === 2);
+    expect(run(later)).not.toHaveProperty("said");
+  });
+
+  it("#6288: isn't offered of a run that ended well", async () => {
+    const { me, run } = await into(ANSWER, "finished");
+    expect(run(me)).not.toHaveProperty("said");
+  });
+});
+
 describe("#7395: a retry on the plan and computer shown", () => {
   const retryOn = { subscription: "codex", worksOn: null };
   it.each(["sendAgain", "retryNotRun"] as const)(

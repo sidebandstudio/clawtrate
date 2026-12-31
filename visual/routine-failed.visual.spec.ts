@@ -77,6 +77,64 @@ for (const size of [SIZES.find((each) => each.name === "1440")!, SIZES.find((eac
       expect(await ran(page)).toBe(1);
     });
 
+    test("#6288: its card offers to send again what the person said into it, after Run now", async ({
+      page,
+    }) => {
+      await page.goto(`/?${OPEN}&theme=dark&routines=on`);
+      await page.locator(".app").waitFor();
+      await expect(page.getByTestId("transcript").locator(".msg").first()).toBeVisible();
+      await onEngine(page);
+      await page.evaluate((key) => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => {
+          const chat = state.transcripts[key]!;
+          const routine = state.routines.routines.find((each) => each.id === "routine-backup")!;
+          const at = routine.lastRunAt!;
+          const item = (id: string, text: string, timestamp: number) => ({
+            ...{ id, messageId: id, role: "user" as const, timestamp, model: null },
+            blocks: [{ kind: "text" as const, text }],
+          });
+          const asked = {
+            ...item("routine-message", "Check last night's backup finished.", at),
+            ...{ sender: "check-in" as const, routineId: routine.id },
+          };
+          const said = {
+            ...item("said", "Check the photos folder too.", at + 30_000),
+            steered: true as const,
+          };
+          const run = {
+            ...chat.runs[0]!,
+            ...{ id: "routine-run", state: "failed" as const, outcomeKnown: true },
+            ...{ anchorItemId: asked.id, anchorKeyed: true as const, messageId: null },
+            ...{ startedAt: at, endedAt: at + 60_000, text: "", steps: [] },
+            error: { message: "The model didn't answer within 120 seconds.", kind: "other" },
+            said: { messageId: said.id, count: 1 },
+          };
+          const { accounts, connection } = state;
+          const binding = {
+            ...{ botId: "otto", provider: "opencode", account: "opencode:opencode" },
+            model: "opencode/default",
+          };
+          return {
+            ...state,
+            connection: { ...connection, retryTargets: true, sendsSaidAgain: true },
+            workMachines: [],
+            accounts: {
+              ...accounts,
+              bindings: [...accounts.bindings.filter(({ botId }) => botId !== "otto"), binding],
+            },
+            transcripts: {
+              ...state.transcripts,
+              [key]: { ...chat, items: [asked, said], runs: [run], outbox: [] },
+            },
+          } as typeof state;
+        });
+      }, TASK);
+      const card = page.getByTestId("turn-error");
+      await expect(card.getByRole("button", { name: "Send your message again" })).toBeEnabled();
+      await expect(card).toHaveScreenshot(`routine-failed-said-dark-${size.name}.png`);
+    });
+
     test("#5276: its page under Routines runs it again", async ({ page }) => {
       await page.goto(`/?scene=main&theme=dark&access=admin&routines=on`);
       await page.locator(".app").waitFor();

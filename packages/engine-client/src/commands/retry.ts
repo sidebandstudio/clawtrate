@@ -106,7 +106,9 @@ function personMessage(viewer: Viewer, key: string, id: string): Message {
 function goingWith(client: EngineClient, key: string, message: Message): Message[] {
   const record = client.record(key);
   if (client.state.connection.sendsRunAgain !== true || record === undefined) return [message];
-  const runs = record.turns.filter((turn) => turn.messageId === message.id);
+  // One said into a routine's or another bot's run goes with what else was said there.
+  const began = record.turns.find(({ id }) => id === message.turnId)?.messageId ?? message.id;
+  const runs = record.turns.filter((turn) => turn.messageId === began);
   const went = (id: string) => copyOf(client, key, { id }) !== undefined;
   return saidInto(message, new Set(runs.map(({ id }) => id)), record.messages, went);
 }

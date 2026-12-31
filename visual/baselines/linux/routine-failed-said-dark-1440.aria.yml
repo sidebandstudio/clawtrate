@@ -1,0 +1,8 @@
+- alert:
+  - paragraph: Otto couldn't finish this turn
+  - button "Dismiss this error"
+  - paragraph: The model didn't answer within 120 seconds.
+  - paragraph: Check what this routine did before you send it again.
+  - 'button "Run now: Nightly backup check"': Run now
+  - button "Send your message again"
+  - button "Get help"

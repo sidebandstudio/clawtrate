@@ -56,6 +56,7 @@ async function drawn(
   own: boolean | object = false,
   run = failed,
   after: object[] = [],
+  on: object = {},
 ) {
   const asked = own === true ? {} : own || ROUTINES;
   const transcript = {
@@ -65,9 +66,10 @@ async function drawn(
     runs: [run],
     outbox: [],
   } as unknown as Transcript;
+  const here = { ...connection, ...on };
   const state = {
     ...initialState,
-    connection,
+    connection: here,
     workMachines: [],
     bots: [bot],
     accounts: {
@@ -89,7 +91,12 @@ async function drawn(
     },
     send: (command: BridgeCommand) => void sent.push(command),
   } as unknown as ClawtrateBridge;
-  const env = { connection, connected: true, transcript, taskKey: "chat-1" } as unknown as CardEnv;
+  const env = {
+    connection: here,
+    connected: true,
+    transcript,
+    taskKey: "chat-1",
+  } as unknown as CardEnv;
   let tree!: Renderer;
   await act(async () => {
     tree = create(
@@ -194,6 +201,77 @@ describe("Run now on a routine's failed run", () => {
     const skipped = { ...routine, lastRunAt: 20, lastStatus: "skipped" as const };
     expect(failedRunOffer("backup", 11, [skipped], connection)).toBe(skipped);
     expect(failedRunOffer("backup", 11, [routine], { ...connection, canManage: false })).toBeNull();
+  });
+});
+
+describe("what the person said into a run that a routine or another bot began", () => {
+  const SEND = "Send your message again";
+  const CHECK = "Check what this routine did before you send it again.";
+  /** The card of such a run, given `count` messages of the person's, the first of them `m2`. */
+  const into = (
+    count: number,
+    {
+      asked = ROUTINES,
+      run = {},
+      item = {},
+      on = { sendsSaidAgain: true },
+    }: {
+      asked?: object;
+      run?: object;
+      item?: object;
+      on?: object;
+    } = {},
+  ) =>
+    drawn(
+      [routine],
+      asked,
+      { ...failed, said: { messageId: "m2", count }, ...run } as Run,
+      [{ id: "m2", role: "user", timestamp: 11, blocks: [], model: null, ...item }],
+      on,
+    );
+
+  it("#6288: goes again by its own press, beside Run now, and says to check first", async () => {
+    const card = await into(1);
+    expect(card.names()).toEqual(expect.arrayContaining(["Run now", SEND]));
+    expect(card.names()).not.toContain("Try again");
+    expect(card.first()).toEqual(["Run now"]);
+    expect(card.words()).toContain(CHECK);
+    expect(card.sent).toEqual([]);
+    await card.press(SEND);
+    expect(card.sent).toMatchObject([{ type: "sendAgain", key: "chat-1", messageId: "m2" }]);
+  });
+
+  it("#6288: the button says how many go", async () => {
+    expect((await into(2)).names()).toContain("Send your 2 messages again");
+  });
+
+  it("#6288: beside another bot's message it names the bot to check", async () => {
+    const card = await into(1, { asked: { sender: "bot" } });
+    expect(card.names()).toContain(SEND);
+    expect(card.names()).not.toContain("Run now");
+    expect(card.words()).toContain("Check what Ada did before you send it again.");
+  });
+
+  it("#6288: a reason that says to check first is said once", async () => {
+    const message = "It couldn't be saved. Check what the bot did before you send it again.";
+    const card = await into(1, {
+      run: { error: { message, detail: message, kind: "process-ended" } },
+    });
+    expect(card.names()).toContain(SEND);
+    expect(card.words().filter((each) => each.includes("before you send it again"))).toEqual([
+      message,
+    ]);
+  });
+
+  it.each<[string, Parameters<typeof into>[1]]>([
+    ["it is someone else's", { item: { from: { name: "Noor" } } }],
+    ["the engine is from before", { on: {} }],
+    ["it went, or the run ended well", { run: { said: undefined } }],
+  ])("#6288: isn't offered where %s", async (_, given) => {
+    const card = await into(1, given);
+    expect(card.names()).toContain("Run now");
+    expect(card.names()).not.toContain(SEND);
+    expect(card.words()).not.toContain(CHECK);
   });
 });
 
