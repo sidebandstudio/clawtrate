@@ -1563,6 +1563,7 @@ async function usageSettings(
       engineAgents?: EngineAgent[];
       accounts?: ClawtrateState["accounts"];
       usage?: ClawtrateState["usage"];
+      engineUpdate?: EngineUpdateState | undefined;
     }) {
       if (next.layout) layout = next.layout;
       if (next.shape) shape = next.shape;
@@ -1577,7 +1578,8 @@ async function usageSettings(
         ...(next.engineAgents && { engineAgents: next.engineAgents }),
         ...(next.accounts && { accounts: next.accounts }),
         ...(next.usage && { usage: next.usage }),
-      };
+        ...("engineUpdate" in next && { engineUpdate: next.engineUpdate }),
+      } as ClawtrateState;
       await act(async () => renderer.update(tree()));
     },
     dispose: () => act(() => renderer.unmount()),
@@ -2899,6 +2901,7 @@ describe("Limits on iPhone", () => {
           case "readUsageHistory":
             return null;
           case "checkEngineUpdate":
+          case "dismissEngineUpdate":
             return;
           default:
             throw new Error(command.type);
@@ -2983,6 +2986,38 @@ describe("Limits on iPhone", () => {
     expect(screen.text()).toContain("to change this limit.");
     await screen.button("engine-update-here");
     expect(screen.byId("engine-update-sheet")).toBeDefined();
+  });
+
+  it("#8746: a weekly limit an older computer can't take still says which limit it is", async () => {
+    const screen = await open();
+    await screen.render({ bots: [{ id: "fern", name: "Fern" } as Bot] });
+    await screen.weekly();
+    expect(screen.text()).toMatch(
+      /Weekly limit\s*Update Clawtrate on Orchard to change this limit\./,
+    );
+  });
+
+  it("#8875: Cancel on an update that waits for a bot looks again, so the open sheet offers it again", async () => {
+    const screen = await open();
+    const title = () => screen.byId("engine-update-title").props.children;
+    const checks = () =>
+      screen.send.mock.calls.filter(([c]) => c.type === "checkEngineUpdate").length;
+    await screen.button("turn-limit-open");
+    screen.send.mockClear();
+    await screen.button("engine-update-here");
+    await screen.render({ engineUpdate: { phase: "checking" } });
+    await screen.render({ engineUpdate: { phase: "waiting" } });
+    expect(checks()).toBe(1);
+    await screen.button("engine-update-cancel");
+    expect(screen.send).toHaveBeenLastCalledWith({ type: "dismissEngineUpdate" });
+    await screen.render({ engineUpdate: undefined });
+    expect(title()).toBe("Checking for updates on Orchard…");
+    expect(checks()).toBe(2);
+    await screen.render({
+      engineUpdate: { phase: "available", current: "1.0.0", newest: "1.2.0" },
+    });
+    expect(title()).toBe("Clawtrate 1.2.0 is available for Orchard");
+    expect(checks()).toBe(2);
   });
 
   it("#8203: a finished run leaves the same weekly field focused and blocks Save until the new count arrives", async () => {
@@ -4875,6 +4910,7 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
     press(renderer, "providers-open");
     for (const agent of agents) press(renderer, `providers-sign-in-start-${agent}`);
+    await act(async () => native.alert.mock.lastCall![2][1]!.onPress!());
     const answer = {
       result: "started",
       way: "device",
@@ -5151,12 +5187,104 @@ describe("Providers in iPhone Settings on the engine", () => {
       code: "pasted",
     });
     press(renderer, "providers-sign-in-start-codex");
-    await act(async () => {});
+    await act(async () => native.alert.mock.lastCall![2][1]!.onPress!());
     expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-code-codex" }))).toBe(
       "CODE-1357",
     );
     // Codex has no Cancel beside its code on the Mac either.
     expect(drawnIds(renderer)).not.toContain("providers-sign-in-cancel-codex");
+    act(() => renderer.unmount());
+  });
+
+  it("#8745: starting another sign-in asks before the page or code shown is dropped, and Keep signing in keeps it", async () => {
+    const started = (agent: string) => ({
+      ...{ result: "started", id: agent, url: "https://sign-in.example.invalid/start" },
+      ...{ expiresAt: Date.now() + 600_000, way: "device", code: `CODE-${agent}` },
+    });
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
+      command.type === "signInAgent" ? started(command.agent) : undefined,
+    );
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOutHere,
+    );
+    press(renderer, "providers-open");
+    native.alert.mockClear();
+    press(renderer, "providers-sign-in-start-codex");
+    await act(async () => {});
+    expect(native.alert).not.toHaveBeenCalled();
+    const code = "providers-sign-in-code-codex";
+    expect(drawnIds(renderer)).toContain(code);
+    send.mockClear();
+
+    press(renderer, "providers-sign-in-start-claude:work");
+    await act(async () => {});
+    const [title, line, choices] = native.alert.mock.lastCall!;
+    expect([title, line, choices.map(({ text }) => text)]).toEqual([
+      "Stop signing in to Codex?",
+      "Its code stops working, and the other sign-in starts.",
+      ["Keep signing in", "Stop and start the other"],
+    ]);
+    expect(choices[0]!.onPress).toBeUndefined();
+    expect(send).not.toHaveBeenCalled();
+    expect(drawnIds(renderer)).toContain(code);
+
+    await act(async () => choices[1]!.onPress!());
+    expect(send.mock.calls.map(([command]) => command)).toEqual([
+      expect.objectContaining({ type: "stopAgentSignIn", agent: "codex" }),
+      expect.objectContaining({ type: "signInAgent", agent: "claude" }),
+    ]);
+    expect(drawnIds(renderer)).not.toContain(code);
+    act(() => renderer.unmount());
+  });
+
+  it("#8745: starting another sign-in asks while the first one's page is still on its way, and not once it was cancelled", async () => {
+    const page = Promise.withResolvers<unknown>();
+    const stopped = Promise.withResolvers<void>();
+    const send = vi.fn((command: BridgeCommand): Promise<unknown> => {
+      if (command.type === "signInAgent" && command.agent === "codex") return page.promise;
+      if (command.type === "stopAgentSignIn") return stopped.promise;
+      return new Promise(() => {});
+    });
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        ...signedOutHere,
+        engineAgents: signedOutHere.engineAgents.map((row) =>
+          row.agent === "codex" ? { ...row, signsInBy: "device" } : row,
+        ) as EngineAgent[],
+      },
+    );
+    press(renderer, "providers-open");
+    native.alert.mockClear();
+    press(renderer, "providers-sign-in-start-codex");
+    press(renderer, "providers-sign-in-start-claude:work");
+    expect(native.alert).toHaveBeenCalledOnce();
+    expect(send.mock.calls.map(([command]) => command.type)).not.toContain("stopAgentSignIn");
+    await act(async () =>
+      page.resolve({
+        ...{ result: "started", id: "s-1", url: "https://sign-in.example.invalid/start" },
+        ...{ expiresAt: Date.now() + 600_000, way: "device", code: "CODE-1357" },
+      }),
+    );
+    expect(drawnIds(renderer)).toContain("providers-sign-in-code-codex");
+
+    native.alert.mockClear();
+    press(renderer, "providers-sign-in-cancel-codex");
+    press(renderer, "providers-sign-in-start-claude:work");
+    expect(native.alert).not.toHaveBeenCalled();
     act(() => renderer.unmount());
   });
 
@@ -6158,7 +6286,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "updating, the bots finishing first",
       update: { phase: "updating", waitsForBots: true },
       title: "Updating Clawtrate on Garden Mac…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress. Update now stops them immediately.",
       buttons: [now],
     },
     {
@@ -6166,7 +6294,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: { phase: "updating", waitsForBots: true },
       state: { connection: { ...managing, status: "reconnecting" } },
       title: "Updating Clawtrate on Garden Mac…",
-      line: "Waiting for the bots to finish before restarting. Updating now stops them.",
+      line: "Waiting up to 10 minutes for runs to finish. The restart stops any runs still in progress.",
       buttons: [],
     },
     {
@@ -6263,6 +6391,25 @@ describe("F-791: Update engine in iPhone Settings", () => {
       buttons: [again],
     },
   ];
+  it("#8743: at the largest text sizes the update sheet's title has lines of its own, under Close", () => {
+    onTestFinished(() => void (native.window.fontScale = 1));
+    for (const [fontScale, direction, title] of [
+      [1, "row", { flex: 1 }],
+      [3.1, "column-reverse", { alignSelf: "stretch" }],
+    ] as const) {
+      native.window.fontScale = fontScale;
+      const view = open(available);
+      press(view.renderer, "engine-update-open");
+      let at = view.renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.testID === "engine-update-heading",
+      );
+      expect(Object.assign({}, ...[at.props.style].flat(9))).toMatchObject(title);
+      do at = at.parent!;
+      while (typeof at.type !== "string");
+      expect(Object.assign({}, ...[at.props.style].flat(9)).flexDirection).toBe(direction);
+      act(() => view.renderer.unmount());
+    }
+  });
   for (const each of cases)
     it(`the sheet, ${each.name}: its words and buttons, and what each button sends`, () => {
       // Opened from the offer, then followed to the case's state, as an update the person asked.

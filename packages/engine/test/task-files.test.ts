@@ -3570,6 +3570,38 @@ describe("a search of a bot's folder by file name", () => {
     expect(READ_SCOPES["bot.workspace.search"]).toBe("operate");
   });
 
+  it("#8860: finds a name whose accents a Mac wrote apart, and goes into no Python environment", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const path = "notes/re\u0301sume\u0301.md";
+    for (const each of [path, ".venv/lib/r\u00e9sum\u00e9.py", "tool/venv/r\u00e9sum\u00e9.py"]) {
+      mkdirSync(join(folder, each, ".."), { recursive: true });
+      writeFileSync(join(folder, each), "");
+    }
+    expect(
+      await read(e.peer, "bot.workspace.search", { botId, query: "R\u00c9SUM\u00c9" }),
+    ).toEqual({
+      hits: [{ path, name: "re\u0301sume\u0301.md" }],
+      complete: true,
+    });
+  });
+
+  it("#8857: for a mention, finds only names, and goes into no hidden folder", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    for (const path of ["ledger/day.md", "src/ledger.md", ".cache/ledger-1.md"]) {
+      mkdirSync(join(folder, path, ".."), { recursive: true });
+      writeFileSync(join(folder, path), "");
+    }
+    const search = (more: object) =>
+      read(e.peer, "bot.workspace.search", { botId, query: "ledger", limit: 1, ...more });
+    expect(await search({ mention: true })).toEqual({
+      hits: [{ path: "src/ledger.md", name: "ledger.md" }],
+      complete: true,
+    });
+    expect(await search({})).toMatchObject({ complete: false });
+  });
+
   it("#6745: finds a file by its folder and by the folder and name shown, and nothing it left out", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);

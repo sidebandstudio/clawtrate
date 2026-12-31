@@ -2634,7 +2634,10 @@ export type DiscoveryState = {
   error: string | null;
   /** The gateway's own words for the failure, when `error` says it plainly; null otherwise. */
   detail: string | null;
-  /** True when the gateway reported more tasks than the client loaded. */
+  /**
+   * True when the gateway reported more tasks than the client loaded. On an engine the others are on
+   * their way then: `status` is `loading` and `tasksRead` null until they came.
+   */
   partial: boolean;
   /** Where the task list shown was read (`ReadStamp`); null before the first list. */
   tasksRead: ReadStamp | null;
@@ -3249,6 +3252,8 @@ export interface GoogleBotAccess {
    * all. The Ask on drafts that is left once sending is turned off counts as none: it allows nothing.
    */
   stored: boolean;
+  /** It can use none of it until the engine can open its settings file, and all of it stays as set. */
+  paused?: true;
 }
 
 export interface ConnectionsState {

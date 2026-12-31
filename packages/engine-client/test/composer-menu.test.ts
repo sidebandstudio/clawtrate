@@ -1,11 +1,14 @@
 // The composer's "@" and "/" menus through the session, against a real engine in this process.
 import type { ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it } from "vitest";
+import { menuRowsOf } from "@clawtrate/core";
 import { NOT_CONNECTED } from "../src/index.ts";
 import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
 
 const atMenu = (me: Peer, query?: string) =>
-  me.apply({ type: "readComposerMenu", key: null, trigger: "@", ...(query ? { query } : {}) });
+  me
+    .apply({ type: "readComposerMenu", key: null, trigger: "@", ...(query ? { query } : {}) })
+    .then(menuRowsOf);
 
 const row = (name: string) => ({
   kind: "bot",
@@ -72,7 +75,9 @@ describe("the composer's menus on the engine", () => {
     ];
 
     const slashMenu = (me: Peer, key: string, query?: string) =>
-      me.apply({ type: "readComposerMenu", key, trigger: "/", ...(query ? { query } : {}) });
+      me
+        .apply({ type: "readComposerMenu", key, trigger: "/", ...(query ? { query } : {}) })
+        .then(menuRowsOf);
     const names = async (me: Peer, key: string, query?: string) =>
       (await slashMenu(me, key, query)).map((row) => row.name);
     const reads = (me: Peer) =>

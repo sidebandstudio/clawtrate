@@ -256,6 +256,11 @@ export const FIRST_RUN_WORDS = {
   codeRefused: "That code didn't work. Open the sign-in page again for a new one.",
   deviceStart: "Sign in with a code on OpenAI's page.",
   deviceLine: "Enter this code on OpenAI's page.",
+  /** Before another sign-in takes the place of one whose page or code shows. */
+  stopSigningIn: (name: string) => `Stop signing in to ${name}?`,
+  stopSigningInLine: "Its code stops working, and the other sign-in starts.",
+  keepSigningIn: "Keep signing in",
+  stopAndSignIn: "Stop and start the other",
   /** Before the code, where the agent has to be told: with `SIGN_IN_ACCOUNTS`, a button each. */
   signInHow: (name: string) => `How do you sign in to ${name}?`,
   /** The program has no key store on the computer to keep a sign-in in. */

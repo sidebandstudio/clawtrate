@@ -273,7 +273,7 @@ export function NewTask({
           )}
         </ScrollView>
       </View>
-      <KeyboardPadding automaticOffset={navBar}>
+      <KeyboardPadding automaticOffset={navBar} style={{ flexShrink: 1 }}>
         {others ? (
           <OthersChat bar={others} stop={null} onNewChat={undefined} onMark={onOwnMark} />
         ) : writes && bot.cantChat ? (

@@ -7,6 +7,11 @@
 /** How long the engine waits for runs to finish before restarting for an update. */
 export const UPDATE_BOT_WAIT_MINUTES = 10;
 
+/** `now`: Update now is offered beside it. */
+export const updateWaits = (now: boolean): string =>
+  `Waiting up to ${UPDATE_BOT_WAIT_MINUTES} minutes for runs to finish. The restart stops any runs still in progress.` +
+  (now ? " Update now stops them immediately." : "");
+
 export const UPDATE_REASONS = {
   "no-feed": "Couldn't reach the update server.",
   "bad-signature":
@@ -33,6 +38,10 @@ export const updateTooOld = (on: string) =>
 
 export const updateUnsupported = (on: string) =>
   `Clawtrate ${on} can't start its updater. Update it the way it was installed.`;
+
+/** Of the desktop app's own engine, which is part of the app there. `at`: " on mini-2", or nothing. */
+export const updatedByApp = (at: string): string => `The Clawtrate app${at} updates it.`;
+export const UPDATE_THE_APP = "Update the app there.";
 
 /** `on`: "on mini-2". */
 export const updateFileKept = (on: string): string =>

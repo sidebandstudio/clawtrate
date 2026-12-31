@@ -388,10 +388,18 @@ function Folder({
 }) {
   const { send, redact, engine } = useRuntime();
   const [sort, setSort] = useState<Sort>("name");
-  const load = useCallback(
-    () => send({ type: "listWorkspace", botId: bot.id, path, offset: 0 }),
-    [send, bot.id, path],
-  );
+  // How many entries were on screen, also before a file here was opened: read again, the folder is
+  // read as far.
+  const loaded = useRef(pages.get(path)?.page.entries.length ?? 0);
+  const load = useCallback(async () => {
+    const read = (offset: number) => send({ type: "listWorkspace", botId: bot.id, path, offset });
+    let page = await read(0);
+    while (page.nextOffset < page.totalEntries && page.entries.length < loaded.current) {
+      const next = await read(page.nextOffset);
+      page = { ...next, entries: [...page.entries, ...next.entries] };
+    }
+    return page;
+  }, [send, bot.id, path]);
   const folder = useFileRead<WorkspacePage>(
     preview ? { ...scope, connectedAt: null } : scope,
     load,
@@ -400,8 +408,9 @@ function Folder({
   const cached = pages.get(path);
   const page = preview && cached?.connectedAt === scope.connectedAt ? cached.page : folder.value;
   useLayoutEffect(() => {
-    if (!preview && folder.value && folder.readOn !== null)
-      pages.set(path, { connectedAt: folder.readOn, page: folder.value });
+    if (preview || !folder.value || folder.readOn === null) return;
+    pages.set(path, { connectedAt: folder.readOn, page: folder.value });
+    loaded.current = folder.value.entries.length;
   }, [folder.readOn, folder.value, pages, path, preview]);
   const online = scope.connectedAt !== null;
   const marks = workspaceMarks(list, changeMarks(transcript));
