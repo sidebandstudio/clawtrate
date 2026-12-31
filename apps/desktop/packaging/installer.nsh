@@ -74,6 +74,8 @@
 ; copy runs, however and by whoever it was started. PowerShell is needed only to find and close it.
 !include "getProcessInfo.nsh"
 Var pid
+; Set once a search has found the copy running.
+Var clawtrateSeen
 
 ; The folder is data in a variable, never part of the command. PowerShell holds each process open
 ; while it checks the path and the owner and stops it, so a reused ID can't select another one. One
@@ -105,8 +107,12 @@ Var pid
   Pop ${_RETURN}
   ${if} ${_RETURN} == 3
     StrCpy ${_RETURN} 1
-  ${elseif} ${_RETURN} != 0
+  ${elseif} ${_RETURN} == 0
+    StrCpy $clawtrateSeen 1
+  ${elseif} ${_RETURN} == 4
     Goto clawtrateAsk
+  ${else}
+    Goto clawtrateUnknown
   ${endIf}
 !macroend
 
@@ -179,6 +185,7 @@ Var pid
 
 ; The middle is the template's _CHECK_APP_RUNNING, with the two steps above in place of its own.
 !macro customCheckAppRunning
+  StrCpy $clawtrateSeen ""
   ${if} ${isUpdated}
     ; The app's own quit can take twelve seconds.
     !insertmacro CLAWTRATE_WAIT_CLOSED 30 $R0
@@ -252,7 +259,33 @@ Var pid
 
   ; The search found nothing, or what it found is closed. Only a program still in use says otherwise.
   !insertmacro CLAWTRATE_WAIT_CLOSED 10 $R0
-  StrCmp $R0 1 0 clawtrateClosed
+  StrCmp $R0 1 clawtrateAsk clawtrateClosed
+
+  ; The search couldn't tell. A silent uninstall for every user looks here before Windows asks for an
+  ; administrator. It then starts itself again with those rights and looks once more, so that look
+  ; decides. Without the rights it ends there, and nothing was removed.
+  clawtrateUnknown:
+  !ifdef BUILD_UNINSTALLER
+    !insertmacro CLAWTRATE_IN_USE $R0
+    ReadRegStr $R1 HKLM "${INSTALL_REGISTRY_KEY}" InstallLocation
+    ; As the template chooses: with an install of the person's own it removes that one, without
+    ; asking for an administrator, unless it was told which.
+    ReadRegStr $R2 HKCU "${INSTALL_REGISTRY_KEY}" InstallLocation
+    ${if} ${isForAllUsers}
+      StrCpy $R2 ""
+    ${endIf}
+    ${if} ${isForCurrentUser}
+      StrCpy $R2 "/currentuser"
+    ${endIf}
+    ${if} $clawtrateSeen == ""
+    ${andIf} ${Silent}
+    ${andIfNot} ${UAC_IsAdmin}
+    ${andIf} $R0 == 2
+    ${andIf} $R1 == $INSTDIR
+    ${andIf} $R2 == ""
+      Goto clawtrateClosed
+    ${endIf}
+  !endif
   clawtrateAsk:
     MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(appCannotBeClosed)" /SD IDCANCEL IDRETRY clawtrateRetry
   clawtrateCancel:

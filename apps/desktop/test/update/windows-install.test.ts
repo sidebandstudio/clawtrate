@@ -191,7 +191,7 @@ it("#4970: an installer that can't tell asks for a manual quit, and a silent one
   // A failed or stuck search never means that nothing runs, and nothing is ended by name alone.
   expect(macro(nsh, "CLAWTRATE_POWERSHELL")).toContain("nsExec::Exec /TIMEOUT=60000 ");
   expect(macro(nsh, "CLAWTRATE_FIND_PROCESS")).toMatch(
-    /\$\{if\} \$\{_RETURN\} == 3\s+StrCpy \$\{_RETURN\} 1\s+\$\{elseif\} \$\{_RETURN\} != 0\s+Goto clawtrateAsk/,
+    /\$\{if\} \$\{_RETURN\} == 3\s+StrCpy \$\{_RETURN\} 1\s+\$\{elseif\} \$\{_RETURN\} == 0\s+StrCpy \$clawtrateSeen 1\s+\$\{elseif\} \$\{_RETURN\} == 4\s+Goto clawtrateAsk\s+\$\{else\}\s+Goto clawtrateUnknown/,
   );
   expect(macro(nsh, "CLAWTRATE_KILL_PROCESS")).toContain("StrCmp $R0 0 +2\n    Goto clawtrateAsk");
   expect(nsh).not.toMatch(/!insertmacro (?:FIND|KILL)_PROCESS|taskkill|tasklist/i);
@@ -201,7 +201,7 @@ it("#4970: an installer that can't tell asks for a manual quit, and a silent one
     expect(line).toContain("nsExec::Exec /TIMEOUT=60000 ");
   // Once the search finds nothing, a program still in use asks too. Retry waits for the quit.
   expect(check).toMatch(
-    /\n {2}!insertmacro CLAWTRATE_WAIT_CLOSED 10 \$R0\s+StrCmp \$R0 1 0 clawtrateClosed\s+clawtrateAsk:\s+MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION "\$\(appCannotBeClosed\)" \/SD IDCANCEL IDRETRY clawtrateRetry\s+clawtrateCancel:\s+!insertmacro CLAWTRATE_STOP "Clawtrate may still be open, so nothing was changed\. Quit Clawtrate, then try again\."\s+clawtrateRetry:\s+!insertmacro CLAWTRATE_WAIT_CLOSED 10 \$R0\s+StrCmp \$R0 1 clawtrateAsk\s+StrCmp \$R0 2 clawtrateSearch\s+clawtrateClosed:\n$/,
+    /\n {2}!insertmacro CLAWTRATE_WAIT_CLOSED 10 \$R0\s+StrCmp \$R0 1 clawtrateAsk clawtrateClosed\n[\s\S]*\n {2}clawtrateAsk:\s+MessageBox MB_RETRYCANCEL\|MB_ICONEXCLAMATION "\$\(appCannotBeClosed\)" \/SD IDCANCEL IDRETRY clawtrateRetry\s+clawtrateCancel:\s+!insertmacro CLAWTRATE_STOP "Clawtrate may still be open, so nothing was changed\. Quit Clawtrate, then try again\."\s+clawtrateRetry:\s+!insertmacro CLAWTRATE_WAIT_CLOSED 10 \$R0\s+StrCmp \$R0 1 clawtrateAsk\s+StrCmp \$R0 2 clawtrateSearch\s+clawtrateClosed:\n$/,
   );
   // Without the right to write the program, its answer says nothing: the search decides.
   expect(macro(nsh, "CLAWTRATE_IN_USE")).toMatch(/\$2 == 5\s+StrCpy \$\{_RETURN\} 2\n/);
@@ -213,6 +213,49 @@ it("#4970: an installer that can't tell asks for a manual quit, and a silent one
   );
   expect(nsis("installSection.nsh")).toMatch(
     /!insertmacro CHECK_APP_RUNNING[\s\S]*!insertmacro uninstallOldVersion SHELL_CONTEXT[\s\S]*!insertmacro installApplicationFiles/,
+  );
+});
+
+it("#4970: only a silent uninstall for every user, without an administrator, leaves an unknown answer to the uninstaller Windows starts next", () => {
+  const block =
+    /\n {2}clawtrateUnknown:\n {2}!ifdef BUILD_UNINSTALLER\n([\s\S]*?) {2}!endif\n {2}clawtrateAsk:/.exec(
+      macro(include(), "customCheckAppRunning")!,
+    )![1]!;
+  // What each line of the one question before the way on asks, all of them joined by "and".
+  const [, question] = /((?:^ {4}\$\{\w+\} .*\n)+) {6}Goto clawtrateClosed\n/m.exec(block)!;
+  const facts = {
+    '${if} $clawtrateSeen == ""': "no search found the copy running",
+    "${andIf} ${Silent}": "silent",
+    "${andIfNot} ${UAC_IsAdmin}": "not an administrator",
+    "${andIf} $R0 == 2": "the file denied",
+    "${andIf} $R1 == $INSTDIR": "registered for every user",
+    '${andIf} $R2 == ""': "this uninstall is for every user",
+  };
+  const asked = question!
+    .trimEnd()
+    .split("\n")
+    .map((line) => line.trim());
+  const goesOn = (missing?: string) =>
+    asked.every((line) => {
+      expect(Object.keys(facts)).toContain(line);
+      return facts[line as keyof typeof facts] !== missing;
+    });
+  expect(goesOn()).toBe(true);
+  for (const fact of Object.values(facts)) expect(goesOn(fact), `without: ${fact}`).toBe(false);
+  // What those registers hold.
+  expect(block).toMatch(
+    /!insertmacro CLAWTRATE_IN_USE \$R0\s+ReadRegStr \$R1 HKLM "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation\n/,
+  );
+  expect(block).toMatch(
+    /ReadRegStr \$R2 HKCU "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation\s+\$\{if\} \$\{isForAllUsers\}\s+StrCpy \$R2 ""\s+\$\{endIf\}\s+\$\{if\} \$\{isForCurrentUser\}\s+StrCpy \$R2 "\/currentuser"\s+\$\{endIf\}/,
+  );
+  // The template then asks for an administrator and ends this run whatever the answer, before
+  // anything is removed. The run with those rights is silent too, and looks first.
+  expect(nsis("multiUser.nsh")).toMatch(
+    /!ifdef BUILD_UNINSTALLER\s+\$\{IfNot\} \$\{UAC_IsAdmin\}\s+ShowWindow \$HWNDPARENT \$\{SW_HIDE\}\s+!insertmacro UAC_RunElevated\s+Quit\s+\$\{endif\}/,
+  );
+  expect(nsis("uninstaller.nsh")).toMatch(
+    /Function un\.onInit[\s\S]*\$\{If\} \$\{Silent\}\s+call un\.checkAppRunning[\s\S]*!insertmacro initMultiUser[\s\S]*Section "un\./,
   );
 });
 
