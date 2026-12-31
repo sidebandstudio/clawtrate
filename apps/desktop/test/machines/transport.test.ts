@@ -330,6 +330,74 @@ describe("known", () => {
   });
 });
 
+describe("this computer's public key for Add", () => {
+  const first = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB";
+  const second = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC";
+  const fingerprint =
+    "SHA256:" +
+    createHash("sha256")
+      .update(
+        Buffer.from(
+          "AAAAC3NzaC1lZDI1NTE5AAAAIAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC",
+          "base64",
+        ),
+      )
+      .digest("base64")
+      .slice(0, -1);
+  const settings = "identityfile ~/.ssh/first\nidentityfile ~/.ssh/studio\nidentityagent none\n";
+
+  it("#8738: several files give only the key SSH offered first, without its path or comment", async () => {
+    const { fake, transport } = setUp();
+    const dir = join(fake.home, ".ssh");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "first.pub"), first);
+    writeFileSync(join(dir, "studio.pub"), second + " personal comment\r\n");
+    expect(await transport.publicIdentity!(settings, fingerprint, call)).toEqual({
+      line: second,
+      file: "studio.pub",
+    });
+    expect(fake.calls()).toEqual([
+      {
+        program: "ssh-keygen",
+        args: ["-l", "-E", "sha256", "-f", "-"],
+        input: second + "\n",
+      },
+    ]);
+  });
+
+  it("#8738: an agent offer without a file copies only the matching public line", async () => {
+    const fake = fakes(["ssh-add", "ssh-keygen"]);
+    const env = {
+      ...fake.env(),
+      FAKE_SSH_ADD: JSON.stringify({ stdout: first + "\n" + second + " comment\n" }),
+    };
+    const transport = machineTransport({ env, home: fake.home });
+    expect(await transport.publicIdentity!("", fingerprint, call, true)).toEqual({ line: second });
+    expect(fake.calls().map(({ program }) => program)).toEqual(["ssh-add", "ssh-keygen"]);
+  });
+
+  it("#8738: a missing public file or one holding something else never supplies a key", async () => {
+    const { fake, transport } = setUp();
+    const dir = join(fake.home, ".ssh");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "studio"), second);
+    const read = () => transport.publicIdentity!(settings, fingerprint, call);
+    expect(await read()).toBeNull();
+    for (const text of [
+      "other text",
+      "-----BEGIN PRIVATE KEY-----",
+      first,
+      "ssh-ed25519 junk",
+      second + "\n" + first,
+      "command=example " + second,
+    ]) {
+      writeFileSync(join(dir, "studio.pub"), text);
+      expect(await read()).toBeNull();
+    }
+    expect(fake.calls()).toEqual([]);
+  });
+});
+
 describe("a new computer's key", () => {
   const BLOB = Buffer.from("a made-up key of the box, long enough").toString("base64");
   const LINE = `box.example ssh-ed25519 ${BLOB}`;

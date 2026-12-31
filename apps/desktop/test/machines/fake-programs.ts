@@ -110,7 +110,8 @@ function proceed() {
 }
 function keygen() {
   if (args.includes("-l")) {
-    const [host, type, blob] = readFileSync(args[args.indexOf("-f") + 1], "utf8").trim().split(" ");
+    const path = args[args.indexOf("-f") + 1];
+    const [host, type, blob] = path === "-" ? ["stdin", ...input.trim().split(" ")] : readFileSync(path, "utf8").trim().split(" ");
     const print = createHash("sha256").update(Buffer.from(blob, "base64")).digest("base64").replace(/=+$/, "");
     process.stdout.write("256 SHA256:" + print + " " + host + " (" + type.replace("ssh-", "").toUpperCase() + ")\n");
     return;

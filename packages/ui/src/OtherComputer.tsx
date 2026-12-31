@@ -1249,10 +1249,12 @@ const CheckSsh = createContext<((target: string) => void) | undefined>(undefined
  */
 export function SshChoices({
   target,
+  primaryCode = target === undefined,
   onCheck,
   onConnected,
 }: {
   target?: string | undefined;
+  primaryCode?: boolean;
   onCheck?: ((target: string) => void) | undefined;
   onConnected?: (() => void) | undefined;
 }) {
@@ -1269,7 +1271,7 @@ export function SshChoices({
       <button
         type="button"
         className="button"
-        data-variant={target === undefined ? "primary" : undefined}
+        data-variant={primaryCode ? "primary" : undefined}
         onClick={() => open("", onConnected)}
       >
         {MACHINE_WORDS.connectByCode}

@@ -2713,7 +2713,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           const { onCheck } = watching;
           try {
             const refused = await trusted(name, held, trust, signal);
-            const asks = { signal, onCheck, ...asksFor(name, by) };
+            const asks = { signal, onCheck, forAdd: staying === undefined, ...asksFor(name, by) };
             const reached = refused ?? (await reach(transport, name, asks));
             note("reach", reached);
             if (reached.state !== "reached") return false;

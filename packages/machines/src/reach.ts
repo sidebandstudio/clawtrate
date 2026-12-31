@@ -106,6 +106,8 @@ export async function reach(
   options: {
     signal?: StopSignal;
     onCheck?: (link: string | null) => void;
+    /** Only a person adding a computer here can copy a local public key. */
+    forAdd?: boolean;
     /** Asks for the key of a host that isn't known, and is given what `keepKey` keeps of it. */
     onNewKey?: (key: NewKey) => void;
   } = {},
@@ -121,7 +123,11 @@ export async function reach(
   const { user, hostName, port } = settings;
   if (user === "root") return { state: "root" };
 
-  const proof = await box.run(TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal, onCheck));
+  // Add needs the order of actual offers, including keys held by the agent. Ask on the
+  // sign-in itself so a refusal never costs another connection.
+  const call = callOptions(TRUE_TIMEOUT_MS, signal, onCheck);
+  const detailed = options.forAdd ? box.triedKeys(TRUE_COMMAND, call) : null;
+  const proof = await (detailed ?? box.run(TRUE_COMMAND, call));
   answered(proof, onCheck);
   if (proof.timedOut) return { state: "unreachable" };
   if (!isWhole(proof)) return { state: "ssh-failed" };
@@ -168,10 +174,19 @@ export async function reach(
       // An agent or a security key may have asked the person, who said no or wasn't there. Another
       // try would ask again.
       if (said.includes(SIGNING_FAILED)) return failure;
-      const tried = await box.triedKeys(TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal));
+      const tried = options.forAdd
+        ? proof
+        : await box.triedKeys(TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal));
       const locked =
-        tried !== null && isWhole(tried) && tried.code === SSH_FAILED && keyLocked(tried.stderr);
-      return locked ? { ...failure, why: "passphrase" } : failure;
+        (!options.forAdd || detailed !== null) &&
+        tried !== null &&
+        isWhole(tried) &&
+        tried.code === SSH_FAILED &&
+        keyLocked(tried.stderr);
+      if (locked) return { ...failure, why: "passphrase" };
+      if (!options.forAdd || said.includes(KEY_ACCEPTED) || said.includes(SSH_KEY_REFUSED))
+        return failure;
+      return addRefusal(transport, settings, resolved.stdout, said, detailed !== null, signal);
     }
     if (failure.state !== "ssh-failed" || !failure.hostKey) return failure;
     if (revoked) return { ...failure, ...revoked };
@@ -188,6 +203,56 @@ export async function reach(
   if (key === null) return { state: "host-unknown", why: "unread" };
   onNewKey(key);
   return { state: "host-unknown", key: { type: key.type, fingerprint: key.fingerprint } };
+}
+
+/** Only the final refusal for the resolved account. Never take a user or file from a banner. */
+async function addRefusal(
+  transport: Transport,
+  settings: Resolved,
+  config: string,
+  said: string,
+  detailed: boolean,
+  signal?: StopSignal,
+): Promise<ReachFailure> {
+  const failure = { state: "sign-in-failed" } as const;
+  const { user, hostName } = settings;
+  const last = said.trimEnd().split("\n").at(-1) ?? "";
+  const denied =
+    /^(?:([^@ ]+)@([^ ]+): )?Permission denied \(([a-z0-9@.-]+(?:,[a-z0-9@.-]+)*)\)\.?$/.exec(last);
+  if (!denied) return failure;
+  if (
+    denied[1] === undefined
+      ? settings.proxyJump || settings.proxyCommand
+      : denied[1] !== user || denied[2]?.toLowerCase() !== hostName.toLowerCase()
+  )
+    return failure;
+  const methods = denied[3]?.split(",") ?? [];
+  if (!methods.includes("publickey")) return failure;
+  if (methods.length > 1) return { ...failure, why: "other-methods" };
+
+  const stopped = { ...failure, why: "keys-only", user } as const;
+  const start = said.lastIndexOf("debug1: Next authentication method: publickey");
+  if (!detailed || start < 0) return { ...stopped, identity: "unavailable" };
+  const attempts = said.slice(start);
+  const offered = /^debug1: Offering public key: (.+)$/m.exec(attempts)?.[1];
+  if (!offered) {
+    const none =
+      attempts.includes("debug1: No more authentication methods to try.") &&
+      !/debug1: Offering |Load key |sign_and_send_pubkey:/.test(attempts);
+    return { ...stopped, identity: none ? "none" : "unavailable" };
+  }
+  const fingerprint =
+    / (SHA256:[A-Za-z0-9+/]{43})(?: (?:explicit|agent|authenticator|token))*$/.exec(offered)?.[1];
+  const key =
+    fingerprint && transport.publicIdentity
+      ? await transport.publicIdentity(
+          config,
+          fingerprint,
+          callOptions(5_000, signal),
+          offered.endsWith(" agent"),
+        )
+      : null;
+  return { ...stopped, identity: key ?? "unavailable" };
 }
 
 /** What `ssh` looks a host up by: with a host key alias, the alias alone, without the port. */

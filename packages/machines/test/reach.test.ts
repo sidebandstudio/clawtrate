@@ -237,6 +237,97 @@ describe("reach", () => {
     expect(await reach(fakeTransport(failing(denied)), "box")).toEqual({ state: "sign-in-failed" });
   });
 
+  describe("Add a computer after SSH refused a key", () => {
+    const first = "SHA256:" + "A".repeat(43);
+    const second = "SHA256:" + "B".repeat(43);
+    const identity = {
+      line: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+      file: "studio.pub",
+    };
+    const add = async (
+      methods: string,
+      offers: string[],
+      end = "",
+      who = "sam@studio.example.com",
+    ) => {
+      const stderr = [
+        "debug1: Next authentication method: publickey",
+        ...offers.map(
+          (fingerprint) => "debug1: Offering public key: example ED25519 " + fingerprint,
+        ),
+        "debug1: No more authentication methods to try.",
+        who + ": Permission denied (" + methods + ").",
+        end,
+      ].join("\r\n");
+      const transport = fakeTransport({ ...ALL_GOOD, triedKeys: { code: 255, stderr } });
+      const requests: string[] = [];
+      transport.publicIdentity = async (settings, fingerprint) => {
+        expect(settings).toBe(RESOLVED);
+        requests.push(fingerprint);
+        return identity;
+      };
+      const result = await reach(transport, "studio", { forAdd: true });
+      expect(transport.calls.map((call) => call.method)).toEqual(["resolve", "triedKeys", "known"]);
+      return { result, requests };
+    };
+
+    it("#8738: a computer taking only keys gets the first of several offers on the original attempt", async () => {
+      expect(await add("publickey", [first + " explicit agent", second])).toEqual({
+        result: { state: "sign-in-failed", why: "keys-only", user: "sam", identity },
+        requests: [first],
+      });
+    });
+
+    it("#8738: another accepted method keeps the ordinary retry without looking up a key", async () => {
+      for (const methods of ["publickey,password", "keyboard-interactive,publickey"])
+        expect(await add(methods, [first])).toEqual({
+          result: { state: "sign-in-failed", why: "other-methods" },
+          requests: [],
+        });
+    });
+
+    it("#8738: no offered key leaves Add with a code and no public line", async () => {
+      expect(await add("publickey", [])).toEqual({
+        result: { state: "sign-in-failed", why: "keys-only", user: "sam", identity: "none" },
+        requests: [],
+      });
+    });
+
+    it("#8738: an unverified first offer never substitutes a later key", async () => {
+      expect(await add("publickey", ["unreadable", second])).toEqual({
+        result: { state: "sign-in-failed", why: "keys-only", user: "sam", identity: "unavailable" },
+        requests: [],
+      });
+    });
+
+    it("#8738: Add keeps a locked key's advice without a second sign-in", async () => {
+      const transport = fakeTransport({
+        ...ALL_GOOD,
+        triedKeys: {
+          code: 255,
+          stderr: [
+            "debug1: Server accepts key: example",
+            "debug1: No more authentication methods to try.",
+            "sam@studio.example.com: Permission denied (publickey).",
+          ].join("\n"),
+        },
+      });
+      expect(await reach(transport, "studio", { forAdd: true })).toEqual({
+        state: "sign-in-failed",
+        why: "passphrase",
+      });
+      expect(methods(transport)).toEqual(["resolve", "triedKeys", "known"]);
+    });
+
+    it("#8738: a banner or a jump host's refusal cannot choose a key", async () => {
+      for (const reply of [
+        await add("publickey", [first], "Connection closed"),
+        await add("publickey", [first], "", "sam@gate"),
+      ])
+        expect(reply).toEqual({ result: { state: "sign-in-failed" }, requests: [] });
+    });
+  });
+
   describe("a refused sign-in on a Mac or Windows", () => {
     const DENIED = "sam@box: Permission denied (publickey).\r\n";
     const KEY = "C:\\\\Users\\\\sam/.ssh/id_ed25519";
