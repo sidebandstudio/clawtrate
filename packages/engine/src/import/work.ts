@@ -1172,7 +1172,11 @@ export function importEffectHandlers(options: {
             break;
           }
           if (next.done) {
-            if (isFull(1)) flush();
+            // Its last full page is a commit like the others: the engine can close before the line.
+            if (isFull(1)) {
+              flush();
+              continue;
+            }
             // A rewritten file can end the read early with the exact count already recorded.
             whole = !chat.skipped.some((entry) => entry.interrupted);
             break;
