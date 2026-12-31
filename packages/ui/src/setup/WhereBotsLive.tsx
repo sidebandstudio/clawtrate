@@ -111,8 +111,8 @@ function Button({
  * Panel 1: the machines found, this computer, and another machine. Nothing is picked, except this
  * computer where no other to use was found (`alone`), and except for an install that connected to an
  * OpenClaw gateway (`before`): the gateway's machine comes first, ready to press. One that isn't
- * found goes to Add a machine with its name filled in; one running Windows stays as it is, and this
- * computer comes first, ready to press.
+ * found goes to Add a machine with its name filled in; one running Windows keeps its row, with a
+ * setup code as its way on, and this computer comes first, ready to press.
  */
 export function MachinesList({
   here,
@@ -124,6 +124,7 @@ export function MachinesList({
   onAdd,
   onThisMac,
   onAnother,
+  onSetupCode,
   onSkip,
 }: {
   here: string;
@@ -137,6 +138,7 @@ export function MachinesList({
   onAdd: (name: string) => void;
   onThisMac: () => void;
   onAnother: () => void;
+  onSetupCode: () => void;
   onSkip: () => void;
 }) {
   const match = before?.at === "host" ? gatewayMachine(before.host, found) : null;
@@ -204,8 +206,9 @@ export function MachinesList({
         ))}
         {!hereFirst && hereRow}
         {windows.map((each) => (
-          <li key={each.name} className="fr-agent" data-machine={each.name} data-off="">
-            <div className="fr-row">
+          <li key={each.name} className="fr-agent" data-machine={each.name}>
+            {/* Its line is long: at phone width the button goes under it. */}
+            <div className="fr-row" data-long-name="">
               <Mark>
                 <ServerIcon />
               </Mark>
@@ -213,6 +216,7 @@ export function MachinesList({
                 <p className="fr-name">{each.name}</p>
                 <p className="fr-line">{W.windows}</p>
               </div>
+              <Button onClick={onSetupCode}>{W.connectByCode}</Button>
             </div>
           </li>
         ))}
@@ -240,9 +244,9 @@ export function MachinesList({
 
 /**
  * Panel 4: the machine's SSH name, or a setup code. `said`: under the field, a refusal of the name
- * (its ring in the error colour), or plain words for a machine Clawtrate can't run bots on. Either
- * way Add is greyed until the name changes. `busy`: why Add started nothing while another change
- * runs, which leaves Add to press again.
+ * (its ring in the error colour), or plain words for a machine Clawtrate can't set up over SSH.
+ * Either way Add is greyed until the name changes. `busy`: why Add started nothing while another
+ * change runs, which leaves Add to press again.
  */
 export function AddMachine({
   name,
@@ -776,6 +780,7 @@ export function WhereBotsLive({
                 openSetupCode("", undefined, undefined, overSsh);
               else overSsh();
             }}
+            onSetupCode={() => openSetupCode()}
             onSkip={onClose}
           />
         </Dialog>

@@ -46,6 +46,18 @@ const page = (run: MachineRun, here = "this Mac") => {
   );
 };
 
+it("#8835: a Windows computer is said to connect with a setup code, not over SSH, and never as one that can't run bots", () => {
+  const run = { ...stopped({ look: { state: "windows" } }), name: "gamebox" };
+  const said = stopWords(run, stoppedAt(run)!, "this Mac", false);
+  expect(said).toEqual({
+    title:
+      "gamebox runs Windows, so it connects with a setup code from Clawtrate there, not over SSH.",
+    field: "said",
+  });
+  // Its row in the list says the same.
+  expect(`gamebox ${W.windows}`.replace("Runs", "runs")).toBe(said.title);
+});
+
 describe("a run's results on the page", () => {
   it("#7174: a refused sign-in offers to check the name and user or use a code before Other ways", () => {
     for (const state of ["sign-in-failed", "ssh-failed"] as const) {

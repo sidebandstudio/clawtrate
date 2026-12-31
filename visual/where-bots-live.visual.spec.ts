@@ -481,7 +481,11 @@ for (const theme of ["dark", "light"] as const) {
         await expect(shown.getByText("Found in your SSH settings")).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use studio" })).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use this Mac" })).toBeVisible();
-        await expect(shown.getByText("Clawtrate can't run bots on Windows yet.")).toBeVisible();
+        await expect(
+          shown.getByText(
+            "Runs Windows, so it connects with a setup code from Clawtrate there, not over SSH.",
+          ),
+        ).toBeVisible();
         await expect(shown.getByRole("button", { name: "Use gamebox" })).toHaveCount(0);
         // Several to choose from: none is picked for the person.
         await expect(mainButtons(page)).toHaveCount(0);
@@ -519,8 +523,34 @@ for (const theme of ["dark", "light"] as const) {
           FOUND.filter((each) => each.windows),
           theme,
         );
-        await expect(shown.locator('[data-machine="gamebox"]')).toHaveAttribute("data-off", "");
+        await expect(shown.locator('[data-machine="gamebox"]')).toBeVisible();
         await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
+      });
+
+      test("#8835: a Windows computer connects with a setup code, from its own row", async ({
+        page,
+      }) => {
+        const shown = await open(page, FOUND, theme);
+        const row = shown.locator('[data-machine="gamebox"]');
+        const way = row.getByRole("button", { name: "Connect with a code" });
+        if (size.name === "phone") {
+          // Beside the button, its line would be squeezed to a few words a line.
+          const words = (await row.locator(".fr-grow").boundingBox())!;
+          expect((await way.boundingBox())!.y).toBeGreaterThanOrEqual(words.y + words.height);
+        }
+        await way.click();
+        const sheet = page.getByRole("dialog", { name: "Connect to another computer" });
+        await expect(sheet.getByRole("textbox", { name: "Setup code" })).toBeFocused();
+        await sheet.getByRole("button", { name: "Where do I get one?" }).click();
+        await expect(sheet.getByTestId("other-where")).toContainText(
+          "In Connect a phone or computer, press Make a code, then Copy code.",
+        );
+        // Nothing was dialled, and nothing sends the person to a download.
+        expect(await calls(page)).toEqual([{ type: "machinesFound" }]);
+        await expect(sheet.getByText("clawtrate.dev")).toHaveCount(0);
+        await page.keyboard.press("Escape");
+        await expect(sheet).toHaveCount(0);
+        await expect(way).toBeFocused();
       });
 
       test("#5255: while it still looks for machines, this Mac isn't picked yet", async ({
@@ -854,7 +884,7 @@ test.describe("Where your bots live: each other stopped state, dark, at 1440", (
     );
     const said = page.getByTestId("add-machine");
     await expect(said.getByRole("status")).toHaveText(
-      "gamebox runs Windows. Clawtrate can't run bots on Windows yet.",
+      "gamebox runs Windows, so it connects with a setup code from Clawtrate there, not over SSH.",
     );
     await expect(said.getByRole("alert")).toHaveCount(0);
     await expect(said.getByRole("textbox")).not.toHaveAttribute("aria-invalid");
@@ -1087,7 +1117,7 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
         await expect(offline).toContainText("Not online right now.");
         await expect(offline.getByRole("button", { name: "Use old-mini" })).toBeVisible();
         await expect(shown.locator('[data-machine="garden-pc"]')).toContainText(
-          "Clawtrate can't run bots on Windows yet.",
+          "Runs Windows, so it connects with a setup code from Clawtrate there, not over SSH.",
         );
         await expect(shown.getByText("attic.elsewhere.ts.net", { exact: true })).toBeVisible();
         if (size.name === "phone") {
@@ -1206,8 +1236,9 @@ test.describe("Where your bots live, after an OpenClaw gateway", () => {
       await expect(firstRow(page)).toHaveAttribute("data-machine", "here");
       await expect(mainButtons(page)).toHaveText(["Use this Mac"]);
       const windows = shown.locator('[data-machine="gamebox"]');
-      await expect(windows).toHaveAttribute("data-off", "");
-      await expect(windows).toContainText("Clawtrate can't run bots on Windows yet.");
+      await expect(windows).toContainText(
+        "Runs Windows, so it connects with a setup code from Clawtrate there, not over SSH.",
+      );
       await expect(shown.getByText("Your OpenClaw gateway is here.")).toHaveCount(0);
       await picture(page, "where-bots-live-gateway-windows-dark-1440.png");
     });
