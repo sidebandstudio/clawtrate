@@ -16,6 +16,7 @@ import { speakerColumns } from "./speaker.ts";
 import type {
   AgentRequest,
   AskedFile,
+  ChatNote,
   FailureKind,
   Handoff,
   HandoffOutcome,
@@ -70,6 +71,17 @@ const HANDED = `(EXISTS (SELECT 1 FROM messages
     WHERE messages.id = turns.message_id AND messages.handed_at IS NOT NULL)
   OR EXISTS (SELECT 1 FROM items WHERE items.turn_id = turns.id)
   OR EXISTS (SELECT 1 FROM requests WHERE requests.turn_id = turns.id))`;
+
+/**
+ * Whether the message `messages` had a run, and each one it had was stopped before a program was
+ * given it. It stays in the chat, and no bot has it. Sent again it has a run that wasn't. A stopped
+ * run is looked for first, by the index: only a message with one goes through its chat's turns.
+ */
+export const STOPPED_UNGIVEN = `(EXISTS (SELECT 1 FROM turns WHERE turns.task_id = messages.task_id
+    AND turns.status = 'stopped' AND turns.message_id = messages.id)
+  AND NOT EXISTS (SELECT 1 FROM turns
+    WHERE turns.task_id = messages.task_id AND turns.message_id = messages.id
+      AND (turns.status <> 'stopped' OR ${HANDED})))`;
 
 /** What a Stop of the turn did to each run its `message_bot` calls started, in the order made. */
 const HANDOFFS = `(SELECT json_group_array(json_object('taskId', task_id, 'botId', bot_id,
@@ -501,6 +513,7 @@ type TurnView = Pick<
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "stoppedUngiven"
   | "waitingBehind"
   | "waitingTurns"
 >;
@@ -938,6 +951,16 @@ export function turnView(db: DatabaseSync): TurnView {
                  AND json_extract(payload_json, '$.taskId') = ?`,
           )
           .all(taskId, taskId)
+          .map((row) => String(row.id)),
+      ),
+    stoppedUngiven: (taskId) =>
+      new Set(
+        db
+          .prepare(
+            `SELECT id FROM messages WHERE from_task IS NULL AND ${STOPPED_UNGIVEN}
+               AND id IN (SELECT message_id FROM turns WHERE task_id = ? AND status = 'stopped')`,
+          )
+          .all(taskId)
           .map((row) => String(row.id)),
       ),
     waitingBehind({ id, taskId, worksOn }) {
@@ -1545,6 +1568,7 @@ const projectors: Record<string, Projector> = {
     // One whose agent never had its message stays held for when that is sent again (`heldRun`).
     const had = db.prepare(`SELECT 1 FROM turns WHERE id = ? AND ${HANDED}`).get(turnId);
     if (event.payload.status === "finished" || had) dropHeld(db, turnId);
+    if (event.payload.status === "stopped" && !had) leaveOutOfNotes(db, turnId);
     dropSentFor(db, turnId);
     const { replyId, answeredRequest } = event.payload;
     if (typeof replyId === "string" && typeof answeredRequest === "string") {
@@ -1985,6 +2009,51 @@ const projectors: Record<string, Projector> = {
     );
   },
 };
+
+/**
+ * Takes the message of a turn stopped before its program had it out of each line that gives its chat
+ * to another bot and hasn't been given yet (`chat-note.ts`): its words, and who the line is from.
+ * With nobody else's words in it, the line is from who asked that bot. Sent again, the message
+ * stays out, as the line no longer counts who wrote it.
+ */
+function leaveOutOfNotes(db: DatabaseSync, turnId: string): void {
+  const message = db
+    .prepare(
+      `SELECT id, task_id FROM messages WHERE id = (SELECT message_id FROM turns WHERE id = ?)
+         AND from_task IS NULL AND ${STOPPED_UNGIVEN}`,
+    )
+    .get(turnId);
+  if (message === undefined) return;
+  const lines = db
+    .prepare(
+      `SELECT id, task_id, line_json FROM messages
+       WHERE task_id IN (SELECT task_id FROM handoffs WHERE source_task_id = ?1) AND from_task = ?1
+         AND handed_at IS NULL AND ${isChatNote("messages")}`,
+    )
+    .all(String(message.task_id));
+  for (const { id, task_id: taskId, line_json: line } of lines) {
+    const { ifStopped, ...note } = JSON.parse(String(line)) as ChatNote;
+    if (ifStopped === undefined) continue;
+    if (ifStopped.id !== message.id) continue;
+    const read = note.read.filter((each) => each.id !== message.id);
+    db.prepare("UPDATE messages SET line_json = ? WHERE id = ?").run(
+      JSON.stringify({ ...note, read, said: ifStopped.said }),
+      String(id),
+    );
+    if (ifStopped.alone)
+      db.prepare(
+        `UPDATE messages SET (person_id, allowed, unproven) = (
+           SELECT person_id, allowed, unproven FROM messages AS request
+           WHERE request.task_id = ? AND request.role = 'person' ORDER BY request.ordinal LIMIT 1)
+         WHERE id = ?`,
+      ).run(String(taskId), String(id));
+    else
+      db.prepare("UPDATE messages SET person_id = ?, allowed = ?, unproven = ? WHERE id = ?").run(
+        ...speakerColumns(db, ifStopped.speaker),
+        String(id),
+      );
+  }
+}
 
 /**
  * In SQL, whether the message is the line that says its task's bot is given what was said in a bot

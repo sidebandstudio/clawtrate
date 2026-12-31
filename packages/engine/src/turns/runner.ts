@@ -1710,6 +1710,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const { list } = waiting;
     const at = key === undefined ? -1 : list.findIndex((each) => each.key === key);
     const before = list[at];
+    // Who pressed Stop first stopped the run, as when it is written at once.
+    if (before !== undefined && command.kind === "turn.stop") return true;
     // A later piece stands where the first came, and for what only that one had.
     const next =
       before === undefined

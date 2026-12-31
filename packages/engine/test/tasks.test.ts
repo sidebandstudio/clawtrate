@@ -355,9 +355,11 @@ describe("archiving and deleting", () => {
     const { commandId } = record.snapshot(taskId).messages.find((m) => m.id === first)!;
     expect(read(first)).toMatchObject({ value: { message: { commandId } } });
     expect(run(record, "task.archive", { taskId, stop: true }).receipt.status).toBe("refused");
-    // Stop outside an archive still cancels the queued turn.
+    // Stopped, it waits no more, and stays in the chat (#6218).
     run(record, "turn.stop", { turnId: record.snapshot(taskId).turns[0]!.id });
-    expect(record.snapshot(taskId).messages).toEqual([]);
+    expect(read(first)).toMatchObject({ value: { count: 0, last: null } });
+    expect(record.snapshot(taskId).messages).toMatchObject([{ id: first, text: "First" }]);
+    expect(run(record, "task.archive", { taskId, stop: true }).receipt.status).toBe("accepted");
   });
 
   it("takes no message or answer once archived, and is never marked unread", async () => {
