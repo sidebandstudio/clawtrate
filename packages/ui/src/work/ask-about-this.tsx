@@ -17,15 +17,17 @@ import {
 } from "react";
 import { canOperate } from "../access.ts";
 import { command } from "../Composer.tsx";
+import { menuHasKeyboard } from "../window-keys.ts";
 import { addQuote, type QuotePlace } from "../quotes.ts";
 import { takesChats } from "../whose.ts";
+import { shortcutKeys } from "../shortcut-keys.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
 import { allLayers, sameSelection } from "./pdf-selection.ts";
 import { officeWhere } from "./office-quote.ts";
 
 export const ASK_WORDS = {
   action: "Ask about this",
-  title: "Ask about this (⌘L)",
+  title: () => shortcutKeys("Ask about this (⌘L)"),
   added: (title: string) => `Quoted ${title} in your message`,
   full: `One message can quote ${MAX_QUOTES} passages. Send it, or remove one, to quote more.`,
 } as const;
@@ -352,7 +354,12 @@ export function useAskAboutThis({
     const onKey = (event: KeyboardEvent) => {
       if (!command(event) || event.shiftKey || event.altKey || event.key.toLowerCase() !== "l")
         return;
-      if (event.defaultPrevented || !body.contains(event.target as Node | null)) return;
+      if (
+        event.defaultPrevented ||
+        !body.contains(event.target as Node | null) ||
+        menuHasKeyboard()
+      )
+        return;
       event.preventDefault();
       ask(shown.quote);
     };
@@ -379,7 +386,7 @@ export function useAskAboutThis({
         data-variant="primary"
         data-size="sm"
         data-testid="ask-about-this"
-        title={ASK_WORDS.title}
+        title={ASK_WORDS.title()}
         // The press keeps the selection: it is what the action quotes.
         onPointerDown={(event) => event.preventDefault()}
         onClick={() => ask(shown.quote)}

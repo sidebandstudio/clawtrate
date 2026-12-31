@@ -42,7 +42,14 @@ export function BotMessagesRow({
         <div>
           <span className="b-fast-text">
             <span>{BOT_MESSAGES_LABEL}</span>
-            <span className="b-fast-line" id="bot-messages-line" data-testid="bot-messages-line">
+            <span
+              // Another element than the grey line's: one that only changes its role isn't read.
+              key={error === null ? "line" : "refused"}
+              className="b-fast-line"
+              id="bot-messages-line"
+              role={error === null ? undefined : "alert"}
+              data-testid="bot-messages-line"
+            >
               {error ?? botMessagesLine(who, bot.name)}
             </span>
           </span>

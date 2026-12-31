@@ -248,7 +248,7 @@ test("F-468: a question holds a message typed while it is pending, and answering
   await expect(row.getByRole("button")).toHaveText(["Edit", "Cancel"]);
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(0);
 
-  await card.getByRole("radio", { name: "North bed" }).click();
+  await card.getByRole("button", { name: "North bed" }).click();
   await expect(row).toHaveCount(0);
   await expect(said(page, WATERED)).toHaveCount(1);
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(1);
@@ -292,7 +292,7 @@ test("#6328: words in the box as a question comes wait behind it as a message, a
   await expect(card).toHaveAttribute("data-state", "pending");
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(0);
 
-  await card.getByRole("radio", { name: "North bed" }).click();
+  await card.getByRole("button", { name: "North bed" }).click();
   await expect(said(page, WATERED)).toHaveCount(1);
   await expect(row).toHaveCount(0);
   await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(1);
@@ -318,7 +318,7 @@ test("#6328: a file and words in the box as a question comes wait behind it as o
   await expect(row).toContainText("notes.txt");
   await expect(card).toHaveAttribute("data-state", "pending");
 
-  await card.getByRole("radio", { name: "North bed" }).click();
+  await card.getByRole("button", { name: "North bed" }).click();
   await expect(said(page, WATERED)).toHaveCount(1);
   await expect(row).toHaveCount(0);
   await expect(said(page, "Read these notes too.")).toHaveCount(1);
@@ -363,7 +363,8 @@ test("#6328: a message typed on in one window while another begins the answer wa
   await page.goto(URL);
   await botRow(page, "Toadflaxwort").click();
   await expect(card).toHaveAttribute("data-state", "pending");
-  await expect(field(page)).toHaveValue("Also keep the seedlings warm.");
+  // Opened again, the box has the words of both windows (#5866). Together they are a message.
+  await expect(field(page)).toHaveValue("Also keep the seedlings warm.\nThe herb bed");
   await expect(page.getByTestId("as-message")).toBeVisible();
   await field(page).press("Enter");
   await expect(field(page)).toHaveValue("");
@@ -374,7 +375,7 @@ test("#6328: a message typed on in one window while another begins the answer wa
   await field(second).press("Enter");
   await expect(said(page, "The herb bed")).toHaveCount(1);
   await expect(said(page, WATERED)).toHaveCount(1);
-  await expect(said(page, "Also keep the seedlings warm.")).toHaveCount(1);
+  await expect(said(page, "Also keep the seedlings warm. The herb bed")).toHaveCount(1);
 });
 
 test("F-468: Send works at once after Stop and the question still takes an answer", async ({
@@ -397,7 +398,7 @@ test("F-468: Send works at once after Stop and the question still takes an answe
   await page.getByTestId("send").click();
   await expect(said(page, "Send the plan")).toHaveCount(1);
   await expect(said(page, HELLO)).toBeVisible();
-  await card.getByRole("radio", { name: "North bed" }).click();
+  await card.getByRole("button", { name: "North bed" }).click();
   await expect(card).toHaveCount(0);
   await expect(said(page, "North bed")).toBeVisible();
 });
@@ -444,7 +445,7 @@ test("F-468: Wait explains that a queued message runs even if you stop before an
   await expect(queued).toHaveCount(0);
   await expect(said(page, "Send the plan")).toHaveCount(1);
   await expect(said(page, HELLO)).toBeVisible();
-  await expect(card.getByRole("radio", { name: "North bed" })).toBeEnabled();
+  await expect(card.getByRole("button", { name: "North bed" })).toBeEnabled();
   await expect(page.getByTestId("send")).toHaveAccessibleName("Send");
 });
 
@@ -465,6 +466,29 @@ test("F-468 F-097: a message queued behind a turn that is stopped runs once the 
   await expect(said(page, "Then send me a summary.")).toHaveCount(1);
   await expect(said(page, HELLO)).toHaveCount(1);
   await expect(page.getByRole("button", { name: "Stop Bergamot" })).toHaveCount(0);
+});
+
+test("#7429: holding Stop leaves the next run alone when the queued message starts", async ({
+  page,
+}) => {
+  await newBot(page, "Salvia");
+  await send(page, "Please wait");
+  await expect(said(page, "Working on it.")).toBeVisible();
+  await send(page, "Ask for approval", "Alt+Enter");
+  await expect(shelf(page)).toContainText("Ask for approval");
+
+  await page.keyboard.down("ControlOrMeta");
+  await page.keyboard.down(".");
+  const card = page.getByTestId("approval-card");
+  await expect(card).toContainText("Turn on the hose?");
+  await expect(page.getByTestId("stop")).toBeVisible();
+  // The key is still down when the second run asks.
+  await page.keyboard.down(".");
+  await page.keyboard.up(".");
+  await page.keyboard.up("ControlOrMeta");
+  await allow(card);
+  await expect(said(page, HOSE)).toHaveCount(1);
+  await expect(transcript(page).getByText(/^Stopped after/)).toHaveCount(1);
 });
 
 test("F-468: a queued message cancelled never runs", async ({ page }) => {

@@ -1,10 +1,13 @@
-import { macTime, type ComputerAction } from "../computer.ts";
+import { macTime, pause, type ComputerAction } from "../computer.ts";
 import type { macPipe } from "./preview.ts";
 
 /** The person has stopped once nobody has used the keyboard or the mouse for this long. */
-const QUIET_MS = 3000;
+const QUIET_MS = 15_000;
 /** The driver's own input can still arrive this long after it answers. */
 const MARGIN_MS = 200;
+/** On a busy Mac its keys and presses are counted later still. They are waited for this long. */
+const LATE_MS = 2000;
+const LATE_STEP_MS = 50;
 /**
  * Two answers of the helper about one input can be this far apart. After a text's last key the
  * driver waits 8 ms before it answers, so nothing of its own is that close behind.
@@ -95,6 +98,9 @@ function countsOf(action: Sent): Partial<Counts> {
  * pointer move or a swipe included. A screen sharing session that opens or closes counts like the
  * person, for as long as macOS drops the input. One that stays open doesn't. While the helper can't
  * answer, nothing is the person's, so nothing waits.
+ *
+ * A key of the driver's that macOS loses for good leaves a place that one key of the person's can
+ * fill unseen, if it comes within `LATE_MS` and nothing else of theirs does.
  */
 export function personWatch(read: ReadInputUse) {
   let last: InputUse | undefined;
@@ -123,11 +129,14 @@ export function personWatch(read: ReadInputUse) {
     changes = [...changes.filter((at) => now - at < FEW_MS), now];
     return true;
   }
+  /** The driver's own keys and presses still to be counted. How often it scrolls isn't known. */
+  const uncounted = () => (owed.key ?? 0) + (owed.left ?? 0) + (owed.right ?? 0);
   const dropping = () =>
     changes.length > 0 &&
     macTime() - changes.at(-1)! < (changes.length > FEW ? RESTLESS_MS : DROPS_MS);
 
-  async function look(signal: AbortSignal, sending = false) {
+  /** `mine`: whether the last input can be the driver's own, asked once the counts are in. */
+  async function look(signal: AbortSignal, mine = () => false) {
     const asked = macTime();
     const use = await read(signal).catch(() => undefined);
     const before = last;
@@ -144,9 +153,15 @@ export function personWatch(read: ReadInputUse) {
       more ||= rise > due;
       owed[kind] = Math.max(0, due - rise);
     }
-    const person = more || (!sending && asked - use.idle > own);
+    const person = more || (!mine() && asked - use.idle > own);
     if (person) personAt = macTime() - use.idle;
     return person;
+  }
+
+  /** Whether the person used the Mac less than `QUIET_MS` ago, or macOS still drops input. */
+  async function busy(signal: AbortSignal): Promise<boolean> {
+    await look(signal);
+    return (personAt !== undefined && macTime() - personAt < QUIET_MS) || dropping();
   }
 
   return {
@@ -154,11 +169,8 @@ export function personWatch(read: ReadInputUse) {
     async looked(signal: AbortSignal): Promise<void> {
       changed(await read(signal).catch(() => undefined));
     },
-    /** Right before the driver sends something: whether the person has just used the Mac. */
-    async busy(signal: AbortSignal): Promise<boolean> {
-      await look(signal);
-      return (personAt !== undefined && macTime() - personAt < QUIET_MS) || dropping();
-    },
+    /** Right before the driver sends something. */
+    busy,
     sending(action: Sent) {
       owed = countsOf(action);
       text = action.action === "type";
@@ -166,11 +178,22 @@ export function personWatch(read: ReadInputUse) {
     },
     /** Right after: whether the person did something meanwhile, or some of it may be dropped. */
     async sent(signal: AbortSignal): Promise<"used" | "dropped" | undefined> {
-      const person = await look(signal, true);
+      let person = await look(signal, () => true);
       // Once each key of a text has been counted, the last input is the driver's and not one after
       // it. The key of a shortcut goes up, and the pointer moves, only as the driver answers.
       const all = text && last && !owed.key;
       own = all ? macTime() - last!.idle + SAME_MS : macTime() + MARGIN_MS;
+      let until = uncounted() ? macTime() + LATE_MS : 0;
+      while (macTime() < until && last && !person && !drops && !signal.aborted) {
+        const before = uncounted();
+        await pause(LATE_STEP_MS, signal).catch(() => undefined);
+        // One of its own came in, or else any input is the person's.
+        person = await look(signal, () => uncounted() < before);
+        if (uncounted() === before) continue;
+        own = macTime() + MARGIN_MS;
+        // The last of them may have been the person's. Then one too many is still to come.
+        if (!uncounted()) until = own;
+      }
       if (pointer) moves = macTime() + MARGIN_MS;
       return drops ? "dropped" : person ? "used" : undefined;
     },
@@ -184,12 +207,11 @@ export function personWatch(read: ReadInputUse) {
     over() {
       own = moves = macTime() + MARGIN_MS;
     },
-    /** While the bot waits, so any input is the person's. */
-    async quiet(signal: AbortSignal): Promise<boolean> {
-      await look(signal);
-      return !last || (last.idle >= QUIET_MS && !dropping());
-    },
-    /** Whether the person did anything after `time`, or a session opened or closed. */
-    since: (time: number) => Math.max(personAt ?? 0, changes.at(-1) ?? 0) > time,
+    /**
+     * Whether a picture from `time` is too old to go on from: the person had not stopped for
+     * `QUIET_MS` by then, or used the Mac after it, or a session opened or closed after it.
+     */
+    since: (time: number) =>
+      (personAt !== undefined && personAt + QUIET_MS > time) || (changes.at(-1) ?? -1) > time,
   };
 }

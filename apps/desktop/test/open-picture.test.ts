@@ -1,6 +1,6 @@
 // #1385: a picture opened in the default app reaches this process as a PNG the page drew. Only a
-// whole PNG is written, to a file of this process's making in a fresh folder of the app's own
-// data folder, under a name made from a safe form of its title. The system's "open" is a
+// whole PNG is written, to a file of this process's making in a stand-in
+// Downloads folder, under a name made from a safe form of its title. The system's "open" is a
 // stand-in that records the path: nothing is opened in another app. Every folder is inside the
 // test's own temporary folder, links included.
 import {
@@ -15,7 +15,6 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { lstat, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { crc32, deflateSync, inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
@@ -29,7 +28,6 @@ import {
   NOT_NOW,
   NOT_WRITTEN,
   OpenedPictures,
-  type OpenedPictureFs,
   pictureFileName,
   TOO_LARGE,
 } from "../src/main/open-picture.ts";
@@ -86,46 +84,123 @@ function chunkTypes(bytes: Uint8Array): string[] {
   return types;
 }
 
-const REAL: OpenedPictureFs = {
-  lstat,
-  mkdir,
-  mkdtemp,
-  realpath,
-  writeFile,
-  rm,
-  lstatSync,
-  unlinkSync,
-  rmSync,
-  readdirSync: (path) => readdirSync(path),
-};
-
-function setUp(options: { answer?: string; fs?: Partial<OpenedPictureFs> } = {}) {
-  const data = tempDir("clawtrate-open-picture-");
-  const root = join(data, "opened-pictures");
+function setUp(options: { answer?: string; choose?: () => Promise<string | null> } = {}) {
+  const data = realpathSync(tempDir("clawtrate-open-picture-"));
+  const root = join(data, "Downloads");
+  mkdirSync(root);
   const opened: string[] = [];
-  const pictures = new OpenedPictures(root, { ...REAL, ...options.fs }, (path) => {
-    opened.push(path);
-    return Promise.resolve(options.answer ?? "");
-  });
-  return { data, root, opened, pictures };
+  const shown: string[] = [];
+  const host = {
+    downloads: () => root,
+    choose:
+      options.choose ??
+      (async () => {
+        throw new Error("Unexpected folder picker");
+      }),
+    show: (file: string) => {
+      shown.push(file);
+    },
+  };
+  const restart = () =>
+    new OpenedPictures(join(data, "receipts"), host, (path) => {
+      opened.push(path);
+      return Promise.resolve(options.answer ?? "");
+    });
+  return { data, root, host, opened, shown, pictures: restart(), restart };
 }
 
-/** The one file opened: inside a folder of its own directly under `root`, with exactly `bytes`. */
+/** The one file opened: directly under `root`, with exactly `bytes`. */
 function openedFile(root: string, path: string, bytes: number[]) {
-  expect(dirname(dirname(path))).toBe(realpathSync(root));
-  expect(readdirSync(dirname(path))).toEqual([basename(path)]);
+  expect(dirname(path)).toBe(realpathSync(root));
   expect([...readFileSync(path)]).toEqual(bytes);
   return basename(path);
 }
 
-const failing = (code: string) => () => {
-  throw Object.assign(new Error(code), { code });
-};
-
 describe("a picture opened in the default app", () => {
+  it("#7508: reopening uses the checked download across launches and keeps edits and other files", async () => {
+    const { root, opened, pictures, restart, shown } = setUp();
+    const file = { name: "../harbour.jpg", data: buffer(PNG) };
+    const original = join(root, "harbour.png");
+    writeFileSync(original, "unrelated");
+    const result = await pictures.open(file);
+    expect(result).toMatchObject({ status: "opened", saved: { downloads: true } });
+    const second = join(root, "harbour 2.png");
+    expect(opened).toEqual([second]);
+    if (result.status !== "opened") throw new Error("Not opened");
+    expect(await pictures.show(original)).toBe(false);
+    expect(await pictures.show(result.saved.id)).toBe(true);
+    expect(shown).toEqual([second]);
+    await restart().open(file);
+    expect(opened[1]).toBe(second);
+    const edited = Buffer.alloc(PNG.length, 3);
+    writeFileSync(second, edited);
+    const next = restart();
+    await next.open(file);
+    expect(opened[2]).toBe(join(root, "harbour 3.png"));
+    for (let i = 0; i <= MAX_OPENED_PICTURES; i++) await next.open({ ...file, name: i + ".png" });
+    expect(readFileSync(original, "utf8")).toBe("unrelated");
+    expect(readFileSync(second)).toEqual(edited);
+    await restart().open(file);
+    expect(opened.at(-1)).toBe(opened[2]);
+  });
+
+  it("#7508: a link replacing the download is never opened, even with matching bytes", async () => {
+    const { root, pictures, opened } = setUp();
+    const file = { name: "one.png", data: buffer(PNG) };
+    await pictures.open(file);
+    const other = join(root, "other.png");
+    writeFileSync(other, Buffer.from(PNG));
+    unlinkSync(opened[0]!);
+    symlinkSync(other, opened[0]!);
+    await pictures.open(file);
+    expect(opened[1]).toBe(join(root, "one 2.png"));
+    expect(lstatSync(opened[0]!).isSymbolicLink()).toBe(true);
+  });
+
+  it("#8087: a failed copy points to the picture menu even when only a preview can be saved", async () => {
+    const { root, pictures } = setUp({ choose: async () => root });
+    rmSync(root, { recursive: true });
+    expect(await pictures.open({ name: "hill.png", data: buffer(PNG) })).toEqual({
+      status: "failed",
+      message: "Clawtrate couldn't save a copy. Use the picture menu to save it in another folder.",
+    });
+  });
+
+  it("#7508: only unavailable Downloads asks for a folder and cancellation or failed saves open nothing", async () => {
+    let chosen: string | null = null;
+    let asked = 0;
+    const { root, data, pictures, opened } = setUp({
+      choose: async () => {
+        asked++;
+        return chosen;
+      },
+    });
+    const file = { name: "one.png", data: buffer(PNG) };
+    await pictures.open(file);
+    expect(asked).toBe(0);
+    rmSync(root, { recursive: true });
+    expect(await pictures.open(file)).toEqual({ status: "cancelled" });
+    chosen = join(data, "missing");
+    expect(await pictures.open(file)).toEqual({
+      status: "failed",
+      message: "Clawtrate couldn't save a copy. Use the picture menu to save it in another folder.",
+    });
+    expect(opened).toHaveLength(1);
+    chosen = join(data, "other");
+    mkdirSync(chosen);
+    writeFileSync(join(chosen, "one.png"), "mine");
+    expect(await pictures.open(file)).toMatchObject({
+      status: "opened",
+      saved: { downloads: false },
+    });
+    expect(opened[1]).toBe(join(chosen, "one 2.png"));
+    expect(readFileSync(join(chosen, "one.png"), "utf8")).toBe("mine");
+    expect(asked).toBe(3);
+  });
+
   it("#1385: only a whole PNG is written and opened, whatever it is named; anything else is refused and nothing is written", async () => {
     const { root, opened, pictures } = setUp();
-    expect(await pictures.open({ name: "photo.jpg", data: buffer(PNG) })).toEqual({
+    expect(await pictures.open({ name: "photo.jpg", data: buffer(PNG) })).toMatchObject({
       status: "opened",
     });
     expect(openedFile(root, opened[0]!, PNG)).toBe("photo.png");
@@ -173,7 +248,7 @@ describe("a picture opened in the default app", () => {
       ...chunk("tIME", [7, 234, 11, 30, 3, 0, 0]),
       ...IEND,
     ];
-    expect(await pictures.open({ name: "sketch.png", data: buffer(handed) })).toEqual({
+    expect(await pictures.open({ name: "sketch.png", data: buffer(handed) })).toMatchObject({
       status: "opened",
     });
     const written = readFileSync(opened[0]!);
@@ -218,11 +293,11 @@ describe("a picture opened in the default app", () => {
   });
 
   it("#1385: a waiting request keeps only its file's short name, made as it arrives", async () => {
-    const { data } = setUp();
+    const { data, host } = setUp();
     let release = () => {};
     const held = new Promise<string>((resolve) => (release = () => resolve("")));
     const paths: string[] = [];
-    const pictures = new OpenedPictures(join(data, "opened-pictures"), REAL, (path) => {
+    const pictures = new OpenedPictures(join(data, "opened-pictures"), host, (path) => {
       paths.push(path);
       return held;
     });
@@ -237,46 +312,11 @@ describe("a picture opened in the default app", () => {
     expect(paths.map((path) => basename(path))).toEqual([`${"a".repeat(64)}.png`, "picture.png"]);
   });
 
-  it("#1385: the folder is the app's own; a link standing in its place is never followed, written through or cleared through", async () => {
-    const { data, root, opened, pictures } = setUp();
-    const elsewhere = join(data, "elsewhere");
-    mkdirSync(elsewhere);
-    writeFileSync(join(elsewhere, "keep.txt"), "kept");
-    symlinkSync(elsewhere, root);
-    expect(await pictures.open({ name: "harbour.png", data: buffer(PNG) })).toEqual({
-      status: "failed",
-      message: NOT_NOW,
-    });
-    expect(opened).toEqual([]);
-    expect(readdirSync(elsewhere)).toEqual(["keep.txt"]);
-    // Clearing unlinks the link itself and leaves what it pointed at.
-    pictures.clear();
-    expect(existsSync(root)).toBe(false);
-    expect(readdirSync(elsewhere)).toEqual(["keep.txt"]);
-    // A file standing there is unlinked too; then the folder is made, the app's own.
-    writeFileSync(root, "not a folder");
-    pictures.clear();
-    expect(existsSync(root)).toBe(false);
-    expect(await pictures.open({ name: "harbour.png", data: buffer(PNG) })).toEqual({
-      status: "opened",
-    });
-    expect(openedFile(root, opened[0]!, PNG)).toBe("harbour.png");
-    expect(lstatSync(root).isDirectory()).toBe(true);
-    // A picture's own folder replaced by a link is unlinked when it is the oldest to go.
-    const first = dirname(opened[0]!);
-    rmSync(first, { recursive: true });
-    symlinkSync(elsewhere, first);
-    for (let each = 1; each <= MAX_OPENED_PICTURES; each++)
-      await pictures.open({ name: `picture ${each}.png`, data: buffer(PNG) });
-    expect(existsSync(first)).toBe(false);
-    expect(readdirSync(elsewhere)).toEqual(["keep.txt"]);
-  });
-
   it(`#1385: at most ${MAX_WAITING_PICTURE_OPENS} opens wait; one more is refused at once, and a size is checked as it arrives`, async () => {
-    const { data } = setUp();
+    const { data, host } = setUp();
     let release = () => {};
     const held = new Promise<string>((resolve) => (release = () => resolve("")));
-    const pictures = new OpenedPictures(join(data, "opened-pictures"), REAL, () => held);
+    const pictures = new OpenedPictures(join(data, "opened-pictures"), host, () => held);
     const waiting = Array.from({ length: MAX_WAITING_PICTURE_OPENS }, (_, each) =>
       pictures.open({ name: `picture ${each}.png`, data: buffer(PNG) }),
     );
@@ -291,36 +331,11 @@ describe("a picture opened in the default app", () => {
     expect(await settled(large)).toBe(true);
     expect(await large).toEqual({ status: "failed", message: TOO_LARGE });
     release();
-    expect(await Promise.all(waiting)).toEqual(waiting.map(() => ({ status: "opened" })));
+    expect(await Promise.all(waiting)).toMatchObject(waiting.map(() => ({ status: "opened" })));
     // With the line empty again, an open is taken.
-    expect(await pictures.open({ name: "again.png", data: buffer(PNG) })).toEqual({
+    expect(await pictures.open({ name: "again.png", data: buffer(PNG) })).toMatchObject({
       status: "opened",
     });
-  });
-
-  it(`#1385: a folder is forgotten only once it is removed, and at ${MAX_OPENED_PICTURES} an open that can't make room is refused`, async () => {
-    let removing = false;
-    const { root, opened, pictures } = setUp({
-      fs: {
-        rm: (path, options) => (removing ? rm(path, options) : Promise.reject(new Error("busy"))),
-      },
-    });
-    for (let each = 0; each < MAX_OPENED_PICTURES; each++)
-      await pictures.open({ name: `picture ${each}.png`, data: buffer(PNG) });
-    expect(await pictures.open({ name: "one more.png", data: buffer(PNG) })).toEqual({
-      status: "failed",
-      message: NOT_NOW,
-    });
-    expect(readdirSync(root)).toHaveLength(MAX_OPENED_PICTURES);
-    expect(opened).toHaveLength(MAX_OPENED_PICTURES);
-    expect(existsSync(opened[0]!)).toBe(true);
-    // Once the oldest can go, it goes and the new one is opened.
-    removing = true;
-    expect(await pictures.open({ name: "one more.png", data: buffer(PNG) })).toEqual({
-      status: "opened",
-    });
-    expect(readdirSync(root)).toHaveLength(MAX_OPENED_PICTURES);
-    expect(existsSync(opened[0]!)).toBe(false);
   });
 
   it("#1385: a file's name is cut by its bytes and is never one of Windows' device names", async () => {
@@ -329,9 +344,11 @@ describe("a picture opened in the default app", () => {
     expect(Buffer.byteLength(long)).toBeLessThan(128);
     // And the system takes it: the file is written under that name and opened.
     const { root, opened, pictures } = setUp();
-    expect(await pictures.open({ name: `${"𝒜".repeat(70)}.png`, data: buffer(PNG) })).toEqual({
-      status: "opened",
-    });
+    expect(await pictures.open({ name: `${"𝒜".repeat(70)}.png`, data: buffer(PNG) })).toMatchObject(
+      {
+        status: "opened",
+      },
+    );
     expect(openedFile(root, opened[0]!, PNG)).toBe(long);
     expect(pictureFileName(`${"a".repeat(300)}.png`)).toBe(`${"a".repeat(64)}.png`);
     for (const name of ["CON", "con.png", "Prn.txt", "aux", "NUL.tar.gz", "com1.png", "LPT9"])
@@ -344,41 +361,7 @@ describe("a picture opened in the default app", () => {
       expect(pictureFileName(name)).toBe(expected);
   });
 
-  it("#1385: clearing never throws: what it can't remove still counts, and while the bound can't be kept an open is refused", async () => {
-    let held = false;
-    const { root, opened, pictures } = setUp({
-      fs: {
-        rm: (path, options) => (held ? Promise.reject(new Error("held")) : rm(path, options)),
-        rmSync: (path, options) => (held ? failing("EBUSY")() : rmSync(path, options)),
-      },
-    });
-    for (let each = 0; each < MAX_OPENED_PICTURES; each++)
-      await pictures.open({ name: `picture ${each}.png`, data: buffer(PNG) });
-    held = true;
-    // At start, as at quit: nothing could be removed, and the app goes on.
-    expect(() => pictures.clear()).not.toThrow();
-    expect(readdirSync(root)).toHaveLength(MAX_OPENED_PICTURES);
-    expect(await pictures.open({ name: "one more.png", data: buffer(PNG) })).toEqual({
-      status: "failed",
-      message: NOT_NOW,
-    });
-    expect(opened).toHaveLength(MAX_OPENED_PICTURES);
-    // A folder it can't even look at: still no throw, and nothing opened until it is cleared.
-    const blind = new OpenedPictures(root, { ...REAL, lstatSync: failing("EACCES") }, () =>
-      Promise.resolve(""),
-    );
-    expect(() => blind.clear()).not.toThrow();
-    expect(await blind.open({ name: "harbour.png", data: buffer(PNG) })).toEqual({
-      status: "failed",
-      message: NOT_NOW,
-    });
-    // Once they can go, the next clear removes them all.
-    held = false;
-    pictures.clear();
-    expect(existsSync(root)).toBe(false);
-  });
-
-  it("#1385: the file stays inside the app's folder whatever the title holds", async () => {
+  it("#1385: the file stays inside Downloads whatever the title holds", async () => {
     const { root, opened, pictures } = setUp();
     for (const [name, expected] of [
       ["../../../etc/passwd.png", "passwd.png"],
@@ -395,34 +378,19 @@ describe("a picture opened in the default app", () => {
       ["", "picture.png"],
       [42, "picture.png"],
     ] as const) {
-      expect(await pictures.open({ name, data: buffer(PNG) })).toEqual({ status: "opened" });
+      expect(await pictures.open({ name, data: buffer(PNG) })).toMatchObject({ status: "opened" });
       expect(openedFile(root, opened.at(-1)!, PNG)).toBe(expected);
     }
-    // Every file is in its own folder, each directly under the app's.
-    expect(new Set(opened.map((path) => dirname(path))).size).toBe(opened.length);
-    expect(readdirSync(root)).toHaveLength(opened.length);
-  });
-
-  it(`#1385: at most ${MAX_OPENED_PICTURES} are kept, the oldest going first, and all go at start and quit`, async () => {
-    const { root, opened, pictures } = setUp();
-    for (let each = 0; each <= MAX_OPENED_PICTURES; each++)
-      await pictures.open({ name: `picture ${each}.png`, data: buffer(PNG) });
-    expect(readdirSync(root)).toHaveLength(MAX_OPENED_PICTURES);
-    expect(existsSync(opened[0]!)).toBe(false);
-    expect(existsSync(opened.at(-1)!)).toBe(true);
-    pictures.clear();
-    expect(existsSync(root)).toBe(false);
-    // Opened again after a clear, it starts over.
-    await pictures.open({ name: "again.png", data: buffer(PNG) });
-    expect(readdirSync(root)).toHaveLength(1);
+    expect(new Set(opened.map((path) => dirname(path)))).toEqual(new Set([root]));
+    expect(readdirSync(root)).toHaveLength(new Set(opened).size);
   });
 
   it("#1412: a system that never answers holds no place: the open says so, and the next one has its turn", async () => {
-    const { data } = setUp();
+    const { data, host } = setUp();
     let never = true;
     const pictures = new OpenedPictures(
       join(data, "opened-pictures"),
-      REAL,
+      host,
       () => (never ? new Promise<string>(() => {}) : Promise.resolve("")),
       30,
     );
@@ -430,31 +398,38 @@ describe("a picture opened in the default app", () => {
     const waiting = Array.from({ length: MAX_WAITING_PICTURE_OPENS }, (_, each) =>
       open(`picture ${each}.png`),
     );
-    expect(await Promise.all(waiting)).toEqual(
+    expect(await Promise.all(waiting)).toMatchObject(
       waiting.map(() => ({ status: "failed", message: NO_ANSWER })),
     );
     never = false;
-    expect(await open("next.png")).toEqual({ status: "opened" });
+    expect(await open("next.png")).toMatchObject({ status: "opened" });
   });
 
-  it("#7146: a system that refuses to open it, and a disk that takes no copy, are told in words with what to do", async () => {
-    const open = async (options: Parameters<typeof setUp>[0]) => {
-      const { root, pictures } = setUp(options);
+  it("#1385: a system refusal says the picture was saved and keeps system details private", async () => {
+    const { pictures } = setUp({
+      answer: "No application knows how to open /private/harbour.png.",
+    });
+    expect(await pictures.open({ name: "harbour.png", data: buffer(PNG) })).toMatchObject({
+      status: "failed",
+      message: NO_APP,
+      saved: { downloads: true },
+    });
+  });
+
+  it("#7146: a failed save suggests what to do without showing a path or a system code", async () => {
+    for (const code of ["ENOSPC", "EDQUOT", "EACCES", "EROFS", "EIO"]) {
+      const { root, pictures, opened } = setUp({
+        choose: async () => {
+          throw Object.assign(new Error(`${code}: /private/harbour.png`), { code });
+        },
+      });
+      rmSync(root, { recursive: true });
       const answer = await pictures.open({ name: "harbour.png", data: buffer(PNG) });
-      // Neither where the copy was to go nor the system's code or words.
-      expect(JSON.stringify(answer)).not.toContain(root);
-      return answer;
-    };
-    const failed = (message: string) => ({ status: "failed", message });
-    const system = "No application knows how to open /private/harbour.png.";
-    expect(await open({ answer: system })).toEqual(failed(NO_APP));
-    const raw = (code: string) => (path: string) =>
-      Promise.reject(Object.assign(new Error(`${code}: mkdtemp '${path}'`), { code }));
-    for (const step of ["mkdtemp", "writeFile", "mkdir"] as const) {
-      for (const code of ["ENOSPC", "EDQUOT"])
-        expect(await open({ fs: { [step]: raw(code) } }), step).toEqual(failed(NO_ROOM));
-      for (const code of ["EACCES", "EROFS", "EIO"])
-        expect(await open({ fs: { [step]: raw(code) } }), step).toEqual(failed(NOT_WRITTEN));
+      expect(answer).toEqual({
+        status: "failed",
+        message: code === "ENOSPC" || code === "EDQUOT" ? NO_ROOM : NOT_WRITTEN,
+      });
+      expect(opened).toEqual([]);
     }
     expect([NO_ROOM, NOT_WRITTEN, NO_APP].join(" ")).not.toMatch(/\bE[A-Z]+\b|\//);
   });

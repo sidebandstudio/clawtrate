@@ -36,6 +36,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { CardEnvContext, OpenTaskContext, type CardEnv } from "../src/cards/context.tsx";
 import { Conversation } from "../src/Conversation.tsx";
 import { EngineMemory } from "../src/memory/EngineMemory.tsx";
+import { keepSheet, sheetKey } from "../src/kept-sheets.ts";
 import { reactionName } from "../src/message-words.ts";
 import { OthersChat } from "../src/OthersChat.tsx";
 import { OpenSettings } from "../src/settings-close.ts";
@@ -199,6 +200,28 @@ const BOX = 'class="composer-input';
 const NEW_CHAT = ">New chat</button>";
 const NOT_MARKED =
   "This device isn&#x27;t marked as yours, so it can&#x27;t write here. Mark it in Settings › Computers on Studio.";
+
+it("#6499: the heading of a bot team's chat offers to schedule a message, also with words left once the team is gone", () => {
+  const team = {
+    ...{ id: "homes", name: "Homes", goal: null, example: null, leadBotId: "ada", revision: 1 },
+    ...{ route: "lead", chatKey: KEY, members: [{ botId: "ada", role: "" }] },
+  } as BotTeam;
+  const teamChat = { teamId: "homes", route: "lead" as const, botIds: ["ada"], atWork: false };
+  const can = { gatewayId: "e1", pairingId: "mine", canManage: true, teamRoutines: true };
+  const offers = (more: Partial<Task>, botTeams: BotTeam[]) => {
+    const html = drawn(more, can, {}, { botTeams });
+    const heading = html.slice(html.indexOf("<header"), html.indexOf("</header>"));
+    return heading.includes("Schedule a message…");
+  };
+  expect(offers({ teamChat }, [team])).toBe(true);
+  expect(offers({ teamChat, cantWrite: true }, [team])).toBe(false);
+  expect(offers({}, [])).toBe(false);
+  const mode = { mode: "new", botId: "ada", team: { taskId: KEY, team } };
+  const key = sheetKey("e1", "ada", "team-routine", KEY, can.pairingId);
+  onTestFinished(() => keepSheet(key, null));
+  keepSheet(key, { mode });
+  expect(offers({}, [])).toBe(true);
+});
 
 describe("another person's chat on a shared engine", () => {
   it("#3617: it is read with whose it is and New chat where the message box would be, by the owner's name once they have one", () => {
@@ -734,6 +757,34 @@ describe("another person's chat on a shared engine", () => {
     const nobodys = card({}, { canManage: false, onlyReads: true, computer: "studio" });
     expect([nobodys.includes(ROLES), nobodys.includes(UNMARKED)]).toEqual([false, true]);
     expect(nobodys).not.toContain('data-testid="review-team"');
+  });
+
+  it("#7496: a newer change in Routines takes Undo off the bot's pause in chat", () => {
+    const pause: EngineLine = {
+      kind: "routine-changed",
+      checkInId: "r1",
+      messageId: "n0",
+      name: "Tides",
+      change: "paused",
+      changeId: "pause",
+      undone: false,
+    };
+    const offered = (change?: string, listedOn = engine.hello, line = pause) =>
+      withItems({}, [{ engineLine: line }], {
+        routines: {
+          ...initialState.routines,
+          status: "loaded",
+          listedOn,
+          routines: [{ id: "r1", name: "Tides", change } as Routine],
+        },
+      }).includes('aria-label="Undo: ');
+    expect(offered("pause")).toBe(true);
+    expect(offered("resume")).toBe(false);
+    expect(offered()).toBe(true);
+    expect(offered("resume", engine.hello - 1)).toBe(true);
+    const older = { ...pause };
+    delete older.changeId;
+    expect(offered("resume", engine.hello, older)).toBe(true);
   });
 
   it("#3617: a routine's line has no Undo that would put back another person's words, and still its Undo of a time or a pause", () => {

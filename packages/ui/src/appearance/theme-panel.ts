@@ -30,6 +30,8 @@ export type PanelDraft = {
   changed: boolean;
   /** Carries the opening version through discard and Undo. */
   version?: (sync?: boolean) => boolean;
+  /** Which appearances used the saved theme the panel opened on, as it opened. */
+  used?: Record<Mode, boolean>;
 };
 
 /** A notice the panel leaves in the rail, with Undo where an edit can come back, while `live`. */

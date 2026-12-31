@@ -21,6 +21,7 @@
 //   asked         as on, with Pip set to ask before sending before Pip last changed
 //   mixed         both connected, club for the calendar alone: Pip allowed on each, Otto on desk,
 //                 Marlow's access turned off as it changed, and the other bots with none
+//   paused        as mixed, while the engine can't open Pip's settings file
 //   partly        as mixed, and every change on club is refused
 //   botless       as on, with no bots
 //   none          no account
@@ -75,6 +76,7 @@ const SCENES = [
   "pressed",
   "asked",
   "mixed",
+  "paused",
   "partly",
   "botless",
   "none",
@@ -225,7 +227,7 @@ export function connectionsScene(
                         { botId: "otto", allowed: [], renew: ["calendar-read"], stored: true },
                       ],
                     }
-                  : scene === "mixed" || scene === "partly"
+                  : ["mixed", "paused", "partly"].includes(scene)
                     ? { ...DESK, bots: SOME_ON_DESK }
                     : scene === "lost"
                       ? {
@@ -236,12 +238,12 @@ export function connectionsScene(
                       : scene === "left"
                         ? { ...away(DESK), revokePending: true }
                         : DESK;
-  const accounts =
+  const accounts: GoogleAccount[] =
     scene === "older"
       ? [desk, CLUB].map((each) => ({ ...each, confirmed: false, grantsKnown: false }))
       : scene === "calendar"
         ? [desk, { ...CLUB, confirmed: true, offered: ["calendar-read" as const] }]
-        : scene === "mixed" || scene === "partly"
+        : ["mixed", "paused", "partly"].includes(scene)
           ? [
               desk,
               { ...CLUB, confirmed: true, offered: ["calendar-read" as const], bots: PIP_ON_CLUB },
@@ -251,6 +253,9 @@ export function connectionsScene(
             : scene === "alone"
               ? [desk]
               : [desk, CLUB];
+  if (scene === "paused")
+    for (const each of accounts)
+      each.bots = each.bots.map((bot) => (bot.botId === "pip" ? { ...bot, paused: true } : bot));
   const connections: ConnectionsState = { reviewed: 1, accounts };
   return {
     ...state,

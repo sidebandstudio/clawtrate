@@ -36,6 +36,7 @@ import { homedir, tmpdir, userInfo } from "node:os";
 import { delimiter, dirname, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { WebSocket } from "ws";
+import type { AgentAdapter } from "@clawtrate/agents";
 import {
   createEngineClient,
   DEVICE_SESSION_ENDED,
@@ -75,7 +76,14 @@ import {
   type ShellAgent,
 } from "../src/wire/frames.ts";
 import { streamsRefused } from "./install-streams.ts";
-import { answered, installTries, type Asked, type Hop } from "./install-tries.ts";
+import {
+  answered,
+  installTries,
+  timeline,
+  type Asked,
+  type Hop,
+  type Step,
+} from "./install-tries.ts";
 
 /** What this proof knows of one agent whose installer the engine runs; each path is from the home. */
 interface Proven {
@@ -366,19 +374,50 @@ interface Started {
   child: ChildProcess;
 }
 
+/** Whether it only tried an installer's lock. */
+const onlyTried = (args: readonly string[]): boolean => args.slice(-2).join(" ") === "-c exit 0";
+
 /** Node's own `spawn`, with each start the engine made kept: the engine's own record of it. */
-const keeping = (started: Started[]): typeof spawn =>
+const keeping = (started: Started[], steps: Step[]): typeof spawn =>
   ((command: string, args: readonly string[], options: SpawnOptions) => {
     const { stdio, env } = options;
     const refused = streamsRefused(stdio);
     const child = spawn(command, [...args], options);
     started.push({ command, args: [...args], stdio, refused, env, child });
+    const what = onlyTried(args) ? "a try of the lock" : "an installer or a sign-in";
+    const step: Step = { what, began: Date.now() };
+    steps.push(step);
+    child.once("exit", (code, signal) => {
+      step.ended = Date.now();
+      step.says = `ended with ${code ?? signal}`;
+    });
     return child;
   }) as unknown as typeof spawn;
 
 /** Those that started an installer: the rest only tried its lock. */
 const installersOf = (started: readonly Started[]): Started[] =>
-  started.filter(({ args }) => args.slice(-2).join(" ") !== "-c exit 0");
+  started.filter(({ args }) => !onlyTried(args));
+
+/** Keeps each look `adapter` makes in `steps`: when, and whether it found the program. */
+function keepLooks(agent: string, adapter: AgentAdapter, steps: Step[]): void {
+  const look = adapter.look?.bind(adapter);
+  if (look === undefined) return;
+  adapter.look = async (input) => {
+    const step: Step = { what: `a look at ${agent}`, began: Date.now() };
+    steps.push(step);
+    try {
+      const answer = await look(input);
+      if (!answer.found) step.says = "not found";
+      else step.says = "couldNotLook" in answer ? "there, but it could not be looked at" : "found";
+      return answer;
+    } catch (error) {
+      step.says = "failed";
+      throw error;
+    } finally {
+      step.ended = Date.now();
+    }
+  };
+}
 
 interface Owner {
   /** What the engine welcomed it with. */
@@ -490,6 +529,8 @@ interface Running {
   engine: Engine;
   owner: Owner;
   started: Started[];
+  /** Its looks and its starts, in order. */
+  steps: Step[];
   fetched: Fetched;
 }
 
@@ -517,16 +558,20 @@ async function startAsTheApp(
 ): Promise<Running> {
   const secret = randomBytes(32).toString("base64url");
   const fetched = keptFetch();
+  const steps: Step[] = [];
+  const options = realEngineOptions({ ...process.env, HOME: person });
+  for (const [agent, adapter] of options.agents) keepLooks(agent, adapter, steps);
+  const start = setUpStarter(keeping(started, steps));
   const engine = await startEngine({
     home,
     ownerSecret: secret,
-    ...realEngineOptions({ ...process.env, HOME: person }),
-    setUp: { home: person, start: setUpStarter(keeping(started)), fetch: fetch(fetched.get) },
+    ...options,
+    setUp: { home: person, start, fetch: fetch(fetched.get) },
   });
   const reached = await owner(engine.port, { credential: secret });
   // The first follow looks at each agent; the shell shows `looking` until it ends.
   await looked(reached);
-  return { engine, owner: reached, started, fetched };
+  return { engine, owner: reached, started, steps, fetched };
 }
 
 async function stop({ engine, owner: reached }: Running): Promise<void> {
@@ -567,16 +612,17 @@ const profiles = (home: string): Map<string, string> =>
 
 /**
  * Whether a change at `path` is one the system's own programs may have made, whatever the job did:
- * anywhere in the person's Library but `LaunchAgents`, and never a path named for an agent or its
- * maker. On the runs, the system wrote across the Library during every install, its caches,
- * containers, preferences, keychains and stores, in more folders each run, some long after the
- * installer had ended: each such change is printed, and none is counted as the installer's.
+ * anywhere in the person's Library but `LaunchAgents`, or in the photo library macOS makes and opens
+ * by itself, and never a path named for an agent or its maker. On the runs, the system wrote across
+ * the Library during every install, its caches, containers, preferences, keychains and stores, in
+ * more folders each run, some long after the installer had ended: each such change is printed, and
+ * none is counted as the installer's.
  */
 const maybeSystem = (home: string, path: string): boolean => {
   const parts = relative(home, path).split(sep);
   return (
-    parts[0] === "Library" &&
-    parts[1] !== "LaunchAgents" &&
+    ((parts[0] === "Library" && parts[1] !== "LaunchAgents") ||
+      (parts[0] === "Pictures" && parts[1] === "Photos Library.photoslibrary")) &&
     !parts.some((part) => /claude|codex|anthropic|openai|opencode|kiro|copilot/i.test(part))
   );
 };
@@ -823,6 +869,7 @@ async function installingTwice(): Promise<void> {
   let { person, both } = await startBoth();
   for (const agent of KINDS) {
     const what = `two engines asked at once to install ${agent}`;
+    let since = 0;
     const { asked, why } = await trying(what, async (attempt) => {
       if (attempt > 1) {
         leftNoStart(person, agent);
@@ -830,10 +877,15 @@ async function installingTwice(): Promise<void> {
         for (const each of both) await stop(each);
         ({ person, both } = await startBoth());
       }
+      since = Date.now();
       return Promise.all(both.map((each) => pressed(each, agent)));
     });
     const answers = asked.map(({ answer }) => answer);
-    hold(answers.toSorted().join(" ") === "busy installed", `${what} answered ${why}`);
+    const right = answers.toSorted().join(" ") === "busy installed";
+    if (!right)
+      for (const [n, { steps }] of both.entries())
+        said(`${agent}, engine ${n + 1} after the press: ${timeline(steps, since)}`);
+    hold(right, `${what} answered ${why}`);
     const version = await programRuns(person, agent);
     hold(version !== undefined, `${agent}, installed by one of two engines, does not run`);
     proved(
@@ -1244,7 +1296,7 @@ async function installing(home: string): Promise<void> {
     );
     if (meanwhile.length > 0) {
       said(
-        `${meanwhile.length} paths in ~/Library outside LaunchAgents, named for neither agent, changed meanwhile, not counted as the installer's: ${grouped(person, meanwhile)}`,
+        `${meanwhile.length} paths in ~/Library outside LaunchAgents or in the photo library, named for neither agent, changed meanwhile, not counted as the installer's: ${grouped(person, meanwhile)}`,
       );
     }
     let left = changed.filter((path) => !meanwhile.includes(path));

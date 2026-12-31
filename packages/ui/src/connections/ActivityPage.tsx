@@ -24,7 +24,14 @@ import { ACCESS_WORDS, attemptWords, startOfDay, todays } from "./words.ts";
 
 type Attempt = GoogleActivity | GoogleSendActivity;
 /** What was last read of an account, and of which day, by its start; and whether the last try failed. */
-type Read = { rows: readonly Attempt[]; day: number | null; failed: boolean };
+type Read = {
+  rows: readonly Attempt[];
+  day: number | null;
+  failed: boolean;
+  bots: ReadonlyMap<string, number | null>;
+};
+const identitiesOf = (bots: readonly Bot[]) =>
+  new Map(bots.map(({ id, createdAt }) => [id, createdAt ?? null]));
 /** An attempt with the account it was on. */
 type Row = Attempt & { accountId: string; address: string };
 /** Stands for every account that isn't connected, where an account's id does for one. */
@@ -115,7 +122,14 @@ export function ActivityPage({
   const look = useRef<(again: boolean) => void>(() => {});
   const heading = useRef<HTMLHeadingElement>(null);
   const toHeading = useCallback(() => heading.current?.focus(), []);
-  // Read again only when the accounts listed change, not each time a grant on one does.
+  // A replacement bot can have the same id. Read again when the bots change, but not
+  // when one is renamed, a grant changes or a different filter is chosen.
+  const [identities, setIdentities] = useState(() => identitiesOf(bots));
+  if (
+    identities.size !== bots.length ||
+    bots.some(({ id, createdAt }) => identities.get(id) !== (createdAt ?? null))
+  )
+    setIdentities(identitiesOf(bots));
   const places = accounts && [
     ...accounts.map(({ id, address }) => ({ id, address })),
     // An engine from before keeps no such tries.
@@ -142,8 +156,8 @@ export function ActivityPage({
         setReads((was) => ({
           ...was,
           [id]: read
-            ? { rows: read, day, failed: false }
-            : { rows: was[id]?.rows ?? [], day: was[id]?.day ?? null, failed: true },
+            ? { rows: read, day, failed: false, bots: identities }
+            : { ...(was[id] ?? { rows: [], day: null, bots: identities }), failed: true },
         }));
       return read !== null;
     };
@@ -181,7 +195,7 @@ export function ActivityPage({
       look.current = () => {};
       setRetrying(false);
     };
-  }, [bridge, shown, ids, gatewayId, target, hello]);
+  }, [bridge, shown, ids, identities, gatewayId, target, hello]);
 
   // Today as it is now on this device: an attempt from before midnight goes as the day turns.
   const now = useMinuteClock();
@@ -199,11 +213,18 @@ export function ActivityPage({
     });
   const rows = todays(
     (places ?? []).flatMap((account): Row[] => {
-      const { rows: read = [] } = reads[account.id] ?? {};
-      return read.map((row) => ({ ...row, accountId: account.id, address: account.address }));
+      const read = reads[account.id];
+      if (!read) return [];
+      // A saved answer can outlive the bot while the new read is pending or has failed.
+      return read.rows.map((row) => ({
+        ...row,
+        botName: read.bots.get(row.botId) === identities.get(row.botId) ? row.botName : null,
+        accountId: account.id,
+        address: account.address,
+      }));
     }),
     now,
-  ).filter((row) => filter === null || row.botId === filter);
+  ).filter((row) => filter === null || (row.botId === filter && row.botName !== null));
   const failedLine = ACCESS_WORDS.readFailed(
     failed.map((each) => (each.id === UNKNOWN ? ACCESS_WORDS.notConnectedIn : each.address)),
   );

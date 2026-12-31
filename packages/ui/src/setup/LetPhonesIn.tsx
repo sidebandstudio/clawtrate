@@ -19,7 +19,13 @@ export function letInFailedWords(way: LetInWay, answer: BackgroundEngineAnswer):
   if (answer.kind === "done" || answer.kind === "changed") return null;
   if (answer.kind === "busy" || answer.kind === "refused") return answer.message;
   if (answer.kind === "not-let-in") {
-    if ("tailscale" in answer) return tailscaleLine(answer.tailscale, HERE);
+    if ("tailscale" in answer) {
+      const line = tailscaleLine(answer.tailscale, HERE);
+      // Unlike the phone sheet, this card has no button to open Tailscale.
+      return answer.tailscale === "no-https"
+        ? `${line} Turn them on in Tailscale's admin console, then press Try again.`
+        : line;
+    }
     if (answer.wifi.kind !== "no-key") return problemLine(answer.wifi, HERE);
     const { why, again }: KeyStop = answer.wifi;
     if (why === "gone") return W.keyGone;

@@ -58,6 +58,7 @@ import { SendAskOffered } from "./SendRow.tsx";
 import { SERVICE_NAMES, SERVICE_WORDS } from "./service-words.ts";
 import type { ServiceApp } from "./ServiceLinks.tsx";
 import { ServiceMark } from "./service-marks.tsx";
+import { GetT3Code } from "./T3Code.tsx";
 import { ACCESS_WORDS, T3_WORDS } from "./words.ts";
 
 /** How long a finished sign-in waits for its account to be listed as the engine now has it. */
@@ -142,7 +143,9 @@ export function AddAppDialog({
       title={T3_WORDS.name}
       line={T3_WORDS.install(t3MissingOn)}
       testId="t3-code-missing"
-    />
+    >
+      <GetT3Code onGet={onClose} />
+    </SettingsRow>
   );
   return (
     <Sheet title={CONNECT_WORDS.addAnApp} testId="connections-add" onClose={onClose}>

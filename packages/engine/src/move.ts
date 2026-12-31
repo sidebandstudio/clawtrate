@@ -33,6 +33,7 @@ import {
   writeBotFile,
   type DiskNames,
 } from "./bots/index.ts";
+import { checkFolder, type CheckedFolder } from "./bots/own-folder.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { RECEIVED_FOLDER } from "./bots/received.ts";
 import {
@@ -42,10 +43,17 @@ import {
   REFERENCES_FOLDER,
 } from "./bots/references.ts";
 import { FOLDER_UNCHECKED, recheckFolder } from "./bots/work.ts";
-import type { CheckIn } from "./checkins/state.ts";
+import {
+  endRoutineLanding,
+  skippedThrough,
+  type CheckIn,
+  type ListedCheckIn,
+} from "./checkins/state.ts";
+import { isOfTeam } from "./checkins/team-target.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
 import { staysAside } from "./library/rows.ts";
+import { landedNotes } from "./memory/index.ts";
 import { writersLeaving } from "./moved-writer.ts";
 import type { EngineRecord } from "./record.ts";
 import type { Decider, NewEvent, Payload, Projector } from "./types.ts";
@@ -322,8 +330,12 @@ export interface MovingRoutine {
   name: string;
   text: string;
   schedule: unknown;
+  skipThrough?: number;
   target: string;
-  /** On here: on, or paused only because this engine dropped its bot in an earlier try. */
+  /**
+   * On here: on, or paused only because this engine dropped its bot in an earlier try. Never one of a
+   * bot team's chat: the team stays here, so it lands off until a person there turns it on.
+   */
   on: boolean;
   /** The task its runs go to, for one whose runs stay in one task. */
   task?: string;
@@ -349,6 +361,8 @@ export interface Leaving {
   weekLimited: boolean;
   /** Some of this engine's bots may not message it, and others may (`Moved.closedToAll`). */
   closedToSome: boolean;
+  /** A chat of it holds only replies that must ask before an account is read (`readUnproven`). */
+  readUnproven: boolean;
   /** The join it was dropped for, when it was: only that one finishes it. */
   joinKey: string | null;
   /** Its folder here; none once dropped. */
@@ -429,6 +443,15 @@ function entriesOf(record: EngineRecord, taskId: string): ChatEntry[] | string {
       }
     }
   }
+  // A branch may hold only replies. No writer travels then, and the source line stays behind.
+  const first = entries[0];
+  if (first?.type === "message" && !asked.some(({ text }) => text.trim())) {
+    const proven = record.view((state) => {
+      const owner = state.ownerPerson();
+      return owner !== null && state.allFrom(taskId, owner);
+    });
+    if (!proven) first.readUnproven = true;
+  }
   const sizes = entries.map((entry) => Buffer.byteLength(JSON.stringify(entry)));
   return sizes.some((size) => size > ENTRY_BYTES) ? MESSAGE_TOO_LONG : entries;
 }
@@ -491,22 +514,26 @@ function tasksOf(record: EngineRecord, botId: string, at: number): MovingTask[] 
   ];
 }
 
-const routineOf = (each: CheckIn, googleRead: GoogleRead[]): MovingRoutine => ({
-  from: each.id,
-  name: each.name,
-  text: each.text,
-  schedule: each.schedule,
-  target: each.target,
-  on: each.enabled || each.pausedReason === "bot-removed",
-  ...(each.taskId !== null && { task: each.taskId }),
-  ...(each.purpose === "brief" && {
-    purpose: each.purpose,
-    reads: each.reads,
-    deliver: each.deliver,
-  }),
-  ...marked(googleRead),
-  ...(each.files && { files: each.files.map(({ name, type, size }) => ({ name, type, size })) }),
-});
+function routineOf(each: CheckIn, googleRead: GoogleRead[], ofTeam: boolean): MovingRoutine {
+  const skipThrough = skippedThrough(each);
+  return {
+    from: each.id,
+    name: each.name,
+    text: each.text,
+    schedule: each.schedule,
+    ...(skipThrough !== undefined && { skipThrough }),
+    target: each.target,
+    on: !ofTeam && (each.enabled || each.pausedReason === "bot-removed"),
+    ...(each.taskId !== null && { task: each.taskId }),
+    ...(each.purpose === "brief" && {
+      purpose: each.purpose,
+      reads: each.reads,
+      deliver: each.deliver,
+    }),
+    ...marked(googleRead),
+    ...(each.files && { files: each.files.map(({ name, type, size }) => ({ name, type, size })) }),
+  };
+}
 
 /** The bot's settings as they go, with its picture file as base64 while its folder is here. */
 function settingsOf(row: BotRow, botsRoot: string, here: boolean): MovingBot | string {
@@ -697,8 +724,11 @@ export function ownBots(options: {
       ...(others && hasGivenFiles(folder) && { othersFiles: true }),
     };
     const tasks = dropped ? [] : tasksOf(record, botId, now());
-    const listed = allOf<{ id: string }>(record, "checkins.list", { botId }, "checkIns");
+    const listed = allOf<ListedCheckIn>(record, "checkins.list", { botId }, "checkIns");
     if (tasks === undefined || listed === undefined) return UNREADABLE;
+    // Leave Undo on this computer until the skipped time passes.
+    if (listed.some(({ skipAt }) => skipAt !== undefined && skipAt > now()))
+      return "A routine is set to skip a run. Undo the skip or wait until that time passes, then move the bot.";
     /**
      * What is read of the bot, or of its chat `taskId`, after its own part went: refused once more
      * of a Google account was read there than that part says, as the home would hold it with too
@@ -717,7 +747,17 @@ export function ownBots(options: {
     const routines = listed.flatMap(({ id }) =>
       record.view((state) => {
         const each = state.checkIn(id);
-        return each === undefined ? [] : [routineOf(each, state.googleReadIn(id))];
+        if (each === undefined) return [];
+        const routine = routineOf(each, state.googleReadIn(id), isOfTeam(state, each));
+        // The other computer receives one cutoff, so it cannot see a gap after a clock change.
+        if (
+          routine.skipThrough !== undefined &&
+          (each.nextRunAt ?? state.nextCheckInRun(each, now()) ?? Infinity) <= routine.skipThrough
+        )
+          throw new MoveRefused(
+            "The clock went back. Wait until the next routine run time to move this bot.",
+          );
+        return [routine];
       }),
     );
     const digest = createHash("sha256");
@@ -728,9 +768,11 @@ export function ownBots(options: {
       digest.update(text);
     };
     goes(JSON.stringify({ bot, tasks, routines }));
+    let readUnproven = false;
     for (const task of tasks) {
       const entries = entriesOf(record, task.from);
       if (typeof entries === "string") return entries;
+      if (entries[0]?.type === "message" && entries[0].readUnproven) readUnproven = true;
       for (const entry of entries) {
         goes(JSON.stringify(entry));
         if (bytes > MOVE_BYTES_MAX) return BOT_TOO_LARGE;
@@ -780,6 +822,7 @@ export function ownBots(options: {
       dropped,
       weekLimited: row.weekLimit !== null && now() < (row.weekLimit.until ?? Infinity),
       closedToSome: Array.isArray(row.closedTo),
+      readUnproven,
       joinKey: row.arrivalJoin,
       ...(here && { folder }),
       digest: digest.digest("hex"),
@@ -952,6 +995,7 @@ export async function leavingFor(
   limits: readonly unknown[] = [],
   names?: DiskNames,
   signal?: AbortSignal,
+  routineFiles = false,
 ): Promise<Leaving> {
   signal?.throwIfAborted();
   await own.bringBack(from, parent, signal);
@@ -964,9 +1008,23 @@ export async function leavingFor(
   // Refused before anything goes: the person updates that engine. Only one whose weekly limit
   // alone keeps it here is told that removing the limit helps too.
   if (!leaving.dropped) {
+    // An older home ignores the file names and starts the routine without them.
+    if (!routineFiles && leaving.routines.some((routine) => routine.files?.length))
+      throw new MoveRefused(
+        `A routine needs a file. Update Clawtrate on ${HOME} before moving this bot.`,
+      );
     const missing = MOVED_LIMITS.filter(
       (limit) => isLimited(leaving, limit) && !limits.includes(limit),
     );
+    // The home's clock may still be before a skipped time that has passed here.
+    if (
+      !limits.includes("routineSkip") &&
+      leaving.routines.some((each) => each.skipThrough !== undefined)
+    )
+      throw new MoveRefused("Update Clawtrate on the other computer to keep the skipped run.");
+    // An older home would read an account from that chat without asking.
+    if (leaving.readUnproven && !limits.includes("readUnproven"))
+      throw new MoveRefused(MOVE_NO_LIMITS);
     if (leaving.bot.askFirst !== undefined && !askFirst) throw new MoveRefused(MOVE_NO_ASK_FIRST);
     if (missing.some((limit) => limit !== "weekLimit")) throw new MoveRefused(MOVE_NO_LIMITS);
     if (leaving.weekLimited && !weekLimits) throw new MoveRefused(MOVE_NO_WEEK_LIMIT);
@@ -999,6 +1057,7 @@ export async function moveOut(
   limits: readonly unknown[] = [],
   names?: DiskNames,
   signal?: AbortSignal,
+  routineFiles = false,
 ): Promise<Moved[]> {
   const older =
     homeVersion !== undefined &&
@@ -1015,20 +1074,21 @@ export async function moveOut(
       limits,
       names,
       signal,
+      routineFiles,
     );
     signal?.throwIfAborted();
     const key = { from, born: leaving.born };
     const { bot, tasks, dropped } = leaving;
     // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.
     const unknown = dropped && leaving.joinKey === null;
-    // Kept before anything goes.
-    if (!dropped) own.landing(from, joinKey);
+    // The first try kept this before anything went. A retry on that join writes nothing here.
+    if (!dropped && leaving.joinKey !== joinKey) own.landing(from, joinKey);
     const landed = await ask({
       part: "bot",
       ...key,
       bot: unknown ? { agent: bot.agent } : bot,
       tasks,
-      ...(dropped ? { dropped } : { limits: MOVED_LIMITS }),
+      ...(dropped ? { dropped } : { limits: MOVED_LIMITS, fresh: true }),
     }).catch((error: unknown) => {
       // It has another one, and took nothing of this.
       if (!dropped && error instanceof Error && alreadyThere(error.message) !== undefined)
@@ -1222,6 +1282,12 @@ function limitedTo(botId: string, was: Limits, now: Limits): NewEvent[] {
 }
 
 /**
+ * The chats a link still brings messages of, in the order those come: of each bot by its source,
+ * each chat's id at its machine and its task here.
+ */
+export type ArrivingChats = Map<string, Map<string, string>>;
+
+/**
  * The home's side: each part a machine sends, landed for the bot of that machine's own source
  * alone. A bot lands with no subscription chosen and its routines off, so it starts nothing here
  * until it arrives; once it has, nothing more of it is taken from the machine, wherever it works
@@ -1245,6 +1311,8 @@ export function moveLander(options: {
   agents: readonly string[],
   mayBring: (source: string) => boolean,
   once: (part: string) => boolean,
+  /** The link's own, so it ends with the link. */
+  arriving?: ArrivingChats,
 ) => Promise<Payload> {
   const { record, botsRoot, machineName, now = Date.now, carries = new Map() } = options;
   const commit = (kind: string, payload: Payload) =>
@@ -1256,7 +1324,7 @@ export function moveLander(options: {
     return written;
   };
 
-  return async (machineId, body, agents, mayBring, once) => {
+  return async (machineId, body, agents, mayBring, once, arriving = new Map()) => {
     const { from, born } = body;
     if (typeof from !== "string" || !BOT_FOLDER.test(from) || from.length > 64 || !isTime(born)) {
       throw new MoveRefused(MOVE_NOT_TAKEN);
@@ -1271,10 +1339,13 @@ export function moveLander(options: {
         throw new MoveRefused(MOVE_NOT_TAKEN);
       }
     };
+    let checked: CheckedFolder = {};
     const held = () => {
       const botId = record.view((state) => state.botOfSource(source));
       const row = botId === undefined ? undefined : record.view((state) => state.bot(botId));
-      if (row?.status !== "ready") throw new MoveRefused(MOVE_NOT_TAKEN);
+      if (row) checked = checkFolder(record, botsRoot, row.id);
+      if (row?.status !== "ready" || checked.refused !== undefined)
+        throw new MoveRefused(MOVE_NOT_TAKEN);
       return row;
     };
     /** Arrived and works on that machine: a try whose answer never reached it is told so again. */
@@ -1313,6 +1384,21 @@ export function moveLander(options: {
         const { limits: named } = body;
         const all = Array.isArray(named) && MOVED_LIMITS.every((limit) => named.includes(limit));
         if (lands && !dropped && !all) throw new MoveRefused(updateFirst(machineName?.(machineId)));
+        // Both copies may have changed. Stop before the import can touch even the settings.
+        // Earlier senders omit fresh. After a drop this may be the only copy left.
+        if (body.fresh === true && !dropped && before?.arriving) {
+          if (!mayBring(source)) throw new MoveRefused(MOVE_TOO_MANY);
+          const original = inWords(typeof name === "string" ? name : before.name);
+          const copy = inWords(before.name);
+          const where =
+            copy === original
+              ? `An unfinished copy of ${original} from the last try is on ${HOME}.`
+              : `The unfinished copy of ${original} is called ${copy} on ${HOME}.`;
+          const again = copy === original ? original : "the original";
+          throw new MoveRefused(
+            `${where} Save anything you need from it. Remove it there, then move ${again} again. ${original} is still complete here.`,
+          );
+        }
         onlyOnce();
         // Dropped there once all of it landed here, so a person here removed it since: never made
         // again, empty.
@@ -1352,13 +1438,15 @@ export function moveLander(options: {
             source: taskSource(task.from),
             title: task.title,
             createdAt: task.createdAt,
-            ...(task.main === true && { main: true }),
+            ...(task.main === true && { main: true, moving: true }),
           });
           if (task.googleRead !== undefined) {
             taken("move.google-read", { id: taskOf(task.from), read: task.googleRead });
           }
           if (task.archived === true) taken("task.archive", { taskId: taskOf(task.from) });
         }
+        const chats = (tasks as unknown as MovingTask[]).map((task) => task.from);
+        arriving.set(source, new Map(chats.map((chat) => [chat, taskOf(chat)!])));
         return { botId: row.id, arrived: false };
       }
 
@@ -1370,13 +1458,19 @@ export function moveLander(options: {
         // A task's notes are named by its task, which has another id here; others keep their name.
         const note = /^memory\/tasks\/([^/]+)\.md$/.exec(sent)?.[1];
         const taskId = note === undefined ? undefined : taskOf(note);
+        // Deleted here once the time had run out, before a person allowed more.
+        if (taskId === undefined && arriving.get(source)?.has(note!)) break;
         const name = taskId === undefined ? sent : `memory/tasks/${taskId}.md`;
         const read = Buffer.from(bytes, "base64");
         if (read.length > BOT_FILE_MAX_BYTES) break;
         try {
-          const here = readBotFileBytes(botsRoot, botId, name);
-          writeBotFile(botsRoot, botId, name, read, here.hash);
+          const here = readBotFileBytes(botsRoot, botId, name, checked.own);
+          writeBotFile(botsRoot, botId, name, read, here.hash, undefined, checked.own);
           record.keepLastLook(botId, null);
+          if (taskId !== undefined) {
+            const text = new TextDecoder().decode(read);
+            landedNotes({ record, botsRoot }, botId, taskId, text, now());
+          }
         } catch (error) {
           if (error instanceof BotError) break;
           throw error;
@@ -1415,6 +1509,12 @@ export function moveLander(options: {
         if (!entries.every(isEntry)) break;
         // Known by what it holds: a chat's parts have no names.
         onlyOnce(task, entries);
+        // A machine sends one chat after another, as it listed them: those before it are all here.
+        const missing = arriving.get(source);
+        for (const chat of missing?.has(task) ? missing.keys() : []) {
+          if (chat === task) break;
+          missing!.delete(chat);
+        }
         const taskId = taskOf(task);
         if (taskId === undefined || record.view((state) => state.task(taskId)?.botId) !== botId) {
           break;
@@ -1444,6 +1544,8 @@ export function moveLander(options: {
         const { routine } = body;
         if (!isObject(routine) || !isKey(routine.from)) break;
         onlyOnce(routine.from);
+        // Routines come after every chat.
+        arriving.delete(source);
         const { name, text, schedule, target, task, purpose, reads, deliver } = routine;
         const { googleRead, files } = routine;
         if (googleRead !== undefined && !isGoogleReads(googleRead)) break;
@@ -1460,6 +1562,7 @@ export function moveLander(options: {
           schedule,
           target,
           source: from,
+          ...(routine.skipThrough !== undefined && { movedThrough: routine.skipThrough }),
           ...(open && { taskId }),
           ...(purpose === "brief" && { purpose, reads, deliver }),
           ...(files !== undefined && { lostFiles: files }),
@@ -1663,6 +1766,7 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
   // A sign-in chosen on the machine is never chosen here, as with `bot.relocated`: once that
   // machine goes, the bot needs one chosen here.
   "bot.arrived"(db, event) {
+    endRoutineLanding(db, String(event.payload.botId));
     db.prepare(
       `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0, arrived = 1
        WHERE id = ?`,

@@ -190,7 +190,12 @@ export async function googleServer() {
         return item ? send(200, item) : send(404, {});
       };
       if (req.method === "GET" && url.pathname === "/gmail/v1/users/me/messages")
-        return send(200, { messages: fake.messages.map(({ id }) => ({ id })) });
+        return send(200, {
+          messages: fake.messages.map(({ id }) => ({ id })),
+          ...(fake.messages.length > Number(url.searchParams.get("maxResults")) && {
+            nextPageToken: "next",
+          }),
+        });
       const apart = /^\/gmail\/v1\/users\/me\/messages\/[^/]+\/attachments\/([^/]+)$/.exec(
         url.pathname,
       );

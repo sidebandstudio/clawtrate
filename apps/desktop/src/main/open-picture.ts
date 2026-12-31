@@ -3,11 +3,7 @@
 // path. This process accepts only a whole PNG within `MAX_PICTURE_BYTES`, its chunks walked and
 // checked, and decodes nothing: anything else is refused when it arrives, whatever the page asks.
 // It writes a PNG it builds itself from that one's `IHDR`, `IDAT`s and `IEND` alone, to a file
-// of its own making, in a fresh folder of its own inside the app's data folder, under a name it
-// makes from a safe form of the title, and asks the system to open that file. At most
-// `MAX_WAITING_PICTURE_OPENS` requests wait, at most `MAX_OPENED_PICTURES` files are kept, and
-// all of them go when the app starts and quits. Clearing never throws: what can't be removed
-// still counts, and while the bound can't be kept a new open is refused.
+// in Downloads or a folder the person chooses. The saved file belongs to them, even after quit.
 
 import {
   MAX_OPENED_PICTURE_PIXELS,
@@ -15,9 +11,15 @@ import {
   MAX_OPENED_PICTURES,
   MAX_PICTURE_BYTES,
   MAX_WAITING_PICTURE_OPENS,
+  numberedFileName,
   type OpenPictureResult,
+  type SavedPicture,
 } from "@clawtrate/core";
-import { dirname, join } from "node:path";
+import { safeFileName } from "@clawtrate/engine/safe-file-name";
+import { createHash, randomUUID } from "node:crypto";
+import type { Stats } from "node:fs";
+import { lstat, mkdir, open, readFile, realpath, rename, writeFile, rm } from "node:fs/promises";
+import { join } from "node:path";
 import { crc32 } from "node:zlib";
 
 export { MAX_OPENED_PICTURES, MAX_WAITING_PICTURE_OPENS };
@@ -32,8 +34,8 @@ export const NO_ANSWER = "The default app took too long to answer.";
 export const NO_ROOM =
   "There isn't enough room on this computer's disk. Free some space, then try again.";
 export const NOT_WRITTEN =
-  "Clawtrate couldn't put a copy on this computer's disk. Choose Save image and open it from there.";
-export const NO_APP = "No app opened it. Choose Save image and open it from there.";
+  "Clawtrate couldn't save a copy. Use the picture menu to save it in another folder.";
+export const NO_APP = "The default app didn’t open the picture.";
 /** How long the system may take to open one picture, before the next one gets its turn (#1412). */
 export const OPEN_DEADLINE_MS = 20_000;
 
@@ -81,21 +83,10 @@ export function rebuiltPng(bytes: Uint8Array): Uint8Array | null {
   return null;
 }
 
-type Entry = { isDirectory(): boolean; isSymbolicLink(): boolean };
-
-/** The file operations opening a picture uses, so a test can watch them or make them fail. */
-export type OpenedPictureFs = {
-  lstat(path: string): Promise<Entry>;
-  mkdir(path: string, options: { mode: number }): Promise<unknown>;
-  mkdtemp(prefix: string): Promise<string>;
-  realpath(path: string): Promise<string>;
-  writeFile(path: string, data: Uint8Array, options: { flag: "wx"; mode: number }): Promise<void>;
-  rm(path: string, options: { recursive: true; force: true }): Promise<void>;
-  // Clearing is synchronous: the app may be about to exit.
-  lstatSync(path: string): Entry;
-  unlinkSync(path: string): void;
-  rmSync(path: string, options: { recursive: true; force: true }): void;
-  readdirSync(path: string): string[];
+type PictureHost = {
+  downloads(): string;
+  choose(): Promise<string | null>;
+  show(path: string): void;
 };
 
 /** Asks the system to open a file in its default app: "" when it did, else the system's reason. */
@@ -130,32 +121,96 @@ export function pictureFileName(title: unknown): string {
 }
 
 const refused = (message: string): OpenPictureResult => ({ status: "failed", message });
-const missing = (error: unknown) => (error as NodeJS.ErrnoException | null)?.code === "ENOENT";
 const isFull = (error: unknown) =>
   ["ENOSPC", "EDQUOT"].includes((error as NodeJS.ErrnoException | null)?.code ?? "");
+const identity = (file: Stats) => [file.dev, file.ino, file.birthtimeMs].join(":");
 
-/** The pictures opened in the default app, kept under `root`, one fresh folder each. */
+// Check the actual bytes even for a same-size edit. Never open a link or another
+// file that took the saved name. Bound the read to the size of the rebuilt PNG.
+async function unchanged(path: string, id: string, bytes: Uint8Array) {
+  const matches = (info: Stats) =>
+    info.isFile() && info.nlink === 1 && identity(info) === id && info.size === bytes.length;
+  if (!matches(await lstat(path))) return false;
+  const file = await open(path, "r");
+  try {
+    if (!matches(await file.stat())) return false;
+    const copy = Buffer.alloc(bytes.length);
+    const { bytesRead } = await file.read(copy);
+    return bytesRead === bytes.length && copy.equals(bytes) && matches(await lstat(path));
+  } finally {
+    await file.close();
+  }
+}
+
+/** A receipt holds a number and file identity, never a path supplied to the opener. */
+async function savePicture(root: string, folder: string, name: string, bytes: Uint8Array) {
+  const dir = await realpath(folder);
+  const candidate = (n: number) => join(dir, n === 1 ? name : numberedFileName(name, n));
+  const hash = createHash("sha256")
+    .update(JSON.stringify([dir, name]))
+    .update(bytes)
+    .digest("hex");
+  const receipt = join(root, hash);
+  const previous = await readFile(receipt, "utf8").catch(() => null);
+  if (previous) {
+    const [value, id] = previous.split("\n");
+    const n = Number(value);
+    if (
+      id &&
+      Number.isSafeInteger(n) &&
+      n > 0 &&
+      (await unchanged(candidate(n), id, bytes).catch(() => false))
+    )
+      return candidate(n);
+  }
+  for (let n = 1; ; n++) {
+    const path = candidate(n);
+    const file = await open(path, "wx", 0o600).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "EEXIST") return null;
+      throw error;
+    });
+    if (!file) continue;
+    let id: string;
+    try {
+      await file.writeFile(bytes);
+      await file.sync();
+      id = identity(await file.stat());
+    } finally {
+      await file.close();
+    }
+    // A missing receipt can cost a second copy, never an overwrite.
+    const temp = join(root, randomUUID());
+    try {
+      await mkdir(root, { recursive: true, mode: 0o700 });
+      await writeFile(temp, [n, id].join("\n"), { mode: 0o600, flag: "wx" });
+      await rename(temp, receipt).catch(() => rm(temp, { force: true }));
+    } catch {
+      /* The picture itself is saved. */
+    }
+    if (!(await unchanged(path, id, bytes))) throw new Error(NOT_NOW);
+    return path;
+  }
+}
+
 export class OpenedPictures {
-  /** The folders on disk, oldest first: one is forgotten only once it has been removed. */
-  private readonly folders: string[] = [];
+  /** Recent reveal actions expire. The files stay where the person saved them. */
+  private readonly folders = new Map<string, string>();
   /** The requests waiting their turn, the one being opened included, each with its file's name. */
   private readonly waiting: Array<{ name: string; bytes: Uint8Array }> = [];
-  /** Clearing couldn't tell what is in `root`: nothing is opened until it is cleared again. */
-  private unknown = false;
   private last: Promise<unknown> = Promise.resolve();
   private readonly root: string;
-  private readonly fs: OpenedPictureFs;
+  private readonly host: PictureHost;
   private readonly openWith: SystemOpener;
   private readonly deadline: number;
 
   constructor(
     root: string,
-    fs: OpenedPictureFs,
+    host: PictureHost,
     openWith: SystemOpener,
     deadline = OPEN_DEADLINE_MS,
   ) {
     this.root = root;
-    this.fs = fs;
+    this.host = host;
     this.openWith = openWith;
     this.deadline = deadline;
   }
@@ -170,7 +225,7 @@ export class OpenedPictures {
     if (!bytes) return Promise.resolve(refused(NOT_A_PICTURE));
     if (this.waiting.length >= MAX_WAITING_PICTURE_OPENS) return Promise.resolve(refused(NOT_NOW));
     // Only the file's short name is kept, made now from whatever came as the title.
-    const request = { name: pictureFileName(file?.name), bytes };
+    const request = { name: safeFileName(pictureFileName(file?.name)), bytes };
     this.waiting.push(request);
     const next = this.last
       .then(() => this.openOne(request.name, request.bytes))
@@ -179,26 +234,49 @@ export class OpenedPictures {
     return next;
   }
 
+  async show(id: unknown): Promise<boolean> {
+    const path = typeof id === "string" && this.folders.get(id);
+    if (!path || !(await lstat(path).catch(() => null))?.isFile()) return false;
+    this.host.show(path);
+    return true;
+  }
+
   private async openOne(name: string, bytes: Uint8Array): Promise<OpenPictureResult> {
+    let path: string;
+    let downloads = true;
     try {
-      if (!(await this.makeRoom())) return refused(NOT_NOW);
-      const root = await this.ownRoot();
-      if (!root) return refused(NOT_NOW);
-      const folder = await this.fs.mkdtemp(join(this.root, "picture-"));
-      this.folders.push(folder);
-      // Where it really is, links followed, must be directly inside the folder that is ours.
-      const real = await this.fs.realpath(folder);
-      if (dirname(real) !== root) return refused(NOT_NOW);
-      const path = join(real, name);
-      if (dirname(path) !== real) return refused(NOT_NOW);
-      await this.fs.writeFile(path, bytes, { flag: "wx", mode: 0o600 });
-      const answer = await this.answered(path);
-      if (answer === "") return { status: "opened" };
-      // The system's own words, here and below, can hold the file's path or a code.
-      return refused(answer === NO_ANSWER ? NO_ANSWER : NO_APP);
-    } catch (error) {
-      return refused(isFull(error) ? NO_ROOM : NOT_WRITTEN);
+      path = await savePicture(this.root, this.host.downloads(), name, bytes);
+    } catch {
+      downloads = false;
+      try {
+        const folder = await this.host.choose();
+        if (!folder) return { status: "cancelled" };
+        path = await savePicture(this.root, folder, name, bytes);
+      } catch (error) {
+        return refused(isFull(error) ? NO_ROOM : NOT_WRITTEN);
+      }
     }
+    const saved: SavedPicture = {
+      id: randomUUID(),
+      downloads,
+      showLabel:
+        process.platform === "darwin"
+          ? "Show in Finder"
+          : process.platform === "win32"
+            ? "Show in File Explorer"
+            : "Show in folder",
+    };
+    if (this.folders.size >= MAX_OPENED_PICTURES)
+      this.folders.delete(this.folders.keys().next().value!);
+    this.folders.set(saved.id, path);
+    // System errors may include the full path. The saved file can still be revealed.
+    const answer = await this.answered(path).catch(() => "failed");
+    if (!answer) return { status: "opened", saved };
+    return {
+      status: "failed",
+      message: answer === NO_ANSWER ? NO_ANSWER : NO_APP,
+      saved,
+    };
   }
 
   /** The system's answer for `path`, or `NO_ANSWER` when none has come by the deadline. */
@@ -211,69 +289,6 @@ export class OpenedPictures {
       return await Promise.race([this.openWith(path), late]);
     } finally {
       clearTimeout(timer);
-    }
-  }
-
-  /** Below the bound, removing the oldest first; false while that can't be done. */
-  private async makeRoom(): Promise<boolean> {
-    if (this.unknown) return false;
-    while (this.folders.length >= MAX_OPENED_PICTURES) {
-      try {
-        await this.fs.rm(this.folders[0]!, { recursive: true, force: true });
-      } catch {
-        return false;
-      }
-      this.folders.shift();
-    }
-    return true;
-  }
-
-  /** `root`'s real path once it is a folder and not a link, made if missing; else null. */
-  private async ownRoot(): Promise<string | null> {
-    let entry: Entry;
-    try {
-      entry = await this.fs.lstat(this.root);
-    } catch (error) {
-      if (!missing(error)) throw error;
-      await this.fs.mkdir(this.root, { mode: 0o700 });
-      entry = await this.fs.lstat(this.root);
-    }
-    if (entry.isSymbolicLink() || !entry.isDirectory()) return null;
-    return this.fs.realpath(this.root);
-  }
-
-  /**
-   * Remove every picture kept and the folder: when the app starts and when it quits. Never
-   * throws. A link or file standing at `root` is unlinked, never followed; what can't be
-   * removed is still counted against the bound.
-   */
-  clear(): void {
-    this.folders.length = 0;
-    this.unknown = false;
-    try {
-      let entry: Entry;
-      try {
-        entry = this.fs.lstatSync(this.root);
-      } catch (error) {
-        if (missing(error)) return;
-        throw error;
-      }
-      if (entry.isSymbolicLink() || !entry.isDirectory()) return this.fs.unlinkSync(this.root);
-      try {
-        return this.fs.rmSync(this.root, { recursive: true, force: true });
-      } catch {
-        // One at a time below, so what stays is known and counted.
-      }
-      for (const name of this.fs.readdirSync(this.root)) {
-        const path = join(this.root, name);
-        try {
-          this.fs.rmSync(path, { recursive: true, force: true });
-        } catch {
-          this.folders.push(path);
-        }
-      }
-    } catch {
-      this.unknown = true;
     }
   }
 }

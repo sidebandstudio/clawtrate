@@ -8,13 +8,14 @@ import { z } from "zod";
 import {
   APP_ENTRY_REMOVED,
   APP_NOT_ITS_BOT,
+  APP_PAGE_ENTRIES,
   APP_READ_ONLY,
   APP_SOURCE_BAD,
   writer,
   type KeptApp,
   type KeptRecord,
 } from "../apps/apps.ts";
-import { grown } from "../apps/shape.ts";
+import { FITS, grown } from "../apps/shape.ts";
 import { keptFromBot } from "../connections/google-models.ts";
 import { readIn, readService, turnPerson, wordsCount, wordsMayUse } from "../turns/speaker.ts";
 import { cutAtWord } from "../tasks/commands.ts";
@@ -40,11 +41,14 @@ import { MAKING, REVISING } from "./app-guide.ts";
 import { APP_NOT_CHANGED, APP_NOT_MADE, refuseApp, unchanged } from "./app-not-made.ts";
 import { NotLookedAt } from "./page-preview.ts";
 import { compileSource } from "./page.ts";
+import { keysReviewed } from "./key-review.ts";
 import { deliver } from "./send-file.ts";
+import { zonedTime } from "./schedule-check-in.ts";
 import {
   askId,
   botFile,
   defineTool,
+  goesOn,
   nextAskId,
   refuse,
   retriedTurns,
@@ -88,7 +92,7 @@ const isKept = (state: StateView, app: KeptApp, { botId, taskId, turnId }: ToolC
  * The app as it is now and whose words ask, or a refusal: the only way a tool gets to one. What was
  * read of a Google account in the app counts as read in this chat from here on.
  */
-function reach(
+export function reach(
   context: ToolContext,
   appId: string,
   need: "read" | "change" | "own",
@@ -124,34 +128,39 @@ const read = <T>({ record }: ToolContext, kind: string, payload: Record<string, 
   return "refused" in answer ? refuse(answer.refused) : (answer.value as T);
 };
 
+function requestTurns(state: StateView, turnId: string | undefined): string[] {
+  const turn = turnId === undefined ? undefined : state.turn(turnId);
+  if (!turn) return [];
+  const turns = [...retriedTurns(state, turn), turn.id];
+  // Try again resends the message with a new turn. Typing the same words is a new request.
+  // shortcut: follow consecutive resends only, until messages link directly to their originals.
+  let sent = turn;
+  for (;;) {
+    const previous = state.turnBefore(turns[0]!);
+    if (!previous || (previous.status !== "stopped" && previous.status !== "failed")) break;
+    const id = state.message(sent.messageId)?.commandId;
+    if (!id?.startsWith(sendAgainPrefix(previous.messageId))) break;
+    if (turnPerson(state, previous.id) !== turnPerson(state, turn.id)) break;
+    turns.unshift(...retriedTurns(state, previous), previous.id);
+    sent = previous;
+  }
+  return turns;
+}
+
+/** The person may have asked for it once more. */
+const spokenSince = (state: StateView, turns: readonly string[], after: number): boolean =>
+  turns.some((id) => state.personSpokeIn(id, after));
+
 /** The command an exact repeat of this call left, in this turn or one it runs again. */
 function repeated(context: ToolContext, tool: string, same: unknown) {
   const { record, turnId } = context;
   return record.view((state) => {
-    const turn = turnId === undefined ? undefined : state.turn(turnId);
-    const turns = turn === undefined ? [] : [...retriedTurns(state, turn), turn.id];
-    // Try again resends the message with a new turn. Typing the same words is a new request.
-    // shortcut: follow consecutive resends only, until messages link directly to their originals.
-    if (turn) {
-      let sent = turn;
-      for (;;) {
-        const previous = state.turnBefore(turns[0]!);
-        if (!previous || (previous.status !== "stopped" && previous.status !== "failed")) break;
-        const id = state.message(sent.messageId)?.commandId;
-        if (!id?.startsWith(sendAgainPrefix(previous.messageId))) break;
-        if (turnPerson(state, previous.id) !== turnPerson(state, turn.id)) break;
-        turns.unshift(...retriedTurns(state, previous), previous.id);
-        sent = previous;
-      }
-    }
+    const turns = requestTurns(state, turnId);
     for (const [at, id] of turns.entries())
       for (let n = 1; ; n += 1) {
         const receipt = state.receipt(askId(tool, id, same, n));
         if (receipt === undefined) break;
-        // The person may have asked for it once more.
-        const spoken = turns
-          .slice(at)
-          .some((each) => state.personSpokeIn(each, receipt.acceptedAt));
+        const spoken = spokenSince(state, turns.slice(at), receipt.acceptedAt);
         if (receipt.status === "accepted" && !spoken) return receipt;
       }
     return undefined;
@@ -250,10 +259,34 @@ const newest = (app: KeptApp): number => app.proposed ?? app.version;
 
 export const readAppTool = defineTool({
   name: "read_app",
-  description: "Fields, versions and your latest source. Read before revise_app.",
-  input: { app: APP },
-  run({ app: appId }, context) {
+  description:
+    "Fields, versions and your latest source. Read before revise_app. Use show:true to put your existing app in chat when pointing to it or asked to open or show it. Omit when just logging entries.",
+  input: { app: APP, show: z.boolean().optional() },
+  async run({ app: appId, show: inChat }, context) {
     const { app } = reach(context, appId, "read");
+    if (inChat) {
+      // The shell can hide another bot's apps from someone who can read this chat.
+      if (app.botId !== context.botId)
+        return refuse("Only the bot that made an app can show it in chat.");
+      const { record, taskId, turnId } = context;
+      const { kind, source } = record.view((state) => state.appVersion(appId, app.version))!;
+      const page = await compileSource(kind, source, true);
+      await reviewApp(context, app.name, source);
+      if (context.signal.aborted || !goesOn(context)) return refuse("Cancelled.");
+      const current = reach(context, appId, "own").app;
+      if (current.version !== app.version) return refuse("The app changed. Open it again.");
+      const shown = record.view((state) => {
+        const turns = requestTurns(state, turnId);
+        return turns.some((id, i) =>
+          state
+            .filesHandedIn(taskId, id)
+            .some((file) => file.app === appId && !spokenSince(state, turns.slice(i), file.at)),
+        );
+      });
+      if (shown) return { text: "Already shown in this run.", existed: true };
+      show(context, current, page);
+      return `Shown in chat: ${current.name}.`;
+    }
     const { versions } = read<{ versions: { n: number; note: string; state: string }[] }>(
       context,
       "app.get",
@@ -299,10 +332,36 @@ function entriesOf(
 const compare = (a: AppValue, b: AppValue): number =>
   a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1;
 
+function filterValue(field: AppField, value: AppValue): AppValue {
+  const { key, type } = field;
+  if (typeof value === "string") {
+    const text = value.trim();
+    if (type === "number" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(text)) {
+      const n = Number(text);
+      // Compare significant digits so rounding or underflow can't select a different entry.
+      const digits = text.replace(".", "").match(/[1-9](?:\d*[1-9])?/)?.[0] ?? "0";
+      const kept = Math.abs(n).toExponential().split("e")[0]!.replace(".", "");
+      if (Math.abs(n) <= Number.MAX_SAFE_INTEGER && digits === kept) value = n;
+    }
+    if (type === "yesno" && (text === "true" || text === "false")) value = text === "true";
+    if (type === "time") value = /^-?\d+$/.test(text) ? Number(text) : (zonedTime(text) ?? value);
+  }
+  if (value === null || FITS[type](value, field)) return value;
+  const form = {
+    number: "a number without separators, like 1000",
+    time: "milliseconds since 1970 or a time with a zone, like 2026-12-22T12:00Z",
+    date: "YYYY-MM-DD, like 2026-12-22",
+    yesno: "true or false",
+    text: 'a string, like "Squat"',
+    choice: `one of its choices, like ${JSON.stringify(field.options?.[0])}`,
+  };
+  return refuse(`For ${key} (${type}), use ${form[type]}.`);
+}
+
 export const readAppRecords = defineTool({
   name: "read_app_records",
   description:
-    "Rows with id and revision, newest first. Filter by value or {from,to}, order by field or -field. Page after last id.",
+    "Rows with id and revision, newest first. Filter by value or {from,to}. Order by field or -field. Page with after (last id) and changed.",
   input: {
     app: APP,
     collection: z.string(),
@@ -313,39 +372,64 @@ export const readAppRecords = defineTool({
     order: z.string().optional(),
     limit: z.number().int().min(1).max(ROWS).default(30),
     after: z.string().optional(),
+    changed: z.number().int().optional(),
   },
-  run({ app: appId, collection: key, where = {}, order = "-createdAt", limit, after }, context) {
+  run(
+    { app: appId, collection: key, where = {}, order = "-createdAt", limit, after, changed },
+    context,
+  ) {
     const found = reach(context, appId, "read");
+    const advice = `Read all pages before changing entries. Try ${limit < ROWS ? "a larger limit or " : ""}a filter.`;
+    const restart = `Start over without after or changed. ${advice}`;
+    if (changed !== undefined && changed !== found.app.changed)
+      return refuse(`The app changed. ${restart}`);
     const collection = found.app.collections.find((each) => each.key === key);
     const has = found.app.collections.map((each) => each.key).join(", ");
     if (collection === undefined) return refuse(`The app has no ${key}. It has: ${has}.`);
     const fields = collection.fields.map((field) => field.key);
-    const by = order.replace(/^-/, "");
-    for (const each of [...Object.keys(where), by])
-      if (!fields.includes(each) && each !== "createdAt" && each !== "updatedAt")
-        return refuse(`${collection.label} has no field ${each}. It has: ${fields.join(", ")}.`);
+    const fieldOf = (name: string): AppField => {
+      if (name === "createdAt" || name === "updatedAt")
+        return { key: name, label: name, type: "time" };
+      return (
+        collection.fields.find((field) => field.key === name) ??
+        refuse(`${collection.label} has no field ${name}. It has: ${fields.join(", ")}.`)
+      );
+    };
+    const by = fieldOf(order.replace(/^-/, "")).key;
     const valueOf = (entry: AppRecord, field: string): AppValue =>
       field === "createdAt" || field === "updatedAt" ? entry[field] : (entry.values[field] ?? null);
-    const { seen, leftOut } = entriesOf(context, found, collection);
-    const all = seen.filter((entry) =>
-      Object.entries(where).every(([field, asked]) => {
-        const value = valueOf(entry, field);
-        if (asked === null || typeof asked !== "object") return value === asked;
-        const { from, to } = asked;
+    const filters = Object.entries(where).map(([name, asked]) => {
+      const field = fieldOf(name);
+      if (asked === null || typeof asked !== "object") {
+        const wanted = filterValue(field, asked);
+        return (entry: AppRecord) => valueOf(entry, name) === wanted;
+      }
+      const from = filterValue(field, asked.from ?? null);
+      const to = filterValue(field, asked.to ?? null);
+      return (entry: AppRecord) => {
+        const value = valueOf(entry, name);
         return (
           value !== null &&
-          (from == null || compare(value, from) >= 0) &&
-          (to == null || compare(value, to) <= 0)
+          (from === null || compare(value, from) >= 0) &&
+          (to === null || compare(value, to) <= 0)
         );
-      }),
-    );
+      };
+    });
+    const { seen, leftOut } = entriesOf(context, found, collection);
+    const all = seen.filter((entry) => filters.every((matches) => matches(entry)));
     const sorted = order.startsWith("-") ? all.reverse() : all;
     const way = order.startsWith("-") ? -1 : 1;
     sorted.sort((a, b) => way * compare(valueOf(a, by), valueOf(b, by)));
     const start = after === undefined ? 0 : sorted.findIndex(({ id }) => id === after) + 1;
-    if (after !== undefined && start === 0) return refuse("No entry there has the id in after.");
+    if (after !== undefined && start === 0)
+      return refuse(`No entry there has the id in after. ${restart}`);
     const rows = sorted.slice(start, start + limit);
     return JSON.stringify({
+      changed: found.app.changed,
+      ...(after !== undefined &&
+        changed === undefined && {
+          warning: `Compare changed with the last page. If it differs, start over. ${advice}`,
+        }),
       matching: sorted.length,
       ...(leftOut && { left_out: leftOut }),
       columns: ["id", "revision", ...fields],
@@ -605,10 +689,19 @@ async function looked(
       `Nothing was made yet. Put these right, then call this again with only edits and what else changes; the rest of the call is kept.\n- ${problems.join("\n- ")}`,
       "look",
     );
+  const examples = Object.values(filled).some((entries) => entries.length > 0)
+    ? " The first two views use sample entries. They aren't saved. Leave them out of your reply."
+    : "";
   const told =
     unchecked ??
-    "It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty: if something looks wrong, put it right with revise_app and edits.";
+    `It passed the check. The picture shows it at 360 px, at 728 px in dark, and at 360 px empty.${examples} If something looks wrong, put it right with revise_app and edits.`;
   return { page, told, ...(png !== undefined && { png }) };
+}
+
+async function reviewApp(context: ToolContext, name: string, source: string, path?: string) {
+  await keysReviewed(context, [
+    { parts: path?.split(/[\\/]/) ?? [name + ".html"], bytes: () => Buffer.from(source) },
+  ]);
 }
 
 /** The app in the chat, once: it is drawn there as whatever version it runs. */
@@ -643,7 +736,9 @@ export const makeApp = defineTool({
     const last = drafts.get(key) as (typeof input & Source) | undefined;
     const version = sourceOf(input, last, context);
     const { name, icon, tint, collections = [], sample, check } = { ...last, ...input };
-    const draft = { name, icon, tint, collections, sample, check, ...version };
+    const path =
+      input.path ?? (input.html === undefined && input.jsx === undefined ? last?.path : undefined);
+    const draft = { name, icon, tint, collections, sample, check, ...version, path };
     holdDraft(key, draft);
     const { record, botId, taskId } = context;
     const look = { name, icon, tint, ...version };
@@ -668,6 +763,7 @@ export const makeApp = defineTool({
     if (previous) {
       if (!shown(previous)) {
         const page = await compileSource(version.kind, version.source, true);
+        await reviewApp(context, previous.name, version.source, path);
         reach(context, previous.id, "own");
         if (!shown(previous)) show(context, previous, page);
       }
@@ -682,6 +778,7 @@ export const makeApp = defineTool({
     const seen = { sample, check };
     const fields = shape.collections;
     const { page, told, png } = await looked(context, version, fields, seen, APP_NOT_MADE);
+    await reviewApp(context, name!, version.source, path);
     // Words can have joined the turn while it was looked at.
     askerOf(context);
     const other = already();
@@ -695,8 +792,9 @@ export const makeApp = defineTool({
     const appId = done(context.commit("app.make", payload, id)).made[0]!;
     drafts.delete(key);
     show(context, { id: appId, name: name! }, page);
+    const start = fields.length ? " It starts with no entries." : "";
     return {
-      text: `Made ${name}, ${appId}. It is in this chat, where the person can use it and save it to Apps. ${told}`,
+      text: `Made ${name}, ${appId}.${start} It is in this chat, where the person can use it and save it to Apps. ${told}`,
       title: name!,
       ...(png !== undefined && { png }),
     };
@@ -720,6 +818,7 @@ const revised = defineTool({
     const last = drafts.get(key) as (typeof input & Source) | undefined;
     const base = record.view((state) => state.appVersion(app.id, newest(app)))!;
     const { note, adds = [], sample, check } = { ...last, ...input };
+    if (app.fileId !== null && adds.length) return refuseApp(APP_PAGE_ENTRIES);
     // An edit may still match its own replacement after a lost reply.
     const source = input.edits ? undefined : sourceOf(input, last, context, base);
     const same = input.edits
@@ -736,10 +835,15 @@ const revised = defineTool({
     };
     if (repeated(context, "revise_app", same)) return made();
     const version = source ?? sourceOf(input, last, context, last ?? base);
-    const draft = { note, adds, sample, check, ...version };
+    const path =
+      input.path ?? (input.html === undefined && input.jsx === undefined ? last?.path : undefined);
+    const draft = { note, adds, sample, check, ...version, path };
     try {
       // It takes the place of one that waits, and so brings what that one would add.
-      const waiting = app.proposed === null ? undefined : grown(app.collections, base.adds);
+      const waiting =
+        app.proposed === null || app.fileId !== null
+          ? undefined
+          : grown(app.collections, base.adds);
       if (waiting && "refused" in waiting) return refuseApp(waiting.refused, "fields");
       const there = waiting?.collections ?? app.collections;
       const shape = grown(there, labelled(adds, there));
@@ -752,6 +856,7 @@ const revised = defineTool({
       const seen = { sample, check };
       const fields = shape.collections;
       const { told, png } = await looked(context, version, fields, seen, APP_NOT_CHANGED);
+      await reviewApp(context, app.name, version.source, path);
       // The bot's hold on the app, or whose words these are, can have changed meanwhile.
       const current = reach(context, app.id, "own").app;
       if (repeated(context, "revise_app", same)) return made();

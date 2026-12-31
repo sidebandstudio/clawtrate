@@ -161,8 +161,8 @@ describe("engine.update", () => {
     expect(await second).toEqual(answer);
   });
 
-  it("answers not-packaged with no way to start the program, and unexpected when starting it throws", async () => {
-    const failed = { value: { result: "failed", reason: "not-packaged" } };
+  it("#8715: an engine the desktop app runs says so with not-packaged, and one whose program can't be started says unexpected", async () => {
+    const failed = { value: { result: "failed", reason: "not-packaged", inApp: true } };
     expect(await callers(undefined)["engine.update"]!({}, signal)).toEqual(failed);
     expect(await callers(undefined)["engine.update.check"]!({}, signal)).toEqual(failed);
     const throws: StartUpdate = () => Promise.reject(new Error("EACCES /engine/home"));
@@ -364,6 +364,18 @@ describe("on the wire", () => {
       state: "waiting",
     },
   };
+
+  it("#7081: an engine update waits for a hidden answer even with another question open", async () => {
+    const plain = { kind: "question" };
+    const hidden = { ...plain, secret: true };
+    for (const record of [asking(hidden), asking(plain, hidden)]) {
+      const { start, starts } = standIn();
+      const updates = updateCallers({ record, home: "/engine/home", start });
+      expect(updates.turnsWait()).toBe(true);
+      expect(await updates.callers["engine.update"]!({}, signal)).toEqual({ value: TURNS_RUNNING });
+      expect(starts).toEqual([]);
+    }
+  });
 
   it("#2888: does not count a turn that only asks a question, which a restart keeps open", () => {
     expect(asking().turnsRunning()).toBe(true);

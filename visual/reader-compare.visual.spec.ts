@@ -483,6 +483,45 @@ for (const size of [WIDE, PHONE]) {
 test.describe("reader compare behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
+  test("#7383: Select All in a whole-window comparison takes both versions without the controls", async ({
+    page,
+  }) => {
+    await openNotes(page);
+    await compareWith(page);
+    await choice(page, 1).click();
+    const file = reader(page);
+    const compare = file.getByTestId("compare");
+    await expect(compare.getByTestId("compare-lines")).toContainText("Start before 7:00");
+    await file.getByTestId("artifact-wide").click();
+    await expect(compare).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    const selected = await page.evaluate(() => window.getSelection()?.toString() ?? "");
+    expect(selected).toContain("Start before 7:00");
+    expect(selected).toContain("Start before 6:30");
+    expect(selected).not.toContain(NOTES);
+    expect(selected).not.toContain("Swap");
+  });
+
+  test("#7383: Select All in a whole-window table comparison takes the changed rows", async ({
+    page,
+  }) => {
+    await openPair(page, csv, tsv);
+    await compareWith(page);
+    await choice(page, 0).click();
+    const file = reader(page);
+    const compare = file.getByTestId("compare");
+    await pickFrom(compare.getByRole("button", { name: /^Match rows by/ }), "SKU");
+    await expect(compare.getByRole("table", { name: "Row changes" })).toBeVisible();
+    await file.getByTestId("artifact-wide").click();
+    await expect(compare).toBeFocused();
+    await page.keyboard.press("ControlOrMeta+a");
+    const selected = await page.evaluate(() => window.getSelection()?.toString() ?? "");
+    expect(selected).toContain("gone");
+    expect(selected).toContain("new");
+    expect(selected).not.toContain("same");
+    expect(selected).not.toContain("Swap");
+  });
+
   test("#1583: changing the view, wrap or query after Compare brings the match into view", async ({
     page,
   }) => {

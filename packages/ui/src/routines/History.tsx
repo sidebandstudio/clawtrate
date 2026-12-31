@@ -2,6 +2,7 @@
 // day, a page at a time. A run shows how it went and, once its bot replied, the opening of that
 // reply; it opens on its routine's page. The first page is read again as routines run.
 
+import { SignInButton } from "../setup/SignInButton.tsx";
 import {
   withOlderRuns,
   type Bot,
@@ -12,7 +13,7 @@ import {
 import { useState } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { awayWait } from "../bots/works-on-words.ts";
-import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { ChevronIcon, ClockIcon } from "../icons.tsx";
 import { useKeyedRead } from "./read.ts";
 import { runTime } from "./runHistory.ts";
@@ -68,7 +69,7 @@ export function History({
   onOpen: (run: RoutineHistoryRun) => void;
 }) {
   const bridge = useBridge();
-  const { workMachines } = useClawtrateState();
+  const workMachines = useClawtrateSelector((state) => state.workMachines);
   const readKey = `${gateway}:${target}:${bot ?? ""}:${revision}`;
   const [first, retry] = useKeyedRead(readKey, () =>
     bridge.invoke({ type: "readRoutineHistory", botId: bot, offset: 0 }),
@@ -131,7 +132,9 @@ export function History({
   const groups = new Map<string, RoutineHistoryRun[]>();
   for (const run of shown.runs) {
     const heading = dayHeading(run.runAt, now);
-    groups.set(heading, [...(groups.get(heading) ?? []), run as RoutineHistoryRun]);
+    const day = groups.get(heading);
+    if (day) day.push(run as RoutineHistoryRun);
+    else groups.set(heading, [run as RoutineHistoryRun]);
   }
   return (
     <div className="r-history" data-testid="history">
@@ -181,7 +184,10 @@ export function History({
                         )}
                         {run.name}
                       </span>
-                      <span className="r-row-line">
+                      <span
+                        className="r-row-line"
+                        data-waits={(run.turn === "running" && wait !== undefined) || undefined}
+                      >
                         {owner.name} · {run.manual && `${STARTED_BY_HAND} · `}
                         <span data-tone={outcome.tone}>{outcome.text}</span>
                       </span>
@@ -189,6 +195,7 @@ export function History({
                     <time dateTime={new Date(at).toISOString()}>{time}</time>
                     <ChevronIcon className="icon r-chevron" />
                   </button>
+                  {run.signIn && <SignInButton subscription={run.signIn} />}
                 </li>
               );
             })}

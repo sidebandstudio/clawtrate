@@ -30,12 +30,3 @@ export function useGoneLinks(
   );
   return goneLinks(keys, refused, read);
 }
-
-/** What to do about them, by the titles their chips show; null with none. */
-export function goneLinksNote(titles: readonly (string | undefined)[]): string | null {
-  if (titles.length === 0) return null;
-  if (titles.length > 1)
-    return "Remove the unavailable links to send. To link other tasks, type @.";
-  const named = titles[0] ? ` “${titles[0]}”` : "";
-  return `Remove the unavailable link${named} to send. To link another task, type @.`;
-}

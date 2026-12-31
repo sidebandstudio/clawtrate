@@ -1,0 +1,11 @@
+- menu "Certificate renewal warning":
+  - menuitem "Rename"
+  - menuitem "Regenerate name"
+  - menuitem "Pin"
+  - menuitem "Mark as unread"
+  - menuitem "Notifications"
+  - menuitem "Copy link"
+  - menuitem "Link in this chat"
+  - separator
+  - menuitem "Settle": Settle Find it again under Settled.
+  - menuitem "Delete…"

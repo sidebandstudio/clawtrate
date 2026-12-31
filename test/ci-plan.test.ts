@@ -435,6 +435,8 @@ describe("the plan", () => {
       ...UNIT_ONLY,
       code: true,
     });
+    // Loaded before each unit test file, on the Mac and Windows too.
+    expect(pr(["test/own-folders.ts"])).toMatchObject({ code: true, macos: true, windows: true });
     expect(pr(["test/run-temp.ts"])).toEqual({
       ...UNIT_ONLY,
       code: true,
@@ -1172,6 +1174,7 @@ describe("what the skipped jobs run", () => {
       // OpenCode's start their stand-ins so.
       windows: [
         ...tests("windows"),
+        ...tests("windows-engine"),
         ...tracked(":(glob)**/*.windows.test.ts"),
         "packages/engine/test/fixtures/waited-handoff-74.json",
         "packages/agents/test/acp/fake-kiro.mjs",
@@ -1205,7 +1208,8 @@ describe("what the skipped jobs run", () => {
   });
 
   it("the engine's suite and the Windows job import no iPhone code", () => {
-    const windows = [...workflow.jobs.windows!.steps, ...workflow.jobs["windows-package"]!.steps]
+    const windows = [...NATIVE_JOBS.windows, "windows-package"]
+      .flatMap((job) => workflow.jobs[job]!.steps)
       .map((step) => step.run ?? "")
       .join("\n");
     const tests = [...new Set(windows.match(/[\w./-]+\.test\.ts/g) ?? [])];
@@ -1227,6 +1231,7 @@ describe("what the skipped jobs run", () => {
     const entries = [
       ...app,
       ...tests.map((file) => file.replace(/^\.\//, "")),
+      ...tracked(":(glob)**/*.windows.test.ts"),
       "playwright.updates.config.ts",
       ...tracked("e2e-updates/*.ts"),
       "playwright.packaged.config.ts",
@@ -1252,13 +1257,17 @@ describe("ci.yml", () => {
       const actual: string[] = [];
       for (const [id] of group) {
         const job = workflow.jobs[id]! as Job & {
-          strategy?: { matrix: { include: { target: string }[] } };
+          strategy?: { matrix: { include: { target: string; runner: string }[] } };
         };
         if (job.strategy) {
           const matrix = job.strategy.matrix;
           expect(Object.keys(matrix)).toEqual(["include"]);
-          for (const { target } of matrix.include)
-            actual.push(job.name!.replace("${{ matrix.target }}", target));
+          for (const { target, runner } of matrix.include)
+            actual.push(
+              job
+                .name!.replace("${{ matrix.target }}", target)
+                .replace("${{ matrix.runner }}", runner),
+            );
         } else actual.push(job.name ?? id);
         // Only the PR build can opt out of a target or use fast compression.
         const definition = JSON.stringify(job)
@@ -1541,6 +1550,7 @@ describe("ci.yml", () => {
 
   it("#3202: only shards that exercise the real private preview start system Chrome", () => {
     const unit = (file: string) => needsChrome("unit", "2/8", "", () => [file]);
+    expect(unit("packages/engine/test/app-check.test.ts")).toBe(true);
     expect(unit("packages/engine/test/tools.test.ts")).toBe(true);
     expect(unit("packages/engine/test/page-preview-recovery.test.ts")).toBe(true);
     // The slow-start check uses a stand-in browser.
@@ -1706,6 +1716,22 @@ describe("the check's verdict", () => {
       const incomplete = needs({}, result);
       delete incomplete.changes.outputs[job];
       expect(verdict(incomplete).passed).toBe(false);
+    }
+  });
+
+  it("#312: check requires both Windows jobs when a pull request or merge group needs them", () => {
+    for (const event of ["pull_request", "merge_group"]) {
+      const decision = plan({ event, files: ["packages/engine/test/new.windows.test.ts"] }).plan;
+      expect(decision.windows).toBe(true);
+      for (const job of ["windows", "windows-engine"]) {
+        for (const result of ["skipped", "cancelled", "failure"])
+          expect(
+            verdict(needs({ windows: String(decision.windows) }, { [job]: result })).passed,
+          ).toBe(false);
+        const missing: Record<string, unknown> = needs({});
+        delete missing[job];
+        expect(verdict(missing as ReturnType<typeof needs>).passed).toBe(false);
+      }
     }
   });
 

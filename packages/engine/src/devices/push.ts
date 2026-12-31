@@ -3,6 +3,7 @@
 // own fixed words for each kind. A bot's words leave only as a brief sealed to the device's key.
 import { createHash } from "node:crypto";
 import { ALLOW_ONCE } from "@clawtrate/agents";
+import { stillOff, type OffForAWhile } from "@clawtrate/core";
 import type { StateView, StoredEvent } from "../types.ts";
 import { ENGINE_PUSH, httpsAddressProblem } from "../address.ts";
 import { sealBrief, type PushKey } from "./brief.ts";
@@ -78,8 +79,7 @@ export interface PushTarget {
   id: string;
   address: string;
   key: PushKey | null;
-  /** What it chose: here, whether a code stands for the bot. */
-  choices?: Pick<PushChoices, "botCode"> | null;
+  choices?: PushChoices | null;
 }
 
 /** Sets this use of a device's `auth` apart from the sealing of its briefs. */
@@ -117,7 +117,8 @@ export function pushBody(
 
 /**
  * The kind of notification `event` is the moment of, or none: an open request is a question or an
- * approval card, and a turn's end is `finished` or `failed`. A stopped turn sends nothing. A
+ * approval card, and a turn's end is `finished` or `failed`. A stopped turn sends nothing, but for
+ * one the engine stopped at the turn limit, which nobody asked for: it is `failed`. A
  * routine's own run that finished is `routine` when it left a reply, and nothing when it did not,
  * nor for a brief routine whose delivery leaves out the phone, nor for a brief's run whose routine
  * is no longer a brief. Nor does one that ended with a question of its own unanswered, which was
@@ -136,6 +137,7 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
     if (payload.late === true) return undefined;
     return payload.failureKind === "machine-away" ? "disconnected" : "failed";
   }
+  if (payload.status === "stopped" && payload.stopReason === "limit") return "failed";
   if (payload.status !== "finished") return undefined;
   // The handoff itself only started the work. Its task will notify when the work is done.
   if (typeof payload.delegatedTaskId === "string") return undefined;
@@ -183,7 +185,7 @@ export function answerableApproval(
   const { turnId, requestId } = event.payload;
   if (typeof turnId !== "string" || typeof requestId !== "string") return undefined;
   const request = state.request(turnId, requestId);
-  if (request?.kind !== "approval" || request.action?.computer) return undefined;
+  if (request?.kind !== "approval" || request.action?.computer || request.text) return undefined;
   // Only a command or a file change: a tool can go out as the person, and a Codex connector's name
   // carries no `mcp__`. Only its card, showing the exact call, answers it.
   const kind = request.action?.kind;
@@ -199,23 +201,37 @@ export interface PushClockTime {
   minute: number;
 }
 
+export interface KeptActivity {
+  route?: string;
+  turnId: string;
+  since: number;
+  address?: string;
+  sent?: "working" | "needsYou";
+}
+
 /**
  * What a device chose about its notifications, as `device.push.set` gives them with its address:
  * quiet hours in its own time zone, the kinds and the bots it switched off, tasks with their own
  * On or Off, which is over their bot's switch, and whether a code stands for the bot.
  */
 export interface PushChoices {
+  widgets?: string;
+  activityStart?: string;
+  // Engine only. The phone can supply an address for one turn through device.activity.set.
+  activities?: KeptActivity[];
+  widgetSentAt?: number;
   /** As the desktop's `QuietHours`: `on: false` is none at all. */
   quiet?: { on?: boolean; from: PushClockTime; to: PushClockTime; timeZone: string };
   /** Kinds the device wants none of, whatever the bot or task. */
   offKinds?: PushKind[];
   off?: string[];
+  offUntil?: Pick<OffForAWhile, "device" | "bots">;
   tasks?: { taskId: string; on: boolean }[];
   /** Its notifications carry a code for the bot (`botCodeOf`) in place of the bot's id. */
   botCode?: true;
 }
 
-/** `off` and `tasks` each hold this many at most. */
+/** Each list of bots or tasks holds this many at most. */
 export const PUSH_CHOICES_MAX = 1000;
 
 /** An object of no keys but `keys`: what a newer phone adds is refused, never ignored. */
@@ -255,9 +271,11 @@ const timeZoneOf = (value: unknown): string | undefined => {
  * payload with an address alone. Undefined when any part given can't be used.
  */
 export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices | undefined {
-  if (!only(payload, ["address", "key", "quiet", "offKinds", "off", "tasks", "botCode"]))
+  if (
+    !only(payload, ["address", "key", "quiet", "offKinds", "off", "offUntil", "tasks", "botCode"])
+  )
     return undefined;
-  const { quiet, offKinds, off, tasks, botCode } = payload;
+  const { quiet, offKinds, off, offUntil, tasks, botCode } = payload;
   const choices: PushChoices = {};
   if (quiet !== undefined) {
     if (!only(quiet, ["on", "from", "to", "timeZone"])) return undefined;
@@ -281,6 +299,20 @@ export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices |
   if (off !== undefined) {
     if (!Array.isArray(off) || off.length > PUSH_CHOICES_MAX || !off.every(isId)) return undefined;
     choices.off = off;
+  }
+  if (offUntil !== undefined) {
+    if (!only(offUntil, ["device", "bots"])) return undefined;
+    const { device, bots } = offUntil;
+    const moment = (value: unknown): value is number =>
+      typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+    if (device !== null && !moment(device)) return undefined;
+    if (!Array.isArray(bots) || bots.length > PUSH_CHOICES_MAX) return undefined;
+    const ends: OffForAWhile["bots"] = [];
+    for (const bot of bots as unknown[]) {
+      if (!only(bot, ["id", "until"]) || !isId(bot.id) || !moment(bot.until)) return undefined;
+      ends.push({ id: bot.id, until: bot.until });
+    }
+    choices.offUntil = { device, bots: ends };
   }
   if (tasks !== undefined) {
     if (!Array.isArray(tasks) || tasks.length > PUSH_CHOICES_MAX) return undefined;
@@ -309,14 +341,16 @@ export function pushChoicesFrom(payload: Record<string, unknown>): PushChoices |
  */
 export function pushAllowed(
   choices: PushChoices | null,
-  kind: PushKind,
+  kind: PushKind | "activity",
   botId: string,
   taskId: string,
   now: number,
 ): boolean {
   if (choices === null) return true;
-  const { quiet, offKinds = [], off = [], tasks = [] } = choices;
-  if (offKinds.includes(kind === "disconnected" ? "failed" : kind)) return false;
+  const { quiet, offKinds = [], off = [], tasks = [], offUntil } = choices;
+  if (offUntil?.device != null && stillOff(offUntil.device, now)) return false;
+  if (kind !== "activity" && offKinds.includes(kind === "disconnected" ? "failed" : kind))
+    return false;
   if (quiet !== undefined && quiet.on !== false) {
     const minuteOf = (time: PushClockTime) => time.hour * 60 + time.minute;
     const parts = new Intl.DateTimeFormat("en-US", {
@@ -333,11 +367,16 @@ export function pushAllowed(
     if (inForce) return false;
   }
   const own = tasks.find((each) => each.taskId === taskId);
-  return own === undefined ? !off.includes(botId) : own.on;
+  if (own) return own.on;
+  return (
+    !off.includes(botId) &&
+    !offUntil?.bots.some(({ id, until }) => id === botId && stillOff(until, now))
+  );
 }
 
 /** The time and the timers a notifier uses: the server's own. */
 export interface PushClock {
+  now(): number;
   after(ms: number, fn: () => void): () => void;
 }
 
@@ -347,12 +386,13 @@ export interface PushNotifierOptions {
   clock: PushClock;
   /** The sender said `address` is no longer valid for the device `id`. */
   gone(id: string, address: string): void;
-  /** The device `id` as it is now, while it still keeps `address`: a retry is sent only then. */
-  kept(id: string, address: string): PushTarget | undefined;
+  /** The device as it is now, if it still keeps this address and wants this notification. */
+  kept(id: string, address: string, moment: PushMoment): PushTarget | undefined;
   log?: (line: string) => void;
 }
 
 export interface PushNotifier {
+  post(body: object): Promise<number | "busy" | undefined>;
   /** Sends `moment` to each target on its own, after this call returns; it never throws. */
   notify(targets: readonly PushTarget[], moment: PushMoment): void;
   /** Ends what is being sent and sends nothing more. */
@@ -363,6 +403,7 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
   const { url, clock, gone, kept, log = () => {} } = options;
   const closing = new AbortController();
   let inFlight = 0;
+  let screensInFlight = 0;
   const timers = new Set<() => void>();
   const wait = (ms: number): Promise<void> =>
     new Promise((resolve) => {
@@ -401,8 +442,7 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
     let status = await attempt(bodyFor(target, moment));
     if ((status === undefined || status >= 500) && !closing.signal.aborted) {
       await wait(PUSH_RETRY_MS);
-      // A device revoked, or one whose address went, meanwhile gets nothing more.
-      const now = kept(target.id, target.address);
+      const now = kept(target.id, target.address, moment);
       if (now === undefined) return;
       // Made again: it may have asked for a code for the bot, or given another key, meanwhile.
       status = await attempt(bodyFor(now, moment));
@@ -413,6 +453,15 @@ export function createPushNotifier(options: PushNotifierOptions): PushNotifier {
   };
 
   return {
+    async post(body) {
+      if (closing.signal.aborted || screensInFlight >= 4) return "busy";
+      screensInFlight++;
+      try {
+        return await attempt(JSON.stringify(body));
+      } finally {
+        screensInFlight--;
+      }
+    },
     notify(targets, moment) {
       if (closing.signal.aborted) return;
       let dropped = false;

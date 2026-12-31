@@ -140,7 +140,7 @@ it("#4144: the card asks with its words, Allow and Don't allow, and each press s
   expect(card.label).toBe("Let Ada work without asking you first? Needs your answer.");
   expect(card.text).toContain(
     "From its next run, Ada changes things and runs commands without asking you. This run still " +
-      "asks. You can turn Ask before changes back on in Ada's settings.",
+      "asks. Ask before changes can be turned back on.",
   );
   expect(card.text).not.toContain(NOT_HERE);
   expect(card.buttons).toEqual(["Allow", "Don't allow"]);
@@ -195,7 +195,7 @@ it.each([
   [
     { status: "answered", answer: { optionId: "decline" } },
     "Denied",
-    "Ada still asks you before changes.",
+    "Ask before changes stayed on for Ada.",
   ],
   [
     { status: "closed", stopAsking: "changed" as const },
@@ -223,6 +223,16 @@ it("#6487: an allowed card says what was agreed then, not that it still holds on
   expect(card.text).toContain("Ada was allowed to work without asking you, from its next run.");
   expect(card.text).not.toMatch(/Ada (works|may|can) /);
   expect(card.buttons).toEqual([]);
+  await card.close();
+});
+
+it("#6487: a denied card says asking stayed on then, not that the bot still asks", async () => {
+  const card = await shown(
+    request({ status: "answered", answer: { optionId: "decline" } }),
+    MANAGES,
+  );
+  expect(card.text).toContain("Ask before changes stayed on for Ada.");
+  expect(card.text).not.toMatch(/still asks/);
   await card.close();
 });
 
@@ -261,7 +271,7 @@ it("#4144: the card's words here and the engine's, which an older app shows, are
   expect(`${title} ${line}`).toBe(STOP_ASKING_WORDS.prompt("Ada"));
 });
 
-it("#4144: the line names who allowed it, says You only to the owner in their own app, and has no button", async () => {
+it("#4144: the line names who allowed it, says You only to the owner in their own app, and offers no switch without a connection", async () => {
   const said = async (by: Pick<Line, "by" | "device">, scopes: string[]) => {
     state.connection.scopes = scopes;
     let view!: Renderer;

@@ -14,6 +14,7 @@ import {
   threadChip,
   tasksUnderBot,
   taskWithoutQuietLines,
+  takesAnswer,
   updateNoticeScope,
   type Bot,
   type ClawtrateState,
@@ -22,8 +23,9 @@ import {
   type ThreadLink,
   webAsk,
 } from "@clawtrate/core";
+import { teamPreview, teamSource, teamTitle } from "./presentation/bot-teams.ts";
 import type { DraftPreview } from "./drafts.ts";
-import { gatewayOwnsUnread } from "./presentation/access.ts";
+import { gatewayOwnsUnread, tasksCurrent, tasksToCome } from "./presentation/access.ts";
 import { arrange, fromSidebar, type RosterPrefs } from "../../../packages/ui/src/arrangement.ts";
 import {
   botLabel,
@@ -50,6 +52,7 @@ import {
   type NeedsYouRow,
 } from "../../../packages/ui/src/needs-you/words.ts";
 import { macControlTitle } from "../../../packages/ui/src/cards/mac-control-words.ts";
+import { secretOver } from "../../../packages/ui/src/cards/placement.ts";
 import { waitTitle } from "../../../packages/ui/src/cards/service-card-words.ts";
 import { allowedOn, engineMachine } from "../../../packages/ui/src/format.ts";
 
@@ -117,7 +120,7 @@ export function botRow(
   unreadSeen: SeenMap,
 ): BotRow {
   const known = state.tasksByBot[bot.id];
-  const current = state.connection.status === "connected" && state.discovery.status === "ready";
+  const current = tasksCurrent(state);
   // A quiet line is not what the bot said: the preview is what came before it.
   const scope = updateNoticeScope(state);
   const tasks = (known ?? []).map((task) =>
@@ -138,7 +141,7 @@ export function botRow(
   const time = botTime(tasks, summary, now);
   const spoken = unknown
     ? [bot.name, bot.theme].filter(Boolean).join(", ")
-    : botLabel(bot, tasks.length, summary, {
+    : botLabel(bot, tasksToCome(state) ? null : tasks.length, summary, {
         primary: bot.isDefault,
         label: bot.theme,
       });
@@ -287,27 +290,37 @@ export function taskRows(
   unreadSeen: SeenMap = seen,
   engine = false,
 ): TaskRow[] {
-  return tasks.map((task) => {
-    const shown = rowTask(task, current, engine);
-    const state = taskState(shown, seen, null);
-    const unread = isUnread(task, unreadSeen);
-    const time = task.updatedAt === null ? "" : taskTime(shown, now);
-    const spoken = taskLabel(task, state, unread);
-    return {
-      task,
-      title: task.title,
-      time,
-      state,
-      unread,
-      spoken: time ? `${spoken}, ${time}` : spoken,
-    };
-  });
+  return tasks.map((task) => taskRow(task, seen, now, current, unreadSeen, engine));
+}
+
+export function taskRow(
+  task: Task,
+  seen: SeenMap,
+  now: number,
+  current: boolean,
+  unreadSeen: SeenMap,
+  engine = false,
+): TaskRow {
+  const shown = rowTask(task, current, engine);
+  const state = taskState(shown, seen, null);
+  const unread = isUnread(task, unreadSeen);
+  const time = task.updatedAt === null ? "" : taskTime(shown, now);
+  const spoken = taskLabel(task, state, unread);
+  return {
+    task,
+    title: task.title,
+    time,
+    state,
+    unread,
+    spoken: time ? `${spoken}, ${time}` : spoken,
+  };
 }
 
 export type WorkRow = {
   bot: Bot;
   key: string;
   task: Task | null;
+  chat?: Task;
   title: string;
   preview: string;
   /** "Waiting": a run waits for a machine that isn't connected, said in neutral text. */
@@ -334,9 +347,10 @@ export function homeWork(
 ) {
   const needs: WorkRow[] = [];
   const all: WorkRow[] = [];
-  const current = state.connection.status === "connected" && state.discovery.status === "ready";
+  const current = tasksCurrent(state);
   const on = allowedOn(state.connection);
   const marks = unreadSeenOnPhone(state, seen);
+  const tasks = Object.values(state.tasksByBot).flat();
   for (const bot of state.bots) {
     const key = `new:${bot.id}`;
     const fresh = drafts.get(key);
@@ -358,9 +372,9 @@ export function homeWork(
         bot,
         key: task.key,
         task,
-        title: task.isMain ? bot.name : task.title,
+        title: task.isMain ? bot.name : teamTitle(state.botTeams, task),
         ...(draft && { draft: draft.text }),
-        preview: draft?.text ?? task.preview ?? "",
+        preview: draft?.text ?? teamPreview(state, task),
         badge: draft
           ? "Draft"
           : current && task.status === "running"
@@ -372,8 +386,7 @@ export function homeWork(
         at: Math.max(task.updatedAt ?? 0, draft?.at ?? 0),
       };
       all.push(row);
-      // What waits from Slack or Discord, whatever the task's own status (#4898). It is answered on
-      // the computer for now: the row names no card, so its tap only opens the chat.
+      // What waits from Slack or Discord, whatever the task's own status.
       if (current)
         for (const wait of openServiceWaits(task))
           needs.push({
@@ -392,9 +405,19 @@ export function homeWork(
       if (current && task.status === "waiting" && task.waitingFor)
         row.badge = task.waitingFor === "approval" ? "Approval" : "Question";
       if (!current || !["waiting", "running", "queued"].includes(task.status)) continue;
+      const chat = teamSource(tasks, task);
+      const inTeam = !!(chat || task.teamChat);
       const cards = [
         ...(transcript?.questions ?? [])
-          .filter((card) => card.status === "pending")
+          .filter(
+            (card) =>
+              card.status === "pending" &&
+              (!inTeam || takesAnswer(card)) &&
+              !secretOver(
+                card,
+                transcript?.runs.find((run) => run.id === card.runId),
+              ),
+          )
           .map((card) => ({
             card: card.id,
             badge: "Question" as const,
@@ -402,7 +425,7 @@ export function homeWork(
             preview: card.questions[0]?.question ?? "",
           })),
         ...(transcript?.approvals ?? [])
-          .filter((card) => card.status === "pending")
+          .filter((card) => card.status === "pending" && (!inTeam || takesAnswer(card)))
           .map((card) => {
             const title = card.plugin?.title ?? "";
             const prompt = aboutItsMac(card) ? macAsk(title, on) : title;
@@ -422,7 +445,7 @@ export function homeWork(
           }),
       ].sort((a, b) => a.at - b.at);
       const first = cards[0];
-      const request = { ...row };
+      const request = chat ? { ...row, title: teamTitle(state.botTeams, chat), chat } : { ...row };
       delete request.draft;
       const { asking } = task;
       const asked = asking && needsYouWords(askedRow(bot, task, asking), false, on);
@@ -474,7 +497,7 @@ const askedRow = (bot: Bot, task: Task, asking: NonNullable<Task["asking"]>): Ne
  * as the Mac's rail folds them, open approvals first and never folded away.
  */
 export function needsList(
-  state: Pick<ClawtrateState, "bots" | "tasksByBot" | "connection">,
+  state: Pick<ClawtrateState, "bots" | "tasksByBot" | "connection" | "botTeams">,
   needs: readonly WorkRow[],
   settled: readonly NeedsYouRow[],
   unfolded: boolean,
@@ -489,12 +512,14 @@ export function needsList(
       const bot = state.bots.find((one) => one.id === each.botId);
       const task = state.tasksByBot[each.botId]?.find((one) => one.key === each.taskKey);
       if (!bot || !task) return [];
+      const chat = teamSource(Object.values(state.tasksByBot).flat(), task);
       const { decision, whole } = needsYouWords(each, true, allowedOn(state.connection));
       const row: WorkRow = {
         bot,
         key: task.key,
         task,
-        title: task.isMain ? bot.name : task.title,
+        ...(chat && { chat }),
+        title: task.isMain ? bot.name : teamTitle(state.botTeams, chat ?? task),
         preview: decision,
         ...(whole && { whole }),
         badge: null,

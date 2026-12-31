@@ -23,7 +23,10 @@ import {
   listedTask,
   spokenLine,
 } from "./model.ts";
+import { HANDED_WORDS } from "./handed-words.ts";
 import { Glyph } from "./parts.tsx";
+
+export { HANDED_WORDS };
 
 /** What the card says has become of the message. */
 type HandedKey =
@@ -46,18 +49,6 @@ const WORDS: Record<HandedKey, [string, "accent" | "warn" | "danger" | null]> = 
   "no-reply": ["Finished", null],
   settled: ["Sent", null],
 };
-
-export const HANDED_WORDS = {
-  /** A bot's own message to another reads "Messaged": the person's is told apart. */
-  messaged: (who: string) => `${who} messaged`,
-  you: "You",
-  sent: "sent",
-  replied: "replied",
-  failed: (bot: string) => `${bot}'s run for this message failed.`,
-  stopped: (bot: string) => `${bot}'s run for this message was stopped before it replied.`,
-  noReply: (bot: string) => `${bot}'s run finished without a reply.`,
-  open: (bot: string) => `Open in ${bot}`,
-} as const;
 
 /** What a task's status is while something works in it, or is about to. */
 const WORKS: ReadonlySet<Task["status"]> = new Set(["queued", "running", "waiting"]);
@@ -98,7 +89,9 @@ export function HandedCard({ item, handed }: { item: TranscriptItem; handed: Han
   const canOpen = task !== undefined && env.openTask !== null;
   const openTheirs = (from: Element) => {
     rememberReturn(env.taskKey, env.bot?.id ?? null, domId, from);
-    env.openTask!(to.id, handed.taskKey);
+    // At the answer itself, whatever that bot did in the task since.
+    const theirs = handed.answer?.theirId;
+    env.openTask!(to.id, handed.taskKey, theirs === undefined ? undefined : { messageId: theirs });
   };
   const openButton = canOpen && (
     <button

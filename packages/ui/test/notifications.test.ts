@@ -98,26 +98,29 @@ describe("a bot's Notifications row", () => {
     expect(html).not.toContain("b-hint");
   });
 
-  it("F-204 with the system's notifications off: a mark, and where to turn them on behind the i", () => {
+  it("F-204 with the system's notifications off: a warning in the row even on hosts without Turn on", () => {
     const html = row({ ...ON, system: "off" });
     expect(html).toContain('data-testid="system-notify-off"');
     expect(notificationsNote({ system: "off", platform: "darwin" })).toBe(
-      "Your system has notifications off for Clawtrate. Turn them on in System Settings › Notifications › Clawtrate. Kept on this device.",
+      "macOS has notifications off for Clawtrate. Kept on this device.",
     );
     expect(notificationsNote({ system: "off", platform: "win32" })).toBe(
-      "Your system has notifications off for Clawtrate. Turn them on in Settings › System › Notifications › Clawtrate. Kept on this device.",
+      "Windows has notifications off for Clawtrate. Kept on this device.",
     );
     expect(notificationsNote({ system: "off", platform: "other" })).toBe(
-      "Your system has notifications off for Clawtrate. Turn them on in your system's settings. Kept on this device.",
+      "Your system has notifications off for Clawtrate. Kept on this device.",
     );
+    expect(html).toContain("macOS has notifications off for Clawtrate.");
+    expect(html).not.toContain("open notification settings on this device.");
+    expect(html).not.toContain('role="alert"');
+    expect(html).not.toContain("Turn on");
     // The switch stays as the person set it.
     expect(html).toContain('aria-checked="true"');
   });
 
   it("#5949: Settings reports the one notification Windows couldn't show and leaves the switch on", () => {
     const failed = { ...ON, platform: "win32", system: "failed" } as const;
-    const warning =
-      "Windows couldn't show the last notification. If none show, look in Settings › System › Notifications › Clawtrate.";
+    const warning = "Windows couldn't show the last notification.";
     expect(notificationsNote(failed)).toBe(`${warning} Kept on this device.`);
     expect(notificationsNote(failed, DEVICE_NOTIFY_NOTE)).toBe(`${warning} ${DEVICE_NOTIFY_NOTE}`);
     const html = row(failed);

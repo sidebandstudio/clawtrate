@@ -33,7 +33,9 @@ import {
   versionsOf,
   versionStarted,
 } from "../../../../packages/ui/src/work/page-edits.ts";
+import { OFFERS_SAVE_AS_APP } from "../../../../packages/ui/src/work/save-as-app.ts";
 import type { ShownStamp } from "../../../../packages/ui/src/stamp.ts";
+import { watchMachine } from "../engine.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { AppCard } from "./AppCard.tsx";
@@ -200,6 +202,7 @@ function PageSheet({
   const [failure, setFailure] = useState<string | null>(null);
   // Saving replaces the page in this chat, so only its writer can do it.
   const canSaveAsApp =
+    OFFERS_SAVE_AS_APP &&
     controls &&
     failure === null &&
     state.apps &&
@@ -217,7 +220,7 @@ function PageSheet({
     if (!live || wanted === null || asked !== undefined) return;
     let visible = true;
     const connection = client.store.get().connection;
-    const store = { getState: client.store.get, subscribe: client.store.subscribe };
+    const store = { getState: client.store.get, subscribe: watchMachine(client.store) };
     const gone = () => !visible || !samePreviewConnection(connection, store.getState().connection);
     const done = (read: Read) => setReads((now) => new Map(now).set(wanted, read));
     void readBotFile(send, store, drawnOn, taskKey, wanted, gone)

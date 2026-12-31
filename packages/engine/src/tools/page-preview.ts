@@ -80,6 +80,10 @@ export function pageBrowser(): { path: string } | { none: string; app: string } 
       };
 }
 
+/** A missing browser rules out only the private look. Publishing is still a separate call. */
+export const PAGE_WITHOUT_BROWSER =
+  "If no browser is available for preview, check the layout and controls in the source, fix what you can and publish once with render_page. Don't ask for a browser. Say only what you couldn't try.";
+
 let active = 0;
 export const previewsRunning = () => active;
 
@@ -89,9 +93,12 @@ export async function previewInChrome(
   signal: AbortSignal,
   log?: (line: string) => void,
 ): Promise<ToolResult> {
-  const browser = pageBrowser();
-  if ("none" in browser) return refuse(browser.none + " No page was sent.");
   if (signal.aborted) return refuse("Cancelled.");
+  const browser = pageBrowser();
+  if ("none" in browser)
+    throw new ToolRefusal(`${browser.none} No page was sent. ${PAGE_WITHOUT_BROWSER}`, {
+      forPerson: "This computer couldn't preview the page.",
+    });
   if (active >= 2) return refuse("Two page previews are running. Try again shortly.");
   const { width, dark } = input;
   const look = { width, height: 960, dark };
@@ -163,7 +170,10 @@ export async function inTab<T>(
       if (signal.aborted) throw error;
       // The bot receives only the refusal. Test reports can show which step failed
       // in each browser without printing page data, command arguments or Chrome's text.
-      const second = error instanceof Failed ? error.message : "Capture did not finish";
+      const second =
+        error instanceof Failed || error instanceof TimedOut
+          ? error.message
+          : "Capture did not finish";
       throw new NotLookedAt(
         !first.crashed
           ? NOT_CAPTURED
@@ -175,7 +185,7 @@ export async function inTab<T>(
     }
   } catch (error) {
     if (error instanceof ToolRefusal) throw error;
-    throw new NotLookedAt(NOT_CAPTURED);
+    throw new NotLookedAt(NOT_CAPTURED, { cause: error instanceof TimedOut ? error : undefined });
   } finally {
     active--;
   }
@@ -200,6 +210,8 @@ class Failed extends Error {
 }
 /** The browser answered a command with an error. */
 class Refused extends Failed {}
+/** The preview stopped the browser itself. Keep the step for the log and tests, without a retry. */
+class TimedOut extends Error {}
 
 // The tab answers before its blank page is there: in the empty document it starts with, with an
 // error while one takes the other's place, or before the page has its body. This gives the page
@@ -353,10 +365,17 @@ async function capture<T>(
   const crash = (reason: string) => new Failed(command + ": " + reason, true);
   const failure = (reason: string, detail?: string) =>
     new Failed(command + ": " + reason, false, detail);
-  const later = (ms: number) => setTimeout(stop, Math.min(ms, deadline - Date.now()));
+  const later = (ms: number, phase: "startup" | "page") => {
+    const left = deadline - Date.now();
+    const limit = left < ms ? "overall" : phase;
+    return setTimeout(
+      () => stop(new TimedOut(`${command}: ${limit} time limit`)),
+      Math.min(ms, left),
+    );
+  };
   // A browser's first start after boot reads it from a cold disk: 7 s on a CI runner, where later
   // starts take 0.4 s. The start has its own deadline, and the page's 14 s begin once it answers.
-  let timer = later(30000);
+  let timer = later(30000, "startup");
   const cancel = () => stop();
   signal.addEventListener("abort", cancel, { once: true });
   child.on("error", () => stop(failure("browser error")));
@@ -411,7 +430,7 @@ async function capture<T>(
     pipe.write(JSON.stringify({ id: ++seq, method, params, sessionId }) + "\0");
     return pending.promise;
   }
-  let failed: Failed | undefined;
+  let failed: Failed | TimedOut | undefined;
   try {
     // Chrome's own word on the tab: a crash or its end, as the browser sees it.
     await call("Target.setDiscoverTargets", { discover: true });
@@ -420,7 +439,7 @@ async function capture<T>(
       url: 'data:text/html,<!doctype html><html style="overflow:hidden"><body>',
     }));
     clearTimeout(timer);
-    timer = later(14000);
+    timer = later(14000, "page");
     sessionId = (await call("Target.attachToTarget", { targetId, flatten: true })).sessionId;
     let objectId: string | undefined;
     while (objectId === undefined) {
@@ -463,7 +482,7 @@ async function capture<T>(
       },
     });
   } catch (error) {
-    if (error instanceof Failed) failed = error;
+    if (error instanceof Failed || error instanceof TimedOut) failed = error;
     throw error;
   } finally {
     const after = Math.round(performance.now() - began);
@@ -471,13 +490,13 @@ async function capture<T>(
     signal.removeEventListener("abort", cancel);
     stop();
     // Its last words can still be on their way once it has gone, and a helper can hold them open.
-    if (failed && stderr)
+    if (failed instanceof Failed && stderr)
       await Promise.race([finished(stderr).catch(() => {}), sleep(LAST_LINES_MS)]);
     stderr?.destroy();
     await closed;
     if (failed) {
       const how = child.signalCode ?? child.exitCode ?? "unknown";
-      const detail = failed.detail ? ` (${failed.detail})` : "";
+      const detail = failed instanceof Failed && failed.detail ? ` (${failed.detail})` : "";
       const stopped = child.killed ? ", after the engine stopped it" : "";
       try {
         log?.(

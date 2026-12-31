@@ -2,6 +2,7 @@ import { JUMP_OPENED, runLine, runOfWorkingLine } from "./folds.ts";
 import { useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import type { PressPlace } from "./press-place.ts";
 import { blockAtLine, onPlaced, rowAtEdge } from "./reading-line.ts";
+import type { MessagePlace } from "./return-place.ts";
 
 /** How close to the end counts as "reading the latest", in pixels. */
 export const NEAR_BOTTOM_PX = 96;
@@ -94,6 +95,11 @@ export function useHoldPlace(
   batchStart?: string | null,
   /** Stops following the end, as the reader's own scroll up does. */
   leaveEnd?: () => void,
+  /**
+   * Given the reader's place as the message that holds it goes from what is drawn (#7275), and emptied
+   * once they scroll or press, or the app puts the view elsewhere: the place is then where they are.
+   */
+  lost?: RefObject<MessagePlace | null>,
 ) {
   const lastBatch = useRef(batchStart);
   const afterDrawing = useRef<(prepended: boolean) => void>(() => {});
@@ -163,6 +169,18 @@ export function useHoldPlace(
         (each) => itemIdentity(each.dataset.item) === held.item,
       );
       return turn?.checkVisibility() ? turn.getBoundingClientRect().top + held.inItem : null;
+    };
+
+    const forget = () => {
+      if (lost) lost.current = null;
+    };
+    /** Whether the drawing took the message that holds the place with it: `lost` is then given. */
+    const goes = () => {
+      if (!lost || !place || following.current || place.item === null) return false;
+      if (place.block.isConnected || drawnAt(place) !== null) return false;
+      const { top, line } = frame();
+      lost.current = { item: place.item, offset: place.top - place.inItem - (line - top) };
+      return true;
     };
 
     /**
@@ -300,6 +318,7 @@ export function useHoldPlace(
      */
     const letGo = () => {
       if (!place || element.scrollTop === place.scrollTop || clamped(place)) return;
+      forget();
       if (element.clientHeight) reading.current = null;
       landed.current = [];
       last.current = null;
@@ -481,8 +500,12 @@ export function useHoldPlace(
         toEnd();
         if (following.current) return record();
       }
+      const gone = goes();
       letGo();
-      if (!following.current && restore(1)) record();
+      // Between earlier pages the loading line can go and come back before a scroll event.
+      // Remember where its removal clamped the view, so its return isn't a reader's scroll.
+      if ((!following.current && restore(1)) || gone || (lost?.current && place && clamped(place)))
+        record();
     };
     // What a press above it opens grows down from the line pressed, not up from what was landed on
     // or from the text under what is loading. It counts from the pointer going down, so what is
@@ -490,6 +513,7 @@ export function useHoldPlace(
     const pressed = (event: Event) => {
       const node = event.target as Node;
       last.current = { node, shown: false };
+      forget();
       if (event.type === "pointerdown" && node !== element) {
         const { button, pointerType } = event as PointerEvent;
         if (button === 0 && pointerType !== "touch") hold(node, null);
@@ -509,6 +533,7 @@ export function useHoldPlace(
       landed(items) {
         if (items.length === 0 && landed.current.length === 0) return;
         landed.current = items;
+        if (items.length) forget();
         // An offscreen history section can get its real height before the first scroll event.
         // Hold this match through that first resize as well as the ones that come later.
         if (
@@ -526,6 +551,7 @@ export function useHoldPlace(
       },
       revealed() {
         reading.current = null;
+        forget();
         const below = element.scrollHeight - element.scrollTop - element.clientHeight;
         if (following.current && below >= 1) leaveEnd?.();
         record();
@@ -535,6 +561,7 @@ export function useHoldPlace(
         if (caret) remainder = caret.remainder;
         landed.current = [];
         last.current = { node, shown: true };
+        forget();
         record();
       },
       pressedIn,
@@ -564,7 +591,7 @@ export function useHoldPlace(
       document.removeEventListener("visibilitychange", released);
       afterDrawing.current = () => {};
     };
-  }, [scroller, following, followTop, toEnd, press, leaveEnd]);
+  }, [scroller, following, followTop, toEnd, press, leaveEnd, lost]);
   useEffect(
     () => () => {
       if (releasing.current !== 0) cancelAnimationFrame(releasing.current);

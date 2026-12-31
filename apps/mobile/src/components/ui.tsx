@@ -2,10 +2,30 @@
 // sections 3 and 4): text in one family and two weights, pill buttons, round
 // icon buttons and the status dot.
 
-import { buttonStyle, foregroundStyle, tint } from "@expo/ui/swift-ui/modifiers";
-import type { ComponentProps, ComponentRef, ReactNode, Ref } from "react";
+import { Background, Text as UIText, TextField, type TextFieldProps } from "@expo/ui/swift-ui";
 import {
+  accessibilityHidden,
+  buttonStyle,
+  fixedSize,
+  foregroundStyle,
+  lineLimit,
+  onGeometryChange,
+  tint,
+} from "@expo/ui/swift-ui/modifiers";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ComponentRef,
+  type ReactNode,
+  type Ref,
+} from "react";
+import {
+  AppState,
   type ColorValue,
+  Keyboard,
+  Linking,
   Pressable,
   Text,
   type ModalProps,
@@ -16,6 +36,7 @@ import {
   type TextStyle,
   type ViewStyle,
 } from "react-native";
+import { keyboardNow } from "../keyboard-now.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { DARK, LIGHT, type ColorToken, type Palette } from "../theme/tokens.ts";
 
@@ -35,6 +56,68 @@ export const SHEET_TURNS: ModalProps["supportedOrientations"] = ["portrait", "la
 export const NATIVE_ACCENT = {
   dynamic: { light: LIGHT.accent, dark: DARK.accent },
 } as unknown as ColorValue;
+
+function useKeyboardTop(focused: boolean) {
+  const [top, setTop] = useState<number>();
+  useEffect(() => {
+    if (!focused) return;
+    // iOS includes the keyboard toolbar in the reported frame.
+    const update = () => setTop(keyboardNow()?.screenY);
+    update();
+    const shown = Keyboard.addListener("keyboardWillShow", update);
+    const changed = Keyboard.addListener("keyboardWillChangeFrame", update);
+    const hidden = Keyboard.addListener("keyboardWillHide", update);
+    return () => {
+      shown.remove();
+      changed.remove();
+      hidden.remove();
+    };
+  }, [focused]);
+  return focused ? top : undefined;
+}
+
+export function MultilineField({
+  min,
+  max,
+  modifiers = [],
+  ...props
+}: Omit<TextFieldProps, "axis" | "onFocusChange"> & {
+  min: number;
+  max: number;
+}) {
+  const [focused, onFocusChange] = useState(false);
+  const keyboard = useKeyboardTop(focused);
+  const [top, setTop] = useState(0);
+  const [line, setLine] = useState(0);
+  const lines =
+    keyboard && line ? Math.max(1, Math.min(max, Math.floor((keyboard - top) / line))) : null;
+  const limit = lineLimit(lines ? { min: lines, max: lines } : { min, max });
+  return (
+    <Background alignment="top">
+      <TextField
+        {...props}
+        axis="vertical"
+        onFocusChange={onFocusChange}
+        modifiers={[...modifiers, limit]}
+      />
+      {/* Blank lines measure the native line spacing at this text size, independently of the field's own limit. */}
+      <Background.Content>
+        <UIText
+          modifiers={[
+            accessibilityHidden(),
+            fixedSize(),
+            onGeometryChange(({ y, height }) => {
+              setTop(y);
+              setLine(Math.round(height / max));
+            }),
+          ]}
+        >
+          {"\n".repeat(max - 1)}
+        </UIText>
+      </Background.Content>
+    </Background>
+  );
+}
 
 type Weight = "regular" | "medium" | "strong";
 
@@ -152,6 +235,15 @@ export function secondaryLine(c: Palette): ViewStyle {
   return { outlineWidth: 1, outlineOffset: -1, outlineColor: c["button-line"] };
 }
 
+export const fieldStyle = (c: Palette) => ({
+  borderRadius: S["radius-md"],
+  backgroundColor: c["bg-inset"],
+  color: c.text,
+  fontFamily: FONTS.regular,
+  fontSize: S["text-base"],
+  padding: S["space-3"],
+});
+
 export type ButtonVariant = "primary" | "default" | "quiet";
 
 /** A pill button. Disabled, it takes the raised fill and faint text, never a faded fill. */
@@ -245,6 +337,33 @@ export function Button({
         {label}
       </Txt>
     </Pressable>
+  );
+}
+
+/**
+ * Under a line that says iOS refused Clawtrate the camera or Photos: its own page of Settings.
+ * `onReturn`: the person is back from there, and it may be on now.
+ */
+export function PhoneSettings({ onReturn }: { onReturn: () => void }) {
+  const away = useRef(false);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (status) => {
+      if (status !== "active" || !away.current) return;
+      away.current = false;
+      onReturn();
+    });
+    return () => subscription.remove();
+  }, [onReturn]);
+  return (
+    <Button
+      testID="open-iphone-settings"
+      label="Open iPhone Settings"
+      style={{ minHeight: TOUCH.taskRow }}
+      onPress={() => {
+        away.current = true;
+        void Linking.openURL("app-settings:").catch(() => {});
+      }}
+    />
   );
 }
 
