@@ -4711,6 +4711,45 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
   });
 
+  it("#8657: Windows' long sign-in line wraps in full above Copy at the iPhone's largest text, and Copy takes it as one line", () => {
+    const command = 'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& opencode auth login"';
+    onTestFinished(() => void (native.window.fontScale = 1));
+    native.window.fontScale = 3.1;
+    const { renderer } = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        ...extra,
+        accounts: {
+          ...accounts,
+          accounts: [account("opencode:opencode", { status: "missing" })],
+          bindings: [],
+        },
+        engineAgents: [
+          { agent: "opencode", state: "not-signed-in", signInCommand: command },
+        ] as EngineAgent[],
+      },
+    );
+    press(renderer, "providers-open");
+    press(renderer, "providers-other-ways-opencode");
+    const drawn = renderer.root.find(
+      (node) => typeof node.type === "string" && node.props.children === command,
+    );
+    for (const cut of ["numberOfLines", "ellipsizeMode", "maxFontSizeMultiplier"])
+      expect(drawn.props[cut], cut).toBeUndefined();
+    expect(drawn.parent!.parent!.props.style).toMatchObject({
+      flexDirection: "column",
+      alignItems: "stretch",
+    });
+    press(renderer, "providers-copy-opencode");
+    expect(native.copy).toHaveBeenLastCalledWith(command, expect.anything());
+  });
+
   describe("OpenCode's free models", () => {
     const FREE_LINE =
       "The companies behind these models may use your chats to improve them. Don't send anything private.";

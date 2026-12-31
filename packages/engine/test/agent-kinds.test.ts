@@ -127,12 +127,13 @@ describe("the agents an engine knows and the ones it offers", () => {
       "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
     );
     expect(installLine("copilot", "win32")).toBe("npm.cmd install -g @github/copilot@1");
-    // `cmd` takes the `.cmd` npm put there, or the `.exe` of a copy that came another way.
+    // `cmd` takes the `.cmd` npm put there, or the `.exe` of a copy that came another way, and
+    // nothing in the folder the person is in.
     expect(KNOWN_AGENTS.map((kind) => signInCommand(kind, "win32")).toSorted()).toEqual([
-      "cmd /c claude auth login",
-      "cmd /c codex login",
-      "cmd /c copilot login",
-      "cmd /c opencode auth login",
+      'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& claude auth login"',
+      'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& codex login"',
+      'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& copilot login"',
+      'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& opencode auth login"',
       "kiro-cli login",
     ]);
     for (const kind of KNOWN_AGENTS)
