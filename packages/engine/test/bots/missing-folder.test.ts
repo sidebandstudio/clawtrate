@@ -879,6 +879,21 @@ it("#8612: a start that can't open bot.json keeps the bot from its accounts also
   expect([f.grants(), f.use()]).toEqual([MAY_READ, "allow"]);
 });
 
+it("#8612: one look finds a bot back that had lost its folder and then couldn't have bot.json opened", async () => {
+  const f = granted();
+  const is = () =>
+    f.record.view((s) => [s.bot(BOT_ID)?.failure, s.folderHeld(BOT_ID) !== undefined]);
+  await markMissingDuringWrite(f.record);
+  unavailable.file = f.file;
+  await checkBots(f);
+  expect(is()).toEqual(["missing", true]);
+  unavailable.file = "";
+  await recheckFolder(f.record, f.botsRoot, BOT_ID);
+  expect(is()).toEqual([null, false]);
+  // What it was allowed ended when its folder was gone.
+  expect([f.grants(), f.use()]).toEqual([[], "off"]);
+});
+
 it("#8612: a start that finds another bot's folder at the bot's path ends its access also while a change of it waits", async () => {
   const f = granted();
   f.db.exec(LINK);
