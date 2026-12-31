@@ -13,11 +13,10 @@ export type RunReview =
   | { status: "checking" }
   | { status: "failed"; error: string }
   /**
-   * It can't be run from here, and why. Nothing of the routine is shown with it. `update`: until its
-   * computer is updated, whose new connection reads the routine again by itself. `open`: the routine
-   * whose own page has the way on.
+   * A blocked review shows no instruction. Its own page can still open. Offer a new
+   * read alongside that link only when this engine can return a complete review.
    */
-  | { status: "blocked"; why: string; update?: true; open?: Pick<Routine, "id" | "botId"> }
+  | { status: "blocked"; why: string; again?: true; open?: Pick<Routine, "id" | "botId"> }
   | { status: "ready"; routine: Routine; runGuard: string };
 
 /** A team pause needs the checks on the routine's own page, even with a valid run guard. */
@@ -77,10 +76,12 @@ export function useRunReview(
   if (routine.files?.some((file) => file.lost)) return blocked(ROUTINE_FILES.lost(routine.files));
   if (routine.textCut) return blocked(W.tooLong);
   // An engine that keeps routines' files gives guards too: both came in one release.
-  if (!isRoutineRunGuard(routine.runGuard))
+  if (!isRoutineRunGuard(routine.runGuard)) {
+    const open = { id: routine.id, botId: routine.botId };
     return connection.routineFiles
-      ? blocked(W.noGuard)
-      : [{ status: "blocked", why: W.older(machineName(connection)), update: true }, again];
+      ? [{ status: "blocked", why: W.noGuard, open, again: true }, again]
+      : [{ status: "blocked", why: W.older(machineName(connection)), open }, again];
+  }
   return [{ status: "ready", routine, runGuard: routine.runGuard }, again];
 }
 
@@ -158,19 +159,23 @@ export function RunReviewCard({
               ? W.failed(review.error)
               : review.why}
         </p>
-        {review.status !== "checking" &&
-          !(review.status === "blocked" && review.update) &&
-          (!routine || open) && (
-            <button
-              type="button"
-              className="button"
-              data-size="sm"
-              data-place={open ? "open" : "again"}
-              onClick={open ?? onAgain}
-            >
-              {open ? "Open in Routines" : "Check again"}
-            </button>
-          )}
+        {open && (
+          <button type="button" className="button" data-size="sm" data-place="open" onClick={open}>
+            Open in Routines
+          </button>
+        )}
+        {(review.status === "failed" ||
+          (review.status === "blocked" && (!review.open || review.again))) && (
+          <button
+            type="button"
+            className="button"
+            data-size="sm"
+            data-place="again"
+            onClick={onAgain}
+          >
+            Check again
+          </button>
+        )}
       </div>
     );
   }
