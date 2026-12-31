@@ -2247,6 +2247,8 @@ const task = flagged<Task>()({
   lastRun: object<NonNullable<Task["lastRun"]>>()({ id: ID, status: ENUM, asks: FLAG }),
   waitsFor: ID,
   sendsApart: FLAG,
+  // As many as a task's outbox holds. The engine's ids are UUIDs, 38 characters with their quotes.
+  waitingApart: list(MAX_OUTBOX, id(38)),
   runningOn: id(MAX_BRIEF_ID_CHARS),
   activityAt: NUMBER,
   askedFromChat: ID,

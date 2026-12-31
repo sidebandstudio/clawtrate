@@ -2594,6 +2594,7 @@ export function Composer({
       state.tasksByBot[bot.id]?.some((task) => task.key === taskKey && task.sendsApart === true) ===
       true,
   );
+  const waitingApart = useWaitingApart(taskKey);
   const decided =
     sendsApart || !canJoin(files.length > 0 || reading !== null)
       ? "queue"
@@ -4778,7 +4779,9 @@ export function Composer({
         taskKey={taskKey}
         stopping={view.stopping}
         asking={asking}
-        steers={canJoin(message.attachments.length > 0)}
+        steers={
+          canJoin(message.attachments.length > 0) && waitingApart?.includes(message.id) !== true
+        }
         act={act}
         engine={engine}
         offline={!connected}
@@ -6171,6 +6174,15 @@ function isLive(run: Run): boolean {
 const queuedWords = (runsHeld: boolean) =>
   runsHeld ? "Sends after the update" : "Sends when it's done";
 
+/** The chat's waiting messages that its run can't be told, by whose words it holds (`waitingApart`). */
+export const useWaitingApart = (taskKey: string | undefined): string[] | undefined =>
+  useClawtrateSelector(
+    (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .find((task) => task.key === taskKey)?.waitingApart,
+  );
+
 /** What a waiting message asks of the bot of `taskKey` as it is now (`askedWhere`). */
 function useAskedWhere(meantFor: MeantFor, taskKey: string) {
   const { bots, accounts, workMachines, connection } = useClawtrateState();
@@ -6269,7 +6281,7 @@ export function ShelfRow({
   taskKey: string;
   stopping: boolean;
   asking: boolean;
-  /** False when the engine says the running turn takes no message: it refuses Tell it now then. */
+  /** False when the engine says the running turn doesn't take it: it refuses Tell it now then. */
   steers: boolean;
   /**
    * Nothing written now: the connection is away or its chat not caught up. Send, Try again, Send

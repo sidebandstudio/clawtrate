@@ -106,6 +106,7 @@ import {
   RULES_CHOICE,
   type RequestAction,
   isReaction,
+  type ShellTask,
   type TaskLine,
   runReport,
   folderAsksEachText,
@@ -1935,23 +1936,48 @@ const joinsWords = (
 ): boolean =>
   mayJoin(state, running, command, { spoken }) && wordsMayJoin(state, running.id, command.from);
 
+/** Whether the message that waits in the turn `queued` may join the running one, by their words. */
+const queuedJoins = (
+  state: StateView,
+  running: Turn,
+  command: Pick<Command, "isTheirs">,
+  queued: Turn,
+): boolean =>
+  mayJoin(state, running, command, { queued: queued.messageId }) &&
+  wordsMayJoin(state, running.id, { turnId: queued.id });
+
+/** A chat, and which messages of a person's its running turn doesn't take, as its row says it. */
+type WordsApart = [taskId: string, apart: Pick<ShellTask, "sendsApart" | "waitingApart">];
+
 /**
- * The chats whose running turn a message typed now by `sender` would not join, by whose words that
- * holds (`message.send`). Only those the sender may write in: of any other it would tell whose
- * words are there. Looked at only where a turn runs and two people can have spoken in it.
+ * The chats whose running turn a message typed now by `sender` (`message.send`), or one that waits
+ * there (`queued.send-now`), would not join, by whose words that holds. Only those the sender may
+ * write in: of any other it would tell whose words are there. Looked at only where a turn runs and
+ * two people can have spoken in it.
  */
 export const waitsForWords = (
   state: StateView,
   sender: Pick<Command, "isTheirs"> & { from: From },
-): string[] =>
-  state.tasksAtWork().filter((taskId) => {
-    if (!state.team() && !state.hadCall(taskId)) return false;
+): WordsApart[] =>
+  state.tasksAtWork().flatMap((taskId): WordsApart[] => {
+    if (!state.team() && !state.hadCall(taskId)) return [];
     const running = state.runningTurn(taskId);
-    return (
-      running !== undefined &&
-      writesIn(state, sender.from, taskId) &&
-      !joinsWords(state, running, sender)
-    );
+    if (running === undefined || !writesIn(state, sender.from, taskId)) return [];
+    const sendsApart = !joinsWords(state, running, sender);
+    const waitingApart = state
+      .activeTurns(taskId)
+      .filter((turn) => turn.status === "queued" && !queuedJoins(state, running, sender, turn))
+      .map((turn) => turn.messageId);
+    if (!sendsApart && waitingApart.length === 0) return [];
+    return [
+      [
+        taskId,
+        {
+          ...(sendsApart && { sendsApart: true as const }),
+          ...(waitingApart.length > 0 && { waitingApart }),
+        },
+      ],
+    ];
   });
 
 /**
@@ -2277,8 +2303,7 @@ const PERSON: Record<string, Decider> = {
       const joins =
         state.heldTo(turn.id) === undefined &&
         !filesWait(running, message.files) &&
-        mayJoin(state, running, command, { queued: message.id }) &&
-        wordsMayJoin(state, running.id, { turnId: turn.id });
+        queuedJoins(state, running, command, turn);
       if (!running.canSteer || running.stopRequested || !joins) {
         return { refused: "The running turn can't take a message now. This one waits for it." };
       }

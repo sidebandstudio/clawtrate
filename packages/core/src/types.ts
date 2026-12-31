@@ -992,6 +992,11 @@ export type Task = {
    */
   sendsApart?: true;
   /**
+   * On the engine, while a run of it goes on: the waiting messages that run can't be told, by their
+   * ids, as it holds someone else's words.
+   */
+  waitingApart?: string[];
+  /**
    * On the engine, the machine its run in progress is on (`WorkMachine.id`), whatever its bot moved
    * to since; null for the engine's own computer. Absent with no run in progress, and from an engine
    * that doesn't say.
