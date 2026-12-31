@@ -46,6 +46,8 @@ export interface EngineReady {
   type: "ready";
   port: number;
   engineId: string;
+  /** For an engine that was copied from another Mac: the id of the first one. */
+  copiedFrom?: string;
 }
 
 /**
@@ -166,6 +168,7 @@ export type FromThisComputer = Pick<
   | "trash"
   | "pushUrl"
   | "workHome"
+  | "serial"
   | "clock"
 >;
 
@@ -188,13 +191,14 @@ export function fromThisComputer(
   platform: NodeJS.Platform = process.platform,
 ): FromThisComputer {
   if (!reachesHome) return { computer: real.thisComputer() };
-  const { importFrom, computer, trash, chat, pushUrl } = real.realEngineOptions(env);
+  const { importFrom, computer, trash, chat, pushUrl, serial } = real.realEngineOptions(env);
   return {
     computer,
     importFrom,
     trash,
     ...(chat && { chat }),
     ...(pushUrl !== undefined && { pushUrl }),
+    ...(serial && { serial }),
     setUp: { home: importFrom.home, start: real.setUpStarter() },
     tunnel: real.tailscaleStarter(programs),
     // `work` runs on macOS and Linux.
@@ -339,8 +343,12 @@ export function serveEngine(
       main.on("close", stop);
       main.start();
       engine.then(
-        ({ port, engineId }) => {
-          if (!stopped) main.postMessage({ type: "ready", port, engineId });
+        ({ port, engineId, copiedFrom }) => {
+          if (!stopped)
+            main.postMessage({
+              ...{ type: "ready", port, engineId },
+              ...(copiedFrom !== undefined && { copiedFrom }),
+            });
         },
         (error: unknown) => {
           const port = takenPort(error);

@@ -1596,6 +1596,75 @@ describe("Undo of a correction holds to the change its receipt shows", () => {
     expect(remember(place, id, TASK, "bot", old, bot, 6000).existed).toBe(false);
   });
 
+  it.each(["bot", "task", "personal"] as const)(
+    "#8083: after Undo a chat follows a later edit and removal of the restored %s note",
+    (scope) => {
+      const { place, botsRoot, id } = setUp();
+      addItem(place, id, scope, "Thursday.", TASK, 1000);
+      const receipt = correct(place, id, scope, "Thursday.", "Friday.", "turn-2", 2000);
+      undo(place, id, receipt, 3000);
+      const now = () => read(place, id, receipt);
+      const listed = () => listMemory(place, id).items[0]!;
+      expect(now()).toMatchObject({ state: "undone", current: "Thursday." });
+      changeItem(place, id, listed().id, "Saturday.", 4000);
+      expect(now()).toMatchObject({ state: "changed", current: "Saturday.", reaches: true });
+      expect(turnText(botsRoot, id, { taskId: TASK, profile: place.profile })).toContain(
+        "Saturday.",
+      );
+      expect(() => undo(place, id, receipt, 5000)).toThrow("already back");
+      changeItem(place, id, listed().id, null, 6000);
+      expect(now()).toMatchObject({ state: "gone", current: null, reaches: false });
+      addItem(place, id, scope, "Thursday.", TASK, 7000);
+      expect(now()).toMatchObject({ state: "gone", current: null, reaches: false });
+    },
+  );
+
+  it("#8083: when Thursday was saved again before Undo, the chat follows the copy Undo kept", () => {
+    const { place, id } = setUp();
+    addItem(place, id, "bot", "Thursday.", undefined, 1000);
+    const receipt = correct(place, id, "bot", "Thursday.", "Friday.", "turn-2", 2000);
+    addItem(place, id, "bot", "Thursday.", undefined, 2500);
+    undo(place, id, receipt, 3000);
+    expect(texts(place, id)).toEqual(["Thursday."]);
+    expect(read(place, id, receipt)).toMatchObject({
+      state: "undone",
+      current: "Thursday.",
+      reaches: true,
+      was: { updatedAt: 1000 },
+    });
+    const kept = listMemory(place, id).items[0]!;
+    expect(kept.updatedAt).toBe(2500);
+    changeItem(place, id, kept.id, "Saturday.", 4000);
+    expect(read(place, id, receipt)).toMatchObject({ state: "changed", current: "Saturday." });
+  });
+
+  it("#8083: an older Undo without the surviving note's id still reports what it put back", () => {
+    const { place, botsRoot, id } = setUp();
+    addItem(place, id, "bot", "Thursday.", undefined, 1000);
+    const receipt = correct(place, id, "bot", "Thursday.", "Friday.", "turn-2", 2000);
+    addItem(place, id, "bot", "Thursday.", undefined, 2500);
+    undo(place, id, receipt, 3000);
+    const archive = join(botsRoot, id, "archive/memory.md");
+    writeFileSync(archive, readFileSync(archive, "utf8").replace(/,"restoredId":"[^"]+"/, ""));
+    changeItem(place, id, listMemory(place, id).items[0]!.id, "Saturday.", 4000);
+    expect(read(place, id, receipt)).toMatchObject({ state: "undone", current: "Thursday." });
+  });
+
+  it("#8083: after undoing a merge the chat follows the restored link, not its neighbour", () => {
+    const { place, id } = setUp();
+    addItem(place, id, "bot", "[Plan](https://example.com/a)", undefined, 1000);
+    addItem(place, id, "bot", "Trip.", undefined, 1200);
+    const receipt = correct(place, id, "bot", "Plan", "Trip.", "turn-2", 2000);
+    undo(place, id, receipt, 3000);
+    expect(read(place, id, receipt)).toMatchObject({ state: "undone", current: "Plan" });
+    const note = listMemory(place, id).items[0]!;
+    editItem(place, id, note.id, "[Plan](https://example.com/b)", 4000, {
+      revision: note.revision!,
+    });
+    expect(read(place, id, receipt)).toMatchObject({ state: "changed", current: "Plan" });
+    expect(texts(place, id)).toEqual(["Plan", "Trip."]);
+  });
+
   it("#3736: a correction to words another item already holds leaves that item be, and Undo puts back only the one it took", () => {
     const { place, botsRoot, id } = setUp();
     addItem(place, id, "bot", "Water the ferns on Sunday.", undefined, 1000);

@@ -19,56 +19,20 @@ import {
   type ClawtrateBridge,
 } from "@clawtrate/core";
 import { onDropped, storage } from "./kept-drafts.ts";
+import {
+  ENGINE_FILES,
+  HELD,
+  kept,
+  storedAt,
+  UNREAD,
+  type Attached,
+  type StoredFile,
+} from "./kept-file-lists.ts";
 import { isKeptSend, savedUpload, type KeptSendFile } from "./kept-sends.ts";
 import { unnamed, type SavedFile } from "./private-files.ts";
 import { holdFiles, reachable } from "./unsent-here.ts";
 
-export type Attached = {
-  /** Local key for the chip. */
-  key: string;
-  name: string;
-  bytes: number;
-  /** When the file was last changed, as this device had it: it tells files of one name apart. */
-  changed?: number;
-  /** Its type, as the request will name it. */
-  mimeType: string;
-  /** The file itself, while the host does not hold it: handed over once the limits admit it. */
-  file: File | null;
-  /** The host's id once it holds the file, or the engine's (`onEngine`). */
-  info: AttachmentInfo | null;
-  /** A question refused at the weekly limit keeps the file and page it was written for. */
-  reading?: { key: string; page: number | null };
-  /** The engine keeps it with this draft, under `info`'s id. */
-  onEngine?: true;
-  /** This device's disk has it under `info`'s id: it is there after a restart. */
-  onDisk?: true;
-  /** Back with a message that named it for the disk: the draft names it before the host has said. */
-  wasNamed?: true;
-  /** Added while a secret was asked for: neither it nor its name is ever written to the disk. */
-  besideSecret?: true;
-  /**
-   * It is not kept over a restart: the disk is `full`, or can't take it for another reason, or the
-   * browser has no room for what one that could not be read was.
-   */
-  unkept?: "full" | "other" | undefined;
-  /** Nothing is left of it to send: gone from where it was kept, or sent with another message. */
-  missing?: "gone" | "sent";
-  /** It could not be read, so the host never got it: only the person can choose it again. */
-  unreadable?: true;
-  /** Why the host did not take it. The gateway's limits are checked as the chip is drawn. */
-  error: string | null;
-  /** A picture's thumbnail (`previewOf`): it is shown as a tile, not a chip. */
-  preview: string | null;
-  /**
-   * The picture whose thumbnail is still to be made: the tile holds its place until it is drawn.
-   * Kept apart from `file`, which is let go once the host holds it.
-   */
-  drawing: File | null;
-  /** The picture itself, while its tile is shown: the thumbnail opens it larger (#1369). */
-  picture: File | null;
-  /** For a picture over 5 MB, the reduced copy its tile opens larger instead of the file. */
-  opened?: string | null;
-};
+export type { Attached } from "./kept-file-lists.ts";
 
 /** A file given back to a draft, held where `info` names it. */
 export const attachedAs = ({ besideSecret, ...info }: SavedFile): Attached => ({
@@ -129,8 +93,6 @@ export const heldIds = (files: readonly Attached[]): string[] =>
 export const heldOf = (files: readonly KeptSendFile[]): string[] =>
   files.flatMap(({ held }) => (held ? [held.id] : []));
 
-const kept = new Map<string, readonly Attached[]>();
-
 // Across all drafts in this window, keep at most the engine host's 128 MiB for
 // opening pictures. Count a File once while drawing it, and allow two bytes
 // per character for the thumbnail and reduced copy. The upload is separate.
@@ -162,11 +124,7 @@ export function limitPreviews(
 export const keepsFilesAway = (scope: string | null | undefined): boolean =>
   typeof scope === "string" && scope.startsWith("engine:") && scope.length > "engine:".length;
 
-/** What the browser keeps of a draft's files, under a name each: the engine's, and the disk's. */
-const HELD = "clawtrate.draft-held-files.";
 export const isHeldFileList = (name: string): boolean => name.startsWith(HELD);
-/** What it keeps of those that could not be read, by their chips' keys: no host has them. */
-const UNREAD = "clawtrate.draft-unread-files.";
 export const isUnreadFileList = (name: string): boolean => name.startsWith(UNREAD);
 /** The ids of all of them, as the box shows them. */
 const ORDER = "clawtrate.draft-file-order.";
@@ -177,7 +135,7 @@ const LASTING: readonly {
   as: Partial<Attached>;
 }[] = [
   {
-    start: "clawtrate.draft-engine-files.",
+    start: ENGINE_FILES,
     lasts: (file) => file.onEngine === true,
     as: { onEngine: true },
   },
@@ -193,26 +151,6 @@ const LASTING: readonly {
   },
   { start: UNREAD, lasts: staysUnread, as: { info: null, unreadable: true } },
 ];
-
-/** What is kept of a file, with the time that tells it from another of its name (#6575). */
-type StoredFile = SavedFile & Pick<Attached, "changed">;
-function storedFileOf(value: unknown): StoredFile {
-  const info = attachmentInfoOf(value);
-  const { besideSecret, changed } = value as { besideSecret?: unknown; changed?: unknown };
-  if (besideSecret === true) return { ...info, besideSecret };
-  return typeof changed === "number" && Number.isFinite(new Date(changed).getTime())
-    ? { ...info, changed }
-    : info;
-}
-/** The files kept in the browser under `name`; none it can't read as such. */
-function storedAt(name: string): StoredFile[] {
-  try {
-    const list: unknown = JSON.parse(localStorage.getItem(name) ?? "[]");
-    return Array.isArray(list) ? list.map(storedFileOf) : [];
-  } catch {
-    return [];
-  }
-}
 
 function storedOrder(key: string): string[] {
   try {

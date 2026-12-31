@@ -4,6 +4,7 @@
 // catches the file up, writing the bot as the row has it when it runs; a failed write never changes
 // the row. A new bot is `creating` until its folder is made, a new name or picture shows once it is
 // written, and a change to `bot.json` is counted in `pending` until it is written.
+import { settingRefusal } from "../setting-refusal.ts";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -29,6 +30,7 @@ import {
   sameAllowed,
   TOOLS_MAX,
 } from "@clawtrate/agents";
+import { PICTURE_REFUSED } from "@clawtrate/core";
 import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
@@ -261,7 +263,7 @@ export interface BotView {
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
   arrivingFrom(id: string): string | undefined;
   /** Whether file work queued for the bot has not settled yet. */
-  botWorkWaiting(id: string): boolean;
+  botWorkWaiting(id: string, kind?: string): boolean;
   /** The bots whose file work under way gives them a name: one put back, and one renamed. */
   botNamesComing(): { id: string; name: string }[];
   /** Whether a turn of one of the bot's tasks is queued or running. */
@@ -580,8 +582,8 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       if (row?.arriving !== 1) return undefined;
       return String(row.source).slice(MACHINE_SOURCE.length).split(":")[0];
     },
-    botWorkWaiting: (id) =>
-      db.prepare(`SELECT ${botWorkWaitingSql("?")} AS waiting`).get(id)?.waiting === 1,
+    botWorkWaiting: (id, kind = "bot.%") =>
+      db.prepare(`SELECT ${botWorkWaitingSql("?", "?")} AS waiting`).get(kind, id)?.waiting === 1,
     botNamesComing: () =>
       db
         .prepare(
@@ -721,8 +723,8 @@ const idTaken = (state: StateView, id: string): boolean =>
 export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /** SQL for whether file work queued for the bot whose id is the SQL `id` has not settled yet. */
-export const botWorkWaitingSql = (id: string): string =>
-  `EXISTS (SELECT 1 FROM effects WHERE status IN ('pending', 'running') AND kind LIKE 'bot.%'
+export const botWorkWaitingSql = (id: string, kind = "'bot.%'"): string =>
+  `EXISTS (SELECT 1 FROM effects WHERE status IN ('pending', 'running') AND kind LIKE ${kind}
      AND json_extract(payload_json, '$.botId') = ${id})`;
 
 /**
@@ -973,7 +975,7 @@ export const notReportedLine = (machine = "That machine", bot: string): string =
   `${machine} hasn't said what is signed in there, so ${bot} stayed where it was.`;
 /** Why a bot on another machine isn't moved onto another sign-in but by a move, which checks it. */
 export const onAMachineLine = (bot: string): string =>
-  `${bot} works on another machine, so what it runs on there changes only in its settings, under Where it works.`;
+  `${bot} works on another machine. Only the person can change what it runs on there.`;
 
 /**
  * Why Undo of a bot's own change of what a bot runs on is refused once it is gone or undone, or
@@ -1967,7 +1969,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // the one it runs on, named again, changes nothing and is no choice made here.
       const there = row.worksOn !== null && command.kind !== "bot.relocate";
       if (there && (agent !== row.agent || (named !== undefined && named !== row.subscription))) {
-        return { refused: onAMachineLine(row.name) };
+        return settingRefusal(onAMachineLine(row.name), { part: "runs-on", botId: row.id });
       }
       const subscription = there ? undefined : named;
       // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
@@ -2025,14 +2027,21 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       if ("refused" in decided) return decided;
       const events = [...decided.events];
       if (Object.keys(change).length > 0 || subscription !== undefined) {
-        const set = { ...change, ...(subscription === undefined ? {} : { subscription }) };
+        const set: Payload = { ...change, ...(subscription === undefined ? {} : { subscription }) };
+        // A menu sends what stands beside what was chosen: that is no change of it (`changed-since.ts`).
+        const now: Payload = { ...row, uses_profile: row.usesProfile };
+        const same = Object.keys(set).filter((name) => isDeepStrictEqual(set[name], now[name]));
         if (subscription !== undefined)
           events.push(...cancelRetriesForMove(state, row.id, subscription));
         // Only a subscription the person named is chosen, and never one on another machine.
         const chosen = "subscription" in payload && !there ? true : undefined;
         events.push({
           kind: "bot.set",
-          payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
+          payload: {
+            ...{ botId: row.id, set },
+            ...(same.length > 0 && { same }),
+            ...(chosen !== undefined && { chosen }),
+          },
         });
       }
       // Another agent has none of the models its chats chose for themselves: they go by the bot again.
@@ -2168,9 +2177,19 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.picture": (state, command) =>
     decide(() => {
       const { stored } = storedPicture(command.payload.picture);
-      return requestWrite(state.bot(botIdOf(command)), ["ready"], (row) => ({
+      const row = state.bot(botIdOf(command));
+      const { was } = command.payload;
+      // The revision goes up only once the file is written. A queued picture has claimed it too.
+      if (
+        row &&
+        was !== undefined &&
+        (was !== row.pictureRev || state.botWorkWaiting(row.id, "bot.picture"))
+      ) {
+        return { refused: PICTURE_REFUSED["picture-changed"] };
+      }
+      return requestWrite(row, ["ready"], ({ id }) => ({
         kind: "bot.picture",
-        payload: { botId: row.id, picture: stored, requestId: command.id },
+        payload: { botId: id, picture: stored, requestId: command.id },
       }));
     }),
 

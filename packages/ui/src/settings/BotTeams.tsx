@@ -53,6 +53,7 @@ import { addLinkWords } from "../link-words.ts";
 import { RailNoticeLine, useActionRunner } from "../RailActions.tsx";
 import { CoveredBot } from "../settings-close.ts";
 import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
+import { couldnt } from "../task-menu.ts";
 import { useOpenTeamChat } from "../team-chat/useOpenTeamChat.ts";
 import { startsChats } from "../whose.ts";
 import homes from "../assets/team-homes.webp";
@@ -81,6 +82,8 @@ export const TEAM_PAGE_WORDS = {
   leadHint: "The lead coordinates the work and replies to you.",
   pick: `Choose ${BOT_TEAM_MIN_BOTS} to ${BOT_TEAM_MAX_BOTS} bots`,
   removed: "Bot team removed",
+  /** Another team took its name meanwhile. */
+  backAs: (name: string, now: string) => `${name} is back as ${now}.`,
   unsaved: "Your changes to this bot team haven't been saved.",
   // Left open, for the person to finish: nothing is sent.
   describe: "Set up a bot team to ",
@@ -347,6 +350,9 @@ export function BotTeamsSection({
   const [changing, setChanging] = useState(false);
   const notices = useActionRunner(announce);
   const team = (chosen === null ? teams[0] : teams.find((each) => each.id === chosen)) ?? null;
+  // A create can return its id before the list includes it.
+  const [beforeCreate, setBeforeCreate] = useState<BotTeam[] | null>(null);
+  if (beforeCreate && (team || !chosen || beforeCreate !== botTeams)) setBeforeCreate(null);
   const { opening, cancelOpen, open } = useOpenTeamChat(state, team, onOpenTask);
   const busy = changing || opening;
   useLayoutEffect(() => cancelOpen, [cancelOpen, describing, sheet]);
@@ -362,12 +368,13 @@ export function BotTeamsSection({
     let savedId: string;
     try {
       if (of === null) {
-        const { teamId } = await bridge.invoke({
+        const { teamId, unavailable } = await bridge.invoke({
           type: "createBotTeam",
           team: settings,
           stamp: at,
         });
         savedId = teamId;
+        setBeforeCreate(unavailable ? null : (bridge.getState().botTeams ?? null));
       } else {
         await bridge.invoke({
           type: "updateBotTeam",
@@ -416,18 +423,30 @@ export function BotTeamsSection({
       await bridge.invoke({ type: "removeBotTeam", teamId: gone.id, stamp: await stamp() });
       setChosen((id) => (id === gone.id ? null : id));
       toTitle();
-      notices.show({
-        text: TEAM_PAGE_WORDS.removed,
-        tone: "info",
-        action: { label: "Undo", undo: true, onSelect: () => restore(gone) },
-      });
+      notices.show({ text: TEAM_PAGE_WORDS.removed, tone: "info", action: undoOf(gone) });
     });
-  const restore = (gone: BotTeam) => {
+  const undoOf = (gone: BotTeam) => ({
+    label: "Undo",
+    undo: true,
+    onSelect: () => void restore(gone),
+  });
+  const restore = async (gone: BotTeam) => {
+    if (busy) return;
     const before = choices.current;
-    void once("put this team back", async () => {
+    setChanging(true);
+    try {
       await bridge.invoke({ type: "restoreBotTeam", teamId: gone.id, stamp: await stamp() });
       if (choices.current === before) setChosen(gone.id);
-    });
+      const now = bridge.getState().botTeams?.find((each) => each.id === gone.id)?.name;
+      if (now !== undefined && now !== gone.name)
+        notices.show({ text: TEAM_PAGE_WORDS.backAs(gone.name, now), tone: "info" });
+    } catch (failure) {
+      // It is kept for an hour, and only this notice brings it back: Undo stays to press again.
+      const text = couldnt("put this team back", failure);
+      notices.tell({ text, tone: "danger", stays: true, action: undoOf(gone) });
+    } finally {
+      setChanging(false);
+    }
   };
   const openChat = (words?: string) => {
     if (busy || fresh.opening) return;
@@ -519,8 +538,10 @@ export function BotTeamsSection({
           <RailNoticeLine notice={notices.notice} dismiss={notices.dismiss} onHold={notices.hold} />
         )}
         {team === null && chosen !== null && (
-          <div className="sp-teams-none" role="status">
-            <h4>{botTeams ? "That team is unavailable." : "Waiting for the team…"}</h4>
+          <div className="sp-teams-none" role={beforeCreate ? undefined : "status"}>
+            <h4>
+              {botTeams && !beforeCreate ? "That team is unavailable." : "Waiting for the team…"}
+            </h4>
             {teams.length > 0 && (
               <button type="button" className="button" onClick={() => choose(null)}>
                 Show other teams

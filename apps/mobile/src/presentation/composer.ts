@@ -25,6 +25,7 @@ import {
   type ComposerView,
   type EngineConnection,
 } from "../../../../packages/ui/src/live.ts";
+import { TEAM_CHAT_WORDS } from "../../../../packages/ui/src/team-chat/words.ts";
 import { TOUCH } from "../theme/tokens.ts";
 
 export const COMPOSER_WORDS = {
@@ -121,6 +122,14 @@ export function composerView(
         : `Answer on your computer, or ask ${bot}`,
     };
   return view;
+}
+
+export function chatStop(key: string, bot: string, runId: string | null, team?: string) {
+  if (team !== undefined)
+    return { name: TEAM_CHAT_WORDS.stop(team), command: { type: "stopBotTeam", key } } as const;
+  return runId === null
+    ? null
+    : ({ name: `Stop ${bot}`, command: { type: "stopRun", key, runId } } as const);
 }
 
 /**

@@ -2382,7 +2382,7 @@ describe("an update that migrates the record", () => {
     expect(restarts(s)).toBe(2);
   });
 
-  it("says to a person that the record is as it was before the update, and where the one 2.0.0 changed is", async () => {
+  it("says to a person that the record was put back, and where the one 2.0.0 changed is", async () => {
     const { s } = await migrating();
     s.up = (version) => version === "1.0.0";
     const said = await runUpdate(s.options()).then(
@@ -2391,7 +2391,7 @@ describe("an update that migrates the record", () => {
     );
     const [aside] = homeFiles(s).filter((name) => name.startsWith("record.after-"));
     expect(said).toBe(
-      `2.0.0 could not start, so the engine is back on 1.0.0, the version it ran before. Its record is as it was before the update. The record 2.0.0 changed is kept in ${s.home} as ${aside} until ${readableDate(keptUntil(aside!)!)}.`,
+      `2.0.0 could not start, so the engine is back on 1.0.0, the version it ran before. Its record was put back. The record 2.0.0 changed is kept in ${s.home} as ${aside} until ${readableDate(keptUntil(aside!)!)}.`,
     );
   });
 

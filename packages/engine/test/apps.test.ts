@@ -1329,6 +1329,20 @@ describe("what goes with an app's chat and bot", () => {
 });
 
 describe("a page kept as an app", () => {
+  it("#8450: Recently deleted identifies a saved page without sending what it keeps", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page(),
+      source: "<p>Shopping</p>",
+      values: [["list", "Bread"]],
+    });
+    s.ok("app.remove", { appId });
+    const removed = s.read("apps.removed", {});
+    expect(removed).toMatchObject({ apps: [{ id: appId, page: true }] });
+    expect(removed).not.toHaveProperty("apps.0.values");
+  });
+
   it("#7850: a removed page stays read-only outside its person's chat when its bot is gone", async () => {
     const s = await appSetUp();
     const id = s.ok("app.save-page", {

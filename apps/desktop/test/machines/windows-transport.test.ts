@@ -274,7 +274,7 @@ describe("programs on Windows", () => {
     }
   });
 
-  it("#5657: asks `ssh` what became of each key, with every other option as ever, on Windows alone", async () => {
+  it("#5657: asks `ssh` what became of each key, with every other option as ever, on Windows and a Mac", async () => {
     const { fake, transport } = setUp({ ssh: { stderr: "debug1: x\r\n", code: 255 } });
     const said = await transport.triedKeys!("box", "true", call);
     expect(said).toMatchObject({ code: 255, stderr: "debug1: x\r\n" });
@@ -283,8 +283,10 @@ describe("programs on Windows", () => {
       ...["--", "box", "true"],
     ];
     expect(fake.calls()).toEqual([{ program: "ssh", args, input: "" }]);
-    for (const platform of ["darwin", "linux"] as const)
-      expect(machineTransport({ env: {}, home: fake.home, platform }).triedKeys).toBeUndefined();
+    const keys = (platform: NodeJS.Platform) =>
+      machineTransport({ env: {}, home: fake.home, platform }).triedKeys;
+    expect(keys("darwin")).toBeDefined();
+    expect(keys("linux")).toBeUndefined();
   });
 
   it("#2195: end whole at a time limit or an abort, by Windows' own taskkill, and by their handle where it fails", async () => {

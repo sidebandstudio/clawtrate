@@ -399,10 +399,15 @@ export function keepLeft(key: string, send: KeptSend): boolean {
   return true;
 }
 
+const keyIn = (name: string, { id }: KeptSend) => name.slice(START.length, -(id.length + 1));
+/** The keys that start with `start` of the drafts with a message kept here. */
+export const keysWithSends = (start: string): string[] =>
+  keptWhere((each) => each.startsWith(START + start)).map(({ name, send }) => keyIn(name, send));
+
 /** Ends those of the drafts whose key starts with `start` that `gone` picks, by that key too. */
 export function endSends(start: string, gone: (send: KeptSend, key: string) => boolean): void {
   for (const { name, send } of keptWhere((each) => each.startsWith(START + start)))
-    if (gone(send, name.slice(START.length, -(send.id.length + 1)))) remove(name);
+    if (gone(send, keyIn(name, send))) remove(name);
 }
 
 /** Whether the browser keeps the message of the id `id`, whichever draft it was. */

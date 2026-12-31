@@ -3,7 +3,7 @@
 // was changed to while it waited, or it stays and asks. Every person, plan, computer, model and file
 // is a stand-in.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { AttachmentStore, validateAttachmentMeta } from "@clawtrate/core";
@@ -70,7 +70,7 @@ async function waiting({ there = false, told = false } = {}) {
   const me = await peer(e.address);
   const botId = await bot(me, "Ada", "Helps with the garden.", "full");
   const plan = async (name: string) => {
-    const home = join(e.home, "..", name);
+    const home = join(realpathSync(join(e.home, "..")), name);
     mkdirSync(home);
     const added = await me.client.command("subscription.add", { agent: "codex", name, home });
     await me.client.call("agents.look", { subscription: added.made[0]! });

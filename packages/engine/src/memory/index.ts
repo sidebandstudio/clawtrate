@@ -624,6 +624,8 @@ interface Archived {
   beside?: string[];
   /** When the replacement was undone. */
   undone?: number;
+  /** The note Undo put back or found already there. Older receipts did not record it. */
+  restoredId?: string;
 }
 
 const ARCHIVE_HEAD =
@@ -1527,9 +1529,29 @@ function standing(
   file: MemoryFile,
   entry: Replaced,
   content: string,
-): { state: "done" | "changed" | "gone"; item?: MemoryItem } {
+): { state: MemoryChange["state"]; item?: MemoryItem } {
   const items = memoryItems(content);
-  const kept = place.record.memoryRows().kept(keyOf(botId, file));
+  const rows = place.record.memoryRows();
+  const key = keyOf(botId, file);
+  const kept = rows.kept(key);
+  // Undo can keep a note the person saved again. Follow the one it left in the file.
+  if (entry.undone !== undefined && entry.restoredId !== undefined) {
+    const id = entry.restoredId;
+    const item = items.find((each) => {
+      if (kept.get(each.text)?.entryId === id) return true;
+      // Two links can share one row. Only their sources tell their ids apart.
+      return (
+        each.text === entry.text &&
+        content.slice(each.start, each.end) === entry.held?.was &&
+        rows.entryIdOf(key, each.text, memoryItemSource(content, each)) === id
+      );
+    });
+    if (!item) return { state: "gone" };
+    const same = entry.held
+      ? content.slice(item.start, item.end) === entry.held.was
+      : item.text === entry.text;
+    return { state: same ? "undone" : "changed", item };
+  }
   const lineage = replacements(place, botId, file);
   // Each write is followed by the next entry the archive gained after it that replaced the item it
   // wrote, by its words and who saved it: the archive is written in order, and two calls can share
@@ -1604,9 +1626,8 @@ export function revert(
   if (taskId !== undefined && place.record.view((state) => state.task(taskId)) === undefined) {
     throw new BotError("not-found", "that memory's task was deleted, and its notes with it");
   }
-  const undone = archiveLine({ ...entry, undone: Math.floor(at) });
   let refused: BotError | undefined;
-  let marked: { lineage: string | undefined } | undefined;
+  let marked: { lineage: string | undefined; undone: string } | undefined;
   let back: string | undefined;
   let entryId: string | undefined;
   try {
@@ -1656,6 +1677,7 @@ export function revert(
           throw new BotError("invalid", asMessage(NOT_BACK));
         }
         if (there === undefined) entryId = entry.saved.entryId;
+        const restored = there === undefined ? entry.saved : keptOf(place, key, content, there, at);
         let next = content;
         let lineage: string | undefined;
         if (entry.merged !== undefined) {
@@ -1689,16 +1711,20 @@ export function revert(
             throw new BotError("invalid", "the file would hide it");
           }
           // As an edit, so a change made from an earlier read can tell what it reads now.
-          const kept = place.record.memoryRows().kept(keyOf(botId, file));
           lineage = replacedLine(place, botId, file, now.text, back, PERSON, at, {
-            wrote: (there === undefined ? undefined : kept.get(there.text)) ?? entry.saved,
+            wrote: restored,
           });
         }
+        const undone = archiveLine({
+          ...entry,
+          undone: Math.floor(at),
+          ...(restored.entryId === undefined ? {} : { restoredId: restored.entryId }),
+        });
         changeArchive(place, botId, archive, (text) => {
           const swapped = swapLine(text, line, undone);
           return lineage === undefined ? swapped : withLine(swapped, lineage);
         });
-        marked = { lineage };
+        marked = { lineage, undone };
         return next;
       },
       entry.saved.source,
@@ -1709,7 +1735,7 @@ export function revert(
   } catch (error) {
     // The item stayed as it was: so does its entry.
     if (marked !== undefined) {
-      const { lineage } = marked;
+      const { lineage, undone } = marked;
       try {
         changeArchive(place, botId, archive, (text) => {
           const swapped = swapLine(text, undone, line);
@@ -1823,9 +1849,11 @@ export function isLeftOut(
  */
 export function memoryChange(place: MemoryPlace, botId: string, ref: ChangeRef): MemoryChange {
   const { entry, file } = changeOf(place, botId, ref);
-  let now: MemoryChange["state"] = entry.undone === undefined ? "gone" : "undone";
-  let current: string | null = entry.undone === undefined ? null : entry.text;
-  if (entry.undone === undefined) {
+  // An older archive without a lasting id can only report what Undo put back.
+  const older = entry.undone !== undefined && entry.restoredId === undefined;
+  let now: MemoryChange["state"] = older ? "undone" : "gone";
+  let current: string | null = older ? entry.text : null;
+  if (!older) {
     try {
       // As `listMemory`: while a turn of the bot runs, its own files are read without being taken in.
       const turning = place.record.turnRunningFor(botId) && file.scope !== "personal";
@@ -2757,10 +2785,14 @@ function dropNotesFile(
 
 /**
  * Takes in, at each turn's end, what the turn's bot changed in its memory files by editing them:
- * that turn's. A deleted task's notes and records go, and a purged bot's records. Returns what
- * stops it.
+ * that turn's. A deleted task's notes and records go, and a purged bot's records; `later` does what
+ * a start still has to remove of them. Returns what stops it.
  */
-export function watchMemory(place: MemoryPlace, now: () => number): () => void {
+export function watchMemory(
+  place: MemoryPlace,
+  now: () => number,
+  later: (work: () => void) => void = (work) => work(),
+): () => void {
   const { record } = place;
   const rows = record.memoryRows();
   const dropNotes = (botId: string, taskId: string, notes: MemoryFile, step?: NotesRemoval) => {
@@ -2785,14 +2817,18 @@ export function watchMemory(place: MemoryPlace, now: () => number): () => void {
     }
     rows.forget(key);
   };
-  for (const key of rows.files()) {
-    const [, botId, taskId = ""] = /^bot\/([^/]+)\/memory\/tasks\/(.+)\.md$/.exec(key) ?? [];
-    const notes = notesOf(taskId);
-    if (botId === undefined || notes === undefined || record.view((state) => state.task(taskId)))
-      continue;
-    const step = rows.removal(key, botId, taskId);
-    if (step !== undefined) dropNotes(botId, taskId, notes, step);
-  }
+  const removeLeft = () => {
+    if (!record.isOpen) return;
+    for (const key of rows.files()) {
+      const [, botId, taskId = ""] = /^bot\/([^/]+)\/memory\/tasks\/(.+)\.md$/.exec(key) ?? [];
+      const notes = notesOf(taskId);
+      if (botId === undefined || notes === undefined || record.view((state) => state.task(taskId)))
+        continue;
+      const step = rows.removal(key, botId, taskId);
+      if (step !== undefined) dropNotes(botId, taskId, notes, step);
+    }
+  };
+  later(removeLeft);
   return record.subscribe((event) => {
     if (event.kind === "bot.purged") {
       rows.forget(`bot/${String(event.payload.botId)}/`);

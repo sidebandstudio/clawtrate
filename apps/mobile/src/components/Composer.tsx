@@ -51,8 +51,10 @@ import {
   atMenuRows,
   isStopNow,
   parseThreadLinkMarkdown,
+  rowsReadOn,
   sameStamp,
   takenBackSend,
+  trimTyped,
   THREAD_LINK_WORDS,
   TICK_MS,
   unansweredSend,
@@ -66,7 +68,6 @@ import {
   type TeamChat,
   type BotTeam,
   type QuestionCard,
-  type Run,
   type Transcript,
 } from "@clawtrate/core";
 import { CameBack, runningTurn, Withdrawn } from "@clawtrate/engine-client";
@@ -106,9 +107,10 @@ import {
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
 import { LINK_OFFER, onlyLink, usePastedLinks } from "../../../../packages/ui/src/pasted-links.ts";
-import { tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
+import { goneLinksNote, tooManyLinks } from "../../../../packages/ui/src/thread-links.ts";
 import {
   backTitle,
+  chatStop,
   COMPOSER_WORDS as W,
   composerView,
   draftExcerpt,
@@ -551,7 +553,10 @@ export function Composer({
   const to = namedBot && team?.bots.find((each) => each.id === namedBot.botId && takesChats(each));
   const members = team?.info.members.map((member) => member.botId) ?? [];
   const picksBot = team?.chat.route === "open" && connection.handTo && (!visibleChip || !!namedBot);
-  const mayStop = !!view.stoppable || !!(team?.chat.atWork && connected && !wait);
+  const action =
+    taskKey && (view.stoppable || (team?.chat.atWork && connected && !wait))
+      ? chatStop(taskKey, name, view.stoppable?.id ?? null, team?.info.name)
+      : null;
   const teamLine =
     team && !answer && !chooseBot
       ? namedBot
@@ -865,23 +870,22 @@ export function Composer({
   };
 
   // The run's own lifecycle says "Stopping" once core has it stopping (`useRunAnnouncement`).
-  const stop = (run: Run | null) => {
-    if (!taskKey) return;
+  const stop = () => {
+    if (!action) return;
     if (team) {
       const state = client.store.get();
       if (sendWait(opened, state) || !canOperate(state.connection)) return;
       say(redact(TEAM_CHAT_WORDS.stoppingSaid(team.info.name)));
-      void send({ type: "stopBotTeam", key: taskKey }).catch((error) =>
+      void send(action.command).catch((error) =>
         setNotice({
-          title: redact(TEAM_CHAT_WORDS.notStopped(team.info.name)),
+          title: redact(TEAM_CHAT_WORDS.notStopped(team.info.name, error)),
           reason: refusalWords(error, redact),
         }),
       );
       return;
     }
-    if (!run) return;
-    letGo(run.id);
-    void send({ type: "stopRun", key: taskKey, runId: run.id }).catch(() => {});
+    if (view.stoppable) letGo(view.stoppable.id);
+    void send(action.command).catch(() => {});
   };
   // A Stop asked again, once per press, where the chat was opened and with write held.
   const asking = useRef(false);
@@ -962,7 +966,7 @@ export function Composer({
         key: taskKey,
         stamp: opened,
         questionId: card.id,
-        answers: { [card.questions[0]!.id]: [words.trim()] },
+        answers: { [card.questions[0]!.id]: [trimTyped(words)] },
       });
       questions.update(entryKey, (now) => ({ ...now, sent: true }));
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -990,7 +994,8 @@ export function Composer({
         label="Send as the answer"
         disabled={asMessage.submitting}
         onPress={() => {
-          drafts.set(draftKey, drafts.get(draftKey), undefined, undefined, asMessage.id);
+          if (drafts.get(draftKey) !== text || drafts.questionId(draftKey)) return;
+          drafts.set(draftKey, text, undefined, undefined, asMessage.id);
           void sendAnswer(asMessage);
         }}
       />
@@ -998,8 +1003,14 @@ export function Composer({
   ) : (
     reply
   );
+  // A last edit may arrive before React draws it. Only send what the field was checked for.
+  const unchanged = () =>
+    drafts.get(draftKey) === text &&
+    drafts.chip(draftKey) === chip &&
+    drafts.taskKeys(draftKey) === taskKeys &&
+    attached.get(draftKey) === attach.chips;
   const submit = (as: SendAs = pressedAs) => {
-    if (!hasContent || sending.current || sendReason !== null) return;
+    if (!hasContent || sending.current || sendReason !== null || !unchanged()) return;
     setClosed(true);
     if (firstMessage) return firstMessage.send(text);
     if (answer) return void sendAnswer(answer);
@@ -1026,12 +1037,12 @@ export function Composer({
     if (taskKey && !namedBot && !behindNow && !sendsAs(as, client.store.get().transcripts[taskKey]))
       return setNotice({ title: W.notSent, reason: W.changed });
     if (stopNow) {
-      if (!mayStop) {
+      if (!action) {
         setNotice({ title: W.stopNow, reason: W.stopNowWhy });
         return;
       }
       setText("");
-      stop(view.stoppable);
+      stop();
       return;
     }
     void deliver(text, chip, replyTo, quote, as);
@@ -1063,24 +1074,28 @@ export function Composer({
         setNotice({ title, reason: waitWords(waits, connection) });
         return false;
       }
-      return (
-        drafts.get(draftKey) === text &&
-        drafts.chip(draftKey) === chip &&
-        drafts.taskKeys(draftKey) === taskKeys &&
-        attached.get(draftKey) === attach.chips
-      );
+      return true;
     } catch (error) {
       setNotice({ title, reason: refusalWords(error, redact) });
       return false;
     }
   };
   const linkedBody = (token: MenuRow | null, words: string, hasFiles: boolean) => {
-    const plain = token?.kind === "bot" ? words.trim() : bodyOf(token, words);
+    const plain = bodyOf(token, words);
     if (taskKeys.length === 0) return { body: plain, keys: [] };
     // Offline, no list can make the links: the words wait with their tasks, never go without them.
     if (client.store.get().connection.status !== "connected") throw new Error(TASK_LINKS_OFFLINE);
     const stillHere = drafts.taskKeys(draftKey);
-    const linked = linkTasks(taskKeys.filter((key) => stillHere.includes(key)));
+    const wanted = taskKeys.filter((key) => stillHere.includes(key));
+    const linked = linkTasks(wanted);
+    // Left behind, a chip would go with a later message once its chat is back.
+    const gone = wanted.length - linked.length;
+    if (gone > 0)
+      throw new Error(
+        rowsReadOn(client.store.get()) === null
+          ? TASK_LINKS_OFFLINE
+          : goneLinksNote(Array(gone).fill(undefined))!,
+      );
     const body = withThreadLinks(plain, linked);
     if (!body.trim() && !hasFiles) throw new Error(THREAD_LINK_WORDS.gone);
     return { body, keys: linked.map(({ link }) => link.key) };
@@ -1100,7 +1115,10 @@ export function Composer({
     if (!bot) return;
     sending.current = true;
     const where = draftKey;
-    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) {
+    if (
+      ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(W.notSent))) ||
+      !unchanged()
+    ) {
       sending.current = false;
       return;
     }
@@ -1225,6 +1243,9 @@ export function Composer({
         onSent?.(replyTo, messageId, replyTo ? chosen : null);
       } else if (makeThenSend) {
         say(first);
+        // A bot switch while the files are read must leave these links with this send.
+        const { body, keys } = linkedBody(token, words, true);
+        held.linked(keys, body);
         await attached.send(where, async (attachmentIds) => {
           // createTask takes neither files nor an app.
           const key =
@@ -1235,8 +1256,6 @@ export function Composer({
           // Refused, the task made for it stays, and Send again goes into it: a delete sent by
           // itself could go again after a reconnect, once someone wrote in it elsewhere.
           try {
-            const { body, keys } = linkedBody(token, words, true);
-            held.linked(keys, body);
             return await send({
               type: "sendMessage",
               key,
@@ -1385,7 +1404,10 @@ export function Composer({
     sending.current = true;
     setClosed(true);
     setNotice(null);
-    if ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(M.notStarted))) {
+    if (
+      ((commandRefusal || needsCommandRead) && !(await confirmTaskCommand(M.notStarted))) ||
+      !unchanged()
+    ) {
       sending.current = false;
       return;
     }
@@ -1424,7 +1446,7 @@ export function Composer({
           (each) =>
             each.status === "failed" &&
             each.botId === bot.id &&
-            each.text === body.trim() &&
+            each.text === body &&
             each.label === null,
         );
       if (refused) void send({ type: "dismissCreation", creationId: refused.id }).catch(() => {});
@@ -1454,7 +1476,7 @@ export function Composer({
         const pending = client.store
           .get()
           .creations.find(
-            (each) => each.botId === bot.id && each.text === body.trim() && each.label === null,
+            (each) => each.botId === bot.id && each.text === body && each.label === null,
           );
         if (pending) {
           setNotice({ title: M.notSure, reason: M.checking });
@@ -1642,14 +1664,14 @@ export function Composer({
       {W.stopping}
     </Txt>
   );
-  const stopButton = mayStop && (
+  const stopButton = action && (
     <Round
       // A press held while the next run starts must not stop that one.
       key={view.stoppable?.id}
       testID="stop"
-      label={redact(team ? TEAM_CHAT_WORDS.stop(team.info.name) : `Stop ${name}`)}
+      label={redact(action.name)}
       fill="bg-bubble"
-      onPress={() => stop(view.stoppable)}
+      onPress={stop}
     >
       <View style={{ width: 10, height: 10, borderRadius: 2.5, backgroundColor: c.text }} />
     </Round>

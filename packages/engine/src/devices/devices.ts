@@ -413,7 +413,11 @@ const hasScreens = (choices: PushChoices | null | undefined) =>
  * An iPhone: the only app that gives an address for notifications, and by its first name, the one
  * the app gave it as it paired. One renamed with notifications off isn't known as one.
  */
-const isIPhone = ({ name, pushAddress, pushChoices }: Session): boolean =>
+export const isIPhone = ({
+  name,
+  pushAddress,
+  pushChoices,
+}: Pick<Session, "name" | "pushAddress" | "pushChoices">): boolean =>
   pushAddress !== null || hasScreens(pushChoices) || /^iPhone\b/.test(name);
 
 /** The person a listed device belongs to, for who may be told. */

@@ -3977,6 +3977,28 @@ pre.instructions-text {
   line-height: 1.5;
 }
 
+.b-skill-sample .b-field {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.b-skill-sample textarea.input {
+  height: auto;
+  resize: vertical;
+  padding: 10px 12px;
+  line-height: 1.5;
+}
+
+.b-skill-sample .b-actions,
+.b-sample-answer {
+  margin-top: 8px;
+}
+
+.b-sample-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 .b-skill-removed .button {
   margin-left: 4px;
 }

@@ -358,6 +358,8 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/package.json",
   "packages/engine/src/wire/apps.ts",
   "packages/engine/src/wire/frames.ts",
+  // The chat opens a bot's settings link with the engine's own labels and parser.
+  "packages/engine/src/wire/setting-link.ts",
   // The Mac app shows a computer's name by the engine's own rule.
   "packages/engine/src/computer-name.ts",
   // Every screen names a subscription with the engine's own function.
