@@ -3,6 +3,7 @@
 // the record, as no command adds one yet. No service, agent program or network.
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { StatementSync } from "node:sqlite";
 import {
   CantAnswerOnlyError,
   ScriptedAgent,
@@ -203,7 +204,7 @@ async function open({
     record,
     tools: { grant: () => asks("tools"), answer: () => false } as unknown as ToolGrants,
     situation: {
-      start: (_task, _messages, { instructions: text }) => ({ text, parts: [], told: TOLD }),
+      start: (_task, { instructions: text }) => ({ text, parts: [], told: TOLD }),
       note: () => (asks("note"), { context: "A note.", told: TOLD }),
     },
     replyFiles: { hand: (_taskId, text) => (asks("reply files"), text) },
@@ -1592,6 +1593,26 @@ it("#4187: it is told the task's last four finished exchanges, 8 KiB in all", as
   expect(history.length).toBeLessThanOrEqual(EXCHANGES_MAX_CHARS);
 });
 
+it("#8756: it is told them without every message and step of a very long chat being read", async () => {
+  const f = await open();
+  const link = f.link();
+  await f.take(f.message(link, { text: "The first" }));
+  f.db
+    .prepare(
+      `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 4000)
+       INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal, handed_at)
+       SELECT 'm-' || i, ?, iif(i % 2, 'person', 'bot'), 'Words', 'whole', i, 100 + i, i FROM n`,
+    )
+    .run(f.taskOf(link));
+  const all = vi.spyOn(StatementSync.prototype, "all");
+  onTestFinished(() => all.mockRestore());
+  await f.take(f.message(link, { text: "The last" }));
+  const read = all.mock.results.map(({ value }) => (value as unknown[]).length);
+  all.mockRestore();
+  expect(f.opened.at(-1)!.instructions).toContain("The first");
+  expect(Math.max(...read)).toBeLessThan(300);
+});
+
 it("#4187: it goes on in no session, no later run goes on in its, and each is told what was said", async () => {
   const f = await open();
   const link = f.link();
@@ -2327,9 +2348,8 @@ for (const leads of [true, false]) {
     const situation = createSituation({ record, botsRoot, clock });
     const told = [teamChat, theirs].map((taskId) => {
       const task = record.view((state) => state.task(taskId))!;
-      const { messages } = record.snapshot(taskId);
       const setup = { instructions: "", folder: join(botsRoot, task.botId) };
-      const { text } = situation.start(task, messages, setup as never);
+      const { text } = situation.start(task, setup as never);
       return [text, situation.note(task, undefined, undefined).context];
     });
     expect(told[0]![0]).toContain("Harbour");

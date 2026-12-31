@@ -3,6 +3,12 @@
 // owner's secret with it, once over its parent port, with a port of the main process's for the rest:
 // it says there where it listens, and closes when told to stop there or when that port closes.
 import { join } from "node:path";
+import {
+  readWorkInvitation,
+  type LocalWorkRequest,
+  type LocalWorkResult,
+  type WorkJoinResult,
+} from "@clawtrate/core";
 import { macGoogle } from "@clawtrate/engine/mac";
 import type { AgentAdapter } from "@clawtrate/agents";
 import {
@@ -106,6 +112,8 @@ export interface MainPort {
       | EngineHeld
       | EngineFileNotRemoved
       | ComputerRequest
+      | WorkJoined
+      | LocalWorkReply
       | RunsPaused,
   ): void;
   start(): void;
@@ -117,6 +125,26 @@ export interface ParentPort {
     event: "message",
     listener: (event: { data: unknown; ports: readonly MainPort[] }) => void,
   ): unknown;
+}
+
+export interface LocalWork {
+  type: "local-work";
+  id: number;
+  request: LocalWorkRequest;
+}
+export interface LocalWorkReply {
+  type: "local-work-result";
+  id: number;
+  result: LocalWorkResult;
+}
+
+export interface JoinWork {
+  type: "join-work";
+  text: string;
+}
+export interface WorkJoined {
+  type: "work-joined";
+  result: WorkJoinResult;
 }
 
 /** Sent on the main process's port to close the engine. */
@@ -271,7 +299,16 @@ function listen(
   machine: FromThisComputer,
   log: (line: string) => void,
 ): Promise<Engine> {
-  const options = { home: start.home, ownerSecret: start.secret, agents, env, log, ...machine };
+  const options = {
+    home: start.home,
+    ownerSecret: start.secret,
+    agents,
+    env,
+    log,
+    ...machine,
+    desktopWork:
+      process.platform === "darwin" && start.reachesHome && machine.workHome !== undefined,
+  };
   if (start.port === undefined) return startEngine(options);
   // Back where it was; elsewhere when another program has taken that port since.
   return startEngine({ ...options, port: start.port }).catch((error: unknown) =>
@@ -327,7 +364,36 @@ export function serveEngine(
         void engine.then((started) => started.close()).then(resolve, reject);
       };
       main.on("message", ({ data: message }) => {
-        const asked = message as Partial<EngineStop | PauseRuns> | null;
+        const asked = message as Partial<EngineStop | PauseRuns | JoinWork | LocalWork> | null;
+        if (asked?.type === "local-work" && !stopped && typeof asked.id === "number") {
+          const id = asked.id;
+          const request = asked.request;
+          const answer = (result: LocalWorkResult) => {
+            if (!stopped) main.postMessage({ type: "local-work-result", id, result });
+          };
+          void engine
+            .then((local): LocalWorkResult => {
+              if (!request || stopped || !start.reachesHome || !local.localWork)
+                return "unavailable";
+              return local.localWork(request);
+            })
+            .then(answer, () => answer("unavailable"));
+          return;
+        }
+        if (asked?.type === "join-work" && !stopped) {
+          const invitation = readWorkInvitation(asked.text);
+          const answer = (result: WorkJoinResult) => {
+            if (!stopped) main.postMessage({ type: "work-joined", result });
+          };
+          void engine
+            .then(async (local): Promise<WorkJoinResult> => {
+              if (!invitation || stopped || !start.reachesHome || !local.joinWork)
+                return "unavailable";
+              return local.joinWork(invitation);
+            })
+            .then(answer, () => answer("unconfirmed"));
+          return;
+        }
         if (asked?.type === "stop") stop();
         if (asked?.type !== "pause-runs") return;
         const on = asked.on === true;

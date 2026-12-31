@@ -391,7 +391,7 @@ it("#6507: a plan found signed out where the engine can't start its sign-in says
   const own = await mount({ plan: "codex", scopes: OWNER }, { refreshAccounts: undefined });
   await press("Sign in");
   await own.becomes({ agent: { ...signedOut, canSignIn: false } });
-  expect(text()).toContain("Sign in inside Codex itself, then press Check again.");
+  expect(text()).toContain("Clawtrate can't start Codex's sign-in here.");
   expect(text()).not.toContain("Couldn't check");
   await press("Check again");
   expect(own.types()).toEqual(["refreshAccounts", "refreshAccounts"]);

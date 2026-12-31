@@ -159,7 +159,13 @@ import {
   type RemovedApp,
   MAX_APPS,
 } from "./apps.ts";
-import type { WorkCode, WorkMachineRemoval } from "./work-machines.ts";
+import type {
+  WorkCode,
+  LocalWorkRequest,
+  LocalWorkResult,
+  WorkJoinResult,
+  WorkMachineRemoval,
+} from "./work-machines.ts";
 import { MOVE_BOTS_MAX, type MoveAllow, type MoveStart } from "./move-bots.ts";
 import type { ComputerAskAnswer } from "./computer-asks.ts";
 import type { JoinAnswer } from "./joining.ts";
@@ -667,7 +673,7 @@ export type BridgeCommand =
   | { type: "setReaction"; key: string; messageId: string; emoji: string; remove: boolean }
   /** The "Turn time limit", in minutes, for every run this client starts (F-100). */
   // Direct paired sessions are already bound to one computer. A window must supply its stamp.
-  | { type: "setTurnLimit"; minutes: number; stamp?: HelloStamp }
+  | { type: "setTurnLimit"; minutes: number; stamp?: HelloStamp; seen?: number }
   /** Whether the bots of an engine that was copied from another computer work there (`engineCopied`). */
   | { type: "answerCopied"; here: boolean; stamp: HelloStamp }
   /**
@@ -3068,11 +3074,14 @@ export type ClawtrateBridge = {
   save?(file: { name: string; data: ArrayBuffer }): Promise<SaveResult>;
   saveAppExport?(file: AppExportFile): Promise<HandedSaveResult>;
   /**
-   * Paste in Connect to another computer: the setup link the clipboard holds, as the desktop host
+   * Paste in Connect to another computer: a work invitation or the setup link the clipboard holds, as the desktop host
    * writes it again, the start alone of one for a newer Clawtrate, or null for anything else.
    * Absent where the host has none.
    */
   pasteSetupLink?(): Promise<string | null>;
+  /** A local confirmation, never a command on the selected computer. */
+  joinWork?(text: string): Promise<WorkJoinResult>;
+  localWork?(request: LocalWorkRequest): Promise<LocalWorkResult>;
   /**
    * Choose folder in Bring your bots over: the system's folder picker, and the folder chosen, or
    * null when it was closed. Absent where the host has none, or isn't on the engine's computer.
@@ -3143,6 +3152,8 @@ export type ClawtrateBridge = {
    * the web preview and the iPhone app.
    */
   notifications?: DesktopNotifications;
+  /** Opens Tailscale's HTTPS certificate controls in the browser. Only the host knows the URL. */
+  openTailscaleCertificates?(): Promise<boolean>;
   /**
    * Trackpad feedback for a moment, by its kind alone: the desktop host on a Mac, which gives it
    * only to the window in front and never in quick succession. Absent everywhere else.
@@ -6447,7 +6458,17 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setTurnLimit":
       if (typeof command.minutes !== "number" || !Number.isInteger(command.minutes))
         throw new Error("invalid turn limit");
-      return { type: "setTurnLimit", minutes: command.minutes, stamp: phoneStampOf(command.stamp) };
+      if (
+        command.seen !== undefined &&
+        (typeof command.seen !== "number" || !Number.isSafeInteger(command.seen))
+      )
+        throw new Error("invalid previous turn limit");
+      return {
+        type: "setTurnLimit",
+        minutes: command.minutes,
+        stamp: phoneStampOf(command.stamp),
+        ...(command.seen !== undefined && { seen: command.seen }),
+      };
     case "answerCopied":
       only(command, ["type", "here", "stamp"]);
       if (typeof command.here !== "boolean") throw new Error("invalid answer");

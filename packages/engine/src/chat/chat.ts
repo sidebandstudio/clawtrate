@@ -1722,8 +1722,8 @@ export class Chat {
     const turn = turnId === null ? undefined : this.#state.turn(turnId);
     if (turn?.status !== "finished") return undefined;
     const said = this.#state
-      .messages(turn.taskId)
-      .filter((each) => each.role === "bot" && each.turnId === turn.id && each.progress !== true);
+      .saidIn(turn)
+      .filter((each) => each.role === "bot" && each.progress !== true);
     const files = said.flatMap(({ file }) => file ?? []);
     const words = said.map((each) => each.text.trim()).filter((text) => text !== "");
     if (fileHeldBack(this.#state, turn.id)) words.push(FILE_NOT_SENT);

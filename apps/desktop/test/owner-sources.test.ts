@@ -90,6 +90,8 @@ const ALLOWED: Record<string, string> = {
     "static, the fields a request may have",
   "apps/desktop/src/host/computer-requests.ts:ADD_CALLS":
     "static, the calls an add makes, in order",
+  "packages/core/src/engine-address.ts:LOOPBACK":
+    "static, the three host spellings that identify this device",
   "packages/core/src/people.ts:PERSON_ROLES": "static, the three roles a person can have",
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
   "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
@@ -398,8 +400,6 @@ const ALLOWED: Record<string, string> = {
   // Hosts.
   "apps/desktop/src/main/dock-count.ts:dockCount>counts":
     "rebuilt with at most one count per computer still listed, cleared before taking a window's count",
-  "apps/desktop/src/main/index.ts:<anonymous>>agreed":
-    "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/menu-bar.ts:restartQuestion>covered":
     "one restart's; the lost drafts and app entries its last question named, replaced with each answer",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
@@ -418,6 +418,8 @@ const ALLOWED: Record<string, string> = {
     "one per stopped typing request until the Mac replies or its 250 ms timer fires",
   "apps/desktop/src/engine/computer.ts:computerOnPort>retired":
     "weak keys disappear when the engine drops each session’s Stop callback",
+  "apps/desktop/src/engine/process.ts:startEngineProcess>pendingWork":
+    "at most two local work replies so Leave can overlap a read, removed on reply, failed post, ten-second timeout, stop or exit",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":
     "the engine mode's scripted agent: one session's scripts, one a turn it starts, gone with the session",
   "apps/desktop/src/engine/scripted-agents.ts:SCRIPTED_TOOLS":

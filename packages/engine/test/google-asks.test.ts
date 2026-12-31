@@ -1437,6 +1437,7 @@ it.each(Object.entries(ENDS))(
     ]);
     expect(s.record.view((state) => state.openRequests(taskId))).toEqual([]);
     expect(await reply).toEqual({ refused: true, text: ACCESS_ENDED });
+    expect(ACCESS_ENDED).toContain("This call saved nothing. Only the owner can restore access.");
     const late = () =>
       s.record.commit({
         id: randomUUID(),

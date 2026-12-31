@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { expect, it, onTestFinished } from "vitest";
 import { clockTime } from "../src/checkins/commands.ts";
+import { settingLink } from "../src/tools/setting-link.ts";
 import { CHECK_BOT_WORDS, checkBot } from "../src/tools/check-bot.ts";
 import { createRunChecks, type RunChecks } from "../src/tools/run-checks.ts";
 import type { ToolContext } from "../src/tools/tool.ts";
@@ -71,8 +72,14 @@ function bench({ team = false, bots = "", help = {} as Said, computerName = "" }
       help: () => help,
       computerName: () => computerName || undefined,
     }) as unknown as ToolContext;
-  const look = async (turnId: string, bot = "Kit") =>
-    String(await checkBot.run({ bot } as never, context(turnId)));
+  const look = async (turnId: string, bot = "Kit") => {
+    const result = await checkBot.run({ bot } as never, context(turnId));
+    if (typeof result === "string") return result;
+    return (
+      result.text +
+      (result.setting ? "\n" + settingLink(record.engineId, "ada", result.setting) : "")
+    );
+  };
   return { record, db, clock, commit, main, runs, fails, program, checks, context, look };
 }
 
@@ -175,10 +182,7 @@ it("#1649: a bot that can't start a run at all is told as wrong, by its reason, 
     return said;
   };
   const none = await told("subscription_chosen = 0");
-  expect(none).toContain(
-    "- The bot has no subscription chosen here, so it can't start. Only the person can choose " +
-      "one, under Runs on in the bot's settings.",
-  );
+  expect(none).toContain("- The bot can't start until the person chooses a subscription.");
   // Nothing is said of the one it would start on.
   expect(none).not.toMatch(/usage limit|signed in|id codex/u);
   // Its model was chosen on another subscription, which doesn't count.
@@ -195,6 +199,41 @@ it("#1649: a bot that can't start a run at all is told as wrong, by its reason, 
   expect(await told("source = 'machine:one:kit', arrived = 0")).toContain(
     "- The bot's move to this computer hasn't finished. Only the person can finish it, or delete",
   );
+});
+
+it("#8570: a check links to the missing or signed-out program only on the bot's own computer", async () => {
+  const e = bench();
+  const turn = e.runs("ada");
+  for (const state of ["not-found", "not-signed-in"]) {
+    e.program.state = state;
+    expect(await e.look(turn)).toContain(
+      `[Open agent setup](clawtrate-setting:place/agent/${e.record.engineId}/codex)`,
+    );
+  }
+  const away = bench({ bots: AWAY });
+  expect(await away.look(away.runs("ada"))).not.toContain("clawtrate-setting:");
+});
+
+it("#8570: a missing subscription links to Runs on for the checked bot until a choice is made", async () => {
+  const e = bench({ bots: "UPDATE bots SET subscription_chosen = 0 WHERE id = 'kit';" });
+  const turn = e.runs("ada");
+  expect(await e.look(turn)).toContain(
+    `End your reply with [Open Runs on](clawtrate-setting:runs-on/${e.record.engineId}/kit)`,
+  );
+  e.db.exec("UPDATE bots SET subscription_chosen = 1 WHERE id = 'kit';");
+  expect(await e.look(turn)).not.toContain("clawtrate-setting:");
+});
+
+it("#8570: a bot with a missing folder or an unfinished move gets no subscription link", async () => {
+  for (const fields of [
+    "status = 'failed', failure = 'missing'",
+    "source = 'machine:one:kit', arrived = 0",
+  ]) {
+    const e = bench({ bots: `UPDATE bots SET ${fields} WHERE id = 'kit';` });
+    const said = await e.look(e.runs("ada"));
+    expect(said).not.toContain("clawtrate-setting:");
+    expect(said).not.toContain("chooses a subscription");
+  }
 });
 
 it("#1649: a refused model is wrong while the bot is set to it, and not while a later run is on it", async () => {

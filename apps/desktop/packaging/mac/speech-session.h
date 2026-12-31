@@ -48,10 +48,11 @@
 - (void)ready;
 - (void)level:(float)level;
 /**
- * What the recognizer reported for the current piece: its words, settled when `final`, and an
- * error that may come with them or alone. `nextPiece` starts a new piece after a pause.
+ * What the recognizer reported for the current piece: its words, settled when `final`, `ended` when
+ * it took a pause as their end, and an error that may come with them or alone. `nextPiece` starts a
+ * new piece after a pause.
  */
-- (void)recognized:(NSString *)text final:(BOOL)final error:(NSError *)error nextPiece:(void (^)(void))nextPiece;
+- (void)recognized:(NSString *)text final:(BOOL)final ended:(BOOL)ended error:(NSError *)error nextPiece:(void (^)(void))nextPiece;
 - (void)refused:(NSString *)what;
 /** Listening stopped on its own: the microphone off, then `why`, then exit. */
 - (void)fail:(NSString *)why;

@@ -43,6 +43,7 @@ import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
 import { ATTEMPT_FILE, CLOSED_MS } from "../packages/engine/src/record-switch.ts";
 import { migrateTo, SCHEMA_VERSION } from "../packages/engine/src/schema.ts";
+import { BUSY_MS, longestWait } from "./busy-frame.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort, ownWindow } from "./desktop-driver.ts";
@@ -50,6 +51,7 @@ import { firstTask } from "./first-task.ts";
 import { computerLinkIdle } from "./first-run/computer.ts";
 import { hostCheck, hostCheckProblem, type Answer } from "./computer-host.ts";
 import { quitWithin } from "./quit.ts";
+import { runsEnded } from "./runs-ended.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
   CHECKOUT,
@@ -62,6 +64,7 @@ import {
   askToClose,
   integrityLevels,
   mainWindowTitle,
+  openQuestion,
   taskbarOverlayDescription,
   windowsProcesses,
 } from "./windows.ts";
@@ -261,7 +264,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // folder, by its task or bot and its path, with the engine it was opened on: the main process
   // checks those again, reads the file from that engine alone and asks the person where to save it,
   // so the page gives no bytes and no place to write, `openPicture` hands it a PNG the
-  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
+  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link or work invitation and
   // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
   // shown, `setBadge` gives it the number of
@@ -276,10 +279,10 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
-  // On both, `chatOnScreen` says which chat is on screen, by its id, or none.
-  // Only on a Mac, `haptic` asks for a tap on the trackpad, `setUnsent` says whether the window
-  // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
-  // screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
+  // On both, `chatOnScreen` says which chat is on screen, by its id, or none, and `setUnsent` says
+  // what the window holds that a quit would lose.
+  // Only on a Mac, `haptic` asks for a tap on the trackpad, and `macPermissions` reads whether macOS
+  // lets the app see and use the screen, and opens the page of each in System Settings. `draftCopy`, `draftsAre` and
   // `draftsChanged` read and write the second copy of unsent messages, and `onDraftCopyState` hears
   // whether it could be written (#6853). `copiedTheme` reads the theme in it for the first picture
   // (#6863). Anything else here is a regression.
@@ -296,6 +299,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
+    "joinWork",
+    "localWork",
     ...(process.platform === "darwin" ? ["macPermissions"] : []),
     "notifications",
     "onAppSetting",
@@ -311,6 +316,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "onThermalState",
     "onWindowMenuKey",
     "openPicture",
+    "openTailscaleCertificates",
     "pasteSetupLink",
     "platform",
     "save",
@@ -321,7 +327,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "send",
     "setBackground",
     "setBadge",
-    ...(process.platform === "darwin" ? ["setUnsent"] : []),
+    ...(process.platform === "linux" ? [] : ["setUnsent"]),
     "showPicture",
     "storageWritten",
     "undoInPage",
@@ -543,6 +549,44 @@ test("F-307: a PDF the bot hands over is drawn in the Work pane of the built win
   // In a narrow window Work is a modal drawer that blocks the sidebar's New Task shortcut.
   await work.getByRole("button", { name: "Close work panel" }).click();
   await expect(work).toBeHidden();
+});
+
+test("the window answers while the frame of a bot's page is busy", async () => {
+  const bot = (await hello()).state.bots.find((each) => each.name === "Juniper");
+  expect(bot, "the bot made above").toBeDefined();
+  const folder = join(USER_DATA, "engine", "bots", bot!.id, "out");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "ridge-loop.html"), "<h1>Ridge loop</h1>");
+  writeFileSync(
+    join(folder, "planets.tsx"),
+    "export default function Planets() { return <h1>Planets</h1>; }",
+  );
+  const transcript = page.getByTestId("transcript");
+  const composer = page.getByTestId("composer-input");
+  // Drawn under its message, where nothing of it runs, and one that runs in the chat.
+  const said = transcript.getByText(HANDED_OVER, { exact: true });
+  for (const [asked, drawn, heading] of [
+    ["Please hand over out/ridge-loop.html", "handed-page", "Ridge loop"],
+    ["publish page out/planets.tsx", "interactive-page", "Planets"],
+  ] as const) {
+    const before = await said.count();
+    await composer.fill(asked);
+    await composer.press("Enter");
+    await expect(said).toHaveCount(before + 1, { timeout: 30_000 });
+    const post = transcript.getByTestId(drawn);
+    const inside = post.frameLocator("iframe");
+    await expect(post).toHaveCount(1, { timeout: 30_000 });
+    await post.scrollIntoViewIfNeeded();
+    await expect(inside.getByRole("heading", { name: heading })).toBeVisible({ timeout: 30_000 });
+    // Both are measured before the test fails, so one run says it of each. A window on the frame's
+    // own thread would wait all of it; one that is covered takes a turn each second.
+    expect
+      .soft(
+        await longestWait(page, inside.locator("body")),
+        `${heading}: the window's longest wait`,
+      )
+      .toBeLessThan(BUSY_MS / 2);
+  }
 });
 
 test("F-735: Settings and New Task do the same thing once by menu or keyboard", async () => {
@@ -932,10 +976,14 @@ test("runs its renderer in the operating system's sandbox", () => {
     const renderers = helpers().filter(({ command }) => /\s--type=renderer(\s|$)/.test(command));
     expect(renderers.length, "the app's renderer processes").toBeGreaterThan(0);
     const levels = integrityLevels([APP_PID, ...renderers.map(({ pid }) => pid)]);
-    for (const { pid, command } of renderers) {
-      expect(command, `renderer ${pid}`).not.toMatch(/\s--no-sandbox(\s|$)/);
+    // One can end before its level is read, as the frame of a page that was closed does.
+    const now = new Set(helpers().map(({ pid }) => pid));
+    const read = renderers.filter(({ pid }) => levels.get(pid) !== undefined || now.has(pid));
+    expect(read.length, "renderers that still ran").toBeGreaterThan(0);
+    for (const { pid } of read)
       expect(levels.get(pid), `integrity level of renderer ${pid}`).toBe(0);
-    }
+    for (const { pid, command } of renderers)
+      expect(command, `renderer ${pid}`).not.toMatch(/\s--no-sandbox(\s|$)/);
     expect(levels.get(APP_PID), "integrity level of the main process").toBeGreaterThan(0);
     return;
   }
@@ -1492,6 +1540,10 @@ test("#6134: a message's words and files are there after a quit and after a forc
       await expect(transcript.getByText("plan.txt").first()).toBeVisible();
       await expect(chips(shown)).toHaveCount(0);
       await expect.poll(onDisk).toBe(0);
+      // The chat shows the words before the engine has them. The reply says that their run began.
+      await expect(
+        transcript.getByText("Hello from the scripted bot.", { exact: true }),
+      ).toHaveCount(1, { timeout: 30_000 });
     },
   );
 });
@@ -1728,6 +1780,7 @@ async function withCopy(
     await check(shown, copy.pid!);
     // With `forced` it is ended below, as a person's Force Quit does.
     if (!forced) {
+      if (WINDOWS) await runsEnded(async () => (await hello(shown)).state);
       const quit = await quitWithin(
         () => {
           if (WINDOWS) expect(askToClose(copy.pid!), "asking the copy to close").toBeNull();
@@ -1737,7 +1790,8 @@ async function withCopy(
         async () => view?.close(),
         15_000,
       );
-      expect(quit, "the copy quits within 15 seconds").toBe(true);
+      const why = quit || !WINDOWS ? "" : `: ${openQuestion(copy.pid!)}`;
+      expect(quit, `the copy quits within 15 seconds${why}`).toBe(true);
       expect(copy.exitCode, "the copy's exit code").toBe(0);
     }
   } finally {

@@ -72,7 +72,7 @@ export function answersOf(
       return [
         item.id,
         typed !== ""
-          ? [typed]
+          ? [item.secret ? draft.own.replace(/[\r\n]+$/u, "") : typed]
           : draft.picked.map((index) => ({ option: item.options[index]!.index })),
       ];
     }),

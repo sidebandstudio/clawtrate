@@ -394,8 +394,7 @@ export function engineLineWords(
       const program = SHADOWING_PROGRAMS[line.agent];
       if (program === undefined) return null;
       return plain(
-        `${bot} can't use Clawtrate's tools: ${program} has another tool server named “clawtrate”. ` +
-          `Rename or remove that server in ${program}'s settings.`,
+        `${bot} can't use Clawtrate's tools. Rename the other tool server called “clawtrate” in ${program}.`,
       );
     }
     case "folder-tools-off":
