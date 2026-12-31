@@ -25,7 +25,7 @@ import {
 } from "@clawtrate/core";
 import { teamPreview, teamSource, teamTitle } from "./presentation/bot-teams.ts";
 import type { DraftPreview } from "./drafts.ts";
-import { gatewayOwnsUnread } from "./presentation/access.ts";
+import { gatewayOwnsUnread, tasksCurrent, tasksToCome } from "./presentation/access.ts";
 import { arrange, fromSidebar, type RosterPrefs } from "../../../packages/ui/src/arrangement.ts";
 import {
   botLabel,
@@ -120,7 +120,7 @@ export function botRow(
   unreadSeen: SeenMap,
 ): BotRow {
   const known = state.tasksByBot[bot.id];
-  const current = state.connection.status === "connected" && state.discovery.status === "ready";
+  const current = tasksCurrent(state);
   // A quiet line is not what the bot said: the preview is what came before it.
   const scope = updateNoticeScope(state);
   const tasks = (known ?? []).map((task) =>
@@ -141,7 +141,7 @@ export function botRow(
   const time = botTime(tasks, summary, now);
   const spoken = unknown
     ? [bot.name, bot.theme].filter(Boolean).join(", ")
-    : botLabel(bot, tasks.length, summary, {
+    : botLabel(bot, tasksToCome(state) ? null : tasks.length, summary, {
         primary: bot.isDefault,
         label: bot.theme,
       });
@@ -347,7 +347,7 @@ export function homeWork(
 ) {
   const needs: WorkRow[] = [];
   const all: WorkRow[] = [];
-  const current = state.connection.status === "connected" && state.discovery.status === "ready";
+  const current = tasksCurrent(state);
   const on = allowedOn(state.connection);
   const marks = unreadSeenOnPhone(state, seen);
   const tasks = Object.values(state.tasksByBot).flat();

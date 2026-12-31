@@ -1191,6 +1191,76 @@ describe("a bot's changes to its routines, said clearly (#4168)", () => {
   });
 });
 
+describe("a bot's routines over weeks", () => {
+  /** Has the bot schedule a one-time reminder ten minutes on, runs it then, and gives its id. */
+  const reminder = async (e: Awaited<ReturnType<typeof engine>>, text: string) => {
+    const at = e.clock.now() + 10 * 60_000;
+    const { text: said } = await e.call("schedule_check_in", {
+      text,
+      at: new Date(at).toISOString(),
+    });
+    const id = /^Scheduled the check-in (\S+)\./.exec(said)?.[1] ?? said;
+    e.clock.jump(10 * 60_000);
+    e.commit("checkin.fire", { checkInId: id, slot: at });
+    expect(e.checkIn(id)).toMatchObject({ enabled: false, lastStatus: "sent" });
+    return id;
+  };
+
+  it("#8839: reminders that already ran don't use up the ten routines a bot may hold, and it reads them as finished", async () => {
+    const e = await engine();
+    for (let n = 1; n <= 10; n++) await reminder(e, `Reminder ${n}.`);
+    const weekly = { text: "Weekly report.", cron: "0 8 * * 1", time_zone: "UTC" };
+    for (let n = 1; n <= 10; n++) {
+      const { text } = await e.call("schedule_check_in", { ...weekly, name: `Report ${n}` });
+      expect(text).toMatch(/^Scheduled the check-in/);
+    }
+    expect((await e.call("schedule_check_in", weekly)).text).toBe(
+      "You already have 10 check-ins you scheduled, the most a bot may. The person can remove one.",
+    );
+    const { routines } = JSON.parse((await e.call("list_routines", {})).text) as {
+      routines: { id: string; state: string }[];
+    };
+    expect(routines.map(({ state }) => state)).toEqual([
+      ...Array<string>(10).fill("finished"),
+      ...Array<string>(10).fill("on"),
+    ]);
+    // Full of routines that still run, a finished one deleted by mistake can be put back all the same.
+    const { id } = routines[0]!;
+    const removed = e.commit("checkin.remove", { checkInId: id }).receipt;
+    expect(removed.status).toBe("accepted");
+    expect(e.commit("checkin.restore", { checkInId: id }).receipt.error).toBeNull();
+    // Given a new time it would run again, so that needs a free place.
+    const again = { routine_id: id, days: ["monday"], time: "08:00", time_zone: "UTC" };
+    expect((await e.call("change_routine_schedule", again)).text).toMatch(/^You already have 10 /);
+    // One that is only paused still holds its place.
+    e.commit("checkin.disable", { checkInId: routines.at(-1)!.id });
+    expect((await e.call("schedule_check_in", weekly)).error).toBe(true);
+  });
+
+  it("#8841: a bot is told the next runs of a cron schedule that isn't a time on days of the week, by their weekdays", async () => {
+    const e = await engine();
+    const said = async (cron: string) =>
+      (await e.call("schedule_check_in", { text: "Report.", cron, time_zone: "Europe/Berlin" }))
+        .text;
+    // Meant as the first Monday of each month, it runs on every Monday and on days 1 to 7.
+    expect(await said("0 9 1-7 * 1")).toContain(
+      "Its first run is at 2026-12-28 09:00 (Europe/Berlin). It runs Monday 2026-12-28 09:00, " +
+        "Friday 2027-01-01 09:00, Saturday 2027-01-02 09:00, Sunday 2027-01-03 09:00, " +
+        "Monday 2027-01-04 09:00, Tuesday 2027-01-05 09:00 and so on. If that isn't what was " +
+        "asked for, remove it and schedule it again.",
+    );
+    expect(await said("0 9 * * 5#L")).toContain(
+      "It runs Friday 2026-12-25 09:00, Friday 2027-01-29 09:00, Friday 2027-02-26 09:00, " +
+        "Friday 2027-03-26 09:00, Friday 2027-04-30 09:00, Friday 2027-05-28 09:00 and so on.",
+    );
+    expect(await said("0 9 * * 1#1,1#3")).toContain(
+      "It runs Monday 2027-01-04 09:00, Monday 2027-01-18 09:00, Monday 2027-02-01 09:00, ",
+    );
+    // A time on days of the week can't be misread so.
+    expect(await said("0 9 * * 1-5")).toMatch(/Its first run is at 2026-12-22 09:00 \(\S+\)\.$/);
+  });
+});
+
 describe("a bot's changes to its routines, with nothing missed (#4242)", () => {
   /** What a bot reads when its check-in is too soon after `run`, which led to the turn it is in. */
   const tooSoonAfter = (run: string) => ({

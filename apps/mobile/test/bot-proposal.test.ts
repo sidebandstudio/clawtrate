@@ -12,6 +12,8 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { ThreadLinksContext, type ThreadLinks } from "../src/thread-links.ts";
 
+const native = vi.hoisted(() => ({ fontScale: 1 }));
+
 vi.mock("react-native", async () => {
   const { createElement, forwardRef } = await import("react");
   const motion = (await import("./animated-native.ts")).animatedNative();
@@ -23,7 +25,7 @@ vi.mock("react-native", async () => {
       createElement("Pressable", { ...props, ref }),
     ),
     ActivityIndicator: "ActivityIndicator",
-    useWindowDimensions: () => ({ width: 402, height: 874, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => ({ width: 402, height: 874, fontScale: native.fontScale, scale: 3 }),
     AccessibilityInfo: {
       ...motion.AccessibilityInfo,
       addEventListener: () => ({ remove: () => {} }),
@@ -161,6 +163,23 @@ describe("a bot's suggestion of a new bot on iPhone", () => {
     const gone = await draw(made);
     expect(gone.texts()).toEqual(["Created Willow."]);
     expect(gone.buttons()).toEqual([]);
+  });
+
+  it("#8743: at the largest text sizes Open stands under the line that says the bot is ready", async () => {
+    const direction = () =>
+      view!.root.findAll(
+        (node) => (node.type as unknown) === "View" && node.props.style?.flexDirection,
+      )[0]!.props.style.flexDirection;
+    const made = { ...MAPLE, receipt: { botId: "willow", name: "Willow" } };
+    await draw(made, stateWith(["otto", "willow"]));
+    expect(direction()).toBe("row");
+    native.fontScale = 3.12;
+    try {
+      await draw(made, stateWith(["otto", "willow"]));
+      expect(direction()).toBe("column");
+    } finally {
+      native.fontScale = 1;
+    }
   });
 
   it("#5777: who may not make a bot is told why, and a chat this person can't write in has no Set it up", async () => {

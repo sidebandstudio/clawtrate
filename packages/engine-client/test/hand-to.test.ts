@@ -1,6 +1,7 @@
 // A person's message sent from a task straight to another bot (#4324): through the session against
 // a real engine in this process, its bots run by the scripted agent, and the fold of what the
 // engine tells of it.
+import { menuRowsOf } from "@clawtrate/core";
 import type { ScriptStep } from "@clawtrate/agents";
 import type { StoredEvent, Task } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
@@ -47,7 +48,7 @@ describe("a message sent straight to another bot (#4324)", () => {
 
   it("#4324: @ in a task lists every bot but the task's own, each with its id", async () => {
     const { me, bo, key } = await adaAndBo();
-    const rows = await me.apply({ type: "readComposerMenu", key, trigger: "@" });
+    const rows = menuRowsOf(await me.apply({ type: "readComposerMenu", key, trigger: "@" }));
     expect(rows.filter((row) => row.kind === "bot")).toEqual([
       { kind: "bot", name: "Bo", description: null, insert: "@Bo", botId: bo },
     ]);
@@ -71,7 +72,7 @@ describe("a message sent straight to another bot (#4324)", () => {
     const listed = async (name: string) => {
       const { key } = await me.apply({ type: "newTask", botId: ids[name]!, label: null });
       await me.apply({ type: "openSession", key });
-      const rows = await me.apply({ type: "readComposerMenu", key, trigger: "@" });
+      const rows = menuRowsOf(await me.apply({ type: "readComposerMenu", key, trigger: "@" }));
       return rows.filter((row) => row.kind === "bot").map((row) => row.name);
     };
     const close = async (name: string, closedTo: "all" | string[]) => {

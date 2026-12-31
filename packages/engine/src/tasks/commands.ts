@@ -73,7 +73,7 @@ function notifySender(
 }
 
 /**
- * Stops what the task has running or queued, each as `turn.stop` does, but an answer about to run:
+ * Stops what the task has running or queued, each as `stopTurn` does, but an answer about to run:
  * that is set aside, its question kept answered, never taken back (`setAside`).
  */
 function stopTurns(state: StateView, taskId: string): { events: NewEvent[]; effects: NewEffect[] } {
@@ -99,6 +99,9 @@ export const messagesWait = (count: number): string =>
   count === 1
     ? "You have a message waiting in this chat. Edit or cancel it first."
     : "You have messages waiting in this chat. Edit or cancel them first.";
+
+/** Its notes would land without a chat, and its next message would stop the move. */
+export const CHAT_ARRIVING = "This chat is still being moved. Delete it once the move is done.";
 
 /** Only the chat writer's own messages go back in their box. */
 export function waitingToSettle(state: StateView, taskId: string): string[] {
@@ -330,6 +333,9 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
+    // Whichever link brought the last of the bot, nothing more of it comes once it has arrived.
+    if (state.bot(task.botId)?.arriving && state.chatArriving?.(task.id))
+      return { refused: CHAT_ARRIVING };
     const unseen = unseenMessages(state, command, { taskId: task.id });
     if (unseen !== undefined) return unseen;
     const refused = unsaidApps(state, command, "chat", state.unsavedApps(task.id));

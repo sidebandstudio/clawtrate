@@ -24,7 +24,14 @@ import {
   scheduleKind,
   type Schedule,
 } from "./schedule.ts";
-import { MAX_BOT_CHECKINS, REMOVED_KEEP_MS, type CheckIn, type KeptUndo } from "./state.ts";
+import {
+  BOT_CHECKINS_FULL,
+  isOver,
+  MAX_BOT_CHECKINS,
+  REMOVED_KEEP_MS,
+  type CheckIn,
+  type KeptUndo,
+} from "./state.ts";
 import { besideSender, forRoutine, keptSpeaker, turnPerson } from "../turns/speaker.ts";
 import { MOVED_DURING_RUN } from "../tools/tool.ts";
 import { ownWritten, writtenFrom } from "../tools/written.ts";
@@ -295,6 +302,14 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
     const open = () => ({ part: "routine" as const, botId: bot.id, routineId: checkIn.id });
     if ("refused" in asked)
       return asked.refused === CAME_OVER ? settingRefusal(asked.refused, open()) : asked;
+    // One that is over takes none of the bot's places until it is given a new time.
+    if (
+      change === "schedule" &&
+      checkIn.madeBy === "bot" &&
+      isOver(state, checkIn) &&
+      state.botMadeCheckIns(bot.id) >= MAX_BOT_CHECKINS
+    )
+      return { refused: BOT_CHECKINS_FULL };
     // A schedule that can't be read is refused by the Routines command, in its words.
     const schedule = change === "schedule" ? parseSchedule(command.payload.schedule) : undefined;
     const given = schedule === undefined || "refused" in schedule ? undefined : schedule;

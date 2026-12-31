@@ -152,11 +152,17 @@ describe("Get help on the engine", () => {
       OWNER,
     );
     const program = checks.find((each) => each.id === "program");
-    expect(program).toMatchObject({
-      outcome: "problem",
-      reason: "It needs a paid plan to run bots.",
-    });
+    expect(program).toMatchObject({ outcome: "problem" });
     expect(program).not.toHaveProperty("fix");
+  });
+
+  it("#8867: a missing paid plan is said in the line beside its problem mark, not only behind its i", () => {
+    const { line, reason } = engineHelpChecks(
+      { agents: [{ agent: "claude", state: "needs-plan", signInCommand: null }] },
+      OWNER,
+    ).find((each) => each.id === "program")!;
+    expect(line).toBe(`Claude Code is signed in on ${OWNER.computer} but needs a paid plan.`);
+    expect(reason).toBe("Bots on it can't answer without one.");
   });
 
   it("#1649: a subscription goes by the name Providers shows, in each of its lines", () => {

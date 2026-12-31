@@ -65,6 +65,7 @@ import {
 } from "./schedule.ts";
 import {
   BRIEF_READS,
+  isOver,
   MAX_BOT_CHECKINS,
   REMOVED_KEEP_MS,
   skippedThrough,
@@ -625,7 +626,10 @@ export function restoreBlocked(
   state: StateView,
   checkIn: CheckIn,
 ): { full: boolean; brief: CheckIn | undefined } {
-  const full = checkIn.madeBy === "bot" && state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS;
+  const full =
+    checkIn.madeBy === "bot" &&
+    !isOver(state, checkIn) &&
+    state.botMadeCheckIns(checkIn.botId) >= MAX_BOT_CHECKINS;
   // A brief that named its chat isn't put back beside one made for that chat since.
   const chat = checkIn.purpose === "brief" && checkIn.target === "one-task" ? checkIn.taskId : null;
   const there = chat === null ? undefined : state.briefOfTask(chat);
@@ -1314,7 +1318,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const week = routinePastWeek(state, checkIn, command.at, newId);
     const daily = week ? undefined : routinePastLimit(state, checkIn, command.at, newId);
     const pastLimit = week ? { ...week, week: true } : daily && { ...daily, week: false };
-    const plan = planOut(state, checkIn, command.at);
+    // A one-time routine has no next time: its run fails out loud, where a skip could go unseen.
+    const plan = schedule.kind === "once" ? undefined : planOut(state, checkIn, command.at);
     const out = plan && { plan, at: command.at };
     const ends = text(command.payload, "ends");
     const asleep = command.payload.asleep === true;
