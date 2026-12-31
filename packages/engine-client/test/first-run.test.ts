@@ -18,6 +18,8 @@ import {
   type ScriptStep,
 } from "@clawtrate/agents";
 import {
+  CONNECTION_CHANGED,
+  helloStamp,
   noDesktopUpdates,
   parseBridgeCommand,
   type AgentSignInStart,
@@ -337,11 +339,44 @@ describe("the first-run page on the engine", () => {
     vi.unstubAllGlobals();
   });
 
+  it("#7948: a setup press from another computer or connection starts no installer or update", async () => {
+    const first = await setUp();
+    const second = await setUp();
+    for (const run of [first, second]) {
+      run.opened();
+      await until(run.client, (state) => row(state, "claude")?.state === "not-found");
+    }
+    const here = helloStamp(second.client.state.connection);
+    for (const stamp of [
+      helloStamp(first.client.state.connection),
+      { ...here, hello: here.hello + 1 },
+    ]) {
+      for (const type of ["installAgent", "updateAgent"]) {
+        await expect(
+          second.apply(parseBridgeCommand({ type, agent: "claude", stamp })),
+        ).rejects.toThrow(CONNECTION_CHANGED);
+      }
+    }
+    for (const run of [first, second]) {
+      expect(run.installs()).toHaveLength(0);
+      expect(
+        run.sockets
+          .flatMap((socket) => socket.sent)
+          .filter((frame) => frame.kind === "agent.install" || frame.kind === "agent.update"),
+      ).toHaveLength(0);
+    }
+  });
+
   it("installs once for two presses, and Ready comes only from the look", async () => {
     const run = await setUp();
     run.opened();
     await until(run.client, (state) => row(state, "claude")?.state === "not-found");
-    const first = run.apply({ type: "installAgent", agent: "claude" });
+    const first = run.apply({
+      type: "installAgent",
+      agent: "claude",
+      stamp: helloStamp(run.client.state.connection),
+    });
+    // The phone installs directly on its paired session, outside the window parser.
     const second = run.apply({ type: "installAgent", agent: "claude" });
     await until(run.client, (state) => row(state, "claude")?.installing);
     expect(run.installs()).toHaveLength(1);
@@ -388,6 +423,16 @@ describe("the first-run page on the engine", () => {
     run.place("claude");
     run.opened();
     await until(run.client, (state) => row(state, "claude")?.state === "not-signed-in");
+    expect(
+      await run.apply({
+        type: "updateAgent",
+        agent: "claude",
+        stamp: helloStamp(run.client.state.connection),
+      }),
+    ).toEqual({
+      result: "failed",
+      reason: "not-supported",
+    });
     expect(await run.apply({ type: "updateAgent", agent: "claude" })).toEqual({
       result: "failed",
       reason: "not-supported",

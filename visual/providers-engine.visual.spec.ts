@@ -22,6 +22,8 @@ import {
   pictureOnly,
 } from "./fixture.ts";
 
+const stamp = expect.objectContaining({ target: expect.any(Number), hello: expect.any(Number) });
+
 const PANE = `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings`;
 const ADMIN = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 
@@ -2690,7 +2692,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await keepCommands(page);
       await control.click();
       await expect(control).toBeEnabled();
-      expect(await commands(page)).toEqual([{ type: "setNewBotsStart", profileId: "codex:side" }]);
+      expect(await commands(page)).toEqual([
+        { type: "setNewBotsStart", profileId: "codex:side", stamp },
+      ]);
 
       await refuseCommands(page, "That subscription does not exist.");
       await control.click();
@@ -2781,7 +2785,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await confirm.click();
       await expect(confirm).toBeDisabled();
       expect(await commands(page)).toEqual([
-        { type: "confirmAccountHome", profileId: "claude:work" },
+        { type: "confirmAccountHome", profileId: "claude:work", stamp },
       ]);
     });
 
@@ -2891,8 +2895,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(work).toBeDisabled();
       await expect(side).toBeDisabled();
       expect(await commands(page)).toEqual([
-        { type: "confirmAccountHome", profileId: "claude:work" },
-        { type: "confirmAccountHome", profileId: "codex:side" },
+        { type: "confirmAccountHome", profileId: "claude:work", stamp },
+        { type: "confirmAccountHome", profileId: "codex:side", stamp },
       ]);
     });
 

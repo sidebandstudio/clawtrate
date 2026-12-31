@@ -12,6 +12,7 @@
 // else reads who can, or where, in its place. When something is wrong with a bot, one that can
 // answer is offered to take it over (`help-ask.ts`): its new chat opens in the panel's place.
 
+import { helloStamp } from "@clawtrate/core";
 import type { EngineAgentKind, HelpCheck, HelpFix, HelpState, HelpSubject } from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState, useCommand } from "./bridge.tsx";
@@ -278,7 +279,11 @@ export function HelpSheet({
       // Settings' own Confirm: one press, one write; refused, the panel says why.
       setConfirming(true);
       void bridge
-        .invoke({ type: "confirmAccountHome", profileId: account })
+        .invoke({
+          type: "confirmAccountHome",
+          profileId: account,
+          stamp: helloStamp(state.connection),
+        })
         .then(
           () => send({ type: "helpCheck" }).catch(() => {}),
           (failure: unknown) =>

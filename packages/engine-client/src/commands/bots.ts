@@ -19,6 +19,7 @@ import {
   renamedElsewhere,
   gatewayStamp,
   sameStamp,
+  sameHello,
   type GatewayStamp,
   type HelloStamp,
   type InstructionFile,
@@ -152,9 +153,12 @@ export function heldTo(client: EngineClient, stamp: GatewayStamp): void {
  * client's: the same engine, target and hello. Another engine at the same address, or the same
  * engine welcomed again, refuses it.
  */
-export function heldToHello(client: EngineClient, stamp: HelloStamp): void {
-  heldTo(client, stamp);
-  if (client.state.connection.hello !== stamp.hello) throw new Error(CHANGED_WHILE_CHOOSING);
+export function heldToHello(
+  client: EngineClient,
+  stamp: HelloStamp,
+  why = CHANGED_WHILE_CHOOSING,
+): void {
+  if (!sameHello(stamp, client.state.connection)) throw new Error(why);
 }
 
 /** The agent kind `provider` names: one this app knows; the engine refuses one it doesn't offer. */

@@ -17,6 +17,8 @@ import {
   row,
 } from "./first-run-helpers.ts";
 
+const stamp = expect.objectContaining({ target: expect.any(Number), hello: expect.any(Number) });
+
 const NO_PAID_PLAN = "No paid Claude plan? Codex works with any ChatGPT plan, even the free one.";
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -189,7 +191,7 @@ test.describe("The engine's first run at 1440", () => {
     await expect(claude.getByRole("button", { name: "Cancel" })).toHaveCount(0);
     await claude.getByRole("button", { name: "Show command" }).click();
     await expect(claude.locator("code")).toHaveText(COMMANDS.claude);
-    expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude" }]);
+    expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude", stamp }]);
     await picture(page, "installing", "1440");
   });
 
@@ -203,7 +205,7 @@ test.describe("The engine's first run at 1440", () => {
     await picture(page, "checking", "1440");
     await agents(page, [row("claude", "ready"), row("codex", "not-found")]);
     await expect(claude).toContainText("Ready");
-    expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude" }]);
+    expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude", stamp }]);
   });
 
   test("installed: step 2 waits for its press", async ({ page }) => {
@@ -213,7 +215,7 @@ test.describe("The engine's first run at 1440", () => {
     const claude = agentRow(page, "claude");
     await expect(claude).toContainText("Step 2 of 2 · Needs a paid Claude plan");
     await expect(claude).toContainText("Installed");
-    expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude" }]);
+    expect(await calls(page)).toEqual([{ type: "installAgent", agent: "claude", stamp }]);
     await picture(page, "installed", "1440");
   });
 
@@ -261,8 +263,8 @@ test.describe("The engine's first run at 1440", () => {
       "Set up your first bot",
     );
     expect(await calls(page)).toEqual([
-      { type: "installAgent", agent: "claude" },
-      { type: "installAgent", agent: "codex" },
+      { type: "installAgent", agent: "claude", stamp },
+      { type: "installAgent", agent: "codex", stamp },
     ]);
     await picture(page, "next-step", "1440");
   });
@@ -392,8 +394,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, "install-cut-off", size.name);
       await codex.getByRole("button", { name: "Try again" }).click();
       expect(await calls(page)).toEqual([
-        { type: "installAgent", agent: "codex" },
-        { type: "installAgent", agent: "codex" },
+        { type: "installAgent", agent: "codex", stamp },
+        { type: "installAgent", agent: "codex", stamp },
       ]);
     });
 
@@ -434,7 +436,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await agents(page, rows(row("kiro", "not-signed-in", signIn)));
       await expect(kiro!).toContainText("Not signed in yet.");
       await expect(kiro!.locator("code")).toHaveText("kiro-cli login");
-      expect(await calls(page)).toEqual([{ type: "installAgent", agent: "kiro" }]);
+      expect(await calls(page)).toEqual([{ type: "installAgent", agent: "kiro", stamp }]);
     });
 
     test("while OpenCode installs, its next step offers its own models", async ({ page }) => {
@@ -451,7 +453,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(openCode).toContainText("Installing OpenCode…");
       await expect(openCode).toContainText("Use OpenCode's models");
       await expect(openCode.getByRole("button", { name: "Use OpenCode's models" })).toHaveCount(0);
-      expect(await calls(page)).toEqual([{ type: "installAgent", agent: "opencode" }]);
+      expect(await calls(page)).toEqual([{ type: "installAgent", agent: "opencode", stamp }]);
       await picture(page, "opencode-installing", size.name);
     });
 

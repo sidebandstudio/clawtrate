@@ -3,9 +3,15 @@
 // Synthetic rows and answers stand in for the engine; nothing is installed.
 import { createRequire } from "node:module";
 import type * as React from "react";
-import { createElement } from "react";
+import { createElement, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { AgentInstallEnd, ClawtrateBridge, EngineAgent } from "@clawtrate/core";
+import {
+  CONNECTION_CHANGED,
+  type AgentInstallEnd,
+  type ClawtrateBridge,
+  type EngineAgent,
+  type HelloStamp,
+} from "@clawtrate/core";
 import { FIRST_RUN_WORDS as W } from "../src/setup/first-run-words.ts";
 
 type Instance = {
@@ -59,31 +65,54 @@ afterEach(async () => {
 });
 
 /** The page with one agent row; each install is answered when the test says. */
-async function mount(first = row()) {
+async function mount(first = row(), fromNewBot = false) {
   const answers: ((end: AgentInstallEnd) => void)[] = [];
   const calls: string[] = [];
+  const stamps: (HelloStamp | undefined)[] = [];
+  const failures: ((error: Error) => void)[] = [];
+  let connection = { gatewayId: "engine-a", target: 1, hello: 1 };
   bridge = {
-    getState: () => ({ connection: { hello: 1 } }),
-    invoke: ({ type }: { type: string }) => {
+    getState: () => ({ connection }),
+    invoke: ({ type, stamp }: { type: string; stamp?: HelloStamp }) => {
       calls.push(type);
       if (type === "refreshAccounts") return Promise.resolve();
-      return new Promise((resolve) => answers.push(resolve as never));
+      stamps.push(stamp);
+      return new Promise((resolve, reject) => {
+        answers.push(resolve as never);
+        failures.push(reject);
+      });
     },
   } as unknown as ClawtrateBridge;
-  const view = (agent: EngineAgent) =>
-    createElement(FirstRun, {
+  function Page({ agent }: { agent: EngineAgent }) {
+    const refusal = useState(false);
+    return createElement(FirstRun, {
+      key: connection.target,
+      refusal,
+      fromNewBot,
+      opened: fromNewBot ? agent.agent : null,
+      stamp: connection,
+      hello: connection.hello,
       agents: [agent],
       accounts: [],
       computer: "Fixture",
       onClose: () => {},
       onStart: () => {},
     });
+  }
+  const view = (agent: EngineAgent) => createElement(Page, { agent });
   await act(() => {
     tree = create(view(first));
   });
   const buttons = () => tree!.root.findAllByType("button");
   return {
     calls,
+    stamps,
+    move: () =>
+      act(() => {
+        connection = { gatewayId: "engine-b", target: 2, hello: 3 };
+        tree!.update(view(first));
+      }),
+    refuse: () => act(async () => failures[0]!(new Error(CONNECTION_CHANGED))),
     give: (change: Partial<EngineAgent> = {}) => act(() => tree!.update(view(row(change)))),
     answer: (index: number, end: AgentInstallEnd) => act(async () => answers[index]!(end)),
     press: (words: string) =>
@@ -101,6 +130,33 @@ const MAKERS = "With OpenAI's own installer. It keeps going if you leave this pa
 const LONG = "This can take a few minutes. It keeps going if you leave this page. Show command";
 
 describe("an install on the first-run page", () => {
+  it("#7948: Set up explains a refused press and retries on the computer now shown", async () => {
+    const page = await mount();
+    await page.press(W.setUp);
+    await page.move();
+    await page.refuse();
+    expect(text(tree!.root)).toContain(CONNECTION_CHANGED);
+    await page.press(W.setUp);
+    expect(text(tree!.root)).not.toContain(CONNECTION_CHANGED);
+    expect(page.stamps).toEqual([
+      { gatewayId: "engine-a", target: 1, hello: 1 },
+      { gatewayId: "engine-b", target: 2, hello: 3 },
+    ]);
+    await page.answer(1, { result: "installed" });
+  });
+
+  it("#7948: New bot explains a refused install on the selected program’s page", async () => {
+    const page = await mount(row(), true);
+    await page.press("Install");
+    await page.move();
+    await page.refuse();
+    expect(text(tree!.root)).toContain(CONNECTION_CHANGED);
+    await page.press("Install");
+    expect(text(tree!.root)).not.toContain(CONNECTION_CHANGED);
+    expect(page.stamps[1]).toEqual({ gatewayId: "engine-b", target: 2, hello: 3 });
+    await page.answer(1, { result: "installed" });
+  });
+
   for (const [agent, name] of [
     ["claude", "Claude Code"],
     ["codex", "Codex"],

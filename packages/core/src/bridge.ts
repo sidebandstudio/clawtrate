@@ -1301,11 +1301,12 @@ export type BridgeCommand =
   | { type: "findAccounts" }
   /**
    * On the engine, an agent's program on its computer: install it with its maker's own installer,
-   * or start or stop the program's own sign-in there. Nothing the person types goes with them.
+   * or start or stop the program's own sign-in there. Only the phone's direct session installs or updates
+   * without a stamp. The window parser always requires one.
    */
-  | { type: "installAgent"; agent: EngineAgentKind }
+  | { type: "installAgent"; agent: EngineAgentKind; stamp?: HelloStamp }
   /** Its program there, too old for a bot, is updated where it is (`EngineAgent.canUpdate`). */
-  | { type: "updateAgent"; agent: EngineAgentKind }
+  | { type: "updateAgent"; agent: EngineAgentKind; stamp?: HelloStamp }
   /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
   | { type: "useFreeModels"; stamp?: GatewayStamp }
   /** Ask again for new bots on the computer this page showed. Existing bots stay as they were. */
@@ -1518,9 +1519,9 @@ export type BridgeCommand =
    */
   | { type: "disconnectAccount"; profileId: string; stamp: GatewayStamp; moveBotsTo?: string }
   /** On the engine: new bots of the account's agent start on it. */
-  | { type: "setNewBotsStart"; profileId: string }
+  | { type: "setNewBotsStart"; profileId: string; stamp: HelloStamp }
   /** On the engine, the owner's own app: the account's moved or changed folder is still theirs. */
-  | { type: "confirmAccountHome"; profileId: string }
+  | { type: "confirmAccountHome"; profileId: string; stamp: HelloStamp }
   /**
    * On the engine, from Settings › Providers: a named subscription of `agent`, in a new, empty
    * folder the engine makes for it. `stamp` is where the page was read.
@@ -5254,7 +5255,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         agent !== "copilot"
       )
         throw new Error("invalid agent");
-      return { type: command.type, agent };
+      return { type: command.type, agent, stamp: phoneStampOf(command.stamp) };
     }
     case "signInAgent":
     case "stopAgentSignIn":
@@ -5923,9 +5924,12 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.moveBotsTo === undefined ? {} : { moveBotsTo: profileId(command.moveBotsTo) }),
       };
     case "setNewBotsStart":
-      return { type: "setNewBotsStart", profileId: profileId(command.profileId) };
     case "confirmAccountHome":
-      return { type: "confirmAccountHome", profileId: profileId(command.profileId) };
+      return {
+        type: command.type,
+        profileId: profileId(command.profileId),
+        stamp: phoneStampOf(command.stamp),
+      };
     case "addSubscription":
       if (command.agent !== "claude" && command.agent !== "codex") throw new Error("invalid agent");
       return {

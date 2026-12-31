@@ -2,7 +2,9 @@
 // the update waits for bots at work or runs, and after one that failed, the person's own command behind Other ways, the line
 // for a copy from Homebrew, and who sees none of it; on the first-run page and on a failed run's card.
 import {
+  CONNECTION_CHANGED,
   emptyActivity,
+  helloStamp,
   initialAccountsState,
   initialState,
   newRun,
@@ -126,7 +128,15 @@ async function drawn(
       }),
     end: (end: End) => act(async () => ends.shift()!.resolve(end)),
     /** The connection is gone before the update's answer. */
-    cutOff: () => act(async () => ends.shift()!.reject(new Error("not connected"))),
+    cutOff: (why = "not connected") => act(async () => ends.shift()!.reject(new Error(why))),
+    move: () =>
+      act(async () => {
+        state = {
+          ...state,
+          connection: { ...state.connection, gatewayId: "engine-b", target: 5, hello: 9 },
+        };
+        for (const listener of listeners) listener();
+      }),
     /** The engine says OpenCode's row is now `next`. */
     turns: (next: EngineAgent) =>
       act(async () => {
@@ -150,12 +160,26 @@ const losesOn = (computer: string) =>
   `Any chats you had in OpenCode itself won't show there after this update. Their files stay on ${computer}.`;
 
 describe("Update under the line of an old OpenCode", () => {
+  it("#7948: Update says nothing was sent and Try again uses the computer now shown", async () => {
+    const shown = await drawn(old, update);
+    await shown.press("Update");
+    await shown.move();
+    await shown.cutOff(CONNECTION_CHANGED);
+    expect(shown.lines()).toContain(CONNECTION_CHANGED);
+    await shown.press("Try again");
+    expect(shown.sent[1]).toMatchObject({ stamp: { gatewayId: "engine-b", target: 5, hello: 9 } });
+    await shown.end({ result: "installed" });
+    expect(shown.lines()).toEqual([]);
+  });
+
   it("#5658: one press updates it, says so while it runs, and leaves nothing once it worked", async () => {
     const shown = await drawn(old, update);
     expect(shown.buttons()).toEqual(["Update"]);
     expect(shown.commands()).toEqual([]);
     await shown.press("Update");
-    expect(shown.sent).toEqual([{ type: "updateAgent", agent: "opencode" }]);
+    expect(shown.sent).toEqual([
+      { type: "updateAgent", agent: "opencode", stamp: helloStamp(connection) },
+    ]);
     expect(shown.lines()).toEqual([UPDATING]);
     expect(shown.buttons()).toEqual([]);
     await shown.end({ result: "installed" });
