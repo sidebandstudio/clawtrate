@@ -32,13 +32,11 @@
           - paragraph: Installed
         - listitem:
           - paragraph: Sign in on Studio
-          - paragraph: GitHub Copilot can't save its sign-in on Studio by itself. Other ways has its command.
+          - paragraph: Clawtrate couldn't find a key store for GitHub Copilot on Studio.
+          - button "Try again"
           - button "Check again"
-          - group:
-            - text: Other ways
-            - paragraph: Run GitHub's command in Terminal, then press Check again.
-            - code: copilot login
-            - button "Copy"
+          - button "Get help"
+          - group: Other ways
   - button "Skip for now"
   - button "Set up your first bot" [disabled]
 - status

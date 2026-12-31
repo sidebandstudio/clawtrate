@@ -200,6 +200,7 @@ static void listenPiece(void) {
         if (recognizing != piece) return;
         [session recognized:result ? result.bestTranscription.formattedString : nil
                       final:result.isFinal
+                      ended:result.speechRecognitionMetadata != nil
                       error:error
                   nextPiece:^{ listenPiece(); }];
     }];

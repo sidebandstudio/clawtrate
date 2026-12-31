@@ -1,6 +1,7 @@
 import {
   botMainConversation,
   encodeAvatarChoice,
+  nameTaken,
   reviewOf,
   sameStamp,
   STARTER_BOTS,
@@ -20,6 +21,7 @@ import {
 import {
   engineCreateLine,
   FIRST_BOT_NAME,
+  stillLooking,
   uncheckedAgent,
 } from "../../../../packages/ui/src/bots/words.ts";
 import { asksNotYetLine, notYetOn } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
@@ -286,6 +288,8 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
           name: redact(bot.name),
           agent: offer.agent,
           ticked,
+          /** The starter bots whose name the first bot has. */
+          taken: STARTER_BOTS.flatMap(({ id, name }) => (nameTaken([bot], "", name) ? [id] : [])),
           rows,
           working,
           tick: (id: StarterBotId, checked: boolean) =>
@@ -310,8 +314,14 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     if (account.startsHere || !agents.has(account.provider)) agents.set(account.provider, account);
   }
   const choices = [...agents.values()].sort((a, b) => a.provider.localeCompare(b.provider));
+  // The one shown while other agents were still being checked stays when they turn out ready too.
+  const checking = options?.shared.some(stillLooking) === true;
+  const [early, setEarly] = useState<string | null>(null);
+  if (checking && choices.length === 1 && early !== choices[0]!.id) setEarly(choices[0]!.id);
   const choice =
-    choices.length === 1 ? choices[0] : choices.find((each) => each.id === draft.account);
+    choices.length === 1
+      ? choices[0]
+      : choices.find((each) => each.id === (draft.account ?? early));
   const notYet = notYetOn(state, choice?.provider, null);
   const full = draft.full && draft.account === choice?.id && notYet !== null;
   useEffect(() => {
@@ -334,7 +344,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   });
   if (!shown || !options) return { first: null, starters };
   const { on, shared, failed, ready, setup } = options;
-  const plan = choice ? accountPlan(accounts, choice.id) : null;
+  const plan = choice ? accountPlan(options.accounts, choice.id) : null;
   const name = draft.name.trim();
   const foot = newBotFoot(accounts.creation, working, problem, !!plan && !!name, on);
   const machine = on!;
@@ -418,6 +428,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       notYet,
       free,
       on: machine,
+      checking,
       ready,
       failed,
       working,

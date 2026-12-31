@@ -699,6 +699,8 @@ export type Run = {
   stopUnconfirmed?: true;
   /** On the engine: the run's message went again, from any device, and that one is in its task. */
   sentAgain?: true;
+  /** On the engine: how many of the person's messages Try again sends, when more than one. */
+  sendsAgain?: number;
   /** The other computer the failed run ran on, even when its error doesn't name one. */
   failedOn?: string;
   /** Highest per-run `agent` event seq seen, for gap detection. */

@@ -7,7 +7,6 @@ import { seedBot } from "./seed.ts";
 
 const URL = process.env.CLAWTRATE_E2E_URL!;
 const TAKEN = "Another bot is already called Larch.";
-const CODEX = /^Codex(,|$)/;
 
 /** The refusal under `field`, tied to it; then an edit of the name clears it. */
 async function refusedUnder(page: Page, field: Locator, typed: string) {
@@ -41,7 +40,7 @@ test("a taken name, in another case, is refused under the rail's rename, New bot
   await rename.press("Escape");
   await expect(row).toBeVisible();
 
-  // New bot: Create, on the Runs on step, comes back to the name.
+  // New bot: Next keeps to the name.
   await page.keyboard.press("ControlOrMeta+n");
   const dialog = page.getByTestId("new-bot");
   await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
@@ -49,11 +48,6 @@ test("a taken name, in another case, is refused under the rail's rename, New bot
   await name.fill("larch");
   await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Helps.");
   await dialog.getByRole("button", { name: "Next" }).click();
-  await dialog
-    .getByRole("radiogroup", { name: "Subscriptions" })
-    .getByRole("radio", { name: CODEX })
-    .click();
-  await dialog.getByTestId("create").click();
   await expect(dialog.getByRole("heading", { name: "New bot" })).toBeVisible();
   await refusedUnder(page, name, "larch");
   await page.keyboard.press("Escape");

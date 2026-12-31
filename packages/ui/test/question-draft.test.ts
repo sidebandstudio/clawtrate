@@ -87,6 +87,13 @@ describe("a question card's answer", () => {
     ).toEqual({ route: ["Coast weekend"], packing: [{ option: 0 }, { option: 7 }] });
   });
 
+  it("#8028: a pasted private answer drops only the line breaks at the end", () => {
+    const key: QuestionItem = { ...item("key"), secret: true };
+    const words = "  first line\nsecond line  ";
+    const draft = typedDraft(words + "\r\n\n");
+    expect(answersOf([key], { key: draft })).toEqual({ key: [words] });
+  });
+
   it("answers at once only for one question that takes one answer", () => {
     expect(answersAtOnce([item("route")])).toBe(true);
     expect(answersAtOnce([item("route", true)])).toBe(false);

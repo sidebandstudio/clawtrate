@@ -118,6 +118,16 @@ export function WaitsForReset({
   );
 }
 
+/** By a Try again that sends more than one message: how many (`Run.sendsAgain`). */
+export function SendsAll({ count, className }: { count: number | undefined; className?: string }) {
+  if (count === undefined) return null;
+  return (
+    <p className={className} data-testid="sends-all">
+      Try again sends {count === 2 ? "both" : `all ${count}`} messages from this run.
+    </p>
+  );
+}
+
 export function UsedUp({
   runId,
   chat,
@@ -134,6 +144,7 @@ export function UsedUp({
   retryUpdate,
   atReset = null,
   notTried = null,
+  sendsAll,
   runNow,
   announce = () => {},
 }: {
@@ -156,6 +167,8 @@ export function UsedUp({
   atReset?: AtReset | null;
   /** The try promised for the reset that didn't happen, and why; null for none. */
   notTried?: string | null;
+  /** How many messages either Try again sends, when more than one. */
+  sendsAll?: number | undefined;
   /** On a routine's run: Run now, where a person's message is sent again. */
   runNow?: RunNowParts | undefined;
   announce?: ((text: string) => void) | undefined;
@@ -347,6 +360,9 @@ export function UsedUp({
       )}
       {retryUpdate && (movedTo !== undefined || offFree) && (
         <p className="fr-line">{retryUpdate}</p>
+      )}
+      {((canRetry && !retry.refusing) || again) && (
+        <SendsAll count={sendsAll} className="fr-line" />
       )}
       {canRetry && retry.atLimit}
       {runNow?.under}

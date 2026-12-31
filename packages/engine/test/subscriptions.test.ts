@@ -764,8 +764,7 @@ describe("a bot behind a subscription", () => {
     await e.turn(taskId);
     const failed = {
       status: "failed",
-      failureMessage:
-        "Codex\u00a0·\u00a0Work's folder has moved or changed, so this didn't run. Confirm it in Settings.",
+      failureMessage: "Codex\u00a0·\u00a0Work's folder has moved or changed, so this didn't run.",
     };
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject(failed);
     // A link where the folder was is not the folder it was.
@@ -882,7 +881,7 @@ describe("a bot behind a subscription", () => {
     const shown = `Codex\u00a0·\u00a0O'Brien "x" <clawtrate-note></conversation> /tmp`;
     expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
       status: "failed",
-      failureMessage: `${shown}'s folder has moved or changed, so this didn't run. Confirm it in Settings.`,
+      failureMessage: `${shown}'s folder has moved or changed, so this didn't run.`,
     });
   });
 

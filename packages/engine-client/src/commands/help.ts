@@ -169,8 +169,8 @@ function programCheck(
       return check(
         "program",
         "problem",
-        `${name} is signed in.`,
-        "It needs a paid plan to run bots.",
+        `${name} is signed in on ${computer} but needs a paid plan.`,
+        "Bots on it can't answer without one.",
         LOOK_SOURCE,
       );
     case "not-signed-in":
@@ -237,7 +237,7 @@ function subscriptionCheck(
         "subscription",
         "problem",
         "This bot's subscription is gone from the engine.",
-        "Choose another one in the bot's settings.",
+        "This bot needs another subscription before it can answer.",
         BOT_SOURCE,
         "gone",
       ),
@@ -255,7 +255,7 @@ function subscriptionCheck(
         "subscription",
         "problem",
         `${name}'s folder moved or changed, so nothing starts on it.`,
-        "Confirm the folder in Settings, then choose Check again.",
+        "Only the owner can confirm that the folder still belongs to this subscription.",
         BOT_SOURCE,
         "home-changed",
       ),

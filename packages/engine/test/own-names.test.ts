@@ -22,7 +22,7 @@ function setUp() {
   const home = tempDir("own-names-");
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot);
-  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex" });
+  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex", at: 0 });
   const folder = join(botsRoot, "bot-1");
   const put = (path: string, text: string) => {
     mkdirSync(join(folder, path, ".."), { recursive: true });

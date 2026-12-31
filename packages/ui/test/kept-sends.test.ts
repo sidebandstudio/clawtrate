@@ -840,6 +840,144 @@ it.each([
   await later.close();
 });
 
+it.each(["engine", "removed page", "disk", "gone", "window only"])(
+  "#8066: a refused question reopened beside another PDF keeps its own file and page (%s)",
+  async (where) => {
+    const engine = engineId();
+    const scope = `engine:${engine}`;
+    const local = { id: "local", fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 2 };
+    const saved = { ...local, id: "saved" };
+    const ask = {
+      gatewayId: engine,
+      taskKey: "t1",
+      page: 3,
+      chip: true,
+      slot: null,
+      file: { key: "plan", name: local.fileName, type: local.mimeType, bytes: local.sizeBytes },
+      attach: async () => local,
+      onSent: none,
+    };
+    const other = {
+      ...ask,
+      page: 8,
+      file: { ...ask.file, key: "other", name: "another.pdf" },
+      attach: vi.fn(async () => ({ ...local, id: "other", fileName: "another.pdf" })),
+      onSent: vi.fn(),
+    };
+    const weekLimit = {
+      botId: "ada",
+      botName: "Ada",
+      tokens: 1000,
+      mayChange: true,
+      resetsAt: Date.now() + 86400000,
+    };
+    const onEngine = where === "engine" || where === "removed page";
+    const files = {
+      kept: onEngine ? [{ id: local.id, file: saved }] : [],
+      missing: where === "gone" ? [{ id: local.id, why: "gone" }] : [],
+    };
+    setReadingAsk(ask);
+    const at = await box(engine, (command) => {
+      if (command.type === "sendMessage")
+        throw Object.assign(new Error("Weekly limit reached."), { weekLimit, files });
+    });
+    try {
+      await at.type("Explain this page");
+      await at.press();
+      expect(sends(at.sent)).toMatchObject([
+        { text: "Page 3\n\nExplain this page", attachmentIds: ["local"] },
+      ]);
+      expect(at.words()).toBe("Explain this page");
+      if (where === "removed page") await at.remove("Page 3");
+    } finally {
+      await at.close();
+      setReadingAsk(null);
+    }
+    if (where === "disk")
+      keepFiles(
+        scope,
+        "t1",
+        keptFilesOf(scope, "t1").map((file) => ({ ...file, onDisk: true })),
+      );
+    // The second window sees only what the first wrote to storage, never its live chips.
+    const stored = new Map(kept);
+    keepFiles(scope, "t1", []);
+    for (const [name, value] of stored) kept.set(name, value);
+    setReadingAsk(other);
+    const again = await box(engine, () => ({ messageId: "yes" }));
+    try {
+      expect(again.value()).toBe("Explain this page");
+      await again.press();
+      expect(other.attach).not.toHaveBeenCalled();
+      expect(other.onSent).not.toHaveBeenCalled();
+      if (where === "gone" || where === "window only") {
+        expect(sends(again.sent)).toHaveLength(0);
+        expect(again.words()).toBe("Explain this page");
+        expect((await again.weekButton()).says("Wasn't kept. Add it again.")).toBe(true);
+      } else {
+        const text = where === "removed page" ? "Explain this page" : "Page 3\n\nExplain this page";
+        const sent = sends(again.sent);
+        expect(sent).toMatchObject([{ text, attachmentIds: [onEngine ? saved.id : local.id] }]);
+        expect(sent[0]!.engineFiles).toEqual(onEngine ? [saved] : []);
+      }
+    } finally {
+      await again.close();
+      setReadingAsk(null);
+    }
+  },
+);
+
+it("#8066: a question waiting beside the box still has its page after recovery", async () => {
+  const engine = engineId();
+  const info = { id: "saved", fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 2 };
+  const file = { name: info.fileName, mimeType: info.mimeType, bytes: 2, info };
+  const reading = { key: "plan", page: 3 };
+  left(engine, { emptied: true, files: [{ ...file, reading }] });
+  const at = await box(engine, ({ type }) =>
+    type === "findSent" ? { found: "not-sent" } : { messageId: "yes" },
+  );
+  try {
+    expect(keptFilesOf(`engine:${engine}`, "t1")).toMatchObject([{ reading }]);
+    await at.press();
+    expect(sends(at.sent)).toMatchObject([
+      { text: "Page 3\n\nWater the beds", attachmentIds: [info.id] },
+    ]);
+  } finally {
+    await at.close();
+  }
+});
+
+it("#8066: clearing the question leaves no unsent draft for a missing PDF alone", async () => {
+  const engine = engineId();
+  const info = { id: "saved", fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 2 };
+  const file = { ...info, reading: { key: "plan", page: 3 }, missing: "gone" };
+  kept.set(`clawtrate.draft-engine-files.engine:${engine}|t1`, JSON.stringify([file]));
+  const at = await box(engine, none);
+  try {
+    const { typedFor } = await import("../src/bots/forget-typed.ts");
+    await at.type("Explain this page");
+    expect(typedFor(engine).chats).toBe(1);
+    await at.type("");
+    expect(typedFor(engine).chats).toBe(0);
+  } finally {
+    await at.close();
+  }
+});
+
+it("#8066: an unreadable page keeps its own file blocked without losing other attachments", () => {
+  const scope = `engine:${engineId()}`;
+  const info = { id: "saved", fileName: "plan.pdf", mimeType: "application/pdf", sizeBytes: 2 };
+  const other = { ...info, id: "other", fileName: "second.pdf" };
+  kept.set(
+    `clawtrate.draft-engine-files.${scope}|t1`,
+    JSON.stringify([{ ...info, reading: { key: "plan", page: -1 } }, other]),
+  );
+  const [blocked, normal] = keptFilesOf(scope, "t1");
+  expect(blocked).toMatchObject({ missing: "gone", reading: { page: null } });
+  expect(normal?.info).toEqual(other);
+  expect(normal?.reading).toBeUndefined();
+});
+
 it.each([
   "closed",
   "another file",
@@ -2129,7 +2267,7 @@ it("#6649: Stop and settle keeps two waiting messages in order, each with its ow
   expect(sends(at.sent)).toMatchObject([
     { text: "Reserve the keys.", handTo: "juniper", attachmentIds: [] },
   ]);
-  expect([at.words(), at.goesTo()]).toEqual(["Count north\nCount south", null]);
+  expect([at.words(), at.goesTo()]).toEqual(["Count north\n\nCount south", null]);
   expect(keptFilesOf(`engine:${engine}`, "t1").map(({ info }) => info?.id)).toEqual([
     "north",
     "south",
@@ -2207,6 +2345,72 @@ const drafted = (engine: string) => ({
   to: readDraftHandTo(`engine:${engine}|t1`),
   files: keptFilesOf(`engine:${engine}`, "t1").map(({ info }) => info?.id),
 });
+it.each(["sent", "not-sent"] as const)(
+  "#6470: Take back after a lost answer keeps the file and newer draft separate across restart until %s",
+  async (found) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    ordinary(engine);
+    const other = `engine:${engine}|t2`;
+    writeDraft(other, "Another task");
+    const at = await box(engine, (command) => {
+      if (command.type === "sendMessage") throw unanswered();
+      if (command.type === "findSent") return { found: "unsure" };
+    });
+    await at.press();
+    const [command] = sends(at.sent);
+    expect(command).toMatchObject({ text: "Still typing", attachmentIds: ["mine"] });
+    const sendId = command!.sendId;
+    expect(sendId).toBeTruthy();
+    expect(waitingSends([home])).toMatchObject([
+      { asked: true, send: { id: sendId, files: [{ info: { id: "mine" } }] } },
+    ]);
+    expect(at.value()).toBe("");
+    await at.online(false);
+    await at.type("A new draft");
+    await at.close();
+    const again = await box(engine, () => ({ found }));
+    expect(again.sent).toContainEqual({ type: "findSent", key: "t1", sendId });
+    expect(sends(again.sent)).toEqual([]);
+    expect(drafted(engine)).toEqual({ words: "A new draft", to: null, files: [] });
+    await again.type("");
+    expect(drafted(engine)).toEqual(
+      found === "sent"
+        ? { words: "", to: null, files: [] }
+        : { words: "Still typing", to: null, files: ["mine"] },
+    );
+    expect(readDraft(other)).toBe("Another task");
+    expect(sendings()).toEqual([]);
+    await again.close();
+  },
+);
+
+it.each(["typed", "returned", "returned at quota"])(
+  "#6470: a checked send with identical words in the draft stays separate only when %s",
+  async (how) => {
+    const engine = engineId();
+    const home = `engine:${engine}|t1`;
+    const words = "Water the beds";
+    left(engine, {
+      checking: true,
+      ...(how !== "returned at quota" && { emptied: true as const }),
+      ...(how !== "typed" && { back: words.length }),
+      ...(how === "returned" && { said: CAME_BACK["not-sent"] }),
+    });
+    kept.set(ENTRY + home, entryValue(words, null));
+    const at = await box(engine, () => ({ found: how === "typed" ? "not-sent" : "unsure" }));
+    expect(at.words()).toBe(words);
+    if (how === "typed") {
+      expect(sendings()).toMatchObject([{ checking: true, said: {} }]);
+      await at.type("");
+      expect(at.words()).toBe(words);
+    }
+    expect(sendings()).toEqual([]);
+    expect(sends(at.sent)).toEqual([]);
+    await at.close();
+  },
+);
+
 const lostReply = () => new HostReplyLost();
 /** Loses the answer to each take-back named here, counted from the first, once it is done. */
 const losing = (...which: number[]) => {
@@ -2246,7 +2450,7 @@ it.each([
     await settle();
     expect(queue).toEqual([]);
     const whole = {
-      ...{ words: "Count north\nCount south\nStill typing", to: null },
+      ...{ words: "Count north\n\nCount south\n\nStill typing", to: null },
       files: ["north", "south", "mine"],
     };
     for (const each of [first, []]) {
@@ -2266,7 +2470,7 @@ it("#6649: with the answer for the one in the middle lost, three messages are in
   await settle();
   const at = await reopened(engine);
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nCount east\nCount south\n\nStill typing", to: null },
+    ...{ words: "Count north\n\nCount east\n\nCount south\n\nStill typing", to: null },
     files: ["north", "east", "south", "mine"],
   });
   expect([sends(at.sent), sendings()]).toEqual([[], []]);
@@ -2340,7 +2544,7 @@ it("#6649: in an open chat, a message taken back behind a lost answer is in the 
   await act(settle);
   await looked();
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nCount south\nStill typing", to: null },
+    ...{ words: "Count north\n\nCount south\n\nStill typing", to: null },
     files: ["north", "south", "mine"],
   });
   expect([sends(at.sent), sendings()]).toEqual([[], []]);
@@ -2361,6 +2565,63 @@ const restarted = (engine: string) => {
   return next;
 };
 
+it.each(["refusal", "recovery", "little space"])(
+  "#6900: closing on either side of the draft write during %s returns one message and keeps the next one",
+  async (when) => {
+    const engine = engineId();
+    const key = `engine:${engine}|t1`;
+    const answer = Promise.withResolvers<unknown>();
+    const words = "Water the beds";
+    const next = `${words}\nAnd the ferns`;
+    const whole = `${words}\n${next}`;
+    if (when === "refusal") {
+      const at = await box(engine, () => answer.promise);
+      await at.type(words);
+      await at.press();
+      await at.type(next);
+      await at.close();
+    } else {
+      left(engine, { emptied: true, handTo: JUNIPER });
+      kept.set(ENTRY + key, entryValue(next, null));
+      writeDraftHandTo(key, JUNIPER);
+    }
+    const cuts: string[] = [];
+    const write = localStorage.setItem.bind(localStorage);
+    const spy = vi.spyOn(localStorage, "setItem").mockImplementation((name, value) => {
+      if (
+        when === "little space" &&
+        name.startsWith(SENDING) &&
+        value.length > kept.get(name)!.length
+      )
+        throw new Error("QuotaExceededError");
+      if (name !== ENTRY + key || value !== entryValue(whole, null)) return write(name, value);
+      cuts.push(restarted(engine));
+      write(name, value);
+      cuts.push(restarted(engine));
+    });
+    try {
+      if (when === "refusal") await act(async () => answer.reject(new Error("Not now.")));
+      else await (await box(engine, () => ({ found: "unsure" }))).close();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(cuts).toHaveLength(2);
+    for (const cut of cuts) {
+      const again = await box(cut, () => ({ found: "unsure" }));
+      expect(again.words()).toBe(whole);
+      expect(again.goesTo()).toBe(when === "refusal" ? null : "Juniper");
+      if (when !== "refusal")
+        expect(again.said).toContainEqual({ ...CAME_BACK.unsure, back: true });
+      expect(sends(again.sent)).toEqual([]);
+      await again.close();
+      const last = await box(restarted(cut), none);
+      expect(last.words()).toBe(whole);
+      expect(last.sent).toEqual([]);
+      await last.close();
+    }
+  },
+);
+
 it("#6649: with no room for a copy, Stop and settle leaves a message in its chat beside an ordinary draft too", async () => {
   const engine = engineId();
   ordinary(engine);
@@ -2376,19 +2637,19 @@ it("#6649: with no room for a copy, Stop and settle leaves a message in its chat
   await settle();
   const at = await reopened(engine);
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nCount south\nStill typing", to: null },
+    ...{ words: "Count north\n\nCount south\n\nStill typing", to: null },
     files: ["north", "south", "mine"],
   });
   await at.close();
 });
 
 it.each([
-  ["two messages", losing(1), SIDES, "Count north\nCount south\nStill typing"],
+  ["two messages", losing(1), SIDES, "Count north\n\nCount south\n\nStill typing"],
   [
     "three messages with the middle one lost",
     losing(2),
     ["north", "east", "south"],
-    "Count north\nCount east\nCount south\n\nStill typing",
+    "Count north\n\nCount east\n\nCount south\n\nStill typing",
   ],
 ])(
   "#6649: a restart after only the first of %s is confirmed keeps them in order",
@@ -2433,7 +2694,7 @@ it("#6649: an earlier message shows while the engine is asked for a later one, a
   await act(async () => later.resolve({ found: "taken-back", reason: "" }));
   await looked();
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nCount south\nStill typing", to: null },
+    ...{ words: "Count north\n\nCount south\n\nStill typing", to: null },
     files: ["north", "south", "mine"],
   });
   expect([rowsOf(engine), sendings(), sends(at.sent)]).toEqual([[], [], []]);
@@ -2452,7 +2713,7 @@ it("#6649: a later message that turns out to be in its chat still lets the earli
       : { found: "taken-back", reason: "" },
   );
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nStill typing", to: null },
+    ...{ words: "Count north\n\nStill typing", to: null },
     files: ["north", "mine"],
   });
   expect([rowsOf(engine), sendings()]).toEqual([[], []]);
@@ -2558,7 +2819,7 @@ it("#6649: a take-back asked for again while the first may still arrive never dr
   expect(sendings()).toMatchObject([{ edit: "m2", text: "Count north" }]);
   const at = await reopened(engine);
   expect(drafted(engine)).toEqual({
-    ...{ words: "Count north\nStill typing", to: null },
+    ...{ words: "Count north\n\nStill typing", to: null },
     files: ["north", "mine"],
   });
   await at.close();
@@ -2619,4 +2880,29 @@ it("#6649: a message that waits for a later one goes in once Edit has put that o
   expect(at.words()).toBe(`Count north\n${BACK.text}\n\nStill typing`);
   expect([sends(at.sent), sendings()]).toEqual([[], []]);
   await at.close();
+});
+
+it("#6455: Reopen keeps the blank lines and files of Stop and settle across two restarts and sends once on request", async () => {
+  const engine = engineId();
+  ordinary(engine);
+  writeDraft(`engine:${engine}|t1`, "Still typing\n\nOne more thought");
+  const { settle } = queueOf(engine, losing(1));
+  await expect(settle()).rejects.toThrow(lostReply().message);
+  await settle();
+
+  const words = "Count north\n\nCount south\n\nStill typing\n\nOne more thought";
+  const files = ["north", "south", "mine"];
+  const next = restarted(engine);
+  const first = await reopened(next);
+  expect(drafted(next)).toEqual({ words, files, to: null });
+  expect(sends(first.sent)).toEqual([]);
+  await first.close();
+
+  const last = restarted(next);
+  const again = await box(last, () => ({ messageId: "m9" }));
+  expect(drafted(last)).toEqual({ words, files, to: null });
+  expect(again.sent).toEqual([]);
+  await again.press();
+  expect(sends(again.sent)).toMatchObject([{ text: words, attachmentIds: files }]);
+  await again.close();
 });

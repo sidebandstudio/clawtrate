@@ -617,6 +617,11 @@ export interface SessionEvent {
   /** The conversation asked to resume no longer exists, so a new one was started in its place. */
   readonly conversationGone?: true;
   /**
+   * With the agent's session id: the program put a summary in place of the conversation's messages,
+   * and goes on from the instructions this session was opened with.
+   */
+  readonly compacted?: true;
+  /**
    * The program was ended on purpose, as its state could no longer be known (a setting it did not
    * answer). With `starting`, the same conversation is being opened again on a new process; with
    * `ready`, it was; with `closed`, it could not be.
