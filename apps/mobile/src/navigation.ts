@@ -16,6 +16,7 @@ import {
 import type { Attachment } from "./task-files.ts";
 import type { Tap } from "./host/push.ts";
 import { COMPOSER_WORDS } from "./presentation/composer.ts";
+import { tasksToCome } from "./presentation/access.ts";
 import { teamSource } from "./presentation/bot-teams.ts";
 import { screenFor } from "../../../packages/ui/src/screen.ts";
 
@@ -134,7 +135,7 @@ export function tappedRoute(
   const { connection, discovery } = state;
   if (connection.status !== "connected" || connection.gatewayId === null) return null;
   if (connection.gatewayId !== tap.engineId) return HOME;
-  const read = discovery.tasksRead;
+  const read = tasksToCome(state) ? discovery.botsRead : discovery.tasksRead;
   if (
     read?.gatewayId !== connection.gatewayId ||
     read.target !== connection.target ||
@@ -149,6 +150,9 @@ export function tappedRoute(
   // By the task alone: a newer engine names the bot by a code or the task's id (#6376).
   const tasks = Object.values(state.tasksByBot).flat();
   const task = tasks.find((task) => task.key === tap.taskId);
+  // Its row, or that of the team chat it opens in, may be among those still to come.
+  if (tasksToCome(state) && (!task || (task.askedFromChat && !teamSource(tasks, task))))
+    return null;
   // The notification names only the task, so open its oldest waiting card.
   const wait = task && openServiceWaits(task)[0];
   const chat =

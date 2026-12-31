@@ -418,6 +418,8 @@ const ALLOWED: Record<string, string> = {
     "one per stopped typing request until the Mac replies or its 250 ms timer fires",
   "apps/desktop/src/engine/computer.ts:computerOnPort>retired":
     "weak keys disappear when the engine drops each session’s Stop callback",
+  "apps/desktop/src/engine/process.ts:startEngineProcess>pausing":
+    "one per pause of the runs the engine hasn't confirmed, removed on its confirmation, the two-second timeout, exit or once the runs are let go",
   "apps/desktop/src/engine/process.ts:startEngineProcess>pendingWork":
     "at most two local work replies so Leave can overlap a read, removed on reply, failed post, ten-second timeout, stop or exit",
   "apps/desktop/src/engine/scripted-agents.ts:openSession>turns":

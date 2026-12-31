@@ -1659,7 +1659,7 @@ it("#4187: once the card for an account closed with the accounts, the run's time
   await f.card(turnId);
   expect(f.answer(turnId, beside(f, turnId, COMMAND), "allow_once")).toBeNull();
   await vi.waitFor(() => expect(f.calls(turnId)[0]!.status).toBe("failed"), WAIT);
-  f.clock.advance(4 * 60_000);
+  f.clock.work(4 * 60_000);
   await f.over(turnId);
   expect(f.record.view((state) => state.turn(turnId))).toMatchObject({ stopReason: "limit" });
 });
@@ -2697,6 +2697,26 @@ it("#4187: unlinked, removed from the team or no longer an Owner: the run stops 
     expect(await f.over(turnId)).toBe("stopped");
     expect(f.posts).toEqual([]);
   }
+});
+
+it("#6218: a message that waits, already settled for its chat, goes too once its work may not go on", async () => {
+  const { f, linked } = await atWork();
+  const first = f.ask(linked, [...asks("ls", "command", "ls"), say("Listed.")]);
+  await f.card(first.turnId);
+  const next = f.ask(linked);
+  const messageOf = (turnId: string) =>
+    f.record.view((state) => state.message(state.turn(turnId)?.messageId ?? ""));
+  const { id } = messageOf(next.turnId)!;
+  f.db.exec(`UPDATE chat_events SET state = 'settled', outcome = 'ended' WHERE seq = ${next.seq}`);
+  f.db.exec("UPDATE chat_links SET work = work + 1");
+  f.chat.sweep();
+  expect(await f.over(first.turnId)).toBe("stopped");
+  expect(messageOf(first.turnId)).toBeDefined();
+  expect(f.record.view((state) => [state.message(id), state.turn(next.turnId)])).toEqual([
+    undefined,
+    undefined,
+  ]);
+  expect([f.opened.length, f.posts]).toEqual([1, []]);
 });
 
 it("#4187: a call of the engine's tools after the right ended is refused, even before anything swept", async () => {

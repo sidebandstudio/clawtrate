@@ -237,9 +237,9 @@ describe("the engine's process, from the main process", () => {
     let paused = false;
     const pause = engine.pauseRuns(true).then(() => (paused = true));
     await settle();
-    expect(channels[0]!.port1.sent).toEqual([{ type: "pause-runs", on: true }]);
+    expect(channels[0]!.port1.sent).toEqual([{ type: "pause-runs", id: 1, on: true }]);
     expect(paused).toBe(false);
-    channels[0]!.port2.postMessage({ type: "runs-paused" });
+    channels[0]!.port2.postMessage({ type: "runs-paused", id: 1 });
     await pause;
     // An engine that never says so, or ends, holds no update.
     paused = false;
@@ -256,18 +256,83 @@ describe("the engine's process, from the main process", () => {
     await ended;
   });
 
-  it("#7165: an older utility can acknowledge and release the same bounded pause before consent", async () => {
+  it("#7165: the pause before consent says it holds starts only, and is let go of again", async () => {
     const { engine, children, channels } = supervised();
     children[0]!.listening(4100);
     await engine.ready;
     const pause = engine.pauseRuns(true, true);
-    channels[0]!.port2.postMessage({ type: "runs-paused" });
+    channels[0]!.port2.postMessage({ type: "runs-paused", id: 1 });
     await pause;
     await engine.pauseRuns(false);
     expect(channels[0]!.port1.sent).toEqual([
-      { type: "pause-runs", on: true, startsOnly: true },
-      { type: "pause-runs", on: false },
+      { type: "pause-runs", id: 1, on: true, startsOnly: true },
+      { type: "pause-runs", id: 2, on: false },
     ]);
+  });
+
+  it("#8652: an update that is handed over has the engine hold answers as well", async () => {
+    const { engine, children, channels } = supervised();
+    children[0]!.listening(4100);
+    await engine.ready;
+    const pause = engine.pauseRuns(true, false, true);
+    channels[0]!.port2.postMessage({ type: "runs-paused", id: 1 });
+    expect(await pause).toBe(true);
+    expect(channels[0]!.port1.sent).toEqual([
+      { type: "pause-runs", id: 1, on: true, holdsAnswers: true },
+    ]);
+  });
+
+  /** An engine that listens, and what each pause came to: undefined while it waits. */
+  async function pausing() {
+    const { engine, children, channels, move } = supervised();
+    children[0]!.listening(4100);
+    await engine.ready;
+    const came: (boolean | void)[] = [];
+    const pause = (...asked: Parameters<typeof engine.pauseRuns>) => {
+      const at = came.push(undefined) - 1;
+      void engine.pauseRuns(...asked).then((held) => (came[at] = held));
+    };
+    const confirm = async (id: number) => {
+      channels[0]!.port2.postMessage({ type: "runs-paused", id });
+      await settle();
+    };
+    return { pause, confirm, came, move };
+  }
+
+  it("#8872: a late confirmation of a pause that timed out doesn't confirm the later one", async () => {
+    const { pause, confirm, came, move } = await pausing();
+    pause(true);
+    await move(PAUSE_WAIT_MS);
+    expect(came).toEqual([false]);
+    pause(true, false, true);
+    await confirm(1);
+    expect(came).toEqual([false, undefined]);
+    await confirm(2);
+    expect(came).toEqual([false, true]);
+    // Nor does one keep a pause that is never confirmed from its own time limit.
+    pause(true);
+    await confirm(2);
+    await move(PAUSE_WAIT_MS);
+    expect(came).toEqual([false, true, false]);
+  });
+
+  it("#8872: two pauses at once are each confirmed by their own answer", async () => {
+    const { pause, confirm, came } = await pausing();
+    pause(true);
+    pause(true, false, true);
+    await confirm(1);
+    expect(came).toEqual([true, undefined]);
+    await confirm(2);
+    expect(came).toEqual([true, true]);
+  });
+
+  it("#8872: a pause let go of before its confirmation came isn't confirmed by it", async () => {
+    const { pause, confirm, came, move } = await pausing();
+    pause(true);
+    pause(false);
+    await confirm(1);
+    await move(PAUSE_WAIT_MS);
+    expect(came).toEqual([false, undefined]);
   });
 
   it("#6079: letting the runs go says so to the engine and waits for nothing", async () => {
@@ -275,7 +340,7 @@ describe("the engine's process, from the main process", () => {
     children[0]!.listening(4100);
     await engine.ready;
     await engine.pauseRuns(false);
-    expect(channels[0]!.port1.sent).toEqual([{ type: "pause-runs", on: false }]);
+    expect(channels[0]!.port1.sent).toEqual([{ type: "pause-runs", id: 1, on: false }]);
   });
 
   it("hands the secret over the process's port alone", async () => {
@@ -1258,6 +1323,59 @@ describe("the desktop app on its engine", () => {
       );
       await rounds();
       expect(agent.started.map((turn) => turn.text)).toEqual(["Hello"]);
+    },
+  );
+
+  it("#8872: the engine confirms each of two pauses at once by its own id", async () => {
+    const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
+    const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
+    onTestFinished(() => desktop.stop());
+    await desktop.started;
+    const both = [desktop.pauseRuns(true), desktop.pauseRuns(true, false, true)];
+    expect(await Promise.all(both)).toEqual([true, true]);
+  });
+
+  it.each(["the update goes no further", "the engine itself starts again"])(
+    "#8652: an answer while the installer is being started says to try again, and works once %s",
+    async (end) => {
+      const agent = new ScriptedAgent({
+        turns: [
+          [
+            {
+              type: "ask",
+              id: "q",
+              kind: "question",
+              prompt: "Which day?",
+              options: [
+                { id: "mon", label: "Monday" },
+                { id: "tue", label: "Tuesday" },
+              ],
+            },
+          ],
+        ],
+      });
+      const engine = inProcessEngine(join(tempDir("engine-process-"), "home"), undefined, agent);
+      const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
+      onTestFinished(() => desktop.stop());
+      const runtime = await desktop.started;
+      const { window, botId } = await newBot(runtime);
+      const { key } = await window.apply({ type: "createTask", botId, text: "Hello", label: null });
+      await window.apply({ type: "openSession", key });
+      const card = () => runtime.client.state.transcripts[key]?.questions[0];
+      await until(runtime, () => card() !== undefined);
+      const questionId = card()!.id;
+      const answers = { answer: [{ option: 0 }] };
+      const answer = () => window.apply({ type: "answerQuestion", key, questionId, answers });
+      await desktop.pauseRuns(true, false, true);
+      await expect(answer()).rejects.toThrow("Clawtrate is updating. Try again in a moment.");
+      expect(card()).toMatchObject({ id: questionId, status: "pending" });
+      if (end === "the update goes no further") await desktop.pauseRuns(false);
+      else {
+        engine.ports[0]!.emit("close");
+        await until(runtime, (state) => state.connection.status === "reconnecting");
+        await until(runtime, (state) => state.connection.status === "connected");
+      }
+      await answer();
     },
   );
 

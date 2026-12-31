@@ -476,7 +476,7 @@ export function PageSurface({
         const to = session.current;
         const kept = to && !to.keepsValues ? changes(values(), data.kept) : data.kept;
         if (result !== undefined) keepPageValues(result, kept);
-        else records.receive({ kept });
+        else records.receive({ kept, full: data.full === true });
         // A refresh can still replace a value the page itself stored.
         if (to?.keepsValues) {
           own = pageValuesOf(kept) ?? own;

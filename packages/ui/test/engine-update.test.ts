@@ -25,7 +25,9 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { engineCard, engineCheckDue, workingBots } from "../src/engine-update.ts";
 import { botsElsewhere } from "../src/format.ts";
 import { footWords } from "../src/OtherComputer.tsx";
+import { ComputerDetails } from "../src/settings/ComputerDetails.tsx";
 import { engineRestart, stripFor } from "../src/StatusStrip.tsx";
+import type { Machine } from "../src/setup/MachinesSection.tsx";
 import { UpdateAnnouncer, UpdateButton } from "../src/TitleBar.tsx";
 import { updateEntry } from "../src/update-entry.ts";
 import { EngineUpdate, EngineUpdatedNotice, useEngineResult } from "../src/Updates.tsx";
@@ -307,6 +309,16 @@ describe("F-790: the engine's update card", () => {
       line: "Clawtrate on Devbox wasn't installed from a release, so update it the way it was installed.",
       actions: [],
     });
+    // The Clawtrate app there runs it: the person opens it.
+    expect(
+      engineCard(
+        behind,
+        at({ phase: "failed", reason: "not-packaged", detail: "in-app", asked: true }),
+      ),
+    ).toMatchObject({
+      line: "Open Clawtrate on Devbox: it offers its own updates.",
+      actions: [],
+    });
     expect(engineCard(behind, at({ phase: "failed", reason: "root", asked: true }))).toMatchObject({
       line: "Clawtrate runs as an administrator account on Devbox, so it can't update itself.",
       actions: [],
@@ -371,6 +383,56 @@ describe("F-790: the engine's update card", () => {
       title: "Couldn't update Clawtrate on Devbox.",
       actions: [{ label: "Try again", send: "update" }],
     });
+  });
+
+  it("#6416: a check of the engine that the Clawtrate app on another Mac runs says that the app updates it", () => {
+    const card = (update: Partial<EngineUpdateState>, known: typeof behind | null = null) =>
+      engineCard(
+        known,
+        at({ phase: "failed", reason: "not-packaged", ...update } as EngineUpdateState, 0, "done", {
+          ...{ computer: "Studio", serverVersion: "0.1.0", canManage: true },
+        }),
+      );
+    // Also where it is older than this app, as in the title bar's panel.
+    for (const known of [null, behind])
+      expect(card({ detail: "in-app" }, known)).toEqual({
+        title: "The Clawtrate app on Studio updates it.",
+        line: "Update the app there.",
+        actions: [],
+      });
+    // One that wasn't installed from a release, or is too old to say that the app runs it.
+    expect(card({})).toEqual({
+      title: "Couldn't check for updates on Studio.",
+      line: "Clawtrate on Studio wasn't installed from a release, so update it the way it was installed.",
+      actions: [],
+    });
+  });
+
+  it("#6416: the computer's page says that in one sentence, and that a check failed only where it did", () => {
+    const page = (update: Partial<EngineUpdateState>) => {
+      const state = at({ phase: "failed", ...update } as EngineUpdateState, 0, "done", {
+        ...{ computer: "Studio", serverVersion: "0.1.0", canManage: true },
+      });
+      const bridge = { getState: () => state, subscribe: () => () => {} };
+      return renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: bridge as unknown as ClawtrateBridge,
+          children: createElement(ComputerDetails, {
+            machine: { kind: "ssh", name: "Studio", current: true } as Machine,
+            ...{ live: true, pages: undefined, onDetails: null },
+          }),
+        }),
+      );
+    };
+    const byApp = '<small role="status">The Clawtrate app on Studio updates it.</small>';
+    const failed = "Couldn&#x27;t check for updates.";
+    const own = page({ reason: "not-packaged", detail: "in-app" });
+    expect(own).toContain(byApp);
+    expect(own).not.toContain(failed);
+    for (const other of [page({ reason: "not-packaged" }), page({ reason: "no-feed" })]) {
+      expect(other).toContain(failed);
+      expect(other).not.toContain(byApp);
+    }
   });
 
   it("#5144: says an update was cut off only when it was, with Try again beside it", () => {

@@ -89,8 +89,9 @@ export interface EngineProcess {
   /**
    * For an update about to end the engine: with `true`, resolves once it starts no run, or without
    * that when none listens. A live process that fails to confirm returns false. Turning it off releases waiting runs.
+   * `holdsAnswers`: it takes no answer either (`Engine.pauseRuns`).
    */
-  pauseRuns(on: boolean, startsOnly?: boolean): Promise<boolean | void>;
+  pauseRuns(on: boolean, startsOnly?: boolean, holdsAnswers?: boolean): Promise<boolean | void>;
   /** Asks the engine to stop, and ends its process only when it hasn't by `STOP_WAIT_MS`. */
   stop(): Promise<void>;
   /** A start waiting for its timer begins now (the person's Try again); any other is left as it is. */
@@ -249,8 +250,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     exited: Promise<void>;
     endComputer: (() => void) | undefined;
   } | null = null;
-  /** Takes the engine's word that its runs are paused. */
-  let paused = () => {};
+  /** The pauses the engine hasn't confirmed yet, each by its message's id. */
+  const pausing = new Map<number, () => void>();
   let requestId = 0;
   const pendingWork = new Map<number, (result: LocalWorkResult) => void>();
   const clearWork = () => {
@@ -326,8 +327,11 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
         joining = undefined;
         return;
       }
-      if ((data as Partial<RunsPaused> | null)?.type === "runs-paused" && child?.process === forked)
-        return paused();
+      const paused = data as Partial<RunsPaused> | null;
+      if (paused?.type === "runs-paused" && child?.process === forked) {
+        if (typeof paused.id === "number") pausing.get(paused.id)?.();
+        return;
+      }
       if (isHeld(data) && child?.process === forked) {
         heldWhy = data;
         if (!listened) first.reject(new EngineHeldError(data.why, heldFields(data)));
@@ -412,17 +416,27 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       cancelRestart = null;
       start();
     },
-    async pauseRuns(on, startsOnly) {
+    async pauseRuns(on, startsOnly, holdsAnswers) {
       if (up === null || child === null) return;
       const { port: there, exited } = child;
-      const said = new Promise<void>((resolve) => (paused = resolve));
-      there.postMessage({ type: "pause-runs", on, ...(startsOnly && { startsOnly: true }) });
+      const id = ++requestId;
+      // Let go of before it was confirmed, a pause no longer holds: its confirmation comes too late.
+      if (!on) pausing.clear();
+      const said = new Promise<void>((resolve) => on && pausing.set(id, resolve));
+      there.postMessage({
+        type: "pause-runs",
+        id,
+        on,
+        ...(startsOnly && { startsOnly: true }),
+        ...(holdsAnswers && { holdsAnswers: true }),
+      });
       if (on) {
         const confirmed = await Promise.race([
           said.then(() => true),
           exited.then(() => false),
           wait(PAUSE_WAIT_MS).then(() => false),
         ]);
+        pausing.delete(id);
         return confirmed && child?.port === there;
       }
     },
@@ -454,7 +468,7 @@ export interface DesktopEngine {
   /** The runtime, once its client is on the engine; rejects when that never comes or a stop did. */
   started: Promise<EngineHostRuntime>;
   /** As the process's (`EngineProcess.pauseRuns`). */
-  pauseRuns(on: boolean, startsOnly?: boolean): Promise<boolean | void>;
+  pauseRuns(on: boolean, startsOnly?: boolean, holdsAnswers?: boolean): Promise<boolean | void>;
   /** Closes the client once there is one, then stops the engine's process, from its very start. */
   stop(): Promise<void>;
 }

@@ -236,7 +236,6 @@ export function LeftWordsNotice({
   return (
     <ScreenFrame top={false} style={{ paddingHorizontal: S["space-2"] }}>
       <TaskNotice
-        pinned
         notice={{ text: W.left, tone: "info" }}
         undo={{ label: W.show, spoken: `${W.show}: ${W.label}`, onPress: onShow }}
         onDismiss={onDismiss}

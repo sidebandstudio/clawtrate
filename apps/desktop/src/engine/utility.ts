@@ -98,9 +98,10 @@ export interface EngineFileNotRemoved {
   type: "file-not-removed";
 }
 
-/** Sent back once no run starts any more, after a `PauseRuns` that is on. */
+/** Sent back once no run starts any more, after a `PauseRuns` that is on, with that one's id. */
 export interface RunsPaused {
   type: "runs-paused";
+  id: number;
 }
 
 /** The main process's port, given with the start. */
@@ -157,8 +158,10 @@ export interface EngineStop {
 /** Sent there for the update about to end the engine: it starts no run while `on` (`pauseRuns`). */
 export interface PauseRuns {
   type: "pause-runs";
+  id: number;
   on: boolean;
   startsOnly?: true;
+  holdsAnswers?: true;
 }
 
 /** The agents a start names; a start that names none, or something else, gets the scripted one. */
@@ -400,13 +403,14 @@ export function serveEngine(
           return;
         }
         if (asked?.type === "stop") stop();
-        if (asked?.type !== "pause-runs") return;
+        if (asked?.type !== "pause-runs" || typeof asked.id !== "number") return;
+        const { id } = asked;
         const on = asked.on === true;
         // An engine that didn't start is said below.
         void engine.then(
           (started) => {
-            started.pauseRuns?.(on, asked.startsOnly === true);
-            if (on) main.postMessage({ type: "runs-paused" });
+            started.pauseRuns?.(on, asked.startsOnly === true, asked.holdsAnswers === true);
+            if (on) main.postMessage({ type: "runs-paused", id });
           },
           () => {},
         );
