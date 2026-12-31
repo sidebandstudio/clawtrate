@@ -4,6 +4,7 @@
 // avatars and the strip are left out. Every name and text is invented.
 
 import {
+  createStore,
   MAX_ERROR_JSON_CHARS,
   type Bot,
   type BridgeCommand,
@@ -36,6 +37,7 @@ import {
   type BarProps,
 } from "../src/components/VerticalBar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
+import { machineLabel } from "../src/machine.ts";
 import {
   draftExcerpt,
   draftPlace,
@@ -681,6 +683,42 @@ it("#3220: on the open iPhone Duo a chat under another page draws no controls of
 });
 
 describe("sending on the engine (F-106)", () => {
+  it("#8470: a new task sends the indented lines without the blank lines around them", async () => {
+    const chat = await working();
+    const drawn = await drawOn(chat, { newTask: true });
+    const code = "    if ready:\n        run()";
+    await sendText(drawn, ` \n${code}  \n`);
+    await settle(() => sentOn(chat).length > 0);
+    expect(sentOn(chat)).toEqual([code]);
+  });
+
+  for (const where of ["chat", "New task", "queue"]) {
+    it(`#8273: Send in ${where} leaves the last edit in the field if it hasn't been drawn yet`, async () => {
+      const chat = await working();
+      const drawn = await drawOn(chat, { newTask: where === "New task" });
+      if (where === "queue") {
+        await sendText(drawn, "Take your time");
+        await settle(() => chat.task().status === "running");
+      }
+      await type(drawn, "Book Friday");
+      await act(async () => {
+        field(drawn).props.onChangeText("Book Friday afternoon");
+        one(drawn, "send").props.onPress({ nativeEvent: {} });
+      });
+      expect(field(drawn).props.value).toBe("Book Friday afternoon");
+      await press(one(drawn, "send"));
+      if (where === "queue") {
+        await settle(() => outboxOf(chat).some((message) => message.status === "queued"));
+        expect(outboxOf(chat).find((message) => message.status === "queued")?.text).toBe(
+          "Book Friday afternoon",
+        );
+      } else {
+        await settle(() => sentOn(chat).length > 0);
+        expect(sentOn(chat)).toEqual(["Book Friday afternoon"]);
+      }
+    });
+  }
+
   it("F-106: the message shows at once from core's outbox, then once as the engine's record holds it", async () => {
     const chat = await engineChat([[{ type: "say", pieces: ["It is 91% full."] }]]);
     const drawn = await drawOn(chat);
@@ -1115,6 +1153,24 @@ describe("a new task on the engine (F-282)", () => {
     const picker = one(drawn, "new-task-bot");
     const height = S["avatar-pill"] + 2 * picker.props.style.paddingVertical;
     expect(height + 2 * picker.props.hitSlop).toBeGreaterThanOrEqual(44);
+  });
+
+  it("#8922: with several computers paired, the bot picker says whose bot gets the message", async () => {
+    const chat = await engineChat([]);
+    const drafts = createDrafts(memoryStorage(), chat.me.client.store);
+    const made = engineRuntimeOf(chat, drafts);
+    const engineSession = { host: "forge.example", computer: "Forge", named: true };
+    const machines = createStore<readonly Runtime[]>([]);
+    Object.assign(made.runtime, { machines, engineSession });
+    machines.set([made.runtime]);
+    const drawn = await draw(chat.me.client, { newTask: true }, drafts, made);
+    expect(texts(drawn, "new-task-bot")).toEqual(["Otto"]);
+    machines.set([made.runtime, { ...made.runtime }]);
+    await drawn.update({ newTask: true });
+    const named = machineLabel(made.runtime);
+    expect(named).toMatch(/ 1$/);
+    expect(texts(drawn, "new-task-bot")).toEqual([`Otto · ${named}`]);
+    expect(one(drawn, "new-task-bot").props.accessibilityLabel).toBe(`Choose bot, Otto, ${named}`);
   });
 
   it("keeps the bot picker's size in dark, its line drawn outside layout (#2817)", async () => {

@@ -49,6 +49,21 @@ export async function otherComputer() {
   return { record, botsRoot, db, commit, botId, chat, say };
 }
 
+/** The person removes the interrupted copy before moving Fern again, at the home's own time. */
+export async function removeUnfinished(record: EngineRecord, at = Date.now()) {
+  const botId = record.shell().bots.find((each) => each.name === "Fern")!.id;
+  expect(record.view((state) => state.bot(botId)?.arriving)).toBe(true);
+  const { receipt } = record.commit({
+    id: randomUUID(),
+    kind: "bot.remove",
+    payload: { botId },
+    at,
+    from: OWNERS,
+  });
+  expect(receipt.status).toBe("accepted");
+  await vi.waitFor(() => expect(record.view((state) => state.bot(botId)?.status)).toBe("removed"));
+}
+
 /**
  * Moves the bot to the home from `computer`, null for one with no name there; `change` is what is
  * sent, before it lands. Its chats there, by title.
@@ -75,7 +90,7 @@ export async function moveTo(
     undefined,
     true,
     true,
-    [...MOVED_LIMITS, "routineSkip"],
+    [...MOVED_LIMITS, "routineSkip", "readUnproven"],
   );
   const { botId } = moved!;
   const chats = new Map(

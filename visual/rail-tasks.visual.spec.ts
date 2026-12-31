@@ -17,7 +17,7 @@ const taskRow = (page: Page, title: string) =>
 async function reach(page: Page, title: string) {
   if (await taskRow(page, title).isVisible()) return;
   await page
-    .getByRole("button", { name: /^Show \d+ more$/ })
+    .getByRole("button", { name: /^Show \d+ more/ })
     .first()
     .click();
 }

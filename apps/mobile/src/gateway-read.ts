@@ -38,6 +38,17 @@ const onAppState = (changed: () => void) => {
 };
 const inForeground = () => AppState.currentState === "active";
 
+export function namedStamp(
+  opened: GatewayStamp,
+  connection: Pick<ConnectionState, "gatewayId" | "target">,
+): GatewayStamp {
+  return opened.gatewayId === null &&
+    connection.gatewayId !== null &&
+    connection.target === opened.target
+    ? gatewayStamp(connection)
+    : opened;
+}
+
 /**
  * The gateway a screen was opened on: the connection's stamp then, or, opened before the gateway
  * had named itself, the first name that same connection gives.
@@ -46,16 +57,9 @@ export function useOpenedOn(
   connection: Pick<ConnectionState, "gatewayId" | "target">,
 ): GatewayStamp {
   const [opened, setOpened] = useState(() => gatewayStamp(connection));
-  if (
-    opened.gatewayId === null &&
-    connection.gatewayId !== null &&
-    connection.target === opened.target
-  ) {
-    const named = gatewayStamp(connection);
-    setOpened(named);
-    return named;
-  }
-  return opened;
+  const named = namedStamp(opened, connection);
+  if (named !== opened) setOpened(named);
+  return named;
 }
 
 type Opening = { marker: number | null; read: boolean; through?: number | undefined };

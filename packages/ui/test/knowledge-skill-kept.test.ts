@@ -140,6 +140,42 @@ const { NOT_KEPT } = await import("../src/bots/page-drafts.ts");
 const { SKILLS_WORDS: W } = await import("../src/settings/skills-words.ts");
 const GIVE = giveButton("file", "Ada");
 
+it.each(["clear", "keep"])(
+  "#8353: both windows can correct files independently across a restart (%s)",
+  async (action) => {
+    const s = await ada();
+    const { clearFile } = await import("../src/bots/knowledge-words.ts");
+    const one = await s.open("knowledge");
+    s.restart();
+    const two = await s.open("knowledge");
+    await one.pick("beds.txt", "Beans.");
+    await one.type("Broad beans.");
+    await one.close();
+    await two.pick("pond.txt", "Fish.");
+    await two.type("Goldfish.");
+    if (action === "clear") {
+      await two.press(clearFile("pond.txt"));
+      await two.press("Clear file");
+    }
+    await two.close();
+    s.restart();
+    const page = await s.open("knowledge");
+    expect(page.typed()).toBe("Broad beans.");
+    expect(page.text()).toContain("beds.txt");
+    if (action === "keep") {
+      await page.press("Next draft");
+      expect(page.text()).toContain("pond.txt");
+      expect(page.typed()).toBe("Goldfish.");
+      await page.press(GIVE);
+      await page.until(() => page.typed() === "");
+      await page.close();
+      s.restart();
+      expect((await s.open("knowledge")).typed()).toBe("Broad beans.");
+    }
+    expect(isKept("Goldfish.")).toBe(false);
+  },
+);
+
 it("#5912: a correction to a picked file is there after a restart, with its file, until it is given", async () => {
   const s = await ada();
   let page = await s.open("knowledge");
@@ -174,6 +210,9 @@ it("#5912: a correction goes when its file is cleared, its bot deleted or its co
   };
   const cleared = await correct();
   await cleared.press(clearFile("beds.txt"));
+  expect(cleared.text()).toContain("Clear this file?");
+  expect(isKept("Broad beans.")).toBe(true);
+  await cleared.press("Clear file");
   expect(items.size).toBe(0);
   await cleared.close();
   for (const way of ["bot", "computer"] as const) {
@@ -317,6 +356,34 @@ it("#5912: what is typed while a skill is saved stays, over what was saved", asy
   expect(readFileSync(s.file, "utf8")).toContain("Then high.");
 });
 
+it("#8107: leaving the bot’s skill during Save keeps an edit back to the original instructions", async () => {
+  const s = await ada();
+  await s.add("High water first.");
+  const reply = Promise.withResolvers<void>();
+  const page = await s.open("skill", ({ type }) =>
+    type === "saveBotSkill" ? reply.promise : undefined,
+  );
+  await page.until(() => page.typed() === "High water first.\n");
+  await page.type("Low water first.");
+  await page.press("Save");
+  await page.type("High water first.\n");
+  await page.close();
+  reply.resolve();
+  const at = `clawtrate.draft.engine:${s.engineId}|skill-edit:${s.botId}/tides`;
+  await vi.waitFor(() => {
+    expect(readFileSync(s.file, "utf8")).toContain("Low water first.");
+    expect(JSON.parse(items.get(at) ?? "null")).toMatchObject({
+      base: { text: "Low water first.\n" },
+      text: "High water first.\n",
+    });
+  });
+  s.restart();
+  const again = await s.open("skill");
+  await again.until(() => again.typed() !== undefined);
+  expect(again.typed()).toBe("High water first.\n");
+  expect(again.button("Save")?.props.disabled).toBe(false);
+});
+
 it("#5912: a skill changed on the machine meanwhile is shown beside what was typed, and Save goes over it", async () => {
   const s = await ada();
   await s.add("High water first.");
@@ -386,6 +453,27 @@ it("#5912: a shared skill saved anew is the same skill, changed, once the bot's 
   expect(page.text()).toContain(W.changedSince);
   expect(page.text()).not.toContain(W.anotherSince);
   expect(page.typed()).toBe("Low water first.");
+});
+
+it("#7071 #5912: Save doesn't go unseen over another folder with the same words", async () => {
+  const s = await ada();
+  await s.add("High water first.");
+  const page = await s.open("skill");
+  await page.until(() => page.typed() !== undefined);
+  await page.type("Low water first.");
+  const text = readFileSync(s.file, "utf8");
+  rmSync(join(s.folder, "skills", "tides"), { recursive: true });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  mkdirSync(join(s.folder, "skills", "tides"));
+  writeFileSync(s.file, text);
+  await page.press("Save");
+  await page.until(() => page.text().includes(W.changedSince));
+  expect(readFileSync(s.file, "utf8")).toBe(text);
+  expect(page.typed()).toBe("Low water first.");
+  // Seen now: only this press puts the typed text in its place.
+  await page.press("Save");
+  await page.until(() => page.button(W.cancel) === undefined);
+  expect(readFileSync(s.file, "utf8")).toContain("Low water first.");
 });
 
 it("#7149 #5912: Remove takes the very copy of a shared skill that was read, and leaves what is typed when it is another", async () => {

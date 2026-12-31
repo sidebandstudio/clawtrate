@@ -6,6 +6,7 @@
 // subscriptions, its agent rows, its place among the offered agents, its bots or those bots' tasks and apps.
 // The bot runs on, untouched; only what that app is shown changes. A kind the engine adds later is
 // left out the same way, with no change here.
+import type { WidgetSummary } from "@clawtrate/core";
 import type {
   AppSummary,
   ShellAgent,
@@ -20,6 +21,7 @@ interface KindsCarried {
   bots: ShellBot[];
   tasks: ShellTask[];
   apps?: AppSummary[];
+  widgets?: WidgetSummary[];
   subscriptions: ShellSubscription[];
   connections?: ShellConnection[];
   agents?: ShellAgent[];
@@ -43,10 +45,12 @@ export function shellForKinds<T extends KindsCarried>(shell: T, kinds: ReadonlyS
       connections: shell.connections.map((account) => ({
         ...account,
         grants: account.grants.filter((grant) => !left.has(grant.botId)),
+        ...(account.heldBots && { heldBots: account.heldBots.filter((id) => !left.has(id)) }),
       })),
     }),
     tasks: shell.tasks.filter((task) => !left.has(task.botId)),
     ...(shell.apps && { apps: shell.apps.filter((app) => !left.has(app.botId)) }),
+    ...(shell.widgets && { widgets: shell.widgets.filter((widget) => !left.has(widget.botId)) }),
     subscriptions: shell.subscriptions.filter((each) => reads(each.agent)),
     ...(shell.agents === undefined
       ? {}

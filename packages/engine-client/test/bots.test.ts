@@ -2,6 +2,7 @@
 import {
   canRemoveFolder,
   JOB_CHANGED,
+  JOB_TOO_LONG,
   EDIT_PERSONALITY,
   LabelChangedError,
   labelChangedElsewhere,
@@ -126,6 +127,12 @@ describe("a bot's files on the engine", () => {
     });
     expect((await me.apply({ type: "readBotJob", botId })).job).toBe("Weeds the beds.");
 
+    // #8490: never the first 400 characters of it.
+    await expect(
+      me.apply({ type: "setBotJob", botId, job: "Weeds. ".repeat(80), stamp: at }),
+    ).rejects.toThrow(JOB_TOO_LONG);
+    expect((await me.apply({ type: "readBotJob", botId })).job).toBe("Weeds the beds.");
+
     const memory = await me.apply({ type: "readMemory", botId, path: "MEMORY.md" });
     const write = { type: "writeMemory", botId, path: "MEMORY.md", stamp: at } as const;
     await me.apply({ ...write, expectedHash: memory.hash, content: "- Tomatoes by the wall." });
@@ -187,6 +194,44 @@ describe("a bot's files on the engine", () => {
 
     const third = await peer((await engine([], { home: first.home })).address);
     expect((await third.apply(read)).content).toBe("- Plant beans.");
+  });
+
+  it("#7071: saving a bot's skill returns the hash of the file that save wrote", async () => {
+    const me = await peer((await engine([])).address);
+    const botId = await bot(me);
+    const read = { type: "readBotSkill", botId, name: "notes" } as const;
+    const skill = { botId, name: read.name, description: "Notes", stamp: stamp(me.client) };
+    await me.apply({ type: "addBotSkill", ...skill, text: "Before." });
+    const { hash, made } = await me.apply(read);
+    const saved = await me.apply({
+      type: "saveBotSkill",
+      ...skill,
+      hash,
+      ...(made !== undefined && { made }),
+      text: "After.",
+    });
+    const after = await me.apply(read);
+    expect(after.hash).not.toBe(hash);
+    expect(saved).toEqual({ hash: after.hash });
+  });
+
+  it("#7071: a matching skill hash cannot replace a different folder's copy", async () => {
+    const me = await peer((await engine([])).address);
+    const botId = await bot(me);
+    const skill = { botId, name: "notes", description: "Notes", stamp: stamp(me.client) };
+    await me.apply({ type: "addBotSkill", ...skill, text: "Before." });
+    const read = { type: "readBotSkill", botId, name: skill.name } as const;
+    const { hash } = await me.apply(read);
+    await expect(
+      me.apply({
+        type: "saveBotSkill",
+        ...skill,
+        hash,
+        made: "1",
+        text: "After.",
+      }),
+    ).rejects.toThrow(CHANGED_SINCE_READ);
+    expect((await me.apply(read)).hash).toBe(hash);
   });
 
   it("#5249: lists and opens notes and skills under names in any language, and saves, removes and puts back such a skill", async () => {
@@ -704,6 +749,16 @@ describe("Undo of a delete that kept the bot's folder", () => {
     expect(sent()).toHaveLength(1);
   });
 
+  it("#7389: with its name taken meanwhile in another window the bot is back with a number, and says so", async () => {
+    const { address, me, botId, tasks, undo } = await deleted();
+    const other = await peer(address);
+    await connected(other.client);
+    await bot(other, "Ada");
+    expect(await undo()).toEqual({ kind: "restored", name: "Ada 2" });
+    expect(me.client.state.bots.map((each) => each.name).toSorted()).toEqual(["Ada", "Ada 2"]);
+    expect(me.client.state.tasksByBot[botId]).toEqual(tasks);
+  });
+
   it("#4726: with another folder in its place the bot stays deleted, and Undo works once that is gone", async () => {
     const { home, me, botId, undo, sent } = await deleted();
     const place = join(home, "bots", botId);
@@ -763,7 +818,7 @@ describe("Undo of a delete that kept the bot's folder", () => {
     });
     expect(await undo()).toEqual({
       kind: "refused",
-      message: "Not connected to the engine.",
+      message: "Clawtrate isn't connected to your bots' computer right now. Try again once it is.",
       again: true,
     });
     me.clock.advance(RETRY_FIRST_MS);

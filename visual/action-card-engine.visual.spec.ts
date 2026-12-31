@@ -629,8 +629,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await info.click();
         await expect(card.getByRole("note")).toHaveText(
           "Clawtrate runs without opening a window. Allow for this run ends when Otto is done. " +
-            "Allow for this task and Always allow last until you turn them off in " +
-            "Settings › Computer use.",
+            "Allow for this task and Always allow last until you turn them off.",
         );
         await picture(card, `mac-${where}-install-info-dark-${size.name}.png`);
         await page.keyboard.press("Escape");
@@ -733,6 +732,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           command.type === "resolveApproval" ? new Promise(() => {}) : invoke(command);
       });
       const allow = transcript(page).getByRole("button", { name: "Allow for this task" });
+      await expect(allow).toBeEnabled();
       await allow.focus();
       await page.keyboard.press("Enter");
       await expect(allow).toBeDisabled();
@@ -952,7 +952,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
             },
           }));
         });
-        await card.locator(".request-actions button").first().press("Enter");
+        const decision = card.locator(".request-actions button").first();
+        await expect(decision).toBeEnabled();
+        await decision.press("Enter");
         await expect
           .poll(() =>
             page.evaluate(() =>

@@ -446,8 +446,8 @@ describe("a write", () => {
       ...{ taskId: s.taskId, fileId: s.page(), source: `<p>${secret}</p>` },
       values: [["k", secret]],
     });
-    s.ok("app.values.set", { appId: pageId, values: [["k", `${secret} four`]] });
-    s.send("app.values.set", { appId: pageId, values: [[secret]] });
+    s.ok("app.values.set", { appId: pageId, was: [["k", secret]], set: [["k", `${secret} four`]] });
+    s.send("app.values.set", { appId: pageId, was: [], set: [[secret]] });
     for (const table of ["events", "receipts", "effects"])
       expect(JSON.stringify(s.db.prepare(`SELECT * FROM ${table}`).all()), table).not.toContain(
         secret,
@@ -676,6 +676,29 @@ describe("a version", () => {
     const kept = s.get(appId).versions.map(({ n }) => n);
     expect(kept).toHaveLength(MAX_APP_VERSIONS);
     expect([kept[0], kept.at(-1)]).toEqual([MAX_APP_VERSIONS + 3, 1]);
+  });
+
+  it("#7837: discarded designs make room before one that was used", async () => {
+    const s = await appSetUp();
+    const appId = s.make();
+    s.ok("app.save", { appId });
+    for (const n of [2, 3]) {
+      revise(s, appId);
+      s.ok("app.version.use", { appId, n });
+    }
+    for (let n = 4; n <= MAX_APP_VERSIONS + 5; n += 1) {
+      revise(s, appId);
+      s.ok("app.version.setAside", { appId, n });
+    }
+    const { versions } = s.get(appId);
+    expect(versions).toHaveLength(MAX_APP_VERSIONS);
+    expect(versions.slice(-3).map(({ n, state }) => [n, state])).toEqual([
+      [3, "used"],
+      [2, "used"],
+      [1, "used"],
+    ]);
+    s.ok("app.version.use", { appId, n: 2 });
+    expect(s.get(appId).version).toBe(2);
   });
 });
 
@@ -1186,6 +1209,25 @@ describe("what goes with an app's chat and bot", () => {
     expect(s.shell().bots.find(({ id }) => id === "pip")?.status).toBe("removed");
   });
 
+  it("#7342: as many apps as the question showed, but another one, hold the delete of a chat and of a bot", async () => {
+    const s = await appSetUp();
+    const shown = s.make();
+    s.ok("app.save", { appId: shown });
+    const other = s.make();
+    const CHANGED =
+      "The apps that would go with it have changed. Check what goes, then delete again.";
+    const before = { reviewedApps: 1, reviewedAppIds: [shown] };
+    const now = { reviewedApps: 1, reviewedAppIds: [other] };
+    expect(s.send("task.delete", { taskId: s.taskId, ...before }).error).toBe(CHANGED);
+    const remove = { botId: "pip", stopWork: true };
+    expect(s.send("bot.remove", { ...remove, ...before }).error).toBe(CHANGED);
+    await s.settled("bot.remove", { ...remove, ...now });
+    expect(s.send("bot.purge", { botId: "pip", ...before }).error).toBe(CHANGED);
+    await s.settled("bot.restore", { botId: "pip" });
+    s.ok("task.delete", { taskId: s.taskId, ...now });
+    expect(s.db.prepare("SELECT id FROM apps").all()).toEqual([{ id: shown }]);
+  });
+
   it("#7342: the engine can still delete a chat itself", async () => {
     const s = await appSetUp();
     s.make();
@@ -1287,6 +1329,20 @@ describe("what goes with an app's chat and bot", () => {
 });
 
 describe("a page kept as an app", () => {
+  it("#8450: Recently deleted identifies a saved page without sending what it keeps", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page(),
+      source: "<p>Shopping</p>",
+      values: [["list", "Bread"]],
+    });
+    s.ok("app.remove", { appId });
+    const removed = s.read("apps.removed", {});
+    expect(removed).toMatchObject({ apps: [{ id: appId, page: true }] });
+    expect(removed).not.toHaveProperty("apps.0.values");
+  });
+
   it("#7850: a removed page stays read-only outside its person's chat when its bot is gone", async () => {
     const s = await appSetUp();
     const id = s.ok("app.save-page", {
@@ -1309,7 +1365,7 @@ describe("a page kept as an app", () => {
     const fileId = s.page();
     const source = '<input name="rent"><input name="food">';
     const appId = s.ok("app.save-page", { taskId: s.taskId, fileId, source });
-    s.ok("app.values.set", { appId, values: [["rent", "900"]] });
+    s.ok("app.values.set", { appId, was: [], set: [["rent", "900"]] });
     await s.settled("bot.remove", { botId: "pip" });
     await s.settled("bot.purge", { botId: "pip" });
     expect(s.record().view((state) => state.storedFile(fileId))).toBeUndefined();
@@ -1319,7 +1375,7 @@ describe("a page kept as an app", () => {
       ["rent", "900"],
       ["food", "250"],
     ];
-    s.ok("app.values.set", { appId, values });
+    s.ok("app.values.set", { appId, was: [], set: [["food", "250"]] });
     expect(s.read("app.export", { appId })).toMatchObject({ app: { source, values } });
     s.ok("app.remove", { appId });
     s.ok("app.restore", { appId });
@@ -1337,6 +1393,95 @@ describe("a page kept as an app", () => {
     ]);
   });
 
+  it("#7032: a saved page reads the last value of a repeated key and can edit it", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+      values: [
+        ["bag", "red"],
+        ["bag", "blue"],
+      ],
+    });
+    expect(s.get(appId).values).toEqual([["bag", "blue"]]);
+    s.ok("app.values.set", { appId, was: [["bag", "blue"]], set: [["bag", "green"]] });
+    expect(s.get(appId).values).toEqual([["bag", "green"]]);
+  });
+
+  it("#7032: renaming a page in the same millisecond keeps its update ahead of the write", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+    });
+    const at = s.clock.now;
+    s.clock.now--;
+    s.ok("app.values.set", { appId, was: [], set: [["bag", "red"]] });
+    s.clock.now--;
+    s.ok("app.rename", { appId, name: "Bags" });
+    expect(s.shell().apps).toMatchObject([{ id: appId, updatedAt: at + 2 }]);
+  });
+
+  it("#7032: a whole page from an older device cannot erase a more recent edit", async () => {
+    const s = await appSetUp();
+    const values = [["list", "[true]"]];
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+      values,
+    });
+    expect(s.send("app.values.set", { appId, values: [] }).error).toContain(
+      "Update Clawtrate on this device",
+    );
+    expect(s.get(appId).values).toEqual(values);
+  });
+
+  it("#7032: saved pages compare edits and removals and merge only independent changes", async () => {
+    const s = await appSetUp();
+    const appId = s.ok("app.save-page", {
+      taskId: s.taskId,
+      fileId: s.page("Packing.html"),
+      source: "<p>Packing</p>",
+      values: [
+        ["list", "[false,false]"],
+        ["note", "home"],
+      ],
+    });
+    const edit = (was: unknown, set: unknown) =>
+      s.send("app.values.set", { appId, was, set }).error;
+    const start = [["list", "[false,false]"]];
+    expect(edit(start, [["list", "[true,false]"]])).toBeNull();
+    expect(
+      edit(start, [
+        ["list", "[false,true]"],
+        ["bag", "blue"],
+      ]),
+    ).toBeNull();
+    expect(edit([["note", "home"]], [])).toBeNull();
+    const kept = [
+      ["list", "[true,true]"],
+      ["bag", "blue"],
+    ];
+    expect(s.get(appId).values).toEqual(kept);
+    for (const set of [
+      [],
+      [
+        ["bag", "green"],
+        ["other", "new"],
+      ],
+    ]) {
+      expect(edit([["bag", "red"]], set)).toContain("changed elsewhere");
+      expect(s.get(appId).values).toEqual(kept);
+    }
+    expect(edit([["note", "home"]], [["note", "away"]])).toContain("changed elsewhere");
+    expect(edit([], [["k", "x".repeat(32767)]])).toBe(APP_VALUES_BAD);
+    expect(edit([["bag"]], [])).toBe(APP_VALUES_BAD);
+    expect(s.get(appId).values).toEqual(kept);
+  });
+
   it("#6634: is saved with what it holds, and its last values stay", async () => {
     const s = await appSetUp();
     const fileId = s.page("Budget.html");
@@ -1351,13 +1496,13 @@ describe("a page kept as an app", () => {
     expect(file()).toMatchObject({ id: fileId, app: appId });
     expect(s.send("app.save-page", page).error).toBe(APP_PAGE_KEPT);
 
-    s.ok("app.values.set", { appId, values: [["rent", "950"]] });
-    s.ok("app.values.set", { appId, values: [] });
+    s.ok("app.values.set", { appId, was: [["rent", "900"]], set: [["rent", "950"]] });
+    s.ok("app.values.set", { appId, was: [["rent", "950"]], set: [] });
     expect(s.get(appId).values).toEqual([]);
     const large = [["k", "é".repeat(16 * 1024)]];
     for (const values of [large, [["k"]], [["k", 1]], { k: "v" }, undefined])
-      expect(s.send("app.values.set", { appId, values }).error).toBe(APP_VALUES_BAD);
-    expect(s.send("app.values.set", { appId: s.make(), values: [] }).status).toBe("refused");
+      expect(s.send("app.values.set", { appId, was: [], set: values }).error).toBe(APP_VALUES_BAD);
+    expect(s.send("app.values.set", { appId: s.make(), was: [], set: [] }).status).toBe("refused");
     expect(s.write(appId, add("a")).status).toBe("refused");
 
     // Deleted for good, the page can be kept again.

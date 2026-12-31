@@ -11,6 +11,7 @@ import {
   type ArchivedPlace,
   type ArchivedTask,
   type Bot,
+  type ClawtrateBridge,
   type ClawtrateState,
   type Task,
 } from "@clawtrate/core";
@@ -31,6 +32,7 @@ import {
 } from "../src/gone-chat.ts";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { useSelection, type SelectionModel } from "../src/selection.ts";
+import { useLeftWords } from "../src/left-words.ts";
 import { act, bridgeFor, create, setUpRailWorld, storage, waitUntil } from "./rail-harness.ts";
 
 setUpRailWorld();
@@ -67,6 +69,51 @@ function says({
     ...more,
   } as unknown as ClawtrateState;
 }
+it("#7345: an older engine or a stale read leaves this engine's ordinary drafts alone", async () => {
+  const key = "10000000-0000-0000-0000-000000000001";
+  const privateChatId = "10000000-0000-0000-0000-000000000002";
+  writeDraft(`engine:shed|${key}`, "Water the beans");
+  writeDraft(`engine:shed|${privateChatId}`, "Private answer", true);
+  writeDraft(`engine:barn|${privateChatId}`, "Feed the hens");
+  writeDraft("engine:shed|main:fern", "On a stand-in");
+  const asked: unknown[] = [];
+  let answer!: (keys: string[]) => void;
+  const bridge = {
+    getState: () => says(),
+    invoke: async (command: unknown) => {
+      asked.push(command);
+      if (asked.length === 1) throw new Error("Unknown request.");
+      return new Promise<string[]>((resolve) => {
+        answer = resolve;
+      });
+    },
+  } as unknown as ClawtrateBridge;
+  let left!: ReturnType<typeof useLeftWords>;
+  function Window({ hello }: { hello: number }) {
+    left = useLeftWords(says({ connection: { hello } }), bridge, undefined);
+    return null;
+  }
+  let tree!: ReturnType<typeof create>;
+  await act(async () => {
+    tree = create(createElement(Window, { hello: 1 }));
+  });
+  expect(asked).toEqual([
+    { type: "missingTasks", keys: [key], stamp: { gatewayId: "shed", target: 1, hello: 1 } },
+  ]);
+  expect(left.notice).toBeNull();
+  expect(left.open).toBeNull();
+  expect(readDraft(`engine:shed|${key}`)).toBe("Water the beans");
+  expect(storage.get(`clawtrate.draft.engine:shed|${key}`)).toBe("Water the beans");
+  await act(async () => tree.update(createElement(Window, { hello: 2 })));
+  const stale = answer;
+  await act(async () => tree.update(createElement(Window, { hello: 3 })));
+  await act(async () => stale([key]));
+  expect(left.notice).toBeNull();
+  await act(async () => answer([]));
+  expect(left.notice).toBeNull();
+  await act(() => tree.unmount());
+});
+
 /** The chat's own record says that it is no more. */
 const missing = {
   transcripts: { beds: { status: "error", error: NO_SUCH_TASK } },
@@ -159,6 +206,15 @@ describe("#7283: a bot moved to another computer by a press here", () => {
     expect(readDraft(`${scope}|rows`)).toBe("");
     movesHere("shed", ["fern"]);
     expect(isHeld({ ...open, task: chat("rows") }, moved())).toBe(true);
+  });
+
+  it("#7507: a move that was refused leaves nothing behind, and one an earlier press began goes on", () => {
+    movesHere("shed", ["fern"])();
+    expect(isHeld(open, moved())).toBe(true);
+    movesHere("shed", ["fern"]);
+    movesHere("shed", ["fern"])();
+    expect(isHeld(open, moved())).toBe(false);
+    openedHere("shed", ["fern"]);
   });
 
   it("deleted elsewhere before it could go, or moved from another device, it stays", () => {

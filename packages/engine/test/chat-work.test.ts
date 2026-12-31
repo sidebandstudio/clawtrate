@@ -17,6 +17,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
+import { zipOf } from "./key-files-made-up.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   Chat,
@@ -43,12 +44,18 @@ import {
   Live,
   TOOLS,
 } from "../src/index.ts";
+import { mayAllow } from "../src/devices/roles.ts";
+import { viewEvent, viewHeld } from "../src/older-view.ts";
 import { openDatabase } from "../src/schema.ts";
+import { createFileStore, sweepUnused } from "../src/tools/files.ts";
+import { createReplyFiles } from "../src/tools/reply-files.ts";
 import { createSituation, FIGURES_TEXT, NAMED_FILE_TEXT, TRASH_TEXT } from "../src/situation.ts";
 import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setMacLevel } from "../src/tools/mac-level.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import type { From } from "../src/turns/speaker.ts";
+import { createTaskFiles } from "../src/turns/files.ts";
+import type { StoredEvent } from "../src/types.ts";
 import { googleServer } from "./google-server.ts";
 import { addPerson, recordPath } from "./helpers.ts";
 import { moveTo, otherComputer } from "./moved.ts";
@@ -142,8 +149,11 @@ async function open({
   const profile = join(home, "profile");
   mkdirSync(profile);
   writeFileSync(join(profile, "USER.md"), "Sails on Sundays\n");
+  const files = createFileStore(home);
+  const taskFiles = createTaskFiles(home, record, files, botsRoot);
   const endpoint = createToolEndpoint({
     record,
+    files,
     botsRoot,
     home,
     google: accounts.use!,
@@ -199,7 +209,13 @@ async function open({
         clock: { sleep: () => new Promise(() => {}) },
       }).openSession(input);
       const start = session.startTurn.bind(session);
+      const subscribe = session.subscribe.bind(session);
       return Object.assign(session, {
+        // A simulated crash closes the database while the scripted call can still fail.
+        subscribe: (listener: Parameters<typeof subscribe>[0]) =>
+          subscribe((event) => {
+            if (running) listener(event);
+          }),
         startTurn: (turn: Parameters<typeof start>[0]) => {
           f.given.push([turn.context, turn.text].filter(Boolean).join("\n"));
           return start(turn);
@@ -224,6 +240,13 @@ async function open({
   const runner = createTurnRunner({
     record,
     tools: endpoint,
+    files: taskFiles,
+    replyFiles: createReplyFiles({
+      record,
+      botsRoot,
+      files,
+      sweep: () => sweepUnused(record, files),
+    }),
     situation: createSituation({
       record,
       botsRoot,
@@ -398,6 +421,8 @@ async function open({
   return Object.assign(f, {
     ...remote,
     before: () => ({ path, botsRoot, now: clock.now(), remote }),
+    files,
+    taskFiles,
     answer,
     ask,
     /** The id of the card that asks for the first account. */
@@ -596,6 +621,342 @@ it("#3617: with a team, real work is held to its own rules and the team's in one
   expect(f.opened).toHaveLength(2);
   expect(f.opened[1]).toMatchObject({ permissionMode: "ask", asksEveryTime: true });
   expect(f.opened[1]!.ownFolderOnly).toBeUndefined();
+});
+
+const HELD_BACK =
+  "A file wasn't sent. It may hold a key or sign-in, and the computer's owner didn't approve it.";
+/** A made-up private key, for a file whose name says nothing. */
+const MADE_UP_KEY = `-----BEGIN PRIVATE KEY-----\n${"MIIEvQIBADANBgkqhkiG9w0BAQEFAASC".repeat(8)}\n-----END PRIVATE KEY-----\n`;
+const sendKey = tool("send_file", { path: "harbour.key" });
+const toCedar = (...files: string[]) =>
+  tool("message_bot", { bot: "Cedar", message: "Read this.", files });
+
+/** As `open`, with files in the bot's folder, and what became of the files it sent. */
+async function withKeys(options: { team?: boolean } = {}) {
+  const f = await open(options);
+  const folder = join(f.before().botsRoot, "maple");
+  writeFileSync(join(folder, "harbour.key"), "inert sample");
+  writeFileSync(join(folder, "notes.txt"), MADE_UP_KEY);
+  writeFileSync(join(folder, "plan.txt"), "lunch");
+  const handed: string[] = [];
+  const events: StoredEvent[] = [];
+  onTestFinished(
+    f.record.subscribe((event) => {
+      events.push(event);
+      const file = event.payload.file as { name: string } | undefined;
+      if (event.kind === "file.sent" || event.kind === "file.put") handed.push(file!.name);
+    }),
+  );
+  return Object.assign(f, {
+    folder,
+    /** Each file that went to a task, in order. */
+    handed,
+    events,
+    /** A task of the bot, and a turn there of a teammate's message. */
+    task: () => String(f.commit("task.create", { botId: "maple" }, SAM).receipt.made[0]),
+    /** The files of each reply posted to the private chat. */
+    posted: () => f.posts.map((post) => post.files.map(({ name }) => name)),
+    told: (taskId: string) => f.lines(taskId).filter((line) => line === HELD_BACK).length,
+    /** The turn's end alone: the other bot's work goes on by itself. */
+    ended: (turnId: string) =>
+      vi.waitFor(
+        () => expect(f.record.view((state) => state.turn(turnId))!.status).toBe("finished"),
+        WAIT,
+      ),
+  });
+}
+
+/** Has the review's five minutes pass when `pass` is called. */
+function reviewTime() {
+  const over = new AbortController();
+  const original = AbortSignal.timeout.bind(AbortSignal);
+  const timer = vi
+    .spyOn(AbortSignal, "timeout")
+    .mockImplementation((ms) => (ms === 5 * 60_000 ? over.signal : original(ms)));
+  onTestFinished(() => timer.mockRestore());
+  return () => over.abort();
+}
+
+describe("a file that looks like a key and someone else", () => {
+  it("#5965: a private Slack reply waits for the owner's yes on a key each time, and an ordinary file goes as before", async () => {
+    const f = await withKeys();
+    const linked = f.working();
+    const first = f.ask(linked, [sendKey, say("Ready.")]);
+    const card = await f.card(first.turnId);
+    expect(f.handed).toEqual([]);
+    expect(card).toMatchObject({
+      ownerOnly: true,
+      prompt: "Send this file to your private Slack chat?\nIt looks like a key or sign-in.",
+      files: [{ name: "harbour.key", size: 12 }],
+    });
+    expect(card.options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
+    expect(JSON.stringify(card)).not.toContain("inert sample");
+    await f.press(first.turnId, "allow_once");
+    await f.over(first.turnId);
+
+    const plan = tool("send_file", { path: "plan.txt" }, "plan");
+    const next = f.ask(linked, [sendKey, plan, say("Done.")]);
+    await f.press(next.turnId, "decline");
+    await f.over(next.turnId);
+    expect(f.requests(next.turnId)).toHaveLength(1);
+    expect(f.posted()).toEqual([["harbour.key"], ["plan.txt"]]);
+    expect(f.posts.map(({ text }) => text)).toEqual(["Ready.", `Done.\n\n${HELD_BACK}`]);
+    expect(f.told(next.taskId)).toBe(1);
+  });
+
+  it("#5965: with no answer the file stays, a late yes is refused, and the Discord chat is told", async () => {
+    const pass = reviewTime();
+    const f = await withKeys();
+    const linked = f.link({ ...DM, service: "discord", workspaceId: "@me" });
+    expect(f.chat.setUse(APP, linked.id, true)).toBeUndefined();
+    const { turnId } = f.ask(linked, [sendKey]);
+    const card = await f.card(turnId);
+    expect(card.prompt).toContain("your private Discord chat");
+    pass();
+    await f.over(turnId);
+    expect(f.answer(turnId, card.id, "allow_once")).toBe("That question is no longer open.");
+    expect(f.handed).toEqual([]);
+    expect(f.posts).toMatchObject([{ files: [], text: HELD_BACK }]);
+  });
+
+  it("#5965: a run that ends with the card open still tells the private chat", async () => {
+    const f = await withKeys();
+    const { turnId, taskId } = f.ask(f.working(), [sendKey]);
+    await f.card(turnId);
+    f.commit("turn.end", { turnId, status: "finished" });
+    await f.over(turnId);
+    expect(f.posts).toMatchObject([{ files: [], text: HELD_BACK }]);
+    await vi.waitFor(() => expect(f.told(taskId)).toBe(1), WAIT);
+  });
+
+  it("#5965: a private chat another Owner linked gets no key, as they can't answer for the computer's owner", async () => {
+    const f = await withKeys({ team: true });
+    const { turnId } = f.ask(f.working(SAM), [sendKey]);
+    await f.over(turnId);
+    expect(f.requests(turnId)).toEqual([]);
+    expect(f.posts).toMatchObject([{ files: [], text: HELD_BACK }]);
+  });
+
+  it("#5965: in a team's task only the computer's owner lets a key go, by its name or by what is in it", async () => {
+    const f = await withKeys({ team: true });
+    const taskId = f.task();
+    for (const path of ["harbour.key", "notes.txt"]) {
+      const turnId = f.mine(taskId, [tool("send_file", { path })], SAM);
+      const card = await f.card(turnId);
+      expect(card.prompt).toBe(
+        "Send this file to everyone on the team?\nIt looks like a key or sign-in.",
+      );
+      expect(f.record.view((state) => mayAllow(state, "owner", card))).toBe(false);
+      expect(f.handed).not.toContain(path);
+      await f.press(turnId, "allow_once");
+      await f.over(turnId);
+    }
+    const plan = f.mine(taskId, [tool("send_file", { path: "plan.txt" })], SAM);
+    await f.over(plan);
+    expect(f.requests(plan)).toEqual([]);
+    expect(f.handed).toEqual(["harbour.key", "notes.txt", "plan.txt"]);
+    expect(f.told(taskId)).toBe(0);
+  });
+
+  it("#5965: a copied archive is checked by its contents and an ordinary zip goes without asking", async () => {
+    const f = await withKeys({ team: true });
+    const task = f.task();
+    writeFileSync(join(f.folder, "bundle.bin"), zipOf({ "notes.txt": MADE_UP_KEY }));
+    writeFileSync(join(f.folder, "lunch.zip"), zipOf({ "menu.txt": "Soup and salad" }));
+    const turn = f.mine(
+      task,
+      [
+        tool("send_file", { path: "bundle.bin" }),
+        tool("send_file", { path: "lunch.zip" }, "lunch"),
+      ],
+      SAM,
+    );
+    expect((await f.card(turn)).files).toMatchObject([{ name: "bundle.bin" }]);
+    await f.press(turn, "decline");
+    await f.over(turn);
+    expect(f.handed).toEqual(["lunch.zip"]);
+    expect(f.requests(turn)).toHaveLength(1);
+  });
+
+  it("#5965: a picture from a sign-in folder waits before it becomes the bot's picture", async () => {
+    const f = await withKeys({ team: true });
+    mkdirSync(join(f.folder, "credentials"));
+    writeFileSync(
+      join(f.folder, "credentials", "photo.png"),
+      Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+        "base64",
+      ),
+    );
+    const turn = f.mine(
+      f.task(),
+      [tool("set_bot_picture", { file: "credentials/photo.png" })],
+      SAM,
+    );
+    expect((await f.card(turn)).files).toMatchObject([{ name: "photo.png" }]);
+    await f.press(turn, "decline");
+    await f.over(turn);
+    expect(f.events.some((event) => event.kind === "bot.set")).toBe(false);
+  });
+
+  it("#5965: a page keeps its source folder for the check and its contents stay off the card", async () => {
+    const f = await withKeys({ team: true });
+    const task = f.task();
+    mkdirSync(join(f.folder, ".ssh"));
+    writeFileSync(join(f.folder, ".ssh", "plan.html"), "<p>Private sample</p>");
+    const turn = f.mine(
+      task,
+      [tool("render_page", { path: ".ssh/plan.html", title: "Plan" })],
+      SAM,
+    );
+    const card = await f.card(turn);
+    expect(card.files).toMatchObject([{ name: "plan.html" }]);
+    expect(JSON.stringify(card)).not.toContain("Private sample");
+    await f.press(turn, "decline");
+    await f.over(turn);
+    expect(f.handed).toEqual([]);
+    expect(f.told(task)).toBe(1);
+  });
+
+  it("#5965: a team still reads why an app wasn't made, without its code", async () => {
+    const f = await withKeys({ team: true });
+    const taskId = f.task();
+    const app = { name: "Plan", icon: "dumbbell", tint: "green", jsx: "const secretPlan = <" };
+    await f.over(f.mine(taskId, [tool("make_app", app)], SAM));
+    const seen = JSON.stringify(f.record.snapshot(taskId));
+    expect(seen).toContain("The app's code has a mistake for the bot to put right.");
+    expect(seen).not.toContain("secretPlan");
+  });
+
+  it("#5965: a yes covers the bytes the owner was asked about, not what the file became", async () => {
+    const f = await withKeys({ team: true });
+    const taskId = f.task();
+    const turnId = f.mine(taskId, [sendKey], SAM);
+    await f.card(turnId);
+    writeFileSync(join(f.folder, "harbour.key"), "another, longer sample");
+    await f.press(turnId, "allow_once");
+    await f.over(turnId);
+    const { messages } = f.record.snapshot(taskId);
+    expect(messages.flatMap(({ file }) => file ?? [])).toMatchObject([{ size: 12 }]);
+  });
+
+  it("#5965: a yes doesn't cover someone who joined the team while the owner was deciding", async () => {
+    const f = await withKeys({ team: true });
+    const taskId = f.task();
+    const turnId = f.mine(taskId, [sendKey], SAM);
+    await f.card(turnId);
+    addPerson(f.db, "lee");
+    await f.press(turnId, "allow_once");
+    await f.over(turnId);
+    expect(f.handed).toEqual([]);
+    expect(f.told(taskId)).toBe(1);
+  });
+
+  it("#5965: a link in a reply hands no key to anyone else, and still does to the owner alone", async () => {
+    const f = await withKeys();
+    const link = say("[Notes](notes.txt) and [plan](plan.txt)");
+    const { turnId, taskId } = f.ask(f.working(), [link]);
+    await f.over(turnId);
+    expect(f.posted()).toEqual([["plan.txt"]]);
+    expect(f.posts[0]!.text).toContain(HELD_BACK);
+    await f.over(f.mine(taskId, [link]));
+    expect(f.handed).toEqual(["plan.txt", "notes.txt"]);
+  });
+
+  it("#5965: a message to another bot takes a key along only on the owner's yes", async () => {
+    const pass = reviewTime();
+    const f = await withKeys({ team: true });
+    const taskId = f.task();
+    const started = () => f.events.filter(({ kind }) => kind === "task.origin").length;
+
+    const both = f.mine(taskId, [toCedar("harbour.key", "plan.txt", "notes.txt")], SAM);
+    const card = await f.card(both);
+    expect(card).toMatchObject({
+      ownerOnly: true,
+      prompt:
+        "Send these 2 files to Cedar?\nEveryone on the team can open them there.\n" +
+        "They look like keys or sign-ins.",
+      files: [{ name: "harbour.key" }, { name: "notes.txt" }],
+    });
+    expect([started(), f.handed]).toEqual([0, []]);
+    await f.press(both, "allow_once");
+    await f.ended(both);
+    expect([started(), f.handed]).toEqual([1, ["harbour.key", "plan.txt", "notes.txt"]]);
+    expect(f.told(taskId)).toBe(0);
+
+    const no = f.mine(taskId, [toCedar("harbour.key")], SAM);
+    await f.press(no, "decline");
+    await f.ended(no);
+    expect([started(), f.told(taskId)]).toEqual([1, 1]);
+
+    const plain = f.mine(taskId, [toCedar("plan.txt")], SAM);
+    await f.ended(plain);
+    expect(f.requests(plain)).toEqual([]);
+    expect(started()).toBe(2);
+
+    const unanswered = f.mine(taskId, [toCedar("harbour.key")], SAM);
+    await f.card(unanswered);
+    pass();
+    await f.ended(unanswered);
+    expect([started(), f.told(taskId)]).toEqual([2, 2]);
+    expect(f.handed).toEqual(["harbour.key", "plan.txt", "notes.txt", "plan.txt"]);
+  });
+
+  it("#5965: a key someone attached to the task waits too before a bot passes it on", async () => {
+    const f = await withKeys({ team: true });
+    const taskId = f.task();
+    const hash = f.files.hold(Buffer.from("inert sample"));
+    const put = f.commit(
+      "file.put",
+      { taskId, name: "id_ed25519", type: "application/octet-stream", size: 12, hash },
+      SAM,
+    );
+    const { id } = put.events[0]!.payload.file as { id: string };
+    f.turns.push([toCedar(join(f.taskFiles.folder(taskId), id, "id_ed25519"))]);
+    const sent = f.commit("message.send", { taskId, text: "Pass it on", files: [id] }, SAM);
+    const { id: turnId } = f.record.view((state) => state.turnOfMessage(sent.receipt.made[0]!))!;
+    expect((await f.card(turnId)).files).toEqual([{ name: "id_ed25519", size: 12 }]);
+    await f.press(turnId, "decline");
+    await f.over(turnId);
+    expect(f.handed).toEqual(["id_ed25519"]);
+    expect(f.told(taskId)).toBe(1);
+  });
+
+  it("#5965: a bot whose owner is alone sends a key as before", async () => {
+    const f = await withKeys();
+    const taskId = f.task();
+    const turnId = f.mine(taskId, [sendKey, toCedar("harbour.key")]);
+    await f.ended(turnId);
+    expect(f.requests(turnId)).toEqual([]);
+    expect(f.handed).toEqual(["harbour.key", "harbour.key"]);
+  });
+
+  it.each([
+    ["send_file", tool("send_file", { path: "harbour.key", caption: "Here is harbour.key." })],
+    ["message_bot", toCedar("harbour.key")],
+  ])("#5965: only the owner is told the name of a key %s would send", async (name, call) => {
+    const f = await withKeys({ team: true });
+    // It asks before each use of the tool too: that card names the file as well.
+    f.commit("bot.update", { botId: "maple", askFirst: [`mcp__clawtrate__${name}`] }, APP);
+    const taskId = f.task();
+    const turnId = f.mine(taskId, [call], SAM);
+    await f.press(turnId, "allow_once");
+    await vi.waitFor(() => expect(f.requests(turnId)).toHaveLength(2), WAIT);
+    await f.press(turnId, "decline");
+    await f.over(turnId);
+    const view = {
+      ...{ files: true, retries: true, recovery: true, quotes: true, mail: true, progress: true },
+      ...{ mailFiles: true, t3Code: true, drafts: true },
+    };
+    for (const files of [true, false]) {
+      const seen = (owners: boolean) => [
+        JSON.stringify(viewHeld(f.record.snapshot(taskId), { ...view, files }, owners)),
+        JSON.stringify(f.events.map((event) => viewEvent(event, { ...view, files }, owners))),
+      ];
+      for (const all of seen(true)) expect(all).toContain("harbour.key");
+      for (const all of seen(false)) expect(all).not.toContain("harbour.key");
+    }
+  });
 });
 
 it("#4187: a bot set to never ask still asks for each change, command and web address, and nothing can be allowed for good", async () => {
@@ -1298,7 +1659,7 @@ it("#4187: once the card for an account closed with the accounts, the run's time
   await f.card(turnId);
   expect(f.answer(turnId, beside(f, turnId, COMMAND), "allow_once")).toBeNull();
   await vi.waitFor(() => expect(f.calls(turnId)[0]!.status).toBe("failed"), WAIT);
-  f.clock.advance(4 * 60_000);
+  f.clock.work(4 * 60_000);
   await f.over(turnId);
   expect(f.record.view((state) => state.turn(turnId))).toMatchObject({ stopReason: "limit" });
 });
@@ -1744,6 +2105,9 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     "read_app",
     "read_app_records",
     "change_app_records",
+    "widget_guide",
+    "make_widget",
+    "update_widget",
     "start_brief",
     "publish_brief",
     "list_t3_threads",
@@ -2333,6 +2697,47 @@ it("#4187: unlinked, removed from the team or no longer an Owner: the run stops 
     expect(await f.over(turnId)).toBe("stopped");
     expect(f.posts).toEqual([]);
   }
+});
+
+it("#6218: a message that waits, already settled for its chat, goes too once its work may not go on", async () => {
+  const { f, linked } = await atWork();
+  const first = f.ask(linked, [...asks("ls", "command", "ls"), say("Listed.")]);
+  await f.card(first.turnId);
+  const next = f.ask(linked);
+  const messageOf = (turnId: string) =>
+    f.record.view((state) => state.message(state.turn(turnId)?.messageId ?? ""));
+  const { id } = messageOf(next.turnId)!;
+  f.db.exec(`UPDATE chat_events SET state = 'settled', outcome = 'ended' WHERE seq = ${next.seq}`);
+  f.db.exec("UPDATE chat_links SET work = work + 1");
+  f.chat.sweep();
+  expect(await f.over(first.turnId)).toBe("stopped");
+  expect(messageOf(first.turnId)).toBeDefined();
+  expect(f.record.view((state) => [state.message(id), state.turn(next.turnId)])).toEqual([
+    undefined,
+    undefined,
+  ]);
+  expect([f.opened.length, f.posts]).toEqual([1, []]);
+});
+
+it("#8885: two messages that wait, already settled for their chat, go in one look once their work may not go on", async () => {
+  const { f, linked } = await atWork();
+  const first = f.ask(linked, [...asks("ls", "command", "ls"), say("Listed.")]);
+  await f.card(first.turnId);
+  const asked = [first, f.ask(linked), f.ask(linked)];
+  const ids = f.record.view((state) => asked.map((each) => state.turn(each.turnId)!.messageId));
+  // With none left open, the look itself takes each back, and each one taken back is looked at too.
+  f.db.exec("UPDATE chat_events SET state = 'settled', outcome = 'ended'");
+  f.db.exec("UPDATE chat_links SET work = work + 1");
+  expect(() => f.chat.sweep()).not.toThrow();
+  expect(await f.over(first.turnId)).toBe("stopped");
+  const left = f.record.view((state) => state.messages(first.taskId));
+  expect(left.filter(({ role }) => role === "person").map(({ id }) => id)).toEqual([ids[0]]);
+  expect(asked.map(({ turnId }) => f.record.view((state) => state.turn(turnId)?.status))).toEqual([
+    "stopped",
+    undefined,
+    undefined,
+  ]);
+  expect([f.opened.length, f.posts]).toEqual([1, []]);
 });
 
 it("#4187: a call of the engine's tools after the right ended is refused, even before anything swept", async () => {

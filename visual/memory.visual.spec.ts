@@ -329,12 +329,12 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page).toHaveScreenshot(`memory-unread-${size.name}.png`);
     });
 
-    test("#5363: a memory too long for the bot says so at the top, and shows after which memory its reading stops", async ({
+    test("#5363: a memory too long for the bot says so at the top, and shows from which memory it reads", async ({
       page,
     }) => {
       await openSettings(page, "admin");
-      // Otto's own memory is past the limit: its last item and every conversation's notes are cut.
-      await page.evaluate((last) => {
+      // Otto's own memory is past the limit: its oldest item is left out.
+      await page.evaluate((oldest) => {
         type Listed = { items: Array<{ scope: string; text: string }>; unread: unknown[] };
         const fixture = (window as unknown as { clawtrateFixture: Fixture })
           .clawtrateFixture as Fixture & {
@@ -345,25 +345,24 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
           const answer = await invoke(command);
           if (command.type !== "listMemoryItems") return answer;
           const { items, unread } = answer as Listed;
-          const cut = (item: Listed["items"][number]) =>
-            item.text === last || item.scope === "task";
+          const cut = (item: Listed["items"][number]) => item.text === oldest;
           return {
             items: items.map((item) => (cut(item) ? { ...item, leftOut: true } : item)),
             unread,
           };
         };
-      }, BOT_ITEM);
+      }, OLD_ITEM);
       await page.getByRole("button", { name: "Memory", exact: true }).click();
       const memory = page.getByTestId("memory-page");
       await expect(
         memory.getByText(
-          "This is too long for Otto to read at once. It reads the first part and misses the rest. Preview context",
+          "This is too long for Otto to read at once. The lines below show what it reads. Preview context",
         ),
       ).toBeVisible();
-      await expect(memory.getByText("Otto reads up to here.")).toHaveCount(1);
+      await expect(memory.getByText("Otto reads from here.")).toHaveCount(1);
       const own = group(page, "Otto remembers").getByRole("listitem");
       await expect(own.nth(0)).toContainText(OLD_ITEM);
-      await expect(own.nth(1)).toHaveText("Otto reads up to here.");
+      await expect(own.nth(1)).toHaveText("Otto reads from here.");
       await expect(own.nth(2)).toContainText(BOT_ITEM);
       await settle(page);
       await expect(page).toHaveScreenshot(`memory-too-long-${size.name}.png`);

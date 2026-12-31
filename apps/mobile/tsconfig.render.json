@@ -23,6 +23,7 @@
     "test/new-bot.test.ts",
     "test/first-bot.test.ts",
     "test/composer-menus.test.ts",
+    "test/at-files.test.ts",
     "test/status-line.test.ts",
     "test/send-modes.test.ts",
     "test/search-screen.test.ts",
@@ -77,6 +78,7 @@
     "test/engine-bot-profile.test.ts",
     "test/engine-setup-asks.test.ts",
     "test/engine-held-tasks.test.ts",
+    "test/gone-chat.test.ts",
     "test/engine-search.test.ts",
     "test/engine-home-arrangement.test.ts",
     "test/engine-held-bots.test.ts",
@@ -100,6 +102,7 @@
     "test/push-address.test.ts",
     "test/push-choices.test.ts",
     "test/push-computers.test.ts",
+    "test/polyfills.test.ts",
     "src/env.d.ts",
     "render-env.d.ts"
   ]

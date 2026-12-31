@@ -18,6 +18,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { homeInside } from "../computer-title.ts";
 import { ChevronIcon, PhoneIcon, PlusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { restarts } from "../engine-update.ts";
 import { loadingWord, machineView, OTHER_WORDS, useWait } from "../OtherComputer.tsx";
 import { Code } from "../setup/FirstRun.tsx";
 import { MACHINES_WORDS as W } from "../setup/machine-words.ts";
@@ -35,6 +36,7 @@ import {
   type Machine,
   type Removed,
 } from "../setup/MachinesSection.tsx";
+import { LocalWorkRow } from "./LocalWorkRow.tsx";
 import { WorkRow } from "../setup/WorkMachines.tsx";
 import { botListStamp, sameShown } from "../stamp.ts";
 import { computersWords } from "./computers-words.ts";
@@ -116,13 +118,18 @@ export function ComputerBots({ machine }: { machine: Machine }) {
   const here = botsOf(machine, bots, botHomes, read !== null);
   if (here === null) return null;
   if (!here.length) return <p className="settings-note">{computersWords.noBots}</p>;
+  const other = machine.current ? undefined : botHomes?.find((home) => home.id === machine.homeId);
+  const lastReported = other && (!other.connected || other.connecting || !other.tasksRead);
   const bindings =
     machine.current && read && accounts.readOn && sameShown(read, accounts.readOn)
       ? accounts.bindings
       : [];
   return (
     <>
-      <h4 className="b-group">Bots</h4>
+      <h4 className="b-group mh-bots-heading">
+        Bots
+        {lastReported && <span>Last reported</span>}
+      </h4>
       <div className="facts settings-card mh-bots" role="list" aria-label="Bots">
         {here.map((bot) => {
           const binding = bindings.find((each) => each.botId === bot.id);
@@ -131,10 +138,16 @@ export function ComputerBots({ machine }: { machine: Machine }) {
             binding?.account && bot.worksOn === undefined
               ? accounts.accounts.find((each) => each.id === binding.account)
               : null;
+          // Each task inherits its bot's program, even when the task has a model of its own.
+          // Another computer's list has that reference, but no subscription labels.
+          const inherited = other?.tasksByBot[bot.id]?.find(
+            (task) => task.inheritedModel,
+          )?.inheritedModel;
+          const agent = binding?.provider ?? parseModelRef(inherited)?.provider;
           const program = account
             ? providerName(account, accounts.accounts)
-            : binding?.provider
-              ? ENGINE_AGENT_NAMES[binding.provider]
+            : agent && Object.hasOwn(ENGINE_AGENT_NAMES, agent)
+              ? ENGINE_AGENT_NAMES[agent]
               : null;
           const model =
             bot.needsModel || binding?.modelChoice === "needed"
@@ -163,6 +176,7 @@ export function AddComputer({ added, onAdd }: { added: boolean; onAdd: () => voi
     <button
       type="button"
       className="button mh-add"
+      data-testid="add-computer-button"
       data-variant="primary"
       autoFocus={added}
       onClick={onAdd}
@@ -347,6 +361,7 @@ export function ComputersList({
                         {machine.state === "offline" &&
                           homeId &&
                           !machine.connecting &&
+                          !restarts(machine) &&
                           !machine.keyFound && (
                             <button
                               type="button"
@@ -374,6 +389,7 @@ export function ComputersList({
             })}
           </SettingsCard>
         </SettingsGroup>
+        <LocalWorkRow />
         {phoneGroup &&
           (paired ? (
             // What is paired, by name: a press opens the computer's page, where each is listed.

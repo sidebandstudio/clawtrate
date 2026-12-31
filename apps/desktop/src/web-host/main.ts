@@ -9,7 +9,7 @@
 
 import { readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
-import { networkInterfaces } from "node:os";
+import { networkInterfaces, release, type } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -56,6 +56,7 @@ async function main(): Promise<void> {
       env: {},
     },
   });
+  started.info.system = { name: type(), version: release().split("-")[0]! };
   const checked = process.env.CLAWTRATE_KEPT_CHECK;
   const runtime = checked
     ? await (

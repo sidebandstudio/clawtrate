@@ -136,7 +136,7 @@ const SHELL = {
           { id: "five_hour", usedPercent: 38, resetsAt: at(134 * MIN) },
           { id: "seven_day", usedPercent: 29, resetsAt: at(3 * 24 * 60 * MIN) },
         ],
-        seenAt: 1,
+        seenAt: NOW,
       },
       true,
     ),
@@ -144,7 +144,7 @@ const SHELL = {
     sub("work", "claude", "Work", {
       windows: [{ id: "five_hour", usedPercent: 6 }],
       plan: "team",
-      seenAt: 1,
+      seenAt: NOW,
     }),
     sub(
       "side",
@@ -153,7 +153,7 @@ const SHELL = {
       {
         windows: [{ id: "primary", usedPercent: 88, resetsAt: at(38 * MIN), windowMinutes: 300 }],
         plan: "plus",
-        seenAt: 1,
+        seenAt: NOW,
       },
       true,
     ),
@@ -1119,7 +1119,7 @@ describe("a subscription whose folder moved or changed", () => {
     expect(confirms(html)).toBe(0);
   });
 
-  const line = "Work's folder has moved or changed, so this didn't run. Confirm it in Settings.";
+  const line = "Work's folder has moved or changed, so this didn't run.";
   /** Juniper's chat with one run that failed as `error` says. */
   const failedCard = (state: ClawtrateState, error: Run["error"]) => {
     const run = {
@@ -1457,6 +1457,37 @@ describe("a bot whose subscription is used up", () => {
     expect(carryOnWith(work(stale), stale.accounts.accounts, NOW)?.id).toBe("claude:claude");
     // Never another agent's: Codex's own is signed out and Side is Codex's only other.
     expect(carryOnWith(byId(state, "codex:side"), state.accounts.accounts, NOW)).toBeUndefined();
+  });
+
+  it("#7386: never to a plan last read as full, until that limit's reset", () => {
+    const reads = (...windows: { id: string; usedPercent: number; resetsAt?: string }[]) => {
+      const start = { ...initialState, connection, bots: BOTS };
+      const subscriptions = SHELL.subscriptions.map((each) =>
+        each.id === "claude"
+          ? { ...each, limits: { windows, seenAt: 1 } }
+          : each.id === "work"
+            ? { ...each, out: { until: UNTIL } }
+            : each,
+      );
+      const read = { gatewayId: "gw", target: 1, connectedAt: 9 };
+      const state = foldAccounts(start, { ...SHELL, subscriptions } as typeof SHELL, read, NOW);
+      const { accounts } = state.accounts;
+      return (now = NOW) => carryOnWith(byId(state, "claude:work"), accounts, now)?.id;
+    };
+    const day = 24 * 60 * MIN;
+    const weekly = { id: "seven_day", usedPercent: 100, resetsAt: at(3 * day) };
+    const to = reads({ id: "five_hour", usedPercent: 100, resetsAt: at(60 * MIN) }, weekly);
+    expect(to()).toBeUndefined();
+    // Two full: the later of them counts.
+    expect(to(NOW + 60 * MIN)).toBeUndefined();
+    expect(to(NOW + 3 * day)).toBe("claude:claude");
+    // Nearly full, one model's full limit, and one with no reset given say nothing against it.
+    for (const window of [
+      { ...weekly, usedPercent: 99 },
+      { ...weekly, id: "seven_day_opus" },
+      { id: "seven_day", usedPercent: 100 },
+    ])
+      expect(reads(window)()).toBe("claude:claude");
   });
 
   const retry = { word: "Try again", send: () => {}, busy: false, error: null };

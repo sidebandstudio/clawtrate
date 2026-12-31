@@ -26,7 +26,12 @@ function setUp(file: File, content: string | Uint8Array) {
   let ids = 0;
   // The first new id is the chat's.
   const record = testRecord(path, { newId: () => (ids++ === 0 ? TASK : `id-${ids}`) });
-  const { id: botId } = createBot(botsRoot, { name: "Planner", job: "Plans.", agent: "codex" });
+  const { id: botId } = createBot(botsRoot, {
+    name: "Planner",
+    job: "Plans.",
+    agent: "codex",
+    at: 0,
+  });
   const db = new DatabaseSync(path);
   db.prepare(
     `INSERT INTO bots (id, name, picture_json, agent, permissions, created_at, status)

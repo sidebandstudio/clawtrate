@@ -6,7 +6,7 @@ import {
   type Transcript,
   type TranscriptItem,
 } from "@clawtrate/core";
-import { clockTime, daysAgo, exactDate, fullDate } from "./format.ts";
+import { clockTime, daysAgo, exactDate, fullDate, listed } from "./format.ts";
 import { nameOf as personOf } from "./others-chat-words.ts";
 
 /** The most chats one message links: the engine refuses a message whole for one more. */
@@ -17,6 +17,15 @@ export const tooManyLinks = (links: number): string | null =>
   links > MAX_LINKED_CHATS
     ? `One message can link ${MAX_LINKED_CHATS} chats. Remove ${links - MAX_LINKED_CHATS} to send it.`
     : null;
+
+/** What to do about links that can't go with a message, by the titles their chips show, or null. */
+export function goneLinksNote(titles: readonly (string | undefined)[]): string | null {
+  if (titles.length === 0) return null;
+  if (titles.length > 1)
+    return "Remove the unavailable links to send. To link other chats, type @.";
+  const named = titles[0] ? ` “${titles[0]}”` : "";
+  return `Remove the unavailable link${named} to send. To link another chat, type @.`;
+}
 
 /** What has become of a thread, on its chip: a few words, never a sentence and never cut. */
 export const THREAD_STATE_WORDS = {
@@ -111,7 +120,10 @@ export function linkReach(
     return `Sending this link may let ${reader.name} read ${chat}, including later messages.${handed ? "" : " You can unlink it."}`;
   }
   const people = new Set([first, ...more].flatMap(({ whose }) => (whose ? personOf(whose) : [])));
-  const theirs = new Intl.ListFormat("en-US").format([...people].map((name) => `${name}'s`));
+  const theirs = listed(
+    [...people].map((name) => `${name}'s`),
+    "and",
+  );
   return `Sending these links may let ${reader.name} read other bots' chats${theirs && `, also ${theirs}`}, including later messages.${handed ? "" : " You can unlink them."}`;
 }
 

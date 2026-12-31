@@ -3,10 +3,57 @@ import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { soon } from "../../engine/test/chat-service-stand-in.ts";
 import { EngineRoom } from "../src/engine-room.ts";
 import { LINES } from "../src/words.ts";
-import { ANSWER, MINUTE, talks, WRITTEN } from "./chat-both-ends.ts";
+import { ANSWER, COMMAND, MINUTE, POSTED, talks, WRITTEN } from "./chat-both-ends.ts";
 import { atDiscord, bothEnds, type Ends } from "./chat-ends.ts";
+import { APP } from "./world.ts";
 
 talks(WRITTEN);
+
+it.each(["command", "written"] as const)(
+  "#6459: after reconnect every private Discord copy gets its result once (%s)",
+  async (way) => {
+    const ends = await bothEnds();
+    const person = atDiscord(ends, way);
+    const { discord } = ends.world;
+    const { gateway } = ends.server;
+    await ends.link(person, "channel");
+    const before = person.sees("channel");
+    await person.types("Is the light on?", "channel");
+    const copies = way === "written" ? 2 : 1;
+    const card = COMMAND.card(ANSWER)[0]!;
+    if (way === "written") {
+      await soon(() => expect(person.sees("channel")).toContain(WRITTEN.ready![0]));
+      await person.presses("See it", "channel");
+      await soon(() => expect(person.sees("channel")).toContain(card));
+      await person.presses("See it", "channel");
+    }
+    await soon(() =>
+      expect(person.sees("channel").filter((line) => line === card)).toHaveLength(copies),
+    );
+    await ends.quiet();
+    const held = Promise.withResolvers<void>();
+    if (way === "written") gateway.next.push(held.promise);
+    const release = way === "written" ? held.resolve : discord.hold(`POST /webhooks/${APP}/T`);
+    onTestFinished(() => release());
+    const posts = () =>
+      (way === "written" ? gateway.asked : discord.calls).filter(
+        ({ call, body }) => call.startsWith("POST ") && body.content === ANSWER,
+      ).length;
+    await person.presses("Post", "channel");
+    await soon(() => expect(posts()).toBe(1));
+    ends.sticks("out");
+    release();
+    await soon(() => expect(ends.engine.links()?.waiting).toEqual([]));
+    expect(person.sees("channel")).toContain(card);
+    await ends.blinks();
+    const after = [...before, ANSWER, ...Array<string>(copies).fill(POSTED)].toSorted();
+    await soon(() => expect(person.sees("channel").toSorted()).toEqual(after));
+    await ends.blinks();
+    await ends.quiet();
+    expect(person.sees("channel").toSorted()).toEqual(after);
+    expect(posts()).toBe(1);
+  },
+);
 
 it("#5896: a Discord mention deleted while its thread opens starts no run", async () => {
   const ends = await bothEnds();

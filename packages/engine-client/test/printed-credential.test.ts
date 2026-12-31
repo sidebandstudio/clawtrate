@@ -14,7 +14,8 @@ import { EngineRefusal } from "../src/requests.ts";
 import { WebSocket } from "ws";
 import { excerptWithoutOwn, OWN_PIECE_CHARS } from "../src/fold/record.ts";
 import { createEngineClient, type EngineSocket, type PairedDevice } from "../src/index.ts";
-import { addDevice, testRecord } from "../../engine/test/helpers.ts";
+import { addDevice, createTask, taskIdOf, testRecord } from "../../engine/test/helpers.ts";
+import { serve } from "../../engine/test/socket.ts";
 import { AllowedList } from "../../ui/src/bots/AllowedList.tsx";
 import { bot, connected, engine, peer, stamp, until } from "./engine.ts";
 
@@ -240,6 +241,26 @@ describe("F-689: a bot that prints this device's own token for the engine", () =
 describe("F-689: an excerpt the engine cut, with this device's own token", () => {
   /** Made up, a device token's length: 43 characters. */
   const OWN = "qX7pZm-test-token-0000-made-up-ABCDEFGHIJKL";
+
+  it("#8460: Search hides the whole token beside emphasis, also when searching for a piece", async () => {
+    const token = "_X7pZm-_test_-token-0000-made-up-ABCDEFGHI_";
+    const record = testRecord();
+    const taskId = taskIdOf(createTask(record));
+    const text = `${token} Try _pear_ today. \`and\` ${token}`;
+    record.commit({ id: "send", kind: "message.send", payload: { taskId, text }, at: 2000 });
+    const { port } = await serve(record, { ownerSecret: token });
+    const me = await peer(`ws://127.0.0.1:${port}/ws`, { credential: token });
+    await until(me.client, (state) => state.tasksByBot["bot-1"]?.length);
+    const search = (query: string) => me.apply({ type: "searchMessages", query, botId: null });
+    const phrase = await search("Try pear today");
+    expect(phrase.hits.map((hit) => hit.snippet)).toEqual([
+      `${HELD_MARK} Try pear today. and ${HELD_MARK}`,
+    ]);
+    const piece = await search("test_-token");
+    expect(piece.hits).toHaveLength(1);
+    expect(showsPiece(JSON.stringify(piece), token)).toBe(false);
+    expect((await search("test-token")).hits).toHaveLength(0);
+  });
 
   it("#6512: a long saved answer keeps its spacing around hidden text at both edges", () => {
     const gap = "\t".repeat(16_384);

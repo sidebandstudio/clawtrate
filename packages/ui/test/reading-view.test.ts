@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { pillMenu, selectAllKey, stepKey } from "../src/work/ReadingBar.tsx";
 import { pagedText } from "../src/work/reading-ask.ts";
+import { shortcutKeys } from "../src/shortcut-keys.ts";
 
 const facts: Array<[string, string]> = [
   ["Name", "reviews-draft.pdf"],
@@ -30,8 +31,8 @@ describe("F-307: the reading view's title pill", () => {
     // The facts once: the title names it, so its name isn't a line again.
     expect(entries[0]).toMatchObject({ kind: "head", lines: ["Type: PDF", "Size: 861 B"] });
     expect(entries.slice(2).map((entry) => ("hint" in entry ? entry.hint : null))).toEqual([
-      "⌥⌘←",
-      "⌥⌘→",
+      shortcutKeys("⌥⌘←"),
+      shortcutKeys("⌥⌘→"),
     ]);
   });
 
@@ -80,6 +81,15 @@ describe("the page's line in a question about a file (F-307)", () => {
     ).toBe("/skill s_tide\n\nPage 3\n\nsummarise it");
     expect(pagedText("/odd one", "Page 3", { line: "/odd one", kind: "unknown" })).toBe(
       "/odd one\n\nPage 3",
+    );
+  });
+
+  it("#8470: goes between a skill and pasted code, which keeps its indent", () => {
+    const lead = { line: "/check", kind: "skill" };
+    const code = "    if ready:\n        run()";
+    expect(pagedText(`/check\n${code}`, "Page 3", lead)).toBe(`/check\n\nPage 3\n\n${code}`);
+    expect(pagedText("/check if ready:\n    run()", "Page 3", lead)).toBe(
+      "/check\n\nPage 3\n\nif ready:\n    run()",
     );
   });
 
