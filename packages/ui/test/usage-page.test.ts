@@ -12,12 +12,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { roleRefusal } from "../../engine/src/devices/roles.ts";
 import { ENGINE_NOT_AVAILABLE } from "../src/NotAvailable.tsx";
-import { costNote, Report, Status, unread, USAGE_REFUSED } from "../src/settings/UsagePage.tsx";
+import { Report, Status } from "../src/settings/UsagePage.tsx";
 import {
   bucketName,
+  chartReading,
+  accountNamer,
+  botNamer,
   costOnlyLine,
+  costNote,
+  unread,
+  USAGE_REFUSED,
   countedFromLine,
   drawnLines,
+  idleBotMissing,
   limitColumns,
   linePath,
   money,
@@ -135,6 +142,25 @@ const history = (rows: UsageHistoryRow[], more: Partial<UsageHistory> = {}): Usa
 });
 const all = { figure: "total", grouping: "account", accounts: null } as const;
 
+it("#8279: the shared chart names removed providers and deleted bots and speaks gaps, silence and zero", () => {
+  const used = history(
+    [row({ ...silent, bucket: 1, botId: null, account: "old", accountName: "Work" })],
+    { countedFrom: 1000 },
+  );
+  const report = usageReport(used, all);
+  const name = accountNamer([]);
+  const lines = drawnLines(
+    report.lines,
+    (line) => name(line.key, line),
+    () => 1,
+  );
+  expect(botNamer([])(report.bots[0]!.key)).toBe("Deleted bots");
+  const { spoken } = chartReading(lines, report.view, "total", "UTC");
+  expect(spoken(0)).toMatch(/, not counted yet$/);
+  expect(spoken(1)).toMatch(/Codex.*Work \(removed\) not reported$/);
+  expect(spoken(2)).toMatch(/Codex.*Work \(removed\) 0$/);
+});
+
 describe("#4655: what isn't known is never 0", () => {
   function shown(used: UsageHistory, input: UsageReportInput = all) {
     const report = usageReport(used, input);
@@ -225,6 +251,14 @@ describe("#4655: what isn't known is never 0", () => {
   it("#4655: a day that reported only in part keeps what it reported", () => {
     const { lines } = usageReport(history([row({}), row(silent)]), all);
     expect(lines[0]!.values[0]).toBe(1_000_000);
+  });
+
+  it("#8279: only a fully counted idle span or a bot made after the gap has a known zero", () => {
+    const partial = history([], { countedFrom: 1000, cut: 2000 });
+    expect(idleBotMissing({}, partial, false)).toBe("omitted");
+    expect(idleBotMissing({}, history([], { countedFrom: 1000 }), false)).toBe("uncounted");
+    expect(idleBotMissing({ createdAt: 2000 }, partial, false)).toBeNull();
+    expect(idleBotMissing({}, partial, true)).toBeNull();
   });
 
   it("#4655: a day before counting began is unknown for every line", () => {

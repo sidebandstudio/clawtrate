@@ -1257,13 +1257,17 @@ describe("ci.yml", () => {
       const actual: string[] = [];
       for (const [id] of group) {
         const job = workflow.jobs[id]! as Job & {
-          strategy?: { matrix: { include: { target: string }[] } };
+          strategy?: { matrix: { include: { target: string; runner: string }[] } };
         };
         if (job.strategy) {
           const matrix = job.strategy.matrix;
           expect(Object.keys(matrix)).toEqual(["include"]);
-          for (const { target } of matrix.include)
-            actual.push(job.name!.replace("${{ matrix.target }}", target));
+          for (const { target, runner } of matrix.include)
+            actual.push(
+              job
+                .name!.replace("${{ matrix.target }}", target)
+                .replace("${{ matrix.runner }}", runner),
+            );
         } else actual.push(job.name ?? id);
         // Only the PR build can opt out of a target or use fast compression.
         const definition = JSON.stringify(job)
@@ -1546,6 +1550,7 @@ describe("ci.yml", () => {
 
   it("#3202: only shards that exercise the real private preview start system Chrome", () => {
     const unit = (file: string) => needsChrome("unit", "2/8", "", () => [file]);
+    expect(unit("packages/engine/test/app-check.test.ts")).toBe(true);
     expect(unit("packages/engine/test/tools.test.ts")).toBe(true);
     expect(unit("packages/engine/test/page-preview-recovery.test.ts")).toBe(true);
     // The slow-start check uses a stand-in browser.

@@ -36,7 +36,7 @@
       - button "More agents" [expanded]
     - listitem:
       - paragraph: OpenCode
-      - paragraph: Free models, no account needed, or your own provider. Not on this Mac.
+      - paragraph: Use OpenCode without an account or with your own provider. Not on this Mac.
       - button "Set up OpenCode": Set up
     - listitem:
       - paragraph: Kiro
@@ -44,9 +44,8 @@
       - list:
         - listitem:
           - paragraph: Installing Kiro…
-          - paragraph:
-            - text: With Kiro's own installer. It keeps going if you leave this page.
-            - button "Show command"
+          - paragraph: With Kiro's own installer. It keeps going if you leave this page.
+          - group: Other ways
         - listitem:
           - paragraph: Sign in
     - listitem:

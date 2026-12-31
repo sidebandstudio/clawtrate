@@ -296,8 +296,11 @@ it("#7182: Return accepts a suggestion before New bot moves on from the name or 
   await form.close();
 });
 
-const fill = async (form: Awaited<ReturnType<Awaited<ReturnType<typeof world>>["open"]>>) => {
-  await form.type("b-name", "Moss");
+const fill = async (
+  form: Awaited<ReturnType<Awaited<ReturnType<typeof world>>["open"]>>,
+  name = "Moss",
+) => {
+  await form.type("b-name", name);
   await form.type("b-job", "Keeps the seed list.");
   await form.next();
 };
@@ -630,7 +633,7 @@ it.each([
     expect(await form.createAndAsk()).toMatchObject({ account: at.id(WORK), ranOn: WORK });
     // With a bot there, the next one starts on it too, and another can be chosen for it by hand.
     const next = await at.open();
-    await fill(next);
+    await fill(next, "Fir");
     expect(await next.checked()).toBe(WORK);
     await next.choose(SIDE);
     expect(next.shown()).toBe(SIDE);
@@ -803,4 +806,42 @@ it("#7464: New bot starts on a plan that was named before one that wasn't, and o
     startingPlan({ accounts, bindings: [] } as unknown as AccountsState, "this Mac", 1_000);
   expect(pick([claude, codex])).toBe("codex:codex");
   expect(pick([claude])).toBe("claude:claude");
+});
+
+it.each(["", "Keeps the seed list."])(
+  "#7994: New bot keeps a typed Juniper after a restart with job '%s'",
+  async (job) => {
+    const at = await world("codex");
+    await at.before();
+    const form = await at.open();
+    await form.type("b-name", "Juniper");
+    if (job) await form.type("b-job", job);
+    await form.close();
+    vi.resetModules();
+    const { takeForm } = await import("../src/bots/bot-forms.ts");
+    expect(takeForm(at.me.client.state.connection.gatewayId)).toMatchObject({
+      name: "Juniper",
+      job,
+    });
+  },
+);
+
+it("#7994: editing the job in first setup keeps a name typed in New bot through both restarts", async () => {
+  const at = await world("codex");
+  const form = await at.open();
+  await form.type("b-name", "Juniper");
+  await form.close();
+  restart(at);
+
+  // The last bot went away. First setup now opens the saved form.
+  const first = await at.open(true);
+  await first.type("b-job", OWN_JOB);
+  await first.close();
+  restart(at);
+
+  // A bot is here again, so the name field starts without a suggestion.
+  const back = await at.open();
+  expect(back.value("b-job")).toBe(OWN_JOB);
+  expect(back.value("b-name")).toBe("Juniper");
+  await back.close();
 });

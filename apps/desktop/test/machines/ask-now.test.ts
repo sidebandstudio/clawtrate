@@ -14,10 +14,14 @@ import { added } from "./stream-pc.ts";
 /** The wire to an engine: `die` keeps what is open on it open and carries nothing more there. */
 async function wire(host: string, port: () => number) {
   const open = new Set<Socket>();
+  /** Of those, the engine's own ends: what it sends. */
+  const answers = new Set<Socket>();
   /** Set while the engine is stuck: what is sent waits, on every connection. */
   let stuck = false;
   const server = createServer((app) => {
     const engine = connect(port(), host);
+    answers.add(engine);
+    engine.once("close", () => answers.delete(engine));
     for (const [from, to] of [
       [app, engine],
       [engine, app],
@@ -44,6 +48,9 @@ async function wire(host: string, port: () => number) {
       stuck = true;
       open.forEach((socket) => socket.pause());
     },
+    /** What the engine sends waits, and comes only a byte at a time, one at each `trickle`. */
+    slow: () => answers.forEach((socket) => socket.pause()),
+    trickle: () => answers.forEach((socket) => void socket.read(1)),
     free() {
       stuck = false;
       open.forEach((socket) => socket.resume());
@@ -187,22 +194,30 @@ it.each([
   const { key } = botMainConversation(id, runtime.client.state.tasksByBot[id] ?? []);
   const window = runtime.session({});
   onTestFinished(() => window.dispose());
-  line.stick();
+  if (older) line.slow();
+  else line.stick();
   await window.apply({ type: "openSession", key });
-  /** Up to a look at the connection, `wait` after the last one. */
-  const passes = (ms: number, wait = ms) => {
+  /** Up to a look at the connection, `ms` after the last one. */
+  const passes = (ms: number) => {
     now += ms;
-    waits.pass(wait);
+    waits.pass(ms);
   };
-  for (let times = 0; times < 4; times++) passes(PING_AFTER_MS);
-  expect(runtime.client.state.connection.status).toBe("connected");
-  // The 45 seconds are over: where they count, a look is due now, else with the next ping.
-  const rest = SILENT_MS % PING_AFTER_MS;
-  passes(rest);
-  expect(runtime.client.state.connection.status).toBe(older ? "connected" : "reconnecting");
-  if (!older) return line.free();
-  passes(PING_AFTER_MS - rest, PING_AFTER_MS);
-  for (let times = 0; times < 4; times++) passes(PING_AFTER_MS);
+  if (!older) {
+    for (let times = 0; times < 4; times++) passes(PING_AFTER_MS);
+    expect(runtime.client.state.connection.status).toBe("connected");
+    // The 45 seconds are over, and a look is due now.
+    passes(SILENT_MS % PING_AFTER_MS);
+    expect(runtime.client.state.connection.status).toBe("reconnecting");
+    return line.free();
+  }
+  // The chat comes whole, and nothing of it shows but the bytes that came in.
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  await settle();
+  for (let gone = 0; gone < 2 * SILENT_MS; gone += PING_AFTER_MS) {
+    line.trickle();
+    await settle();
+    passes(PING_AFTER_MS);
+  }
   expect(runtime.client.state.connection.status).toBe("connected");
   line.free();
   await shows((state) => state.transcripts[key]?.status === "ready");

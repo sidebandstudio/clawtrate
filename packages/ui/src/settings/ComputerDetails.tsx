@@ -1,6 +1,6 @@
 import { runsComputer } from "../access.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
-import { canRetryEngineCheck } from "../engine-update.ts";
+import { appUpdatesIt, canRetryEngineCheck } from "../engine-update.ts";
 import { ChevronIcon } from "../icons.tsx";
 import type { Machine } from "../setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
@@ -89,8 +89,9 @@ export function ComputerDetails({
   const app = machine.kind === "here" && connection.bundledEngine;
   const manage = machine.current && connection.canManage && runsComputer(connection);
   const failed = engineUpdate?.phase === "failed" && !engineUpdate.asked && !engineUpdate.ssh;
+  const byApp = manage && !app && failed && engineUpdate.detail === "in-app";
   const status =
-    manage && !app && engineUpdate
+    manage && !app && engineUpdate && !byApp
       ? failed
         ? { tone: "danger" as const, words: "Couldn't check for updates." }
         : engineState(state, !!reading?.engine, false)
@@ -111,6 +112,7 @@ export function ComputerDetails({
             <span className="settings-card-title other-wrap">
               {UPDATES_PAGE_WORDS.engine(version)}
             </span>
+            {byApp && <small role="status">{appUpdatesIt(connection)}</small>}
             {status && (
               <small role="status">
                 <RowState tone={status.tone}>{status.words}</RowState>

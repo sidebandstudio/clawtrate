@@ -28,6 +28,7 @@ import { CURRENT_LINK } from "./program-folder.ts";
 import { Refusal } from "./refusal.ts";
 import { shellWord } from "./shell-word.ts";
 import {
+  BLOCKED_MS,
   launcherLeads,
   PROGRAM_NAME,
   rootRefused,
@@ -41,6 +42,7 @@ import type { TrashPlace } from "./bots/trash.ts";
 import type { Computer } from "./situation.ts";
 import { KEY_GONE, KEY_UNREADABLE } from "./key-words.ts";
 import type { ComputerHost } from "./computer.ts";
+import type { ReadComputer } from "./copied.ts";
 import { logTo, startEngine, SYSTEM_CLOCK, type Engine } from "./start.ts";
 import type { StartUpdate } from "./update-calls.ts";
 import { lastUpdateJson, lastUpdateLine, type UpdateSaid } from "./update-status.ts";
@@ -184,6 +186,11 @@ export interface RunServeOptions {
   /** What lets the engine listen on the local network once a person turns it on. */
   lan?: LanSetUp;
   importFrom?: ImportFrom;
+  serial?: ReadComputer;
+  /** The port of a home that has none of its own: `DEFAULT_SERVE_PORT`, but in a test. */
+  defaultPort?: number;
+  /** How long a service's engine whose record is blocked waits before it ends to look again: `BLOCKED_MS`. */
+  blockedMs?: number;
   /**
    * This computer's `work` home: the engine in its default home, the person's own, moves its bots
    * to the computer that home joined (`StartEngineOptions.workHome`). One given `--home` doesn't.
@@ -297,6 +304,8 @@ export function servedProgram(
     : join(programRoot!, CURRENT_LINK, "bin", PROGRAM_NAME);
 }
 
+const BLOCKED_AGAIN = "The engine ends to look again at what kept it closed.";
+
 /** Starts the engine in its home and keeps it running until `stop` aborts. */
 export async function runServe(options: RunServeOptions): Promise<Serving> {
   if (options.euid === 0) throw rootRefused();
@@ -333,7 +342,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     // Its own unit's variable: the one thing that says no app holds this engine up.
     runsOnItsOwn: options.env[SERVICE_ENV] === "1",
     ...(port === undefined ? {} : { port }),
-    fixedPort: { fallback: DEFAULT_SERVE_PORT, free: portFree },
+    fixedPort: { fallback: options.defaultPort ?? DEFAULT_SERVE_PORT, free: portFree },
     agents,
     env,
     setUp,
@@ -349,6 +358,7 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     ...(options.pushUnusable && { pushUnusable: true }),
     ...(options.chat && { chat: options.chat }),
     ...(options.trash && { trash: options.trash }),
+    ...(options.serial && { serial: options.serial }),
     ...(options.update && { update: options.update }),
     stop: options.stop,
     ...(options.programRoot === undefined ? {} : { programRoot: options.programRoot }),
@@ -359,6 +369,13 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     const close = (): void => void engine.close().then(resolve, reject);
     if (options.stop.aborted) return close();
     options.stop.addEventListener("abort", close, { once: true });
+    // What blocks a start can go by itself: its service, which starts it again, has it look again.
+    if (engine.held?.why !== "blocked" || options.env[SERVICE_ENV] !== "1") return;
+    const again = setTimeout(() => {
+      options.stop.removeEventListener("abort", close);
+      engine.close().then(() => reject(new Error(BLOCKED_AGAIN)), reject);
+    }, options.blockedMs ?? BLOCKED_MS);
+    options.stop.addEventListener("abort", () => clearTimeout(again), { once: true });
   });
   options.stdout.write(
     engine.held !== undefined
@@ -1119,7 +1136,11 @@ export async function runStatus(
   }
   if (json) {
     const { port, engineId, version, sharing, devices, tunnel, lan } = status;
-    const shown = { running: true, home, port, engineId, version, sharing, devices, tunnel, lan };
+    const { copied } = status;
+    const shown = {
+      ...{ running: true, home, port, engineId, version, sharing, devices, tunnel, lan },
+      ...(copied !== undefined && { copied }),
+    };
     options.stdout.write(`${JSON.stringify({ ...shown, lastUpdate })}\n`);
     return 0;
   }
@@ -1129,8 +1150,13 @@ export async function runStatus(
       ? `Sharing is on, with ${devices} ${devices === 1 ? "device" : "devices"}.`
       : "Sharing is off.";
   const listens = `The engine ${String(status.engineId)} listens on 127.0.0.1:${String(status.port)}.`;
+  const program = options.program ?? PROGRAM_NAME;
+  const copied =
+    status.copied === undefined
+      ? ""
+      : `\nIt was copied from another computer, and its bots don't work here. If they should, run: ${program} copied here${homeFlag(values.home)}${status.copied === "asking" ? `\nIf not, run: ${program} copied not-here${homeFlag(values.home)}` : ""}`;
   options.stdout.write(
-    `${withUpdate(`${listens}\n${sharing}`, status.version as string | undefined)}\n`,
+    `${withUpdate(`${listens}\n${sharing}${copied}`, status.version as string | undefined)}\n`,
   );
   return 0;
 }
@@ -1154,8 +1180,10 @@ export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRA
   if (said.reason === "settling") {
     return `The engine ${String(version)} is starting. It has changed its record for the new version and opens to apps in a few seconds.\n`;
   }
-  const told = typeof detail === "string" && detail !== "" ? detail : "it ended before it said why";
-  const why = /[.!?]$/.test(told) ? told : `${told}.`;
+  const named = typeof detail === "string" && detail !== "";
+  const told = named ? detail : "it ended before it said why";
+  const whole = /[.!?]$/.test(told);
+  const why = whole ? told : `${told}.`;
   // A start after a hold tries again: for an engine its service runs, `service install` restarts
   // it. One started any other way has no command that does, so none is said.
   const again =
@@ -1163,15 +1191,30 @@ export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRA
       ? ` To try again once the cause is fixed, run \`${program} service install\`.`
       : "";
   const back = ` To go back to the version before, run \`${program} update --back\`.`;
+  if (said.why === "blocked") {
+    // Nothing is decided yet, and the version before would meet the same: no way back is named.
+    const next =
+      service === true
+        ? " It tries again by itself every five minutes."
+        : " Once that is fixed, start it again.";
+    return `The engine ${String(version)} is not open to apps. ${why} Your record is safe, and the engine is staying closed until it can go on.${next}\n`;
+  }
   if (said.why === "no-copy") {
-    return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and has changed nothing.${again}${back}\n`;
+    // An engine from before said an error's code alone, or a part of a sentence.
+    const [inside, after] = !named ? ["", ""] : whole ? ["", ` ${told}`] : [` (${told})`, ""];
+    return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it${inside}, so it is staying closed and the update wasn't installed.${after}${again}${back}\n`;
   }
   if (copyGone === true) {
     // The version before can't read the record as it is, so `update --back` is refused, and `update`
-    // finishes the switch to this version before it looks for another: neither is a way out.
-    return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used. The record is still there, changed for ${String(version)}, and the version before can't read it. The last failure: ${why}${again} If it still can't start, install a newer version once there is one.\n`;
+    // finishes the switch to this version before it looks for another: neither is a way out for one
+    // its service runs.
+    const newer =
+      service === true
+        ? ""
+        : " If it still can't start, install a newer version once there is one.";
+    return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used. The record is still there, changed for ${String(version)}, and the version before can't read it. The last failure: ${why}${again}${newer}\n`;
   }
-  return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${why}${again}${back}\n`;
+  return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed. Its record was put back. The last failure: ${why}${again}${back}\n`;
 }
 
 /**
@@ -1290,6 +1333,22 @@ export async function runLanOff(options: ControlCommandOptions): Promise<void> {
   const where = placeOf(home, values.home, options);
   await ask(where, { request: "lan-off" }, (reason) => new Refusal(reason, "lan"));
   options.stdout.write("The engine no longer listens on the local network.\n");
+}
+
+/**
+ * `copied here` or `copied not-here`: whether the bots of an engine that was copied to this computer
+ * work on it. For an engine with no window; the app asks the same.
+ */
+export async function runCopied(options: ControlCommandOptions, here: boolean): Promise<void> {
+  const values = parseControlArgs(options.argv, false);
+  const home = homeOf(values.home, options.personHome);
+  const where = placeOf(home, values.home, options);
+  await ask(where, { request: "copied", here }, (reason) => new Refusal(reason, "failed"));
+  options.stdout.write(
+    here
+      ? "The bots work on this computer now. What came due before is shown as missed.\n"
+      : `The bots don't work on this computer. To change that, run: ${options.program ?? PROGRAM_NAME} copied here${homeFlag(values.home)}\n`,
+  );
 }
 
 /** Turns sharing off: every device is let go. */

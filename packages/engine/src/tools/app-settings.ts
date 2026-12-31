@@ -39,6 +39,8 @@ const installs =
   "installs by itself once that Mac is idle. The person can also restart sooner in " +
   `${APP_UPDATES_PLACE} there.`;
 
+const manualRestart = `The person can check ${APP_UPDATES_PLACE} there and restart if offered.`;
+
 /** Every sentence of these tools. A name in them is the app's, as the engine checked it. */
 export const APP_SETTINGS_TOOL_WORDS = {
   notAsked: `You can change this only when the person asks you to in the chat. ${NOTHING}`,
@@ -110,18 +112,16 @@ export const APP_SETTINGS_TOOL_WORDS = {
     `Clawtrate ${version} is out, but ${on(device)} can't download it itself. ` +
     `${APP_UPDATES_PLACE} there says more.`,
   started: (said: string, byItself = false) =>
-    `${said} The task shows a line saying so. Once it is downloaded, ` +
-    (byItself
-      ? `it ${installs}`
-      : `only the person can restart to update: the button is in ${APP_UPDATES_PLACE} there.`) +
+    `${said} The task shows a line saying so. ` +
+    (byItself ? `Once it is downloaded, it ${installs}` : manualRestart) +
     " Nothing tells you when it is ready.",
   downloading: (version: string | undefined, device: string | undefined) =>
     `Clawtrate ${version} is being downloaded on ${at(device)} already.`,
+  // A manual download may already be with the installer, even when the handoff is unconfirmed.
   ready: (version: string | undefined, device: string | undefined, byItself = false) =>
-    `Clawtrate ${version} is ready on ${at(device)}. ` +
-    (byItself
-      ? `It ${installs}`
-      : `Only the person can restart to update: the button is in ${APP_UPDATES_PLACE} there.`),
+    byItself
+      ? `Clawtrate ${version} is ready on ${at(device)}. It ${installs}`
+      : `Clawtrate ${version} was downloaded on ${at(device)}. ` + manualRestart,
   updateFailed: (device: string | undefined) =>
     `That didn't work on ${at(device)}. ${APP_UPDATES_PLACE} there says why.`,
   updateBusy: (device: string | undefined) =>

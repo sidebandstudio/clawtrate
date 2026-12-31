@@ -228,8 +228,8 @@ export interface MoveHost {
   /** Clawtrate quits, or the Mac shuts down: nothing is asked, said or moved any more. */
   ending(): boolean;
   /**
-   * Asks before a bot at work is stopped, and not again about the same bots. `asks` is called just
-   * before it does.
+   * Asks before stopping bots or losing unsaved work, once for the same work.
+   * Calls `asks` just before showing the question.
    */
   mayGo(asks?: () => void): boolean;
   /** Shows that it moves, where no window says so, and gives what takes that away. */

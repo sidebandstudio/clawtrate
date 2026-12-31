@@ -627,6 +627,7 @@ describe("bots on another computer", () => {
               payload.mailFiles,
               payload.t3Code,
               payload.drafts,
+              payload.limitIn,
             ];
           send(data);
         };
@@ -637,8 +638,8 @@ describe("bots on another computer", () => {
     await connectedTo(runtime, "studio");
     expect(dialled).toHaveLength(2);
     expect(said).toEqual([
-      [true, true, true, true, true],
-      [true, true, true, true, true],
+      [true, true, true, true, true, true],
+      [true, true, true, true, true, true],
     ]);
   });
 

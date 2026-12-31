@@ -63,7 +63,10 @@ const TYPE_WORDS: Record<AppFieldType, string> = {
   choice: "one of its choices",
 };
 
-const FITS: Record<AppFieldType, (value: unknown, field: Pick<AppField, "options">) => boolean> = {
+export const FITS: Record<
+  AppFieldType,
+  (value: unknown, field: Pick<AppField, "options">) => boolean
+> = {
   text: (value) =>
     typeof value === "string" &&
     value.length <= APP_TEXT_MAX_CHARS &&

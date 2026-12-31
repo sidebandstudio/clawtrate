@@ -108,7 +108,7 @@ function setUp(wrap: (store: FileStore) => FileStore = (store) => store) {
     VALUES ('bot-2', 'Two', 'null', 'codex', 'full', 0, 'ready')`);
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot);
-  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex" });
+  createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex", at: 0 });
   const folder = join(botsRoot, "bot-1");
   const put = (file: string, content: string | Uint8Array, mode = 0o644) => {
     mkdirSync(join(folder, file, ".."), { recursive: true });
@@ -358,15 +358,18 @@ describe("shared skills", () => {
     expect(swept).toBe(2);
     let cleaned = 0;
     const rows = record.libraryRows();
-    const busy = Object.assign(Object.create(record) as typeof record, {
-      libraryRows: () => ({
-        ...rows,
-        clean() {
-          cleaned++;
-          throw new Error("busy");
-        },
-      }),
-    });
+    const busy = Object.create(record, {
+      isOpen: { get: () => record.isOpen },
+      libraryRows: {
+        value: () => ({
+          ...rows,
+          clean() {
+            cleaned++;
+            throw new Error("busy");
+          },
+        }),
+      },
+    }) as typeof record;
     const store = createFileStore(home, { under: "library" });
     const library = createLibrary({ record: busy, botsRoot, store, now: () => 0 });
     onTestFinished(() => library.close());

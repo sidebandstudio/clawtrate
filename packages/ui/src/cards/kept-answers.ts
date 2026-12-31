@@ -30,8 +30,12 @@ export function keptAnswers<T extends object>(
     }
   };
   return {
-    get(key: string, shared = false): T | undefined {
-      const latest = read(key, shared);
+    /**
+     * With `shared` given, as a card opens, what storage has now: another window may have typed
+     * since. True keeps the parts only this window holds. Left out, what this window last showed.
+     */
+    get(key: string, shared?: boolean): T | undefined {
+      const latest = read(key, shared !== undefined);
       const pending = shared && unkeptParts(at(key));
       if (!pending) return latest;
       const here = Object.entries(read(key, false) ?? {}).filter(([id]) => pending.has(id));

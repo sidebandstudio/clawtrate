@@ -12,6 +12,7 @@
 // is shown: "Last seen working" while the connection is lost. Pure, so the unit tests cover it.
 
 import {
+  actionWords,
   BOT_MESSAGE_TOOL,
   GATEWAY_CUT_NOTE,
   OVERSIZED_PLACEHOLDER,
@@ -144,6 +145,7 @@ type Tone = "accent" | "warn" | "danger" | null;
 
 /** What came back on an open card: the recipient's live status, its reply, or a sentence. */
 export type CameBack =
+  | { kind: "requests"; ask: { botId: string; taskKey: string; runId: string } }
   | { kind: "live"; who: Bot; phrase: string }
   | { kind: "reply"; who: Bot; at: string; text: string }
   | { kind: "note"; who: Bot | null; name: string; text: string; error: string | null };
@@ -214,7 +216,8 @@ export type MessagedEnv = {
   /** The connection is lost: live work reads as last seen. */
   lost: boolean;
   /** Whether this phone's task list holds a task. */
-  listed: (botId: string, key: string) => boolean;
+  /** Null while the list can't say yet. */
+  listed: (botId: string, key: string) => boolean | null;
   mainKey?: (botId: string) => string | null;
   approvals: ApprovalCard[];
   questions: QuestionCard[];
@@ -243,7 +246,8 @@ function openIn(
 ): OpenIn | null {
   if (!target) return null;
   const main = env.mainKey?.(target.botId) === target.key;
-  if (!main && !env.listed(target.botId, target.key)) return { line: NOT_LISTED_LINE };
+  const listed = main || env.listed(target.botId, target.key);
+  if (!listed) return listed === null ? null : { line: NOT_LISTED_LINE };
   return {
     label: `Open in ${name}`,
     spoken: `Open this message in ${name}'s ${main ? "conversation" : "task"}`,
@@ -258,6 +262,7 @@ export function messagedView(
   step: Step | undefined,
   run: Run | undefined,
   env: MessagedEnv,
+  waiting = false,
 ): MessagedView {
   const key = botMessageKey(card);
   const recipientId = card.recipient.agentId;
@@ -270,18 +275,27 @@ export function messagedView(
   const recipient = recipientName(card, env.bots);
   const recipientBot = named(botFor(env.bots, recipient.id, recipient.name), env);
   const sender = named(env.bot ?? botFor(env.bots, null, "The bot"), env);
-  const [mark, word, tone] = MESSAGED_STATES[key];
+  const [mark, word, tone] = MESSAGED_STATES[waiting ? "recipient-waiting" : key];
   // The call's payload is kept whole or not at all (`isMessagedStep`), so its texts aren't cut; an
   // error may be the step's own, which core may have cut, so it is scrubbed as a run's ending is.
   const text = card.text === null ? null : scrub(card.text, env);
   const error = card.error === null ? null : scrub(card.error, env, true);
   const first = firstOf(text, env);
-  const shown = env.lost && LIVE_STATES.has(key) ? `Last seen ${word.toLowerCase()}` : word;
+  const shown = waiting
+    ? actionWords.STATE_WORDS.waitingForYou
+    : env.lost && LIVE_STATES.has(key)
+      ? `Last seen ${word.toLowerCase()}`
+      : word;
   // The engine's call (`Step.messaged`) gave neither the message nor a reply, as the desktop's card.
   const engine = step?.messaged !== undefined;
-  const onlyTask = engine && text === null && card.reply === null;
+  const onlyTask = engine && !waiting && text === null && card.reply === null;
   let back: CameBack;
-  if (key === "working") {
+  if (waiting && target && card.recipientRunId) {
+    back = {
+      kind: "requests",
+      ask: { botId: target.botId, taskKey: target.key, runId: card.recipientRunId },
+    };
+  } else if (key === "working") {
     const at = recipientPhrase(env.transcripts, card.recipient.sessionKey, card.recipientRunId);
     const phrase = at === null ? null : scrub(at, env, true);
     back = {

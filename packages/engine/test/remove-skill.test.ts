@@ -478,7 +478,7 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
 
   it("#3873, #7434: a skill the person shares with it is theirs to turn off, where the bot says, and stays", async () => {
     expect(W.shared("invoices")).toBe(
-      "invoices is a shared skill. The person turns it off for you in Settings › Skills. Nothing was changed.",
+      "invoices is a shared skill. Only the person can turn it off for you. Nothing was changed.",
     );
     const e = await engineWith();
     await e.call("library.share", {
@@ -489,7 +489,12 @@ describe("#3873: a bot removes its own skill when the person asks", () => {
       [BACK, back("invoices")],
     ] as const) {
       e.plays[said] = [play];
-      expect(await e.told(said)).toBe(W.shared("invoices"));
+      const told = String(await e.told(said));
+      expect(told.split("\n")[0]).toBe(W.shared("invoices"));
+      // The bot is given the link to that very switch.
+      expect(told).toMatch(
+        /\[Open Shared skill\]\(clawtrate-setting:shared-skill\/[^/]+\/[^/]+\/invoices\)$/,
+      );
     }
     expect(e.has("invoices")).toBe(true);
     expect(lines(await e.now())).toEqual([]);

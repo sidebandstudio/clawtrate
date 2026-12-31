@@ -11,8 +11,11 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { extraEntry, keepEntry } from "../src/apps/entry-copy.ts";
 import {
+  appWritesToDelete,
   drawApp,
+  forgetConfirmedWrites,
   openAlready,
   openApp,
   pendingAppWrites,
@@ -194,14 +197,14 @@ describe("the apps open in a window", () => {
   it("#7032: a full queue never discards another window's waiting edit", async () => {
     values = [];
     const prefix = `clawtrate.app-writes.eng.${id}:`;
-    for (let n = 0; n <= 100; n++) {
+    for (let n = 0; n <= 200; n++) {
       const entry = { id: String(n), change: { values: [["name", String(n)]] } };
       kept.set(prefix + n, JSON.stringify(entry));
     }
     const app = await open();
     await settled();
-    expect(app.session.state.unsaved).toBe(100);
-    expect(kept.size).toBe(101);
+    expect(app.session.state.unsaved).toBe(200);
+    expect(kept.size).toBe(201);
     app.stop();
   });
 
@@ -1090,4 +1093,16 @@ it("#7132: only a saved app with changes allowed points to What changed for a de
   expect(bar(true, true)).toContain("Discard");
   expect(bar(false, true)).not.toContain("What changed");
   expect(bar(true, false)).not.toContain("What changed");
+});
+
+it("#8450: Delete for good forgets the saved entry it counted, also beside an unsaved edit of it", () => {
+  const key = "clawtrate.app-writes.eng.purged:1";
+  const entry = (text: string) => JSON.stringify({ id: "1", change: { values: [["note", text]] } });
+  keepEntry(key, entry("mine"), entry("first"));
+  localStorage.setItem(key, entry("theirs"));
+  const counted = appWritesToDelete("eng", "purged");
+  expect([...counted.values()]).toEqual([entry("theirs")]);
+  forgetConfirmedWrites(counted);
+  expect(localStorage.getItem(key)).toBeNull();
+  expect(extraEntry(key)?.value).toBe(entry("mine"));
 });

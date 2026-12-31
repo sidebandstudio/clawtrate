@@ -299,6 +299,8 @@ export const initialRoutinesState: RoutinesState = {
 };
 
 export type RoutineRun = {
+  /** The local subscription the engine says could not sign in. */
+  signIn?: string;
   jobId: string;
   runId: string | null;
   runAt: number;

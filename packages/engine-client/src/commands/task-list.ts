@@ -139,7 +139,11 @@ function archived(task: Task): ArchivedTask {
 export const TASK_LIST_COMMANDS = {
   async renameTask(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("task.rename", { taskId: command.key, title: taskLabel(command.label) });
+    await client.command("task.rename", {
+      taskId: command.key,
+      title: taskLabel(command.label),
+      ...(command.seen !== undefined && { seen: command.seen }),
+    });
   },
   // The engine sends the shell of its commit before this answer, unless an earlier one is still on
   // its way: a new name is listed by now, or by the shell after that one.
@@ -183,7 +187,13 @@ export const TASK_LIST_COMMANDS = {
       return;
     }
     heldTo(client, command.stamp);
-    await client.command("task.mark", { taskId: command.key, unread: command.unread });
+    // Sent again after a reconnect, it reads only what the person had seen.
+    const seen = command.unread ? undefined : listed(client, command.key);
+    await client.command("task.mark", {
+      taskId: command.key,
+      unread: command.unread,
+      ...(seen && { ifMarkedAt: seen.unreadMarker ?? null, readThrough: seen.readThrough }),
+    });
   },
   async waitingToSettle({ key, stamp }, { client }) {
     heldTo(client, stamp);
@@ -326,6 +336,9 @@ export const TASK_LIST_COMMANDS = {
     return {
       answers: answers.map((answer) => ({
         ...answer,
+        ...(answer.title !== undefined && {
+          title: titleOf(client.hideOwnExcerpt(answer.title)),
+        }),
         ...(answer.archivedTitle !== undefined && {
           archivedTitle: titleOf(client.hideOwnExcerpt(answer.archivedTitle)),
         }),
@@ -367,22 +380,22 @@ export const TASK_LIST_COMMANDS = {
     const bots = new Set(client.state.bots.map((bot) => bot.id));
     if (command.settled && command.botId === null && command.after === undefined) {
       const named = await read(
-        { text: command.query, limit: MAX_ARCHIVED_LISTED },
+        {
+          text: command.query,
+          limit: MAX_ARCHIVED_LISTED,
+          ...(command.settledAfter && { after: command.settledAfter }),
+        },
         "tasks.archived",
       ).catch((error: unknown) => {
         // An older engine looks for none by name.
-        if (error instanceof EngineRefusal) return { tasks: [] };
+        if (!command.settledAfter && error instanceof EngineRefusal) return { tasks: [] };
         throw error;
       });
-      found.settled = (named as { tasks: Task[] }).tasks
-        .filter((task) => bots.has(task.botId))
-        .map(archived);
+      const { tasks, next } = named as { tasks: Task[]; next?: SearchedTo | null };
+      found.settled = tasks.filter((task) => bots.has(task.botId)).map(archived);
+      if (next) found.settledNext = next;
+      if (command.settledAfter) return found;
     }
-    // The list holds every task that is not archived: a hit in any other is left out and counted,
-    // but for one the engine says is archived when those are asked for too.
-    const shown = new Set(
-      Object.values(client.state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
-    );
     const excluded = new Set<string>();
     let after: SearchedTo | null = command.after ?? null;
     for (let pages = 1; ; pages += 1) {
@@ -392,6 +405,12 @@ export const TASK_LIST_COMMANDS = {
         limit: MESSAGE_SEARCH_LIMIT - found.hits.length,
         ...(after === null ? {} : { after }),
       })) as { hits: Hit[]; next: SearchedTo | null; quick?: true };
+      // The list holds every task that is not archived: a hit in any other is left out and counted,
+      // but for one the engine says is archived when those are asked for too, and one of a list still
+      // on its way.
+      const shown = new Set(
+        Object.values(client.state.tasksByBot).flatMap((tasks) => tasks.map((task) => task.key)),
+      );
       for (const hit of hits) {
         const role = ROLES[hit.role];
         if (role === undefined) continue;
@@ -399,7 +418,8 @@ export const TASK_LIST_COMMANDS = {
         if (command.settled && hit.archived && hit.cantChange) continue;
         const settled =
           !shown.has(hit.taskId) && command.settled && hit.archived && bots.has(hit.botId);
-        if (!shown.has(hit.taskId) && !settled) {
+        const toCome = client.state.discovery.partial && !hit.archived && bots.has(hit.botId);
+        if (!shown.has(hit.taskId) && !settled && !toCome) {
           excluded.add(hit.taskId);
           continue;
         }

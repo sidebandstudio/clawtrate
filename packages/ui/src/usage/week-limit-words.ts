@@ -21,6 +21,7 @@ export const WEEK_LIMIT_WORDS = {
   remove: "Remove limit",
   save: "Save changes",
   cancel: "Cancel",
+  weekly: "Weekly limit",
   title: (bot: string) => `Limit ${bot}`,
   week: "Current week",
   /** What the week and the limit count, whichever subscription Usage shows. */
@@ -193,7 +194,7 @@ export function limitRow(name: string, limit: WeekLimit | null, week: BotWeek | 
         ? "Limit reached"
         : limit.until !== undefined
           ? WEEK_LIMIT_WORDS.once
-          : "Weekly limit",
+          : WEEK_LIMIT_WORDS.weekly,
     line: `${week ? `${atLeast(week)}${shortCount(week.used)} of ${tokens}` : `Up to ${tokens}`} tokens ${WEEK_LIMIT_WORDS.across} · ${does}`,
     paused,
   };

@@ -140,6 +140,42 @@ const { NOT_KEPT } = await import("../src/bots/page-drafts.ts");
 const { SKILLS_WORDS: W } = await import("../src/settings/skills-words.ts");
 const GIVE = giveButton("file", "Ada");
 
+it.each(["clear", "keep"])(
+  "#8353: both windows can correct files independently across a restart (%s)",
+  async (action) => {
+    const s = await ada();
+    const { clearFile } = await import("../src/bots/knowledge-words.ts");
+    const one = await s.open("knowledge");
+    s.restart();
+    const two = await s.open("knowledge");
+    await one.pick("beds.txt", "Beans.");
+    await one.type("Broad beans.");
+    await one.close();
+    await two.pick("pond.txt", "Fish.");
+    await two.type("Goldfish.");
+    if (action === "clear") {
+      await two.press(clearFile("pond.txt"));
+      await two.press("Clear file");
+    }
+    await two.close();
+    s.restart();
+    const page = await s.open("knowledge");
+    expect(page.typed()).toBe("Broad beans.");
+    expect(page.text()).toContain("beds.txt");
+    if (action === "keep") {
+      await page.press("Next draft");
+      expect(page.text()).toContain("pond.txt");
+      expect(page.typed()).toBe("Goldfish.");
+      await page.press(GIVE);
+      await page.until(() => page.typed() === "");
+      await page.close();
+      s.restart();
+      expect((await s.open("knowledge")).typed()).toBe("Broad beans.");
+    }
+    expect(isKept("Goldfish.")).toBe(false);
+  },
+);
+
 it("#5912: a correction to a picked file is there after a restart, with its file, until it is given", async () => {
   const s = await ada();
   let page = await s.open("knowledge");

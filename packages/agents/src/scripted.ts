@@ -108,6 +108,8 @@ export type ScriptStep =
       readonly unheld?: readonly string[];
       readonly unheldTools?: readonly string[];
     }
+  /** Compacts its conversation, as a program does as its context fills up. */
+  | { readonly type: "compacted" }
   /** Says something of itself: a warning, or a tool server that did not start. */
   | { readonly type: "notice"; readonly notice: NoticeEvent["notice"] }
   /**
@@ -444,6 +446,8 @@ class ScriptedSession implements AgentSession {
         this.#emit({ type: "commands", commands: step.commands });
       } else if (step.type === "tools") {
         this.#emit(step);
+      } else if (step.type === "compacted") {
+        this.#emit({ ...this.#state, compacted: true });
       } else if (step.type === "notice") {
         this.#emit({ type: "notice", notice: step.notice });
       } else if (step.type === "tool") {

@@ -80,6 +80,20 @@ describe("a connection that died and still looks open", () => {
     expect(me.sockets).toHaveLength(3);
   });
 
+  it("#5870: after a wake it is made again as soon as the engine answers beside it, ahead of the wake's own 10 seconds", async () => {
+    const { address } = await engine([]);
+    const me = await peerOn(address);
+    die(me);
+    me.client.afterWake();
+    me.client.askNow();
+    me.clock.advance(ASK_MS);
+    await opened(me, 1);
+    await settle();
+    expect(status(me)).toBe("connected");
+    me.clock.advance(BESIDE_MS);
+    expect(status(me)).toBe("reconnecting");
+  });
+
   it("#5870: asked by a wake, a new network and a Send at once, it is asked once", async () => {
     const { address } = await engine([]);
     const me = await peerOn(address);
@@ -377,13 +391,16 @@ describe("a connection that is slow, not dead", () => {
     expect(me.sockets).toHaveLength(1);
   });
 
-  it("#5870: where only an engine that sends pieces is let go for its silence, a chat of an older one has all the time it takes", async () => {
+  it("#5870: a chat of an older engine has all the time it takes while it keeps coming in", async () => {
     const { address } = await engine(TURNS);
     const [first] = await chats(await peerOn(address));
-    const me = await peerOn(address, { ...older, liveness: "pieces" });
+    const me = await peerOn(address, older);
     me.hold.when = () => true;
     await me.apply({ type: "openSession", key: first });
-    await pass(me, 3 * SILENT_MS);
+    for (let gone = 0; gone < 3 * SILENT_MS; gone += 5_000) {
+      me.arrived.bytes += 1_000;
+      await pass(me, 5_000);
+    }
     expect(status(me)).toBe("connected");
     me.hold.when = null;
     for (const { deliver } of me.hold.frames.splice(0)) deliver();
@@ -391,9 +408,29 @@ describe("a connection that is slow, not dead", () => {
     expect(me.sockets).toHaveLength(1);
   });
 
-  it("#5870: there, a dead connection to an older engine is still noticed by a small message, in seconds", async () => {
+  it("#5870: while anything still comes in on it, it is kept", async () => {
+    const { address } = await engine([]);
+    const me = await peerOn(address);
+    die(me);
+    me.client.askNow();
+    for (let times = 0; times < 3; times++) {
+      me.arrived.bytes += 1_000;
+      me.clock.advance(ASK_MS);
+      expect(me.sockets).toHaveLength(1);
+    }
+    me.clock.advance(ASK_MS);
+    await opened(me, 1);
+    await settle();
+    // The rest of what was on its way comes only now.
+    me.arrived.bytes += 1_000;
+    me.clock.advance(BESIDE_MS);
+    expect(status(me)).toBe("connected");
+    await me.sockets[1]!.closed;
+  });
+
+  it("#5870: a dead connection to an older engine is still noticed by a small message, in seconds", async () => {
     const { address } = await engine(TURNS);
-    const me = await peerOn(address, { ...older, liveness: "pieces" });
+    const me = await peerOn(address, older);
     const [first] = await chats(me);
     die(me);
     void send(me, first, "Water the roses");
@@ -402,16 +439,6 @@ describe("a connection that is slow, not dead", () => {
     await opened(me, 1);
     await settle();
     me.clock.advance(BESIDE_MS);
-    expect(status(me)).toBe("reconnecting");
-  });
-
-  it("#5870: there, an engine that sends pieces is let go after 45 seconds of silence", async () => {
-    const { address } = await engine([]);
-    const me = await peerOn(address, { liveness: "pieces" });
-    die(me);
-    await pass(me, SILENT_MS - 5_000);
-    expect(status(me)).toBe("connected");
-    await pass(me, 5_000);
     expect(status(me)).toBe("reconnecting");
   });
 });

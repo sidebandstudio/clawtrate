@@ -618,6 +618,83 @@ describe.runIf(process.platform === "darwin")("the speech helper's words, on sta
   });
 
   it.each([
+    [
+      "words, a pause and more words",
+      ["words Water the", "ended Water the beds.", "words Then", "words Then weed them"],
+      ["final Then weed them."],
+      "Water the beds. Then weed them.",
+    ],
+    [
+      "a pause and nothing after it",
+      ["words Water the beds", "ended Water the beds"],
+      ["final Water the beds."],
+      "Water the beds.",
+    ],
+    [
+      "two pauses",
+      ["ended Water the beds.", "words Weed", "ended Weed them.", "words Rest"],
+      ["final Rest."],
+      "Water the beds. Weed them. Rest.",
+    ],
+    ["the same word on each side", ["ended No", "words No"], ["final No."], "No No."],
+    [
+      "a number written another way as it settles",
+      ["ended I have twenty dollars"],
+      ["final I have $20."],
+      "I have $20.",
+    ],
+    [
+      "a word heard anew as it settles",
+      ["ended Meet me their at noon"],
+      ["final Meet me there at noon."],
+      "Meet me there at noon.",
+    ],
+    [
+      "Chinese with a word heard anew",
+      ["ended 请给花园浇水"],
+      ["final 请给公园浇水。"],
+      "请给公园浇水。",
+    ],
+    [
+      "new words that come at once as the last",
+      ["ended I have eggs in the fridge."],
+      ["final We need some milk."],
+      "I have eggs in the fridge. We need some milk.",
+    ],
+    [
+      "a question mark after the pause",
+      ["ended Do you have milk", "words ?"],
+      ["final ?"],
+      "Do you have milk?",
+    ],
+    [
+      "a comma after the pause",
+      ["ended Milk", "words , eggs"],
+      ["final , eggs and bread."],
+      "Milk, eggs and bread.",
+    ],
+    ["Japanese", ["ended コーヒー", "words を"], ["final をください。"], "コーヒーをください。"],
+    [
+      "a system that keeps the words before the pause",
+      ["ended Water the beds.", "words Water the beds then"],
+      ["final Water the beds, then weed them."],
+      "Water the beds, then weed them.",
+    ],
+    [
+      "Chinese",
+      ["ended 请给花园浇水。", "words 然后"],
+      ["final 然后休息。"],
+      "请给花园浇水。然后休息。",
+    ],
+  ])(
+    "#8554: a pause while dictating loses nothing said before it: %s",
+    async (_, before, after, words) => {
+      const { lines } = await script(["ready", ...before], after);
+      expect(lines.at(-1)).toEqual({ final: words });
+    },
+  );
+
+  it.each([
     ["words heard", ["words Tomorrow"], [], [{ words: "Tomorrow" }]],
     ["nothing heard", [], [], []],
     [

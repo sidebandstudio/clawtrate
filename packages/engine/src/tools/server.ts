@@ -30,6 +30,8 @@ import type {
   ServerNotification,
   ServerRequest,
 } from "@modelcontextprotocol/sdk/types.js";
+import { settingIn } from "../setting-refusal.ts";
+import { settingLink } from "./setting-link.ts";
 import { ENGINE_VERSION } from "../version.ts";
 import type { EngineRecord } from "../record.ts";
 import {
@@ -364,6 +366,7 @@ export interface ToolEndpointOptions {
   home: string;
   /** The file a call from a machine names there, by the word its home put with it (`remote.ts`). */
   offered?: (word: string) => OfferedFile | undefined;
+  takesBotFiles?: ToolContext["takesBotFiles"];
   /** The store in `home`, when the engine shares it; else the endpoint opens it. */
   files?: FileStore;
   clock?: { now(): number };
@@ -739,6 +742,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ...(options.skills === undefined ? {} : { skills: options.skills() }),
     botsRoot,
     ...(grant.elsewhere && { elsewhere: true }),
+    ...(options.takesBotFiles && { takesBotFiles: options.takesBotFiles }),
     ...(grant.work && { work: true }),
     asksChanges: grant.asksChanges,
     profile: join(options.home, PROFILE_FOLDER),
@@ -749,13 +753,18 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     sweepFiles,
     signal,
     commit,
-    refusal: (kind, payload) =>
-      record.refusal({
+    refusal: (kind, payload) => {
+      const why = record.refusalOf({
         id: `${REPORT_ID_PREFIX}tool:${randomUUID()}`,
         kind,
         payload,
         at: clock.now(),
-      }),
+      });
+      if (!why) return undefined;
+      const setting = settingIn(why.refusedDetail);
+      if (setting) throw new ToolRefusal(why.refused, { setting });
+      return why.refused;
+    },
     waitsFor: (work) => waiting(call, work),
     nextEvent: (match) =>
       waiting(
@@ -996,6 +1005,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         let refused: true | undefined;
         let refusedFiles: FilesRefused | undefined;
         let forPerson: string | undefined;
+        let advice: string | undefined;
         let isError = false;
         const settled = grant.elsewhere ? undefined : saysUnderWay(extra);
         const notHandedOff = () => {
@@ -1127,6 +1137,8 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             ...(unheld && { unheld }),
           });
           keepChanges(record, botsRoot, before, { turnId });
+          if (typeof result !== "string" && result.setting)
+            advice = settingLink(record.engineId, context.botId, result.setting);
           ({ text, startedTaskId, png, title, existed, placed, forPerson } =
             typeof result === "string" ? { text: result } : result);
         } catch (error) {
@@ -1136,6 +1148,10 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             title = error.title;
             placed = error.placed;
             forPerson = error.forPerson;
+            advice = error.setting
+              ? settingLink(record.engineId, context.botId, error.setting)
+              : error.advice;
+            if (advice) forPerson ??= text;
             // It refuses only before it starts a task, so the message went to no bot. When that is
             // how its card ended, the card says it.
             if (tool === messageBot && !(error instanceof NotAllowed)) {
@@ -1195,6 +1211,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
         return {
           content: [
             { type: "text" as const, text },
+            ...(advice ? [{ type: "text" as const, text: advice }] : []),
             ...started,
             ...(png ? [{ type: "image" as const, mimeType: "image/png", data: png }] : []),
           ],

@@ -177,6 +177,22 @@ it.each<[string, string[][], TypedField[], boolean]>([
   expect(store.left(placeOf("t1"))).toEqual(listed ? typed : undefined);
 });
 
+it("#8196: a page tells its place whether a new start drops what was typed, also as it comes back", () => {
+  const onTyped = vi.fn();
+  const page = open(placeOf("t1"), "1", { onTyped });
+  const rain: TypedField[] = [["Rain", "On", true]];
+  store.typed(page, rain, rain);
+  expect(onTyped).toHaveBeenLastCalledWith(rain, rain);
+  store.edited(page, true);
+  store.detach(page);
+  const back = vi.fn();
+  expect(open(placeOf("t1"), "1", { onTyped: back })).toBe(page);
+  expect(back).toHaveBeenLastCalledWith(rain, rain);
+  store.typed(page, []);
+  expect(back).toHaveBeenLastCalledWith([], []);
+  expect(onTyped).toHaveBeenCalledTimes(1);
+});
+
 it("#7990: saved out of sight, or given up, a page leaves nothing", () => {
   const page = type(placeOf("t1"), "beans");
   store.detach(page);
@@ -361,12 +377,12 @@ it("#7993: a trimmed save matches a copy across designs regardless of a choice, 
 });
 
 it("#7993: the copy limit keeps the oldest and newest entries whole and says it is full", () => {
-  for (let i = 0; i < 100; i++) store.entry(garden, note(String(i)))("Full");
+  for (let i = 0; i < 200; i++) store.entry(garden, note(String(i)))("Full");
   expect(store.full(garden)).toBe(true);
   store.entry(garden, note("one too many"))("Full");
   expect(store.refused(garden)?.[0]?.fields).toEqual(note("0"));
-  expect(store.refused(garden)).toHaveLength(100);
-  expect(store.refused(garden)?.at(-1)?.fields).toEqual(note("99"));
+  expect(store.refused(garden)).toHaveLength(200);
+  expect(store.refused(garden)?.at(-1)?.fields).toEqual(note("199"));
   expect(store.full(garden)).toBe(true);
   store.dismiss(garden);
   expect(store.full(garden)).toBe(false);

@@ -54,6 +54,7 @@
   - alertdialog "Remove Clawtrate from homelab?":
     - heading "Remove Clawtrate from homelab?" [level=2]
     - paragraph: Clawtrate and its bots stop there, including any bot that's working, and this Mac disconnects. Your bots and their files stay on homelab. Install again to bring them back.
+    - paragraph: Otto has a run in progress. Removing homelab can interrupt it.
     - button "Cancel"
     - button "Remove"
   - status

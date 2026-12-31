@@ -6,7 +6,8 @@
 // limit is a line under them (`presentation/attachments.ts`). Many of them scroll, a fifth of the
 // window at most, so Remove and Send stay in reach. A chosen file is never dropped without a
 // word: files past the message's limit, the camera off for the app, a device with no camera, or a
-// picker that didn't open, says so in one line. A pick that Forget overtook keeps nothing.
+// pick that failed, says so in one line. A pick that Forget overtook keeps nothing. Send waits
+// for a pick under way, or its files would miss the message and go with the next one.
 // While the field is focused, images pasted into it, Paste or Command+V, are added the same way
 // to the draft shown (`Pickers.pasted`), with a line for any that couldn't be read. Beside words
 // typed for a secret, none is added, and the line says why (#5923).
@@ -37,7 +38,7 @@ import {
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { botListStamp, sameShown } from "../../../../packages/ui/src/stamp.ts";
 import { draftKey } from "../drafts.ts";
-import { machineLabel, sharedMachineLabel } from "../machine.ts";
+import { machineInside, sharedMachineLabel } from "../machine.ts";
 import { shortcutId, tappedRoute, type Route } from "../navigation.ts";
 import { chatHere } from "../presentation/composer.ts";
 import type { MenuActions } from "../presentation/chat-menu.ts";
@@ -46,9 +47,9 @@ import {
   ATTACH_WORDS as W,
   attachedView,
   chipsMaxHeight,
-  couldNotOpen,
   fileCountLimit,
   notAdded,
+  nothingAdded,
   notKeptNote,
   pastedLine,
   removeName,
@@ -63,13 +64,14 @@ import { ChatMenuButton } from "./ChatMenuButton.tsx";
 import { CloseIcon, FileIcon } from "./icons.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "./ScreenFrame.tsx";
-import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
+import { Button, PhoneSettings, SHEET_TURNS, Txt } from "./ui.tsx";
 
 const MENU = [
   { what: "photos", title: W.photos, symbol: "photo.on.rectangle" },
   { what: "camera", title: W.camera, symbol: "camera" },
   { what: "files", title: W.files, symbol: "folder" },
 ] as const;
+const CAMERA = MENU[1];
 const PREVIEW = 32;
 
 /** A draft's chosen files against the gateway's limits, "+" for more, and images pasted. */
@@ -84,8 +86,10 @@ export function useAttach(
   const chips = useSyncExternalStore(attached.subscribe, () => attached.get(draft));
   // The line a pick left, for the draft it was made for.
   const [said, setSaid] = useState<{ draft: string; line: string } | null>(null);
+  const picking = useSyncExternalStore(attached.subscribe, () => attached.picking(draft));
+  const adding = picking ? W.adding : null;
   const view = attachedView(chips, { ...message, taskKey: message.taskKey ?? "" }, limits);
-  const gone = chips.filter((chip) => chip.gone);
+  const gone = chips.filter((chip) => chip.gone === true);
   // The file limit as it is now, for a pick that comes back to this draft.
   const latest = useRef({ draft, most: view.most });
   useLayoutEffect(() => {
@@ -118,27 +122,33 @@ export function useAttach(
     };
     setSaid(null);
     try {
-      const picked = await pick[item.what]();
-      if (picked.status === "camera-off") setSaid({ draft: to, line: W.cameraOff });
-      if (picked.status === "no-camera") setSaid({ draft: to, line: W.noCamera });
-      const now = latest.current.draft === to ? { ...since, most: latest.current.most } : since;
-      const cut = picked.status === "picked" ? attached.add(to, picked.files, now) : 0;
-      if (cut > 0) setSaid({ draft: to, line: notAdded(cut, now.most) });
+      await attached.pick(to, async () => {
+        const picked = await pick[item.what]();
+        if (picked.status === "camera-off") setSaid({ draft: to, line: W.cameraOff });
+        if (picked.status === "no-camera") setSaid({ draft: to, line: W.noCamera });
+        const now = latest.current.draft === to ? { ...since, most: latest.current.most } : since;
+        const cut = picked.status === "picked" ? attached.add(to, picked.files, now) : 0;
+        if (cut > 0) setSaid({ draft: to, line: notAdded(cut, now.most) });
+      });
     } catch {
-      setSaid({ draft: to, line: couldNotOpen(item.title) });
+      setSaid({ draft: to, line: nothingAdded(item.title) });
     }
   };
 
+  // Chosen files go to the draft shown now, even if another is shown by the time they come.
+  const open = (item: (typeof MENU)[number]) =>
+    void choose(item, draft, view.room, { generation: attached.generation(), most: view.most });
   return {
     view: {
       ...view,
+      sendReason: view.sendReason ?? adding,
       rows: view.rows.map((row) => ({ ...row, name: redact(row.name) })),
     } satisfies AttachedView,
     chips,
     /** The files that go with the message: not those gone (`notKept`). */
     count: chips.filter((chip) => !chip.gone).length,
     notKept: gone.length === 0 ? null : notKeptNote(gone.map((chip) => redact(chip.name))),
-    line: said?.draft === draft ? said.line : null,
+    line: adding ?? (said?.draft === draft ? said.line : null),
     /** "+"'s menu; `chosen` hears a choice before its picker opens. */
     menu: (chosen: () => void): MenuActions => ({
       menu: {
@@ -153,11 +163,12 @@ export function useAttach(
         const item = MENU.find((each) => id === `attach:${each.what}`);
         if (!item) return;
         chosen();
-        // Chosen files go to the draft shown now, even if another is shown by the time they come.
-        void choose(item, draft, view.room, { generation: attached.generation(), most: view.most });
+        open(item);
       },
     }),
     remove: (key: string) => attached.remove(draft, key),
+    /** Camera once more, back from iPhone Settings: it opens, or the line says it is still off. */
+    cameraAgain: () => open(CAMERA),
   };
 }
 
@@ -242,6 +253,7 @@ export function AttachedFiles({
   view,
   line,
   onRemove,
+  onCameraAgain,
   onHeight,
   reply,
   tasks = [],
@@ -249,6 +261,7 @@ export function AttachedFiles({
   view: AttachedView;
   line: string | null;
   onRemove: (key: string) => void;
+  onCameraAgain: () => void;
   /** How tall they are drawn. */
   onHeight?: (height: number) => void;
   reply?: ReactNode;
@@ -269,6 +282,7 @@ export function AttachedFiles({
           {line}
         </Txt>
       )}
+      {line === W.cameraOff && <PhoneSettings onReturn={onCameraAgain} />}
       {(view.rows.length > 0 || tasks.length > 0) && (
         <ScrollView
           testID="attached-list"
@@ -319,7 +333,7 @@ function FileBots({ machine, choose }: { machine: Runtime; choose: ChooseChat })
   const { connection, bots, discovery } = state;
   const listed = botListStamp(connection, discovery);
   const engineId = engineSession?.engineId ?? connection.gatewayId;
-  const computer = engineSession ? machineLabel(machine) : connection.computer;
+  const computer = engineSession ? machineInside(machine) : connection.computer;
   // A cached list can belong to an earlier connection, with different permissions or chat keys.
   if (
     !restored ||

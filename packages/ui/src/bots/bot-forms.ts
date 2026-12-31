@@ -23,6 +23,7 @@ export type PickedModel = {
 export type BotForm = {
   id: string;
   name: string;
+  typedName?: boolean;
   job: string;
   request: string;
   permissions?: "full" | "ask";
@@ -101,8 +102,9 @@ function formIn(value: Record<string, unknown>, id: string): Omit<BotForm, "at">
   ];
   return {
     id,
-    // The name first setup suggests is nobody's words.
-    name: text(name) && name !== FIRST_BOT_NAME ? name : "",
+    // New bot can have the same name typed in it as first setup suggests.
+    name: text(name) && (name !== FIRST_BOT_NAME || value.typedName === true) ? name : "",
+    ...(name === FIRST_BOT_NAME && value.typedName === true && { typedName: true }),
     job: text(job) ? job : "",
     request: text(request) ? request : "",
     ...((permissions === "ask" || permissions === "full") && { permissions }),
@@ -268,6 +270,10 @@ export async function askedAlone(id: string, ask: () => Promise<void>): Promise<
   if (!shared) return ask();
   await shared.request(lockOf(id), { ifAvailable: true }, (lock) => (lock ? ask() : undefined));
 }
+
+/** Whether the words `key` are a form's, a new bot's or a new app's (`app-request.ts`), and no chat's. */
+export const isForm = (key: string): boolean =>
+  [MARK, "|new-app|"].some((mark) => `${key}|`.includes(mark));
 
 /** Whether what is written to the storage is a form whose Create is about to go. */
 export const isPressedForm = (key: string, value: string): boolean =>
