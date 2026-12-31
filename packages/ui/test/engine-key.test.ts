@@ -225,7 +225,7 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
   });
 
   it.each(["failed", "rejected"])(
-    "a new code for an address that isn't made (%s) leaves the old code's sheet, with the address and why under its field",
+    "#8532: a new code for an address that isn't made (%s) leaves the old code's sheet, with the address and why under its field",
     async (how) => {
       const answer = how === "failed" ? { kind: "failed" } : Promise.reject(new Error("Gone"));
       if (answer instanceof Promise) answer.catch(() => {});
