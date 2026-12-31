@@ -3212,6 +3212,15 @@ For Claude Code and Codex:
 - From pnpm or bun: not by the engine, which has the command.
 - Where the person can't write, or from anywhere else, such as a Linux package or a link of the person's own to one version: only by the person. `updateFrom` is then the oldest version every bot runs on, and any later one will do too.
 
+On Windows the engine updates none of them, and `updateCommand` is the line for PowerShell that updates the copy a session starts, by where its file is (`copyOnWindows`). Links are followed, nothing is started, and no line holds a path of the person's.
+
+- Claude Code in `.local\bin` of the person's folder: its own `update`, by that path, since its installer leaves the folder off the PATH. In the folder WinGet keeps it in for this person: `winget upgrade Anthropic.ClaudeCode`.
+- Codex in its installer's folder: the installer's line, which updates the copy there.
+- Any of the three in `%APPDATA%\npm`: npm's line, for `npm.cmd`, with the package's scripts allowed where it has one. If the person has since given npm another folder, that line puts a copy there and leaves this one.
+- Anywhere else, or a Claude Code with `DISABLE_UPDATES` on in the engine's environment: no line. A settings file of Claude Code's is never opened to look for it.
+
+The first copy on the PATH is the one that counts, so a newer one put behind it changes nothing. `sameCopy` says that a look found the same file with the same version as the look before it. After Check again, setup then says to update that copy or remove it.
+
 Update waits until no bot on that program is at work on this computer: none with a turn running, one that waits for an answer included. A queued turn has no program open and doesn't hold it up; one that begins before the update starts does. Meanwhile the row says `updateWaits` and keeps what it said through a look, and looks go on and turns start as always. Then the engine looks again, reads the copy again and starts the update with no wait in between. The press is kept in memory alone, so an engine that starts again shows Update again. A bot of another engine that works on this computer (`work`) isn't waited for.
 
 An update has the install's lock, start record and time limit, and only one of the two runs at a time. It answers as an install does, and `installed` only when the look after it finds a version every bot runs on, whatever the installer said. While it runs, the row says `updating`, with `installing`; no look a client asks for is made (`agents.look` of one subscription answers what was last seen of it), and a turn that starts on that program waits for the end and opens a new session. A person's message still runs on what it was sent for. When what its bot may do changed during that wait, or, for any other turn, anything its bot runs on, it goes back in the queue (`turn.requeue`) and begins on what that is now. After one that failed, the look says what is there. `updateBroke` says that the program doesn't start since, until a look finds that it does.

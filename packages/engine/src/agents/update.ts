@@ -8,12 +8,13 @@
 // update it to.
 import { constants } from "node:fs";
 import { access, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, win32 } from "node:path";
 import {
   ASKS_FIRST_FROM,
   CODEX_ASKS_FROM,
   isFrom,
   isProgram,
+  isQualified,
   majorOf,
   programOnPath,
   type ProgramLaunch,
@@ -27,7 +28,14 @@ import {
   type InstallerSpec,
   type InstallLock,
 } from "./install.ts";
-import { installLine, OPENCODE_VERSION } from "./installers.ts";
+import {
+  installLine,
+  OPENCODE_LINES,
+  OPENCODE_VERSION,
+  variable,
+  WINGET_CLAUDE,
+} from "./installers.ts";
+import type { WindowsPrograms } from "./windows-sign-in.ts";
 
 /** How one agent's program can be updated here. */
 interface UpdateSpec {
@@ -225,6 +233,59 @@ export async function copyOf(
   } catch {
     return { version, mark: "", ...unknown };
   }
+}
+
+/** Claude Code's own update, by the place its maker's installer puts it: that is on no PATH. */
+const CLAUDE_UPDATE_ON_WINDOWS = '& "$env:USERPROFILE\\.local\\bin\\claude.exe" update';
+
+/**
+ * The copy of `agent` whose file is `program`, which said `version`, on Windows, where the engine
+ * updates none: with the line for PowerShell that updates this very copy, where its place says how
+ * it came. Those places are the maker's installer's, npm's own folder, and for Claude Code the one
+ * WinGet keeps it in. There is no line for one anywhere else, nor for a Claude Code whose updates
+ * the engine's environment turns off. Nothing is started, and nothing of the program is opened.
+ */
+export async function copyOnWindows(
+  agent: BotAgent,
+  version: string,
+  program: string | undefined,
+  env: Readonly<Record<string, string>>,
+  home: string,
+  { realpath: real }: Pick<WindowsPrograms, "realpath">,
+): Promise<Copy | undefined> {
+  const spec = UPDATES[agent];
+  if (spec === undefined || program === undefined) return undefined;
+  const at = async (path: string): Promise<string | undefined> =>
+    isQualified(path) ? (await real(path).catch(() => undefined))?.toLowerCase() : undefined;
+  const file = await at(program);
+  if (file === undefined) return undefined;
+  const copy = { version, mark: JSON.stringify([file, version]) };
+  if (agent === "claude" && isOn(variable(env, NO_UPDATES, true))) return copy;
+  const roaming = variable(env, "APPDATA", true) ?? "";
+  const profile = variable(env, "USERPROFILE", true) ?? home;
+  const local = variable(env, "LOCALAPPDATA", true) ?? win32.join(profile, "AppData", "Local");
+  const modules = await at(win32.join(roaming, "npm", "node_modules"));
+  const own = win32.join(modules ?? "", ...spec.package.split("/")).toLowerCase();
+  if (modules !== undefined && file.startsWith(`${own}\\`)) {
+    const named = { package: `${spec.package}@${spec.version}`, scripts: spec.scripts };
+    const line =
+      agent === "opencode"
+        ? OPENCODE_LINES.windows
+        : ["npm.cmd install -g", ...namedForNpm(named)].join(" ");
+    return { ...copy, line };
+  }
+  const folder = await at(win32.dirname(program));
+  const isIn = async (...names: string[]) =>
+    folder !== undefined && folder === (await at(win32.join(...names)));
+  if (agent === "claude") {
+    if (await isIn(profile, ".local", "bin")) return { ...copy, line: CLAUDE_UPDATE_ON_WINDOWS };
+    const winget = await at(win32.join(local, "Microsoft", "WinGet", "Packages", WINGET_CLAUDE));
+    if (winget !== undefined && file.startsWith(`${winget}\\`))
+      return { ...copy, line: "winget upgrade Anthropic.ClaudeCode" };
+  }
+  if (agent === "codex" && (await isIn(local, "Programs", "OpenAI", "Codex", "bin")))
+    return { ...copy, line: installLine("codex", "win32")! };
+  return copy;
 }
 
 /** What a copy has that only the person can update. */

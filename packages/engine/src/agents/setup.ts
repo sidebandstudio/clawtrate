@@ -111,6 +111,7 @@ import {
 import { installLine, signedInBy, signInCommand } from "./installers.ts";
 import {
   copyOf,
+  copyOnWindows,
   newestAt,
   npmLaunch,
   ownLaunch,
@@ -667,6 +668,8 @@ interface Looked {
   needs?: "runs" | "asks";
   /** Then, its copy: whether this engine can update it, and how a person does. */
   copy?: Copy;
+  /** On Windows, that copy is the one the look before found (`ShellAgent.sameCopy`). */
+  sameCopy?: true;
   /** The first number of a version no bot runs on yet (`ShellAgent.programUntried`). */
   untried?: number;
   /** Why the look did not finish; never on a finished one. */
@@ -1309,6 +1312,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.copy?.updateFrom === undefined
           ? {}
           : { updateFrom: seen.copy.updateFrom }),
+        ...(!looking && seen.sameCopy && { sameCopy: true }),
         ...(waiting.has(agent) && { updateWaits: true }),
         ...(updates.has(agent) && { updating: true }),
         ...(broken.has(agent) && { updateBroke: true }),
@@ -1587,13 +1591,21 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         const isOld = needs === "runs" || needs === "asks";
         const old = tooOld ?? (isOld ? (facts.version ?? undefined) : undefined);
         const copy =
-          isDefault && canInstallHere && old !== undefined
-            ? await copyOf(target.agent, old, copyHost())
-            : undefined;
+          !isDefault || old === undefined
+            ? undefined
+            : canInstallHere
+              ? await copyOf(target.agent, old, copyHost())
+              : windows !== undefined && setUp !== undefined
+                ? await Promise.race([windowsCopy(target.agent, old, windows), cutShort])
+                : undefined;
+        if (copy === "cut") return unfinished("timed-out");
+        const sameCopy =
+          windows !== undefined && copy !== undefined && copy.mark === was?.copy?.mark;
         const version = {
           ...(facts.version === null ? {} : { version: facts.version }),
           ...(isOld && { needs }),
           ...(copy !== undefined && { copy }),
+          ...(sameCopy && { sameCopy: true as const }),
           ...(untried !== undefined && { untried }),
         };
         const cutOff =
@@ -1831,6 +1843,19 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     };
     return { env, home, lang, cwd, ask };
   };
+
+  /** The copy of `agent` that a session starts on Windows, which said `version`. */
+  const windowsCopy = async (agent: BotAgent, version: string, programs: WindowsPrograms) =>
+    copyOnWindows(
+      agent,
+      version,
+      agent === "opencode"
+        ? await programs.openCode?.(env).catch(() => undefined)
+        : startsHere.get(agent),
+      env,
+      setUp!.home,
+      programs,
+    );
 
   /** An install, with its row saying what it does (`progress`) until it is over. */
   const withSteps = async (

@@ -19,7 +19,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, win32 } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { PassThrough } from "node:stream";
 import {
@@ -4026,6 +4026,58 @@ describe("a sign-in on Windows", () => {
       expect(entry("codex").state).toBe(next.found ? "not-signed-in" : "not-found");
       expect(entry("codex")).not.toHaveProperty("launcherRefused");
     }
+  });
+
+  it("#8992: a program too old has the line that updates that copy, and says when the next look finds the same one", async () => {
+    const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules`;
+    const opencode = `${npm}\\opencode-ai\\bin\\opencode`;
+    const real = Object.fromEntries(
+      [CLAUDE_EXE, win32.dirname(CLAUDE_EXE), npm, opencode].map((path) => [path, path]),
+    );
+    const windows = {
+      ...windowsComputer({ claude: CLAUDE_EXE }, real),
+      openCode: async () => opencode,
+    };
+    let tooOld = "1.0.0";
+    const agents = new Map(
+      (["claude", "opencode"] as const).map((kind) => [
+        kind as string,
+        {
+          kind,
+          look: async (): Promise<AgentLook> => ({
+            ...{ found: true, signedIn: true, needs: "runs", tooOld },
+          }),
+        } as unknown as AgentAdapter,
+      ]),
+    );
+    const env = { USERPROFILE: PROFILE, APPDATA: `${PROFILE}AppData\\Roaming` };
+    const { work, clock, entry, call } = setUpWork({ platform: "win32", windows, agents, env });
+    const checkAgain = async () => {
+      clock.advance(LOOK_AGAIN_MS);
+      await call("agents.look", { fresh: true });
+    };
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({
+      programNeeds: "runs",
+      updateCommand: '& "$env:USERPROFILE\\.local\\bin\\claude.exe" update',
+    });
+    expect(entry("opencode").updateCommand).toBe(
+      "npm.cmd install -g --allow-scripts=opencode-ai opencode-ai@1",
+    );
+    // The engine updates none there, and says no place of a copy.
+    for (const agent of ["claude", "opencode"]) {
+      expect(entry(agent)).not.toHaveProperty("canUpdate");
+      expect(entry(agent)).not.toHaveProperty("sameCopy");
+      expect(JSON.stringify(entry(agent))).not.toContain("Zoë");
+    }
+    await checkAgain();
+    expect(entry("claude").sameCopy).toBe(true);
+    expect(JSON.stringify(entry("claude"))).not.toContain("Zoë");
+    // Still too old, but another version: that copy did change.
+    tooOld = "1.0.1";
+    await checkAgain();
+    expect(entry("claude")).toMatchObject({ programNeeds: "runs" });
+    expect(entry("claude")).not.toHaveProperty("sameCopy");
   });
 
   it("#8657: the command to copy goes by `cmd` for a program npm installed, and is the plain one for any other", async () => {

@@ -457,6 +457,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   ...(agent.homebrewAhead === true && { homebrewAhead: true }),
   ...(agent.updateTo === undefined ? {} : { updateTo: agent.updateTo }),
   ...(agent.updateFrom === undefined ? {} : { updateFrom: agent.updateFrom }),
+  ...(agent.sameCopy === true && { sameCopy: true }),
   signingIn: agent.signingIn,
   lastSignIn: agent.lastSignIn,
   // Absent from an engine that gives no mark: the page then keeps to what it saw running.

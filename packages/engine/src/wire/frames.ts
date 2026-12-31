@@ -3906,7 +3906,7 @@ export interface ShellAgent {
   canUpdate?: true;
   /** With `canUpdate`: chats the person had in the program itself won't show there after it. */
   updateLosesChats?: true;
-  /** With `programNeeds`: what a person runs to update it, where that is known. */
+  /** With `programNeeds`: what a person runs to update it, where that is known; on Windows, in PowerShell. */
   updateCommand?: string;
   /**
    * With `programNeeds`: Homebrew's own formula put it there, and that one now has only a version
@@ -3921,6 +3921,11 @@ export interface ShellAgent {
   updateTo?: string;
   /** The same, where any later version within its first number will do too. */
   updateFrom?: string;
+  /**
+   * With `programNeeds`, on Windows: the last look found the very copy the one before it found, the
+   * same file saying the same version. Never where it is: that is a path of the person's.
+   */
+  sameCopy?: true;
   /** Update was pressed, and waits for the bots at work on the program here to finish. */
   updateWaits?: true;
   /** While that update runs, with `installing`, which an app from before this field goes by. */

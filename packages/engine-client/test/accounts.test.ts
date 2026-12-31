@@ -389,6 +389,17 @@ describe("accounts' words on the engine", () => {
       expect(seen({})).not.toHaveProperty(none);
   });
 
+  it("#8992: that a look found the same old copy again reaches the row only when the engine says so", () => {
+    const seen = (more: Partial<ShellAgent>) =>
+      foldShell(
+        welcomedOn(MAC),
+        shellOf([subscription("claude")], [agentRow("claude", more)]),
+        READ,
+      ).engineAgents?.[0];
+    expect(seen({ programNeeds: "runs", sameCopy: true })).toMatchObject({ sameCopy: true });
+    expect(seen({ programNeeds: "runs" })).not.toHaveProperty("sameCopy");
+  });
+
   it("#6602: an install's step, its download's size and that it goes on reach the row only when the engine gives them", () => {
     const seen = (more: Partial<ShellAgent>) =>
       foldShell(welcomedOn(MAC), shellOf([subscription("codex")], [agentRow("codex", more)]), READ)
