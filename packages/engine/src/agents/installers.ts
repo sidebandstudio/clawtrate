@@ -119,9 +119,12 @@ export function installLine(agent: KnownAgent, platform: NodeJS.Platform): strin
 /**
  * The command a person runs to sign in to `agent`'s program on its own computer, as text. On
  * Windows, npm puts a `.ps1` and a `.cmd` beside each other for a program it installs. PowerShell
- * takes the first, which Windows' default policy for scripts blocks. `cmd` takes the other, or the
- * `.exe` of a copy that came another way. Kiro has no npm package, and a `program` the look found
- * outside `node_modules` didn't come from npm.
+ * takes the first, which Windows' default policy for scripts blocks, so the line names the other
+ * where the look found `program` in `node_modules`. One found elsewhere didn't come from npm, and
+ * Kiro has no npm package: the plain line. Where the copy isn't known, `cmd` takes the `.cmd` or an
+ * `.exe`, whichever is there. It would look in the current folder first, which PowerShell never
+ * does and which can be a downloaded project's, so it is told not to (`NeedCurrentDirectoryForExePath`
+ * in Microsoft's documentation).
  */
 export const signInCommand = (
   agent: KnownAgent,
@@ -130,9 +133,8 @@ export const signInCommand = (
 ): string => {
   const command = SIGN_IN_COMMANDS[agent];
   if (platform !== "win32" || agent === "kiro") return command;
-  return program === undefined || /[\\/]node_modules[\\/]/iu.test(program)
-    ? `cmd /c ${command}`
-    : command;
+  if (program === undefined) return `cmd /c "set NoDefaultCurrentDirectoryInExePath=1& ${command}"`;
+  return /[\\/]node_modules[\\/]/iu.test(program) ? command.replace(" ", ".cmd ") : command;
 };
 
 /** A variable's value, read the way the system reads its names; blank is none. */

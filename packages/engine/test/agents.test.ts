@@ -2021,7 +2021,9 @@ describe("an install", () => {
 
   it("#8657: a Windows engine's row gives a sign-in command that runs in PowerShell, however the program came", () => {
     const entry = (platform: "win32" | "linux") => setUpWork({ platform }).entry("codex");
-    expect(entry("win32").signInCommand).toBe("cmd /c codex login");
+    expect(entry("win32").signInCommand).toBe(
+      'cmd /c "set NoDefaultCurrentDirectoryInExePath=1& codex login"',
+    );
     expect(entry("linux").signInCommand).toBe("codex login");
   });
 
@@ -3992,7 +3994,7 @@ async function windowsWork(
 }
 
 describe("a sign-in on Windows", () => {
-  it("#8657: the command to copy goes by `cmd` for a program npm installed, and is the plain one for any other", async () => {
+  it("#8657: the command to copy names the `.cmd` of a program npm installed, and is the plain one for any other", async () => {
     const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules\\`;
     const byNpm = await windowsWork(
       windowsComputer({
@@ -4000,8 +4002,8 @@ describe("a sign-in on Windows", () => {
         codex: `${npm}@openai\\codex\\bin\\codex.exe`,
       }),
     );
-    expect(byNpm.entry("claude").signInCommand).toBe("cmd /c claude auth login");
-    expect(byNpm.entry("codex").signInCommand).toBe("cmd /c codex login");
+    expect(byNpm.entry("claude").signInCommand).toBe("claude.cmd auth login");
+    expect(byNpm.entry("codex").signInCommand).toBe("codex.cmd login");
     const other = await windowsWork(windowsComputer({ claude: CLAUDE_EXE, codex: CODEX_EXE }));
     expect(other.entry("claude").signInCommand).toBe("claude auth login");
     expect(other.entry("codex").signInCommand).toBe("codex login");
