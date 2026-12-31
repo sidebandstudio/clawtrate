@@ -38,7 +38,7 @@ import { useEngineUpdate } from "../components/EngineUpdateSheet.tsx";
 import { Uncovered, useFormAlert } from "../components/FormWords.tsx";
 import { SettingsGroup, settingsColumn } from "../components/SettingsRows.tsx";
 import { Button, Choice, fieldStyle, Txt } from "../components/ui.tsx";
-import { sharedMachineLabel } from "../machine.ts";
+import { sharedMachineInside } from "../machine.ts";
 import { isNotAvailable } from "../not-available.ts";
 import { phoneMachine } from "../presentation/gateway-state.ts";
 import { useRuntime } from "../runtime.ts";
@@ -116,7 +116,7 @@ function useLimitSave<Value>(
   type Notice = { words: string; after: Value; before?: Value };
   const runtime = useRuntime();
   const { client, send, redact, engineSession } = runtime;
-  const machine = sharedMachineLabel(runtime) ?? redact(phoneMachine(connection, engineSession));
+  const machine = sharedMachineInside(runtime) ?? redact(phoneMachine(connection, engineSession));
   const active = useContext(Uncovered);
   const live = useRef(false);
   const pending = useRef(false);

@@ -787,15 +787,17 @@ div.other-added p {
   margin-top: 12px;
 }
 
-/* A work code, then where to use it, one under the other. */
+/* The address in a work invitation can be one long name. */
+#work-title,
+#work-access {
+  overflow-wrap: anywhere;
+}
+
+/* Where to use a work code. */
 .settings-card > .settings-card-row.mh-work-code {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-}
-
-.mh-work-code > .fr-code {
-  margin: 0;
 }
 
 /* What Remove can interrupt or deletes: in the title's colour, apart from its other lines. */

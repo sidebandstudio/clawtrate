@@ -264,7 +264,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // folder, by its task or bot and its path, with the engine it was opened on: the main process
   // checks those again, reads the file from that engine alone and asks the person where to save it,
   // so the page gives no bytes and no place to write, `openPicture` hands it a PNG the
-  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link and
+  // page drew of a picture to open in the default app, `pasteSetupLink` reads a setup link or work invitation and
   // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
   // shown, `setBadge` gives it the number of
@@ -299,6 +299,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
+    "joinWork",
+    "localWork",
     ...(process.platform === "darwin" ? ["macPermissions"] : []),
     "notifications",
     "onAppSetting",
@@ -1457,6 +1459,8 @@ test("#6134: a message's words and files are there after a quit and after a forc
     { name: "image.png", mimeType: "image/png", buffer: picture },
     { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("Rows one to four") },
   ];
+  // Each says its size once it is saved. Until then it says "Saving…", and a close asks (#8763).
+  const SAVED = [/image\.png\s*68 B/, /plan\.txt\s*16 B/];
   const open = async (shown: Page) => {
     await shown
       .getByTestId("bot-list")
@@ -1486,7 +1490,7 @@ test("#6134: a message's words and files are there after a quit and after a forc
     await open(shown);
     try {
       await expect(shown.getByTestId("composer-input")).toHaveValue(words);
-      await expect(chips(shown)).toHaveText([/image\.png/, /plan\.txt/]);
+      await expect(chips(shown)).toHaveText(SAVED, { timeout: STEP_MS });
       await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
       expect(onDisk()).toBe(2);
     } catch (error) {
@@ -1584,7 +1588,8 @@ test("#6853: a message's words and file outlive the browser's storage, and a sen
       await createBot(name, shown);
       await open(shown);
       await shown.locator('.composer input[type="file"]').setInputFiles([plan]);
-      await expect(chips(shown)).toHaveText([/plan\.txt/]);
+      // Its size takes the place of "Saving…" once it is saved. Until then a close asks (#8763).
+      await expect(chips(shown)).toHaveText([/plan\.txt\s*16 B/], { timeout: STEP_MS });
       await shown.getByTestId("composer-input").fill(words);
     },
   );

@@ -50,7 +50,11 @@ export type LeftReason =
   /** Instruction and memory files that are there and can't be opened. The next import looks again. */
   | "filesUnreadable"
   /** A Hermes profile's list of schedules that is there and can't be read: none of them came. */
-  | "unreadableSchedules";
+  | "unreadableSchedules"
+  /** Skills turned off in Hermes: here nothing would keep them off. */
+  | "skillsOff"
+  /** Folders outside a Hermes home that its settings name for more skills. */
+  | "skillFolders";
 
 /**
  * Why a bot's file or a skill that was there stayed behind this time: another file or folder is in
@@ -125,8 +129,6 @@ export type OpenClawSkill = {
   id: string;
   from: OpenClawSkillSource;
   description?: string;
-  /** Turned off in the source's settings (Hermes's `skills.disabled`). */
-  disabled?: boolean;
 };
 
 export type OpenClawScheduleWhen =

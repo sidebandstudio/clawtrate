@@ -2598,6 +2598,19 @@ describe("after an update that migrated the record", () => {
     expect(schemaAt(path)).toBe(SCHEMA_VERSION);
   });
 
+  it("#5673: goes back when only the copy's visible name was removed", async () => {
+    const { s, before } = await migrating();
+    s.up = (version) => version === "1.0.0";
+    s.onOpen = (_db, version) => {
+      if (version === "2.0.0") rmSync(join(s.home, readAttempt(s.home)!.copy));
+    };
+    expect(await s.update(["--json"])).toBe("rolled-back");
+    expect(s.engine).toBe("1.0.0");
+    expect(heldRows(s)).toEqual(before);
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(readSwitch(s.home)).toBeUndefined();
+  });
+
   it("when 2.0.0 commits just as the update gives up on it, never puts it back: current goes to 2.0.0", async () => {
     const { s, path } = await migrating();
     // Still closed when the update has waited all it waits; it commits just before the restart
@@ -2855,10 +2868,10 @@ describe("#5907: an update waits as long as the new version's one start goes on"
   });
 });
 
-/** Removes the copies in `home`, as something other than the update might. */
+/** Removes the copies in `home` by both their names, as something other than the update might. */
 function removeCopiesForTest(home: string): void {
   for (const name of readdirSync(home)) {
-    if (name.startsWith("record.before-schema-")) rmSync(join(home, name));
+    if (/^(?:record\.before-schema|\.record-copy-id)-/.test(name)) rmSync(join(home, name));
   }
 }
 

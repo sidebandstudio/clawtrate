@@ -125,6 +125,7 @@ function supervised(
   portTaken?: (port: number) => boolean,
   held?: (held: { why: "failing" | "no-copy" | "no-space" }) => boolean,
   computerHost?: ComputerHost,
+  reachesHome = false,
 ) {
   const { clock, move, pending } = handClock();
   const children: FakeChild[] = [];
@@ -135,6 +136,7 @@ function supervised(
   const engine = startEngineProcess({
     home: "/data/engine",
     agents: "scripted",
+    reachesHome,
     fork: (...args: unknown[]) => {
       forkArgs.push(args);
       const child = new FakeChild();
@@ -159,6 +161,73 @@ function supervised(
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("the engine's process, from the main process", () => {
+  it("#8679: only the local engine takes the invitation once and an exit leaves its answer uncertain", async () => {
+    const isolated = supervised();
+    isolated.children[0]!.listening(4444);
+    await isolated.engine.ready;
+    expect(await isolated.engine.joinWork("sample")).toBe("unavailable");
+    expect(await isolated.engine.localWork({ kind: "read" })).toBe("unavailable");
+    expect(isolated.channels[0]!.port1.sent).toEqual([]);
+    isolated.children[0]!.emit("exit");
+    const { engine, children, channels } = supervised(undefined, undefined, undefined, true);
+    children[0]!.listening(4444);
+    await engine.ready;
+    const first = engine.joinWork("sample");
+    expect(await engine.joinWork("another")).toBe("unavailable");
+    expect(channels[0]!.port1.sent).toEqual([{ type: "join-work", text: "sample" }]);
+    children[0]!.emit("exit");
+    expect(await first).toBe("unconfirmed");
+  });
+  it("#8679: Leave goes to this app’s engine alone and a late read cannot confirm it", async () => {
+    const { engine, children, channels } = supervised(undefined, undefined, undefined, true);
+    children[0]!.listening(4444);
+    await engine.ready;
+    const home = { id: "one", name: "Studio" };
+    const read = engine.localWork({ kind: "read" });
+    const leave = engine.localWork({ kind: "leave", home });
+    const { port1, port2 } = channels[0]!;
+    expect(port1.sent).toEqual([
+      { type: "local-work", id: 1, request: { kind: "read" } },
+      { type: "local-work", id: 2, request: { kind: "leave", home } },
+    ]);
+    port2.postMessage({ type: "local-work-result", id: 2, result: null });
+    port2.postMessage({ type: "local-work-result", id: 1, result: home });
+    expect(await leave).toBeNull();
+    expect(await read).toEqual(home);
+    const pending = engine.localWork({ kind: "read" });
+    children[0]!.emit("exit");
+    expect(await pending).toBe("unavailable");
+  });
+  it("#8679: a stalled engine holds at most two local requests and releases them on timeout or stop", async () => {
+    const { engine, children, channels, move, pending } = supervised(
+      undefined,
+      undefined,
+      undefined,
+      true,
+    );
+    children[0]!.listening(4444);
+    await engine.ready;
+    const { port1, port2 } = channels[0]!;
+    const read = () => engine.localWork({ kind: "read" });
+    const first = read();
+    const second = read();
+    const excess = read();
+    expect(port1.sent).toHaveLength(2);
+    expect(await excess).toBe("unavailable");
+    await move(10_000);
+    expect(await Promise.all([first, second])).toEqual(["unavailable", "unavailable"]);
+    const next = read();
+    port2.postMessage({ type: "local-work-result", id: 1, result: null });
+    port2.postMessage({ type: "local-work-result", id: 3, result: { id: "one", name: "Studio" } });
+    expect(await next).toEqual({ id: "one", name: "Studio" });
+    expect(pending()).toEqual([]);
+    const last = read();
+    const stopped = engine.stop();
+    expect(await last).toBe("unavailable");
+    expect(pending()).toEqual([STOP_WAIT_MS]);
+    children[0]!.emit("exit");
+    await stopped;
+  });
   it("#6079: a pause of the runs waits for the engine's word, two seconds at most, and none is sent where no engine listens", async () => {
     const { engine, children, channels, move } = supervised();
     await engine.pauseRuns(true);
@@ -765,13 +834,21 @@ describe("what the app says when its engine can't start", () => {
         needed: 200 * 1024 * 1024,
         free: 1024 * 1024,
       }),
-      new EngineHeldError("no-copy", { reason: "EACCES" }),
+      new EngineHeldError("no-copy", {
+        reason: "Clawtrate isn't allowed to open or change a file.",
+      }),
+      new EngineHeldError("blocked", { reason: "Another program is using engine-start.json." }),
+      new EngineHeldError("no-copy", { reason: "The copy couldn't be written." }),
+      new EngineHeldError("blocked", { reason: "The disk is full." }),
     ];
     const words = [
       "Clawtrate's engine failed to start 3 times after this update, so it put its records back and stopped trying. The last failure: Port 4790 is in use by another program; the engine keeps its port for its devices. Fix that and try again, or reinstall the version of Clawtrate you had before.",
       "Clawtrate's engine failed to start 3 times after this update, so it put its records back and stopped trying. Try again, or reinstall the version of Clawtrate you had before.",
       `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${process.platform === "darwin" ? "this Mac" : "this computer"} has 1 MB, so the update wasn't installed. Free some space, then try again.`,
-      "Clawtrate couldn't keep a copy of its records before this update changes them (EACCES), so the update wasn't installed. Try again, or reinstall the version of Clawtrate you had before.",
+      "Clawtrate couldn't keep a copy of its records before this update changes them, so the update wasn't installed. Clawtrate isn't allowed to open or change a file. Try again, or reinstall the version of Clawtrate you had before.",
+      `Clawtrate can't go on with this update yet. Another program is using engine-start.json. Your chats are safe. Fix that, then try again. If it goes on, restart ${process.platform === "darwin" ? "this Mac" : "this computer"}.`,
+      "Clawtrate couldn't keep a copy of its records before this update changes them, so the update wasn't installed. The copy couldn't be written. Try again, or reinstall the version of Clawtrate you had before.",
+      `Clawtrate can't go on with this update yet. The disk is full. Your chats are safe. Fix that, then try again. If it goes on, restart ${process.platform === "darwin" ? "this Mac" : "this computer"}.`,
     ];
     for (const [at, held] of helds.entries()) {
       expect(heldDetail(held.held)).toBe(words[at]);

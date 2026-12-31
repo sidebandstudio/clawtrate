@@ -4,6 +4,9 @@
 
 import {
   firstChoice,
+  readWorkInvitation,
+  isWorkInvitationText,
+  type WorkInvitation,
   GIVE_UP_MS,
   longRestartLine,
   loopbackHost,
@@ -77,6 +80,7 @@ import {
 } from "./setup/machine-words.ts";
 import { cannotMark, OWN_MARK_WORDS } from "./setup/own-mark-words.ts";
 import { problemLine, WIFI_WORDS } from "./ThisMacPhone.tsx";
+import { WorkConsent } from "./setup/WorkConsent.tsx";
 import { CodeFirst, WhereCode } from "./WhereCode.tsx";
 
 /** The device session that engine ended: revoked there, or unused for 30 days. */
@@ -1647,6 +1651,8 @@ export function ConnectOtherSheet({
     why.current = busyLine;
   }, [busyLine]);
   const [text, setText] = useState(adding?.text ?? initial);
+  // Only an edit or Paste opens a work invitation. Never a link delivered by the system.
+  const [work, setWork] = useState<{ text: string; invitation: WorkInvitation } | null>(null);
   // What the host read, for the text it read: a read of older text is never shown.
   const [held, setRead] = useState<{ text: string; read: OtherComputerRead } | null>(null);
   const read = held?.text === text && text.trim() !== "" ? held.read : null;
@@ -1663,6 +1669,10 @@ export function ConnectOtherSheet({
   // The link is read by the host as it is pasted or typed; nothing dials until Connect.
   useEffect(() => {
     if (text.trim() === "") return;
+    if (isWorkInvitationText(text)) {
+      setRead({ text, read: { kind: "invalid" } });
+      return;
+    }
     let current = true;
     bridge.invoke({ type: "otherComputerRead", text }).then(
       (answer) => current && setRead({ text, read: answer }),
@@ -1723,9 +1733,24 @@ export function ConnectOtherSheet({
       },
     );
   };
-  // Only a setup link comes back from the clipboard, through the host; anything else is refused.
   // A newer paste or an edit supersedes the clipboard read, including its error.
   const pasteTurn = useRef(0);
+  const changeCode = (value: string) => {
+    if (busy) return;
+    pasteTurn.current++;
+    setProblem(null);
+    const invitation = readWorkInvitation(value);
+    if (invitation) {
+      setText("");
+      const platform = bridge.info.setup?.platform;
+      if ((platform && platform !== "darwin") || !bridge.joinWork)
+        return setProblem({
+          line: "Paste this code in Clawtrate on the Mac where the bots will work.",
+        });
+      setWork({ text: value, invitation });
+    } else setText(value);
+  };
+  // Only a setup link or work invitation comes back through the host.
   const notALink = { line: OTHER_WORDS.problems.invalid };
   const paste = () => {
     if (!bridge.pasteSetupLink) return document.getElementById(fieldId)?.focus();
@@ -1734,14 +1759,14 @@ export function ConnectOtherSheet({
       (link) => {
         if (turn !== pasteTurn.current) return;
         if (link === null) return setProblem(notALink);
-        setProblem(null);
-        setText(link);
+        changeCode(link);
       },
       () => {
         if (turn === pasteTurn.current) setProblem(notALink);
       },
     );
   };
+  if (work) return <WorkConsent {...work} onClose={onClose} />;
   return (
     <Dialog kind="confirm" labelledBy="other-title" onClose={onClose} testId="other-computer">
       <ConnectOtherBody
@@ -1760,12 +1785,7 @@ export function ConnectOtherSheet({
           if (link) next.current = link;
           void bridge.invoke({ type: "otherComputerCancel" });
         }}
-        onText={(changed) => {
-          if (busy) return;
-          pasteTurn.current++;
-          setText(changed);
-          setProblem(null);
-        }}
+        onText={changeCode}
         onPaste={paste}
         onConnect={connect}
         onWhere={() => setWhere(true)}

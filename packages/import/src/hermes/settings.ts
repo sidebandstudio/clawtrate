@@ -69,7 +69,7 @@ export function readProfileMeta(profile: string, skipped: Skipped[]): ProfileMet
   return { ...(name === undefined ? {} : { name }), previousNames };
 }
 
-export type SkillSettings = { disabled: Set<string>; externalDirs: number };
+export type SkillSettings = { disabled: Set<string>; externalDirs: readonly string[] };
 
 /** A profile's `config.yaml`, as far as the reader uses it. */
 export type ProfileSettings = SkillSettings & {
@@ -91,7 +91,7 @@ function zoneIn(value: unknown): string | undefined {
 }
 
 /**
- * `config.yaml`'s `skills.disabled`, how many folders `skills.external_dirs` names, and the
+ * `config.yaml`'s `skills.disabled`, the folders `skills.external_dirs` names, and the
  * profile's model and time zone.
  */
 export function readProfileSettings(profile: string, skipped: Skipped[]): ProfileSettings {
@@ -105,7 +105,7 @@ export function readProfileSettings(profile: string, skipped: Skipped[]): Profil
   const timeZone = zoneIn(data.timezone);
   return {
     disabled: new Set(disabled.filter((name) => !ESSENTIAL_SKILLS.has(name))),
-    externalDirs: external.length,
+    externalDirs: external,
     ...(model === undefined ? {} : { model }),
     ...(timeZone === undefined ? {} : { timeZone }),
   };
